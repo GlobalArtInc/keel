@@ -560,7 +560,11 @@ manifest with a new `expires_at` (now plus the window), signs it with the key of
 refused rather than rewritten, and the script reads the head again before it uploads and stops if
 it changed meanwhile. A `beta` channel without a head, before its first pre-release, is reported
 and left alone with exit status 0; a `stable` channel without a head, like any other failure,
-fails the step, and the `beta` step runs even when the `stable` step failed. The workflow builds
+fails the step, and the `beta` step runs even when the `stable` step failed. The workflow first lists the tags
+`keel-v*` with `git ls-remote --tags origin` and refreshes only the channels a tag says were published
+(a tag with a pre-release suffix is `beta`, one without is `stable`, the rule of `hack/release.py`):
+before the first release the run prints why each channel is skipped, builds nothing and ends green,
+and once a channel is published its missing head is a failure. The workflow builds
 `keel-release` in a step that holds no secret and hands the secrets only to the steps that run
 `hack/release.py` with that binary, so no build script of a dependency sees them. The workflow
 and `release.yml` share the concurrency group `release-channel`, so that a release and a refresh

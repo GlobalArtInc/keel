@@ -158,8 +158,33 @@ fn the_refresh_workflow_runs_weekly_and_signs_both_heads_again_with_the_two_secr
         beta["run"].as_str(),
         Some("python3 hack/release.py --refresh beta --keel-release target/debug/keel-release")
     );
-    assert!(stable["if"].is_null());
-    assert_eq!(beta["if"].as_str(), Some("${{ !cancelled() }}"));
+    assert_eq!(
+        stable["if"].as_str(),
+        Some("steps.published.outputs.stable == 'true'")
+    );
+    assert_eq!(
+        beta["if"].as_str(),
+        Some("${{ !cancelled() && steps.published.outputs.beta == 'true' }}")
+    );
+    let published = &steps[position("Find the channels a release was published on")];
+    assert_eq!(published["id"].as_str(), Some("published"));
+    assert!(
+        position("Find the channels a release was published on") < position("Build keel-release")
+    );
+    let probe = published["run"].as_str().expect("the probe runs a script");
+    assert!(probe.contains("git ls-remote --tags origin 'keel-v*'"));
+    assert!(published["env"].is_null(), "the probe sees no secret");
+    for name in [
+        "Install Rust toolchain",
+        "Cache the build",
+        "Build keel-release",
+    ] {
+        assert_eq!(
+            steps[position(name)]["if"].as_str(),
+            Some("steps.published.outputs.any == 'true'"),
+            "{name}"
+        );
+    }
     for step in [stable, beta] {
         let env = step["env"].as_mapping().expect("the refresh step has env");
         assert_eq!(

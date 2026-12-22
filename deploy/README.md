@@ -582,7 +582,13 @@ days ahead (`--expires-days`, 1 to 365) and the workflow `refresh-channel.yml` s
 heads again every Monday at 04:17 UTC, and on demand from the Actions tab, with
 `hack/release.py --refresh stable` and `--refresh beta`: it reads the head from the raw repository
 with the deploy account, a missing `beta` head is reported and skipped, a missing `stable` head
-fails the step, and the `beta` step runs even when the `stable` one failed. `keel-release` is built
+fails the step, and the `beta` step runs even when the `stable` one failed. A channel nobody has
+published on is not refreshed at all: the first step lists the tags `keel-v*` of the repository
+(`git ls-remote --tags origin`), a tag with a pre-release suffix means the `beta` channel is
+published and a tag without one the `stable` channel, as `hack/release.py` decides, the refresh
+steps of the other channel are skipped with one line saying why, and with no published channel the
+workflow does not build `keel-release`. After the first release of a channel its missing head is a
+failure again. `keel-release` is built
 in a step without secrets; the key and the deploy account are the repository secrets
 `KEEL_RELEASE_KEY` and `KEEL_RELEASE_ASTRUM_PASSWORD` of the release workflow, handed only to the
 two refresh steps. The workflow and `release.yml` share the concurrency group `release-channel`,
