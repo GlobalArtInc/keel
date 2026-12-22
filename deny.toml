@@ -1,0 +1,8 @@
+[advisories]
+yanked = "warn"
+ignore = [
+    { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar is unmaintained in every version and no safe upgrade exists; it is only a dependency of the test container library" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained in every version and no safe upgrade exists; the kernel, the cron parser and the tooling use it" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained in every version and no safe upgrade exists; it follows chrono in the kernel and the sdk" },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml is archived and no safe upgrade exists; it comes in through the YAML library" },
+]

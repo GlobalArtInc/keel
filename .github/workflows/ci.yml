@@ -175,6 +175,14 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Advisories
+        run: cargo deny check advisories
+
       - name: Test
         run: cargo test --workspace
 
