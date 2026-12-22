@@ -27,10 +27,13 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::restart())
         .function(functions::reload())
         .menu(
-            MenuNode::new("panel/services", functions::LIST)
+            MenuNode::new("panel/server/services", functions::LIST)
                 .icon("activity")
-                .order(80)
+                .order(10)
                 .badge(watch::DOWN),
+        )
+        .section(
+            MenuSection::new("panel/server", "hosting.service.menu.server", "activity").order(80),
         )
         .contribute(watch::problems(Arc::clone(&watch)))
         .contribute(watch::memory(Arc::clone(&watch)))

@@ -63,14 +63,15 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission(READ, &[Level::User, Level::Reseller])
         .permission(MANAGE, &[Level::User, Level::Reseller])
         .menu(
-            MenuNode::new("panel/mail-domains", "hosting.mail.domain.list")
+            MenuNode::new("panel/mail/mail-domains", "hosting.mail.domain.list")
                 .icon("mail")
-                .order(50),
+                .order(10),
         )
+        .section(MenuSection::new("panel/mail", "hosting.mail.menu.mail", "mail").order(50))
         .menu(
-            MenuNode::new("panel/mailboxes", "hosting.mail.mailbox.list")
+            MenuNode::new("panel/mail/mailboxes", "hosting.mail.mailbox.list")
                 .icon("inbox")
-                .order(51),
+                .order(20),
         )
         .within(domains::CREATE, limit::domains)
         .within(mailboxes::CREATE, limit::mailboxes)

@@ -29,6 +29,9 @@
       "list": {
         "title": "Databases"
       },
+      "menu": {
+        "db": "Databases"
+      },
       "name": "Name: a hosting user, an underscore and up to 16 lowercase letters or digits, as in hp_alice_wp",
       "page": {
         "main": "Database"

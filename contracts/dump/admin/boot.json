@@ -136,68 +136,36 @@
       "icon": "server",
       "items": [
         {
-          "path": "panel/users",
-          "label": "hosting.user.list.title",
-          "func": "hosting.user.list",
+          "path": "panel/web",
+          "label": "hosting.site.menu.web",
+          "func": "hosting.site.list",
           "kind": "list",
-          "icon": "users"
+          "icon": "globe",
+          "children": [
+            {
+              "path": "panel/web/sites",
+              "label": "hosting.site.list.title",
+              "func": "hosting.site.list",
+              "kind": "list",
+              "icon": "globe"
+            },
+            {
+              "path": "panel/web/certificates",
+              "label": "hosting.certificate.list.title",
+              "func": "hosting.certificate.list",
+              "kind": "list",
+              "icon": "shield-check",
+              "badge": {
+                "problem": "hosting.certificate.expiring"
+              }
+            }
+          ]
         },
         {
           "path": "panel/files",
           "label": "hosting.file-manager.title",
           "func": "hosting.file-manager",
           "icon": "folder"
-        },
-        {
-          "path": "panel/sites",
-          "label": "hosting.site.list.title",
-          "func": "hosting.site.list",
-          "kind": "list",
-          "icon": "globe"
-        },
-        {
-          "path": "panel/config",
-          "label": "hosting.site.config-editor.title",
-          "func": "hosting.site.config-editor",
-          "icon": "file-code"
-        },
-        {
-          "path": "panel/certificates",
-          "label": "hosting.certificate.list.title",
-          "func": "hosting.certificate.list",
-          "kind": "list",
-          "icon": "shield-check",
-          "badge": {
-            "problem": "hosting.certificate.expiring"
-          }
-        },
-        {
-          "path": "panel/databases",
-          "label": "hosting.database.list.title",
-          "func": "hosting.database.list",
-          "kind": "list",
-          "icon": "database"
-        },
-        {
-          "path": "panel/database-users",
-          "label": "hosting.database.user.list.title",
-          "func": "hosting.database.user.list",
-          "kind": "list",
-          "icon": "key"
-        },
-        {
-          "path": "panel/mail-domains",
-          "label": "hosting.mail.domain.list.title",
-          "func": "hosting.mail.domain.list",
-          "kind": "list",
-          "icon": "mail"
-        },
-        {
-          "path": "panel/mailboxes",
-          "label": "hosting.mail.mailbox.list.title",
-          "func": "hosting.mail.mailbox.list",
-          "kind": "list",
-          "icon": "inbox"
         },
         {
           "path": "panel/ftp",
@@ -207,28 +175,105 @@
           "icon": "upload"
         },
         {
-          "path": "panel/backups",
-          "label": "hosting.backup.list.title",
+          "path": "panel/db",
+          "label": "hosting.database.menu.db",
+          "func": "hosting.database.list",
+          "kind": "list",
+          "icon": "database",
+          "children": [
+            {
+              "path": "panel/db/databases",
+              "label": "hosting.database.list.title",
+              "func": "hosting.database.list",
+              "kind": "list",
+              "icon": "database"
+            },
+            {
+              "path": "panel/db/database-users",
+              "label": "hosting.database.user.list.title",
+              "func": "hosting.database.user.list",
+              "kind": "list",
+              "icon": "key"
+            }
+          ]
+        },
+        {
+          "path": "panel/mail",
+          "label": "hosting.mail.menu.mail",
+          "func": "hosting.mail.domain.list",
+          "kind": "list",
+          "icon": "mail",
+          "children": [
+            {
+              "path": "panel/mail/mail-domains",
+              "label": "hosting.mail.domain.list.title",
+              "func": "hosting.mail.domain.list",
+              "kind": "list",
+              "icon": "mail"
+            },
+            {
+              "path": "panel/mail/mailboxes",
+              "label": "hosting.mail.mailbox.list.title",
+              "func": "hosting.mail.mailbox.list",
+              "kind": "list",
+              "icon": "inbox"
+            }
+          ]
+        },
+        {
+          "path": "panel/backup",
+          "label": "hosting.backup.menu.backup",
           "func": "hosting.backup.list",
           "kind": "list",
-          "icon": "archive"
+          "icon": "archive",
+          "children": [
+            {
+              "path": "panel/backup/backups",
+              "label": "hosting.backup.list.title",
+              "func": "hosting.backup.list",
+              "kind": "list",
+              "icon": "archive"
+            },
+            {
+              "path": "panel/backup/backup-schedules",
+              "label": "hosting.backup.schedule.list.title",
+              "func": "hosting.backup.schedule.list",
+              "kind": "list",
+              "icon": "calendar"
+            }
+          ]
         },
         {
-          "path": "panel/backup-schedules",
-          "label": "hosting.backup.schedule.list.title",
-          "func": "hosting.backup.schedule.list",
+          "path": "panel/users",
+          "label": "hosting.user.list.title",
+          "func": "hosting.user.list",
           "kind": "list",
-          "icon": "calendar"
+          "icon": "users"
         },
         {
-          "path": "panel/services",
-          "label": "hosting.service.list.title",
+          "path": "panel/server",
+          "label": "hosting.service.menu.server",
           "func": "hosting.service.list",
           "kind": "list",
           "icon": "activity",
-          "badge": {
-            "problem": "hosting.service.down"
-          }
+          "children": [
+            {
+              "path": "panel/server/services",
+              "label": "hosting.service.list.title",
+              "func": "hosting.service.list",
+              "kind": "list",
+              "icon": "activity",
+              "badge": {
+                "problem": "hosting.service.down"
+              }
+            },
+            {
+              "path": "panel/server/config",
+              "label": "hosting.site.config-editor.title",
+              "func": "hosting.site.config-editor",
+              "icon": "file-code"
+            }
+          ]
         }
       ]
     },

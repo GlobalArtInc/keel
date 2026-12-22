@@ -1547,6 +1547,9 @@
         "list": {
           "title": "Services"
         },
+        "menu": {
+          "server": "Server"
+        },
         "state": {
           "activating": "Starting",
           "active": "Running",
@@ -1696,6 +1699,9 @@
         "list": {
           "title": "Databases"
         },
+        "menu": {
+          "db": "Databases"
+        },
         "name": "Name: a hosting user, an underscore and up to 16 lowercase letters or digits, as in hp_alice_wp",
         "page": {
           "main": "Database"
@@ -1820,6 +1826,9 @@
         "letsEncrypt": "Request a Let's Encrypt certificate for the domain and its aliases",
         "list": {
           "title": "Sites"
+        },
+        "menu": {
+          "web": "Sites"
         },
         "page": {
           "dns": "DNS",
@@ -2041,6 +2050,9 @@
             "error": "Error",
             "pending": "Pending"
           }
+        },
+        "menu": {
+          "mail": "Mail"
         }
       },
       "backup": {
@@ -2076,6 +2088,9 @@
         },
         "list": {
           "title": "Site backups"
+        },
+        "menu": {
+          "backup": "Backups"
         },
         "page": {
           "main": "Site backup"

@@ -34,6 +34,9 @@
       "list": {
         "title": "Site backups"
       },
+      "menu": {
+        "backup": "Backups"
+      },
       "page": {
         "main": "Site backup"
       },

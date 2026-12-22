@@ -58,14 +58,15 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission(databases::READ, &[Level::User, Level::Reseller])
         .permission(databases::MANAGE, &[Level::User, Level::Reseller])
         .menu(
-            MenuNode::new("panel/databases", "hosting.database.list")
+            MenuNode::new("panel/db/databases", "hosting.database.list")
                 .icon("database")
-                .order(40),
+                .order(10),
         )
+        .section(MenuSection::new("panel/db", "hosting.database.menu.db", "database").order(40))
         .menu(
-            MenuNode::new("panel/database-users", "hosting.database.user.list")
+            MenuNode::new("panel/db/database-users", "hosting.database.user.list")
                 .icon("key")
-                .order(41),
+                .order(20),
         )
         .within(databases::CREATE, limit::databases)
         .within(logins::CREATE, limit::logins)

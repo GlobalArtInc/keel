@@ -79,6 +79,9 @@
       "list": {
         "title": "Sites"
       },
+      "menu": {
+        "web": "Sites"
+      },
       "page": {
         "dns": "DNS",
         "main": "Site",

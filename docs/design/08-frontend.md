@@ -658,7 +658,7 @@ exactly those two for `panel` within that share. M5 closed with two views over 6
   internal read-mode task `hosting.file.apply`, since the transaction never waits for the agent,
   and the view follows it through `task.get`. An upload is one part of at most 32 MiB, marked
   secret; a mode is three octal digits; a listing stops at 5000 entries and says so.
-- `hosting.site.config-editor` (module `hosting_site`, menu node `panel/config`, `Level::Admin`,
+- `hosting.site.config-editor` (module `hosting_site`, menu node `panel/server/config`, a tab of the section `panel/server`, `Level::Admin`,
   feature `panel.web`) edits the overrides of a site's server block and php-fpm pool in
   `phx-code-editor` beside the installed files, read-only, through `hosting.site.config.get` and
   `hosting.site.config.set`. The plan's names `hosting.config.set` and `hosting.config-editor`

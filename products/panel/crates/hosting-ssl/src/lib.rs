@@ -50,9 +50,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission("hosting.certificate.read", &[Level::User, Level::Reseller])
         .permission("hosting.certificate.manage", &[Level::User, Level::Reseller])
         .menu(
-            MenuNode::new("panel/certificates", "hosting.certificate.list")
+            MenuNode::new("panel/web/certificates", "hosting.certificate.list")
                 .icon("shield-check")
-                .order(30)
+                .order(20)
                 .badge(hooks::EXPIRING),
         )
         .within(SITE_DELETE, move |call| {

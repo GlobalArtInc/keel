@@ -53,7 +53,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .menu(
             MenuNode::new("panel/ftp", "hosting.ftp.list")
                 .icon("upload")
-                .order(60),
+                .order(30),
         )
         .within(SITE_EDIT, move |call| {
             lifecycle::follow_site(call, Arc::clone(&following))

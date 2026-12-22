@@ -73,14 +73,20 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission(READ, &[Level::User, Level::Reseller])
         .permission(MANAGE, &[Level::User, Level::Reseller])
         .menu(
-            MenuNode::new("panel/backups", functions::LIST)
+            MenuNode::new("panel/backup/backups", functions::LIST)
                 .icon("archive")
-                .order(70),
+                .order(10),
+        )
+        .section(
+            MenuSection::new("panel/backup", "hosting.backup.menu.backup", "archive").order(60),
         )
         .menu(
-            MenuNode::new("panel/backup-schedules", "hosting.backup.schedule.list")
-                .icon("calendar")
-                .order(71),
+            MenuNode::new(
+                "panel/backup/backup-schedules",
+                "hosting.backup.schedule.list",
+            )
+            .icon("calendar")
+            .order(20),
         )
         .within(SITE_DELETE, lifecycle::forget_sites)
         .contribute(lifecycle::contribution())

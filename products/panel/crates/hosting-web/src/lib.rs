@@ -64,20 +64,21 @@ fn init(r: &mut Registrar) -> Result<()> {
             config::VIEW,
             ViewSpec::new(Level::Admin)
                 .menu(
-                    MenuNode::new("panel/config", config::VIEW)
+                    MenuNode::new("panel/server/config", config::VIEW)
                         .label("hosting.site.config-editor.title")
                         .icon("file-code")
-                        .order(25),
+                        .order(20),
                 )
                 .needs([FEATURE]),
         )
         .permission("hosting.site.read", &[Level::User, Level::Reseller])
         .permission("hosting.site.manage", &[Level::User, Level::Reseller])
         .menu(
-            MenuNode::new("panel/sites", "hosting.site.list")
+            MenuNode::new("panel/web/sites", "hosting.site.list")
                 .icon("globe")
-                .order(20),
+                .order(10),
         )
+        .section(MenuSection::new("panel/web", "hosting.site.menu.web", "globe").order(10))
         .within("hosting.site.create", limit::enforce)
         .within("hosting.user.delete", limit::refuse_busy_users)
         .contribute(

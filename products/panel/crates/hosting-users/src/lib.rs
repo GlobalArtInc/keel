@@ -61,7 +61,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                     MenuNode::new("panel/files", files::VIEW)
                         .label("hosting.file-manager.title")
                         .icon("folder")
-                        .order(15),
+                        .order(20),
                 )
                 .needs([FEATURE]),
         )
@@ -72,7 +72,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .menu(
             MenuNode::new("panel/users", "hosting.user.list")
                 .icon("users")
-                .order(10),
+                .order(70),
         )
         .within("hosting.user.create", limit::enforce)
         .contribute(

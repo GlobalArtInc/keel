@@ -91,6 +91,9 @@
           "error": "Error",
           "pending": "Pending"
         }
+      },
+      "menu": {
+        "mail": "Mail"
       }
     }
   }

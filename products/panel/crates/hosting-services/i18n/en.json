@@ -22,6 +22,9 @@
       "list": {
         "title": "Services"
       },
+      "menu": {
+        "server": "Server"
+      },
       "state": {
         "activating": "Starting",
         "active": "Running",

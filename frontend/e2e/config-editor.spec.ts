@@ -37,9 +37,10 @@ keelTest.describe('the configuration editor', { tag: TAG }, () => {
       const domain = variable(SITE_VARIABLE);
       const directive = variable(DIRECTIVE_VARIABLE);
       await keel.asAdmin();
+      await page.locator('phx-sidebar').getByRole('link', { name: 'Server', exact: true }).click();
       await page
-        .locator('phx-sidebar')
-        .getByRole('link', { name: 'Site configuration', exact: true })
+        .locator('phx-tab-group.section-tabs')
+        .getByRole('tab', { name: 'Site configuration', exact: true })
         .click();
       await expect(page).toHaveURL(/\/f\/hosting\.site\.config-editor$/);
       await view(page).locator('phx-select').getByRole('combobox').click();

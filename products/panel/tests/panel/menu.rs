@@ -1,0 +1,96 @@
+use keel::prelude::*;
+use keel_testkit::{Who, tokio};
+
+use crate::support::{Site, panel};
+
+type Item = (String, Vec<String>);
+
+fn items_of(boot: &Value, group: &str) -> Vec<Item> {
+    let text = |value: &Value| value.as_str().expect("a string").to_owned();
+    boot["menu"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .find(|candidate| candidate["id"] == group)
+        .expect("the group is in the menu")["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| {
+            let tabs = item["children"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|tab| text(&tab["path"]))
+                .collect();
+            (text(&item["path"]), tabs)
+        })
+        .collect()
+}
+
+fn expected(items: &[(&str, &[&str])]) -> Vec<Item> {
+    items
+        .iter()
+        .map(|(path, tabs)| {
+            (
+                (*path).to_owned(),
+                tabs.iter().map(|tab| (*tab).to_owned()).collect(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_panel_menu_gathers_the_screens_into_sections_and_a_user_never_sees_the_server_section()
+{
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let http = harness.http().await;
+    let mut seen = Vec::new();
+    for who in [Who::Admin, Who::A1] {
+        let answer = http.get(who, "/api/v1/boot").await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        seen.push(items_of(&answer.json(), "panel"));
+    }
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+    let [admin, user]: [Vec<Item>; 2] = seen.try_into().expect("two menus");
+    assert_eq!(
+        admin,
+        expected(&[
+            ("panel/web", &["panel/web/sites", "panel/web/certificates"]),
+            ("panel/files", &[]),
+            ("panel/ftp", &[]),
+            (
+                "panel/db",
+                &["panel/db/databases", "panel/db/database-users"]
+            ),
+            (
+                "panel/mail",
+                &["panel/mail/mail-domains", "panel/mail/mailboxes"]
+            ),
+            (
+                "panel/backup",
+                &["panel/backup/backups", "panel/backup/backup-schedules"]
+            ),
+            ("panel/users", &[]),
+            (
+                "panel/server",
+                &["panel/server/services", "panel/server/config"]
+            ),
+        ])
+    );
+    let paths: Vec<&str> = user.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "panel/web",
+            "panel/files",
+            "panel/ftp",
+            "panel/db",
+            "panel/mail",
+            "panel/backup",
+            "panel/users"
+        ]
+    );
+}
