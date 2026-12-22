@@ -773,7 +773,7 @@ async fn keel_product_functions_list_every_manifest_and_edit_the_enabled_set() {
     assert_eq!(listed["total"], json!(1));
     assert_eq!(
         listed["data"],
-        json!([{ "id": "probe", "name": "product.probe.brand", "version": "0.1.0", "state": "disabled",
+        json!([{ "id": "probe", "name": "Probe", "version": "0.1.0", "state": "disabled",
                  "enabledAt": null, "enabledBy": null, "modules": ["probe"] }])
     );
     assert_eq!(
@@ -798,6 +798,25 @@ async fn keel_product_functions_list_every_manifest_and_edit_the_enabled_set() {
             .await,
         json!({ "id": "probe", "state": "enabled", "changed": false, "restart": false })
     );
+    let mut russian = owner();
+    russian.lang = "ru".into();
+    let localised = bench
+        .call(russian, "keel.product.list", json!({}))
+        .await
+        .data()
+        .cloned()
+        .expect("the list answers");
+    assert_eq!(localised["data"][0]["id"], json!("probe"));
+    assert_eq!(localised["data"][0]["name"], json!("ru:Probe"));
+    let mut unknown = owner();
+    unknown.lang = "de".into();
+    let fallback = bench
+        .call(unknown, "keel.product.list", json!({}))
+        .await
+        .data()
+        .cloned()
+        .expect("the list answers");
+    assert_eq!(fallback["data"][0]["name"], json!("Probe"));
     let listed = bench.as_owner("keel.product.list", json!({})).await;
     assert_eq!(listed["data"][0]["state"], json!("enabled"));
     assert_eq!(listed["data"][0]["enabledAt"], json!(enabled_at));

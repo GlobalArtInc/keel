@@ -1,6 +1,7 @@
 use futures::StreamExt;
 use keel_sdk::FunctionBuilder;
 use keel_sdk::prelude::*;
+use keel_sdk::system::Features;
 use keel_sdk::types::{FilterOp, FilterValue};
 
 use crate::doctor::{Database, Handle, Status};
@@ -27,7 +28,7 @@ pub(super) struct CheckRow {
 #[derive(Deserialize, Serialize, JsonSchema)]
 pub(super) struct LogsTail {
     #[serde(default)]
-    #[schemars(range(min = 1, max = 10_000))]
+    #[schemars(range(min = 1, max = 10_000), extend("x-ui" = json!({ "unlimited": false }), "default" = json!(DEFAULT_TAIL)))]
     pub(super) limit: Option<u32>,
     #[serde(default)]
     pub(super) level: Option<LogLevel>,
@@ -90,7 +91,10 @@ pub(super) fn doctor_run() -> FunctionDef {
                 .db()
                 .connection()
                 .ok_or_else(|| KeelError::unavailable(ERROR_READ))?;
-            let report = doctor.run(&Database::Connected(db)).await;
+            let features = call.require::<dyn Features>().ok();
+            let report = doctor
+                .run_with(&Database::Connected(db), features.as_deref())
+                .await;
             let rows: Vec<CheckRow> = report
                 .checks
                 .into_iter()

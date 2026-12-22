@@ -43,7 +43,11 @@
         ],
         "format": "uint32",
         "minimum": 60,
-        "maximum": 86400
+        "maximum": 86400,
+        "x-ui": {
+          "unlimited": false
+        },
+        "default": 600
       }
     },
     "$defs": {

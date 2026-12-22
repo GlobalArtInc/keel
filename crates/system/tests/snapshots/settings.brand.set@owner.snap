@@ -40,7 +40,10 @@ info:
         ],
         "format": "uint16",
         "minimum": 0,
-        "maximum": 359
+        "maximum": 359,
+        "x-ui": {
+          "unlimited": false
+        }
       },
       "chroma": {
         "type": [
@@ -49,7 +52,10 @@ info:
         ],
         "format": "double",
         "minimum": 0.0,
-        "maximum": 0.4
+        "maximum": 0.4,
+        "x-ui": {
+          "unlimited": false
+        }
       }
     },
     "required": [

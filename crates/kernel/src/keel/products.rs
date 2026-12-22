@@ -83,7 +83,7 @@ pub fn list() -> FunctionDef {
             let rows: Vec<ProductRow> = composed
                 .manifests()
                 .iter()
-                .map(|manifest| row(manifest, &enabled))
+                .map(|manifest| row(manifest, &enabled, &call.principal().lang))
                 .collect();
             let total = rows.len() as u64;
             Ok(Page::new(rows, total))
@@ -113,11 +113,11 @@ pub fn disable() -> FunctionDef {
         })
 }
 
-fn row(manifest: &ProductManifest, enabled: &EnabledSet) -> ProductRow {
+fn row(manifest: &ProductManifest, enabled: &EnabledSet, lang: &str) -> ProductRow {
     let record = enabled.get(manifest.id);
     ProductRow {
         id: manifest.id.to_owned(),
-        name: manifest.name.to_owned(),
+        name: products::brand(manifest, lang),
         version: manifest.version.to_owned(),
         state: match record {
             Some(_) => ProductState::Enabled,

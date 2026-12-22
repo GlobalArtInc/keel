@@ -14298,7 +14298,10 @@
                     "format": "uint32",
                     "minimum": 1,
                     "maximum": 10000,
-                    "default": null
+                    "default": 200,
+                    "x-ui": {
+                      "unlimited": false
+                    }
                   },
                   "level": {
                     "anyOf": [
@@ -18345,7 +18348,11 @@
                     ],
                     "format": "uint32",
                     "minimum": 60,
-                    "maximum": 86400
+                    "maximum": 86400,
+                    "x-ui": {
+                      "unlimited": false
+                    },
+                    "default": 600
                   }
                 }
               }
@@ -19006,7 +19013,10 @@
                     ],
                     "format": "uint16",
                     "minimum": 0,
-                    "maximum": 359
+                    "maximum": 359,
+                    "x-ui": {
+                      "unlimited": false
+                    }
                   },
                   "chroma": {
                     "type": [
@@ -19015,7 +19025,10 @@
                     ],
                     "format": "double",
                     "minimum": 0.0,
-                    "maximum": 0.4
+                    "maximum": 0.4,
+                    "x-ui": {
+                      "unlimited": false
+                    }
                   }
                 },
                 "required": [
@@ -25721,7 +25734,10 @@
             ],
             "format": "uint16",
             "minimum": 0,
-            "maximum": 65535
+            "maximum": 65535,
+            "x-ui": {
+              "unlimited": false
+            }
           },
           "weight": {
             "type": [
@@ -25730,7 +25746,10 @@
             ],
             "format": "uint16",
             "minimum": 0,
-            "maximum": 65535
+            "maximum": 65535,
+            "x-ui": {
+              "unlimited": false
+            }
           },
           "port": {
             "type": [
@@ -25739,7 +25758,10 @@
             ],
             "format": "uint16",
             "minimum": 0,
-            "maximum": 65535
+            "maximum": 65535,
+            "x-ui": {
+              "unlimited": false
+            }
           }
         },
         "required": [

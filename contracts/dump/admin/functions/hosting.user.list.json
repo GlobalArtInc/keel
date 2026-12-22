@@ -137,7 +137,7 @@
       },
       {
         "key": "uid",
-        "type": "number"
+        "type": "text"
       },
       {
         "key": "home",

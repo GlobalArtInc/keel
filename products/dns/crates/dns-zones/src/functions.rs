@@ -168,7 +168,7 @@ pub(crate) fn list() -> FunctionDef {
                     .filter_options([zone::STATE_PENDING, zone::STATE_ACTIVE, zone::STATE_ERROR]),
             )
             .column(Column::new("suspended", ColumnType::Boolean))
-            .column(Column::new("serial", ColumnType::Number))
+            .column(Column::new("serial", ColumnType::Text))
             .column(Column::new("error", ColumnType::Text))
             .column(Column::new("updatedAt", ColumnType::Datetime).sortable())
             .column(

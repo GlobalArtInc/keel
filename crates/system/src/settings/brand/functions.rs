@@ -32,9 +32,9 @@ pub struct BrandSet {
     pub host: String,
     #[schemars(length(max = NAME_MAX_LEN))]
     pub name: Option<String>,
-    #[schemars(range(max = HUE_MAX))]
+    #[schemars(range(max = HUE_MAX), extend("x-ui" = json!({ "unlimited": false })))]
     pub hue: Option<u16>,
-    #[schemars(range(min = 0.0, max = CHROMA_MAX))]
+    #[schemars(range(min = 0.0, max = CHROMA_MAX), extend("x-ui" = json!({ "unlimited": false })))]
     pub chroma: Option<f64>,
 }
 

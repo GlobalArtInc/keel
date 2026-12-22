@@ -208,7 +208,7 @@
       "part_unknown": "The part {part} matches no file field",
       "peer": "A neighbouring product did not answer",
       "permission": "The permission {permission} is required",
-      "principal_not_found": "The principal {login} does not exist",
+      "principal_not_found": "The user {login} does not exist",
       "query_not_json": "The parameter {parameter} is not JSON",
       "query_not_object": "The parameter {parameter} is not a JSON object",
       "rate_limited": "Too many requests",
@@ -293,7 +293,7 @@
     "principal": {
       "account": "Account",
       "action": {
-        "create": "New principal",
+        "create": "New user",
         "edit": "Edit"
       },
       "column": {
@@ -307,18 +307,18 @@
         "state": "State"
       },
       "create": {
-        "title": "New principal"
+        "title": "New user"
       },
-      "empty": "No principals yet",
+      "empty": "No users yet",
       "error": {
-        "account_unknown": "The stored account {account} of principal {id} is not a ULID",
-        "external_taken": "The external id {externalId} of {origin} belongs to a principal outside your reach",
-        "id_unknown": "The stored id {id} of a principal is not a ULID",
+        "account_unknown": "The stored account {account} of user {id} is not a ULID",
+        "external_taken": "The external id {externalId} of {origin} belongs to a user outside your reach",
+        "id_unknown": "The stored id {id} of a user is not a ULID",
         "level_above_caller": "The level {level} is above your own",
-        "level_account": "A principal of level {level} cannot belong to an account of kind {kind}",
-        "level_guest": "A principal cannot have the guest level",
-        "level_unknown": "The stored level {level} of principal {id} is not on the ladder",
-        "login_exists": "A principal with this login exists"
+        "level_account": "A user of level {level} cannot belong to an account of kind {kind}",
+        "level_guest": "A user cannot have the guest level",
+        "level_unknown": "The stored level {level} of user {id} is not on the ladder",
+        "login_exists": "A user with this login exists"
       },
       "lang": "Language",
       "level": "Level",
@@ -327,7 +327,7 @@
       },
       "login": "Login",
       "page": {
-        "main": "Principal"
+        "main": "User"
       },
       "role": "Role",
       "state": {
@@ -335,7 +335,7 @@
         "suspended": "Suspended"
       },
       "update": {
-        "title": "Principal"
+        "title": "User"
       }
     },
     "product": {
@@ -418,10 +418,10 @@
         "version": "Version"
       },
       "act_as": {
-        "empty": "No principal matches",
+        "empty": "No user matches",
         "enter": "Enter",
         "search": "Search by login",
-        "title": "Act as a principal"
+        "title": "Act as a user"
       },
       "acting_as": {
         "banner": "You are acting as {login}",
@@ -590,7 +590,7 @@
     }
   },
   "menu": {
-    "access": "Users and access",
+    "access": "Access",
     "monitor": "Monitoring",
     "system": "System"
   },

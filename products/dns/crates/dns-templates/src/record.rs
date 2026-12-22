@@ -29,10 +29,13 @@ pub(crate) struct TemplateRecord {
     #[schemars(range(min = 60, max = 604_800))]
     pub(crate) ttl: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-ui" = json!({ "unlimited": false })))]
     pub(crate) priority: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-ui" = json!({ "unlimited": false })))]
     pub(crate) weight: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-ui" = json!({ "unlimited": false })))]
     pub(crate) port: Option<u16>,
 }
 

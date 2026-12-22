@@ -57,7 +57,7 @@ pub(super) struct PairCodeIssue {
     level: Option<Level>,
     #[serde(default)]
     on_behalf: bool,
-    #[schemars(range(min = TTL_MIN, max = TTL_MAX))]
+    #[schemars(range(min = TTL_MIN, max = TTL_MAX), extend("x-ui" = json!({ "unlimited": false }), "default" = json!(TTL_DEFAULT)))]
     ttl: Option<u32>,
 }
 
@@ -603,6 +603,15 @@ pub(super) fn link() -> FunctionDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ttl_field_cannot_be_unlimited_and_offers_the_default_the_code_uses() {
+        let schema = serde_json::to_value(keel_sdk::schemars::schema_for!(PairCodeIssue)).unwrap();
+        let ttl = &schema["properties"]["ttl"];
+        assert_eq!(ttl["x-ui"], json!({ "unlimited": false }));
+        assert_eq!(ttl["default"], json!(TTL_DEFAULT));
+        assert_eq!(ttl["maximum"], json!(TTL_MAX));
+    }
 
     #[test]
     fn a_neighbour_one_protocol_apart_is_compatible_and_two_apart_is_not() {

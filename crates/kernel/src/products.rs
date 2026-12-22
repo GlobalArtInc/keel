@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::kv;
+use crate::loader::REQUIRED_LANGUAGE;
+use crate::loader::i18n::find;
 use crate::storage::lock;
 
 pub(crate) const KEY: &str = "products";
@@ -42,6 +44,21 @@ impl Composed {
             .copied()
             .find(|manifest| manifest.id == id)
     }
+}
+
+pub(crate) fn brand(manifest: &ProductManifest, lang: &str) -> String {
+    [lang, REQUIRED_LANGUAGE]
+        .into_iter()
+        .find_map(|candidate| translated(manifest, candidate))
+        .unwrap_or_else(|| manifest.name.to_owned())
+}
+
+fn translated(manifest: &ProductManifest, lang: &str) -> Option<String> {
+    let (_, json) = manifest.i18n.iter().find(|(known, _)| *known == lang)?;
+    let Value::Object(messages) = serde_json::from_str::<Value>(json).ok()? else {
+        return None;
+    };
+    find(&messages, manifest.name)?.as_str().map(str::to_owned)
 }
 
 #[derive(Debug, thiserror::Error)]

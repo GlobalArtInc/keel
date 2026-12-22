@@ -210,7 +210,7 @@
         "part_unknown": "The part {part} matches no file field",
         "peer": "A neighbouring product did not answer",
         "permission": "The permission {permission} is required",
-        "principal_not_found": "The principal {login} does not exist",
+        "principal_not_found": "The user {login} does not exist",
         "query_not_json": "The parameter {parameter} is not JSON",
         "query_not_object": "The parameter {parameter} is not a JSON object",
         "rate_limited": "Too many requests",
@@ -295,7 +295,7 @@
       "principal": {
         "account": "Account",
         "action": {
-          "create": "New principal",
+          "create": "New user",
           "edit": "Edit"
         },
         "column": {
@@ -309,18 +309,18 @@
           "state": "State"
         },
         "create": {
-          "title": "New principal"
+          "title": "New user"
         },
-        "empty": "No principals yet",
+        "empty": "No users yet",
         "error": {
-          "account_unknown": "The stored account {account} of principal {id} is not a ULID",
-          "external_taken": "The external id {externalId} of {origin} belongs to a principal outside your reach",
-          "id_unknown": "The stored id {id} of a principal is not a ULID",
+          "account_unknown": "The stored account {account} of user {id} is not a ULID",
+          "external_taken": "The external id {externalId} of {origin} belongs to a user outside your reach",
+          "id_unknown": "The stored id {id} of a user is not a ULID",
           "level_above_caller": "The level {level} is above your own",
-          "level_account": "A principal of level {level} cannot belong to an account of kind {kind}",
-          "level_guest": "A principal cannot have the guest level",
-          "level_unknown": "The stored level {level} of principal {id} is not on the ladder",
-          "login_exists": "A principal with this login exists"
+          "level_account": "A user of level {level} cannot belong to an account of kind {kind}",
+          "level_guest": "A user cannot have the guest level",
+          "level_unknown": "The stored level {level} of user {id} is not on the ladder",
+          "login_exists": "A user with this login exists"
         },
         "lang": "Language",
         "level": "Level",
@@ -329,7 +329,7 @@
         },
         "login": "Login",
         "page": {
-          "main": "Principal"
+          "main": "User"
         },
         "role": "Role",
         "state": {
@@ -337,7 +337,7 @@
           "suspended": "Suspended"
         },
         "update": {
-          "title": "Principal"
+          "title": "User"
         }
       },
       "product": {
@@ -420,10 +420,10 @@
           "version": "Version"
         },
         "act_as": {
-          "empty": "No principal matches",
+          "empty": "No user matches",
           "enter": "Enter",
           "search": "Search by login",
-          "title": "Act as a principal"
+          "title": "Act as a user"
         },
         "acting_as": {
           "banner": "You are acting as {login}",
@@ -592,7 +592,7 @@
       }
     },
     "menu": {
-      "access": "Users and access",
+      "access": "Access",
       "monitor": "Monitoring",
       "system": "System",
       "demo": "Demo",
@@ -722,8 +722,8 @@
         "errorKey": "Error",
         "function": "Function",
         "ip": "Address",
-        "principalId": "Principal id",
-        "principalLogin": "Principal",
+        "principalId": "User id",
+        "principalLogin": "User",
         "requestId": "Request",
         "status": "Outcome",
         "subject": "Subject",
@@ -744,7 +744,7 @@
     "auth": {
       "address": {
         "current": "Current password",
-        "principal": "Principal",
+        "principal": "User",
         "set": {
           "title": "Set the email address"
         },
@@ -761,10 +761,10 @@
         "credentials": "The login or the password is wrong",
         "current_required": "The current password is required",
         "entropy": "The system gave no randomness",
-        "external_id": "Only a neighbouring installation names a principal by its external id",
+        "external_id": "Only a neighbouring installation names a user by its external id",
         "grant_id": "The stored id {id} of a grant is not a ULID",
         "grant_not_held": "You cannot grant {key}: you do not hold it yourself",
-        "grant_principal": "The grant {id} names a principal {principal} that cannot be read",
+        "grant_principal": "The grant {id} names a user {principal} that cannot be read",
         "handover": "Only a neighbouring installation acting for its customer hands that customer over with a login key",
         "hashing": "The password could not be processed",
         "http_only": "Signing in is possible over HTTP only",
@@ -774,12 +774,12 @@
         "ip_rule_net": "The stored network {net} of rule {id} cannot be read",
         "key": "The login key is not valid; it may have been used or expired",
         "key_issuer": "The login key names an issuer that cannot be read",
-        "key_principal": "The login key names a principal that cannot be read",
-        "key_target": "Name the principal either by its id or by its external id, not both",
+        "key_principal": "The login key names a user that cannot be read",
+        "key_target": "Name the user either by its id or by its external id, not both",
         "locked": "Signing in is locked for this login from your address; try again later",
         "method_unknown": "The login method {method} is not available",
-        "not_below": "The password of a principal at level {level} cannot be set by a caller at level {caller}",
-        "not_delegated": "You are not acting as another principal",
+        "not_below": "The password of a user at level {level} cannot be set by a caller at level {caller}",
+        "not_delegated": "You are not acting as another user",
         "not_started": "The auth module has not started",
         "password_login": "The password must differ from the login",
         "password_short": "The password must be at least {min} characters long",
@@ -790,21 +790,21 @@
         "session_account": "The session names an account that cannot be read",
         "session_actor": "The session names an actor that cannot be read",
         "session_only": "This call needs a session",
-        "session_principal": "The session names a principal that cannot be read",
+        "session_principal": "The session names a user that cannot be read",
         "shell_url": "The shell address is not set, so no confirmation link can be mailed; ask the administrator to set auth.shell_url",
-        "su_nested": "You are already acting as another principal; return first",
+        "su_nested": "You are already acting as another user; return first",
         "token_expires_past": "The expiry must lie in the future",
         "token_level": "The level ceiling {level} must lie between service and your level {caller}",
         "token_level_unknown": "The stored level {level} of token {id} is not on the ladder",
         "token_mask": "The mask {mask} is neither a function name nor a prefix ending in .*",
         "token_net": "The stored network {net} of a token cannot be read",
-        "token_owner": "The owner has no tokens; create one as a stored principal",
-        "token_principal": "The link names a principal that cannot be read",
+        "token_owner": "The owner has no tokens; create one as a stored user",
+        "token_principal": "The link names a user that cannot be read",
         "token_scope": "A token cannot be wider than the scope it is created under",
         "totp_enrolled": "A second factor is already enrolled; disable it first",
         "totp_not_enrolled": "No second factor is being set up",
         "totp_owner": "The owner has no second factor; it signs in over the socket",
-        "totp_principal": "The second factor names a principal that cannot be read",
+        "totp_principal": "The second factor names a user that cannot be read",
         "totp_secret": "The stored second factor cannot be read",
         "unknown_permission": "The permission {key} is not registered on this installation",
         "verify_token": "The confirmation link is not valid any more; set the address again"
@@ -818,9 +818,9 @@
           "accountId": "Account",
           "granted": "Decision",
           "key": "Permission",
-          "principalLogin": "Principal"
+          "principalLogin": "User"
         },
-        "empty": "No stored grants: every principal holds the defaults of its level",
+        "empty": "No stored grants: every user holds the defaults of its level",
         "granted": "Granted",
         "granted.false": "Denied",
         "granted.true": "Granted",
@@ -828,7 +828,7 @@
         "list": {
           "title": "Permission grants"
         },
-        "principal": "Principal",
+        "principal": "User",
         "set": {
           "title": "Grant or deny a permission"
         }
@@ -861,7 +861,7 @@
           "title": "Issue a one-time login key"
         },
         "key": "Login key",
-        "principal": "Principal",
+        "principal": "User",
         "redeem": {
           "title": "Sign in with a login key"
         },
@@ -880,7 +880,7 @@
       "password": "Password",
       "password.current": "Current password",
       "password.password": "New password",
-      "password.principal": "Principal",
+      "password.principal": "User",
       "password.reset.confirm.title": "Choose a new password",
       "password.reset.login": "Login",
       "password.reset.password": "New password",
@@ -914,8 +914,8 @@
         "exit": {
           "title": "Return to your own session"
         },
-        "principal": "Principal",
-        "title": "Act as a principal"
+        "principal": "User",
+        "title": "Act as a user"
       },
       "token": {
         "action": {
@@ -943,7 +943,7 @@
         },
         "name": "Name",
         "scope": "Scope",
-        "scope.full": "Everything the principal may call",
+        "scope.full": "Everything the user may call",
         "scope.read_only": "Read only",
         "token": "Token"
       },
@@ -959,7 +959,7 @@
         "enroll": {
           "title": "Set up a second factor"
         },
-        "principal": "Principal",
+        "principal": "User",
         "recoveryCodes": "Recovery codes",
         "verify": {
           "title": "Enter the code"
@@ -1119,7 +1119,7 @@
         "message_gone": "The notification {id} no longer exists",
         "no_address": "The recipient has no email address to mail",
         "no_channel": "No enabled email channel can carry the mail",
-        "principal_unknown": "The recipient is not a known principal",
+        "principal_unknown": "The recipient is not a known user",
         "severity": "The stored severity {severity} of the problem {id} is unknown",
         "template_missing": "No mail template renders {id}",
         "template_placeholder": "The {part} of the mail template {id} in {lang} carries the placeholder {found}; placeholders are written with single braces",
@@ -1272,7 +1272,7 @@
         "level": "The setting {key} is at level {level}, above your level {caller}",
         "not_started": "The settings module has not started",
         "pref_columns": "The columns preference is an object whose members list column keys, at most 64 keys of 64 characters each, within 4 KiB",
-        "pref_columns_many": "At most {max} columns preferences are kept per principal",
+        "pref_columns_many": "At most {max} columns preferences are kept per user",
         "pref_dashboard": "The dashboard layout is an object with an order and a hidden list, each of at most 64 function names",
         "pref_key": "The preference {key} is not one of lang, tz, theme, dashboard.layout or columns.<function>",
         "pref_lang": "The language {lang} is not served by this installation",
@@ -2147,7 +2147,7 @@
         "closed": "The service {externalId} of the kind {kind} is closed",
         "exists": "The service {externalId} of the kind {kind} is already open",
         "kind": "The service kind {kind} cannot be offered: {reason}",
-        "no_principal": "The account {accountId} of the service holds no principal to sign in as",
+        "no_principal": "The account {accountId} of the service holds no user to sign in as",
         "not_found": "There is no service {externalId} of the kind {kind}",
         "period": "The period must end after it starts",
         "stored": "The stored service {id} cannot be read ({member})"
@@ -2176,7 +2176,7 @@
         "not_found": "The task does not exist",
         "not_local": "The task runs on another node and cannot be cancelled from here",
         "not_running": "The task worker has not started",
-        "principal": "The stored principal of task {id} cannot be read",
+        "principal": "The stored user of task {id} cannot be read",
         "state": "The stored state {state} of task {id} is unknown"
       },
       "id": "Task",
@@ -2507,7 +2507,7 @@
         "not_started": "The peers module has not started",
         "origin": "The origin {origin} does not name the calling installation",
         "paired": "The installation {instanceId} is already paired with this one",
-        "principal": "The link {id} names no principal that can be read",
+        "principal": "The link {id} names no user that can be read",
         "proof": "The installation at {url} does not prove that it holds the instance key pinned for {instanceId}",
         "protocol": "The other installation speaks protocol {protocol}, and this one supports {supported} and its neighbours",
         "query": "The query parameter {name} is malformed",
@@ -2520,7 +2520,7 @@
         "url": "{url} is not an http or https address without credentials, query or fragment"
       },
       "expiresAt": "Expires",
-      "identity": "Source of identity: apply its account and principal changes to the customers it synced here",
+      "identity": "Source of identity: apply its account and user changes to the customers it synced here",
       "level": "Level ceiling",
       "list": {
         "title": "Peers"

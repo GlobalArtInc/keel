@@ -165,7 +165,7 @@
       },
       {
         "key": "serial",
-        "type": "number"
+        "type": "text"
       },
       {
         "key": "error",

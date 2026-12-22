@@ -1,6 +1,7 @@
 mod certificate;
 mod database;
 mod files;
+mod license;
 mod units;
 
 use std::fmt;
@@ -9,7 +10,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use keel_sdk::KeelError;
+use keel_sdk::system::Features;
+use keel_sdk::{KeelError, ProductManifest};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::net::UnixStream;
@@ -61,7 +63,6 @@ pub const CHECKS: [&str; 14] = [
 
 const ERROR_NOT_STARTED: &str = "keel.error.doctor_not_started";
 const AGENT_TIMEOUT: Duration = Duration::from_secs(3);
-const LICENSE_STUB: &str = "not required; the license module arrives with M5";
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -229,6 +230,7 @@ pub struct Doctor {
     config_file: PathBuf,
     tls: Tls,
     carried: Vec<String>,
+    enabled: Vec<&'static ProductManifest>,
     ledgers: Vec<Ledger>,
     host_in_use: bool,
     layout: Layout,
@@ -279,6 +281,7 @@ impl Doctor {
                 .iter()
                 .map(|bundle| bundle.id.to_owned())
                 .collect(),
+            enabled: graph.products().to_vec(),
             ledgers: ledgers_of(graph),
             host_in_use: graph.ids().contains(&HOST_MODULE),
             layout,
@@ -291,6 +294,14 @@ impl Doctor {
     }
 
     pub async fn run(&self, database: &Database<'_>) -> Report {
+        self.run_with(database, None).await
+    }
+
+    pub async fn run_with(
+        &self,
+        database: &Database<'_>,
+        features: Option<&dyn Features>,
+    ) -> Report {
         let now = self.clock.now();
         let checks = vec![
             files::data_dir(&self.data_dir),
@@ -302,7 +313,7 @@ impl Doctor {
             database::server(database).await,
             database::migrations(database, &self.ledgers).await,
             self.agent().await,
-            Check::ok(LICENSE, LICENSE_STUB),
+            license::check(&self.enabled, features),
             files::space(&self.data_dir, &self.layout.opt),
             database::products(database, &self.carried).await,
             database::orphans(database).await,
@@ -421,7 +432,7 @@ mod tests {
             at,
             version: "0.1.0".into(),
             checks: vec![
-                Check::ok(LICENSE, LICENSE_STUB),
+                Check::ok(LICENSE, "no license key installed"),
                 Check::warn(ORPHANS, "note is orphaned"),
             ],
         };
@@ -435,7 +446,7 @@ mod tests {
         assert!(report.check(UNITS).is_none());
         let text = report.render();
         assert!(
-            text.starts_with("ok    license      not required"),
+            text.starts_with("ok    license      no license key"),
             "{text}"
         );
         assert!(

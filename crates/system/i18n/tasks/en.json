@@ -22,7 +22,7 @@
       "not_found": "The task does not exist",
       "not_local": "The task runs on another node and cannot be cancelled from here",
       "not_running": "The task worker has not started",
-      "principal": "The stored principal of task {id} cannot be read",
+      "principal": "The stored user of task {id} cannot be read",
       "state": "The stored state {state} of task {id} is unknown"
     },
     "id": "Task",

@@ -93,7 +93,7 @@ pub(crate) fn list() -> FunctionDef {
                         user::STATE_ERROR,
                     ]),
             )
-            .column(Column::new("uid", ColumnType::Number))
+            .column(Column::new("uid", ColumnType::Text))
             .column(Column::new("home", ColumnType::Text))
             .column(Column::new("shell", ColumnType::Boolean))
             .column(Column::new("error", ColumnType::Text))

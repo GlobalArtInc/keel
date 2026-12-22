@@ -13,8 +13,8 @@
       "version": "Version"
     },
     "confirm": {
-      "disable": "Disable the plugin {id}? The service restarts without it; its principal and its stored data stay in place, and it can be enabled again.",
-      "enable": "Enable the plugin {id}? The service restarts to load it, and its principal holds the level its manifest asks for."
+      "disable": "Disable the plugin {id}? The service restarts without it; its user and its stored data stay in place, and it can be enabled again.",
+      "enable": "Enable the plugin {id}? The service restarts to load it, and its user holds the level its manifest asks for."
     },
     "empty": "No plugin is installed in the plugins directory",
     "error": {
