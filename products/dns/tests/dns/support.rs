@@ -69,11 +69,11 @@ impl Site {
         )
     }
 
-    fn section(&self) -> Value {
+    fn section(&self, nameserver: &str) -> Value {
         json!({
             "zones_dir": self.path("zones").display().to_string(),
             "include_dir": self.path("named").display().to_string(),
-            "nameserver": NAMESERVER,
+            "nameserver": nameserver,
             "hostmaster": "hostmaster.example.net",
         })
     }
@@ -109,13 +109,17 @@ pub(crate) async fn dns(site: &Site) -> Harness {
 }
 
 pub(crate) fn composed(site: &Site) -> Builder {
+    serving_as(site, NAMESERVER)
+}
+
+pub(crate) fn serving_as(site: &Site, nameserver: &str) -> Builder {
     Harness::new()
         .product(&keel_dns::MANIFEST)
         .module(&keel_system::tasks::MODULE)
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::notify::MODULE)
         .module(&keel_system::stats::MODULE)
-        .section("dns", site.section())
+        .section("dns", site.section(nameserver))
         .agent(&site.policy())
 }
 
@@ -174,6 +178,10 @@ pub(crate) async fn run_poll(harness: &Harness) {
 }
 
 pub(crate) async fn run_job(harness: &Harness, job: &str) {
+    assert_eq!(job_ends(harness, job).await, Outcome::Ok, "{job}");
+}
+
+pub(crate) async fn job_ends(harness: &Harness, job: &str) -> Outcome {
     let scheduler = harness
         .registry()
         .services()
@@ -189,11 +197,10 @@ pub(crate) async fn run_job(harness: &Harness, job: &str) {
             Err(error) => panic!("{job} did not start: {error:?}"),
         }
     };
-    let outcome = tokio::time::timeout(PATIENCE, scheduler.wait(started.run))
+    tokio::time::timeout(PATIENCE, scheduler.wait(started.run))
         .await
         .expect("the job ends in time")
-        .expect("the outcome is read");
-    assert_eq!(outcome, Outcome::Ok, "{job}");
+        .expect("the outcome is read")
 }
 
 pub(crate) fn names(reply: &Reply) -> Vec<String> {

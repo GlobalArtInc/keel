@@ -7,5 +7,6 @@ mod stats;
 mod support;
 mod svc;
 mod templates;
+mod transfer;
 mod widget;
 mod zones;

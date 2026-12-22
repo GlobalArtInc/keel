@@ -1,3 +1,6 @@
+{% for key in keys -%}
+include "{{ key }}";
+{% endfor -%}
 {% for include in includes -%}
 include "{{ include }}";
 {% endfor -%}

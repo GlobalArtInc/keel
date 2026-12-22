@@ -2421,6 +2421,7 @@ dependencies = [
  "keel",
  "keel-host",
  "keel-system",
+ "sha2 0.11.0",
 ]
 
 [[package]]

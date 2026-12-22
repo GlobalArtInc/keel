@@ -44,6 +44,9 @@ socket it creates a user account and a principal $LOGIN in it, a zone over
 "keel ctl dns.zone.create --as" and one with a kat_ API token over HTTPS,
 waits for both to turn active and asks named for them with dig @127.0.0.1;
 --browser-zone names the zone created in the browser, checked the same way.
+It checks that the include of a zone says allow-transfer { none; } with no
+notify lines, that named refuses an AXFR of the zone and that named-checkconf -z
+accepts the rendered includes and index.
 It adds a record and sees it answered, then places a broken bind/zone.j2
 under $TEMPLATES: the next record makes named-checkconf fail, the agent
 rolls the zone file back, the zone turns to error, and named keeps
@@ -191,6 +194,17 @@ answers() {
     fi
     sleep 0.25
   done
+}
+
+transfer_closed() {
+  local include=$INCLUDE_DIR/keel-dns-$1.conf
+  grep -qxF '    allow-transfer { none; };' "$include" && ! grep -qF notify "$include"
+}
+
+transfer_refused() {
+  local out
+  out=$(dig @127.0.0.1 "$1" AXFR +time=2 +tries=1 2>&1 || true)
+  printf '%s\n' "$out" | grep -qF 'Transfer failed' && ! printf '%s\n' "$out" | grep -qvE '^(;.*)?$'
 }
 
 unanswered() {
@@ -342,6 +356,12 @@ run_proof() {
   check "$TOKEN_ZONE turns active" wait_state "$token_id" active --as "$LOGIN"
   check "named answers $CLI_ZONE authoritatively" served "$CLI_ZONE"
   check "named answers $TOKEN_ZONE authoritatively" served "$TOKEN_ZONE"
+
+  say "--- transfers"
+  check "the include of $CLI_ZONE closes transfers and names no notify target" transfer_closed "$CLI_ZONE"
+  check "named refuses an AXFR of $CLI_ZONE" transfer_refused "$CLI_ZONE"
+  check "named refuses an AXFR of $TOKEN_ZONE" transfer_refused "$TOKEN_ZONE"
+  check "named-checkconf -z accepts the rendered includes and index" named-checkconf -z
 
   say "--- a record"
   check "keel ctl dns.record.create adds www.$CLI_ZONE" call dns.record.create --as "$LOGIN" "zone=$cli_id" type=A name=www "value=$WWW"

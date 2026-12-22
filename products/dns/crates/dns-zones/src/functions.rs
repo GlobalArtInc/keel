@@ -442,6 +442,7 @@ pub(crate) fn create() -> FunctionDef {
                 suspended: Set(suspended),
                 created_at: Set(now),
                 updated_at: Set(now),
+                transfer_digest: Set(None),
             }
             .insert(tx)
             .await?;

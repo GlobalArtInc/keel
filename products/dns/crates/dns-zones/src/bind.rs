@@ -15,6 +15,7 @@ use crate::api::{RecordLine, ZoneRecords};
 use crate::config::DnsConfig;
 use crate::history;
 use crate::provider::DnsProvider;
+use crate::transfer::Transfers;
 use crate::{PRODUCT, zone};
 
 pub(crate) const ZONE_TEMPLATE: &str = "bind/zone.j2";
@@ -34,6 +35,12 @@ struct Attached {
     host: Arc<dyn HostExecutor>,
     config: Arc<DnsConfig>,
     records: Option<Arc<dyn ZoneRecords>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    Change,
+    Reapply,
 }
 
 #[derive(Default)]
@@ -60,6 +67,58 @@ impl BindProvider {
         self.attached
             .get()
             .ok_or_else(|| KeelError::unavailable(NOT_STARTED))
+    }
+
+    pub(crate) fn transfers(&self) -> Result<Transfers> {
+        Ok(Transfers::current(&self.attached()?.config))
+    }
+
+    pub(crate) async fn reapply(&self, db: &Db, request_id: &str, zone: &str) -> Result<()> {
+        let origin = Origin::installation(PRODUCT, request_id);
+        self.publish_zone(db, origin, zone, Cause::Reapply).await
+    }
+
+    async fn publish_zone(&self, db: &Db, origin: Origin, zone: &str, cause: Cause) -> Result<()> {
+        let _turn = self.turn.lock().await;
+        let attached = self.attached()?;
+        let Some(current) = zone::Entity::find_by_id(zone).one(db).await? else {
+            return Ok(());
+        };
+        if current.suspended || current.state != zone::STATE_PENDING {
+            return Ok(());
+        }
+        let host = attached.host.on(origin);
+        let transfers = Transfers::current(&attached.config);
+        let published = match lines(attached, db, &current).await {
+            Ok(records) => {
+                publish(&host, &attached.config, db, &current, &records, &transfers).await
+            }
+            Err(error) => Err(error),
+        };
+        match published {
+            Ok(()) => {
+                let digest = transfers.digest();
+                mark(db, &current, zone::STATE_ACTIVE, None, true, Some(digest)).await?;
+                match cause {
+                    Cause::Change => history::applied(db, &current).await,
+                    Cause::Reapply => Ok(()),
+                }
+            }
+            Err(error) => {
+                let detail = detail(&error, &current);
+                history::failed(db, &current, &detail).await?;
+                mark(
+                    db,
+                    &current,
+                    zone::STATE_ERROR,
+                    Some(detail),
+                    current.served,
+                    None,
+                )
+                .await?;
+                Err(error)
+            }
+        }
     }
 }
 
@@ -88,46 +147,16 @@ pub(crate) async fn copy_zone_files(dir: &BackupDir) -> Result<()> {
 #[async_trait]
 impl DnsProvider for BindProvider {
     async fn apply(&self, ctx: &AfterContext, zone: &str) -> Result<()> {
-        let _turn = self.turn.lock().await;
-        let attached = self.attached()?;
-        let db = ctx.db()?;
-        let Some(current) = zone::Entity::find_by_id(zone).one(db).await? else {
-            return Ok(());
-        };
-        if current.suspended || current.state != zone::STATE_PENDING {
-            return Ok(());
-        }
-        let host = attached.host.on(origin(ctx));
-        let published = match lines(attached, db, &current).await {
-            Ok(records) => publish(&host, &attached.config, db, &current, &records).await,
-            Err(error) => Err(error),
-        };
-        match published {
-            Ok(()) => {
-                mark(db, &current, zone::STATE_ACTIVE, None, true).await?;
-                history::applied(db, &current).await
-            }
-            Err(error) => {
-                let detail = detail(&error, &current);
-                history::failed(db, &current, &detail).await?;
-                mark(
-                    db,
-                    &current,
-                    zone::STATE_ERROR,
-                    Some(detail),
-                    current.served,
-                )
-                .await?;
-                Err(error)
-            }
-        }
+        self.publish_zone(ctx.db()?, origin(ctx), zone, Cause::Change)
+            .await
     }
 
     async fn remove(&self, ctx: &AfterContext, zones: &[zone::Model]) -> Result<()> {
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin(ctx));
-        index(&host, &attached.config, ctx.db()?, None).await?;
+        let transfers = Transfers::current(&attached.config);
+        index(&host, &attached.config, ctx.db()?, None, &transfers).await?;
         for zone in zones {
             host.fs()
                 .remove(&Dest::new(NAMED_ROOT, &zone.include()), false)
@@ -143,7 +172,8 @@ impl DnsProvider for BindProvider {
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin(ctx));
-        index(&host, &attached.config, ctx.db()?, None).await
+        let transfers = Transfers::current(&attached.config);
+        index(&host, &attached.config, ctx.db()?, None, &transfers).await
     }
 }
 
@@ -168,6 +198,7 @@ async fn publish(
     db: &Db,
     zone: &zone::Model,
     records: &[RecordLine],
+    transfers: &Transfers,
 ) -> Result<()> {
     let file = zone.file();
     host.template(ZONE_TEMPLATE)
@@ -179,6 +210,7 @@ async fn publish(
             "expire": zone.expire,
             "minimum": zone.minimum,
             "nameserver": config.nameserver,
+            "nameservers": transfers.nameservers(),
             "hostmaster": config.hostmaster,
             "records": records,
         }))
@@ -189,24 +221,35 @@ async fn publish(
         .apply()
         .await?;
     host.template(INCLUDE_TEMPLATE)
-        .vars(&json!({ "name": zone.name, "file": config.zone_path(&file) }))
+        .vars(&json!({
+            "name": zone.name,
+            "file": config.zone_path(&file),
+            "keys": transfers.keys(),
+            "notify": transfers.notify(),
+        }))
         .dest(NAMED_ROOT, &zone.include())
         .mode(MODE)
         .validate(CHECK)
         .reload(SERVICE)
         .apply()
         .await?;
-    index(host, config, db, Some(&zone.id)).await
+    index(host, config, db, Some(&zone.id), transfers).await
 }
 
-async fn index(host: &Host<'_>, config: &DnsConfig, db: &Db, current: Option<&str>) -> Result<()> {
+async fn index(
+    host: &Host<'_>,
+    config: &DnsConfig,
+    db: &Db,
+    current: Option<&str>,
+    transfers: &Transfers,
+) -> Result<()> {
     let includes: Vec<String> = served_names(db, current, false)
         .await?
         .iter()
         .map(|name| config.include_path(&zone::include_of(name)))
         .collect();
     host.template(INDEX_TEMPLATE)
-        .vars(&json!({ "includes": includes }))
+        .vars(&json!({ "keys": transfers.key_files(config), "includes": includes }))
         .dest(NAMED_ROOT, INDEX)
         .mode(MODE)
         .validate(CHECK)
@@ -241,11 +284,16 @@ async fn mark(
     state: &str,
     error: Option<String>,
     served: bool,
+    digest: Option<String>,
 ) -> Result<()> {
-    zone::Entity::update_many()
+    let mut update = zone::Entity::update_many()
         .col_expr(zone::Column::State, Expr::value(state))
         .col_expr(zone::Column::Error, Expr::value(error))
-        .col_expr(zone::Column::Served, Expr::value(served))
+        .col_expr(zone::Column::Served, Expr::value(served));
+    if let Some(digest) = digest {
+        update = update.col_expr(zone::Column::TransferDigest, Expr::value(digest));
+    }
+    update
         .filter(zone::Column::Id.eq(zone.id.as_str()))
         .filter(zone::Column::Serial.eq(zone.serial))
         .exec(db)
@@ -310,6 +358,7 @@ mod tests {
             suspended: false,
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            transfer_digest: None,
         }
     }
 

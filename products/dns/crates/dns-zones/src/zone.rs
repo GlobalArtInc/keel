@@ -35,6 +35,9 @@ pub struct Model {
     pub suspended: bool,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub transfer_digest: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

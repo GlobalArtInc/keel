@@ -11,4 +11,5 @@ repository.workspace = true
 [dependencies]
 keel = { workspace = true }
 keel-host = { workspace = true }
-keel-system = { workspace = true, features = ["notify"] }
+keel-system = { workspace = true, features = ["cron", "notify"] }
+sha2 = { workspace = true }

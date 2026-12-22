@@ -14,6 +14,7 @@ mod service;
 mod stats;
 mod svc;
 mod switch;
+mod transfer;
 mod widget;
 mod zone;
 
@@ -44,7 +45,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "dns",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["host", "notify", "stats"],
+    requires: &["host", "cron", "notify", "stats"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -52,6 +53,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let bind = Arc::new(BindProvider::default());
     let started = Arc::clone(&bind);
+    let reapplied = Arc::clone(&bind);
     let changes = ZoneChanges::new(Arc::clone(&bind));
     r.require::<dyn HostExecutor>()
         .require::<dyn AccountSource>()
@@ -94,6 +96,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(lifecycle::contribution())
         .contribute(svc::kind())
         .contribute(problems::source())
+        .contribute(transfer::tick(reapplied))
         .contribute(
             ConfigTemplate::new(
                 bind::ZONE_TEMPLATE,
