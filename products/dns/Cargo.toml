@@ -17,7 +17,7 @@ keel-host = { workspace = true }
 
 [dev-dependencies]
 keel-dns-records = { workspace = true, features = ["fuzz"] }
-keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "license", "stats", "svc"] }
+keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "webhooks", "license", "stats", "peers", "svc"] }
 keel-testkit = { workspace = true }
 tar = { workspace = true }
 tempfile = { workspace = true }

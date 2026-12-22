@@ -12,6 +12,8 @@ use crate::support::{Site, composed, create, data};
 
 const DNSSEC_GET: &str = "dns.zone.dnssec.get";
 const DNSSEC: &str = "dns.dnssec";
+const SECONDARY: &str = "dns.secondary";
+const SECONDARIES: &str = "dns.secondary.list";
 
 async fn leased(harness: &Harness, issuer: &Issuer, edition: &str) {
     let now = harness.clock().now();
@@ -109,7 +111,9 @@ async fn a_lite_lease_hides_dns_zone_dnssec_get_from_the_menu_and_it_answers_lic
         row_actions(&http).await,
         ["edit", "records", "log", "delete"]
     );
-    assert_eq!(boot_features(&http).await, ["dns.zones"]);
+    assert_eq!(boot_features(&http).await, ["dns.zones", SECONDARY]);
+    let secondaries = harness.call(Who::Admin, SECONDARIES, json!({})).await;
+    assert_eq!(secondaries.status(), 200, "{secondaries:?}");
 
     leased(&harness, &issuer, "pro").await;
     let served = harness
@@ -126,6 +130,6 @@ async fn a_lite_lease_hides_dns_zone_dnssec_get_from_the_menu_and_it_answers_lic
         row_actions(&http).await,
         ["edit", "records", "dnssec", "log", "delete"]
     );
-    assert_eq!(boot_features(&http).await, ["dns.zones", DNSSEC]);
+    assert_eq!(boot_features(&http).await, ["dns.zones", DNSSEC, SECONDARY]);
     harness.finish().await;
 }

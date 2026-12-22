@@ -18,6 +18,7 @@ use keel_system::peers::{
 use keel_testkit::{Answer, Harness, Reply, TestHttp, Who, tokio};
 
 const OLDER: &str = "01J9A00000000000000000000A";
+const OLDER_INSTANCE: &str = "01J9C00000000000000000000C";
 const NEWER: &str = "01J9B00000000000000000000B";
 const PATIENCE: Duration = Duration::from_secs(30);
 const PASSWORD: &str = "correct-horse-battery-staple";
@@ -789,6 +790,94 @@ async fn the_link_offering_a_product_hands_over_its_address_and_outbound_token()
     assert!(offered(&two.a, "panel").await.is_none());
     third_http.stop().await.unwrap();
     third.finish().await;
+    two.finish().await;
+}
+
+#[tokio::test]
+async fn listed_answers_every_active_link_and_link_one_by_its_id() {
+    let two = Two::start().await;
+    let linked = two
+        .pair(
+            json!({ "scopes": ["keel.account.list"], "level": "admin" }),
+            json!({}),
+        )
+        .await;
+    publish(&two.a, &linked.a_link, r#"["dns", "panel"]"#).await;
+    link(
+        &two.a,
+        OLDER,
+        "https://older.example:8443",
+        r#"["panel"]"#,
+        "2026-01-01T00:00:00Z",
+    )
+    .await;
+    two.a
+        .db()
+        .execute_unprepared(&format!(
+            "UPDATE peer_product SET url = NULL, instance_id = '{OLDER_INSTANCE}' WHERE id = '{OLDER}'"
+        ))
+        .await
+        .unwrap();
+    let links = two
+        .a
+        .registry()
+        .services()
+        .get::<dyn PeerLinks>()
+        .expect("the peers module answers its links");
+    let db = Db::from_connection(two.a.db().clone());
+
+    let listed = links.listed(&db).await.unwrap();
+    let ids: Vec<String> = listed.iter().map(|link| link.id.to_string()).collect();
+    assert_eq!(ids, [OLDER.to_owned(), linked.a_link.clone()]);
+    assert_eq!(listed[0].url, None);
+    assert_eq!(listed[0].instance.to_string(), OLDER_INSTANCE);
+    assert_eq!(listed[0].products, ["panel"]);
+    assert_eq!(listed[1].instance, two.b.instance());
+    assert_eq!(listed[1].url.as_deref(), Some(two.b_url().as_str()));
+    assert_eq!(listed[1].products, ["dns", "panel"]);
+
+    let found = links
+        .link(linked.a_link.parse().unwrap(), &db)
+        .await
+        .unwrap()
+        .expect("the paired link has an address");
+    assert_eq!(found.id.to_string(), linked.a_link);
+    assert_eq!(found.instance, two.b.instance());
+    assert_eq!(found.url, two.b_url());
+    assert_eq!(found.token.expose(), outbound(&two.a, &linked.a_link).await);
+    assert!(
+        links
+            .link(OLDER.parse().unwrap(), &db)
+            .await
+            .unwrap()
+            .is_none(),
+        "a link without an address is not one to call"
+    );
+    assert!(links.link(Id::generate(), &db).await.unwrap().is_none());
+
+    two.a
+        .db()
+        .execute_unprepared(&format!(
+            "UPDATE peer_product SET status = 'retired' WHERE id = '{}'",
+            linked.a_link
+        ))
+        .await
+        .unwrap();
+    let ids: Vec<String> = links
+        .listed(&db)
+        .await
+        .unwrap()
+        .iter()
+        .map(|link| link.id.to_string())
+        .collect();
+    assert_eq!(ids, [OLDER]);
+    assert!(
+        links
+            .link(linked.a_link.parse().unwrap(), &db)
+            .await
+            .unwrap()
+            .is_none()
+    );
     two.finish().await;
 }
 

@@ -33,11 +33,11 @@ pub static MANIFEST: ProductManifest = ProductManifest {
     editions: &[
         Edition {
             id: "lite",
-            features: &["dns.zones"],
+            features: &["dns.zones", "dns.secondary"],
         },
         Edition {
             id: "pro",
-            features: &["dns.zones", "dns.dnssec"],
+            features: &["dns.zones", "dns.dnssec", "dns.secondary"],
         },
     ],
     i18n: &[
@@ -73,7 +73,7 @@ mod tests {
         assert_eq!(MANIFEST.menu[0].icon, "globe");
         let edition = MANIFEST.default_edition().expect("the lite edition");
         assert_eq!(edition.id, "lite");
-        assert_eq!(edition.features, ["dns.zones"]);
+        assert_eq!(edition.features, ["dns.zones", "dns.secondary"]);
         let logo = MANIFEST.logo().expect("the logo asset");
         assert_eq!(logo.id, LOGO);
         assert_eq!(logo.content_type, "image/svg+xml");

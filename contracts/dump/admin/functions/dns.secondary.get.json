@@ -1,0 +1,92 @@
+{
+  "keel": 1,
+  "name": "dns.secondary.get",
+  "module": "dns",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "feature": "dns.secondary"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "Secondary",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "peer": {
+        "type": "string"
+      },
+      "url": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "nameserver": {
+        "type": "string"
+      },
+      "addresses": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "state": {
+        "type": "string"
+      },
+      "seenAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "behind": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "peer",
+      "nameserver",
+      "addresses",
+      "state",
+      "behind",
+      "createdAt",
+      "updatedAt"
+    ]
+  }
+}

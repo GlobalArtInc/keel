@@ -55,6 +55,7 @@
   },
   "features": [
     "dns.zones",
+    "dns.secondary",
     "panel.users",
     "panel.web",
     "panel.databases",
@@ -126,6 +127,13 @@
           "func": "dns.report.zones",
           "kind": "report",
           "icon": "chart-line"
+        },
+        {
+          "path": "dns/secondaries",
+          "label": "dns.secondary.list.title",
+          "func": "dns.secondary.list",
+          "kind": "list",
+          "icon": "server"
         }
       ]
     },

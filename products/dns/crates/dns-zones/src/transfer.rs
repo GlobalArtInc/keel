@@ -1,30 +1,40 @@
-use std::net::IpAddr;
 use std::str::FromStr;
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::chrono;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel::sdk::tokio::time::Instant;
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 use sha2::{Digest, Sha256};
 
 use crate::DROP_IN_PREFIX;
-use crate::bind::BindProvider;
+use crate::bind::{
+    BindProvider, INCLUDE_TEMPLATE, INCLUDE_TEXT, Reapplied, Taken, ZONE_TEMPLATE, ZONE_TEXT,
+};
 use crate::changes::first_serial;
 use crate::config::DnsConfig;
+use crate::secondary::{self, Server};
+use crate::tsig::hex;
 
 pub(crate) const TICK: &str = "dns.secondary.tick";
 pub(crate) const EVERY_MINUTE: &str = "* * * * *";
 
 const BUDGET: Duration = Duration::from_secs(50);
+const LEFT_PENDING: chrono::Duration = chrono::Duration::minutes(2);
 const KEY_PREFIX: &str = "keel-";
 const KEY_ID_LEN: usize = 26;
-const STALE: &str = "SELECT id FROM dns_zone WHERE state = 'active' AND NOT suspended \
-     AND transfer_digest IS DISTINCT FROM $1 ORDER BY name";
+const TAKEN: &str = "SELECT id, state FROM dns_zone WHERE NOT suspended \
+     AND ((state = 'pending' AND updated_at < $2) \
+     OR (state = 'active' AND (transfer_digest IS DISTINCT FROM $1 \
+     OR transfer_serial IS DISTINCT FROM serial))) \
+     ORDER BY updated_at, name";
 const REAPPLY: &str = "UPDATE dns_zone SET serial = GREATEST(serial + 1, $2), \
      changed_in = pg_current_xact_id(), state = 'pending', updated_at = $3 \
      WHERE id = $1 AND state = 'active' AND NOT suspended \
-     AND transfer_digest IS DISTINCT FROM $4 RETURNING id";
+     AND (transfer_digest IS DISTINCT FROM $4 OR transfer_serial IS DISTINCT FROM serial) \
+     RETURNING serial";
+const PENDING: &str = "pending";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct KeyName(String);
@@ -69,40 +79,29 @@ impl FromStr for KeyName {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Transfers {
+    hostmaster: String,
+    zones_dir: String,
     nameservers: Vec<String>,
-    keys: Vec<KeyName>,
-    notify: Vec<(IpAddr, KeyName)>,
 }
 
 impl Transfers {
-    pub(crate) fn current(config: &DnsConfig) -> Self {
+    pub(crate) fn of(config: &DnsConfig, servers: &[Server]) -> Self {
+        let mut nameservers = vec![config.nameserver.clone()];
+        nameservers.extend(
+            servers
+                .iter()
+                .filter(|server| server.active)
+                .map(|server| server.nameserver.clone()),
+        );
         Self {
-            nameservers: vec![config.nameserver.clone()],
-            keys: Vec::new(),
-            notify: Vec::new(),
+            hostmaster: config.hostmaster.clone(),
+            zones_dir: config.zones_dir.clone(),
+            nameservers,
         }
     }
 
     pub(crate) fn nameservers(&self) -> &[String] {
         &self.nameservers
-    }
-
-    pub(crate) fn keys(&self) -> Vec<&str> {
-        self.keys.iter().map(KeyName::as_str).collect()
-    }
-
-    pub(crate) fn notify(&self) -> Vec<Value> {
-        self.notify
-            .iter()
-            .map(|(address, key)| json!({ "address": address.to_string(), "key": key.as_str() }))
-            .collect()
-    }
-
-    pub(crate) fn key_files(&self, config: &DnsConfig) -> Vec<String> {
-        self.keys
-            .iter()
-            .map(|key| config.include_path(&key.file()))
-            .collect()
     }
 
     pub(crate) fn digest(&self) -> String {
@@ -111,20 +110,15 @@ impl Transfers {
             hasher.update(words.join(" ").as_bytes());
             hasher.update(b"\n");
         };
+        for (id, text) in [(ZONE_TEMPLATE, ZONE_TEXT), (INCLUDE_TEMPLATE, INCLUDE_TEXT)] {
+            line(&["template", id, &hex(&Sha256::digest(text))]);
+        }
+        line(&["hostmaster", &self.hostmaster]);
+        line(&["zones", &self.zones_dir]);
         for nameserver in &self.nameservers {
             line(&["nameserver", nameserver]);
         }
-        for key in &self.keys {
-            line(&["key", key.as_str()]);
-        }
-        for (address, key) in &self.notify {
-            line(&["notify", &address.to_string(), key.as_str()]);
-        }
-        hasher
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        hex(&hasher.finalize())
     }
 }
 
@@ -137,40 +131,52 @@ pub(crate) fn tick(bind: Arc<BindProvider>) -> CronJob {
 
 async fn reapply(bind: &BindProvider, run: &JobRun) -> Result<()> {
     let started = Instant::now();
-    let digest = bind.transfers()?.digest();
     let db = run.db();
     let now = run.scheduled_at();
     let request = run.request_id();
-    let stale = db
+    secondary::drop_unlinked(&db, bind.links()?, now).await?;
+    bind.settle(&db, &request).await?;
+    let digest = bind.transfers(&db).await?.digest();
+    let taken = db
         .query_all(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            STALE,
-            [digest.as_str().into()],
+            TAKEN,
+            [digest.as_str().into(), (now - LEFT_PENDING).into()],
         ))
         .await?;
     let mut failed = None;
-    for row in stale {
+    for row in taken {
         if started.elapsed() >= BUDGET {
             break;
         }
         let id: String = row.try_get("", "id")?;
-        let bumped = db
-            .query_one(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                REAPPLY,
-                [
-                    id.as_str().into(),
-                    first_serial(now).into(),
-                    now.into(),
-                    digest.as_str().into(),
-                ],
-            ))
-            .await?;
-        if bumped.is_none() {
-            continue;
-        }
-        if let Err(error) = bind.reapply(&db, &request, &id).await {
-            failed.get_or_insert(error);
+        let state: String = row.try_get("", "state")?;
+        let how = if state == PENDING {
+            Taken::Pending
+        } else {
+            let bumped = db
+                .query_one(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    REAPPLY,
+                    [
+                        id.as_str().into(),
+                        first_serial(now).into(),
+                        now.into(),
+                        digest.as_str().into(),
+                    ],
+                ))
+                .await?;
+            match bumped {
+                Some(row) => Taken::Bumped(row.try_get("", "serial")?),
+                None => continue,
+            }
+        };
+        match bind.reapply(&db, &request, &id, how, now).await? {
+            Reapplied::Done => {}
+            Reapplied::Failed(error) => {
+                failed.get_or_insert(error);
+            }
+            Reapplied::Held(error) => return Err(error),
         }
     }
     failed.map_or(Ok(()), Err)
@@ -204,29 +210,94 @@ mod tests {
         }
     }
 
+    fn server(id: &str, nameserver: &str, addresses: &[&str], active: bool) -> Server {
+        Server {
+            id: id.to_owned(),
+            key: KeyName::from(id.parse::<Id>().expect("an id")),
+            nameserver: nameserver.to_owned(),
+            addresses: addresses
+                .iter()
+                .map(|address| address.parse().expect("an address"))
+                .collect(),
+            active,
+            sealed: String::new(),
+        }
+    }
+
     #[test]
-    fn an_installation_without_secondaries_lists_its_nameserver_and_digests_it_alone() {
+    fn the_digest_follows_the_nameservers_in_their_order_and_never_a_key_or_an_address() {
         let config = DnsConfig {
             nameserver: "ns1.example.net".to_owned(),
             ..DnsConfig::default()
         };
-        let transfers = Transfers::current(&config);
-        assert_eq!(transfers.nameservers(), ["ns1.example.net"]);
-        assert!(transfers.keys().is_empty());
-        assert!(transfers.notify().is_empty());
-        assert!(transfers.key_files(&config).is_empty());
-        let digest = transfers.digest();
+        let alone = Transfers::of(&config, &[]);
+        assert_eq!(alone.nameservers(), ["ns1.example.net"]);
+        let digest = alone.digest();
         assert_eq!(digest.len(), 64);
         assert!(
             digest
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         );
-        assert_eq!(Transfers::current(&config).digest(), digest);
-        let moved = DnsConfig {
-            nameserver: "ns2.example.net".to_owned(),
-            ..config
-        };
-        assert_ne!(Transfers::current(&moved).digest(), digest);
+        assert_eq!(Transfers::of(&config, &[]).digest(), digest);
+        for changed in [
+            DnsConfig {
+                nameserver: "ns2.example.net".to_owned(),
+                ..config.clone()
+            },
+            DnsConfig {
+                hostmaster: "dns.example.net".to_owned(),
+                ..config.clone()
+            },
+            DnsConfig {
+                zones_dir: "/srv/zones".to_owned(),
+                ..config.clone()
+            },
+        ] {
+            assert_ne!(Transfers::of(&changed, &[]).digest(), digest);
+        }
+
+        let first = server(
+            "01J9Q3W6B1R8N5X2K4T7M0V9Z3",
+            "ns2.example.net",
+            &["198.51.100.7", "2001:db8::7"],
+            true,
+        );
+        let second = server(
+            "01J9Q3W6B1R8N5X2K4T7M0V9Z4",
+            "ns3.example.net",
+            &["203.0.113.9"],
+            true,
+        );
+        let gone = server(
+            "01J9Q3W6B1R8N5X2K4T7M0V9Z5",
+            "ns4.example.net",
+            &["192.0.2.1"],
+            false,
+        );
+        let both = Transfers::of(&config, &[first.clone(), second.clone(), gone.clone()]);
+        assert_eq!(
+            both.nameservers(),
+            ["ns1.example.net", "ns2.example.net", "ns3.example.net"]
+        );
+        let moved = server(
+            "01J9Q3W6B1R8N5X2K4T7M0V9Z6",
+            "ns2.example.net",
+            &["192.0.2.7"],
+            true,
+        );
+        assert_eq!(
+            Transfers::of(&config, &[moved, second.clone()]).digest(),
+            both.digest()
+        );
+        assert_eq!(
+            Transfers::of(&config, &[first.clone(), second.clone()]).digest(),
+            both.digest()
+        );
+        assert_ne!(
+            Transfers::of(&config, &[second, first]).digest(),
+            both.digest()
+        );
+        assert_eq!(Transfers::of(&config, &[gone]).digest(), digest);
     }
 }

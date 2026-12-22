@@ -3,44 +3,84 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
-    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Statement,
 };
+use keel::sdk::system::{PeerLinks, SecretCipher};
 use keel::sdk::tokio;
 use keel::sdk::tokio::sync::Mutex;
 use keel_host::api::{Dest, Host, HostExecutor, Origin};
 
 use crate::api::{RecordLine, ZoneRecords};
 use crate::config::DnsConfig;
-use crate::history;
 use crate::provider::DnsProvider;
+use crate::secondary::{self, Server};
 use crate::transfer::Transfers;
-use crate::{PRODUCT, zone};
+use crate::tsig::{ALGORITHM, TsigSecret};
+use crate::{PRODUCT, history, zone};
 
 pub(crate) const ZONE_TEMPLATE: &str = "bind/zone.j2";
 pub(crate) const INCLUDE_TEMPLATE: &str = "bind/zone.conf.j2";
 pub(crate) const INDEX_TEMPLATE: &str = "bind/zones.conf.j2";
+pub(crate) const KEY_TEMPLATE: &str = "bind/key.conf.j2";
+pub(crate) const ZONE_TEXT: &str = include_str!("../templates/bind/zone.j2");
+pub(crate) const INCLUDE_TEXT: &str = include_str!("../templates/bind/zone.conf.j2");
+pub(crate) const INDEX_TEXT: &str = include_str!("../templates/bind/zones.conf.j2");
+pub(crate) const KEY_TEXT: &str = include_str!("../templates/bind/key.conf.j2");
 pub(crate) const CHECK: &str = "named.check";
+const SECONDARIES: &str = "keel-secondaries";
 
 const SERVICE: &str = "named";
 const ZONES_ROOT: &str = "zones";
 const NAMED_ROOT: &str = "named";
 const INDEX: &str = "keel-dns-zones.conf";
 const MODE: &str = "0644";
+const KEY_MODE: &str = "0640";
+const KEY_OWNER: &str = "root";
+const KEY_GROUP: &str = "bind";
 const NOT_STARTED: &str = "dns.zone.error.not_started";
 const BACKUP_FAILED: &str = "dns.zone.error.backup";
+const HOLD: &str = "UPDATE dns_zone SET updated_at = $3 \
+     WHERE id = $1 AND serial = $2 AND state = 'pending'";
 
 struct Attached {
     host: Arc<dyn HostExecutor>,
     config: Arc<DnsConfig>,
     records: Option<Arc<dyn ZoneRecords>>,
+    cipher: Arc<dyn SecretCipher>,
+    links: Option<Arc<dyn PeerLinks>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Seams {
+    pub(crate) host: Arc<dyn HostExecutor>,
+    pub(crate) config: Arc<DnsConfig>,
+    pub(crate) records: Option<Arc<dyn ZoneRecords>>,
+    pub(crate) cipher: Arc<dyn SecretCipher>,
+    pub(crate) links: Option<Arc<dyn PeerLinks>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Taken {
+    Pending,
+    Bumped(i64),
+}
+
+pub(crate) enum Reapplied {
+    Done,
+    Failed(KeelError),
+    Held(KeelError),
+}
+
+#[derive(Clone, Copy)]
 enum Cause {
     Change,
-    Reapply,
+    Reapply {
+        bumped: Option<i64>,
+        at: DateTime<Utc>,
+    },
 }
 
 #[derive(Default)]
@@ -50,16 +90,13 @@ pub(crate) struct BindProvider {
 }
 
 impl BindProvider {
-    pub(crate) fn attach(
-        &self,
-        host: Arc<dyn HostExecutor>,
-        config: Arc<DnsConfig>,
-        records: Option<Arc<dyn ZoneRecords>>,
-    ) {
+    pub(crate) fn attach(&self, seams: Seams) {
         let _ = self.attached.set(Attached {
-            host,
-            config,
-            records,
+            host: seams.host,
+            config: seams.config,
+            records: seams.records,
+            cipher: seams.cipher,
+            links: seams.links,
         });
     }
 
@@ -69,43 +106,83 @@ impl BindProvider {
             .ok_or_else(|| KeelError::unavailable(NOT_STARTED))
     }
 
-    pub(crate) fn transfers(&self) -> Result<Transfers> {
-        Ok(Transfers::current(&self.attached()?.config))
+    pub(crate) fn links(&self) -> Result<Option<&dyn PeerLinks>> {
+        Ok(self.attached()?.links.as_deref())
     }
 
-    pub(crate) async fn reapply(&self, db: &Db, request_id: &str, zone: &str) -> Result<()> {
+    pub(crate) async fn transfers(&self, db: &Db) -> Result<Transfers> {
+        let servers = secondary::servers(db).await?;
+        Ok(Transfers::of(&self.attached()?.config, &servers))
+    }
+
+    pub(crate) async fn reapply(
+        &self,
+        db: &Db,
+        request_id: &str,
+        zone: &str,
+        taken: Taken,
+        at: DateTime<Utc>,
+    ) -> Result<Reapplied> {
         let origin = Origin::installation(PRODUCT, request_id);
-        self.publish_zone(db, origin, zone, Cause::Reapply).await
+        let bumped = match taken {
+            Taken::Pending => None,
+            Taken::Bumped(serial) => Some(serial),
+        };
+        self.publish_zone(db, origin, zone, Cause::Reapply { bumped, at })
+            .await
     }
 
-    async fn publish_zone(&self, db: &Db, origin: Origin, zone: &str, cause: Cause) -> Result<()> {
+    pub(crate) async fn settle(&self, db: &Db, request_id: &str) -> Result<()> {
+        self.settle_as(db, Origin::installation(PRODUCT, request_id))
+            .await
+    }
+
+    pub(crate) async fn settle_after(&self, ctx: &AfterContext) -> Result<()> {
+        self.settle_as(ctx.db()?, origin(ctx)).await
+    }
+
+    async fn settle_as(&self, db: &Db, origin: Origin) -> Result<()> {
+        let _turn = self.turn.lock().await;
+        let attached = self.attached()?;
+        let host = attached.host.on(origin);
+        settled(attached, &host, db).await
+    }
+
+    async fn publish_zone(
+        &self,
+        db: &Db,
+        origin: Origin,
+        zone: &str,
+        cause: Cause,
+    ) -> Result<Reapplied> {
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let Some(current) = zone::Entity::find_by_id(zone).one(db).await? else {
-            return Ok(());
+            return Ok(Reapplied::Done);
         };
         if current.suspended || current.state != zone::STATE_PENDING {
-            return Ok(());
+            return Ok(Reapplied::Done);
         }
         let host = attached.host.on(origin);
-        let transfers = Transfers::current(&attached.config);
-        let published = match lines(attached, db, &current).await {
-            Ok(records) => {
-                publish(&host, &attached.config, db, &current, &records, &transfers).await
-            }
-            Err(error) => Err(error),
-        };
-        match published {
-            Ok(()) => {
-                let digest = transfers.digest();
+        match render(attached, &host, db, &current).await {
+            Ok(digest) => {
                 mark(db, &current, zone::STATE_ACTIVE, None, true, Some(digest)).await?;
-                match cause {
-                    Cause::Change => history::applied(db, &current).await,
-                    Cause::Reapply => Ok(()),
+                let recorded = match cause {
+                    Cause::Change => true,
+                    Cause::Reapply { bumped, .. } => bumped != Some(current.serial),
+                };
+                if recorded {
+                    history::applied(db, &current).await?;
                 }
+                Ok(Reapplied::Done)
             }
             Err(error) => {
-                let detail = detail(&error, &current);
+                let named = named(&error, &current);
+                if let (Cause::Reapply { at, .. }, None) = (cause, &named) {
+                    hold(db, &current, at).await?;
+                    return Ok(Reapplied::Held(error));
+                }
+                let detail = named.unwrap_or_else(|| error.key().to_owned());
                 history::failed(db, &current, &detail).await?;
                 mark(
                     db,
@@ -116,7 +193,7 @@ impl BindProvider {
                     None,
                 )
                 .await?;
-                Err(error)
+                Ok(Reapplied::Failed(error))
             }
         }
     }
@@ -147,16 +224,20 @@ pub(crate) async fn copy_zone_files(dir: &BackupDir) -> Result<()> {
 #[async_trait]
 impl DnsProvider for BindProvider {
     async fn apply(&self, ctx: &AfterContext, zone: &str) -> Result<()> {
-        self.publish_zone(ctx.db()?, origin(ctx), zone, Cause::Change)
-            .await
+        match self
+            .publish_zone(ctx.db()?, origin(ctx), zone, Cause::Change)
+            .await?
+        {
+            Reapplied::Done => Ok(()),
+            Reapplied::Failed(error) | Reapplied::Held(error) => Err(error),
+        }
     }
 
     async fn remove(&self, ctx: &AfterContext, zones: &[zone::Model]) -> Result<()> {
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin(ctx));
-        let transfers = Transfers::current(&attached.config);
-        index(&host, &attached.config, ctx.db()?, None, &transfers).await?;
+        settled(attached, &host, ctx.db()?).await?;
         for zone in zones {
             host.fs()
                 .remove(&Dest::new(NAMED_ROOT, &zone.include()), false)
@@ -172,13 +253,79 @@ impl DnsProvider for BindProvider {
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin(ctx));
-        let transfers = Transfers::current(&attached.config);
-        index(&host, &attached.config, ctx.db()?, None, &transfers).await
+        settled(attached, &host, ctx.db()?).await
     }
 }
 
 fn origin(ctx: &AfterContext) -> Origin {
     Origin::new(PRODUCT, ctx.principal(), ctx.request_id())
+}
+
+async fn render(
+    attached: &Attached,
+    host: &Host<'_>,
+    db: &Db,
+    zone: &zone::Model,
+) -> Result<String> {
+    let servers = secondary::servers(db).await?;
+    let transfers = Transfers::of(&attached.config, &servers);
+    let active: Vec<&Server> = servers.iter().filter(|server| server.active).collect();
+    if !active.is_empty() {
+        settle(attached, host, db, &servers).await?;
+    }
+    let records = lines(attached, db, zone).await?;
+    publish(
+        host,
+        &attached.config,
+        db,
+        zone,
+        &records,
+        &transfers,
+        &active,
+    )
+    .await?;
+    Ok(transfers.digest())
+}
+
+async fn settled(attached: &Attached, host: &Host<'_>, db: &Db) -> Result<()> {
+    let servers = secondary::servers(db).await?;
+    settle(attached, host, db, &servers).await
+}
+
+async fn settle(attached: &Attached, host: &Host<'_>, db: &Db, servers: &[Server]) -> Result<()> {
+    let (active, removing): (Vec<&Server>, Vec<&Server>) =
+        servers.iter().partition(|server| server.active);
+    for server in &active {
+        key_file(attached, host, server).await?;
+    }
+    index(host, &attached.config, db, None, &active).await?;
+    for server in removing {
+        host.fs()
+            .remove(&Dest::new(NAMED_ROOT, &server.key.file()), false)
+            .await?;
+        secondary::forget(db, &server.id).await?;
+    }
+    Ok(())
+}
+
+async fn key_file(attached: &Attached, host: &Host<'_>, server: &Server) -> Result<()> {
+    let secret = TsigSecret::open(attached.cipher.as_ref(), &server.sealed, &server.id)?;
+    host.template(KEY_TEMPLATE)
+        .vars(&json!({
+            "name": server.key.as_str(),
+            "algorithm": ALGORITHM,
+            "secret": secret.text(),
+        }))
+        .dest(NAMED_ROOT, &server.key.file())
+        .mode(KEY_MODE)
+        .owner(KEY_OWNER)
+        .group(KEY_GROUP)
+        .validate(CHECK)
+        .reload(SERVICE)
+        .apply()
+        .await
+        .map(drop)
+        .map_err(|error| secret.redact(error))
 }
 
 async fn lines(attached: &Attached, db: &Db, zone: &zone::Model) -> Result<Vec<RecordLine>> {
@@ -199,6 +346,7 @@ async fn publish(
     zone: &zone::Model,
     records: &[RecordLine],
     transfers: &Transfers,
+    active: &[&Server],
 ) -> Result<()> {
     let file = zone.file();
     host.template(ZONE_TEMPLATE)
@@ -224,8 +372,7 @@ async fn publish(
         .vars(&json!({
             "name": zone.name,
             "file": config.zone_path(&file),
-            "keys": transfers.keys(),
-            "notify": transfers.notify(),
+            "list": (!active.is_empty()).then_some(SECONDARIES),
         }))
         .dest(NAMED_ROOT, &zone.include())
         .mode(MODE)
@@ -233,7 +380,7 @@ async fn publish(
         .reload(SERVICE)
         .apply()
         .await?;
-    index(host, config, db, Some(&zone.id), transfers).await
+    index(host, config, db, Some(&zone.id), active).await
 }
 
 async fn index(
@@ -241,15 +388,37 @@ async fn index(
     config: &DnsConfig,
     db: &Db,
     current: Option<&str>,
-    transfers: &Transfers,
+    active: &[&Server],
 ) -> Result<()> {
     let includes: Vec<String> = served_names(db, current, false)
         .await?
         .iter()
         .map(|name| config.include_path(&zone::include_of(name)))
         .collect();
+    let keys: Vec<Value> = active
+        .iter()
+        .map(|server| {
+            json!({
+                "file": config.include_path(&server.key.file()),
+                "name": server.key.as_str(),
+            })
+        })
+        .collect();
+    let notify: Vec<Value> = active
+        .iter()
+        .flat_map(|server| {
+            server.addresses.iter().map(
+                |address| json!({ "address": address.to_string(), "key": server.key.as_str() }),
+            )
+        })
+        .collect();
     host.template(INDEX_TEMPLATE)
-        .vars(&json!({ "keys": transfers.key_files(config), "includes": includes }))
+        .vars(&json!({
+            "list": SECONDARIES,
+            "keys": keys,
+            "notify": notify,
+            "includes": includes,
+        }))
         .dest(NAMED_ROOT, INDEX)
         .mode(MODE)
         .validate(CHECK)
@@ -291,7 +460,9 @@ async fn mark(
         .col_expr(zone::Column::Error, Expr::value(error))
         .col_expr(zone::Column::Served, Expr::value(served));
     if let Some(digest) = digest {
-        update = update.col_expr(zone::Column::TransferDigest, Expr::value(digest));
+        update = update
+            .col_expr(zone::Column::TransferDigest, Expr::value(digest))
+            .col_expr(zone::Column::TransferSerial, Expr::value(zone.serial));
     }
     update
         .filter(zone::Column::Id.eq(zone.id.as_str()))
@@ -301,7 +472,17 @@ async fn mark(
     Ok(())
 }
 
-fn detail(error: &KeelError, zone: &zone::Model) -> String {
+async fn hold(db: &Db, zone: &zone::Model, at: DateTime<Utc>) -> Result<()> {
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        HOLD,
+        [zone.id.as_str().into(), zone.serial.into(), at.into()],
+    ))
+    .await?;
+    Ok(())
+}
+
+fn named(error: &KeelError, zone: &zone::Model) -> Option<String> {
     let marks = [zone.name.clone(), zone.file(), zone.include()];
     let lines = error
         .params()
@@ -314,11 +495,12 @@ fn detail(error: &KeelError, zone: &zone::Model) -> String {
                 .join("\n")
         })
         .unwrap_or_default();
-    if lines.is_empty() {
-        error.key().to_owned()
-    } else {
-        lines
-    }
+    (!lines.is_empty()).then_some(lines)
+}
+
+#[cfg(test)]
+fn detail(error: &KeelError, zone: &zone::Model) -> String {
+    named(error, zone).unwrap_or_else(|| error.key().to_owned())
 }
 
 fn mentions(line: &str, mark: &str) -> bool {
@@ -359,6 +541,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             transfer_digest: None,
+            transfer_serial: None,
         }
     }
 
@@ -391,6 +574,7 @@ mod tests {
         let error = KeelError::internal("keel.host.error.check")
             .param("detail", "zone b.org/IN: loaded serial 1");
         assert_eq!(detail(&error, &zone("a.org")), "keel.host.error.check");
+        assert_eq!(named(&error, &zone("a.org")), None);
         let bare = KeelError::internal("keel.host.error.check");
         assert_eq!(detail(&bare, &zone("a.org")), "keel.host.error.check");
     }

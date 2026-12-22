@@ -49,10 +49,7 @@ async fn a_zone_created_by_a_user_renders_its_file_and_include_after_commit_and_
         )),
         "{include}"
     );
-    assert_eq!(
-        site.index(),
-        format!("include \"{}\";\n", site.include("example.org").display())
-    );
+    assert_eq!(site.index(), site.index_of(&[], &["example.org"]));
     assert!(site.read("systemctl.calls").contains("reload named"));
     assert!(site.read("named-checkconf.calls").contains("-z"));
     assert_eq!(
@@ -268,10 +265,7 @@ async fn a_failing_check_leaves_the_row_but_marks_the_zone_with_the_error_and_th
         "{marked:?}"
     );
     assert!(!marked[0].contains("kept.example"), "{marked:?}");
-    assert_eq!(
-        site.index(),
-        format!("include \"{}\";\n", site.include("kept.example").display())
-    );
+    assert_eq!(site.index(), site.index_of(&[], &["kept.example"]));
     assert!(!site.zone_file("broken.example").exists());
     let listed = harness.call(Who::A1, "dns.zone.list", json!({})).await;
     assert_eq!(names(&listed), ["broken.example", "kept.example"]);
@@ -356,10 +350,7 @@ async fn deleting_the_account_removes_its_zones_and_their_files() {
             .all(|zone| !site.zone_file(zone).exists() && !site.include(zone).exists())
     })
     .await;
-    assert_eq!(
-        site.index(),
-        format!("include \"{}\";\n", site.include("three.example").display())
-    );
+    assert_eq!(site.index(), site.index_of(&[], &["three.example"]));
     assert!(site.zone_file("three.example").exists());
     assert_eq!(
         rows(&harness, "SELECT name FROM dns_zone").await,

@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
-use keel_sdk::system::{PeerLink, PeerLinks, SecretCipher};
+use keel_sdk::system::{ListedLink, PeerLink, PeerLinks, SecretCipher};
 use keel_sdk::{Db, Id, KeelError, Result, Secret, serde_json};
 
 use super::entity::product;
@@ -24,12 +24,27 @@ impl Links {
             .map(AsRef::as_ref)
             .ok_or_else(|| KeelError::internal("peer.error.not_started"))
     }
+
+    fn opened(&self, row: &product::Model, url: String) -> Result<PeerLink> {
+        let id: Id = row.id.parse().map_err(|_| stored(row))?;
+        let instance: Id = row.instance_id.parse().map_err(|_| stored(row))?;
+        let token = String::from_utf8(self.cipher()?.open(&row.outbound_token_enc)?)
+            .map_err(|_| stored(row))?;
+        Ok(PeerLink {
+            id,
+            instance,
+            url,
+            token: Secret::new(token),
+        })
+    }
 }
 
 pub(super) fn offers(row: &product::Model, product: &str) -> Result<bool> {
-    let products: Vec<String> = serde_json::from_value(row.products_json.clone())
-        .map_err(|error| stored(row).source(error))?;
-    Ok(products.iter().any(|offered| offered == product))
+    Ok(products_of(row)?.iter().any(|offered| offered == product))
+}
+
+fn products_of(row: &product::Model) -> Result<Vec<String>> {
+    serde_json::from_value(row.products_json.clone()).map_err(|error| stored(row).source(error))
 }
 
 fn stored(row: &product::Model) -> KeelError {
@@ -53,18 +68,42 @@ impl PeerLinks for Links {
             let Some(url) = row.url.clone() else {
                 continue;
             };
-            let id: Id = row.id.parse().map_err(|_| stored(&row))?;
-            let instance: Id = row.instance_id.parse().map_err(|_| stored(&row))?;
-            let token = String::from_utf8(self.cipher()?.open(&row.outbound_token_enc)?)
-                .map_err(|_| stored(&row))?;
-            return Ok(Some(PeerLink {
-                id,
-                instance,
-                url,
-                token: Secret::new(token),
-            }));
+            return self.opened(&row, url).map(Some);
         }
         Ok(None)
+    }
+
+    async fn listed(&self, db: &Db) -> Result<Vec<ListedLink>> {
+        let rows = product::Entity::find()
+            .filter(product::Column::Status.eq(STATUS_ACTIVE))
+            .order_by_asc(product::Column::CreatedAt)
+            .order_by_asc(product::Column::Id)
+            .all(db)
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(ListedLink {
+                    id: row.id.parse().map_err(|_| stored(&row))?,
+                    instance: row.instance_id.parse().map_err(|_| stored(&row))?,
+                    products: products_of(&row)?,
+                    url: row.url,
+                })
+            })
+            .collect()
+    }
+
+    async fn link(&self, id: Id, db: &Db) -> Result<Option<PeerLink>> {
+        let Some(row) = product::Entity::find_by_id(id.to_string())
+            .filter(product::Column::Status.eq(STATUS_ACTIVE))
+            .one(db)
+            .await?
+        else {
+            return Ok(None);
+        };
+        match row.url.clone() {
+            Some(url) => self.opened(&row, url).map(Some),
+            None => Ok(None),
+        }
     }
 }
 

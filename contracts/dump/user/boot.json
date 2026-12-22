@@ -55,6 +55,7 @@
   },
   "features": [
     "dns.zones",
+    "dns.secondary",
     "panel.users",
     "panel.web",
     "panel.databases",

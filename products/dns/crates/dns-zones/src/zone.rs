@@ -38,6 +38,9 @@ pub struct Model {
     #[serde(skip)]
     #[schemars(skip)]
     pub transfer_digest: Option<String>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub transfer_serial: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

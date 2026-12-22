@@ -1,12 +1,14 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 
+use keel::sdk::chrono::Duration;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel_system::cron::api::Outcome;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::support::{
-    NAMESERVER, Site, create, dns, job_ends, rows, run_job, serving_as, state_becomes,
+    FAILED, NAMESERVER, Site, create, dns, job_ends, rows, run_job, run_poll, serving_as,
+    state_becomes,
 };
 
 const TICK: &str = "dns.secondary.tick";
@@ -69,7 +71,7 @@ async fn a_zone_refuses_transfers_while_the_installation_has_no_secondary() {
     assert_eq!(
         site.index(),
         format!(
-            "include \"{}\";\n",
+            "acl \"keel-secondaries\" {{ none; }};\nprimaries \"keel-secondaries\" {{ }};\ninclude \"{}\";\n",
             site.include("closed.example").display()
         )
     );
@@ -173,12 +175,12 @@ async fn a_suspended_zone_or_a_zone_in_error_is_not_reapplied() {
     let site = Site::new();
     let harness = dns(&site).await;
     let mut ids = Vec::new();
-    for name in ["fails.example", "live.example", "suspended.example"] {
+    for name in ["live.example", "suspended.example"] {
         let id = create(&harness, Who::A1, name).await;
         state_becomes(&harness, &id, "active").await;
         ids.push(id);
     }
-    let [fails, live, suspended] = <[String; 3]>::try_from(ids).expect("three zones");
+    let [live, suspended] = <[String; 2]>::try_from(ids).expect("two zones");
     site.fail_checks(true);
     let broken = create(&harness, Who::A1, "broken.example").await;
     state_becomes(&harness, &broken, "error").await;
@@ -189,18 +191,19 @@ async fn a_suspended_zone_or_a_zone_in_error_is_not_reapplied() {
     )
     .await;
     execute(&harness, "UPDATE dns_zone SET transfer_digest = NULL").await;
-    let elsewhere = site.path("elsewhere.zone");
-    fs::write(&elsewhere, "").expect("the target of the link");
-    fs::remove_file(site.zone_file("fails.example")).expect("the zone file is removed");
-    symlink(&elsewhere, site.zone_file("fails.example")).expect("the zone file becomes a link");
     let untouched = [
         row(&harness, &broken).await,
         row(&harness, &suspended).await,
     ];
-    let failing = serial(&harness, &fails).await;
     let living = serial(&harness, &live).await;
 
-    assert_eq!(job_ends(&harness, TICK).await, Outcome::Failed);
+    run_job(&harness, TICK).await;
+    let reapplied = row(&harness, &live).await;
+    assert!(
+        reapplied.starts_with(&format!("{} active false ", living + 1)),
+        "{reapplied}"
+    );
+    assert!(!reapplied.ends_with(" -"), "{reapplied}");
     assert_eq!(
         [
             row(&harness, &broken).await,
@@ -208,6 +211,39 @@ async fn a_suspended_zone_or_a_zone_in_error_is_not_reapplied() {
         ],
         untouched
     );
+
+    run_job(&harness, TICK).await;
+    assert_eq!(row(&harness, &live).await, reapplied);
+    assert_eq!(
+        [
+            row(&harness, &broken).await,
+            row(&harness, &suspended).await
+        ],
+        untouched
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_failure_naming_the_zone_puts_it_in_error_and_the_others_go_on() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let mut ids = Vec::new();
+    for name in ["fails.example", "live.example"] {
+        let id = create(&harness, Who::A1, name).await;
+        state_becomes(&harness, &id, "active").await;
+        ids.push(id);
+    }
+    let [fails, live] = <[String; 2]>::try_from(ids).expect("two zones");
+    execute(&harness, "UPDATE dns_zone SET transfer_digest = NULL").await;
+    let elsewhere = site.path("elsewhere.zone");
+    fs::write(&elsewhere, "").expect("the target of the link");
+    fs::remove_file(site.zone_file("fails.example")).expect("the zone file is removed");
+    symlink(&elsewhere, site.zone_file("fails.example")).expect("the zone file becomes a link");
+    let failing = serial(&harness, &fails).await;
+    let living = serial(&harness, &live).await;
+
+    assert_eq!(job_ends(&harness, TICK).await, Outcome::Failed);
     let failed = row(&harness, &fails).await;
     assert_eq!(failed, format!("{} error false -", failing + 1));
     let history = logged(&harness, &fails).await;
@@ -222,17 +258,145 @@ async fn a_suspended_zone_or_a_zone_in_error_is_not_reapplied() {
         reapplied.starts_with(&format!("{} active false ", living + 1)),
         "{reapplied}"
     );
-    assert!(!reapplied.ends_with(" -"), "{reapplied}");
 
     run_job(&harness, TICK).await;
     assert_eq!(row(&harness, &fails).await, failed);
     assert_eq!(row(&harness, &live).await, reapplied);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_failure_naming_no_zone_holds_it_pending_and_stops_the_run() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let mut zones = Vec::new();
+    for name in ["first.example", "second.example"] {
+        let id = create(&harness, Who::A1, name).await;
+        state_becomes(&harness, &id, "active").await;
+        zones.push((
+            id.clone(),
+            serial(&harness, &id).await,
+            logged(&harness, &id).await,
+        ));
+    }
+    let [
+        (first, first_serial, first_history),
+        (second, second_serial, _),
+    ] = <[(String, i64, Vec<String>); 2]>::try_from(zones).expect("two zones");
+    execute(&harness, "UPDATE dns_zone SET transfer_digest = NULL").await;
+    let second_row = row(&harness, &second).await;
+    harness.clock().advance(Duration::seconds(1));
+    site.fail_checks(true);
+
+    assert_eq!(job_ends(&harness, TICK).await, Outcome::Failed);
     assert_eq!(
-        [
-            row(&harness, &broken).await,
-            row(&harness, &suspended).await
-        ],
-        untouched
+        row(&harness, &first).await,
+        format!("{} pending false -", first_serial + 1)
     );
+    assert_eq!(logged(&harness, &first).await, first_history);
+    assert_eq!(row(&harness, &second).await, second_row);
+    run_poll(&harness).await;
+    assert_eq!(
+        rows(
+            &harness,
+            &format!(
+                "SELECT subject FROM notify_problem WHERE key = '{FAILED}' AND cleared_at IS NULL"
+            )
+        )
+        .await,
+        Vec::<String>::new()
+    );
+
+    site.fail_checks(false);
+    run_job(&harness, TICK).await;
+    assert!(
+        row(&harness, &second)
+            .await
+            .starts_with(&format!("{} active false ", second_serial + 1))
+    );
+    assert_eq!(
+        row(&harness, &first).await,
+        format!("{} pending false -", first_serial + 1)
+    );
+
+    harness.clock().advance(Duration::minutes(3));
+    run_job(&harness, TICK).await;
+    let applied = row(&harness, &first).await;
+    assert!(
+        applied.starts_with(&format!("{} active false ", first_serial + 1)),
+        "{applied}"
+    );
+    assert_eq!(
+        logged(&harness, &first).await.last().map(String::as_str),
+        Some(format!("info serial {} applied", first_serial + 1).as_str())
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_fresh_pending_zone_waits_and_an_old_one_is_applied_without_a_new_serial() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let id = create(&harness, Who::A1, "left.example").await;
+    state_becomes(&harness, &id, "active").await;
+    let before = serial(&harness, &id).await;
+    let history = logged(&harness, &id).await;
+    execute(
+        &harness,
+        &format!("UPDATE dns_zone SET state = 'pending' WHERE id = '{id}'"),
+    )
+    .await;
+    let left = row(&harness, &id).await;
+
+    run_job(&harness, TICK).await;
+    assert_eq!(row(&harness, &id).await, left);
+
+    harness.clock().advance(Duration::minutes(3));
+    run_job(&harness, TICK).await;
+    assert_eq!(serial(&harness, &id).await, before);
+    state_becomes(&harness, &id, "active").await;
+    let mut applied = history;
+    applied.push(format!("info serial {before} applied"));
+    assert_eq!(logged(&harness, &id).await, applied);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_zone_whose_transfer_serial_lags_its_serial_is_reapplied() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let id = create(&harness, Who::A1, "rolled.example").await;
+    state_becomes(&harness, &id, "active").await;
+    let open = format!(
+        "zone \"rolled.example\" {{\n    type primary;\n    file \"{}\";\n}};\n",
+        site.zone_file("rolled.example").display()
+    );
+    fs::write(site.include("rolled.example"), open).expect("the include of the earlier release");
+    execute(
+        &harness,
+        &format!("UPDATE dns_zone SET serial = serial + 1 WHERE id = '{id}'"),
+    )
+    .await;
+    let bumped = serial(&harness, &id).await;
+
+    run_job(&harness, TICK).await;
+    assert_eq!(serial(&harness, &id).await, bumped + 1);
+    assert_eq!(
+        rows(
+            &harness,
+            &format!(
+                "SELECT state || ' ' || (transfer_serial = serial) FROM dns_zone WHERE id = '{id}'"
+            )
+        )
+        .await,
+        ["active true"]
+    );
+    assert_eq!(
+        fs::read_to_string(site.include("rolled.example")).expect("the include"),
+        closed_include(&site, "rolled.example")
+    );
+
+    run_job(&harness, TICK).await;
+    assert_eq!(serial(&harness, &id).await, bumped + 1);
     harness.finish().await;
 }

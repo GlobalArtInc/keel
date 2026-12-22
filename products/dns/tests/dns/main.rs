@@ -3,6 +3,7 @@ mod editions;
 mod history;
 mod records;
 mod report;
+mod secondary;
 mod stats;
 mod support;
 mod svc;

@@ -1,5 +1,5 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 pub(crate) const NAMESERVER: &str = "ns1.example.net";
 pub(crate) const FAILED: &str = "dns.zone.failed";
+pub(crate) const LIST: &str = "keel-secondaries";
 
 pub(crate) struct Site {
     dir: tempfile::TempDir,
@@ -24,6 +25,23 @@ impl Site {
             fs::create_dir(dir.path().join(sub)).expect("a directory of the site");
         }
         let site = Self { dir };
+        fs::write(site.path("owner"), "").expect("a file of the test user");
+        let owner = fs::metadata(site.path("owner")).expect("the file of the test user");
+        let (uid, gid) = (owner.uid(), owner.gid());
+        fs::write(
+            site.path("passwd"),
+            format!("root:x:{uid}:{gid}:root:/root:/bin/sh\n"),
+        )
+        .expect("the passwd of the site");
+        fs::write(site.path("group"), format!("bind:x:{gid}:\n")).expect("the group of the site");
+        site.stub(
+            "getent",
+            &format!(
+                "db=$1; shift\n[ \"${{1:-}}\" = -- ] && shift\necho \"$db $*\" >> {calls}\ncase $db in passwd) file={root}/passwd;; group) file={root}/group;; *) exit 1;; esac\nif [ $# -eq 0 ]; then cat \"$file\"; exit 0; fi\nline=$(awk -F: -v k=\"$1\" '$1 == k || $3 == k' \"$file\")\n[ -n \"$line\" ] || exit 2\nprintf '%s\\n' \"$line\"",
+                calls = site.path("getent.calls").display(),
+                root = site.dir.path().display(),
+            ),
+        );
         site.stub(
             "named-checkconf",
             &format!(
@@ -61,7 +79,7 @@ impl Site {
   checks: {{ named.check: [\"{bin}/named-checkconf\", \"-z\"] }}
   products:
     dns: {{ drop_in_prefix: keel-dns- }}
-  tools: {{ systemctl: {bin}/systemctl }}
+  tools: {{ systemctl: {bin}/systemctl, getent: {bin}/getent }}
 ",
             zones = self.path("zones").display(),
             named = self.path("named").display(),
@@ -86,8 +104,43 @@ impl Site {
         self.path("named").join(format!("keel-dns-{zone}.conf"))
     }
 
+    pub(crate) fn key_file(&self, key: &str) -> PathBuf {
+        let id = key.strip_prefix("keel-").expect("a key name");
+        self.path("named").join(format!("keel-dns-key-{id}.conf"))
+    }
+
     pub(crate) fn index(&self) -> String {
         fs::read_to_string(self.path("named").join("keel-dns-zones.conf")).unwrap_or_default()
+    }
+
+    pub(crate) fn index_of(&self, servers: &[(&str, &[&str])], zones: &[&str]) -> String {
+        let mut index = String::new();
+        for (key, _) in servers {
+            index.push_str(&format!("include \"{}\";\n", self.key_file(key).display()));
+        }
+        let acl: String = if servers.is_empty() {
+            "none; ".to_owned()
+        } else {
+            servers
+                .iter()
+                .map(|(key, _)| format!("key \"{key}\"; "))
+                .collect()
+        };
+        let notify: String = servers
+            .iter()
+            .flat_map(|(key, addresses)| {
+                addresses
+                    .iter()
+                    .map(move |address| format!("{address} key \"{key}\"; "))
+            })
+            .collect();
+        index.push_str(&format!(
+            "acl \"{LIST}\" {{ {acl}}};\nprimaries \"{LIST}\" {{ {notify}}};\n"
+        ));
+        for zone in zones {
+            index.push_str(&format!("include \"{}\";\n", self.include(zone).display()));
+        }
+        index
     }
 
     pub(crate) fn read(&self, name: &str) -> String {
@@ -121,6 +174,14 @@ pub(crate) fn serving_as(site: &Site, nameserver: &str) -> Builder {
         .module(&keel_system::stats::MODULE)
         .section("dns", site.section(nameserver))
         .agent(&site.policy())
+}
+
+pub(crate) fn peered(builder: Builder) -> Builder {
+    builder
+        .module(&keel_system::auth::MODULE)
+        .module(&keel_system::audit::MODULE)
+        .module(&keel_system::webhooks::MODULE)
+        .module(&keel_system::peers::MODULE)
 }
 
 pub(crate) fn data(reply: &Reply) -> &Value {

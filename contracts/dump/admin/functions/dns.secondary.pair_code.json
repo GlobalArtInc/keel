@@ -1,0 +1,60 @@
+{
+  "keel": 1,
+  "name": "dns.secondary.pair_code",
+  "module": "dns",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "feature": "dns.secondary"
+  },
+  "params": {
+    "title": "CodeIssue",
+    "type": "object",
+    "properties": {
+      "ttl": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint32",
+        "minimum": 60,
+        "maximum": 86400,
+        "x-ui": {
+          "unlimited": false
+        }
+      }
+    }
+  },
+  "result": {
+    "title": "Code",
+    "type": "object",
+    "properties": {
+      "code": {
+        "type": "string",
+        "x-keel": {
+          "once": true
+        }
+      },
+      "expiresAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "code",
+      "expiresAt"
+    ]
+  },
+  "ui": {
+    "title": "dns.secondary.pair_code.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "ttl"
+        ]
+      }
+    ]
+  }
+}

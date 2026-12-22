@@ -27,6 +27,55 @@
         "title": "Zone report"
       }
     },
+    "secondary": {
+      "action": {
+        "create": "New server",
+        "delete": "Delete",
+        "edit": "Edit",
+        "pair_code": "Pairing code",
+        "rotate": "Rotate key"
+      },
+      "addresses": "Notify addresses",
+      "column": {
+        "addresses": "Addresses",
+        "createdAt": "Added",
+        "nameserver": "Name server",
+        "state": "State",
+        "url": "Link"
+      },
+      "create": {
+        "title": "New secondary server"
+      },
+      "edit": {
+        "title": "Secondary server"
+      },
+      "empty": "No secondary servers yet",
+      "error": {
+        "address": "The address {address} cannot receive a notify: it is unspecified, loopback, multicast, broadcast or repeated",
+        "entropy": "The operating system gave no random bytes for a transfer key",
+        "exists": "The link {peer} already has a secondary server",
+        "link": "Only a paired installation calls this function, as itself",
+        "nameserver": "The name {name} is not a domain name, or another server or this installation already serves under it",
+        "peer": "The link {peer} is gone or does not offer dns",
+        "stored": "The stored secondary server {id} is not well formed",
+        "too_many": "More than {limit} zones cannot be listed to a secondary server",
+        "unknown": "No active secondary server is registered for this link",
+        "unresolved": "The name {name} resolves to no address a notify can reach"
+      },
+      "list": {
+        "title": "Secondary servers"
+      },
+      "nameserver": "Name server",
+      "pair_code": {
+        "title": "Pairing code for a secondary server"
+      },
+      "peer": "Link",
+      "state": {
+        "active": "Active",
+        "removing": "Removing"
+      },
+      "ttl": "Valid for, seconds"
+    },
     "service": {
       "error": {
         "template": "The template {template} is not available to the account"

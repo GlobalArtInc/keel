@@ -1037,7 +1037,10 @@ The two installations are paired; the link carries the list of zones and the tra
 carries the zones by zone transfer signed with TSIG ([RFC 8945](https://www.rfc-editor.org/rfc/rfc8945)).
 A secondary that is a node of the same installation stays the cluster's of M8
 ([../plan.md](../plan.md)). Every function, job, menu node and problem below sits behind the license
-feature `dns.secondary` of the `pro` edition of `dns`, and the whole ships as a beta with `peers`.
+feature `dns.secondary` of both editions of `dns`, `lite` and `pro`, and the whole ships as a beta
+with `peers`. Without the feature the servers already registered keep transferring, since the job
+`dns.secondary.tick` below still renders their keys, and a server whose link is gone still loses its
+key.
 
 **The link, not catalog zones.** A catalog zone ([RFC 9432](https://www.rfc-editor.org/rfc/rfc9432))
 would let bind add member zones by itself, and nothing on the secondary could refuse a name, tell
@@ -1064,7 +1067,10 @@ grants nothing back. Two installations already paired the other way, a panel wit
 neighbour, pair again, since one link joins two instances and its scopes are fixed at pairing. The
 forms list links through two hidden methods `peers` adds to `PeerLinks`: `listed(db)`, every active
 link oldest first as `{ id, instance, url, products }` with `url` optional and no token, and
-`link(id, db)`, one active link with an address as `PeerLink` with its outbound token opened.
+`link(id, db)`, one active link with an address as `PeerLink` with its outbound token opened. The
+`peer` field of `dns.secondary.create` is a select over the options function `dns.secondary.peers`
+(admin): the active links that offer `dns` and have no server row, the link id as the value and its
+address, or its instance id when it has none, as the label that `search` filters.
 
 **On the primary.** `dns_secondary(id, peer_id, nameserver, addresses, key_enc, state, seen_at,
 behind, created_at, updated_at)` keeps one secondary server per link (`peer_id` unique): the name it
@@ -1077,47 +1083,92 @@ with the algorithm `hmac-sha256`, both fixed by the id and never stored or sent 
 |---|---|---|
 | `dns.secondary.list`, `dns.secondary.get` | admin | the servers with their link's address, `seenAt` and `behind`; never the secret |
 | `dns.secondary.pair_code { ttl }` | admin | the code above |
+| `dns.secondary.peers { search }` | admin | the links a server can be created for, above |
 | `dns.secondary.create { peer, nameserver, addresses }` | admin | refuses a link that is gone or does not offer `dns` (`dns.secondary.error.peer` on `peer`), a link with a server (`dns.secondary.error.exists`), a nameserver failing the `domain` check or equal to `dns.nameserver` or to another server's (`dns.secondary.error.nameserver`); empty `addresses` are what the nameserver resolves to at creation, and a name resolving to nothing is refused (`dns.secondary.error.unresolved`) |
 | `dns.secondary.edit { id, nameserver, addresses }` | admin | the same checks |
 | `dns.secondary.rotate { id }` | admin | a new secret under the same name |
-| `dns.secondary.delete { ids }` | admin | `removing` and a fresh secret nobody holds, in one transaction |
+| `dns.secondary.delete { ids }` | admin | `removing` in one transaction; the key leaves bind after commit |
 | `dns.secondary.pull { digest, behind }` | `service`, a link alone | the read the secondary syncs from, below |
 
-A primary zone's include renders the active servers, and `allow-transfer { none; }` without the two
-notify lines when there is none, which also closes the transfer of every zone to anyone that bind
-9.18 of Debian 12 and Ubuntu 24.04 allows by default:
+A primary zone's include never names a key or an address: while at least one server is active it
+names the one list `keel-secondaries` the index defines, and `allow-transfer { none; }` without the
+two notify lines when there is none, which also closes the transfer of every zone to anyone that
+bind 9.18 of Debian 12 and Ubuntu 24.04 allows by default and keeps the include readable by a
+version without secondary servers:
 
 ```
 zone "a.org" {
     type primary;
     file "/etc/bind/zones/keel-dns-a.org.zone";
-    allow-transfer { key "keel-01jx…"; };
+    allow-transfer { "keel-secondaries"; };
     notify explicit;
-    also-notify { 198.51.100.7 key "keel-01jx…"; };
+    also-notify { "keel-secondaries"; };
 };
 ```
 
-`bind/zone.j2` lists `dns.nameserver` first in `NS` and then the nameservers of the active servers
-by creation; the `SOA` keeps `dns.nameserver`. `bind/key.conf.j2` renders
-`key "keel-…" { algorithm hmac-sha256; secret "…"; };` into `keel-dns-key-<id>.conf` of the root
-`named` with mode `0640`, owner `root` and group `bind`, and the index includes the key files before
-any zone; a zone's include cannot share that name, since a zone name has a dot and an id has none.
+The index `keel-dns-zones.conf` alone knows the servers, and always defines the list, with no server
+too, before any zone:
 
-**Existing zones and the reapply.** `dns_zone.transfer_digest` holds the SHA-256 over
-`dns.nameserver` and the key name, nameserver and addresses of every active server, as the zone was
-last applied. The job `dns.secondary.tick`, every minute, takes the active zones that are not
-suspended and whose digest differs from the current one in name order, gives each the next serial
-and the state `pending` and applies it as an edit does, until 50 seconds have passed; cron skips a
-run that would overlap. A zone created before the update has no digest, so the first runs reapply
-every zone once and close its transfers; a server added, edited or removed reaches every zone within
-as many runs as that takes, and a zone in `error` takes it at its next successful apply. The same job
-renders every key file, which costs neither a check nor a reload while it is unchanged and restores
-it after a backup is restored, and treats a server whose link is gone as deleted. Deletion revokes at
-once and forgets in the background: the fresh secret is rendered after commit, so the old key stops
-transferring before any zone changes; the reapply drops the server's `NS`, transfer and notify
-lines; once no zone's digest names it, the job removes the key file and the row. A rotation renders
-the new secret after commit and the secondary takes it at its next sync, within a minute; transfers
-in between fail and are retried while both servers keep answering.
+```
+include "/etc/bind/keel/keel-dns-key-01jx….conf";
+acl "keel-secondaries" { key "keel-01jx…"; };
+primaries "keel-secondaries" { 198.51.100.7 key "keel-01jx…"; };
+include "/etc/bind/keel/keel-dns-a.org.conf";
+```
+
+Without a server the two lines read `acl "keel-secondaries" { none; };` and
+`primaries "keel-secondaries" { };`. `bind/zone.j2` lists `dns.nameserver` first in `NS` and then
+the nameservers of the active servers by creation; the `SOA` keeps `dns.nameserver`.
+`bind/key.conf.j2` renders `key "keel-…" { algorithm hmac-sha256; secret "…"; };` into
+`keel-dns-key-<id>.conf` of the root `named` with mode `0640`, owner `root` and group `bind`; a
+zone's include cannot share that name, since a zone name has a dot and an id has none.
+
+**Settling the servers.** One operation under the lock every render of bind takes: it renders the key
+file of every active server, then the index with the active servers alone, then for every server in
+`removing` removes its key file and deletes its row. It waits for no zone, since no zone names a key.
+It runs after the commit of `create`, `edit`, `rotate` and `delete`, at the start of every run of the
+job below, and before an apply of a zone while a server is active, so the index on disk defines the
+list before any include names it; an apply without an active server skips it and writes the index
+once, with the zone. A settle that fails, a refused check or the host unreachable, leaves the previous
+files in place and the next run repeats it. A server taken out of the index stops transferring at the
+reload that follows, so a deletion and a server whose link is gone, which the job treats as deleted,
+need no fresh secret: both only set `removing` in their transaction, and the pull refuses the server
+at once. A rotation renders the new secret after commit and the secondary takes it at its next sync,
+within a minute; transfers in between fail and are retried while both servers keep answering.
+
+**Existing zones and the reapply.** `dns_zone.transfer_digest` holds the SHA-256 over the text of
+the two built-in templates `bind/zone.j2` and `bind/zone.conf.j2`, `dns.hostmaster`,
+`dns.zones_dir`, and the nameservers, `dns.nameserver` first and then those of the active servers by
+creation, as the zone was last applied, and `dns_zone.transfer_serial` the serial that apply wrote; a
+zone is stale when its digest differs from the current one or its `transfer_serial` from its `serial`.
+Keys and addresses are not part of it, and whether the include names the list follows from the
+nameservers, so a rotation, an edit of the addresses and a key never reapply a zone, and a server
+added, removed or given another nameserver does. The job `dns.secondary.tick`, every minute, settles
+the servers and then takes the zones that are not suspended and are either `pending` with
+`updated_at` older than two minutes, an apply that a crash or a failed after-commit left behind, or
+`active` and stale, ordered by `updated_at` and then by name. It applies a pending zone as it stands,
+without a new serial, and gives a stale one the next serial and the state `pending` and applies it as
+an edit does, until 50 seconds have passed; cron skips a run that would overlap. A failure whose output
+names the zone puts it in `error` with its history line and problem, as an edit does, and the run goes
+on and ends failed. A failure that names no zone, a key file or the index refused or the host
+unreachable, says nothing about the zone: it stays `pending` with a fresh `updated_at`, without
+history or problem, and the run stops at once and ends failed, so the next run starts with other zones
+and comes back to this one after two minutes. The job writes the history line `applied` when the serial
+it applied is not one it raised itself, an edit having landed between the two or a pending zone taken
+as it stood. A zone created before the update has no digest, so the first runs reapply every zone once
+and close its transfers; a server added or removed reaches every zone within as many runs as that
+takes, and a zone in `error` or suspended takes it at its next successful apply, naming the list in
+the meantime, which stays defined. The price is plain: the first run makes two checks and two reloads
+per zone, and a check reads every zone, so on thousands of zones the closing takes hours. A
+`bind/zone.conf.j2` an operator overrides without `allow-transfer` stays open.
+
+**Restore and rollback.** The settle renders every key file again, which costs neither a check nor a
+reload while it is unchanged, and restores one after a backup is restored. A backup older than a
+server leaves includes naming the list and a key file whose row is gone: the index still defines the
+list, now empty, so every zone applies and the reapply closes it, and the key file, which the index no
+longer includes, is harmless and left where it is. Before rolling back to a version without secondary
+servers, delete them and let the job reapply the zones: the older index does not define the list, so
+an include still naming it, of a zone in `error` too, would fail its check.
 
 **The pull.** `dns.secondary.pull { digest, behind }` is a read that answers a call whose `via` is a
 link, as itself and not on behalf of anyone (`403 dns.secondary.error.link`), and whose link has a

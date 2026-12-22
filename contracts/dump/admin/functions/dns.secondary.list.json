@@ -1,0 +1,211 @@
+{
+  "keel": 1,
+  "name": "dns.secondary.list",
+  "module": "dns",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "feature": "dns.secondary"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_Secondary",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Secondary"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "Secondary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "peer": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nameserver": {
+            "type": "string"
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "type": "string"
+          },
+          "seenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "behind": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "peer",
+          "nameserver",
+          "addresses",
+          "state",
+          "behind",
+          "createdAt",
+          "updatedAt"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "dns.secondary.list.title",
+    "search": [
+      "nameserver"
+    ],
+    "columns": [
+      {
+        "key": "nameserver",
+        "type": "link",
+        "to": {
+          "screen": "dns.secondary.edit",
+          "params": {
+            "id": "$id"
+          }
+        },
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "url",
+        "type": "text"
+      },
+      {
+        "key": "addresses",
+        "type": "text"
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "active": "success",
+          "removing": "neutral"
+        },
+        "filter": {
+          "options": [
+            "active",
+            "removing"
+          ]
+        }
+      },
+      {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "dns.secondary.create",
+        "icon": "plus"
+      },
+      {
+        "id": "pair_code",
+        "role": "button",
+        "screen": "dns.secondary.pair_code",
+        "icon": "key-round"
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "dns.secondary.edit",
+        "default": true,
+        "hidden_if": {
+          "ne": [
+            "state",
+            "active"
+          ]
+        }
+      },
+      {
+        "id": "rotate",
+        "role": "button",
+        "function": "dns.secondary.rotate",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "ne": [
+            "state",
+            "active"
+          ]
+        }
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "dns.secondary.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "nameserver",
+          "input": "count"
+        }
+      }
+    ],
+    "row_actions": [
+      "edit",
+      "rotate",
+      "delete"
+    ],
+    "empty": {
+      "title": "dns.secondary.empty",
+      "action": "create"
+    }
+  }
+}

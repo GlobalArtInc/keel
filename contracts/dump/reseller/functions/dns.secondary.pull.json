@@ -1,0 +1,110 @@
+{
+  "keel": 1,
+  "name": "dns.secondary.pull",
+  "module": "dns",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "service",
+    "feature": "dns.secondary"
+  },
+  "params": {
+    "title": "PullRequest",
+    "type": "object",
+    "properties": {
+      "digest": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 64,
+        "maxLength": 64,
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "behind": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 100,
+        "default": [],
+        "x-keel": {
+          "check": "domain"
+        }
+      }
+    }
+  },
+  "result": {
+    "title": "Pulled",
+    "type": "object",
+    "properties": {
+      "digest": {
+        "type": "string"
+      },
+      "key": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PulledKey"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "zones": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "$ref": "#/$defs/PulledZone"
+        }
+      }
+    },
+    "required": [
+      "digest"
+    ],
+    "$defs": {
+      "PulledKey": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "algorithm": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string",
+            "x-keel": {
+              "once": true
+            }
+          }
+        },
+        "required": [
+          "name",
+          "algorithm",
+          "secret"
+        ]
+      },
+      "PulledZone": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "serial": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  }
+}

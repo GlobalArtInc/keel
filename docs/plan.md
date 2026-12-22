@@ -7639,13 +7639,14 @@ annotated stable tag, after which `https://dl.globalart.hu/keel/stable/manifest.
 
 **Goal.** The first half of "DNS to DNS: secondary servers" in
 [design/07-ecosystem.md](design/07-ecosystem.md), with no secondary server yet. `bind/zone.conf.j2`
-takes the lists of transfer keys and notify targets and renders `allow-transfer { none; }` with no
-notify lines while they are empty; `bind/zone.j2` takes `nameservers`, a list whose first item is
-`dns.nameserver`; the index takes key files first. An additive migration adds
-`dns_zone.transfer_digest`; the apply writes the digest of what it rendered; the minute job
-`dns.secondary.tick` reapplies the active, unsuspended zones whose digest differs, with the next
-serial, in name order, until 50 seconds have passed. On an upgraded installation the first runs give
-every zone its closed transfer once. `dns` requires `cron`. Risky: configuration that `named` reads as root; written by
+renders `allow-transfer { none; }` with no notify lines while there is no secondary server;
+`bind/zone.j2` takes `nameservers`, a list whose first item is `dns.nameserver`. An additive migration adds
+`dns_zone.transfer_digest` and `dns_zone.transfer_serial`; the apply writes the digest of what it
+rendered and the serial it applied; the minute job `dns.secondary.tick` reapplies the active,
+unsuspended zones whose digest differs or whose applied serial lags, with the next serial, and
+applies again without a new serial the unsuspended zones left `pending` for two minutes, oldest
+first, until 50 seconds have passed. A failure that names no zone keeps the zone `pending` and ends
+the run. On an upgraded installation the first runs give every zone its closed transfer once. `dns` requires `cron`. Risky: configuration that `named` reads as root; written by
 `coder-opus`.
 
 **Touches.** `products/dns/crates/dns-zones/` (`migrations/`, `templates/bind/`, `src/bind.rs`,
@@ -7659,7 +7660,11 @@ file beyond `NS`.
 - under `products/dns/tests/`: `a_zone_refuses_transfers_while_the_installation_has_no_secondary`,
   `a_zone_created_before_the_digest_is_reapplied_once_with_transfers_closed`,
   `a_changed_nameserver_reaches_every_zone_with_a_new_serial`,
-  `a_suspended_zone_or_a_zone_in_error_is_not_reapplied`;
+  `a_suspended_zone_or_a_zone_in_error_is_not_reapplied`,
+  `a_fresh_pending_zone_waits_and_an_old_one_is_applied_without_a_new_serial`,
+  `a_failure_naming_no_zone_holds_it_pending_and_stops_the_run`,
+  `a_failure_naming_the_zone_puts_it_in_error_and_the_others_go_on`,
+  `a_zone_whose_transfer_serial_lags_its_serial_is_reapplied`;
 - `named-checkconf -z` accepts the rendered include and index in `hack/dns-vm.sh`.
 
 ### 11b. Secondary servers on the primary and the pull
@@ -7667,16 +7672,20 @@ file beyond `NS`.
 **Goal.** `dns_secondary` and the functions `dns.secondary.list`, `get`, `pair_code`, `create`,
 `edit`, `rotate`, `delete` and `pull` as the design names them, the key generated from the
 operating system's generator with the `rand` and `base64` the workspace already has and sealed with
-`SecretCipher`, `bind/key.conf.j2` rendered `0640 root:bind`, the server's key, `NS` and notify lines
-fed into the inputs 11a made, deletion revoking at once and forgetting through the reapply, and
-`dns.secondary.tick` treating a server whose link is gone as deleted. `PeerLinks` gains `listed`
-and `link` in `keel-sdk` and `peers`. The feature `dns.secondary` joins the `pro` edition of `dns`;
-the menu node `dns/secondaries` and the en and ru texts come with it. Risky: secrets and the scope of
+`SecretCipher`, `bind/key.conf.j2` rendered `0640 root:bind`, the server's `NS` fed into the inputs 11a made, the
+index alone holding the keys, the list `keel-secondaries` and its notify targets, which a zone's
+include names while a server is active, one settle of the servers that renders their key files and
+the index and removes the deleted ones at once, the options function `dns.secondary.peers` behind
+the `peer` field, and `dns.secondary.tick` settling first and treating a server whose link is gone as
+deleted, with or without the license feature. `PeerLinks` gains `listed`
+and `link` in `keel-sdk` and `peers`. The feature `dns.secondary` joins both editions of `dns`, `lite`
+and `pro`; the menu node `dns/secondaries` and the en and ru texts come with it. Risky: secrets and the scope of
 a link; written by `coder-opus`, effort `xhigh`.
 
 **Touches.** `crates/sdk/src/system.rs`, `crates/system/src/peers/links.rs`,
 `products/dns/crates/dns-zones/` (a migration, new `src/secondary.rs` and `src/tsig.rs`,
-`templates/bind/key.conf.j2`, `i18n/`), `products/dns/src/lib.rs`, `products/dns/tests/dns/`,
+`src/bind.rs`, `src/transfer.rs`, `templates/bind/`, `i18n/`), `products/dns/src/lib.rs`,
+`products/dns/tests/dns/`,
 `crates/system/tests/system/peers.rs`.
 
 **Out of scope.** The secondary side (11c); the problems and the stamps of a pull (11d).
@@ -7686,10 +7695,16 @@ a link; written by `coder-opus`, effort `xhigh`.
 - under `products/dns/tests/`: `the_pair_code_of_a_secondary_grants_the_pull_alone`,
   `a_secondary_needs_an_active_link_offering_dns`,
   `every_zone_lists_the_secondary_in_ns_and_lets_its_key_transfer`,
+  `the_index_lists_every_active_server_and_no_one_without_a_server`,
   `the_key_file_is_readable_by_root_and_bind_alone_and_no_answer_carries_the_secret`,
   `rotating_a_key_keeps_its_name_and_replaces_the_secret`,
-  `deleting_a_secondary_revokes_its_key_before_any_zone_changes`,
+  `an_address_edit_and_a_rotation_reach_the_index_and_the_key_file_and_no_zone`,
+  `a_deleted_secondary_leaves_the_index_the_disk_and_the_table_at_once`,
+  `a_failed_settle_is_repaired_by_the_next_tick`,
+  `a_restore_older_than_a_secondary_keeps_the_list_and_applies_every_zone`,
   `a_secondary_whose_link_is_gone_is_removed`,
+  `a_revoked_link_loses_its_key_without_the_license_feature`,
+  `the_peer_options_list_the_links_offering_dns_without_a_server`,
   `the_pull_answers_the_link_of_a_registered_secondary_alone`,
   `the_pull_answers_the_digest_alone_when_nothing_changed`,
   `the_pull_lists_served_primary_zones_of_every_account_and_no_replica` and

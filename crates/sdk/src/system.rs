@@ -86,9 +86,19 @@ pub struct PeerLink {
     pub token: Secret,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedLink {
+    pub id: Id,
+    pub instance: Id,
+    pub url: Option<String>,
+    pub products: Vec<String>,
+}
+
 #[async_trait]
 pub trait PeerLinks: Send + Sync {
     async fn offering(&self, product: &str, db: &Db) -> Result<Option<PeerLink>>;
+    async fn listed(&self, db: &Db) -> Result<Vec<ListedLink>>;
+    async fn link(&self, id: Id, db: &Db) -> Result<Option<PeerLink>>;
 }
 
 pub async fn peer_sees(

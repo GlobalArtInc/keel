@@ -1,13 +1,11 @@
 zone "{{ name }}" {
     type primary;
     file "{{ file }}";
-{%- if keys %}
-    allow-transfer { {% for key in keys %}key "{{ key }}"; {% endfor %}};
+{%- if list %}
+    allow-transfer { "{{ list }}"; };
+    notify explicit;
+    also-notify { "{{ list }}"; };
 {%- else %}
     allow-transfer { none; };
-{%- endif %}
-{%- if notify %}
-    notify explicit;
-    also-notify { {% for target in notify %}{{ target.address }} key "{{ target.key }}"; {% endfor %}};
 {%- endif %}
 };

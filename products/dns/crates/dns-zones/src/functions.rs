@@ -443,6 +443,7 @@ pub(crate) fn create() -> FunctionDef {
                 created_at: Set(now),
                 updated_at: Set(now),
                 transfer_digest: Set(None),
+                transfer_serial: Set(None),
             }
             .insert(tx)
             .await?;
