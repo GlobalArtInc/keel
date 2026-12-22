@@ -499,6 +499,7 @@ export interface OptionsQuery {
   scope?: Record<string, unknown>;
   limit?: number;
   cursor?: string | null;
+  values?: string[];
 }
 export interface Page {
   data: unknown[];

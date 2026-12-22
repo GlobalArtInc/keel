@@ -14,6 +14,9 @@ pub struct OptionsQuery {
     pub limit: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 100))]
+    pub values: Vec<String>,
 }
 
 impl Default for OptionsQuery {
@@ -23,6 +26,7 @@ impl Default for OptionsQuery {
             scope: Map::new(),
             limit: DEFAULT_OPTIONS_LIMIT,
             cursor: None,
+            values: Vec::new(),
         }
     }
 }
@@ -84,6 +88,13 @@ mod tests {
         assert_eq!(query.scope["zone_id"], json!("z"));
         assert_eq!(query.limit, 5);
         assert_eq!(query.cursor.as_deref(), Some("c"));
+        assert!(query.values.is_empty());
+        let query: OptionsQuery = serde_json::from_value(json!({ "values": ["a", "b"] })).unwrap();
+        assert_eq!(query.values, ["a", "b"]);
+        assert_eq!(
+            serde_json::to_value(&query).unwrap(),
+            json!({ "limit": 20, "values": ["a", "b"] })
+        );
     }
 
     #[test]

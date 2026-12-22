@@ -74,10 +74,11 @@ import {
   of,
   startWith,
   switchMap,
+  tap,
   type Observable,
 } from 'rxjs';
 import { KeelActionRunner, idsOf, keyOf, labelKeyOf, substitute, type Row } from '../action/runner';
-import { columnsOf, hiddenInMaster, totalsOf, type ColumnTotal } from '../columns';
+import { columnsOf, hiddenInMaster, remoteOf, totalsOf, type ColumnTotal } from '../columns';
 import { describeError } from '../messages';
 import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form.component';
 import { KeelNavigation } from '../navigation';
@@ -101,6 +102,7 @@ import { chipsOf, type ChipOptions } from './chips';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
 import { menuIconOf, NEUTRAL_EMPTY_ICON } from './empty';
 import { invalidations } from './invalidate';
+import { RemoteLabels, remoteColumnsOf, valuesOf } from './labels';
 import { type ColumnPref, KeelColumnOrders, reordered } from './order';
 import { scopeOf, searchOf } from './scope';
 
@@ -284,6 +286,11 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
           (emptyAction)="runEmpty()"
           (loaded)="remember($event)"
         >
+          @for (key of remoteKeys(); track key) {
+            <ng-template [phxTableCell]="key" let-value let-row="row">
+              <span class="remote" [attr.title]="rawOf(row, key)">{{ value }}</span>
+            </ng-template>
+          }
           @for (toggle of readonlyToggles(); track toggle.key) {
             <ng-template [phxTableCell]="toggle.key" let-value>
               <phx-toggle [checked]="!!value" disabled [ariaLabel]="toggle.label" />
@@ -319,6 +326,14 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     }
     .totals {
       display: contents;
+    }
+    .remote {
+      min-width: 0;
+      overflow: hidden;
+      font: var(--phx-text-14);
+      color: var(--phx-ink);
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .total {
       padding: 4px 10px;
@@ -363,6 +378,7 @@ export class KeelListComponent {
   private readonly orders = inject(KeelColumnOrders);
   protected readonly labels = inject(PHX_LABELS);
   private readonly remotes = signal<ReadonlyMap<string, RemoteOptions>>(new Map());
+  private readonly resolvers = signal<ReadonlyMap<string, RemoteLabels>>(new Map());
   private readonly refreshes = new Subject<void>();
   private readonly known = new Map<RowKey, Row>();
   private readonly table = viewChild(PhxDataTableComponent);
@@ -436,13 +452,20 @@ export class KeelListComponent {
   );
   readonly columns = computed<PhxColumn<Row>[]>(() => {
     const remotes = this.remotes();
+    const answers = new Map(
+      [...this.resolvers()].map(([func, resolver]) => [func, resolver.labels()] as const),
+    );
     return columnsOf(this.descriptor(), {
       messages: this.i18n.messages(),
       zone: this.dates.zone(),
       locale: this.dates.locale(),
       choices: (func) => remotes.get(func)?.choices() ?? null,
+      label: (func, value) => answers.get(func)?.get(value) ?? null,
     });
   });
+  readonly remoteKeys = computed(() =>
+    remoteColumnsOf(this.descriptor()).map((column) => column.key),
+  );
   readonly chips = computed<PhxFilterChip[]>(() =>
     chipsOf(this.columns(), this.tableFilters(), CHIP_OPTIONS),
   );
@@ -555,6 +578,17 @@ export class KeelListComponent {
       onCleanup(() => {
         for (const remote of opened.values()) {
           remote.destroy();
+        }
+      });
+    });
+    effect((onCleanup) => {
+      const descriptor = this.descriptor();
+      const scope = this.scope();
+      const opened = untracked(() => this.openResolvers(descriptor, scope));
+      this.resolvers.set(opened);
+      onCleanup(() => {
+        for (const resolver of opened.values()) {
+          resolver.destroy();
         }
       });
     });
@@ -744,6 +778,7 @@ export class KeelListComponent {
       sort: null,
       filters: [],
     }).pipe(
+      tap((page) => this.wantLabels(page.data)),
       map((page): CompactRows => ({ phase: 'loaded', rows: page.data, total: page.total })),
       catchError(() => of<CompactRows>({ phase: 'loaded', rows: [], total: 0 })),
     );
@@ -900,7 +935,13 @@ export class KeelListComponent {
       });
   }
 
+  protected rawOf(row: unknown, key: string): string | null {
+    const value: unknown = typeof row === 'object' && row !== null ? Reflect.get(row, key) : null;
+    return typeof value === 'string' && value !== '' ? value : null;
+  }
+
   protected remember(page: PhxDataTablePage<Row>): void {
+    this.wantLabels(page.data);
     const key = this.key();
     for (const row of page.data) {
       const value = row[key];
@@ -915,6 +956,28 @@ export class KeelListComponent {
 
   private editOf(key: string): InlineEdit | null {
     return this.columnOf(key)?.edit ?? null;
+  }
+
+  private wantLabels(rows: readonly Row[]): void {
+    const resolvers = this.resolvers();
+    const wanted = valuesOf(this.descriptor().ui?.columns ?? [], rows);
+    for (const [func, values] of wanted) {
+      resolvers.get(func)?.want(values);
+    }
+  }
+
+  private openResolvers(
+    descriptor: Descriptor,
+    params: Record<string, unknown>,
+  ): ReadonlyMap<string, RemoteLabels> {
+    const opened = new Map<string, RemoteLabels>();
+    for (const column of descriptor.ui?.columns ?? []) {
+      const func = remoteOf(column);
+      if (func !== null && !opened.has(func)) {
+        opened.set(func, new RemoteLabels(this.client, func, params));
+      }
+    }
+    return opened;
   }
 
   private openRemotes(

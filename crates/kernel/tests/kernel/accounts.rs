@@ -1074,6 +1074,41 @@ async fn principal_writes_enforce_login_uniqueness_and_the_level_rules() {
 }
 
 #[tokio::test]
+async fn account_options_by_values_answer_exactly_the_visible_ones() {
+    let bench = bench().await;
+    let reseller = principal(Level::Reseller, bench.reseller);
+    let values_of = |reply: &Reply| -> Vec<String> {
+        data(reply)["data"]
+            .as_array()
+            .expect("choices")
+            .iter()
+            .map(|choice| choice["value"].as_str().expect("value").to_owned())
+            .collect()
+    };
+    let asked = json!({
+        "values": [
+            bench.customer.to_string(),
+            bench.other.to_string(),
+            "01JZZZZZZZZZZZZZZZZZZZZZZZ"
+        ],
+        "search": "no such text",
+        "limit": 1,
+        "cursor": bench.customer.to_string()
+    });
+    let reply = bench
+        .call(&reseller, "keel.account.options", asked.clone())
+        .await;
+    assert_eq!(values_of(&reply), [bench.customer.to_string()]);
+    assert_eq!(data(&reply)["more"], json!(false));
+    let reply = bench.call(&owner(), "keel.account.options", asked).await;
+    assert_eq!(
+        values_of(&reply),
+        [bench.customer.to_string(), bench.other.to_string()]
+    );
+    bench.finish().await;
+}
+
+#[tokio::test]
 async fn account_options_list_only_visible_accounts_and_page_by_cursor() {
     let bench = bench().await;
     let reseller = principal(Level::Reseller, bench.reseller);

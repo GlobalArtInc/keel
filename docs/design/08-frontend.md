@@ -284,7 +284,15 @@ active. The table renders as one sheet (`appearance="sheet"`) with the column me
 user hides is written to the preference of the function, the primary column and the last visible
 column cannot be hidden, and the export still carries every column. The primary column asks for
 at least 220 px, a text cell prints an object or an array as compact JSON, and a text column with
-static filter options prints the same label as its filter, the raw value when there is none.
+static filter options prints the same label as its filter, the raw value when there is none. A
+text column whose filter is remote prints the label of its options function the same way: after
+each loaded page the list asks every such function once with the distinct non-empty values of the
+page as `values` (batches of 100), keeps the answers for the life of the list and asks again only
+for values it has not asked before; until the answer, for a value without one and after an error
+the cell shows the raw value, which the title of the cell holds in every case, and the export
+carries the raw value. The list renderer resolves the labels in its compact mode and under a
+master-detail layout too, since both render through it; the report and tree renderers print the
+raw value.
 
 A root list, the one at depth 0 of the screen tree (`KEEL_SCREEN_DEPTH`), keeps its search, sort,
 filters and page in the workspace tab it was opened in (`KeelWorkspace.listState` and

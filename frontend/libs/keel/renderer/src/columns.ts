@@ -55,6 +55,7 @@ export interface ColumnScope {
   zone: string;
   locale: string;
   choices(func: string): readonly Choice[] | null;
+  label?(func: string, value: string): string | null;
 }
 
 export interface ColumnTotal {
@@ -110,7 +111,7 @@ export function toColumn(
       break;
     case 'text':
     case 'link':
-      mapped.value = textValueOf(column, prefix, scope.messages);
+      mapped.value = textValueOf(column, prefix, scope.messages, scope.label?.bind(scope));
       break;
     default:
       break;
@@ -131,6 +132,13 @@ export function toColumn(
   return mapped;
 }
 
+export function remoteOf(column: Column): string | null {
+  const filter = column.filter ?? null;
+  return column.type === 'text' && !column.edit && filter !== null && 'remote' in filter
+    ? filter.remote
+    : null;
+}
+
 export function hiddenInMaster(columns: readonly PhxColumn<Row>[]): string[] | null {
   const hidden = columns
     .filter((column) => !column.primary && column.type !== 'status')
@@ -149,13 +157,18 @@ function textValueOf(
   column: Column,
   prefix: string,
   messages: Messages,
+  label: ColumnScope['label'],
 ): ((row: Row) => unknown) | undefined {
   const filter = column.filter ?? null;
   const labelled = !column.edit && filter !== null && 'options' in filter;
+  const remote = remoteOf(column);
   return (row) => {
     const value = row[column.key];
     if (labelled && typeof value === 'string') {
       return lookup(messages, `${prefix}.${column.key}.${value}`) ?? value;
+    }
+    if (remote !== null && typeof value === 'string' && value !== '') {
+      return label?.(remote, value) ?? value;
     }
     return compactOf(value);
   };

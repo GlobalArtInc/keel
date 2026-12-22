@@ -507,6 +507,7 @@ describe('the list renderer', () => {
     expect(mock.calls.map((call) => [call.func, call.params])).toEqual([
       ['keel.account.options', { limit: OPTIONS_LIMIT }],
       ['dns.zone.list', { page: 1, pageSize: 25 }],
+      ['keel.account.options', { values: ['acme'] }],
     ]);
 
     expect(list.columns().map((column) => column.type)).toEqual([
@@ -653,7 +654,11 @@ describe('the list renderer', () => {
     ]);
     toggles[0].click();
     await settle(fixture);
-    expect(mock.calls.map((call) => call.func)).toEqual(['keel.account.options', 'dns.zone.list']);
+    expect(mock.calls.map((call) => call.func)).toEqual([
+      'keel.account.options',
+      'dns.zone.list',
+      'keel.account.options',
+    ]);
   });
 
   it('row actions follow row_actions and hidden_if', async () => {
@@ -929,6 +934,7 @@ describe('the list renderer', () => {
     ]);
     expect(mock.callsOf('keel.account.options').map((call) => call.params)).toEqual([
       { scope: { view: 'mine' }, limit: OPTIONS_LIMIT },
+      { scope: { view: 'mine' }, values: ['acme'] },
     ]);
     expect(scopeOf({ search: 'x', id: 'z1' })).toEqual({ id: 'z1' });
     expect(searchOf({ search: ['a', 'b'] })).toBe('');
@@ -963,6 +969,84 @@ describe('the list renderer', () => {
       { key: 'columns.dns.zone.list', value: { order: ['status', 'name'], hidden: ['records'] } },
     ]);
     expect(element.querySelector('[role="columnheader"][data-column="records"]')).toBeNull();
+  });
+});
+
+describe('the labels of remote columns', () => {
+  beforeEach(() => QuietEventSource.reset());
+
+  afterEach(() => {
+    TestBed.inject(PhxToastService).closeAll();
+    TestBed.inject(KeelEvents).close();
+    TestBed.resetTestingModule();
+  });
+
+  function labelled(
+    answers: Envelope[],
+    zones: Envelope | Envelope[] = page(ZONES),
+  ): KeelMockClient {
+    return client()
+      .answer('dns.zone.list', zones)
+      .answer('keel.account.options', [ok(ACCOUNTS), ...answers]);
+  }
+
+  function choices(...pairs: [string, string][]): Envelope {
+    return ok({ data: pairs.map(([value, label]) => ({ value, label })), more: false });
+  }
+
+  function cells(element: HTMLElement): string[] {
+    return texts(element.querySelectorAll('.body .row [data-column="account"] .remote'));
+  }
+
+  it('prints the label of the options function and keeps the raw value in the title', async () => {
+    const mock = labelled([choices(['acme', 'ACME Ltd'])]);
+    const fixture = await render(mock);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(cells(element)).toEqual(['ACME Ltd', 'ACME Ltd']);
+    expect(
+      [...element.querySelectorAll('.body .row [data-column="account"] .remote')].map((cell) =>
+        cell.getAttribute('title'),
+      ),
+    ).toEqual(['acme', 'acme']);
+    expect(mock.callsOf('keel.account.options').at(-1)?.params).toEqual({ values: ['acme'] });
+  });
+
+  it('leaves a value without an answer raw', async () => {
+    const rows = ZONES.map((zone, index) => ({ ...zone, account: index === 0 ? 'acme' : 'ghost' }));
+    const mock = labelled([choices(['acme', 'ACME Ltd'])], page(rows));
+    const fixture = await render(mock);
+    expect(cells(fixture.nativeElement)).toEqual(['ACME Ltd', 'ghost']);
+    expect(mock.callsOf('keel.account.options').at(-1)?.params).toEqual({
+      values: ['acme', 'ghost'],
+    });
+  });
+
+  it('asks only for the new values of a second page', async () => {
+    const second = ZONES.map((zone) => ({ ...zone, account: 'globe' }));
+    const mock = labelled(
+      [choices(['acme', 'ACME Ltd']), choices(['globe', 'Globe Inc'])],
+      [
+        ok({ data: ZONES, total: 60, totals: null }),
+        ok({ data: [...ZONES, ...second], total: 60, totals: null }),
+      ],
+    );
+    const fixture = await render(mock);
+    fixture.componentInstance['table']()?.goTo(2);
+    await settle(fixture);
+    expect(
+      mock
+        .callsOf('keel.account.options')
+        .slice(1)
+        .map((call) => call.params),
+    ).toEqual([{ values: ['acme'] }, { values: ['globe'] }]);
+    expect(cells(fixture.nativeElement)).toContain('Globe Inc');
+  });
+
+  it('leaves the raw values when the options function fails', async () => {
+    const failed: Envelope = { ok: false, error: { code: 'internal', key: 'keel.error.internal' } };
+    const mock = labelled([failed]);
+    const fixture = await render(mock);
+    expect(cells(fixture.nativeElement)).toEqual(['acme', 'acme']);
   });
 });
 

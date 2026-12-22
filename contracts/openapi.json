@@ -4759,6 +4759,13 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
                   }
                 }
               }
@@ -5928,6 +5935,13 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
                   }
                 }
               }
@@ -7090,6 +7104,13 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
                   }
                 }
               }
@@ -7473,6 +7494,13 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
                   }
                 }
               }
@@ -7984,6 +8012,13 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
                   }
                 }
               }
@@ -9894,6 +9929,13 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
                   }
                 }
               }
@@ -10278,6 +10320,13 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
                   }
                 }
               }
@@ -12374,6 +12423,13 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
                   }
                 }
               }
@@ -13023,6 +13079,13 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
                   }
                 }
               }
@@ -13493,6 +13556,13 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
                   }
                 }
               }

@@ -707,18 +707,28 @@ pub fn options() -> FunctionDef {
         .access(Level::User, "keel.account.read")
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
-            let limit = query.limit.clamp(1, MAX_OPTIONS);
+            let by_values = !query.values.is_empty();
+            let limit = if by_values {
+                MAX_OPTIONS
+            } else {
+                query.limit.clamp(1, MAX_OPTIONS)
+            };
             let mut select = call.account_scope().apply(account::Entity::find());
-            if !query.search.is_empty() {
-                let pattern = format!("%{}%", escape_like(&query.search));
-                select = select.filter(
-                    Condition::any()
-                        .add(Expr::col(account::Column::Id).ilike(pattern.as_str()))
-                        .add(Expr::col(account::Column::Kind).ilike(pattern.as_str())),
-                );
-            }
-            if let Some(cursor) = &query.cursor {
-                select = select.filter(account::Column::Id.gt(cursor.as_str()));
+            if by_values {
+                select = select
+                    .filter(account::Column::Id.is_in(query.values.iter().map(String::as_str)));
+            } else {
+                if !query.search.is_empty() {
+                    let pattern = format!("%{}%", escape_like(&query.search));
+                    select = select.filter(
+                        Condition::any()
+                            .add(Expr::col(account::Column::Id).ilike(pattern.as_str()))
+                            .add(Expr::col(account::Column::Kind).ilike(pattern.as_str())),
+                    );
+                }
+                if let Some(cursor) = &query.cursor {
+                    select = select.filter(account::Column::Id.gt(cursor.as_str()));
+                }
             }
             let mut rows = select
                 .order_by_asc(account::Column::Id)
