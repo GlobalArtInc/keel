@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { Router } from '@angular/router';
-import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
+import { KeelBoot, KeelClient, KeelI18n, KeelProblems, type Problem } from '@globalart/keel/client';
 import type { Boot, BootMenuItem, Level } from '@globalart/keel/meta';
 import {
   KeelLayoutComponent,
@@ -14,7 +14,7 @@ import {
   levelLabel,
   sidebarOf,
 } from '@globalart/keel/shell';
-import { KeelMockClient } from '@globalart/keel/testing';
+import { KeelMockClient, okEnvelope, type CannedAnswer } from '@globalart/keel/testing';
 import { PhxSidebarComponent } from '@globalart/phoenix-ui';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
@@ -93,8 +93,15 @@ function withSecondGroup(): Boot {
   return boot;
 }
 
-async function render(boot: Boot): Promise<ComponentFixture<KeelLayoutComponent>> {
-  const client = new KeelMockClient({ boot, catalogue: { lang: 'en', messages: MESSAGES } });
+async function render(
+  boot: Boot,
+  answers: Record<string, CannedAnswer> = {},
+): Promise<ComponentFixture<KeelLayoutComponent>> {
+  const client = new KeelMockClient({
+    boot,
+    catalogue: { lang: 'en', messages: MESSAGES },
+    answers,
+  });
   TestBed.configureTestingModule({
     providers: [...keelProviders(), { provide: KeelClient, useValue: client }],
   });
@@ -384,6 +391,35 @@ describe('the sections of the menu', () => {
     );
     expect(labels).toEqual(['Mailboxes', 'Log']);
     expect(strip?.querySelector('.tab_active')?.textContent?.trim()).toBe('Log');
+  });
+
+  it('a section entry shows the problem count of its tabs summed', async () => {
+    const problem = (key: string): Problem => ({
+      id: key,
+      key,
+      subject: key,
+      severity: 'warning',
+      params: null,
+      source: 'test',
+      count: 1,
+      open: true,
+      raisedAt: '2026-12-23T00:00:00Z',
+      updatedAt: '2026-12-23T00:00:00Z',
+    });
+    const boot = withSection([
+      { ...LIST_TAB, badge: { problem: 'mail.quota' } },
+      { ...LOG_TAB, badge: { problem: 'mail.cert' } },
+    ]);
+    const open = [problem('mail.quota'), problem('mail.quota'), problem('mail.cert')];
+    const fixture = await render(boot, {
+      'notify.problem.list': okEnvelope({ data: open, more: false }),
+    });
+    await TestBed.inject(KeelProblems).refresh();
+    fixture.detectChanges();
+    const entry = (fixture.nativeElement as HTMLElement).querySelector(
+      'phx-sidebar-item[data-func="mail.box.list"] .badge',
+    );
+    expect(entry?.textContent?.trim()).toBe('3');
   });
 
   it('a single tab shows no strip', async () => {

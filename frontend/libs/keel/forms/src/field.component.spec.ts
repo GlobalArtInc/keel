@@ -3,7 +3,8 @@ import { KeelClient, KeelI18n } from '@globalart/keel/client';
 import { CONTROLS, KeelFieldComponent, buildForm, type FormField } from '@globalart/keel/forms';
 import type { Control, Descriptor } from '@globalart/keel/meta';
 import { KeelMockClient } from '@globalart/keel/testing';
-import { providePhoenixIcons } from '@globalart/phoenix-ui';
+import { PhxDatetimeFieldComponent, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { By } from '@angular/platform-browser';
 
 const MESSAGES = {
   demo: {
@@ -285,6 +286,23 @@ describe('keel-field', () => {
     fixture.detectChanges();
     expect(field.control.value).toBe('2026-10-01');
     expect(field.control.touched).toBe(true);
+  });
+
+  it('a date-time field takes its instant in UTC and writes it in UTC, empty being null', async () => {
+    const field = fieldOf(
+      { type: ['string', 'null'], format: 'date-time' },
+      { value: '2026-09-13T10:00:00Z' },
+    );
+    const fixture = await render(field);
+    const picker = fixture.debugElement.query(By.directive(PhxDatetimeFieldComponent));
+    expect(picker).not.toBeNull();
+    const instance = picker.componentInstance as PhxDatetimeFieldComponent;
+    expect(instance.value()).toMatch(/^2026-09-13T\d{2}:00:00[+-]\d{2}:\d{2}$/);
+
+    instance.change.emit('2026-10-01T14:30:00+02:00');
+    expect(field.control.value).toBe('2026-10-01T12:30:00Z');
+    instance.change.emit(null);
+    expect(field.control.value).toBeNull();
   });
 
   it('a toggle shows its finding on a phx-field-error under the control', async () => {

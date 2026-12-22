@@ -4,9 +4,11 @@ import {
   Component,
   Injector,
   computed,
+  effect,
   inject,
   input,
   output,
+  untracked,
 } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, type ParamMap } from '@angular/router';
@@ -45,6 +47,7 @@ import {
 } from 'rxjs';
 import { KeelActionComponent } from './action/action.component';
 import { KEEL_SCREEN_DEPTH } from './depth';
+import { KEEL_WORKSPACE } from './workspace';
 import { KeelFormScreenComponent } from './form/form-screen.component';
 import { KeelListComponent } from './list/list.component';
 import { KeelMasterDetailComponent } from './master-detail/master-detail.component';
@@ -71,7 +74,7 @@ import { KeelWizardComponent } from './wizard/wizard.component';
 
 export type ScreenState =
   | { phase: 'loading' }
-  | { phase: 'view'; view: KeelView; injector: Injector }
+  | { phase: 'view'; view: KeelView; injector: Injector; descriptor: Descriptor | null }
   | { phase: 'screen'; descriptor: Descriptor; params: Record<string, unknown> }
   | { phase: 'missing'; product: string }
   | { phase: 'failed'; error: CallError };
@@ -284,6 +287,8 @@ export class KeelScreenComponent {
   private readonly injector = inject(Injector);
   private readonly views = injectKeelViews();
   private readonly router = inject(Router);
+  private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
+  private readonly depth = inject(KEEL_SCREEN_DEPTH);
   private readonly route = inject(ActivatedRoute, { optional: true });
   private readonly query = this.route
     ? toSignal(this.route.queryParamMap.pipe(map(paramsOf)), { initialValue: NO_PARAMS })
@@ -349,6 +354,29 @@ export class KeelScreenComponent {
     this.i18n.t(SCREEN_UNSUPPORTED_KEY, { kind: this.descriptor().kind }),
   );
 
+  private readonly heading = computed(() => {
+    const state = this.state();
+    const descriptor =
+      state.phase === 'screen'
+        ? state.descriptor
+        : state.phase === 'view'
+          ? state.descriptor
+          : null;
+    const title = descriptor?.ui?.title ?? null;
+    return title === null ? null : this.i18n.t(title);
+  });
+
+  constructor() {
+    effect(() => {
+      const title = this.heading();
+      const func = this.func();
+      const active = this.workspace?.activeId() ?? null;
+      if (title !== null && active !== null && this.depth === 0) {
+        untracked(() => this.workspace?.retitle(func, title));
+      }
+    });
+  }
+
   protected select(id: string): void {
     if (isObject(this.params()) || this.route === null) {
       return;
@@ -398,6 +426,11 @@ export class KeelScreenComponent {
     if (descriptor !== undefined) {
       context.descriptor = descriptor;
     }
-    return { phase: 'view', view, injector: viewInjector(context, this.injector) };
+    return {
+      phase: 'view',
+      view,
+      injector: viewInjector(context, this.injector),
+      descriptor: descriptor ?? null,
+    };
   }
 }

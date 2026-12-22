@@ -139,6 +139,10 @@ describe('mapControl', () => {
       component: 'phx-date-field',
       preset: null,
     });
+    expect(mappingOf({ type: ['string', 'null'], format: 'date-time' })).toEqual({
+      component: 'phx-datetime-field',
+      preset: null,
+    });
     expect(mappingOf({ type: 'array', items: { type: 'string' } })).toEqual({
       component: 'phx-tags-field',
       preset: null,

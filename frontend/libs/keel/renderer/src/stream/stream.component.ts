@@ -69,6 +69,9 @@ const LOG_HEIGHT = 480;
       flex-direction: column;
       gap: 16px;
     }
+    phx-badge {
+      font: 700 0.75rem / 1 var(--phx-font-sans);
+    }
   `,
   host: {
     '[attr.data-stream]': 'descriptor().name',

@@ -13,7 +13,7 @@ export interface KeelWorkspaceHost {
   activeId(): string | null;
   visible(): boolean;
   expectChild(openerId: string | null, label?: string): void;
-  retitle(id: string, title: string): void;
+  retitle(func: string, title: string): void;
   readonly refreshes: Observable<void>;
   listState(tab: string, func: string): WorkspaceListState | null;
   saveListState(tab: string, func: string, state: WorkspaceListState): void;

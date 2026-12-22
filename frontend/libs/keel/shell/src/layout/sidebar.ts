@@ -57,6 +57,11 @@ export function menuEntries(items: readonly BootMenuItem[], label: Translate): M
   }));
 }
 
+export function problemKeysOf(entry: MenuEntry): string[] {
+  const own = entry.tabs.length === 0 ? [entry.problem] : entry.tabs.map((tab) => tab.problem);
+  return [...new Set(own.filter((key): key is string => key !== null))];
+}
+
 function ownsFunc(tabs: readonly { func: string }[], func: string): boolean {
   return tabs.some((tab) => tab.func === func);
 }

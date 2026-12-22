@@ -111,3 +111,14 @@ export const TabsLayout: Story = {
     await expect(wide.getBoundingClientRect().width).toBeGreaterThan(CONTROL_MAX);
   },
 };
+
+export const DatetimeField: Story = {
+  decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS })],
+  render: () => ({
+    props: { form: buildForm(descriptorOf(keelDump('admin'), 'auth.token.create')) },
+    template: '<div style="width: 1200px"><keel-form [form]="form" /></div>',
+  }),
+  play: async ({ canvasElement }) => {
+    await waitFor(() => expect(canvasElement.querySelector('phx-datetime-field')).not.toBeNull());
+  },
+};

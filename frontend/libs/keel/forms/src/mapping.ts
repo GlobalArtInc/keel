@@ -28,6 +28,7 @@ export type ControlMapping = { preset: Check | null } & (
       unlimited: boolean;
     }
   | { component: 'phx-date-field' }
+  | { component: 'phx-datetime-field' }
   | { component: 'phx-time-field' }
   | { component: 'phx-file-field'; accept: string[]; maxSize: number | null }
   | { component: 'phx-list-field'; columns: string[] }
@@ -86,6 +87,8 @@ export function mapControl(field: FieldSchema): ControlMapping {
       };
     case 'date':
       return { component: 'phx-date-field', preset };
+    case 'datetime':
+      return { component: 'phx-datetime-field', preset };
     case 'time':
       return { component: 'phx-time-field', preset };
     case 'file':
@@ -122,7 +125,7 @@ export function mapControl(field: FieldSchema): ControlMapping {
   }
 }
 
-type Inferred = Control | 'number';
+type Inferred = Control | 'number' | 'datetime';
 
 function inferControl(field: FieldSchema): Inferred {
   if (field.type === 'boolean') {
@@ -136,6 +139,9 @@ function inferControl(field: FieldSchema): Inferred {
   }
   if (field.type === 'string' && field.schema['format'] === 'date') {
     return 'date';
+  }
+  if (field.type === 'string' && field.schema['format'] === 'date-time') {
+    return 'datetime';
   }
   if (field.type === 'array' && itemsOf(field).type === 'string') {
     return 'tags';

@@ -183,7 +183,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `key_value` | `phx-key-value-field` | an object; the key pattern from `propertyNames.pattern`, the field keeping the control invalid while a key is empty, refused or repeated; an untouched map is submitted as `{}` |
 | `transfer` | `phx-transfer-list` | an array of ids, its items from the choices a recompute served, else from the options function of `x-keel.options` (the first page of 20, loaded once and searched locally), else from the `enum` of the items |
 | `tags` | `phx-tags-field` | |
-| none | inferred | a `boolean` is a toggle; an `enum` or `x-keel.options` a select; an `integer` or `number` a `phx-number-field` with the bounds, `unlimited` for a nullable field; a `string` with `format: date` a date; an array of strings the tags field; anything else an input |
+| none | inferred | a `boolean` is a toggle; an `enum` or `x-keel.options` a select; an `integer` or `number` a `phx-number-field` with the bounds, `unlimited` for a nullable field; a `string` with `format: date` a date and with `format: date-time` a `phx-datetime-field` that shows the zone of the browser and keeps the value an RFC 3339 instant in UTC, null when empty; an array of strings the tags field; anything else an input |
 
 - Pages. `ui.page(...)` groups fields into pages or tabs; a page or a field may carry `show_if`,
   `required_if` or `readonly_if`, evaluated by the `/meta` interpreter with `$mode` set to the
@@ -282,7 +282,9 @@ removing a chip drops the column's filter, the reset chip clears all of them, an
 button with the count of active filters appears in front of the pill only while a filter is
 active. The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
 user hides is written to the preference of the function, the primary column and the last visible
-column cannot be hidden, and the export still carries every column.
+column cannot be hidden, and the export still carries every column. The primary column asks for
+at least 220 px, a text cell prints an object or an array as compact JSON, and a text column with
+static filter options prints the same label as its filter, the raw value when there is none.
 
 A root list, the one at depth 0 of the screen tree (`KEEL_SCREEN_DEPTH`), keeps its search, sort,
 filters and page in the workspace tab it was opened in (`KeelWorkspace.listState` and
@@ -320,7 +322,8 @@ without `If-None-Match`. `keel-tree` loads one level at a time through the list 
 draws `phx-tree` with the primary column as the node label, the list's toolbar actions above it
 and the row actions of the chosen node in a selection bar; `keel-master-detail` shows the list in
 a picking mode, where a row click selects instead of running the default action, beside the
-detail through `keel-screen`, the selection kept in the query parameter `selected` when the
+detail through `keel-screen` and showing by default only the primary and the status columns of
+the list, the others staying in the column menu, the selection kept in the query parameter `selected` when the
 screen is routed. The stream renderer opens the raw route through `KeelClient.stream`
 (`EventSource`), shows the lines in `phx-log-view` with pause and a level filter, and closes on
 the `end` event or an error instead of letting the browser reconnect and replay the backlog,
@@ -389,8 +392,10 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   none); a function that is a tab of a menu section lives in one workspace tab whose id is the
   section's path alone and whose title is the section's label, so moving between the section's
   tabs replaces the route of that workspace tab, and the saved list state of such a screen is kept
-  per function; an object tab is titled by the label `KeelNavigation.object` gives it; a title the screen
-  resolves later is not applied yet. A page opened from another page
+  per function; an object tab is titled by the label `KeelNavigation.object` gives it; a tab that
+  still carries the function name takes the title of its screen (`ui.title`, through
+  `KeelWorkspaceHost.retitle`) as soon as the descriptor of a root screen is known, a tab with
+  a label of its own keeping it. A page opened from another page
   (`KeelNavigation.screen` or `.object`: a child action, a link, a row action) carries one level of
   breadcrumb, the opener's title, announced through `expectChild` just before the navigation; a
   page opened from the menu, the address bar or the history carries none. Closing the active tab
@@ -406,8 +411,10 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   button for now; `tree`, `report` and `object` follow later.
 - A menu section is one sidebar item, active while the open function is its own or one of its
   tabs'; opened from the sidebar it leads back to the section's open workspace tab, or to its first
-  tab when none is open. Over the screen of a section with two or more tabs the shell draws a strip
-  of tabs, `phx-tab-group` used as navigation with empty tabs; with one tab there is no strip.
+  tab when none is open; its badge is the count of open problems summed over its tabs. Over the
+  screen of a section with two or more tabs the shell draws a strip of tabs, `phx-tab-group` used
+  as navigation with empty tabs, each tab keeping its natural width: the strip scrolls sideways
+  inside the screen and brings the selected tab into view; with one tab there is no strip.
 - The sidebar is compact (`density="compact"`, 200 px wide, the rail 56 px). In an installation of
   one product the group captions are not printed (the groups keep their accessible names); with
   several products each product keeps its heading.

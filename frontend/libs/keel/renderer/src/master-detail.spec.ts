@@ -111,6 +111,16 @@ describe('keel-master-detail', () => {
     expect(depthOf('keel-master-detail .detail keel-list')).toBe(1);
   });
 
+  it('the master list shows the primary and the status columns and keeps the others in the column picker', async () => {
+    const { element } = await open(client(), `/f/${ZONES}`);
+    const headers = [
+      ...element.querySelectorAll<HTMLElement>(
+        `keel-list.master [role="columnheader"][data-column]`,
+      ),
+    ].map((header) => header.dataset['column']);
+    expect(headers).toEqual(['name', 'state']);
+  });
+
   it('master_detail_keeps_the_selection_in_the_route', async () => {
     const first = client();
     const { element, harness } = await open(first, `/f/${ZONES}`);

@@ -573,3 +573,30 @@ export const Sections: Story = {
     await expect(sectionTab(canvasElement, 'Users').getAttribute('aria-selected')).toBe('false');
   },
 };
+
+export const SectionsNarrow: Story = {
+  decorators: [
+    withKeel({
+      boot: KEEL_BOOT.one,
+      calls: CALLS,
+      routes: routesTo('keel.principal.list'),
+    }),
+  ],
+  render: () => ({ template: '<div style="width: 320px"><keel-layout /></div>' }),
+  play: async ({ canvasElement }) => {
+    await waitFor(() =>
+      expect(sectionTab(canvasElement, 'Users').getAttribute('aria-selected')).toBe('true'),
+    );
+    const strip = canvasElement.querySelector<HTMLElement>(
+      'phx-tab-group.section-tabs [role="tablist"]',
+    );
+    if (strip === null) {
+      throw new Error('no section tab strip');
+    }
+    for (const label of strip.querySelectorAll<HTMLElement>('.tab__label')) {
+      await expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+    }
+    await expect(strip.scrollWidth).toBeGreaterThan(strip.clientWidth);
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  },
+};

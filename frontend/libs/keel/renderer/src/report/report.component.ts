@@ -242,7 +242,7 @@ const NO_CHARTS: readonly ChartState[] = [];
     }
     .total {
       padding: 4px 10px;
-      font: var(--phx-text-12-single);
+      font: var(--phx-text-14-single);
       color: var(--phx-ink-muted);
       background-color: var(--phx-tonal);
       border-radius: var(--phx-radius-full);

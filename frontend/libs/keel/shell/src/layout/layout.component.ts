@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, afterRenderEffect, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { KeelBoot, KeelI18n, KeelProblems } from '@globalart/keel/client';
@@ -23,7 +23,14 @@ import { filter, map } from 'rxjs';
 import { KeelRailComponent } from '../rail/rail.component';
 import { KeelSu } from '../rail/su';
 import { KeelWorkspace } from '../workspace/workspace';
-import { brandOf, screenFunc, sectionEntryOf, sidebarOf, type MenuEntry } from './sidebar';
+import {
+  brandOf,
+  problemKeysOf,
+  screenFunc,
+  sectionEntryOf,
+  sidebarOf,
+  type MenuEntry,
+} from './sidebar';
 
 export const MENU_KEY = 'menu.system';
 export const ACTING_AS_KEY = 'keel.shell.acting_as.banner';
@@ -89,7 +96,7 @@ export function plainClick(event: MouseEvent): boolean {
                     [label]="entry.label"
                     [icon]="entry.icon"
                     [href]="entry.url"
-                    [badge]="problems.badge(entry.problem)"
+                    [badge]="badgeOf(entry)"
                     [active]="isActive(entry)"
                     [attr.data-func]="entry.func"
                     (click)="open($event, entry)"
@@ -189,6 +196,27 @@ export function plainClick(event: MouseEvent): boolean {
     .acting {
       margin: 0 0 16px;
     }
+    .section-tabs {
+      min-width: 0;
+      max-width: 100%;
+    }
+    .section-tabs ::ng-deep .header {
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .section-tabs ::ng-deep .header::-webkit-scrollbar {
+      display: none;
+    }
+    .section-tabs ::ng-deep .header::after {
+      display: none;
+    }
+    .section-tabs ::ng-deep .tab {
+      flex: 1 0 0%;
+      min-width: max-content;
+    }
+    .section-tabs ::ng-deep .tab_active {
+      box-shadow: inset 0 -2px 0 var(--phx-accent);
+    }
   `,
 })
 export class KeelLayoutComponent {
@@ -228,6 +256,16 @@ export class KeelLayoutComponent {
     return this.section()?.tabs.findIndex((tab) => tab.func === func) ?? -1;
   });
 
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
+  constructor() {
+    afterRenderEffect(() => {
+      this.section();
+      this.selectedTab();
+      this.revealSelectedTab();
+    });
+  }
+
   protected readonly menuLabel = computed(() => this.i18n.t(MENU_KEY));
   protected readonly actingText = computed(() =>
     this.i18n.t(ACTING_AS_KEY, { login: this.boot.principal()?.login ?? '' }),
@@ -235,6 +273,23 @@ export class KeelLayoutComponent {
   protected readonly exitLabel = computed(() => this.i18n.t(ACTING_EXIT_KEY));
   protected readonly tabsLabel = computed(() => this.i18n.t(TABS_LABEL_KEY));
   protected readonly refreshLabel = computed(() => this.i18n.t(REFRESH_LABEL_KEY));
+
+  private revealSelectedTab(): void {
+    const strip = this.host.nativeElement.querySelector<HTMLElement>(
+      'phx-tab-group.section-tabs [role="tablist"]',
+    );
+    const tab = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (strip === null || strip === undefined || tab === null || tab === undefined) {
+      return;
+    }
+    strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
+  }
+
+  badgeOf(entry: MenuEntry): number | null {
+    const counts = problemKeysOf(entry).map((key) => this.problems.badge(key) ?? 0);
+    const total = counts.reduce((sum, count) => sum + count, 0);
+    return total === 0 ? null : total;
+  }
 
   isActive(entry: MenuEntry): boolean {
     return [entry, ...entry.tabs].some((item) =>

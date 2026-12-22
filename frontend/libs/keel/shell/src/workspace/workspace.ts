@@ -277,8 +277,12 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     this.refreshed.next();
   }
 
-  retitle(id: string, title: string): void {
-    this.tabs.update(id, { label: title });
+  retitle(func: string, title: string): void {
+    const active = this.tabs.activeTab();
+    if (active === null || funcOf(active) !== func || active.label !== func) {
+      return;
+    }
+    this.tabs.update(active.id, { label: title });
   }
 
   activeId(): string | null {

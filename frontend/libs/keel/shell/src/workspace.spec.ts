@@ -201,6 +201,23 @@ describe('the open pages workspace', () => {
     expect(tab('/f/dns.zone.edit?id=z1')).toMatchObject({ label: 'a.org', parent: 'Records' });
   });
 
+  it('a title replaces the function name of the active tab, a child included, and leaves a given label alone', async () => {
+    const keel = workspace();
+    await go('/f/dns.zone.create');
+    expect(tab('/f/dns.zone.create').label).toBe('dns.zone.create');
+    keel.retitle('dns.zone.create', 'New zone');
+    expect(tab('/f/dns.zone.create').label).toBe('New zone');
+
+    await go('/f/dns.zone.list');
+    keel.retitle('dns.zone.list', 'Other');
+    expect(tab('/f/dns.zone.list').label).toBe('Zones');
+
+    await TestBed.inject(KeelNavigation).screen({ screen: 'dns.record.create', params: {} });
+    await settle();
+    keel.retitle('dns.record.create', 'New record');
+    expect(tab('/f/dns.record.create')).toMatchObject({ label: 'New record', parent: 'Zones' });
+  });
+
   it('closing the active tab moves to its neighbour and closing the last one moves to the root', async () => {
     const keel = workspace();
     await go('/f/dns.zone.list');

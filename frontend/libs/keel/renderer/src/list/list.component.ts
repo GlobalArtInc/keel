@@ -77,7 +77,7 @@ import {
   type Observable,
 } from 'rxjs';
 import { KeelActionRunner, idsOf, keyOf, labelKeyOf, substitute, type Row } from '../action/runner';
-import { columnsOf, totalsOf, type ColumnTotal } from '../columns';
+import { columnsOf, hiddenInMaster, totalsOf, type ColumnTotal } from '../columns';
 import { describeError } from '../messages';
 import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form.component';
 import { KeelNavigation } from '../navigation';
@@ -99,6 +99,7 @@ import {
 } from './actions';
 import { chipsOf, type ChipOptions } from './chips';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
+import { menuIconOf, NEUTRAL_EMPTY_ICON } from './empty';
 import { invalidations } from './invalidate';
 import { type ColumnPref, KeelColumnOrders, reordered } from './order';
 import { scopeOf, searchOf } from './scope';
@@ -112,7 +113,6 @@ type RowKey = string | number;
 
 export type CompactRows = { phase: 'loading' } | { phase: 'loaded'; rows: Row[]; total: number };
 
-const DEFAULT_EMPTY_ICON: PhxIconName = 'plus';
 const COMPACT_LOADING: CompactRows = { phase: 'loading' };
 const REFRESH_ITEM = 'refresh';
 const COPY_LINK_ITEM = 'copy-link';
@@ -264,7 +264,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
           [(search)]="tableSearch"
           [(sort)]="tableSort"
           [(filters)]="tableFilters"
-          [hiddenColumns]="hiddenColumns()"
+          [hiddenColumns]="shownHidden()"
           (hiddenColumnsChange)="hideColumns($event)"
           [columnOrder]="order()"
           (columnOrderChange)="reorder($event)"
@@ -322,7 +322,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     }
     .total {
       padding: 4px 10px;
-      font: var(--phx-text-13-single);
+      font: var(--phx-text-14-single);
       color: var(--phx-ink-muted);
       background-color: var(--phx-tonal);
       border-radius: var(--phx-radius-full);
@@ -386,6 +386,9 @@ export class KeelListComponent {
   readonly tableFilters = signal<PhxColumnFilter[]>([]);
   readonly order = signal<string[] | null>(null);
   readonly hiddenColumns = signal<string[] | null>(null);
+  readonly shownHidden = computed(
+    () => this.hiddenColumns() ?? (this.picking() ? hiddenInMaster(this.columns()) : null),
+  );
   readonly exporting = signal(false);
   readonly fetch = computed<KeelListFetch<Row>>(() =>
     listFetch<Row>(this.descriptor().name, this.scope(), this.client),
@@ -528,7 +531,11 @@ export class KeelListComponent {
   });
   readonly emptyIcon = computed<PhxIconName>(() => {
     const action = this.emptyAction();
-    return (action === null ? null : iconOf(action)) ?? DEFAULT_EMPTY_ICON;
+    return (
+      (action === null ? null : iconOf(action)) ??
+      menuIconOf(this.boot.menu(), this.descriptor().name) ??
+      NEUTRAL_EMPTY_ICON
+    );
   });
 
   private readonly rowScope = computed<RowScope>(() => {

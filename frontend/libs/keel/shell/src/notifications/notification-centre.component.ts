@@ -114,6 +114,9 @@ export interface NotificationCentreData {
       flex-direction: column;
       min-height: 0;
     }
+    phx-badge {
+      font: 700 0.75rem / 1 var(--phx-font-sans);
+    }
     .centre {
       display: flex;
       flex-direction: column;

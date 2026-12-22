@@ -1019,6 +1019,71 @@ describe('the column mapping', () => {
   });
 });
 
+describe('the cell values and widths', () => {
+  const scope = {
+    messages: { dns: { zone: { level: { admin: 'Administrator' } } } },
+    zone: 'UTC',
+    locale: 'en',
+    choices: () => null,
+  };
+
+  it('a text cell prints an object or an array as compact json and a scalar as it is', () => {
+    const text = toColumn(LIST, { key: 'value', type: 'text' }, scope);
+    expect(text.value?.({ value: { a: [1, 2] } })).toBe('{"a":[1,2]}');
+    expect(text.value?.({ value: {} })).toBe('{}');
+    expect(text.value?.({ value: [] })).toBe('[]');
+    expect(text.value?.({ value: 'plain' })).toBe('plain');
+    expect(text.value?.({ value: null })).toBeNull();
+  });
+
+  it('a text cell with static filter options prints the label of the filter and falls back to the raw value', () => {
+    const level = toColumn(
+      LIST,
+      { key: 'level', type: 'text', filter: { options: ['admin', 'guest'] } },
+      scope,
+    );
+    expect(level.value?.({ level: 'admin' })).toBe('Administrator');
+    expect(level.value?.({ level: 'guest' })).toBe('guest');
+  });
+
+  it('the primary column asks for 220 px and the others for the default', () => {
+    expect(toColumn(LIST, { key: 'name', type: 'link', primary: true }, scope).minWidth).toBe(220);
+    expect(toColumn(LIST, { key: 'note', type: 'text' }, scope).minWidth).toBeUndefined();
+  });
+});
+
+describe('the empty state of a list', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  function withoutEmpty(): Descriptor {
+    const ui = LIST.ui;
+    if (!ui) {
+      throw new Error('the descriptor has no ui');
+    }
+    return { ...LIST, ui: { ...ui, empty: null } };
+  }
+
+  it('without an empty action the icon is the one of the menu entry and never plus', async () => {
+    const fixture = await render(client(), withoutEmpty());
+    expect(fixture.componentInstance.emptyIcon()).toBe('globe');
+  });
+
+  it('without an empty action and a menu entry the icon is neutral', async () => {
+    const descriptor: Descriptor = { ...withoutEmpty(), name: 'dns.zone.hidden' };
+    const mock = client({ descriptors: [descriptor] }).answer(
+      descriptor.name,
+      ok({ data: [], total: 0, totals: null }),
+    );
+    const fixture = await render(mock, descriptor);
+    expect(fixture.componentInstance.emptyIcon()).toBe('list');
+  });
+
+  it('with an empty action the icon is the one of the action', async () => {
+    const fixture = await render(client());
+    expect(fixture.componentInstance.emptyIcon()).toBe('plus');
+  });
+});
+
 describe('the list helpers', () => {
   it('an event mask matches like the scope masks of the server', () => {
     expect(maskMatches('dns.zone.*', 'dns.zone.created')).toBe(true);

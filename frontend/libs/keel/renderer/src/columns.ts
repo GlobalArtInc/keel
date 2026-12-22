@@ -42,6 +42,8 @@ export const TONES: Readonly<Record<Tone, PhxTableStatus>> = {
 
 export const CELL_EDIT_TYPES: readonly ColumnType[] = ['status', 'number', 'text'];
 
+export const PRIMARY_MIN_WIDTH = 220;
+
 export const DAY_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: 'medium' };
 export const MOMENT_FORMAT: Intl.DateTimeFormatOptions = {
   dateStyle: 'medium',
@@ -86,6 +88,7 @@ export function toColumn(
   }
   if (column.primary) {
     mapped.primary = true;
+    mapped.minWidth = PRIMARY_MIN_WIDTH;
   }
   switch (column.type) {
     case 'status': {
@@ -105,6 +108,10 @@ export function toColumn(
       mapped.locale = scope.locale;
       mapped.dateFormat = { ...MOMENT_FORMAT, timeZone: usableZone(scope.zone) };
       break;
+    case 'text':
+    case 'link':
+      mapped.value = textValueOf(column, prefix, scope.messages);
+      break;
     default:
       break;
   }
@@ -122,6 +129,36 @@ export function toColumn(
     mapped.edit = edit;
   }
   return mapped;
+}
+
+export function hiddenInMaster(columns: readonly PhxColumn<Row>[]): string[] | null {
+  const hidden = columns
+    .filter((column) => !column.primary && column.type !== 'status')
+    .map((column) => column.key);
+  return hidden.length === columns.length ? null : hidden;
+}
+
+export function compactOf(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) {
+    return value;
+  }
+  return JSON.stringify(value);
+}
+
+function textValueOf(
+  column: Column,
+  prefix: string,
+  messages: Messages,
+): ((row: Row) => unknown) | undefined {
+  const filter = column.filter ?? null;
+  const labelled = !column.edit && filter !== null && 'options' in filter;
+  return (row) => {
+    const value = row[column.key];
+    if (labelled && typeof value === 'string') {
+      return lookup(messages, `${prefix}.${column.key}.${value}`) ?? value;
+    }
+    return compactOf(value);
+  };
 }
 
 export function cellEditOf(

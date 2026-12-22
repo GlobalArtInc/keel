@@ -21,6 +21,7 @@ import { lookup, type Choice, type FieldError } from '@globalart/keel/meta';
 import {
   PHX_LABELS,
   PhxDateFieldComponent,
+  PhxDatetimeFieldComponent,
   PhxFieldErrorComponent,
   PhxFieldHintComponent,
   PhxFileFieldComponent,
@@ -59,6 +60,13 @@ interface ControlState {
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+const UTC_FRACTION = /\.000Z$/;
+
+function utcInstant(value: string): string | null {
+  const instant = new Date(value);
+  return Number.isNaN(instant.getTime()) ? null : instant.toISOString().replace(UTC_FRACTION, 'Z');
+}
+
 const WIDE_COMPONENTS: readonly string[] = [
   'phx-list-field',
   'phx-key-value-field',
@@ -85,6 +93,7 @@ const UNLIMITED_KEY = 'phx.unlimited';
     PhxSliderComponent,
     PhxNumberFieldComponent,
     PhxDateFieldComponent,
+    PhxDatetimeFieldComponent,
     PhxTimeFieldComponent,
     PhxFileFieldComponent,
     PhxListFieldComponent,
@@ -189,6 +198,18 @@ const UNLIMITED_KEY = 'phx.unlimited';
             [required]="required()"
             [hint]="hint()"
             [error]="error()"
+          />
+        }
+        @case ('phx-datetime-field') {
+          <phx-datetime-field
+            [value]="datetime()"
+            (change)="setDatetime($event)"
+            [placeholder]="placeholder()"
+            [disabled]="disabled()"
+            [required]="required()"
+            [hint]="hint()"
+            [error]="error()"
+            [clearable]="!required()"
           />
         }
         @case ('phx-time-field') {
@@ -400,6 +421,10 @@ export class KeelFieldComponent {
     const value = this.state().value;
     return typeof value === 'string' ? parseIsoDate(value) : null;
   });
+  protected readonly datetime = computed<string | null>(() => {
+    const value = this.state().value;
+    return typeof value === 'string' ? value : null;
+  });
   protected readonly columns = computed<PhxColumn[]>(() =>
     (member(this.mapping(), 'phx-list-field')?.columns ?? []).map((key) => ({
       key,
@@ -460,6 +485,10 @@ export class KeelFieldComponent {
 
   protected setDate(value: PhxDateValue): void {
     this.setValue(value instanceof Date ? formatIsoDate(value) : null);
+  }
+
+  protected setDatetime(value: string | null): void {
+    this.setValue(value === null ? null : utcInstant(value));
   }
 
   protected search(query: string): void {
