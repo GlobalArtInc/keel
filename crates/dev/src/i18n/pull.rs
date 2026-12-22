@@ -11,51 +11,36 @@ use super::{Error, Project, Projects, nest, pretty};
 use crate::descriptors::{LANGUAGES, kind_of};
 
 const URL_ENV: &str = "KEEL_OWNLATE_URL";
-const TOKEN_ENV: &str = "KEEL_OWNLATE_TOKEN";
-const MAP_PATH: &str = "/public/v1/segments/translations-map";
+const BUNDLES_PATH: &str = "/public/v1/ota";
 const TIMEOUT: Duration = Duration::from_secs(60);
 const BODY_EXCERPT: usize = 300;
 
 type Release = BTreeMap<String, BTreeMap<String, String>>;
 
+#[derive(Debug)]
 pub struct Pull {
     url: String,
-    token: String,
-    ids: BTreeMap<String, String>,
 }
 
 impl Pull {
-    pub fn from_env(projects: &Projects) -> Result<Self, Error> {
+    pub fn from_env(projects: &Projects) -> Self {
         Self::resolve(projects, |name| std::env::var(name).ok())
     }
 
-    fn resolve(
-        projects: &Projects,
-        variable: impl Fn(&str) -> Option<String>,
-    ) -> Result<Self, Error> {
+    fn resolve(projects: &Projects, variable: impl Fn(&str) -> Option<String>) -> Self {
         let url = variable(URL_ENV)
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| projects.url.clone());
-        let token = variable(TOKEN_ENV)
-            .filter(|token| !token.is_empty())
-            .ok_or_else(|| Error::Env(TOKEN_ENV.to_owned()))?;
-        let mut ids = BTreeMap::new();
-        for project in &projects.projects {
-            let id = variable(&project.id_env)
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| Error::Env(project.id_env.clone()))?;
-            ids.insert(project.name.clone(), id);
-        }
-        Ok(Self {
+        Self {
             url: url.trim_end_matches('/').to_owned(),
-            token,
-            ids,
-        })
+        }
     }
 
-    fn map_url(&self, project: &Project) -> String {
-        let id = self.ids.get(&project.name).map_or("", String::as_str);
-        format!("{}{MAP_PATH}?projectId={id}", self.url)
+    fn bundles_url(&self, project: &Project) -> String {
+        format!(
+            "{}{BUNDLES_PATH}/{}/bundles",
+            self.url, project.distribution
+        )
     }
 
     async fn fetch(&self, project: &Project) -> Result<Release, Error> {
@@ -64,10 +49,9 @@ impl Pull {
             .no_proxy()
             .timeout(TIMEOUT)
             .build()?;
-        let url = self.map_url(project);
+        let url = self.bundles_url(project);
         let response = http
             .get(&url)
-            .bearer_auth(&self.token)
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await?;
@@ -89,44 +73,47 @@ impl Pull {
     }
 }
 
-impl fmt::Debug for Pull {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Pull")
-            .field("url", &self.url)
-            .field("token", &"***")
-            .field("ids", &self.ids)
-            .finish()
-    }
-}
-
 fn release_of(url: &str, value: &Value) -> Result<Release, Error> {
-    let Value::Object(files) = value else {
+    let Value::Object(root) = value else {
         return Err(Error::Payload {
             url: url.to_owned(),
-            expected: "an object of translation files",
+            expected: "a release object",
             found: kind_of(value),
         });
     };
+    let Some(translations) = root.get("translations") else {
+        return Err(Error::Incomplete {
+            url: url.to_owned(),
+            missing: "translations".to_owned(),
+        });
+    };
+    let Value::Object(by_lang) = translations else {
+        return Err(Error::Payload {
+            url: url.to_owned(),
+            expected: "an object of languages under translations",
+            found: kind_of(translations),
+        });
+    };
     let mut release = Release::new();
-    for by_lang in files.values() {
-        let Value::Object(by_lang) = by_lang else {
-            return Err(Error::Payload {
+    for lang in LANGUAGES {
+        let Some(messages) = by_lang.get(lang) else {
+            return Err(Error::Incomplete {
                 url: url.to_owned(),
-                expected: "an object of languages under each file",
-                found: kind_of(by_lang),
+                missing: format!("the language {lang}"),
             });
         };
-        for (lang, messages) in by_lang {
-            let Value::Object(messages) = messages else {
-                return Err(Error::Payload {
-                    url: url.to_owned(),
-                    expected: "an object of keys under each language",
-                    found: kind_of(messages),
-                });
-            };
-            let into = release.entry(lang.clone()).or_default();
-            flatten(messages, &mut Vec::new(), into);
-        }
+        let Value::Object(messages) = messages else {
+            return Err(Error::Payload {
+                url: url.to_owned(),
+                expected: "an object of keys under each language",
+                found: kind_of(messages),
+            });
+        };
+        flatten(
+            messages,
+            &mut Vec::new(),
+            release.entry(lang.to_owned()).or_default(),
+        );
     }
     Ok(release)
 }
@@ -229,13 +216,12 @@ mod tests {
     use std::net::SocketAddr;
     use std::sync::Arc;
 
-    use axum::extract::{Query, State};
+    use axum::extract::{Path as AxumPath, State};
     use axum::http::{HeaderMap, StatusCode, header};
     use axum::response::{IntoResponse, Response};
     use axum::routing::get;
     use axum::{Json, Router};
     use serde_json::json;
-    use std::collections::HashMap;
     use tokio::sync::Mutex;
 
     use super::super::extract::tests::repository;
@@ -372,12 +358,18 @@ mod tests {
     }
 
     #[test]
-    fn a_translations_map_flattens_files_and_nested_objects_and_skips_empty_texts() {
+    fn a_release_is_read_from_its_translations_flattening_nested_objects_and_skipping_empty_texts()
+    {
         let release = release_of(
             "u",
             &json!({
-                "kernel.json": { "en": { "keel.name": "Name", "keel": { "state": "State" } }, "ru": { "keel.name": "Имя", "keel.state": "" } },
-                "auth.json": { "en": { "auth.login.title": "Sign in" }, "ru": { "auth.login.title": null } }
+                "version": 19,
+                "splitByFiles": false,
+                "translations": {
+                    "en": { "keel.name": "Name", "keel": { "state": "State" }, "auth.login.title": "Sign in" },
+                    "ru": { "keel.name": "Имя", "keel.state": "", "auth.login.title": null },
+                    "de": { "keel.name": "Name" }
+                }
             }),
         )
         .unwrap();
@@ -400,8 +392,11 @@ mod tests {
         );
         for (body, found) in [
             (json!([]), "array"),
-            (json!({ "kernel.json": 1 }), "number"),
-            (json!({ "kernel.json": { "en": "Name" } }), "string"),
+            (json!({ "translations": 1 }), "number"),
+            (
+                json!({ "translations": { "en": "Name", "ru": {} } }),
+                "string",
+            ),
         ] {
             match release_of("u", &body).unwrap_err() {
                 Error::Payload {
@@ -413,101 +408,91 @@ mod tests {
                 other => panic!("expected a payload error, got {other}"),
             }
         }
+        for (body, absent) in [
+            (json!({ "version": 1 }), "translations"),
+            (
+                json!({ "translations": { "en": { "keel.name": "Name" } } }),
+                "the language ru",
+            ),
+        ] {
+            match release_of("u", &body).unwrap_err() {
+                Error::Incomplete { url, missing } => {
+                    assert_eq!(url, "u");
+                    assert_eq!(missing, absent);
+                }
+                other => panic!("expected an incomplete release, got {other}"),
+            }
+        }
     }
 
     #[test]
-    fn the_pull_is_resolved_from_the_environment_and_masks_its_token() {
+    fn the_pull_takes_its_address_from_the_environment_or_the_projects_file() {
         let projects = projects();
-        let env = HashMap::from([
-            ("KEEL_OWNLATE_TOKEN", "secret-token"),
-            ("KEEL_OWNLATE_PROJECT_CORE", "core-id"),
-            ("KEEL_OWNLATE_PROJECT_DEMO", "demo-id"),
-        ]);
-        let lookup =
-            |env: &HashMap<&str, &str>, name: &str| env.get(name).map(|value| (*value).to_owned());
-        let pull = Pull::resolve(&projects, |name| lookup(&env, name)).unwrap();
-        assert_eq!(pull.url, "https://api.ownlate.test");
-        assert_eq!(pull.token, "secret-token");
+        let default = Pull::resolve(&projects, |_| None);
+        assert_eq!(default.url, "https://api.ownlate.test");
         assert_eq!(
-            pull.map_url(&projects.projects[1]),
-            "https://api.ownlate.test/public/v1/segments/translations-map?projectId=demo-id"
+            default.bundles_url(&projects.projects[1]),
+            "https://api.ownlate.test/public/v1/ota/demo-key/bundles"
         );
-        let debug = format!("{pull:?}");
-        assert!(debug.contains("***"), "{debug}");
-        assert!(!debug.contains("secret-token"), "{debug}");
-
-        let mut with_url = env.clone();
-        with_url.insert("KEEL_OWNLATE_URL", "http://127.0.0.1:9/");
-        let local = Pull::resolve(&projects, |name| lookup(&with_url, name)).unwrap();
+        let empty = Pull::resolve(&projects, |_| Some(String::new()));
+        assert_eq!(empty.url, "https://api.ownlate.test");
+        let local = Pull::resolve(&projects, |name| {
+            (name == "KEEL_OWNLATE_URL").then(|| "http://127.0.0.1:9/".to_owned())
+        });
         assert_eq!(local.url, "http://127.0.0.1:9");
-
-        let mut without_token = env.clone();
-        without_token.remove("KEEL_OWNLATE_TOKEN");
-        assert!(matches!(
-            Pull::resolve(&projects, |name| lookup(&without_token, name)),
-            Err(Error::Env(name)) if name == "KEEL_OWNLATE_TOKEN"
-        ));
-        let mut without_id = env.clone();
-        without_id.insert("KEEL_OWNLATE_PROJECT_DEMO", "");
-        assert!(matches!(
-            Pull::resolve(&projects, |name| lookup(&without_id, name)),
-            Err(Error::Env(name)) if name == "KEEL_OWNLATE_PROJECT_DEMO"
-        ));
     }
 
     #[derive(Default)]
     struct Site {
-        requests: Vec<(String, Option<String>)>,
+        requests: Vec<(String, bool)>,
     }
 
-    async fn translations_map(
+    async fn bundles(
         State(site): State<Arc<Mutex<Site>>>,
-        Query(query): Query<HashMap<String, String>>,
+        AxumPath(key): AxumPath<String>,
         headers: HeaderMap,
     ) -> Response {
-        let bearer = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let project = query.get("projectId").cloned().unwrap_or_default();
         site.lock()
             .await
             .requests
-            .push((project.clone(), bearer.clone()));
-        if bearer.as_deref() != Some("Bearer secret-token") {
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({ "statusCode": 401, "message": "Unauthorized" })),
-            )
-                .into_response();
-        }
-        match project.as_str() {
-            "core-id" => Json(json!({
-                "kernel.json": {
-                    "en": { "keel.brand": "Keel", "keel.name": "Name", "menu.system": "System", "phx.close": "Close" },
-                    "ru": { "keel.brand": "Keel", "keel.name": "Имя", "menu.system": "Система", "phx.close": "Закрыть" }
-                },
-                "auth.json": {
-                    "en": { "auth.login": "Login", "auth.login.title": "Sign in" },
-                    "ru": { "auth.login": "Логин", "auth.login.title": "Вход" }
+            .push((key.clone(), headers.contains_key(header::AUTHORIZATION)));
+        match key.as_str() {
+            "core-key" => Json(json!({
+                "version": 19,
+                "languages": ["en", "ru"],
+                "splitByFiles": false,
+                "publishedAt": "2026-12-22T10:00:00.000Z",
+                "translations": {
+                    "en": { "keel.brand": "Keel", "keel.name": "Name", "menu.system": "System", "phx.close": "Close", "auth.login": "Login", "auth.login.title": "Sign in" },
+                    "ru": { "keel.brand": "Keel", "keel.name": "Имя", "menu.system": "Система", "phx.close": "Закрыть", "auth.login": "Логин", "auth.login.title": "Вход" }
                 }
             }))
             .into_response(),
-            "demo-id" => Json(json!({
-                "demo.json": {
+            "demo-key" => Json(json!({
+                "version": 3,
+                "translations": {
                     "en": { "menu.demo": "Demo", "product.demo.brand": "Keel Demo", "note.list.title": "Notes" },
                     "ru": { "menu.demo": "Демо", "product.demo.brand": "Keel Demo", "note.list.title": "Заметки" }
                 }
             }))
             .into_response(),
-            _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "statusCode": 500, "message": "Error serializing response" }))).into_response(),
+            "english-only-key" => Json(json!({
+                "version": 3,
+                "translations": { "en": { "menu.demo": "Demo" } }
+            }))
+            .into_response(),
+            _ => (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "statusCode": 404, "message": "Distribution not found" })),
+            )
+                .into_response(),
         }
     }
 
     async fn serve() -> (String, Arc<Mutex<Site>>) {
         let site = Arc::new(Mutex::new(Site::default()));
         let router = Router::new()
-            .route(MAP_PATH, get(translations_map))
+            .route("/public/v1/ota/{key}/bundles", get(bundles))
             .with_state(Arc::clone(&site));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr: SocketAddr = listener.local_addr().unwrap();
@@ -517,21 +502,19 @@ mod tests {
         (format!("http://{addr}"), site)
     }
 
+    fn with_demo_key(mut projects: Projects, key: &str) -> Projects {
+        projects.projects[1].distribution = key.to_owned();
+        projects
+    }
+
     #[tokio::test]
-    async fn pull_fetches_the_translations_map_of_every_project_with_the_token_and_writes_the_dictionaries()
+    async fn pull_fetches_the_published_release_of_every_project_without_a_token_and_writes_the_dictionaries()
      {
         let (url, site) = serve().await;
         let projects = projects();
-        let env = HashMap::from([
-            ("KEEL_OWNLATE_URL", url.as_str()),
-            ("KEEL_OWNLATE_TOKEN", "secret-token"),
-            ("KEEL_OWNLATE_PROJECT_CORE", "core-id"),
-            ("KEEL_OWNLATE_PROJECT_DEMO", "demo-id"),
-        ]);
         let resolved = Pull::resolve(&projects, |name| {
-            env.get(name).map(|value| (*value).to_owned())
-        })
-        .unwrap();
+            (name == "KEEL_OWNLATE_URL").then(|| url.clone())
+        });
         let temporary = tempfile::tempdir().unwrap();
         let out = temporary.path().join("tree");
         let pulled = pull(&projects, &resolved, &out).await.unwrap();
@@ -556,50 +539,61 @@ mod tests {
         assert_eq!(
             site.lock().await.requests,
             [
-                ("core-id".to_owned(), Some("Bearer secret-token".to_owned())),
-                ("demo-id".to_owned(), Some("Bearer secret-token".to_owned())),
+                ("core-key".to_owned(), false),
+                ("demo-key".to_owned(), false)
             ]
         );
         let again = pull(&projects, &resolved, &out).await.unwrap();
         assert!(again.written.is_empty(), "{again}");
         assert_eq!(again.unchanged, 8);
+    }
 
-        let mut wrong = env.clone();
-        wrong.insert("KEEL_OWNLATE_TOKEN", "other");
-        let refused = Pull::resolve(&projects, |name| {
-            wrong.get(name).map(|value| (*value).to_owned())
-        })
-        .unwrap();
-        match pull(&projects, &refused, &out).await.unwrap_err() {
+    #[tokio::test]
+    async fn pull_refuses_a_release_without_a_language_a_missing_distribution_and_an_unreachable_site()
+     {
+        let (url, _site) = serve().await;
+        let temporary = tempfile::tempdir().unwrap();
+        let out = temporary.path().join("tree");
+        let at = |url: &str| {
+            let url = url.to_owned();
+            move |name: &str| (name == "KEEL_OWNLATE_URL").then(|| url.clone())
+        };
+
+        let english_only = with_demo_key(projects(), "english-only-key");
+        let resolved = Pull::resolve(&english_only, at(&url));
+        match pull(&english_only, &resolved, &out).await.unwrap_err() {
+            Error::Incomplete {
+                url: answered,
+                missing,
+            } => {
+                assert!(
+                    answered.ends_with("/public/v1/ota/english-only-key/bundles"),
+                    "{answered}"
+                );
+                assert_eq!(missing, "the language ru");
+            }
+            other => panic!("expected an incomplete release, got {other}"),
+        }
+
+        let unpublished = with_demo_key(projects(), "nobody");
+        let resolved = Pull::resolve(&unpublished, at(&url));
+        match pull(&unpublished, &resolved, &out).await.unwrap_err() {
             Error::Answered {
                 url: answered,
                 status,
                 body,
             } => {
-                assert!(answered.ends_with("?projectId=core-id"), "{answered}");
-                assert_eq!(status, 401);
-                assert!(body.contains("Unauthorized"), "{body}");
+                assert_eq!(answered, format!("{url}/public/v1/ota/nobody/bundles"));
+                assert_eq!(status, 404);
+                assert!(body.contains("Distribution not found"), "{body}");
             }
             other => panic!("expected a refusal, got {other}"),
         }
-        let mut unknown = env.clone();
-        unknown.insert("KEEL_OWNLATE_PROJECT_DEMO", "nobody");
-        let missing = Pull::resolve(&projects, |name| {
-            unknown.get(name).map(|value| (*value).to_owned())
-        })
-        .unwrap();
+
+        let whole = projects();
+        let resolved = Pull::resolve(&whole, at("http://127.0.0.1:1"));
         assert!(matches!(
-            pull(&projects, &missing, &out).await.unwrap_err(),
-            Error::Answered { status: 500, .. }
-        ));
-        let mut down = env.clone();
-        down.insert("KEEL_OWNLATE_URL", "http://127.0.0.1:1");
-        let unreachable = Pull::resolve(&projects, |name| {
-            down.get(name).map(|value| (*value).to_owned())
-        })
-        .unwrap();
-        assert!(matches!(
-            pull(&projects, &unreachable, &out).await.unwrap_err(),
+            pull(&whole, &resolved, &out).await.unwrap_err(),
             Error::Http(_)
         ));
     }

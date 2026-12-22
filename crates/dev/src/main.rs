@@ -252,7 +252,7 @@ async fn run(command: Command) -> Result<bool, Error> {
         }
         Command::I18n(I18n::Pull { projects, out }) => {
             let projects = i18n::Projects::load(&projects)?;
-            let pull = i18n::Pull::from_env(&projects)?;
+            let pull = i18n::Pull::from_env(&projects);
             println!("{}", i18n::pull(&projects, &pull, &out).await?);
             Ok(true)
         }

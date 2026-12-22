@@ -8453,8 +8453,8 @@ so the milestone that needs them picks them up.
       `extract_derives_the_keys_of_a_dump_by_the_key_table_and_keeps_its_explicit_ones`,
       `missing_reports_a_key_absent_from_ru_and_accepts_a_derived_key_the_shared_fallback_satisfies`,
       `pull_splits_a_release_by_prefix_into_the_dictionaries_and_leaves_a_synced_tree_unchanged`,
-      `pull_fetches_the_translations_map_of_every_project_with_the_token_and_writes_the_dictionaries`
-      and `the_pull_is_resolved_from_the_environment_and_masks_its_token` in `crates/dev/src/i18n/`;
+      `pull_fetches_the_published_release_of_every_project_without_a_token_and_writes_the_dictionaries`
+      and `the_pull_takes_its_address_from_the_environment_or_the_projects_file` in `crates/dev/src/i18n/`;
       `cargo run -p keel-dev -- i18n missing --dump contracts/dump` green in the job `check` over
       the 883 keys of `en` and `ru`; `contracts/i18n.json` naming the projects `keel-core` and
       `keel-demo` with their directories and prefixes.
@@ -9245,17 +9245,21 @@ named for M7 at the end.
   of a user enrolled on the first machine accepted on the second after `hack/backup-vm.sh restore`.
 - [ ] `hack/host-vm.sh` needs a binary built with the `demo` bundle; the agent's behaviour it proves
   is covered by the tests of `keel-host-agent`.
-- [ ] The translation token: the job `dictionaries` of `Build` and the same step of `release.yml` fail
-  with `Project not found` since `KEEL_OWNLATE_TOKEN` was refused by the translation service; a new
-  token is the owner's to issue. The dictionaries of the repository are checked in CI by
-  `keel-dev i18n missing`.
+- [x] The dictionaries come from the published release: the translations map that the job
+  `dictionaries` of `Build` and the same step of `release.yml` read with `KEEL_OWNLATE_TOKEN` answers
+  public projects only since 2026-11-07 and ignores the token, so both failed with
+  `Project not found`. `keel-dev i18n pull` now reads `GET /public/v1/ota/<distribution key>/bundles`
+  of each project, which needs neither a token nor a project id; the keys are in
+  `contracts/i18n.json`. A new key reaches CI only after a release holding it is published in the
+  translation service; until then the step reports the difference. The dictionaries of the repository
+  are also checked in CI by `keel-dev i18n missing`.
 - [ ] The production license key pair exists and its public half is compiled in
   (`crates/release/keys/license.pub`); the private half is in `~/.config/keel/license-prod/` on the
   owner's machine and is to be kept offline. A lease for `keel-demo` is not issued, and `keel-demo` is
   still at 0.1.0 with the `demo` bundle, which the release no longer carries: it is to be installed
   again with `--product dns,panel`.
 - [ ] The release candidate: a tag `keel-vX.Y.Z-rc.1` needs the workspace version raised to the
-  candidate, the translation token and the owner's word; the stable tag waits for the owner.
+  candidate and the owner's word; the stable tag waits for the owner.
 - [ ] A walk through the whole application by hand, every role and screen at a narrow and a wide
   width, and someone other than the author installing `panel` from `docs/operator/`: not done. The
   browser suite of CI (`hack/e2e.sh`) covers the flows of `demo`, `dns` and `panel` that it names.

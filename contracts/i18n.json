@@ -3,7 +3,7 @@
   "projects": [
     {
       "name": "keel-core",
-      "id_env": "KEEL_OWNLATE_PROJECT_CORE",
+      "distribution": "8f1db0c2dd3e48acba61187ac03b41f93a037b9f89804f57a290eedb78743b44",
       "directories": {
         "crates/kernel/i18n": ["keel", "phx", "menu.access", "menu.monitor", "menu.system"],
         "crates/host/i18n": ["host"],
@@ -25,7 +25,7 @@
     },
     {
       "name": "keel-demo",
-      "id_env": "KEEL_OWNLATE_PROJECT_DEMO",
+      "distribution": "f00a4486c0c3407abe26823a27af531d00c1ea9ff30342a197005664ed38f7ab",
       "directories": {
         "products/demo/i18n": ["product.demo", "menu.demo"],
         "products/demo/i18n/note": ["note"]
@@ -33,7 +33,7 @@
     },
     {
       "name": "keel-dns",
-      "id_env": "KEEL_OWNLATE_PROJECT_DNS",
+      "distribution": "468be6aa1d024e3499038306fd76f9ce5b8a03b4ecf547b7aafe80def0c8355d",
       "directories": {
         "products/dns/i18n": ["product.dns", "menu.dns"],
         "products/dns/crates/dns-zones/i18n": ["dns"],
@@ -43,7 +43,7 @@
     },
     {
       "name": "keel-panel",
-      "id_env": "KEEL_OWNLATE_PROJECT_PANEL",
+      "distribution": "723ac9b711af4069b0dcbb3dbe8348dbe565524c431e4bb1850ae8beeb8a9bbb",
       "directories": {
         "products/panel/i18n": ["product.panel", "menu.panel"],
         "products/panel/crates/hosting-users/i18n": ["hosting"],

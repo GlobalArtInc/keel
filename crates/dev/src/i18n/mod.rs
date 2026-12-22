@@ -47,8 +47,6 @@ pub enum Error {
         first: String,
         second: String,
     },
-    #[error("the environment variable {0} is not set")]
-    Env(String),
     #[error("the HTTP client failed: {0}")]
     Http(#[from] reqwest::Error),
     #[error("GET {url} answered {status}: {body}")]
@@ -63,6 +61,8 @@ pub enum Error {
         expected: &'static str,
         found: &'static str,
     },
+    #[error("GET {url} answered a release without {missing}")]
+    Incomplete { url: String, missing: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,7 +74,7 @@ pub struct Projects {
 #[derive(Debug, Deserialize)]
 pub struct Project {
     pub name: String,
-    pub id_env: String,
+    pub distribution: String,
     pub directories: BTreeMap<String, Vec<String>>,
 }
 
@@ -285,7 +285,7 @@ mod tests {
             projects: vec![
                 Project {
                     name: "keel-core".to_owned(),
-                    id_env: "KEEL_OWNLATE_PROJECT_CORE".to_owned(),
+                    distribution: "core-key".to_owned(),
                     directories: BTreeMap::from([
                         (
                             "crates/kernel/i18n".to_owned(),
@@ -303,7 +303,7 @@ mod tests {
                 },
                 Project {
                     name: "keel-demo".to_owned(),
-                    id_env: "KEEL_OWNLATE_PROJECT_DEMO".to_owned(),
+                    distribution: "demo-key".to_owned(),
                     directories: BTreeMap::from([
                         (
                             "products/demo/i18n".to_owned(),
@@ -370,8 +370,8 @@ mod tests {
             json!({
                 "url": "https://api.ownlate.test",
                 "projects": [
-                    { "name": "keel-core", "id_env": "CORE", "directories": { "crates/kernel/i18n": ["keel"] } },
-                    { "name": "keel-demo", "id_env": "DEMO", "directories": { "products/demo/i18n": ["note", "keel"] } }
+                    { "name": "keel-core", "distribution": "core-key", "directories": { "crates/kernel/i18n": ["keel"] } },
+                    { "name": "keel-demo", "distribution": "demo-key", "directories": { "products/demo/i18n": ["note", "keel"] } }
                 ]
             })
             .to_string(),
@@ -395,7 +395,7 @@ mod tests {
             json!({
                 "url": "https://api.ownlate.test",
                 "projects": [
-                    { "name": "keel-core", "id_env": "CORE", "directories": { "crates/kernel/i18n": ["keel"] } }
+                    { "name": "keel-core", "distribution": "core-key", "directories": { "crates/kernel/i18n": ["keel"] } }
                 ]
             })
             .to_string(),
@@ -403,7 +403,7 @@ mod tests {
         .unwrap();
         let projects = Projects::load(&path).unwrap();
         assert_eq!(projects.url, "https://api.ownlate.test");
-        assert_eq!(projects.projects[0].id_env, "CORE");
+        assert_eq!(projects.projects[0].distribution, "core-key");
         let missing = Projects::load(&temporary.path().join("nowhere.json")).unwrap_err();
         assert!(matches!(missing, Error::Io { .. }), "{missing}");
     }

@@ -243,7 +243,7 @@ pub(super) mod tests {
             projects: vec![
                 Project {
                     name: "keel-core".to_owned(),
-                    id_env: "CORE".to_owned(),
+                    distribution: "core-key".to_owned(),
                     directories: BTreeMap::from([(
                         "crates/kernel/i18n".to_owned(),
                         vec!["keel".to_owned()],
@@ -251,7 +251,7 @@ pub(super) mod tests {
                 },
                 Project {
                     name: "keel-shop".to_owned(),
-                    id_env: "SHOP".to_owned(),
+                    distribution: "shop-key".to_owned(),
                     directories: BTreeMap::from([(
                         "products/shop/i18n".to_owned(),
                         vec![
