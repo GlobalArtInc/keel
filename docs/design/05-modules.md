@@ -410,10 +410,11 @@ the others: `TaskRunner { spawn, enqueue, wake, progress, log, checkpoint, cance
 `tasks`, behind which the dispatcher turns a call into a job, `enqueue(db, spec)` inserting the job
 through the caller's transaction and `wake(id)` publishing its state and waking the worker once that
 transaction committed ([02-functions.md](02-functions.md)); `PeerReach { reaches, customer, admits,
-holds }` and `PeerLinks { offering }` from `peers`, through which `auth`, `svc`, `webhooks` and
-`dns-peer` learn whether a principal reaches through a link, which customer an external id names for
-it, whether a link's principal may see a record of an origin, whether a link still holds a token,
-and which link offers a product with its address and its outbound token opened, each asked only when
+holds }` and `PeerLinks { offering, listed, link }` from `peers`, through which `auth`, `svc`,
+`webhooks`, `dns-peer` and `dns-zones` learn whether a principal reaches through a link, which
+customer an external id names for it, whether a link's principal may see a record of an origin,
+whether a link still holds a token, which link offers a product with its address and its outbound
+token opened, which links there are, and one link by its id, each asked only when
 `peers` provides it ([07-ecosystem.md](07-ecosystem.md)); `ProblemCounter { counts }` from `notify`,
 from which `GET /api/v1/boot` fills `problems`; `SecondFactorSource { enrolled }` from `auth`, from
 which `GET /api/v1/boot` fills `principal.totp`, `false` for a guest, for the owner and while none

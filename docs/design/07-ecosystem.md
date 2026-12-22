@@ -1027,11 +1027,244 @@ to the error code `peer` (`502`) in the caller's envelope. Because errors travel
 field paths, a validation error from the DNS side is shown on the matching field of the hosting
 form; M6 is accepted only when a DNS error reaches the hosting form as a key on a field.
 
+## DNS to DNS: secondary servers
+
+An installation with `dns` enabled, KeelDNS alone or KeelPanel with its own `dns`, may hand its
+zones to other installations with `dns`, which serve them as secondary servers, and may serve the
+zones of others the same way; one installation may do both. Both roles belong to `dns-zones` on
+bind and nothing of `panel` takes part: a panel without `dns` reaches DNS through `dns-peer` above.
+The two installations are paired; the link carries the list of zones and the transfer key, and bind
+carries the zones by zone transfer signed with TSIG ([RFC 8945](https://www.rfc-editor.org/rfc/rfc8945)).
+A secondary that is a node of the same installation stays the cluster's of M8
+([../plan.md](../plan.md)). Every function, job, menu node and problem below sits behind the license
+feature `dns.secondary` of the `pro` edition of `dns`, and the whole ships as a beta with `peers`.
+
+**The link, not catalog zones.** A catalog zone ([RFC 9432](https://www.rfc-editor.org/rfc/rfc9432))
+would let bind add member zones by itself, and nothing on the secondary could refuse a name, tell
+which installation a zone came from or show it. The secondary therefore learns the list through its
+link, judges every name against what it already serves and writes the zone statements itself; bind
+only transfers.
+
+**Pairing.** The primary issues the code and the secondary pairs, so the secondary is the only side
+that calls: a secondary behind NAT or without `auth.shell_url` works, and the primary needs no
+address of the secondary's Keel.
+
+```
+On the primary:   keel ctl dns.secondary.pair_code
+                  (peer.pair_code scopes='["dns.secondary.pull"]' level=service onBehalf=false)
+On the secondary: keel ctl peer.create url=https://panel.example:8443 code=PAIR-…
+On the primary:   keel ctl dns.secondary.create peer=<link id> nameserver=ns2.example.net
+On the secondary: keel ctl dns.primary.create peer=<link id>
+```
+
+`dns.secondary.pair_code { ttl }` invokes `peer.pair_code` with exactly that grant and answers its
+`{ code, expiresAt }`. One read at level `service` is the narrowest grant a link has, so none of the
+open points about the level of a link in "Threat model and review notes" widens, and the secondary
+grants nothing back. Two installations already paired the other way, a panel without `dns` and its
+neighbour, pair again, since one link joins two instances and its scopes are fixed at pairing. The
+forms list links through two hidden methods `peers` adds to `PeerLinks`: `listed(db)`, every active
+link oldest first as `{ id, instance, url, products }` with `url` optional and no token, and
+`link(id, db)`, one active link with an address as `PeerLink` with its outbound token opened.
+
+**On the primary.** `dns_secondary(id, peer_id, nameserver, addresses, key_enc, state, seen_at,
+behind, created_at, updated_at)` keeps one secondary server per link (`peer_id` unique): the name it
+serves under, which every primary zone lists in `NS`; one to eight IP addresses NOTIFY goes to; the
+TSIG secret, 32 bytes from the operating system's generator sealed under the data key; `state`,
+`active` or `removing`; and the stamps of its last pull. The key is named `keel-<id in lower case>`
+with the algorithm `hmac-sha256`, both fixed by the id and never stored or sent apart from it.
+
+| Function | Access | Does |
+|---|---|---|
+| `dns.secondary.list`, `dns.secondary.get` | admin | the servers with their link's address, `seenAt` and `behind`; never the secret |
+| `dns.secondary.pair_code { ttl }` | admin | the code above |
+| `dns.secondary.create { peer, nameserver, addresses }` | admin | refuses a link that is gone or does not offer `dns` (`dns.secondary.error.peer` on `peer`), a link with a server (`dns.secondary.error.exists`), a nameserver failing the `domain` check or equal to `dns.nameserver` or to another server's (`dns.secondary.error.nameserver`); empty `addresses` are what the nameserver resolves to at creation, and a name resolving to nothing is refused (`dns.secondary.error.unresolved`) |
+| `dns.secondary.edit { id, nameserver, addresses }` | admin | the same checks |
+| `dns.secondary.rotate { id }` | admin | a new secret under the same name |
+| `dns.secondary.delete { ids }` | admin | `removing` and a fresh secret nobody holds, in one transaction |
+| `dns.secondary.pull { digest, behind }` | `service`, a link alone | the read the secondary syncs from, below |
+
+A primary zone's include renders the active servers, and `allow-transfer { none; }` without the two
+notify lines when there is none, which also closes the transfer of every zone to anyone that bind
+9.18 of Debian 12 and Ubuntu 24.04 allows by default:
+
+```
+zone "a.org" {
+    type primary;
+    file "/etc/bind/zones/keel-dns-a.org.zone";
+    allow-transfer { key "keel-01jx…"; };
+    notify explicit;
+    also-notify { 198.51.100.7 key "keel-01jx…"; };
+};
+```
+
+`bind/zone.j2` lists `dns.nameserver` first in `NS` and then the nameservers of the active servers
+by creation; the `SOA` keeps `dns.nameserver`. `bind/key.conf.j2` renders
+`key "keel-…" { algorithm hmac-sha256; secret "…"; };` into `keel-dns-key-<id>.conf` of the root
+`named` with mode `0640`, owner `root` and group `bind`, and the index includes the key files before
+any zone; a zone's include cannot share that name, since a zone name has a dot and an id has none.
+
+**Existing zones and the reapply.** `dns_zone.transfer_digest` holds the SHA-256 over
+`dns.nameserver` and the key name, nameserver and addresses of every active server, as the zone was
+last applied. The job `dns.secondary.tick`, every minute, takes the active zones that are not
+suspended and whose digest differs from the current one in name order, gives each the next serial
+and the state `pending` and applies it as an edit does, until 50 seconds have passed; cron skips a
+run that would overlap. A zone created before the update has no digest, so the first runs reapply
+every zone once and close its transfers; a server added, edited or removed reaches every zone within
+as many runs as that takes, and a zone in `error` takes it at its next successful apply. The same job
+renders every key file, which costs neither a check nor a reload while it is unchanged and restores
+it after a backup is restored, and treats a server whose link is gone as deleted. Deletion revokes at
+once and forgets in the background: the fresh secret is rendered after commit, so the old key stops
+transferring before any zone changes; the reapply drops the server's `NS`, transfer and notify
+lines; once no zone's digest names it, the job removes the key file and the row. A rotation renders
+the new secret after commit and the secondary takes it at its next sync, within a minute; transfers
+in between fail and are retried while both servers keep answering.
+
+**The pull.** `dns.secondary.pull { digest, behind }` is a read that answers a call whose `via` is a
+link, as itself and not on behalf of anyone (`403 dns.secondary.error.link`), and whose link has a
+server in `active` (`404 dns.secondary.error.unknown`):
+
+```
+→ { "digest": "9f2c…",
+    "key": { "name": "keel-01jx…", "algorithm": "hmac-sha256", "secret": "…" },
+    "zones": [ { "name": "a.org", "serial": 2026122201 }, { "name": "b.org", "serial": null } ] }
+```
+
+`zones` names every primary zone of the installation, of every account, that is served and not
+suspended, with the serial bind serves when the zone is `active` and `null` while it is pending or
+failed. Replicas are never listed, so a zone never travels on to a third installation and two
+installations that copy each other copy only their own. The server row is the grant: the account
+scope of the link's level does not bound the list. `digest` is the SHA-256 over the key name, the
+SHA-256 of the secret and the sorted lines, and when the caller sends the digest it holds the answer
+is `{ digest }` alone; `secret` is a `once` field. More than 10 000 zones answer
+`409 dns.secondary.error.too_many`, which keeps the answer under the 1 MiB `keel-client` reads.
+The pull makes one write, the bookkeeping of its own row: `seen_at` and `behind`, the names the
+secondary reports behind (at most 100), in one statement on its connection outside any transaction,
+with no event and no audit record, since a heartbeat once a minute is not a change of the
+configuration.
+
+**On the secondary.** `dns_primary(id, label, peer_id, addresses, key_name, key_enc, digest,
+synced_at, failed_at, error, created_at, updated_at)` is a server this installation copies from. A
+linked primary has `peer_id`, unique, and takes its key from the pull; a manual primary, a primary
+server that is not Keel, has no `peer_id` and the key an administrator entered, or none. `addresses`
+are where bind transfers from, one to eight IP addresses: for a linked primary, when left empty,
+what the host of the link's address resolves to at creation, and a separate address when that host
+is a reverse proxy or the two servers talk over a private network.
+`dns_replica(id, primary_id, name, serial, loaded, behind_since, state, error, created_at,
+updated_at)` is one zone served as secondary, `name` unique, `serial` the primary's as last pulled,
+`loaded` what the local bind serves, `state` among `pending`, `active`, `held` and `error`; it goes
+with its primary. A replica belongs to the operator: it has no account, its lists are the
+administrators', and the rules of zones count it as a zone of the root account, so `dns.zone.create`,
+`dns.zone.check` and `dns.zone.claim` refuse a name equal to a replica (`dns.zone.error.exists`) and,
+below administrator level, a name inside one (`dns.zone.error.inside_foreign_zone`); the creation of
+a zone and the sync both take a transaction lock on the name, so neither races the other. A replica
+has no records, no template and no edit, and the `dns.zones` limit does not count it.
+
+| Function | Access | Does |
+|---|---|---|
+| `dns.primary.list`, `dns.primary.get` | admin | the servers with their replica counts, `syncedAt` and `error`; never the secret |
+| `dns.primary.create { peer, label, addresses, key }` | admin | a linked primary from an active link offering `dns` (`dns.primary.error.peer`), one per link (`dns.primary.error.exists`); or a manual one from `addresses` and `label`, with an optional `key { name, algorithm, secret }`: a name passing the `domain` check, `hmac-sha256` or `hmac-sha512`, a `secret` field of base64 for 16 to 64 bytes |
+| `dns.primary.edit { id, label, addresses, key }` | admin | the same checks; `key` for a manual primary alone |
+| `dns.primary.delete { ids }`, `dns.primary.sync { id }` | admin | remove with the replicas; sync now |
+| `dns.replica.list`, `dns.replica.get` | admin | name, primary, `serial`, `loaded`, state, error |
+| `dns.replica.create { primary, name }`, `dns.replica.delete { ids }` | admin | for a manual primary alone (`409 dns.replica.error.linked`) |
+
+**The sync.** The job `dns.primary.sync`, every minute, calls the pull of every linked primary with
+its digest and the names behind, outside any transaction, through `PeerLinks::link` and
+`keel-client`, and writes what changed through the internal write `dns.primary.apply`, so the change
+is audited and emits `dns.replica.*`. An answer is taken whole or not at all: every name must pass
+the `domain` check in lower case, the key name must match `^keel-[0-9a-z]{26}$`, the algorithm must
+be `hmac-sha256` and the secret base64 of exactly 32 bytes, or the answer is refused with
+`dns.primary.error.answer` naming the value and nothing changes. A new name becomes a replica
+`pending`, or `held` with `dns.replica.error.taken` when a zone or a replica of another primary has
+that name, or `dns.replica.error.inside` when the name lies inside one; a held replica is judged again
+at every sync and served once the other is gone, so of two primaries naming one zone the first keeps
+it. A name gone from the answer, deleted, suspended or of an account gone on the primary, loses its
+replica.
+
+Every run then renders `bind/replicas.conf.j2` into `keel-dns-primary-<id>.conf` of `named`, mode
+`0640`, owner `root`, group `bind`: the key and one statement per replica that is not held, in name
+order, the file included from the index after the keys.
+
+```
+key "keel-01jx…" { algorithm hmac-sha256; secret "…"; };
+zone "a.org" {
+    type secondary;
+    file "/var/cache/bind/keel-dns-01jy….db";
+    primaries { 203.0.113.5 key "keel-01jx…"; };
+    allow-notify { key "keel-01jx…"; };
+    allow-transfer { none; };
+    notify no;
+};
+```
+
+One file per primary makes a first sync of a thousand zones one check and one reload. A check that
+fails rolls the file back, so the replicas served stay served, and the lines of the check about the
+file reach the primary's `error`. The file bind keeps a replica in is named after the replica's id
+under `dns.replica_dir`, `/var/cache/bind` by default, where named may write on Debian; a zone that
+comes back from another primary therefore never inherits an older copy with a higher serial. Keel
+never reads or removes that file, and the copy of a removed replica stays behind.
+
+A transport failure, a refusal and an answer out of contract keep every replica served and set
+`failed_at` and `error`; bind keeps a zone until the expire of its `SOA`. Only
+`dns.secondary.error.unknown`, the primary's administrator having removed the server, removes the
+primary's replicas at once. A link deleted on the secondary removes its primary with its replicas at
+the next run. Suspending a zone on the primary removes its replica, as the primary stops serving it
+too.
+
+**Addresses and NAT.** Transfers are admitted by key and never by address, so the primary's named
+does not care which address a secondary behind NAT comes from, and `allow-notify` admits a NOTIFY
+signed by the key from any source. The primary notifies `dns_secondary.addresses`, the secondary's
+public address, and the secondary transfers from `dns_primary.addresses`; both are set apart from the
+names in the link when the HTTPS address and the DNS address differ.
+
+**Health.** Every run of `dns.primary.sync` asks the local bind for the `SOA` of every served replica
+over UDP at `dns.query_address`, `127.0.0.1:53` by default, sixteen at a time with one second each
+and a random id, and takes a serial only from an authoritative answer to its own question; `loaded`
+records it, and a replica whose `loaded` is null or behind `serial` in serial arithmetic
+([RFC 1982](https://www.rfc-editor.org/rfc/rfc1982)) has `behind_since` until it catches up. The
+binary carries no DNS library, so the reader is a parser of one answer, bounded and covered by a
+property test. The names behind travel in the next pull. All problems are about the root account:
+
+| Problem | Severity | Raised while |
+|---|---|---|
+| `dns.replica.behind` | warning | a replica has been behind for 15 minutes; `name`, `serial`, `loaded` |
+| `dns.replica.conflict` | warning | a replica is held; `name`, `error` |
+| `dns.primary.failed` | critical | the last sync failed and the last success is older than 10 minutes, the primary removed the server, or the check refused the file; `label`, `error` |
+| `dns.secondary.unseen` | warning | a server has not pulled for 10 minutes; `nameserver` |
+| `dns.secondary.behind` | warning | the last pull reported names behind; `nameserver`, `count` and the first five names |
+
+The menu group `dns` gains `dns/replicas` ("Secondary zones") after the zones, and
+`dns/secondaries` ("Secondary servers") and `dns/primaries` ("Primary servers") after the report.
+
+**Threats.** A server that is not a registered secondary gets no zone: a transfer needs a key that
+only the link of a server row received, the pull needs that link, its scope and the row, and every
+other zone says `allow-transfer { none; }`, replicas included, so a secondary is no open source of
+transfers either. A primary that names a zone it should not is bounded by the `domain` check, by the
+hold of a name equal to or inside a zone of another source, by replicas never travelling on and by
+the 10 000 names of an answer; what remains is that a primary makes the secondary answer for a name
+nobody holds there, which reaches a resolver only where the parent zone delegates to the secondary,
+so pair only primaries you run. No value reaches a template unparsed: names pass the `domain` check
+again, addresses are rendered from parsed IP addresses with the port fixed, key names match their
+pattern, a secret is decoded and encoded again, the algorithm comes from a fixed set and file names
+come from ids; a property test renders accepted inputs and finds one statement per zone and nothing
+else. The agent still renders what the kernel sends unchecked, the point the M7 review takes up. No
+template touches the options of named, so recursion stays as the installer left it, limited to the
+host and its local networks. Secrets are sealed in the database, readable by root and bind alone on
+the host, answered only as the `once` field of a pull whose digest differs and never by a list or a
+get. The pull rides the link and its open point: a server relaying at the primary's address learns
+the key and the names of the zones, as it learns the token.
+
+Not designed here: paging past 10 000 zones, a secondary hidden from `NS`, a secondary that is not
+Keel pulling from a primary by key alone, removing the copies of removed replicas, a list of suffixes
+a primary may name.
+
 ## Boundaries and sequence
 
 Nodes of one installation are not peers, and neither are products of one installation. A second
 server managed by the same installation is a cluster node reached through the host agent over mTLS
 ([06-host.md](06-host.md)); pairing and `kpt_` tokens are for installations on different hosts.
+So a secondary DNS server that is an installation of its own is a peer ("DNS to DNS: secondary
+servers"), and one on a node of the same installation waits for M8.
 
 The ecosystem is deliberately late in the plan: no peers before there is a product to pair
 ([../plan.md](../plan.md)). M6 delivered the `peers` module (handshake with a proof of the instance

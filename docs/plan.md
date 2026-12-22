@@ -255,7 +255,9 @@ M0 to M6 built the kernel, KeelDNS and KeelPanel, but nothing was ever released:
 the operator-run items of the M4, M5 and M6 checklists were never run on a machine, and the CI of
 `main` went red when the disk of the self-hosted runner filled. The MVP is the distance from built
 to installed by someone who is not the author: KeelDNS and KeelPanel on one host, from a signed
-release, with the documentation as the only help. It designs nothing new. It restores the rule
+release, with the documentation as the only help. It designs one thing new, on the owner's word of
+2026-12-22: installations with `dns`, a panel's own included, serving each other's zones as
+secondary servers through their links. It restores the rule
 above that M7 broke by starting the plugin host before a product shipped: plugin work stops after
 M7 step 1c until the release exists, and the plugin host built so far is compiled out of the
 release binary. Products in their own repositories, SDK 1.0 and the cluster stay in M7 and M8.
@@ -278,6 +280,8 @@ Scope:
 - Every operator-run item of the M4, M5 and M6 checklists run on clean Debian machines, with the
   findings fixed.
 - `docs/operator/` and the vocabulary check, pulled forward from M7 steps 6a and 6b.
+- Secondary servers between paired installations with `dns`, as a beta with `peers`
+  ([design/07-ecosystem.md](design/07-ecosystem.md), "DNS to DNS: secondary servers").
 - A walk through the whole application by hand, and its list of findings handed to the owner.
 
 Done when:
@@ -294,6 +298,8 @@ Done when:
   `keel-release verify` accepts it;
 - `hack/check-vocabulary.sh` is green in CI and `hack/check-docs.sh` runs the commands of
   `docs/operator/`;
+- a KeelDNS paired to a KeelPanel with its own `dns` serves the panel's zones as a secondary, follows
+  a change by a signed NOTIFY and stops when the panel removes it, on Debian 13 and Debian 12;
 - someone who is not the author installs `panel` from `docs/operator/` without help;
 - the owner has the list from the walk through the application and has decided what stays.
 
@@ -7351,9 +7357,9 @@ are trusted code, and the review of M7 takes up plugins.
 
 ## MVP work breakdown
 
-The MVP is split into twelve PR-sized steps in six groups: CI (1), the release channel (2, 3b, 7),
-what the security reviews left open (3a to 3c, 4), the machines (5, 6), the documentation (8) and
-the release itself (9, 10). Steps 3a and 3b both touch `crates/release/`, so 3a lands first; 3c
+The MVP is split into seventeen PR-sized steps in seven groups: CI (1), the release channel (2, 3b,
+7), what the security reviews left open (3a to 3c, 4), the machines (5, 6), the documentation (8),
+secondary servers (11a to 11e) and the release itself (9, 10). Steps 3a and 3b both touch `crates/release/`, so 3a lands first; 3c
 and 4 touch other files and may run beside them. Steps 5 and 6 come after 3a to 4 so that the
 machines are run against the code that ships; step 8 comes after them so that the documentation
 describes what was run; step 7 comes before the release candidate of step 9 because the public half
@@ -7361,7 +7367,11 @@ of the license key is compiled into the binary. The steps 3a to 3c close finding
 lists, and step 8 delivers the operator documentation of M7 step 6a and the vocabulary check of
 step 6b; when M7 resumes, those steps keep only what is not closed here. Operator-run items name a
 machine or an account the repository cannot reach; each is ticked by hand in the exit checklist of
-step 10 with the transcript or the output that shows it.
+step 10 with the transcript or the output that shows it. Steps 11a to 11e were added after the
+others and land before the release candidate of step 9, one after another, since all of them change
+`dns-zones`; 11e's script may be written beside 11d. 11a to 11d are risky areas, configuration that
+`named` reads as root, secrets and a parser of packets, and each measures the release binary
+against `hack/size-cap`, which leaves 0.3 MB.
 
 ### 1. CI on GitHub-hosted runners
 
@@ -7624,6 +7634,150 @@ annotated stable tag, after which `https://dl.globalart.hu/keel/stable/manifest.
 
 - `hack/check-docs.sh` is green; the stable manifest names the release and `keel-release verify`
   accepts it; the tag is pushed only on the owner's word.
+
+### 11a. Transfers closed by default and the zone reapply
+
+**Goal.** The first half of "DNS to DNS: secondary servers" in
+[design/07-ecosystem.md](design/07-ecosystem.md), with no secondary server yet. `bind/zone.conf.j2`
+takes the lists of transfer keys and notify targets and renders `allow-transfer { none; }` with no
+notify lines while they are empty; `bind/zone.j2` takes `nameservers`, a list whose first item is
+`dns.nameserver`; the index takes key files first. An additive migration adds
+`dns_zone.transfer_digest`; the apply writes the digest of what it rendered; the minute job
+`dns.secondary.tick` reapplies the active, unsuspended zones whose digest differs, with the next
+serial, in name order, until 50 seconds have passed. On an upgraded installation the first runs give
+every zone its closed transfer once. `dns` requires `cron`. Risky: configuration that `named` reads as root; written by
+`coder-opus`.
+
+**Touches.** `products/dns/crates/dns-zones/` (`migrations/`, `templates/bind/`, `src/bind.rs`,
+`src/lib.rs`, a new `src/transfer.rs`), `products/dns/tests/dns/`.
+
+**Out of scope.** The table of secondary servers and its functions (11b); any change of the zone
+file beyond `NS`.
+
+**Acceptance.**
+
+- under `products/dns/tests/`: `a_zone_refuses_transfers_while_the_installation_has_no_secondary`,
+  `a_zone_created_before_the_digest_is_reapplied_once_with_transfers_closed`,
+  `a_changed_nameserver_reaches_every_zone_with_a_new_serial`,
+  `a_suspended_zone_or_a_zone_in_error_is_not_reapplied`;
+- `named-checkconf -z` accepts the rendered include and index in `hack/dns-vm.sh`.
+
+### 11b. Secondary servers on the primary and the pull
+
+**Goal.** `dns_secondary` and the functions `dns.secondary.list`, `get`, `pair_code`, `create`,
+`edit`, `rotate`, `delete` and `pull` as the design names them, the key generated from the
+operating system's generator with the `rand` and `base64` the workspace already has and sealed with
+`SecretCipher`, `bind/key.conf.j2` rendered `0640 root:bind`, the server's key, `NS` and notify lines
+fed into the inputs 11a made, deletion revoking at once and forgetting through the reapply, and
+`dns.secondary.tick` treating a server whose link is gone as deleted. `PeerLinks` gains `listed`
+and `link` in `keel-sdk` and `peers`. The feature `dns.secondary` joins the `pro` edition of `dns`;
+the menu node `dns/secondaries` and the en and ru texts come with it. Risky: secrets and the scope of
+a link; written by `coder-opus`, effort `xhigh`.
+
+**Touches.** `crates/sdk/src/system.rs`, `crates/system/src/peers/links.rs`,
+`products/dns/crates/dns-zones/` (a migration, new `src/secondary.rs` and `src/tsig.rs`,
+`templates/bind/key.conf.j2`, `i18n/`), `products/dns/src/lib.rs`, `products/dns/tests/dns/`,
+`crates/system/tests/system/peers.rs`.
+
+**Out of scope.** The secondary side (11c); the problems and the stamps of a pull (11d).
+
+**Acceptance.**
+
+- under `products/dns/tests/`: `the_pair_code_of_a_secondary_grants_the_pull_alone`,
+  `a_secondary_needs_an_active_link_offering_dns`,
+  `every_zone_lists_the_secondary_in_ns_and_lets_its_key_transfer`,
+  `the_key_file_is_readable_by_root_and_bind_alone_and_no_answer_carries_the_secret`,
+  `rotating_a_key_keeps_its_name_and_replaces_the_secret`,
+  `deleting_a_secondary_revokes_its_key_before_any_zone_changes`,
+  `a_secondary_whose_link_is_gone_is_removed`,
+  `the_pull_answers_the_link_of_a_registered_secondary_alone`,
+  `the_pull_answers_the_digest_alone_when_nothing_changed`,
+  `the_pull_lists_served_primary_zones_of_every_account_and_no_replica` and
+  `a_suspended_zone_leaves_the_pull`;
+- under `crates/system/tests/`: `listed_answers_every_active_link_and_link_one_by_its_id`.
+
+### 11c. Primary servers and replicas on the secondary
+
+**Goal.** `dns_primary` and `dns_replica`, the functions `dns.primary.*` and `dns.replica.*`, the job
+`dns.primary.sync` with the internal write `dns.primary.apply`, `bind/replicas.conf.j2` with one file
+per primary rendered `0640 root:bind`, and the rules of zones counting a replica as a zone of the
+root account, all as the design names them. `dns-zones` gains `keel-client` and the settings
+`replica_dir` and `query_address` of `DnsConfig`. A manual primary serves the replicas an
+administrator adds by hand. The menu nodes `dns/replicas` and `dns/primaries` and their texts come
+with it. Risky: values from another installation become configuration that `named` reads as root;
+written by `coder-opus`, effort `xhigh`.
+
+**Touches.** `products/dns/crates/dns-zones/` (`Cargo.toml`, a migration, new `src/primary.rs`,
+`src/replica.rs` and `src/sync.rs`, `src/functions.rs` for the rules of names, `src/config.rs`,
+`templates/bind/`, `i18n/`), `products/dns/tests/dns/`.
+
+**Out of scope.** The `SOA` reader and the problems (11d); `dns-peer`.
+
+**Acceptance.**
+
+- under `products/dns/tests/`: `a_linked_primary_copies_the_zones_its_pull_lists`,
+  `an_answer_with_one_invalid_value_changes_nothing`,
+  `a_replica_named_like_a_local_zone_is_held_and_served_once_the_zone_is_gone`,
+  `a_replica_inside_a_zone_of_another_source_is_held`,
+  `of_two_primaries_naming_one_zone_the_first_keeps_it`,
+  `a_customer_cannot_create_a_zone_named_like_or_inside_a_replica`,
+  `a_zone_gone_from_the_pull_loses_its_replica`,
+  `a_primary_that_removed_the_secondary_takes_its_replicas_with_it`,
+  `an_unreachable_primary_keeps_its_replicas_served`,
+  `a_replica_file_refused_by_the_check_keeps_the_previous_one`,
+  `a_manual_primary_serves_the_replicas_an_administrator_adds` and
+  `a_linked_primary_refuses_a_replica_by_hand`;
+- in the tests of `dns-zones`: `the_replica_file_renders_one_statement_per_accepted_zone_and_nothing_else`,
+  a bounded property test over names, addresses, key names and secrets.
+
+### 11d. The health of secondary servers
+
+**Goal.** The `SOA` reader over UDP to `dns.query_address`, `loaded` and `behind_since` written by
+every run of `dns.primary.sync`, the names behind sent in the next pull, the pull's stamp of
+`seen_at` and `behind` on its own row, and the five problems of the design with their texts; the
+lists show `loaded`, `seenAt` and `behind`. Risky: a parser of packets; written by `coder-opus`.
+
+**Touches.** `products/dns/crates/dns-zones/` (new `src/soa.rs`, `src/problems.rs`, `src/sync.rs`,
+`src/secondary.rs`, `i18n/`), `products/dns/tests/dns/`.
+
+**Out of scope.** A DNS library; checking a secondary's answers from the primary over the network.
+
+**Acceptance.**
+
+- in the tests of `dns-zones`: `the_soa_reader_takes_only_the_authoritative_answer_to_its_own_question`
+  and a bounded property test that no input makes it panic or read past the packet;
+- under `products/dns/tests/`: `a_replica_behind_for_fifteen_minutes_raises_a_problem_and_clears_it`,
+  `a_primary_failing_for_ten_minutes_raises_a_problem`,
+  `the_pull_stamps_the_secondary_with_what_it_reports`,
+  `a_secondary_unseen_for_ten_minutes_raises_a_problem`.
+
+### 11e. Secondary servers on two machines
+
+**Goal.** Operator-run, with the fixes it finds. `hack/secondary-vm.sh`, in the manner of
+`hack/peers-vm.sh`, on two machines that trust each other's certificate: `install primary` runs
+`deploy/install.sh --product dns,panel`, `install secondary` runs `--product dns`; `code` on the
+primary creates a zone with records and a site with a zone and prints the code of
+`dns.secondary.pair_code`; `pair` on the secondary pairs; `secondary` on the primary creates the
+server; `primary` on the secondary creates the primary and finds both zones answered
+authoritatively by the secondary's named with the primary's serial; `change` adds a record on the
+primary and finds the new serial on the secondary within 10 seconds, which only a signed NOTIFY
+gives; `refused` finds a transfer from either machine without the key refused and a recursive query
+from the other machine refused; `conflict`, `suspend`, `rotate` and `delete` prove the hold, the
+removal of a suspended zone, a rotation without a gap in answers, and the revocation with the
+replicas gone and the `NS` of the primary's zones without the secondary. Run on Debian 13 (bind
+9.20) and on Debian 12 (bind 9.18). `docs/operator/README.md` gains the section on secondary
+servers, checked by `hack/check-docs.sh`.
+
+**Touches.** `hack/secondary-vm.sh` (new), `docs/operator/README.md`, `deploy/README.md`, whatever
+the findings name.
+
+**Out of scope.** A secondary that is not Keel.
+
+**Acceptance.**
+
+- every step of `hack/secondary-vm.sh` ends green on both pairs of machines, the transcripts kept
+  for the checklist; `hack/check-docs.sh` is green; the size of the release binary is still under
+  `hack/size-cap`.
 
 ## M7 work breakdown
 
