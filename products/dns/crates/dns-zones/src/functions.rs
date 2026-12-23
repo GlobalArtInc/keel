@@ -29,6 +29,7 @@ const TEMPLATE_RECORD: &str = "dns.zone.error.template";
 const TEMPLATE_STORED: &str = "dns.account.error.template";
 const CLAIM: &str = "dns.zone.claim";
 const CHECK: &str = "dns.zone.check";
+const ADOPT: &str = "dns.zone.adopt";
 const NAME_MAX: u32 = 253;
 const MAX_OPTIONS: u32 = 100;
 const OWNERS: &str = "SELECT DISTINCT z.account_id FROM (SELECT name, account_id FROM dns_zone \
@@ -105,6 +106,28 @@ struct ZoneCreate {
     ip: Option<String>,
     #[schemars(extend("x-keel" = json!({ "check": "ipv6" })))]
     ip6: Option<String>,
+    #[serde(default = "refresh")]
+    #[schemars(range(min = 60, max = 2_419_200))]
+    refresh: u32,
+    #[serde(default = "retry")]
+    #[schemars(range(min = 60, max = 2_419_200))]
+    retry: u32,
+    #[serde(default = "expire")]
+    #[schemars(range(min = 3_600, max = 4_838_400))]
+    expire: u32,
+    #[serde(default = "minimum")]
+    #[schemars(range(min = 60, max = 86_400))]
+    minimum: u32,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": "keel.account.options" })))]
+    account: Option<Id>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct ZoneAdopt {
+    #[schemars(length(min = 3, max = 253), extend("x-keel" = json!({ "check": "domain" })))]
+    name: String,
     #[serde(default = "refresh")]
     #[schemars(range(min = 60, max = 2_419_200))]
     refresh: u32,
@@ -421,47 +444,20 @@ pub(crate) fn create() -> FunctionDef {
             .show_if("$principal.level != 'user'"))
         .handler(|call: Call<ZoneCreate>| async move {
             let params = call.params();
-            let tx = call.tx()?;
-            let account = call.resolve_account(params.account).await?;
-            let name = params.name.to_ascii_lowercase();
-            replica::lock_names(tx, std::slice::from_ref(&name)).await?;
-            refuse_taken(tx, &name).await?;
-            refuse_inside_foreign(&call, tx, &name, account).await?;
-            let template = match params.template {
-                Some(template) => Some(template),
-                None => default_template(tx, account).await?,
+            let placing = Placing {
+                name: &params.name,
+                refresh: params.refresh,
+                retry: params.retry,
+                expire: params.expire,
+                minimum: params.minimum,
+                account: params.account,
             };
-            let accounts = call.require::<dyn AccountSource>()?;
-            let suspended = switch::off(tx, accounts.as_ref(), tx, account).await?;
-            let now = call.require::<dyn Clock>()?.now();
-            let row = zone::ActiveModel {
-                id: Set(Id::generate().to_string()),
-                account_id: Set(account.to_string()),
-                name: Set(name),
-                kind: Set(zone::KIND_PRIMARY.to_owned()),
-                serial: Set(first_serial(now)),
-                refresh: Set(seconds(params.refresh)),
-                retry: Set(seconds(params.retry)),
-                expire: Set(seconds(params.expire)),
-                minimum: Set(seconds(params.minimum)),
-                template: Set(template.as_ref().map(ToString::to_string)),
-                state: Set(zone::STATE_PENDING.to_owned()),
-                error: Set(None),
-                served: Set(false),
-                suspended: Set(suspended),
-                created_at: Set(now),
-                updated_at: Set(now),
-                transfer_digest: Set(None),
-                transfer_serial: Set(None),
-            }
-            .insert(tx)
-            .await?;
-            announce(&call, "dns.zone.created", &row)?;
+            let (row, template) = place(&call, placing, Seed::Inherited(params.template)).await?;
             let row = match &template {
                 Some(template) => {
                     expand(&call, template, &row).await?;
                     zone::Entity::find_by_id(row.id.clone())
-                        .one(tx)
+                        .one(call.tx()?)
                         .await?
                         .ok_or_else(not_found)?
                 }
@@ -470,6 +466,88 @@ pub(crate) fn create() -> FunctionDef {
             apply_after_commit(&call, &row)?;
             Ok(row)
         })
+}
+
+pub(crate) fn adopt() -> FunctionDef {
+    function::<ZoneAdopt, zone::Model>(ADOPT)
+        .kind(Kind::Form)
+        .access(Level::User, MANAGE)
+        .feature(FEATURE)
+        .owned::<zone::Entity>()
+        .internal()
+        .handler(|call: Call<ZoneAdopt>| async move {
+            let params = call.params();
+            let placing = Placing {
+                name: &params.name,
+                refresh: params.refresh,
+                retry: params.retry,
+                expire: params.expire,
+                minimum: params.minimum,
+                account: params.account,
+            };
+            let (row, _) = place(&call, placing, Seed::Bare).await?;
+            apply_after_commit(&call, &row)?;
+            Ok(row)
+        })
+}
+
+struct Placing<'a> {
+    name: &'a str,
+    refresh: u32,
+    retry: u32,
+    expire: u32,
+    minimum: u32,
+    account: Option<Id>,
+}
+
+enum Seed {
+    Inherited(Option<Id>),
+    Bare,
+}
+
+async fn place<P>(
+    call: &Call<P>,
+    placing: Placing<'_>,
+    seed: Seed,
+) -> Result<(zone::Model, Option<Id>)> {
+    let tx = call.tx()?;
+    let account = call.resolve_account(placing.account).await?;
+    let name = placing.name.to_ascii_lowercase();
+    replica::lock_names(tx, std::slice::from_ref(&name)).await?;
+    refuse_taken(tx, &name).await?;
+    refuse_inside_foreign(call, tx, &name, account).await?;
+    let template = match seed {
+        Seed::Inherited(Some(template)) => Some(template),
+        Seed::Inherited(None) => default_template(tx, account).await?,
+        Seed::Bare => None,
+    };
+    let accounts = call.require::<dyn AccountSource>()?;
+    let suspended = switch::off(tx, accounts.as_ref(), tx, account).await?;
+    let now = call.require::<dyn Clock>()?.now();
+    let row = zone::ActiveModel {
+        id: Set(Id::generate().to_string()),
+        account_id: Set(account.to_string()),
+        name: Set(name),
+        kind: Set(zone::KIND_PRIMARY.to_owned()),
+        serial: Set(first_serial(now)),
+        refresh: Set(seconds(placing.refresh)),
+        retry: Set(seconds(placing.retry)),
+        expire: Set(seconds(placing.expire)),
+        minimum: Set(seconds(placing.minimum)),
+        template: Set(template.as_ref().map(ToString::to_string)),
+        state: Set(zone::STATE_PENDING.to_owned()),
+        error: Set(None),
+        served: Set(false),
+        suspended: Set(suspended),
+        created_at: Set(now),
+        updated_at: Set(now),
+        transfer_digest: Set(None),
+        transfer_serial: Set(None),
+    }
+    .insert(tx)
+    .await?;
+    announce(call, "dns.zone.created", &row)?;
+    Ok((row, template))
 }
 
 async fn expand(call: &Call<ZoneCreate>, template: &Id, row: &zone::Model) -> Result<()> {

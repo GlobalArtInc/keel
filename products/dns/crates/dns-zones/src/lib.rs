@@ -89,6 +89,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::check())
         .function(functions::dnssec())
         .function(functions::create())
+        .function(functions::adopt())
         .function(functions::edit())
         .function(functions::delete())
         .function(report::zones())
@@ -150,6 +151,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .section(MenuSection::new("dns/zones", "dns.zone.menu.zones", "globe").order(10))
         .section(MenuSection::new("dns/servers", "dns.secondary.menu.servers", "server").order(30))
         .within("dns.zone.create", hooks::enforce_limit)
+        .within("dns.zone.adopt", hooks::enforce_limit)
         .contribute(ConfigSection::new::<DnsConfig>(SECTION))
         .contribute(
             LimitDef::new(LIMIT, Unit::Count)

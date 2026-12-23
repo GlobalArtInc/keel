@@ -2,7 +2,7 @@ use std::fs;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
-use keel::types::{ErrorCode, TaskState};
+use keel::types::{ErrorCode, TaskState, Via};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
@@ -683,4 +683,157 @@ async fn zone_options_page_by_limit_and_cursor_and_say_when_more_remain() {
     assert_eq!(data(&rest)["data"].as_array().expect("choices").len(), 1);
     assert_eq!(data(&rest)["data"][0]["value"], json!(ids[2]));
     assert_eq!(data(&rest)["more"], json!(false));
+}
+
+fn internal(harness: &Harness, who: Who) -> Principal {
+    let mut principal = harness.principal(who).clone();
+    principal.via = Via::Internal;
+    principal
+}
+
+#[tokio::test]
+async fn an_adopted_zone_has_no_template_records() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let a1 = harness.fixtures().accounts.a1;
+    let template = harness
+        .call(
+            Who::A1,
+            "dns.template.create",
+            json!({ "name": "Greeting", "records": [
+                { "type": "TXT", "name": "@", "value": "\"hello\"" },
+            ] }),
+        )
+        .await;
+    let template = data(&template)["id"].as_str().expect("an id").to_owned();
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO dns_account (account_id, template, updated_at) VALUES ($1, $2, now())",
+            [a1.to_string().into(), template.as_str().into()],
+        ))
+        .await
+        .expect("a default template for the account");
+
+    let created = create(&harness, Who::A1, "created.example").await;
+    let adopted = harness
+        .call_as_principal(
+            &internal(&harness, Who::A1),
+            "dns.zone.adopt",
+            json!({ "name": "Adopted.Example", "refresh": 7200 }),
+        )
+        .await;
+    let adopted = data(&adopted).clone();
+    assert_eq!(adopted["name"], json!("adopted.example"));
+    assert_eq!(adopted["accountId"], json!(a1.to_string()));
+    assert_eq!(adopted["template"], Value::Null);
+    assert_eq!(adopted["refresh"], json!(7200));
+    assert_eq!(adopted["state"], json!("pending"));
+    let adopted = adopted["id"].as_str().expect("an id").to_owned();
+
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT count(*)::text FROM dns_record WHERE zone_id = '{created}'")
+        )
+        .await,
+        ["1"]
+    );
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT count(*)::text FROM dns_record WHERE zone_id = '{adopted}'")
+        )
+        .await,
+        ["0"]
+    );
+    state_becomes(&harness, &adopted, "active").await;
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT count(*)::text FROM keel_outbox WHERE type = 'dns.zone.created'"
+        )
+        .await,
+        ["2"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn adopt_refuses_what_create_refuses() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let a2 = harness.fixtures().accounts.a2;
+    create(&harness, Who::A1, "taken.example").await;
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO keel_limit (account_id, key, value) VALUES ($1, 'dns.zones', '1'::jsonb)",
+            [a2.to_string().into()],
+        ))
+        .await
+        .expect("the limit of one zone");
+    create(&harness, Who::A2, "only.example").await;
+
+    for (who, name) in [
+        (Who::A1, "taken.example"),
+        (Who::A1, "not a name"),
+        (Who::A2, "second.example"),
+    ] {
+        let params = json!({ "name": name });
+        let by_create = harness.call(who, "dns.zone.create", params.clone()).await;
+        let by_adopt = harness
+            .call_as_principal(&internal(&harness, who), "dns.zone.adopt", params)
+            .await;
+        let wanted = by_create
+            .error()
+            .unwrap_or_else(|| panic!("create admitted {name}"));
+        let got = by_adopt
+            .error()
+            .unwrap_or_else(|| panic!("adopt admitted {name}"));
+        assert_eq!(got.code, wanted.code, "{name}");
+        assert_eq!(got.key, wanted.key, "{name}");
+        assert_eq!(got.params, wanted.params, "{name}");
+        assert_eq!(got.fields, wanted.fields, "{name}");
+    }
+    assert_eq!(
+        rows(&harness, "SELECT name FROM dns_zone ORDER BY name").await,
+        ["only.example", "taken.example"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn adopt_is_not_callable_over_http() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let body = json!({ "name": "adopted.example" });
+
+    let http = harness.http().await;
+    let answer = http
+        .post(Who::Admin, "/api/v1/call/dns.zone.adopt", &body)
+        .await;
+    assert_eq!(answer.status, 403, "{}", answer.body);
+    let envelope = answer.json();
+    assert_eq!(envelope["error"]["key"], json!("keel.error.internal_only"));
+    let described = http
+        .get(Who::Admin, "/api/v1/functions/dns.zone.adopt")
+        .await;
+    assert_eq!(described.status, 403, "{}", described.body);
+    let index = http.get(Who::Admin, "/api/v1/functions").await;
+    assert!(!index.body.contains("dns.zone.adopt"));
+    http.stop().await.expect("the server stops");
+
+    let direct = harness.call(Who::Admin, "dns.zone.adopt", body).await;
+    assert_eq!(
+        direct.error().map(|error| error.key.as_str()),
+        Some("keel.error.internal_only")
+    );
+    assert_eq!(
+        rows(&harness, "SELECT count(*)::text FROM dns_zone").await,
+        ["0"]
+    );
+    harness.finish().await;
 }
