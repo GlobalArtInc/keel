@@ -9455,6 +9455,11 @@ named for M7 at the end.
 - [x] The stable release: `keel-v0.5.1` is tagged and `stable/manifest.json` names it. The archive, the
   signatures and `install.sh` were checked from the public side, and three installations took it
   from 0.5.0-rc.1 through `keel update apply`.
+- [x] The stable release `keel-v0.6.0` with the import of DNS and users
+  ([design/12-import.md](design/12-import.md)): the release run ended green, the public archive has the
+  checksum of the signed manifest, and the three installations took it from 0.5.1 through
+  `keel update apply`, `keel doctor` ending with 14 ok on each. On the paired two a new zone answered
+  from the secondary after 56 seconds and a deleted one was gone after 58.
 - [x] The publisher account may replace objects of the release repository, and the repository accepts a
   second write to a path. Both were refused before, so the release run of 0.5.1 ended red at the
   unchanged `install.sh`; `refresh-channel.yml` has since signed both heads again. A leaked publisher
