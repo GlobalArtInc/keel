@@ -766,7 +766,8 @@ async fn a_primary_file_that_turns_bad_leaves_the_index_and_lets_the_rest_apply(
         ["hand.org active", "linked.org active"]
     );
 
-    copy.site.refuse_while_included(&path_of(&copy.site, &hand));
+    copy.site
+        .refuse_while_included(&[&path_of(&copy.site, &hand)]);
     let fresh = create(copy.secondary(), Who::A1, "fresh.org").await;
     state_becomes(copy.secondary(), &fresh, "active").await;
     let line = format!(
@@ -795,6 +796,123 @@ async fn a_primary_file_that_turns_bad_leaves_the_index_and_lets_the_rest_apply(
         );
     }
     copy.finish().await;
+}
+
+fn refusal_of(site: &Site, source: &str) -> String {
+    format!(
+        "{}:1: the test refuses this file",
+        path_of(site, source).display()
+    )
+}
+
+async fn manual_with_replica(harness: &Harness, label: &str) -> String {
+    let source = manual(harness, label).await;
+    replica_by_hand(harness, &source, &format!("{label}.org")).await;
+    source
+}
+
+#[tokio::test]
+async fn two_primary_files_refused_at_once_both_leave_the_index_and_the_rest_apply() {
+    let site = Site::new();
+    let harness = peered(composed(&site)).boot().await;
+    let mut sources = Vec::new();
+    for label in ["first", "second", "third"] {
+        sources.push(manual_with_replica(&harness, label).await);
+    }
+    let local = create(&harness, Who::A1, "local.org").await;
+    state_becomes(&harness, &local, "active").await;
+
+    site.refuse_while_included(&[&path_of(&site, &sources[0]), &path_of(&site, &sources[1])]);
+    let fresh = create(&harness, Who::A1, "fresh.org").await;
+    state_becomes(&harness, &fresh, "active").await;
+    assert_eq!(
+        replicas(&harness).await,
+        [
+            "first.org error host.error.validate_failed",
+            "second.org error host.error.validate_failed",
+            "third.org active",
+        ]
+    );
+    for source in &sources[..2] {
+        assert_eq!(
+            primary_column(&harness, source, "error").await,
+            refusal_of(&site, source)
+        );
+    }
+    assert_eq!(primary_column(&harness, &sources[2], "error").await, "");
+    let index = site.index();
+    for source in &sources[..2] {
+        assert!(!index.contains(&include_of(&site, source)), "{index}");
+    }
+    assert!(index.contains(&include_of(&site, &sources[2])), "{index}");
+    for zone in ["local.org", "fresh.org"] {
+        assert!(
+            index.contains(&site.include(zone).display().to_string()),
+            "{index}"
+        );
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_index_refused_again_without_the_blamed_file_fails_and_blames_no_other_primary() {
+    let site = Site::new();
+    let harness = peered(composed(&site)).boot().await;
+    let blamed = manual_with_replica(&harness, "first").await;
+    let other = manual_with_replica(&harness, "second").await;
+
+    site.refuse_while_included(&[&path_of(&site, &blamed)]);
+    site.refuse_naming_nobody();
+    let fresh = create(&harness, Who::A1, "fresh.org").await;
+    state_becomes(&harness, &fresh, "error").await;
+    assert_eq!(
+        replicas(&harness).await,
+        [
+            "first.org error host.error.validate_failed",
+            "second.org active"
+        ]
+    );
+    assert_eq!(
+        primary_column(&harness, &blamed, "error").await,
+        refusal_of(&site, &blamed)
+    );
+    assert_eq!(primary_column(&harness, &other, "error").await, "");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn deleting_a_zone_while_a_primary_file_is_refused_takes_the_primary_out_first() {
+    let site = Site::new();
+    let harness = peered(composed(&site)).boot().await;
+    let source = manual_with_replica(&harness, "hand").await;
+    let local = create(&harness, Who::A1, "local.org").await;
+    state_becomes(&harness, &local, "active").await;
+
+    site.refuse_while_included(&[&path_of(&site, &source)]);
+    data(
+        &harness
+            .call(Who::A1, "dns.zone.delete", json!({ "ids": [local] }))
+            .await,
+    );
+    eventually("the files of the zone removed", async || {
+        !site.include("local.org").exists() && !site.zone_file("local.org").exists()
+    })
+    .await;
+    assert_eq!(
+        replicas(&harness).await,
+        ["hand.org error host.error.validate_failed"]
+    );
+    assert_eq!(
+        primary_column(&harness, &source, "error").await,
+        refusal_of(&site, &source)
+    );
+    let index = site.index();
+    assert!(!index.contains(&include_of(&site, &source)), "{index}");
+    assert!(
+        !index.contains(&site.include("local.org").display().to_string()),
+        "{index}"
+    );
+    harness.finish().await;
 }
 
 #[tokio::test]

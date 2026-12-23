@@ -2,7 +2,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use keel::prelude::*;
-use keel::sdk::futures::{StreamExt, stream};
+use keel::sdk::futures::{StreamExt, future, stream};
 use keel::sdk::tokio::net::UdpSocket;
 use keel::sdk::tokio::time::{Instant, timeout_at};
 use rand::TryRng;
@@ -12,6 +12,7 @@ const PARALLEL: usize = 16;
 const SILENT_RUN: usize = 16;
 const ERROR_QUERY: &str = "dns.replica.error.query";
 const WAIT: Duration = Duration::from_secs(1);
+const BUDGET: Duration = Duration::from_secs(20);
 const BUFFER: usize = 4096;
 const HEADER: usize = 12;
 const MAX_NAME: usize = 255;
@@ -28,10 +29,22 @@ const RCODE: u16 = 0x000f;
 const POINTER: u8 = 0xc0;
 const HALF: u32 = 1 << 31;
 
+pub(crate) const PACE: Pace = Pace {
+    wait: WAIT,
+    budget: BUDGET,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Reply {
+pub(crate) enum Reply {
     Answered(Option<u32>),
     Silent,
+    Unasked,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pace {
+    wait: Duration,
+    budget: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,24 +104,42 @@ pub(crate) fn behind(loaded: Option<u32>, serial: Option<u32>) -> bool {
 pub(crate) async fn loaded(
     address: SocketAddr,
     questions: &[Question],
-) -> Result<Vec<Option<u32>>> {
-    let mut found = vec![None; questions.len()];
-    let mut asked = stream::iter(0..questions.len())
+    pace: Pace,
+) -> Result<Vec<Reply>> {
+    let start = random_start(questions.len())?;
+    asked_from(address, questions, pace, start).await
+}
+
+async fn asked_from(
+    address: SocketAddr,
+    questions: &[Question],
+    pace: Pace,
+    start: usize,
+) -> Result<Vec<Reply>> {
+    let count = questions.len();
+    let start = start.min(count);
+    let deadline = Instant::now() + pace.budget;
+    let mut found = vec![Reply::Unasked; count];
+    let mut asked = stream::iter((start..count).chain(0..start))
+        .take_while(move |_| future::ready(Instant::now() < deadline))
         .map(|index| async move {
             match questions.get(index) {
-                Some(question) => (index, ask(address, question).await),
-                None => (index, Ok(Reply::Silent)),
+                Some(question) => (index, ask(address, question, pace.wait).await),
+                None => (index, Ok(Reply::Unasked)),
             }
         })
         .buffer_unordered(PARALLEL);
     let mut silent = 0;
+    let mut heard = false;
     while let Some((index, reply)) = asked.next().await {
-        match reply? {
-            Reply::Answered(serial) => {
+        let reply = reply?;
+        if let Some(slot) = found.get_mut(index) {
+            *slot = reply;
+        }
+        match reply {
+            Reply::Answered(_) => {
+                heard = true;
                 silent = 0;
-                if let Some(slot) = found.get_mut(index) {
-                    *slot = serial;
-                }
             }
             Reply::Silent => {
                 silent += 1;
@@ -116,22 +147,30 @@ pub(crate) async fn loaded(
                     break;
                 }
             }
+            Reply::Unasked => {}
+        }
+    }
+    if !heard {
+        for reply in &mut found {
+            if *reply == Reply::Unasked {
+                *reply = Reply::Silent;
+            }
         }
     }
     Ok(found)
 }
 
-async fn ask(address: SocketAddr, question: &Question) -> Result<Reply> {
+async fn ask(address: SocketAddr, question: &Question, wait: Duration) -> Result<Reply> {
     let id = random_id()?;
     let local: SocketAddr = if address.is_ipv4() {
         (Ipv4Addr::UNSPECIFIED, 0).into()
     } else {
         (Ipv6Addr::UNSPECIFIED, 0).into()
     };
-    let socket = UdpSocket::bind(local)
-        .await
-        .map_err(|error| failed(&error.to_string()))?;
-    let deadline = Instant::now() + WAIT;
+    let Ok(socket) = UdpSocket::bind(local).await else {
+        return Ok(Reply::Silent);
+    };
+    let deadline = Instant::now() + wait;
     if socket.connect(address).await.is_err() || socket.send(&question.query(id)).await.is_err() {
         return Ok(Reply::Silent);
     }
@@ -158,6 +197,14 @@ fn random_id() -> Result<u16> {
         .try_fill_bytes(&mut bytes)
         .map_err(|error| failed(&error.to_string()))?;
     Ok(u16::from_be_bytes(bytes))
+}
+
+fn random_start(count: usize) -> Result<usize> {
+    let mut bytes = [0u8; size_of::<usize>()];
+    SysRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|error| failed(&error.to_string()))?;
+    Ok(usize::from_ne_bytes(bytes).checked_rem(count).unwrap_or(0))
 }
 
 fn judge(packet: &[u8], id: u16, question: &Question) -> Judged {
@@ -317,11 +364,45 @@ mod tests {
             }
             server
         });
-        let reply = ask(address, &Question::of("A.Org").expect("a question"))
+        let reply = ask(address, &Question::of("A.Org").expect("a question"), WAIT)
             .await
             .expect("the reader asks");
         drop(serving.await.expect("the server ends"));
         reply
+    }
+
+    async fn partly_silent(delay: Duration) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        let server = Arc::new(
+            tokio::net::UdpSocket::bind("127.0.0.1:0")
+                .await
+                .expect("a server socket"),
+        );
+        let address = server.local_addr().expect("its address");
+        let serving = tokio::spawn(async move {
+            let mut buffer = [0u8; 512];
+            loop {
+                let (size, from) = server.recv_from(&mut buffer).await.expect("a query");
+                let query = buffer.get(..size).expect("the query").to_vec();
+                if query.get(HEADER + 1) != Some(&b'a') {
+                    continue;
+                }
+                let id = u16::from_be_bytes([query[0], query[1]]);
+                let packet = reply(id, QR | AA, &query[HEADER..], SERIAL);
+                let server = Arc::clone(&server);
+                tokio::spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    server.send_to(&packet, from).await.expect("a reply");
+                });
+            }
+        });
+        (address, serving)
+    }
+
+    fn questions(names: &[String]) -> Vec<Question> {
+        names
+            .iter()
+            .map(|name| Question::of(name).expect("a question"))
+            .collect()
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]
@@ -364,6 +445,64 @@ mod tests {
         let started = Instant::now();
         assert_eq!(served(|_, _| Vec::new()).await, Reply::Silent);
         assert!(started.elapsed() < WAIT * 2);
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_partly_silent_bind_is_asked_until_the_deadline_and_the_rest_stays_unasked() {
+        let (address, serving) = partly_silent(Duration::from_millis(10)).await;
+        let names: Vec<String> = (0..400)
+            .map(|at| format!("{}{at}.org", if at % 10 == 0 { 's' } else { 'a' }))
+            .collect();
+        let pace = Pace {
+            wait: Duration::from_secs(1),
+            budget: Duration::from_millis(100),
+        };
+        let started = Instant::now();
+        let replies = asked_from(address, &questions(&names), pace, 0)
+            .await
+            .expect("the reader asks");
+        assert!(started.elapsed() < pace.budget + pace.wait + WAIT);
+        let asked = replies
+            .iter()
+            .take_while(|reply| **reply != Reply::Unasked)
+            .count();
+        assert!(asked > 0 && asked < names.len(), "{asked}");
+        assert!(
+            replies[asked..]
+                .iter()
+                .all(|reply| *reply == Reply::Unasked)
+        );
+        for (name, reply) in names.iter().zip(&replies[..asked]) {
+            let expected = if name.starts_with('a') {
+                Reply::Answered(Some(SERIAL))
+            } else {
+                Reply::Silent
+            };
+            assert_eq!(*reply, expected, "{name}");
+        }
+
+        let names: Vec<String> = (0..40)
+            .map(|at| format!("{}{at}.org", if at == 0 { 'a' } else { 's' }))
+            .collect();
+        let pace = Pace {
+            wait: Duration::from_millis(500),
+            budget: BUDGET,
+        };
+        let replies = asked_from(address, &questions(&names), pace, 0)
+            .await
+            .expect("the reader asks");
+        assert_eq!(replies[0], Reply::Answered(Some(SERIAL)));
+        assert!(
+            replies[1..=SILENT_RUN]
+                .iter()
+                .all(|reply| *reply == Reply::Silent)
+        );
+        assert!(
+            replies[SILENT_RUN + 1..]
+                .iter()
+                .all(|reply| *reply == Reply::Unasked)
+        );
+        serving.abort();
     }
 
     #[test]

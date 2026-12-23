@@ -3,10 +3,11 @@ use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
 };
+use keel::sdk::serde_json::Map;
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
 use crate::bind::BindProvider;
-use crate::secondary::{self, FEATURE};
+use crate::secondary::{self, FEATURE, MAX_BEHIND};
 use crate::{FAILED, zone};
 
 pub(crate) const BEHIND_FOR: Duration = Duration::minutes(15);
@@ -29,7 +30,8 @@ const HELD: &str = "SELECT p.id, p.label, count(*) AS count, \
      (array_agg(r.name ORDER BY r.name))[1:$1] AS names \
      FROM dns_replica r JOIN dns_primary p ON p.id = r.primary_id \
      WHERE r.state = 'held' GROUP BY p.id, p.label ORDER BY p.id";
-const FAILING: &str = "SELECT id, label, error FROM dns_primary WHERE error IS NOT NULL \
+const FAILING: &str = "SELECT id, label, error, error_params FROM dns_primary \
+     WHERE error IS NOT NULL \
      AND (failed_at IS NULL OR error = $2 OR coalesce(synced_at, created_at) <= $1) ORDER BY id";
 
 #[derive(Serialize)]
@@ -49,13 +51,6 @@ struct Replicas {
 
 #[derive(Serialize)]
 #[serde(crate = "keel::sdk::serde")]
-struct Primary {
-    label: String,
-    error: String,
-}
-
-#[derive(Serialize)]
-#[serde(crate = "keel::sdk::serde")]
 struct Unseen {
     nameserver: String,
 }
@@ -64,7 +59,7 @@ struct Unseen {
 #[serde(crate = "keel::sdk::serde")]
 struct Reported {
     nameserver: String,
-    count: usize,
+    count: String,
     names: String,
 }
 
@@ -172,11 +167,16 @@ async fn primaries(db: &Db, now: DateTime<Utc>) -> Result<Vec<Raise>> {
         .await?
     {
         let id: String = found.try_get("", "id")?;
+        let mut params = match found.try_get::<Option<Value>>("", "error_params")? {
+            Some(Value::Object(params)) => params,
+            _ => Map::new(),
+        };
+        let label: String = found.try_get("", "label")?;
+        let error: String = found.try_get("", "error")?;
+        params.insert("label".to_owned(), label.into());
+        params.insert("error".to_owned(), error.into());
         raises.push(
-            Raise::new(PRIMARY_FAILED, &id, Severity::Critical).params(Primary {
-                label: found.try_get("", "label")?,
-                error: found.try_get("", "error")?,
-            })?,
+            Raise::new(PRIMARY_FAILED, &id, Severity::Critical).params(Value::Object(params))?,
         );
     }
     Ok(raises)
@@ -203,7 +203,11 @@ async fn reported(db: &Db) -> Result<Vec<Raise>> {
         if row.behind.is_empty() {
             continue;
         }
-        let count = row.behind.len();
+        let count = if row.behind.len() >= MAX_BEHIND {
+            format!("{MAX_BEHIND}+")
+        } else {
+            row.behind.len().to_string()
+        };
         let mut names = row.behind;
         names.sort();
         names.truncate(usize::from(SHOWN));

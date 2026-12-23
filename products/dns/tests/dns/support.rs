@@ -58,7 +58,7 @@ impl Site {
         site.stub(
             "named-checkconf",
             &format!(
-                "echo \"$@\" >> {calls}\nif [ -f {leak} ]; then cat {named}/keel-dns-key-*.conf >&2; exit 1; fi\nif [ -f {lines} ]; then for f in {named}/keel-dns-primary-*.conf; do printf '%s: %s\\n' \"$f\" \"$(tr '\\n' ' ' < \"$f\")\" >&2; done; exit 1; fi\nif [ -f {keys} ]; then grep -h secret {named}/keel-dns-primary-*.conf >&2; exit 1; fi\nif [ -f {flag} ]; then echo \"zone kept.example/IN: loaded serial 1\"; echo \"zone broken.example/IN: the zone of the test is broken\" >&2; exit 1; fi\nif [ -f {refuse} ] && grep -qF \"$(cat {refuse})\" {named}/keel-dns-zones.conf; then echo \"$(cat {refuse}):1: the test refuses this file\" >&2; exit 1; fi\nexit 0",
+                "echo \"$@\" >> {calls}\nif [ -f {leak} ]; then cat {named}/keel-dns-key-*.conf >&2; exit 1; fi\nif [ -f {lines} ]; then for f in {named}/keel-dns-primary-*.conf; do printf '%s: %s\\n' \"$f\" \"$(tr '\\n' ' ' < \"$f\")\" >&2; done; exit 1; fi\nif [ -f {keys} ]; then grep -h secret {named}/keel-dns-primary-*.conf >&2; exit 1; fi\nif [ -f {flag} ]; then echo \"zone kept.example/IN: loaded serial 1\"; echo \"zone broken.example/IN: the zone of the test is broken\" >&2; exit 1; fi\nif [ -f {refuse} ]; then refused=0; while IFS= read -r file; do if grep -qF \"$file\" {named}/keel-dns-zones.conf; then echo \"$file:1: the test refuses this file\" >&2; refused=1; fi; done < {refuse}; [ $refused -eq 0 ] || exit 1; fi\nif [ -f {stubborn} ]; then echo \"the test refuses the configuration\" >&2; exit 1; fi\nexit 0",
                 calls = site.path("named-checkconf.calls").display(),
                 leak = site.path("leak").display(),
                 lines = site.path("echo-lines").display(),
@@ -66,6 +66,7 @@ impl Site {
                 named = site.path("named").display(),
                 flag = site.path("broken").display(),
                 refuse = site.path("refuse").display(),
+                stubborn = site.path("stubborn").display(),
             ),
         );
         site.stub(
@@ -193,8 +194,16 @@ impl Site {
         }
     }
 
-    pub(crate) fn refuse_while_included(&self, file: &Path) {
-        fs::write(self.path("refuse"), file.display().to_string()).expect("the flag");
+    pub(crate) fn refuse_while_included(&self, files: &[&Path]) {
+        let lines: String = files
+            .iter()
+            .map(|file| format!("{}\n", file.display()))
+            .collect();
+        fs::write(self.path("refuse"), lines).expect("the flag");
+    }
+
+    pub(crate) fn refuse_naming_nobody(&self) {
+        fs::write(self.path("stubborn"), "").expect("the flag");
     }
 
     pub(crate) fn fail_checks(&self, broken: bool) {

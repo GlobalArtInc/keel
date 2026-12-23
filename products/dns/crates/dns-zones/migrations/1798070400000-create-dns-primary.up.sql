@@ -10,6 +10,7 @@ CREATE TABLE dns_primary (
     synced_at     TIMESTAMPTZ,
     failed_at     TIMESTAMPTZ,
     error         TEXT,
+    error_params  JSONB,
     created_at    TIMESTAMPTZ NOT NULL,
     updated_at    TIMESTAMPTZ NOT NULL,
     CHECK ((key_name IS NULL) = (key_enc IS NULL) AND (key_name IS NULL) = (key_algorithm IS NULL))

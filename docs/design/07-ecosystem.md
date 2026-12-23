@@ -1198,7 +1198,8 @@ anything, refuses more than 100 or a name that is not in lower case as a validat
 `behind` or `behind[i]` (`dns.secondary.error.behind`); a refused pull stamps nothing.
 
 **On the secondary.** `dns_primary(id, label, peer_id, addresses, key_name, key_algorithm, key_enc,
-digest, synced_at, failed_at, error, created_at, updated_at)` is a server this installation copies from. A
+digest, synced_at, failed_at, error, error_params, created_at, updated_at)` is a server this
+installation copies from. A
 linked primary has `peer_id`, unique, and takes its key from the pull; a manual primary, a primary
 server that is not Keel, has no `peer_id` and the key an administrator entered, or none. `addresses`
 are where bind transfers from, one to eight IP addresses under the address rule of a secondary
@@ -1276,20 +1277,29 @@ the index stops naming a file before the file of a primary that is gone or has n
 removed. One file per primary makes a first sync of a thousand zones one check and one reload. A check that
 fails rolls the file back, so the replicas served stay served, and the lines of the check about the
 file or its replicas, never the lines of a zone that loaded, reach the primary's `error` and turn its
-pending replicas to `error`; a refusal naming none of them stops the run. A file that turns bad later,
+pending replicas to `error`; a refusal naming none of them stops the run. What an `error` of a
+primary, a replica or a zone keeps of an output is at most 4 KiB, cut at a character, and when the
+lines would run past that the lines naming the primary's own file come first.
+A file that turns bad later,
 after an upgrade of bind for one, fails every check while the index includes it: when a refusal names
 the file or a replica of a primary the index includes, that primary is refused, its replicas that are
 not held turn to `error`, the index is written without its file and what was being applied is tried
 again, the zone that was being published or the run of the job. The publication of a local zone
 does so only when the refusal names nothing of the zone itself. The file of a refused primary is
 tried again at every run as a new one is, with an index naming it first, and served again once the
-check passes. The file bind keeps a replica in is named after the replica's id
+check passes. A block left open at the end of a file is reported by bind at the include that
+follows, so the refusal names the next file and refuses its primary instead; Keel writes its files
+atomically, so this happens only after an edit by hand. The file bind keeps a replica in is named
+after the replica's id
 under `dns.replica_dir`, `/var/cache/bind` by default, where named may write on Debian; a zone that
 comes back from another primary therefore never inherits an older copy with a higher serial. Keel
 never reads or removes that file, and the copy of a removed replica stays behind.
 
 A transport failure, a refusal and an answer out of contract keep every replica served and set
-`failed_at` and `error`; bind keeps a zone until the expire of its `SOA`. That holds for
+`failed_at`, `error`, the key of the error, and `error_params`, its parameters, such as `url`,
+`status`, `reason`, `key`, `field` and `value`, which never hold the token of the link or a transfer
+key and which neither `list` nor `get` answers; bind keeps a zone until the expire of its `SOA`.
+That holds for
 `dns.secondary.error.unknown` too, the primary's administrator having removed the server: the
 replicas, the file, the key and the digest stay, `dns.primary.failed` is raised at once, and an
 administrator ends the copy by deleting the primary or the link here. A primary restored from a
@@ -1306,7 +1316,9 @@ names in the link when the HTTPS address and the DNS address differ.
 **Health.** Every run of `dns.primary.sync` asks the local bind for the `SOA` of every replica in
 `active` over UDP at `dns.query_address`, `127.0.0.1:53` by default, sixteen at a time, each query
 from a fresh ephemeral socket with a random id from the operating system's generator, recursion not
-desired, and one second to be answered. The binary carries no DNS library, so the reader is a parser
+desired, and one second to be answered, starting at a random place of the list and going round
+it; no query starts later than 20 seconds after the asking began. The binary carries no DNS
+library, so the reader is a parser
 of one answer, bounded and covered by a property test. A datagram with another id or one that is not
 a response is skipped until the second is over; the first response with the id is the answer, and it
 gives a serial only when its opcode, `TC` and response code are zero, `AA` is set, its question is
@@ -1314,15 +1326,22 @@ exactly the one asked (the name without regard to case, type `SOA`, class `IN`) 
 record is the `SOA` of that name with data of two names and five numbers ending where its length
 says. A name follows compression pointers only backwards, at most 127 of them, and is at most 255
 octets long; nothing is read past a datagram of at most 4096 octets. `loaded` is that serial, or null
-after any other outcome: `SERVFAIL`, `REFUSED`, an answer that is not authoritative, silence or a
-refused port. Sixteen queries in a row without any answer stop the asking of the run and leave the
-rest null, so a stopped bind costs about a second however many replicas there are. A replica is
+after any other outcome: `SERVFAIL`, `REFUSED`, an answer that is not authoritative, silence, a
+refused port or a socket that could not be opened. Sixteen queries in a row without any answer stop
+the asking as well. A replica left behind by either stop was not asked, which is not the same as
+unanswered: its `loaded` and `behind_since` stay as they were, and the random start lets the next
+run reach another part of the list. Only a run in which no query got any answer takes bind as
+stopped and gives every replica in `active`, asked or not, a null `loaded`. So a stopped bind costs
+about a second of the run, and a bind that answers some queries and not others at most the 20
+seconds and the last second of the queries still waiting. A stored replica whose name or serial
+does not parse is skipped, the others are written, and the run ends failed with the first such
+error. A replica is
 behind while `loaded` is null or, `serial` being known, before it in serial arithmetic
 ([RFC 1982](https://www.rfc-editor.org/rfc/rfc1982)), the undefined distance of 2^31 counting as
 behind; a loaded copy whose `serial` is unknown, of a manual primary or of a zone pending on the
 primary, is not behind. `behind_since` keeps the moment a replica fell behind and is cleared when it
 catches up; a replica not in `active` has `loaded` and `behind_since` null. The run writes them in
-at most two statements, one over the replicas whose `loaded` or behind changed, guarded by the
+at most two statements, one over asked replicas whose `loaded` or behind changed, guarded by the
 `serial` it compared against, and one clearing the replicas that are not in `active`; neither moves
 `updated_at` nor emits an event, since `loaded` follows every edit on the primary, so the list shows
 a new `loaded` when it is next read, which a `dns.replica.*` event such as a new serial triggers.
@@ -1336,13 +1355,13 @@ zones raises one warning:
 |---|---|---|
 | `dns.replica.behind` | warning | replicas of the primary have been behind for 15 minutes; `label`, `count` and the first five names by name |
 | `dns.replica.conflict` | warning | replicas of the primary are held; `label`, `count` and the first five names by name |
-| `dns.primary.failed` | critical | the last sync failed and the last success, or the creation when there was none, is older than 10 minutes; at once when the primary removed the server or the check refused the file; `label`, `error` |
+| `dns.primary.failed` | critical | the last sync failed and the last success, or the creation when there was none, is older than 10 minutes; at once when the primary removed the server or the check refused the file; `label`, `error` and the parameters of the error from `error_params` |
 | `dns.secondary.unseen` | warning | an active server has not pulled for 10 minutes since its last pull or its creation; `nameserver` |
-| `dns.secondary.behind` | warning | the last pull of an active server reported names behind; `nameserver`, `count` and the first five names by name |
+| `dns.secondary.behind` | warning | the last pull of an active server reported names behind; `nameserver`, `count` as a string, `100+` when the pull reported the 100 it may, and the first five names by name |
 
-A sync that succeeds after one that failed clears `error`, so an `error` without `failed_at` is the
-check's. The problems sit behind the feature like the rest: without it no source raises anything,
-and the next poll clears what is open.
+A sync that succeeds after one that failed clears `error` and `error_params`, so an `error` without
+`failed_at` is the check's. The problems sit behind the feature like the rest: without it no source
+raises anything, and the next poll clears what is open.
 
 The menu group `dns` reads as two sections and the templates: the section `dns/zones` ("Zones")
 holds the tabs `dns/zones/list` and `dns/zones/report`, and the section `dns/servers` ("Name

@@ -7,8 +7,9 @@ use keel::sdk::futures::{StreamExt, stream};
 use keel::sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
 };
+use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, CallerOptions, PeerLink};
-use keel::sdk::{serde_json, tokio};
+use keel::sdk::tokio;
 use keel::types::ErrorCode;
 use keel_client::{Client, Credential, Error};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt, owner};
@@ -18,7 +19,7 @@ use crate::primary::{self, APPLY, ApplyKey, ApplyZone, Change, PrimaryApply};
 use crate::problems::BEHIND_FOR;
 use crate::replica;
 use crate::secondary::{FEATURE, MAX_BEHIND};
-use crate::soa::{self, Question};
+use crate::soa::{self, Question, Reply};
 use crate::transfer::{EVERY_MINUTE, KeyName};
 use crate::tsig::{ALGORITHM, LINKED, TsigSecret};
 
@@ -42,8 +43,10 @@ const KEY_CAP: usize = 100;
 const TIMED_OUT: &str = "the primary did not answer in time";
 const NO_ADDRESS: &str = "the link has no address";
 const STAMP_SYNCED: &str = "UPDATE dns_primary SET synced_at = $2, failed_at = NULL, \
-     error = CASE WHEN failed_at IS NULL THEN error END WHERE id = $1";
-const STAMP_FAILED: &str = "UPDATE dns_primary SET failed_at = $2, error = $3 WHERE id = $1";
+     error = CASE WHEN failed_at IS NULL THEN error END, \
+     error_params = CASE WHEN failed_at IS NULL THEN error_params END WHERE id = $1";
+const STAMP_FAILED: &str =
+    "UPDATE dns_primary SET failed_at = $2, error = $3, error_params = $4 WHERE id = $1";
 const BEHIND: &str = "SELECT name FROM dns_replica WHERE primary_id = $1 AND state = 'active' \
      AND behind_since <= $2 ORDER BY behind_since, name LIMIT $3";
 const MEASURED: &str = "UPDATE dns_replica r SET loaded = f.loaded, \
@@ -206,34 +209,22 @@ async fn measure(bind: &BindProvider, db: &Db, now: DateTime<Utc>) -> Result<()>
         .order_by_asc(replica::row::Column::Name)
         .all(db)
         .await?;
+    let mut broken = None;
+    let mut asked = Vec::with_capacity(rows.len());
     let mut questions = Vec::with_capacity(rows.len());
-    let mut serials = Vec::with_capacity(rows.len());
     for row in &rows {
-        let question = replica::is_name(&row.name)
-            .then(|| Question::of(&row.name))
-            .flatten()
-            .ok_or_else(|| replica::stored(&row.id))?;
-        let serial = row
-            .serial
-            .map(u32::try_from)
-            .transpose()
-            .map_err(|_| replica::stored(&row.id))?;
-        questions.push(question);
-        serials.push(serial);
+        match question_of(row) {
+            Ok((question, serial)) => {
+                questions.push(question);
+                asked.push((row, serial));
+            }
+            Err(error) => {
+                broken.get_or_insert(error);
+            }
+        }
     }
-    let found = soa::loaded(address, &questions).await?;
-    let changed: Vec<Value> = rows
-        .iter()
-        .zip(serials)
-        .zip(found)
-        .filter_map(|((row, serial), loaded)| {
-            let behind = soa::behind(loaded, serial);
-            let loaded = loaded.map(i64::from);
-            (loaded != row.loaded || behind != row.behind_since.is_some()).then(|| {
-                json!({ "id": row.id, "serial": row.serial, "loaded": loaded, "behind": behind })
-            })
-        })
-        .collect();
+    let replies = soa::loaded(address, &questions, soa::PACE).await?;
+    let changed = changes(&asked, &replies);
     if !changed.is_empty() {
         db.execute(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -244,7 +235,42 @@ async fn measure(bind: &BindProvider, db: &Db, now: DateTime<Utc>) -> Result<()>
     }
     db.execute(Statement::from_string(DbBackend::Postgres, UNMEASURED))
         .await?;
-    Ok(())
+    match broken {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+fn question_of(row: &replica::row::Model) -> Result<(Question, Option<u32>)> {
+    let question = replica::is_name(&row.name)
+        .then(|| Question::of(&row.name))
+        .flatten()
+        .ok_or_else(|| replica::stored(&row.id))?;
+    let serial = row
+        .serial
+        .map(u32::try_from)
+        .transpose()
+        .map_err(|_| replica::stored(&row.id))?;
+    Ok((question, serial))
+}
+
+fn changes(asked: &[(&replica::row::Model, Option<u32>)], replies: &[Reply]) -> Vec<Value> {
+    asked
+        .iter()
+        .zip(replies)
+        .filter_map(|((row, serial), reply)| {
+            let loaded = match reply {
+                Reply::Unasked => return None,
+                Reply::Silent => None,
+                Reply::Answered(loaded) => *loaded,
+            };
+            let behind = soa::behind(loaded, *serial);
+            let loaded = loaded.map(i64::from);
+            (loaded != row.loaded || behind != row.behind_since.is_some()).then(|| {
+                json!({ "id": row.id, "serial": row.serial, "loaded": loaded, "behind": behind })
+            })
+        })
+        .collect()
 }
 
 pub(crate) async fn fetch(link: &PeerLink, digest: Option<&str>, behind: &[String]) -> Fetched {
@@ -303,7 +329,7 @@ pub(crate) async fn settle(
         Ok(()) => stamp(db, STAMP_SYNCED, &row.id, now, None).await,
         Err(error) if error.code() == ErrorCode::NotFound && error.key() == NOT_FOUND => Ok(()),
         Err(error) => {
-            stamp(db, STAMP_FAILED, &row.id, now, Some(&stored_key(&error))).await?;
+            stamp(db, STAMP_FAILED, &row.id, now, Some(stored_of(&error))).await?;
             Err(error)
         }
     }
@@ -437,11 +463,12 @@ async fn stamp(
     sql: &str,
     id: &str,
     now: DateTime<Utc>,
-    error: Option<&str>,
+    error: Option<(String, Map<String, Value>)>,
 ) -> Result<()> {
     let mut values: Vec<keel::sdk::sea_orm::Value> = vec![id.into(), now.into()];
-    if let Some(error) = error {
-        values.push(error.into());
+    if let Some((key, params)) = error {
+        values.push(key.into());
+        values.push((!params.is_empty()).then_some(Value::Object(params)).into());
     }
     db.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
@@ -452,13 +479,13 @@ async fn stamp(
     Ok(())
 }
 
-fn stored_key(error: &KeelError) -> String {
+fn stored_of(error: &KeelError) -> (String, Map<String, Value>) {
     error
         .to_call_error()
         .fields
         .into_iter()
-        .find_map(|field| field.key)
-        .unwrap_or_else(|| error.key().to_owned())
+        .find_map(|field| field.key.map(|key| (key, field.params)))
+        .unwrap_or_else(|| (error.key().to_owned(), error.params().clone()))
 }
 
 fn refused(field: &str, value: &str) -> KeelError {
@@ -499,7 +526,7 @@ fn plain_key(key: &str) -> String {
     }
 }
 
-fn cap(text: &str, limit: usize) -> String {
+pub(crate) fn cap(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_owned();
     }
@@ -646,6 +673,29 @@ mod tests {
             assert!(!error.to_string().contains(&wrong), "{error}");
             assert_eq!(field(error).as_deref(), Some("key.secret"));
         }
+    }
+
+    #[test]
+    fn a_replica_not_asked_keeps_what_it_had_and_one_silent_loses_its_copy() {
+        let row = |id: &str| replica::row::Model {
+            id: id.to_owned(),
+            primary_id: "01J9Q3W6B1R8N5X2K4T7M0V9Z4".to_owned(),
+            name: format!("{}.org", id.to_ascii_lowercase()),
+            serial: Some(7),
+            loaded: Some(7),
+            behind_since: None,
+            state: replica::ACTIVE.to_owned(),
+            error: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        let (unasked, silent, same) = (row("U"), row("S"), row("A"));
+        let asked = [(&unasked, Some(7)), (&silent, Some(7)), (&same, Some(7))];
+        let replies = [Reply::Unasked, Reply::Silent, Reply::Answered(Some(7))];
+        assert_eq!(
+            changes(&asked, &replies),
+            [json!({ "id": "S", "serial": 7, "loaded": null, "behind": true })]
+        );
     }
 
     #[test]

@@ -138,14 +138,26 @@ async fn a_primary_failing_for_ten_minutes_raises_a_problem() {
     secondary.clock().advance(Duration::minutes(11));
     assert_eq!(job_ends(secondary, SYNC).await, Outcome::Failed);
     run_poll(secondary).await;
-    assert_eq!(
-        open(secondary, PRIMARY_FAILED).await,
-        failure("dns.primary.error.unreachable")
+    let failing = open(secondary, PRIMARY_FAILED).await;
+    assert_eq!(failing.len(), 1, "{failing:?}");
+    let params = &failing[0][2];
+    assert_eq!(params["label"], json!(label), "{params}");
+    assert_eq!(params["error"], json!("dns.primary.error.unreachable"));
+    assert_eq!(params["url"], json!("https://127.0.0.1:9"));
+    assert!(params["reason"].is_string(), "{params}");
+    let shown = secondary
+        .call(Who::Admin, "dns.primary.get", json!({ "id": copy.source }))
+        .await;
+    assert!(
+        data(&shown).get("errorParams").is_none(),
+        "{}",
+        data(&shown)
     );
     point(&url).await;
     copy.sync().await;
     run_poll(secondary).await;
     assert_eq!(open(secondary, PRIMARY_FAILED).await, Vec::<Value>::new());
+    assert_eq!(copy.primary_row("error_params").await, "");
 
     copy.primary.zone(Who::A1, "broken.example").await;
     copy.site.fail_checks(true);
@@ -233,7 +245,23 @@ async fn the_pull_stamps_the_secondary_with_what_it_reports() {
     run_poll(&primary.harness).await;
     assert_eq!(
         open(&primary.harness, SECONDARY_BEHIND).await,
-        [json!([id, "warning", { "nameserver": NAMESERVER, "count": 2, "names": "a.org, b.org" }])]
+        [
+            json!([id, "warning", { "nameserver": NAMESERVER, "count": "2", "names": "a.org, b.org" }])
+        ]
+    );
+    pulled(
+        &primary
+            .pull(&remote, json!({ "behind": many[..100] }))
+            .await,
+    );
+    run_poll(&primary.harness).await;
+    assert_eq!(
+        open(&primary.harness, SECONDARY_BEHIND).await,
+        [json!([id, "warning", {
+            "nameserver": NAMESERVER,
+            "count": "100+",
+            "names": "z0.org, z1.org, z10.org, z11.org, z12.org",
+        }])]
     );
 
     primary.harness.clock().advance(Duration::minutes(1));
@@ -376,6 +404,64 @@ async fn a_dead_bind_ends_the_run_quickly_and_marks_the_copies() {
     assert_eq!(
         count("loaded IS NULL AND behind_since IS NOT NULL").await,
         "200"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_broken_replica_row_is_skipped_and_the_others_are_measured() {
+    let site = Site::new();
+    let harness = peered(composed(&site)).boot().await;
+    let created = harness
+        .call(
+            Who::Admin,
+            CREATE,
+            json!({ "label": "legacy", "addresses": [MANUAL] }),
+        )
+        .await;
+    let source = data(&created)["id"].as_str().expect("an id").to_owned();
+    let broken = "01J9Q3W6B1R8N5X2K4T7M00002";
+    rows(
+        &harness,
+        &format!(
+            "INSERT INTO dns_replica \
+             (id, primary_id, name, serial, loaded, behind_since, state, created_at, updated_at) \
+             VALUES ('01J9Q3W6B1R8N5X2K4T7M00001', '{source}', 'good.example', 7, NULL, NULL, \
+             'active', now(), now()), \
+             ('{broken}', '{source}', 'broken.example', 4294967296, 5, now(), 'active', now(), now()), \
+             ('01J9Q3W6B1R8N5X2K4T7M00003', '{source}', 'held.example', 7, 7, now(), 'held', \
+             now(), now()) RETURNING id"
+        ),
+    )
+    .await;
+    for name in ["good.example", "broken.example"] {
+        site.named().serve(name, 7);
+    }
+    assert_eq!(job_ends(&harness, SYNC).await, Outcome::Failed);
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT name || ' ' || coalesce(loaded::text, '-') || ' ' \
+             || (behind_since IS NULL)::text FROM dns_replica ORDER BY name"
+        )
+        .await,
+        [
+            "broken.example 5 false",
+            "good.example 7 true",
+            "held.example - true"
+        ]
+    );
+    let run = one(
+        &harness,
+        &format!(
+            "SELECT error FROM cron_run WHERE job = '{SYNC}' AND outcome = 'failed' \
+             ORDER BY started_at DESC LIMIT 1"
+        ),
+    )
+    .await;
+    assert!(
+        run.contains("dns.replica.error.stored") && run.contains(broken),
+        "{run}"
     );
     harness.finish().await;
 }

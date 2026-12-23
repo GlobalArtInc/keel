@@ -22,6 +22,7 @@ use crate::primary::{self, Source};
 use crate::provider::DnsProvider;
 use crate::secondary::{self, Server};
 use crate::soa;
+use crate::sync::cap;
 use crate::transfer::Transfers;
 use crate::tsig::{ALGORITHM, TsigSecret};
 use crate::{PRODUCT, history, replica, zone};
@@ -60,9 +61,10 @@ const REFUSED: &str = "UPDATE dns_replica r SET state = 'error', error = f.error
 const DISOWNED: &str = "UPDATE dns_replica r SET state = 'error', error = f.error, updated_at = $3 \
      FROM unnest($1::text[], $2::text[]) AS f(id, error) \
      WHERE r.id = f.id AND r.state <> 'held'";
-const BLAMED: &str = "UPDATE dns_primary SET error = $2 WHERE id = $1";
-const CLEARED: &str = "UPDATE dns_primary SET error = NULL \
+const BLAMED: &str = "UPDATE dns_primary SET error = $2, error_params = NULL WHERE id = $1";
+const CLEARED: &str = "UPDATE dns_primary SET error = NULL, error_params = NULL \
      WHERE error IS NOT NULL AND failed_at IS NULL AND NOT (id = ANY($1))";
+const KEPT: usize = 4096;
 
 struct Attached {
     host: Arc<dyn HostExecutor>,
@@ -655,23 +657,32 @@ async fn hold(db: &Db, zone: &zone::Model, at: DateTime<Utc>) -> Result<()> {
 }
 
 fn named(error: &KeelError, zone: &zone::Model) -> Option<String> {
-    lines_about(error, &[zone.name.clone(), zone.file(), zone.include()])
+    lines_about(
+        error,
+        &[zone.name.clone(), zone.file(), zone.include()],
+        &[],
+    )
 }
 
-fn lines_about(error: &KeelError, marks: &[String]) -> Option<String> {
-    let lines = error
-        .params()
-        .get("detail")
-        .and_then(Value::as_str)
-        .map(|text| {
-            text.lines()
-                .filter(|line| !line.contains(LOADED))
-                .filter(|line| marks.iter().any(|mark| mentions(line, mark)))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default();
-    (!lines.is_empty()).then_some(lines)
+fn lines_about(error: &KeelError, own: &[String], related: &[String]) -> Option<String> {
+    let text = error.params().get("detail").and_then(Value::as_str)?;
+    let about = |line: &str, marks: &[String]| marks.iter().any(|mark| mentions(line, mark));
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.contains(LOADED))
+        .filter(|line| about(line, own) || about(line, related))
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let joined = lines.join("\n");
+    if joined.len() <= KEPT {
+        return Some(joined);
+    }
+    let (first, rest): (Vec<&str>, Vec<&str>) =
+        lines.into_iter().partition(|line| about(line, own));
+    let ordered: Vec<&str> = first.into_iter().chain(rest).collect();
+    Some(cap(&ordered.join("\n"), KEPT))
 }
 
 async fn replicas(
@@ -762,9 +773,8 @@ fn masked(sources: &[Source], error: KeelError) -> KeelError {
 }
 
 fn blame(error: &KeelError, source: &Source) -> Option<String> {
-    let mut marks = vec![source.file()];
-    marks.extend(source.zones.iter().map(|zone| zone.name.clone()));
-    lines_about(error, &marks)
+    let zones: Vec<String> = source.zones.iter().map(|zone| zone.name.clone()).collect();
+    lines_about(error, &[source.file()], &zones)
 }
 
 async fn remove_primary(host: &Host<'_>, id: &str) -> Result<()> {
@@ -805,7 +815,7 @@ async fn refused(
         .zones
         .iter()
         .map(|zone| {
-            let text = lines_about(error, std::slice::from_ref(&zone.name))
+            let text = lines_about(error, std::slice::from_ref(&zone.name), &[])
                 .unwrap_or_else(|| error.key().to_owned());
             (zone.id.clone(), text)
         })
@@ -905,5 +915,28 @@ mod tests {
         assert_eq!(named(&error, &zone("a.org")), None);
         let bare = KeelError::internal("keel.host.error.check");
         assert_eq!(detail(&bare, &zone("a.org")), "keel.host.error.check");
+    }
+
+    #[test]
+    fn a_long_output_is_kept_up_to_four_kilobytes_with_the_lines_of_the_culprit_first() {
+        let file = "keel-dns-primary-01j9q3w6b1r8n5x2k4t7m0v9z3.conf".to_owned();
+        let zones: Vec<String> = (0..200).map(|at| format!("z{at}.org")).collect();
+        let mut output: Vec<String> = zones
+            .iter()
+            .map(|zone| format!("zone {zone}/IN: refusé par le test"))
+            .collect();
+        output.push(format!("/etc/bind/keel/{file}:3: unknown option 'x'"));
+        let error = KeelError::internal("keel.host.error.check").param("detail", output.join("\n"));
+        let kept = lines_about(&error, std::slice::from_ref(&file), &zones).expect("the lines");
+        assert!(kept.len() <= KEPT, "{}", kept.len());
+        assert!(kept.starts_with(&output[200]), "{kept}");
+        assert!(kept.contains(&output[0]), "{kept}");
+        assert!(!kept.contains(&output[199]), "{kept}");
+        let short =
+            KeelError::internal("keel.host.error.check").param("detail", output[..2].join("\n"));
+        assert_eq!(
+            lines_about(&short, std::slice::from_ref(&file), &zones),
+            Some(output[..2].join("\n"))
+        );
     }
 }
