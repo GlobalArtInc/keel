@@ -9452,7 +9452,13 @@ named for M7 at the end.
   `--product dns,panel`, and `keel doctor` ends with 14 ok on each. Two of them, a KeelPanel and a
   KeelDNS in different networks, are paired: a new zone answered from the secondary after 11 seconds,
   a changed record after 2, and a deleted zone was gone after 46.
-- [ ] The stable tag waits for the owner.
+- [x] The stable release: `keel-v0.5.1` is tagged and `stable/manifest.json` names it. The archive, the
+      signatures and `install.sh` were checked from the public side, and three installations took it
+      from 0.5.0-rc.1 through `keel update apply`.
+- [ ] The publisher account may only add objects to the release repository, and the repository refuses
+      a second write to a path. The release run of 0.5.1 therefore ended red at `install.sh`, which was
+      unchanged, and neither the next release nor the weekly refresh can replace a channel head. The
+      heads of 0.5.0-rc.1 and 0.5.1 expire in January 2027.
 - [ ] `hack/install-vm.sh prepare` takes the workspace version for a stable one and looks for
   `stable/manifest.json`, so it cannot rehearse the installation of a candidate.
 - [ ] `dns` has no way to say that the primary is hidden: its own `dns.nameserver` stands in the `NS`
