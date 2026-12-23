@@ -9451,9 +9451,25 @@ named for M7 at the end.
   again with `--product dns,panel`.
 - [ ] The release candidate: a tag `keel-vX.Y.Z-rc.1` needs the workspace version raised to the
   candidate and the owner's word; the stable tag waits for the owner.
-- [ ] A walk through the whole application by hand, every role and screen at a narrow and a wide
-  width, and someone other than the author installing `panel` from `docs/operator/`: not done. The
-  browser suite of CI (`hack/e2e.sh`) covers the flows of `demo`, `dns` and `panel` that it names.
+- [x] Secondary DNS on two machines, a KeelPanel with its own DNS as the primary and a KeelDNS as the
+  secondary: every step of `hack/secondary-vm.sh` ends green, and the primary restored on the same
+  machine from a backup loses no answer of the secondary. The feature `dns.secondary` stays in both
+  editions, `lite` and `pro`, by the owner's decision of 2026-12-23.
+- [x] A walk through the application by hand on 2026-12-23: every screen of `dns,panel` as the
+  administrator, a reseller and a user and every screen of `dns` as the administrator, at 1440 and
+  390 px, and the pairing of a secondary from the code to its removal. Fixed on the way: a saved form
+  that said nothing and stayed open, the X of a form that did nothing, the raw key above a one-time
+  value, a closed problem shown as a dash, texts of a list cut beside free room, and a candidate
+  version refusing every plugin that names the platform it needs.
+- [ ] Found by the walk and left: the name of a zone opens the timers of its SOA record, not its
+  records; the values of records are cut at 1440 px beside the list of zones; settings are listed by
+  their raw keys and the results of the health checks are in English only; a reseller sees the
+  identifier of the root account as the owner of a value; the dialog of a removal does not say what
+  it takes with it; the button that issues a pairing code reads Save; a peer that unpaired is still
+  shown as active on the other side; the title of the browser tab is always Keel; `dns.nameserver`
+  left at its default publishes zones under the name `localhost` and nothing warns about it; an
+  account whose unix user the host refused to remove is reported as removed.
+- [ ] Someone other than the author installs `panel` from `docs/operator/`.
 - Left without a fix, for M7 step 5: the FTP directory a hosting user can turn into a link that vsftpd
   follows at login (no more rights than the user has through PHP); a zone and so a mail domain for a name
   someone else registered proves no ownership; the code of `keel privileged` that spawns plugin
