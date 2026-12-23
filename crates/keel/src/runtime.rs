@@ -177,24 +177,20 @@ impl Runtime {
         {
             tracing::warn!("the doctor was attached before the boot; the first attachment stands");
         }
-        let dispatcher = Arc::new(Dispatcher::new(
-            kernel.registry().clone(),
-            storage.db().clone(),
-        )?);
+        let dispatcher = match Dispatcher::new(kernel.registry().clone(), storage.db().clone()) {
+            Ok(dispatcher) => Arc::new(dispatcher),
+            Err(error) => return Err(abandoned(kernel, error).await),
+        };
         dispatcher.fill_caller();
         dispatcher.fill_outbox(instance.id());
         let kernel = kernel.ready().await.map_err(BootError::from)?;
-        http.attach(dispatcher.clone())?;
-        let socket = match Socket::new(dispatcher).start(&config.socket).await {
-            Ok(socket) => socket,
-            Err(error) => {
-                if let Err(stop) = kernel.stop().await {
-                    tracing::warn!(error = %stop, "stopping the modules after a failed start");
-                }
-                return Err(error.into());
-            }
-        };
-        Ok((kernel, socket))
+        if let Err(error) = http.attach(dispatcher.clone()) {
+            return Err(abandoned(kernel, error).await);
+        }
+        match Socket::new(dispatcher).start(&config.socket).await {
+            Ok(socket) => Ok((kernel, socket)),
+            Err(error) => Err(abandoned(kernel, error).await),
+        }
     }
 
     pub async fn serve(
@@ -321,6 +317,13 @@ impl Running {
             }
         }
     }
+}
+
+async fn abandoned(kernel: Kernel, error: impl Into<Error>) -> Error {
+    if let Err(stop) = kernel.stop_after_failed_start().await {
+        tracing::warn!(error = %stop, "stopping the modules after a failed start");
+    }
+    error.into()
 }
 
 async fn restart_requested(handle: Option<Arc<restart::Handle>>) -> Requested {

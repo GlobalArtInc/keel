@@ -89,7 +89,7 @@ impl Frozen {
                         source,
                     };
                     tracing::error!(error = %failed, "start failed; stopping what started");
-                    if let Err(error) = kernel.stop().await {
+                    if let Err(error) = kernel.stop_after_failed_start().await {
                         tracing::error!(error = %error, "stopping after a failed start");
                     }
                     return Err(failed);
@@ -175,7 +175,7 @@ impl Kernel {
             if let Err(source) = hook(ctx).await {
                 let failed = ReadyError { module, source };
                 tracing::error!(error = %failed, "ready failed; stopping what started");
-                if let Err(error) = self.stop().await {
+                if let Err(error) = self.stop_after_failed_start().await {
                     tracing::error!(error = %error, "stopping after a failed ready");
                 }
                 return Err(failed);
@@ -186,7 +186,23 @@ impl Kernel {
         Ok(self)
     }
 
-    pub async fn stop(mut self) -> Result<(), StopError> {
+    pub async fn stop(self) -> Result<(), StopError> {
+        let unready: Vec<&str> = self
+            .running
+            .iter()
+            .filter(|running| running.ready.is_some())
+            .map(|running| running.module.as_str())
+            .collect();
+        if !unready.is_empty() {
+            tracing::warn!(
+                modules = ?unready,
+                "the kernel stops before it was made ready; the ready hooks of these modules never ran"
+            );
+        }
+        self.stop_after_failed_start().await
+    }
+
+    pub async fn stop_after_failed_start(mut self) -> Result<(), StopError> {
         let mut failed = Vec::new();
         while let Some(running) = self.running.pop() {
             if let Some(stop) = running.stop
@@ -284,7 +300,7 @@ mod tests {
 
     use super::*;
     use crate::loader::Composition;
-    use crate::loader::testing::module;
+    use crate::loader::testing::{Captured, module};
 
     static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -720,6 +736,52 @@ mod tests {
                 "fault_a:task_dropped",
             ]
         );
+    }
+
+    fn refusing_ready(r: &mut Registrar) -> Result<()> {
+        r.ready(|_| async { Err(KeelError::unavailable("early_c.error.no_feed")) });
+        Ok(())
+    }
+
+    fn refusing_start(r: &mut Registrar) -> Result<()> {
+        r.start(|_| async { Err(KeelError::unavailable("early_d.error.no_socket")) });
+        Ok(())
+    }
+
+    module!(EARLY_A, "early_a", [], readying);
+    module!(EARLY_B, "early_b", ["early_a"], lifecycle);
+    module!(EARLY_C, "early_c", ["early_a"], refusing_ready);
+    module!(EARLY_D, "early_d", ["early_a"], refusing_start);
+
+    fn captured() -> (Captured, tracing::subscriber::DefaultGuard) {
+        let captured = Captured::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(captured.clone())
+            .with_ansi(false)
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        (captured, guard)
+    }
+
+    #[tokio::test]
+    async fn a_stop_before_ready_names_the_modules_whose_ready_hook_never_ran() {
+        let (logged, guard) = captured();
+        let kernel = start(&[&EARLY_A, &EARLY_B]).await.unwrap();
+        kernel.stop().await.unwrap();
+        drop(guard);
+        let logged = logged.text();
+        assert!(logged.contains("WARN"), "{logged}");
+        assert!(logged.contains("modules=[\"early_a\"]"), "{logged}");
+
+        let (quiet, guard) = captured();
+        let kernel = start(&[&EARLY_A]).await.unwrap().ready().await.unwrap();
+        kernel.stop().await.unwrap();
+        let failed = start(&[&EARLY_A, &EARLY_C]).await.unwrap().ready().await;
+        assert_eq!(failed.unwrap_err().module, "early_c");
+        let failed = start(&[&EARLY_A, &EARLY_D]).await.unwrap_err();
+        assert_eq!(failed.module, "early_d");
+        drop(guard);
+        assert!(!quiet.text().contains("WARN"), "{}", quiet.text());
     }
 
     fn providing(r: &mut Registrar) -> Result<()> {

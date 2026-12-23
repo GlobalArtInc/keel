@@ -3305,17 +3305,13 @@ mod tests {
 
 #[cfg(test)]
 mod section_tests {
-    use std::io;
-    use std::sync::{Arc, Mutex, PoisonError};
-
     use keel_sdk::prelude::*;
     use keel_sdk::system::Backups;
     use keel_sdk::{ConfigSection, Registrar};
-    use tracing_subscriber::fmt::MakeWriter;
 
     use crate::loader::Composition;
     use crate::loader::Sections;
-    use crate::loader::testing::module;
+    use crate::loader::testing::{Captured, module};
 
     #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq)]
     #[serde(default, deny_unknown_fields)]
@@ -3335,31 +3331,6 @@ mod section_tests {
 
     module!(HOST, "host", [], host_init);
     module!(HOST_AGAIN, "host_again", [], host_again_init);
-
-    #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Captured {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> MakeWriter<'a> for Captured {
-        type Writer = Captured;
-
-        fn make_writer(&'a self) -> Self::Writer {
-            self.clone()
-        }
-    }
 
     #[test]
     fn a_claimed_section_is_parsed_into_the_services_and_an_unclaimed_key_is_logged() {
@@ -3393,14 +3364,7 @@ mod section_tests {
             .get::<Host>()
             .expect("the section is a service");
         assert_eq!(host.socket, "/tmp/agent.sock");
-        let logged = String::from_utf8(
-            captured
-                .0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
-        )
-        .expect("utf-8 logs");
+        let logged = captured.text();
         assert!(logged.contains("WARN"), "{logged}");
         assert!(logged.contains("section=\"plugins\""), "{logged}");
         assert!(logged.contains("/etc/keel/config.yaml"), "{logged}");

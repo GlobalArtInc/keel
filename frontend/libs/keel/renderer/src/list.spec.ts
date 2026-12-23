@@ -1116,6 +1116,9 @@ describe('the cell values and widths', () => {
     expect(text.value?.({ value: { a: [1, 2] } })).toBe('{"a":[1,2]}');
     expect(text.value?.({ value: {} })).toBe('{}');
     expect(text.value?.({ value: [] })).toBe('[]');
+    expect(text.value?.({ value: ['host', 'dns', 3] })).toBe('host, dns, 3');
+    expect(text.value?.({ value: ['host', { a: 1 }] })).toBe('["host",{"a":1}]');
+    expect(text.value?.({ value: ['host', null] })).toBe('["host",null]');
     expect(text.value?.({ value: 'plain' })).toBe('plain');
     expect(text.value?.({ value: null })).toBeNull();
   });

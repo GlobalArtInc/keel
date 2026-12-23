@@ -140,14 +140,15 @@ Between process start and the first served request the kernel runs these steps, 
    services it requires) and spawns nothing; `keel backup` runs the attach hooks of the loaded
    modules and nothing else, so a backup source finds that state with the service stopped. The
    start hooks registered in `init` run in graph order; background work is spawned through
-   `ctx.spawn`, then transports open. `stop` runs in reverse order: a module's stop hook runs
-   first, then the tasks it spawned are cancelled and awaited. An attach or start hook that fails
-   stops the modules already started and fails the boot.
+   `ctx.spawn`. `stop` runs in reverse order: a module's stop hook runs first, then the tasks it
+   spawned are cancelled and awaited. An attach or start hook that fails stops the modules
+   already started and fails the boot.
 8. `ready(ctx)`: once every module has started and the runtime has filled the caller and the
    outbox, the ready hooks run in the order of the starts. They spawn the background loops that
    read the state of other modules, such as the cron leader and the consumers of the outbox,
    while whatever other modules wait for stays in the start hook; a ready hook that fails stops
-   every started module and fails the boot.
+   every started module and fails the boot. `keel backup` runs no ready hook. Then transports
+   open; until then HTTP answers `keel.error.unavailable`.
 
 There is deliberately no dynamic loading after boot: registries are immutable and every check
 runs at startup, so a typo in a condition or a missing translation cannot reach a deployed

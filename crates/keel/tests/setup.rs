@@ -281,7 +281,7 @@ fn logged_after(seq: u64, at_least: LogLevel) -> Vec<logs::Entry> {
 }
 
 #[tokio::test]
-async fn a_start_with_every_system_module_logs_no_error_through_two_cron_ticks() {
+async fn a_start_with_every_system_module_but_plugins_logs_no_error_through_two_cron_ticks() {
     let _serial = SERIAL.lock().await;
     capture_logs();
     let site = site().await;
@@ -305,7 +305,7 @@ async fn a_start_with_every_system_module_logs_no_error_through_two_cron_ticks()
         .module(&keel_system::stats::MODULE)
         .start(&site.config)
         .await
-        .expect("the runtime starts with every system module");
+        .expect("the runtime starts with every system module but plugins");
     tokio::time::sleep(keel_system::cron::TICK * 2 + keel_system::cron::TICK / 2).await;
     let leading = logged_after(before, LogLevel::Info)
         .into_iter()

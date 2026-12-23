@@ -150,7 +150,14 @@ export function compactOf(value: unknown): unknown {
   if (typeof value !== 'object' || value === null) {
     return value;
   }
+  if (Array.isArray(value) && value.length > 0 && value.every(isWord)) {
+    return value.join(', ');
+  }
   return JSON.stringify(value);
+}
+
+function isWord(item: unknown): item is string | number {
+  return typeof item === 'string' || typeof item === 'number';
 }
 
 function textValueOf(

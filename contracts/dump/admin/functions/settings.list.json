@@ -128,7 +128,10 @@
       },
       {
         "key": "scope",
-        "type": "text"
+        "type": "text",
+        "filter": {
+          "remote": "keel.account.options"
+        }
       }
     ],
     "actions": [

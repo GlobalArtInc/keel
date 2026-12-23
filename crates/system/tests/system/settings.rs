@@ -335,6 +335,20 @@ async fn a_value_inherits_from_the_root_down_the_account_path_and_a_composition_
         .await;
     assert_eq!(data(&reseller_view)["value"], json!("reseller"));
     assert_eq!(data(&reseller_view)["scope"], json!(reseller_account));
+    for (who, scope, expected) in [
+        (Who::Admin, Id::ROOT_ACCOUNT, vec![GREETING]),
+        (Who::Reseller, reseller_account, vec![GREETING]),
+        (Who::Reseller, Id::ROOT_ACCOUNT, vec![]),
+    ] {
+        let by_scope = harness
+            .call(
+                who,
+                "settings.list",
+                json!({ "filters": [{ "key": "scope", "value": [scope] }] }),
+            )
+            .await;
+        assert_eq!(keys(data(&by_scope)), expected, "{who} {scope}");
+    }
 
     let searched = harness
         .call(

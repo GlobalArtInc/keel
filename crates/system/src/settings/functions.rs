@@ -183,7 +183,7 @@ pub fn list(store: Arc<Store>) -> FunctionDef {
                     .filter_options(["user", "reseller", "admin"]),
             )
             .column(Column::new("value", ColumnType::Text))
-            .column(Column::new("scope", ColumnType::Text))
+            .column(Column::new("scope", ColumnType::Text).filter_remote("keel.account.options"))
             .action(
                 Action::new("set", ActionRole::Edit)
                     .screen("settings.set")

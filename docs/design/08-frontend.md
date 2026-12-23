@@ -283,8 +283,9 @@ button with the count of active filters appears in front of the pill only while 
 active. The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
 user hides is written to the preference of the function, the primary column and the last visible
 column cannot be hidden, and the export still carries every column. The primary column asks for
-at least 220 px, a text cell prints an object or an array as compact JSON, and a text column with
-static filter options prints the same label as its filter, the raw value when there is none. A
+at least 220 px, a text cell prints a non-empty array of strings and numbers as its items
+separated by commas (`host, dns`) and any other object or array as compact JSON, and a text column
+with static filter options prints the same label as its filter, the raw value when there is none. A
 text column whose filter is remote prints the label of its options function the same way: after
 each loaded page the list asks every such function once with the distinct non-empty values of the
 page as `values` (batches of 100), keeps the answers for the life of the list and asks again only
