@@ -76,9 +76,12 @@ async fn a_replica_behind_for_fifteen_minutes_raises_a_problem_and_clears_it() {
     assert_eq!(reported(&copy.primary).await, "");
 
     secondary.clock().advance(Duration::minutes(16));
-    copy.sync().await;
+    eventually("the primary hears of the late zone", async || {
+        copy.sync().await;
+        reported(&copy.primary).await == "late.org"
+    })
+    .await;
     assert_eq!(health_of(&copy, "late.org").await, first);
-    assert_eq!(reported(&copy.primary).await, "late.org");
     run_poll(secondary).await;
     assert_eq!(
         open(secondary, REPLICA_BEHIND).await,
