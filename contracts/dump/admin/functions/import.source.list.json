@@ -162,12 +162,6 @@
         "icon": "plus"
       },
       {
-        "id": "upload",
-        "role": "upload",
-        "screen": "import.source.upload",
-        "icon": "upload"
-      },
-      {
         "id": "delete",
         "role": "delete",
         "function": "import.source.delete",

@@ -728,11 +728,21 @@ fn ascii_of(name: &str) -> String {
     zone::names(name).map_or_else(|| name.to_ascii_lowercase(), |(ascii, _)| ascii)
 }
 
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     text.chars()
         .take(SHOWN)
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| {
+            if c.is_control() || is_direction(c) {
+                '?'
+            } else {
+                c
+            }
+        })
         .collect()
+}
+
+fn is_direction(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 fn flag(text: Option<&str>) -> Option<bool> {
@@ -1037,7 +1047,11 @@ fn master(
     let key = key_of(KIND_ZONE, ascii);
     let planned = plan(parsed, index, &listing.domain.name, ascii);
     let zone = planned.zone;
-    let mut problems: Vec<Stored> = zone.problems.iter().map(Stored::of_zone).collect();
+    let mut problems: Vec<Stored> = zone
+        .problems
+        .iter()
+        .map(|found| Stored::of_zone(found, &zone.unicode))
+        .collect();
     if let Some(missing) = planned.missing {
         problems.push(Stored::new(Severity::Blocker, missing));
     }

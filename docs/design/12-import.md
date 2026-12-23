@@ -251,10 +251,11 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   with warning. A blocker on every zone while `dns.nameserver` is still `localhost`.
 - **Serial.** Not carried: Keel starts its own serial. Info shows the source's. Only Keel
   secondaries transfer from Keel, so no secondary compares the two.
-- **NS.** Apex NS records are dropped; Keel renders `dns.nameserver` and its secondaries; the plan reads that list through the internal `dns.zone.nameservers`, which answers with the list the zone file gets. The plan
-  shows per zone "source NS → Keel NS" as warning "change the delegation at the registrar". NS below
-  the apex (delegations) and their glue are kept. When a source NS name lies inside an imported zone,
-  info "set dns.nameserver to this name and point its A record here to keep the names".
+- **NS.** Apex NS records are dropped; Keel renders `dns.nameserver` and its secondaries; the plan reads that list through the internal `dns.zone.nameservers`, which answers with the list the zone file gets. The intake stores no
+  problem for the dropped records. The plan compares the set of the source (lowercased, without the final dot) with that list
+  and, when they differ, shows on the zone the warning `import.plan.zone.nameservers` ("Name servers {old} become {new}.
+  Change them at the registrar"); equal sets, or a source that names no server, show nothing. NS below the apex
+  (delegations) and their glue are kept.
 - **Templates.** `dns.zone.adopt` creates the zone **without** a template (and without the account's
   default one), because the source's records already are the result of its templates. Source
   templates are not carried.
@@ -272,9 +273,8 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
 - **Unsupported types.** Anything but A, AAAA, CNAME, MX, TXT, NS, SRV, CAA (PTR, DS, TLSA, SSHFP,
   NAPTR, DNAME, LOC, HINFO, SPF, ALIAS, LUA, DNSSEC types…): warning per record, not carried, with
   name, type and value in the report.
-- **Limits.** The zone and record limits of the target account apply as for any call; the plan reads
-  them through `dns.zone.check` and counts records, so an excess is a blocker in the plan, not a
-  failure in the run.
+- **Limits.** The zone and record limits of the target account apply as for any call. The plan does
+  not read or count them: an excess is a refusal of that call, which the run reports on the object.
 - **Re-run.** A zone the import created is updated, not recreated: records the import created and
   that vanished at the source are deleted (`dns.record.delete`), new ones created, equal ones kept;
   records added on Keel by hand are never touched. A zone of the same name that the import did not
@@ -300,9 +300,9 @@ Tables (one additive migration per stage):
 - `import_object`: `id`, `source_id`, `snapshot_id` (the last snapshot that held the row), `kind`,
   `source_key` (`zone:example.org`, `user:alice`, …; over 512 bytes a prefix and the sha256 of the
   whole, with blocker `import.zone.name_too_long` or `import.user.name_too_long`),
-  `parent_key`, `name` (the Unicode name the plan lists), `records` (zones: the count), `payload` jsonb (normalised parameters, no secret), `sealed` (hashes, sealed),
+  `parent_key`, `name` (the Unicode name the plan lists), `position` (the order of the list: kind rank, lowered name, the id; `COLLATE "C"`, written by the intake, indexed with `source_id`), `records` (zones: the count), `payload` jsonb (normalised parameters, no secret), `sealed` (hashes, sealed),
   `digest`, `choice` (`import`, `skip`, `rename`), `target_name`, `planned_name` (the name or login the object becomes), `problems` jsonb (`[{severity, key,
-  params}]`; a record the zone normaliser does not carry adds `record: {name, type, value}`, the value cut at 1 KiB), `plan` jsonb (the problems of the plan, same shape), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `skipped`, `gone`),
+  params}]`; a record the zone normaliser does not carry adds `record: {name, type, value}`, the name whole and in Unicode without the final dot, the value cut at 1 KiB), `plan` jsonb (the problems of the plan, same shape), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `skipped`, `gone`),
   `target_id`, `applied_digest`, `created_by_run`, `run_id` (the last run that touched the row),
   `state` (`planned`, `applied`, `failed`, `undone`), `error`, `error_params` jsonb, `updated_at`.
   Unique `(source_id, kind, source_key)`. A second archive of the same source updates the rows it
@@ -338,10 +338,10 @@ Functions (all `Level::Admin`, `.unowned()`, i18n `import.*` in en and ru):
 | `import.source.upload` | upload | a file into the drop directory |
 | `import.file.options` | options | files of the drop directory |
 | `import.source.check` | action, read | format, manifest, flavour, counts; nothing written (the wizard's validate step, as `note.import.check`) |
-| `import.source.add` | wizard → task | parses the archive, upserts the source, writes the snapshot and the objects, computes the plan; the source and a `checking` snapshot are written through the internal `import.snapshot.open` in their own transaction, the objects, `gone`, the flavour of the source and `ready` (last) in the task's transaction under a savepoint; a failure or a cancel rolls back to the savepoint, which releases the locks, and marks the snapshot `failed` through the internal `import.snapshot.fail`, which emits `import.source.failed` |
+| `import.source.add` | wizard → task | takes the lock of the source row first (the order every writer follows: `choose` and `rename` lock the source before the objects), parses the archive, upserts the source, writes the snapshot and the objects, computes the plan; the source and a `checking` snapshot are written through the internal `import.snapshot.open` in their own transaction, the objects, `gone`, the flavour of the source and `ready` (last) in the task's transaction under a savepoint; a failure or a cancel rolls back to the savepoint, which releases the locks, and marks the snapshot `failed` through the internal `import.snapshot.fail`, which emits `import.source.failed` |
 | `import.source.list`, `.get`, `.delete` | list, get, action | sources with columns source, kind, read at, objects, blockers, warnings, last run; delete (role delete, `{ids}`, destructive confirmation by label, "Delete the source and its archive") removes rows of `import` and the file, never imported objects |
-| `import.plan.refresh` | action → task, class `import` | recomputes actions and problems against the current state, in one transaction under the lock of the source row; `import.source.add` calls the same code before `ready`. Reads `keel.account.list`, `keel.principal.list`, `dns.zone.list`, `dns.replica.list` page by page and `dns.zone.nameservers` through the hidden `Caller`; the view `import_plan` joins the stored rows and shows one row per record that is not carried (`<object id>.<ordinal>`) |
-| `import.object.list` | list, child of a source (scope `source_id`), filters kind/action/severity, export | the plan and, after a run, the report |
+| `import.plan.refresh` | action → task, class `import` | recomputes actions and problems against the current state, in one transaction under the lock of the source row; `import.source.add` calls the same code before `ready`. Reads `keel.account.list`, `keel.principal.list`, `dns.zone.list`, `dns.replica.list` page by page and `dns.zone.nameservers` through the hidden `Caller`; the view `import_plan` reads the stored rows of one source through the index `(source_id, position)` and shows one row per record that is not carried (`<object id>.<ordinal>`); an applied user keeps the login it has here unless another is chosen, and a chosen login that differs from it plans an `update` |
+| `import.object.list` | list, child of a source (scope `source_id`), filters kind/action (the severity is a column of the view and of `get`, not of the list), columns name, planned name, action, changes, kind, records; the changes are the blockers and warnings, and the info lines only for a row that has neither; the wizard's file field offers the upload through `x-keel.upload` | the plan and, after a run, the report |
 | `import.object.get` | get | one row with all its changes |
 | `import.object.choose`, `.rename` | action, form | `choice` of a group of rows (`import`, `skip`), and the login of one user (`rename`); both refresh the plan in the same transaction |
 | `import.run` | action → task, resumable, class `import` | applies the plan in order; one object = one call of the internal `import.apply` through the hidden `Caller` (own transaction, as `dns.primary.sync` calls `dns.primary.apply`); checkpoint after each object |
@@ -433,7 +433,7 @@ Add archive (wizard)
                      Logins (•) new password  ( ) no password  ( ) do not create
                      Addresses  [source address] → [this host's address]  (+)
 
-old-panel › Plan                            [ Import ]  [ Re-plan ]   filters: kind · action · severity
+old-panel › Plan                            [ Import ]  [ Check again ]   filters: kind · action
  Kind     Source            Keel              Action     Problems
  zone     example.org       example.org       create     ▲ NS ns1.old.net → ns1.keel.example
  record   _sip._tcp SRV …   —                 create
@@ -510,7 +510,7 @@ even the account default. Acceptance: `an_adopted_zone_has_no_template_records`,
 `products/import/tests/`. Recipe: tables of §6; `import.reader`, `.source.upload`, `.file.options`,
 `.source.check`, `.source.add`, `.source.list|get|delete`, `.plan.refresh`, `.object.list`,
 `.object.choose`; DNS-part planning (accounts, principals, zones, records, slave zones) with the
-problems of §3 and §5 using `dns.zone.check`, `dns.zone.claim`, `keel.principal.list`. Acceptance:
+problems of §3 and §5 using `dns.zone.list`, `dns.replica.list`, the internal `dns.zone.nameservers`, `keel.account.list`, `keel.principal.list`. Acceptance:
 `each_flavour_plans_every_zone_with_its_owner`, `a_zone_of_another_account_is_blocked`,
 `a_login_taken_elsewhere_is_blocked_until_renamed_or_skipped`,
 `the_plan_writes_nothing_outside_its_own_tables`,

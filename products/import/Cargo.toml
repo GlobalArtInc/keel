@@ -16,6 +16,7 @@ base64 = { workspace = true }
 idna = { workspace = true }
 keel = { workspace = true }
 proptest = { workspace = true, optional = true }
+regex = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

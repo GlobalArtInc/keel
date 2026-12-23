@@ -16205,7 +16205,8 @@
                     "minLength": 1,
                     "maxLength": 100,
                     "x-keel": {
-                      "options": "import.file.options"
+                      "options": "import.file.options",
+                      "upload": "import.source.upload"
                     },
                     "x-ui": {
                       "control": "select"
@@ -28283,12 +28284,6 @@
             ]
           },
           "action": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "severity": {
             "type": [
               "string",
               "null"

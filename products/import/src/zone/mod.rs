@@ -276,13 +276,7 @@ mod tests {
                 minimum: 300
             }
         );
-        assert_eq!(
-            found(&planned, "apex_ns_replaced"),
-            [(
-                Severity::Warning,
-                params(&[("names", "ns1.example.org, ns2.example.net")])
-            )]
-        );
+        assert!(found(&planned, "apex_ns_replaced").is_empty());
         assert_eq!(
             found(&planned, "soa_replaced"),
             [(

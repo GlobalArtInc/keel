@@ -73,12 +73,6 @@
               "null"
             ]
           },
-          "severity": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "changes": {
             "type": "string"
           }
@@ -110,28 +104,6 @@
         },
         "sortable": true,
         "primary": true
-      },
-      {
-        "key": "kind",
-        "type": "status",
-        "map": {
-          "record": "neutral",
-          "replica": "neutral",
-          "user": "neutral",
-          "zone": "neutral"
-        },
-        "filter": {
-          "options": [
-            "zone",
-            "replica",
-            "user",
-            "record"
-          ]
-        }
-      },
-      {
-        "key": "records",
-        "type": "number"
       },
       {
         "key": "plannedName",
@@ -166,20 +138,26 @@
         "type": "text"
       },
       {
-        "key": "severity",
+        "key": "kind",
         "type": "status",
         "map": {
-          "blocker": "danger",
-          "info": "info",
-          "warning": "warning"
+          "record": "neutral",
+          "replica": "neutral",
+          "user": "neutral",
+          "zone": "neutral"
         },
         "filter": {
           "options": [
-            "blocker",
-            "warning",
-            "info"
+            "zone",
+            "replica",
+            "user",
+            "record"
           ]
         }
+      },
+      {
+        "key": "records",
+        "type": "number"
       }
     ],
     "actions": [
@@ -232,9 +210,19 @@
           "choice": "import"
         },
         "hidden_if": {
-          "ne": [
-            "action",
-            "skipped"
+          "or": [
+            {
+              "ne": [
+                "action",
+                "skipped"
+              ]
+            },
+            {
+              "eq": [
+                "kind",
+                "record"
+              ]
+            }
           ]
         }
       },

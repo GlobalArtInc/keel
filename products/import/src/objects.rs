@@ -2,13 +2,18 @@ use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::list::escape_like;
+use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
+use keel::sdk::sea_orm::sea_query::{Expr, SimpleExpr};
 use keel::sdk::sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
-    Value as SqlValue,
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, Order, PaginatorTrait, QueryFilter,
+    QueryOrder, Statement, Value as SqlValue,
 };
 use keel::sdk::system::Texts;
+use keel::types::{Filter, FilterOp, FilterValue, SortDir};
 
 use crate::entity::plan as view;
+use crate::functions::Logins;
 use crate::plan::{self, Options};
 
 pub(crate) const REFRESH: &str = "import.plan.refresh";
@@ -23,13 +28,18 @@ const ERROR_INLINE: &str = "import.error.inline";
 const ERROR_RECORD: &str = "import.error.row_is_record";
 const ERROR_GONE: &str = "import.error.row_is_gone";
 const ERROR_USERS_ONLY: &str = "import.error.rename_users_only";
+const ERROR_RENAME_SKIPPED: &str = "import.error.rename_skipped";
+const ERROR_RENAME_NOT_CARRIED: &str = "import.error.rename_not_carried";
+const ERROR_RENAME_NO_LOGIN: &str = "import.error.rename_no_login";
+const NOT_FILTERABLE: &str = "keel.error.list.not_filterable";
+const FILTER_VALUE: &str = "keel.error.list.filter_value";
+const LIST_VALUE_OP: &str = "keel.error.list.list_value_op";
 const ERROR_SCOPE: &str = "import.error.scope";
 const MORE: &str = "import.object.more";
 const SHOWN: usize = 3;
 const DETAIL_MAX: usize = 1000;
 const LOGIN_MAX: u32 = 64;
-const OBJECTS: &str =
-    "SELECT id, source_id, kind, action, choice FROM import_object WHERE id = ANY($1)";
+const OBJECTS: &str = "SELECT id, source_id, kind, action FROM import_object WHERE id = ANY($1)";
 const CHOOSE_IMPORT: &str = "UPDATE import_object SET choice = 'import', target_name = NULL, \
      updated_at = $2 WHERE id = ANY($1)";
 const CHOOSE_SKIP: &str =
@@ -115,7 +125,6 @@ struct ObjectRow {
     records: Option<i32>,
     planned_name: Option<String>,
     action: Option<String>,
-    severity: Option<String>,
     changes: String,
 }
 
@@ -176,7 +185,10 @@ fn text_of(texts: &dyn Texts, lang: &str, problem: &Value) -> String {
 }
 
 fn summary(texts: &dyn Texts, lang: &str, changes: &Value) -> String {
-    let found = sorted(changes);
+    let mut found = sorted(changes);
+    if found.iter().any(|problem| rank(problem) < 2) {
+        found.retain(|problem| rank(problem) < 2);
+    }
     let mut lines: Vec<String> = found
         .iter()
         .take(SHOWN)
@@ -194,6 +206,59 @@ fn summary(texts: &dyn Texts, lang: &str, changes: &Value) -> String {
     lines.join("; ")
 }
 
+fn refused_filter(index: usize, key: &str) -> KeelError {
+    KeelError::validation(NOT_FILTERABLE)
+        .field(format!("filters[{index}].key"))
+        .param("field", key)
+}
+
+fn condition(filter: &Filter, index: usize) -> Result<SimpleExpr> {
+    let (column, number) = match filter.key.as_str() {
+        "kind" => (view::Column::Kind, false),
+        "action" => (view::Column::Action, false),
+        "name" => (view::Column::Name, false),
+        "plannedName" => (view::Column::PlannedName, false),
+        "records" => (view::Column::Records, true),
+        other => return Err(refused_filter(index, other)),
+    };
+    let value = |text: &str| -> Result<SqlValue> {
+        if number {
+            text.parse::<i32>().map(SqlValue::from).map_err(|_| {
+                KeelError::validation(FILTER_VALUE)
+                    .field(format!("filters[{index}].value"))
+                    .param("value", text)
+            })
+        } else {
+            Ok(SqlValue::from(text))
+        }
+    };
+    Ok(match (&filter.value, filter.op) {
+        (FilterValue::One(text), FilterOp::Eq) => column.eq(value(text)?),
+        (FilterValue::One(text), FilterOp::Ne) => column.ne(value(text)?),
+        (FilterValue::One(text), FilterOp::Gt) => column.gt(value(text)?),
+        (FilterValue::One(text), FilterOp::Gte) => column.gte(value(text)?),
+        (FilterValue::One(text), FilterOp::Lt) => column.lt(value(text)?),
+        (FilterValue::One(text), FilterOp::Lte) => column.lte(value(text)?),
+        (FilterValue::Many(texts), FilterOp::Eq) => column.is_in(
+            texts
+                .iter()
+                .map(|text| value(text))
+                .collect::<Result<Vec<_>>>()?,
+        ),
+        (FilterValue::Many(texts), FilterOp::Ne) => column.is_not_in(
+            texts
+                .iter()
+                .map(|text| value(text))
+                .collect::<Result<Vec<_>>>()?,
+        ),
+        (FilterValue::Many(_), _) => {
+            return Err(KeelError::validation(LIST_VALUE_OP)
+                .field(format!("filters[{index}].op"))
+                .param("field", filter.key.clone()));
+        }
+    })
+}
+
 struct Plans;
 
 #[async_trait]
@@ -201,22 +266,50 @@ impl ListSource for Plans {
     type Row = ObjectRow;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<ObjectRow>> {
+        let query = call.params();
         let mut select = view::Entity::find();
-        if let Some(source) = call.params().scope.get(PARENT) {
+        if let Some(source) = query.scope.get(PARENT) {
             let source = source.as_str().ok_or_else(|| {
                 KeelError::validation(ERROR_SCOPE).field(format!("scope.{PARENT}"))
             })?;
             select = select.filter(view::Column::SourceId.eq(source));
         }
-        if call.params().sort.is_none() {
-            select = select.order_by_asc(view::Column::Position);
+        if !query.search.is_empty() && !spec.search.is_empty() {
+            let pattern = format!("%{}%", escape_like(&query.search));
+            select = select
+                .filter(Expr::col(view::Column::Name.as_column_ref()).ilike(pattern.as_str()));
         }
-        let page = fetch_page(select, call, spec).await?;
+        for (index, filter) in query.filters.iter().enumerate() {
+            select = select.filter(condition(filter, index)?);
+        }
+        select = match &query.sort {
+            Some(sort) if sort.key == "name" => {
+                let order = match sort.dir {
+                    SortDir::Asc => Order::Asc,
+                    SortDir::Desc => Order::Desc,
+                };
+                select
+                    .order_by(view::Column::Name, order)
+                    .order_by_asc(view::Column::Id)
+            }
+            Some(sort) => {
+                return Err(KeelError::validation("keel.error.list.not_sortable")
+                    .field("sort.key")
+                    .param("field", sort.key.clone()));
+            }
+            None => select
+                .order_by_asc(view::Column::Position)
+                .order_by_asc(view::Column::Id),
+        };
+        let paginator = select.paginate(call.db(), u64::from(query.page_size));
+        let total = paginator.num_items().await?;
+        let data = paginator
+            .fetch_page(u64::from(query.page).saturating_sub(1))
+            .await?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
         Ok(Page {
-            data: page
-                .data
+            data: data
                 .into_iter()
                 .map(|row| ObjectRow {
                     changes: summary(texts.as_ref(), lang, &row.changes),
@@ -227,11 +320,10 @@ impl ListSource for Plans {
                     records: row.records,
                     planned_name: row.planned_name,
                     action: row.action,
-                    severity: row.severity,
                 })
                 .collect(),
-            total: page.total,
-            totals: page.totals,
+            total,
+            totals: None,
         })
     }
 }
@@ -279,17 +371,6 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable()
                     .primary(),
             )
-            .column(
-                Column::new("kind", ColumnType::Status)
-                    .map([
-                        ("zone", Tone::Neutral),
-                        ("replica", Tone::Neutral),
-                        ("user", Tone::Neutral),
-                        ("record", Tone::Neutral),
-                    ])
-                    .filter_options(["zone", "replica", "user", "record"]),
-            )
-            .column(Column::new("records", ColumnType::Number))
             .column(Column::new("plannedName", ColumnType::Text))
             .column(
                 Column::new("action", ColumnType::Status)
@@ -314,14 +395,16 @@ pub(crate) fn list() -> FunctionDef {
             )
             .column(Column::new("changes", ColumnType::Text))
             .column(
-                Column::new("severity", ColumnType::Status)
+                Column::new("kind", ColumnType::Status)
                     .map([
-                        ("blocker", Tone::Danger),
-                        ("warning", Tone::Warning),
-                        ("info", Tone::Info),
+                        ("zone", Tone::Neutral),
+                        ("replica", Tone::Neutral),
+                        ("user", Tone::Neutral),
+                        ("record", Tone::Neutral),
                     ])
-                    .filter_options(["blocker", "warning", "info"]),
+                    .filter_options(["zone", "replica", "user", "record"]),
             )
+            .column(Column::new("records", ColumnType::Number))
             .action(
                 Action::new("refresh", ActionRole::Button)
                     .screen(REFRESH)
@@ -340,7 +423,7 @@ pub(crate) fn list() -> FunctionDef {
                     .function(CHOOSE)
                     .params([("choice", "import")])
                     .icon("check")
-                    .hidden_if("action != 'skipped'"),
+                    .hidden_if("action != 'skipped' || kind == 'record'"),
             )
             .action(
                 Action::new("rename", ActionRole::Edit)
@@ -404,6 +487,7 @@ struct Found {
     id: String,
     source: String,
     kind: String,
+    action: Option<String>,
     gone: bool,
 }
 
@@ -426,6 +510,7 @@ async fn found(db: &Db, ids: &[String]) -> Result<Vec<Found>> {
             source: row.try_get("", "source_id")?,
             kind: row.try_get("", "kind")?,
             gone: action.as_deref() == Some(plan::GONE),
+            action,
         });
     }
     for (index, id) in ids.iter().enumerate() {
@@ -512,8 +597,27 @@ pub(crate) fn rename() -> FunctionDef {
             {
                 return Err(KeelError::validation(ERROR_USERS_ONLY).field("id"));
             }
-            let now: DateTime<Utc> = call.require::<dyn Clock>()?.now();
             let tx = call.tx()?;
+            let refusal = match objects.first().and_then(|object| object.action.as_deref()) {
+                Some(plan::SKIPPED) => Some(ERROR_RENAME_SKIPPED),
+                Some(plan::NOT_CARRIED) => Some(ERROR_RENAME_NOT_CARRIED),
+                _ => None,
+            };
+            if let Some(key) = refusal {
+                return Err(KeelError::conflict(key).field("id"));
+            }
+            if let Some(object) = objects.first() {
+                let options = plan::current_options(tx, &object.source).await?;
+                if options.logins == Logins::NoLogin {
+                    return Err(KeelError::conflict(ERROR_RENAME_NO_LOGIN).field("id"));
+                }
+            }
+            if !plan::valid_login(&params.login) {
+                return Err(KeelError::validation(plan::LOGIN_INVALID)
+                    .field("login")
+                    .param("limit", plan::LOGIN_MAX));
+            }
+            let now: DateTime<Utc> = call.require::<dyn Clock>()?.now();
             tx.execute(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 CHOOSE_RENAME,

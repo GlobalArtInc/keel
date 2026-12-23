@@ -2571,6 +2571,7 @@ dependencies = [
  "keel-system",
  "keel-testkit",
  "proptest",
+ "regex",
  "rustix",
  "serde",
  "serde_json",

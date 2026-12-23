@@ -28,6 +28,9 @@
       "not_file": "The file is not a regular file",
       "not_started": "The import module has not started",
       "part": "The archive does not hold the part {part}",
+      "rename_no_login": "The import creates no logins: there is nothing to rename",
+      "rename_not_carried": "This user is not carried by the import: there is nothing to rename",
+      "rename_skipped": "The user is skipped. Include it first",
       "rename_users_only": "Only a login can be renamed",
       "row_is_gone": "The object is gone from the archive",
       "row_is_record": "A record cannot be skipped or renamed. Change it in the other panel",
@@ -45,6 +48,7 @@
         "gone": "Gone",
         "include": "Include",
         "not_carried": "Not carried",
+        "refresh": "Check again",
         "rename": "Rename the login",
         "skip": "Skip",
         "skipped": "Skipped",
@@ -115,7 +119,7 @@
       "zone": {
         "exists": "A zone of this name already exists. Skip this one or delete it there",
         "nameserver_unset": "Set the name of this server first",
-        "nameservers": "The name servers become {nameservers}. Change them at the registrar",
+        "nameservers": "Name servers {old} become {new}. Change them at the registrar",
         "owner_refused": "The owner {owner} is skipped or blocked. Include the owner or skip this zone",
         "replica_exists": "A secondary zone of this name exists. Skip this zone or delete the secondary one",
         "root_owner": "The owner is not carried; the zone goes to the main account"
@@ -129,8 +133,7 @@
       "action": {
         "add": "Add archive",
         "delete": "Delete the source and its archive",
-        "plan": "Plan",
-        "upload": "Upload archive"
+        "plan": "Plan"
       },
       "add": {
         "title": "Add archive"
@@ -176,7 +179,6 @@
       "parent_cycle": "The owners of this user form a cycle; the owner is not carried"
     },
     "zone": {
-      "apex_ns_replaced": "The name servers of the zone are replaced by those of this installation: {names}",
       "both_roles": "The zone is listed both as primary and as secondary. Keep one of them in the other panel and read it again.",
       "cname_beside_data": "The CNAME {name} → {value} is dropped: the name has other records",
       "duplicate": "The zone is listed more than once; other entries: {count}",

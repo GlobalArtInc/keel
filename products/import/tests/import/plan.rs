@@ -10,14 +10,14 @@ use crate::support::{
 const ARCHIVE: &str = "old.tar";
 const SECOND: &str = "new.tar";
 
-async fn planned(harness: &Harness, source: &Source, parts: Value) -> Vec<Value> {
+pub(crate) async fn planned(harness: &Harness, source: &Source, parts: Value) -> Vec<Value> {
     put(harness, ARCHIVE, &source.archive()).await;
     let (state, detail) = add(harness, json!({ "name": ARCHIVE, "parts": parts })).await;
     assert_eq!(state, TaskState::Done, "{detail}");
     plan(harness).await
 }
 
-async fn plan(harness: &Harness) -> Vec<Value> {
+pub(crate) async fn plan(harness: &Harness) -> Vec<Value> {
     rows(
         harness,
         "SELECT id, object_id, kind, name, planned_name, action, severity, changes, position \
@@ -26,7 +26,7 @@ async fn plan(harness: &Harness) -> Vec<Value> {
     .await
 }
 
-async fn refreshed(harness: &Harness) {
+pub(crate) async fn refreshed(harness: &Harness) {
     let source = rows(harness, "SELECT id FROM import_source").await[0]["id"]
         .as_str()
         .expect("a source")
@@ -46,13 +46,13 @@ async fn refreshed(harness: &Harness) {
     assert_eq!(wait(harness, task).await, TaskState::Done);
 }
 
-fn row<'a>(rows: &'a [Value], name: &str) -> &'a Value {
+pub(crate) fn row<'a>(rows: &'a [Value], name: &str) -> &'a Value {
     rows.iter()
         .find(|row| row["name"] == json!(name))
         .unwrap_or_else(|| panic!("no row {name} in {rows:?}"))
 }
 
-fn keys(row: &Value) -> Vec<String> {
+pub(crate) fn keys(row: &Value) -> Vec<String> {
     row["changes"]
         .as_array()
         .expect("changes")
@@ -61,7 +61,7 @@ fn keys(row: &Value) -> Vec<String> {
         .collect()
 }
 
-fn param_of(row: &Value, key: &str, name: &str) -> Value {
+pub(crate) fn param_of(row: &Value, key: &str, name: &str) -> Value {
     row["changes"]
         .as_array()
         .expect("changes")
@@ -71,11 +71,11 @@ fn param_of(row: &Value, key: &str, name: &str) -> Value {
         .clone()
 }
 
-fn has(row: &Value, key: &str) -> bool {
+pub(crate) fn has(row: &Value, key: &str) -> bool {
     keys(row).iter().any(|found| found == key)
 }
 
-fn severity_of(row: &Value, key: &str) -> String {
+pub(crate) fn severity_of(row: &Value, key: &str) -> String {
     row["changes"]
         .as_array()
         .expect("changes")
@@ -87,7 +87,7 @@ fn severity_of(row: &Value, key: &str) -> String {
         .to_owned()
 }
 
-fn outline(rows: &[Value]) -> Vec<(String, String, String)> {
+pub(crate) fn outline(rows: &[Value]) -> Vec<(String, String, String)> {
     rows.iter()
         .map(|row| {
             (
@@ -99,11 +99,11 @@ fn outline(rows: &[Value]) -> Vec<(String, String, String)> {
         .collect()
 }
 
-fn triple(kind: &str, name: &str, action: &str) -> (String, String, String) {
+pub(crate) fn triple(kind: &str, name: &str, action: &str) -> (String, String, String) {
     (kind.to_owned(), name.to_owned(), action.to_owned())
 }
 
-async fn zone_row(harness: &Harness, name: &str) -> String {
+pub(crate) async fn zone_row(harness: &Harness, name: &str) -> String {
     let id = Id::generate().to_string();
     let account = harness.fixtures().accounts.a1;
     execute(
@@ -118,7 +118,7 @@ async fn zone_row(harness: &Harness, name: &str) -> String {
     id
 }
 
-async fn replica_row(harness: &Harness, name: &str) -> String {
+pub(crate) async fn replica_row(harness: &Harness, name: &str) -> String {
     let primary = Id::generate().to_string();
     let id = Id::generate().to_string();
     execute(
@@ -140,7 +140,7 @@ async fn replica_row(harness: &Harness, name: &str) -> String {
     id
 }
 
-async fn principal_row(harness: &Harness, login: &str) -> String {
+pub(crate) async fn principal_row(harness: &Harness, login: &str) -> String {
     let created = harness
         .call(
             Who::Admin,
@@ -151,13 +151,13 @@ async fn principal_row(harness: &Harness, login: &str) -> String {
     data(&created)["id"].as_str().expect("an id").to_owned()
 }
 
-fn full() -> Source {
+pub(crate) fn full() -> Source {
     let mut source = Source::hosting();
     source.parts = vec!["dns", "users"];
     source
 }
 
-fn users_only(users: Value, domains: Value) -> Source {
+pub(crate) fn users_only(users: Value, domains: Value) -> Source {
     let mut source = full();
     source.users = users.as_array().expect("users").clone();
     source.domains = domains.as_array().expect("domains").clone();
@@ -182,7 +182,7 @@ async fn each_flavour_plans_every_zone_with_its_owner() {
             [
                 triple("zone", "example.net", "create"),
                 triple("zone", "example.org", "create"),
-                triple("record", "ptr PTR", "not_carried"),
+                triple("record", "ptr.example.org PTR", "not_carried"),
                 triple("replica", "replica.example", "create"),
                 triple("user", "admin", "not_carried"),
                 triple("user", "alice", "create"),
@@ -194,7 +194,15 @@ async fn each_flavour_plans_every_zone_with_its_owner() {
         assert_eq!(zone["planned_name"], json!("example.org"));
         assert!(!has(zone, "import.plan.zone.root_owner"), "{zone}");
         assert!(has(zone, "import.plan.zone.nameservers"), "{zone}");
-        assert_eq!(severity_of(zone, "import.zone.apex_ns_replaced"), "info");
+        assert!(!has(zone, "import.zone.apex_ns_replaced"), "{zone}");
+        assert_eq!(
+            param_of(zone, "import.plan.zone.nameservers", "old"),
+            json!("ns1.example.org")
+        );
+        assert_eq!(
+            param_of(zone, "import.plan.zone.nameservers", "new"),
+            json!("ns1.example.net")
+        );
         assert!(!has(
             row(&found, "example.net"),
             "import.plan.zone.owner_refused"
@@ -563,7 +571,7 @@ async fn a_record_that_is_not_carried_has_a_row_of_its_own() {
     let harness = boot_dns(NAMESERVER).await;
     let found = planned(&harness, &full(), json!(["dns"])).await;
     let zone = row(&found, "example.org");
-    let record = row(&found, "ptr PTR");
+    let record = row(&found, "ptr.example.org PTR");
     let id = zone["object_id"].as_str().expect("an id");
     assert_eq!(record["kind"], json!("record"));
     assert_eq!(record["action"], json!("not_carried"));
@@ -597,7 +605,7 @@ async fn a_record_that_is_not_carried_has_a_row_of_its_own() {
             .await,
     );
     let found = plan(&harness).await;
-    let record = row(&found, "ptr PTR");
+    let record = row(&found, "ptr.example.org PTR");
     assert_eq!(record["action"], json!("skipped"));
     assert_eq!(record["severity"], Value::Null);
     harness.finish().await;
@@ -684,74 +692,102 @@ async fn a_signed_zone_carries_the_warning() {
 #[tokio::test]
 async fn choose_and_rename_are_refused_for_gone_rows_and_records() {
     let harness = boot_dns(NAMESERVER).await;
-    planned(&harness, &full(), json!(["dns"])).await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
     let mut second = full();
     second.domains.truncate(2);
     second.pdns_domains.remove(2);
     put(&harness, SECOND, &second.archive()).await;
-    let (state, detail) = add(&harness, json!({ "name": SECOND, "parts": ["dns"] })).await;
+    let (state, detail) = add(
+        &harness,
+        json!({ "name": SECOND, "parts": ["dns", "users"] }),
+    )
+    .await;
     assert_eq!(state, TaskState::Done, "{detail}");
     let found = plan(&harness).await;
     let gone = row(&found, "replica.example");
     assert_eq!(gone["action"], json!("gone"));
-    let record = row(&found, "ptr PTR");
-    let alice = row(&found, "alice");
-
-    for (function, params) in [
+    let record = row(&found, "ptr.example.org PTR");
+    let zone = row(&found, "example.org");
+    let admin = row(&found, "admin");
+    let skipped = row(&found, "bob");
+    data(
+        &harness
+            .call(
+                Who::Admin,
+                "import.object.choose",
+                json!({ "ids": [skipped["object_id"]], "choice": "skip" }),
+            )
+            .await,
+    );
+    let cases = [
         (
             "import.object.choose",
             json!({ "ids": [gone["id"]], "choice": "skip" }),
+            "import.error.row_is_gone",
         ),
         (
             "import.object.choose",
             json!({ "ids": [record["id"]], "choice": "skip" }),
+            "import.error.row_is_record",
         ),
         (
             "import.object.rename",
             json!({ "id": gone["id"], "login": "x" }),
+            "import.error.row_is_gone",
         ),
         (
             "import.object.rename",
             json!({ "id": record["id"], "login": "x" }),
+            "import.error.row_is_record",
         ),
-    ] {
+        (
+            "import.object.rename",
+            json!({ "id": zone["id"], "login": "x" }),
+            "import.error.rename_users_only",
+        ),
+        (
+            "import.object.rename",
+            json!({ "id": admin["id"], "login": "x" }),
+            "import.error.rename_not_carried",
+        ),
+        (
+            "import.object.rename",
+            json!({ "id": skipped["object_id"], "login": "x" }),
+            "import.error.rename_skipped",
+        ),
+    ];
+    for (function, params, expected) in cases {
         let reply = harness.call(Who::Admin, function, params.clone()).await;
-        assert!(reply.error().is_some(), "{function} {params}");
+        let (key, _, whole) = refusal(&reply);
+        assert_eq!(key, expected, "{function} {params}: {whole}");
     }
-    let (key, _, _) = refusal(
-        &harness
-            .call(
-                Who::Admin,
-                "import.object.rename",
-                json!({ "id": found.iter().find(|row| row["kind"] == json!("zone")).expect("a zone")["id"], "login": "x" }),
-            )
-            .await,
-    );
-    assert_eq!(key, "import.error.rename_users_only");
-    assert_eq!(plan(&harness).await, found);
-    assert_eq!(alice["action"], json!("create"));
     harness.finish().await;
 }
 
 #[tokio::test]
 #[ignore = "a measurement; run with --release and --ignored"]
 async fn a_plan_of_twenty_thousand_zones_is_fast() {
-    let zones: u32 = std::env::var("PLAN_ZONES")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(20_000);
-    let users: u32 = std::env::var("PLAN_USERS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(2_000);
+    let count = |name: &str, default: u32| -> u32 {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(default)
+    };
+    let zones = count("PLAN_ZONES", 20_000);
+    let users = count("PLAN_USERS", 2_000);
+    let existing = count("PLAN_EXISTING", 0);
     let harness = boot_dns(NAMESERVER).await;
     planned(&harness, &full(), json!(["dns", "users"])).await;
+    let big = rows(&harness, "SELECT id FROM import_source").await[0]["id"]
+        .as_str()
+        .expect("a source")
+        .to_owned();
     execute(&harness, "DELETE FROM import_object").await;
     execute(
         &harness,
         &format!(
-            "INSERT INTO import_object (id, source_id, snapshot_id, kind, source_key, name, payload, digest, updated_at) \
-             SELECT md5('u' || n), s.source_id, s.id, 'user', 'user:u' || n, 'u' || n, \
+            "INSERT INTO import_object (id, source_id, snapshot_id, kind, source_key, name, position, payload, digest, updated_at) \
+             SELECT md5('u' || n), s.source_id, s.id, 'user', 'user:u' || n, 'u' || n, '3u' || n || chr(1) || md5('u' || n), \
              jsonb_build_object('name', 'u' || n, 'level', 16, 'active', true), md5('d' || n), now() \
              FROM generate_series(1, {users}) n, (SELECT id, source_id FROM import_snapshot LIMIT 1) s"
         ),
@@ -760,9 +796,9 @@ async fn a_plan_of_twenty_thousand_zones_is_fast() {
     execute(
         &harness,
         &format!(
-            "INSERT INTO import_object (id, source_id, snapshot_id, kind, source_key, parent_key, name, records, payload, digest, updated_at) \
+            "INSERT INTO import_object (id, source_id, snapshot_id, kind, source_key, parent_key, name, records, position, payload, digest, updated_at) \
              SELECT md5('z' || n), s.source_id, s.id, 'zone', 'zone:z' || n || '.example', 'user:u' || (n % {users} + 1), \
-             'z' || n || '.example', 20, \
+             'z' || n || '.example', 20, '1z' || n || '.example' || chr(1) || md5('z' || n), \
              jsonb_build_object('name', 'z' || n || '.example', 'nameservers', jsonb_build_array('ns1.old.example'), \
              'records', (SELECT jsonb_agg(jsonb_build_object('name', 'r' || i, 'type', 'A', 'value', '192.0.2.' || i)) \
              FROM generate_series(1, 20) i)), md5('d' || n), now() \
@@ -770,10 +806,6 @@ async fn a_plan_of_twenty_thousand_zones_is_fast() {
         ),
     )
     .await;
-    let existing: u32 = std::env::var("PLAN_EXISTING")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0);
     let account = harness.fixtures().accounts.a1;
     execute(
         &harness,
@@ -785,17 +817,89 @@ async fn a_plan_of_twenty_thousand_zones_is_fast() {
         ),
     )
     .await;
-    let started = std::time::Instant::now();
-    refreshed(&harness).await;
-    let elapsed = started.elapsed();
-    let counted = rows(
+    execute(
         &harness,
-        "SELECT kind, action, count(*) AS count FROM import_object GROUP BY kind, action ORDER BY kind, action",
+        "INSERT INTO import_source (id, source_key, flavour, label, created_at) \
+         VALUES ('small', '0000000000000001', 'hosting', 'small', now())",
     )
     .await;
+    execute(
+        &harness,
+        "INSERT INTO import_snapshot (id, source_id, file, sha256, size, read_at, parts, options, state, created_at) \
+         VALUES ('small-snap', 'small', 'small.tar', repeat('0', 64), 1, now(), ARRAY['dns'], '{}', 'ready', now())",
+    )
+    .await;
+    execute(
+        &harness,
+        "INSERT INTO import_object (id, source_id, snapshot_id, kind, source_key, name, position, payload, digest, updated_at) \
+         SELECT 'small' || n, 'small', 'small-snap', 'zone', 'zone:s' || n, 's' || n, '1s' || n || chr(1) || n, \
+         jsonb_build_object('name', 's' || n), 'd', now() FROM generate_series(1, 10) n",
+    )
+    .await;
+    execute(&harness, "ANALYZE import_object").await;
+    let started = std::time::Instant::now();
+    refreshed(&harness).await;
+    let refresh = started.elapsed();
+    let timed = |label: &'static str, started: std::time::Instant| {
+        println!(
+            "PLAN-MEASURE {label} seconds={:.3}",
+            started.elapsed().as_secs_f64()
+        );
+    };
+    let started = std::time::Instant::now();
+    let small = data(
+        &harness
+            .call(
+                Who::Admin,
+                "import.object.list",
+                json!({ "scope": { "source_id": "small" }, "pageSize": 200 }),
+            )
+            .await,
+    )
+    .clone();
+    timed("list-small-source", started);
+    assert_eq!(small["total"], json!(10));
+    let started = std::time::Instant::now();
+    let first = data(
+        &harness
+            .call(
+                Who::Admin,
+                "import.object.list",
+                json!({ "scope": { "source_id": big }, "pageSize": 200 }),
+            )
+            .await,
+    )
+    .clone();
+    timed("list-big-source-first-page", started);
+    let started = std::time::Instant::now();
+    data(
+        &harness
+            .call(
+                Who::Admin,
+                "import.object.list",
+                json!({ "scope": { "source_id": big }, "pageSize": 200, "page": 50 }),
+            )
+            .await,
+    );
+    timed("list-big-source-page-50", started);
+    let id = first["data"][0]["objectId"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let started = std::time::Instant::now();
+    data(
+        &harness
+            .call(
+                Who::Admin,
+                "import.object.choose",
+                json!({ "ids": [id], "choice": "skip" }),
+            )
+            .await,
+    );
+    timed("choose-one-row", started);
     println!(
-        "PLAN-MEASURE zones={zones} users={users} seconds={:.3} {counted:?}",
-        elapsed.as_secs_f64()
+        "PLAN-MEASURE zones={zones} users={users} existing={existing} refresh seconds={:.3}",
+        refresh.as_secs_f64()
     );
     harness.finish().await;
 }

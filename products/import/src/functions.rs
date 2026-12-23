@@ -117,7 +117,7 @@ struct Checked {
 struct SourceAdd {
     #[schemars(
         length(min = 1, max = drop::NAME_MAX),
-        extend("x-keel" = json!({ "options": FILES }), "x-ui" = json!({ "control": "select" }))
+        extend("x-keel" = json!({ "options": FILES, "upload": UPLOAD }), "x-ui" = json!({ "control": "select" }))
     )]
     name: String,
     #[serde(default = "default_parts")]
@@ -501,6 +501,7 @@ async fn store_objects(
         .task()
         .ok_or_else(|| KeelError::internal(ERROR_INLINE))?;
     let tx = call.tx()?;
+    plan::lock(tx, &opened.source).await?;
     task.progress(1, Some(2), Some(PROGRESS_STORE)).await?;
     let target = Target {
         source: &opened.source,
@@ -525,6 +526,7 @@ async fn store_objects(
         return Err(task.cancelled());
     }
     let gone = store::mark_gone(tx, &target, &head.complete).await?;
+    store::analyse(tx).await?;
     store::flavour(tx, &opened.source, &head.flavour).await?;
     task.log(&format!(
         "stored {objects} object(s): {} user(s), {} zone(s), {} replica(s), {} record(s); {gone} gone",
@@ -661,11 +663,6 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("warnings", ColumnType::Number))
             .column(Column::new("lastRun", ColumnType::Datetime))
             .action(Action::new("add", ActionRole::New).screen(ADD).icon("plus"))
-            .action(
-                Action::new("upload", ActionRole::Upload)
-                    .screen(UPLOAD)
-                    .icon("upload"),
-            )
             .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)

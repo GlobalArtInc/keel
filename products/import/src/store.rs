@@ -27,15 +27,16 @@ const GONE: &str = "UPDATE import_object SET action = 'gone', updated_at = $3 \
      WHERE source_id = $1 AND kind = ANY($4) AND snapshot_id IS DISTINCT FROM $2 \
      AND action IS DISTINCT FROM 'gone'";
 const UPSERT_HEAD: &str = "INSERT INTO import_object \
-     (id, source_id, snapshot_id, kind, source_key, parent_key, name, records, payload, digest, problems, updated_at) \
-     VALUES ";
+     (id, source_id, snapshot_id, kind, source_key, parent_key, name, records, payload, digest, problems, \
+     updated_at, position) VALUES ";
 const UPSERT_TAIL: &str = " ON CONFLICT (source_id, kind, source_key) DO UPDATE SET \
      snapshot_id = EXCLUDED.snapshot_id, name = EXCLUDED.name, problems = EXCLUDED.problems, \
-     action = NULL, updated_at = EXCLUDED.updated_at";
+     action = NULL, updated_at = EXCLUDED.updated_at, \
+     position = left(EXCLUDED.position, -26) || import_object.id";
 const TAKE_PARENT: &str = ", parent_key = EXCLUDED.parent_key";
 const TAKE_PAYLOAD: &str = ", records = EXCLUDED.records, payload = EXCLUDED.payload, \
      digest = EXCLUDED.digest";
-const SLOTS: usize = 12;
+const SLOTS: usize = 13;
 const SUMMARY: &str = "SELECT s.id, \
      (SELECT n.read_at FROM import_snapshot n WHERE n.source_id = s.id AND n.state = 'ready' \
         ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS read_at, \
@@ -53,6 +54,7 @@ const SUMMARY: &str = "SELECT s.id, \
      FROM import_source s LEFT JOIN LATERAL (SELECT started_at, state FROM import_run \
         WHERE source_id = s.id ORDER BY started_at DESC, id DESC LIMIT 1) r ON true \
      WHERE s.id = ANY($1)";
+const ANALYSE: &str = "ANALYZE import_object";
 const FILES: &str = "SELECT n.file, n.size, array_agg(n.sha256) AS digests FROM import_snapshot n \
      WHERE n.source_id = $1 AND NOT EXISTS (SELECT 1 FROM import_snapshot m \
         WHERE m.file = n.file AND m.source_id <> $1) \
@@ -129,6 +131,15 @@ pub(crate) struct Target<'a> {
     pub(crate) now: DateTime<Utc>,
 }
 
+fn position_of(kind: &str, name: &str) -> String {
+    let rank = match kind {
+        crate::intake::KIND_ZONE => '1',
+        crate::intake::KIND_REPLICA => '2',
+        _ => '3',
+    };
+    format!("{rank}{}\u{1}", name.to_lowercase())
+}
+
 pub(crate) async fn upsert(db: &Db, target: &Target<'_>, objects: Vec<Object>) -> Result<()> {
     let (read, unread): (Vec<Object>, Vec<Object>) =
         objects.into_iter().partition(|object| object.payload_read);
@@ -154,7 +165,7 @@ async fn upsert_some(
         let base = index * SLOTS;
         let slot = |at: usize| format!("${}", base + at);
         sql.push_str(&format!(
-            "({}, {}, {}, {}, {}, {}, {}, {}, {}::jsonb, {}, {}::jsonb, {})",
+            "({}, {}, {}, {}, {}, {}, {}, {}, {}::jsonb, {}, {}::jsonb, {}, {}::text || {})",
             slot(1),
             slot(2),
             slot(3),
@@ -166,8 +177,11 @@ async fn upsert_some(
             slot(9),
             slot(10),
             slot(11),
-            slot(12)
+            slot(12),
+            slot(13),
+            slot(1)
         ));
+        let position = position_of(object.kind, &object.name);
         values.extend([
             Id::generate().to_string().into(),
             target.source.into(),
@@ -181,6 +195,7 @@ async fn upsert_some(
             object.digest.into(),
             object.problems.into(),
             target.now.into(),
+            position.into(),
         ]);
     }
     sql.push_str(UPSERT_TAIL);
@@ -191,6 +206,11 @@ async fn upsert_some(
         sql.push_str(TAKE_PAYLOAD);
     }
     db.execute(statement(&sql, values)).await?;
+    Ok(())
+}
+
+pub(crate) async fn analyse(db: &Db) -> Result<()> {
+    db.execute_unprepared(ANALYSE).await?;
     Ok(())
 }
 

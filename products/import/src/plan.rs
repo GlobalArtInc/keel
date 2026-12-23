@@ -1,17 +1,19 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement, Value as SqlValue};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions};
-use keel::types::ErrorCode;
+use keel::types::{EXTERNAL_MAX_LEN, EXTERNAL_PATTERN, ErrorCode};
+use regex::Regex;
 use sha2::{Digest as _, Sha256};
 
 use crate::drop::hex;
 use crate::functions::Logins;
-use crate::intake::{KIND_REPLICA, KIND_USER, KIND_ZONE, Part};
-use crate::problem::{APEX_NS_REPLACED, Stored};
+use crate::intake::{KIND_REPLICA, KIND_USER, KIND_ZONE, Part, shown};
+use crate::problem::Stored;
 use crate::zone::Severity;
 
 pub(crate) const ERROR_NOT_READY: &str = "import.error.no_plan";
@@ -24,8 +26,7 @@ const REPLICAS: &str = "dns.replica.list";
 const NAMESERVERS: &str = "dns.zone.nameservers";
 const PAGE: u64 = 200;
 const BATCH: usize = 1000;
-const LOGIN_MAX: usize = 64;
-const EXTERNAL_MAX: usize = 256;
+pub(crate) const LOGIN_MAX: usize = 64;
 const LOCALHOST: &str = "localhost";
 const ADMINISTRATOR_LEVEL: i64 = 29;
 const RESELLER_LEVEL: i64 = 17;
@@ -98,13 +99,12 @@ const OPTIONS: &str = "SELECT options FROM import_snapshot WHERE source_id = $1 
 const OBJECTS: &str = "SELECT id, kind, source_key, parent_key, name, choice, target_name, action, \
      planned_name, plan, target_id, (digest = applied_digest) AS same_digest, \
      EXISTS (SELECT 1 FROM jsonb_array_elements(problems) p WHERE p->>'severity' = 'blocker') AS blocked, \
-     (SELECT p->'params'->>'names' FROM jsonb_array_elements(problems) p \
-        WHERE p->>'key' = 'import.zone.apex_ns_replaced' LIMIT 1) AS apex, \
      CASE WHEN kind = 'user' THEN (payload->>'level')::bigint END AS level, \
      CASE WHEN kind = 'user' THEN (payload->>'active')::boolean END AS active, \
      CASE WHEN kind <> 'user' THEN payload->>'name' END AS ascii, \
      CASE WHEN kind = 'zone' THEN payload->'nameservers' END AS nameservers \
-     FROM import_object WHERE source_id = $1 AND source_key > $2 ORDER BY source_key LIMIT 1000";
+     FROM import_object WHERE source_id = $1 AND (kind, source_key) > ($2, $3) \
+     ORDER BY kind, source_key LIMIT 1000";
 const WRITE: &str = "UPDATE import_object o SET action = u.action, planned_name = NULLIF(u.planned, ''), \
      plan = u.plan::jsonb FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) \
      AS u(id, action, planned, plan) WHERE o.id = u.id AND o.source_id = $1";
@@ -147,12 +147,13 @@ pub(crate) fn identity(source_key: &str, name: &str) -> Identity {
     }
 }
 
+static EXTERNAL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(EXTERNAL_PATTERN).ok());
+
 fn fits_external(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= EXTERNAL_MAX
-        && name.bytes().all(
-            |byte| matches!(byte, b'!' | b'#'..=b'+' | b'-'..=b':' | b'<'..=b'[' | b']'..=b'~'),
-        )
+    name.len() <= EXTERNAL_MAX_LEN
+        && EXTERNAL
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(name))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -185,7 +186,6 @@ struct Row {
     choice: Choice,
     target_name: Option<String>,
     blocked: bool,
-    apex: Option<String>,
     target: Option<String>,
     same_digest: bool,
     gone: bool,
@@ -254,10 +254,6 @@ struct Nameservers {
     nameservers: Vec<String>,
 }
 
-struct Known {
-    id: String,
-}
-
 #[derive(Default)]
 struct Earlier {
     principal: Option<String>,
@@ -266,7 +262,8 @@ struct Earlier {
 
 #[derive(Default)]
 struct State {
-    principals: HashMap<String, Known>,
+    principals: HashMap<String, Vec<String>>,
+    logins: HashMap<String, String>,
     principal_ids: HashSet<String>,
     account_ids: HashSet<String>,
     earlier: HashMap<(String, String), Earlier>,
@@ -377,18 +374,22 @@ impl State {
             if wanted.contains(row.id.as_str()) {
                 state.principal_ids.insert(row.id.clone());
             }
-            if row.origin.as_deref() == Some(origin.as_str())
-                && let Some(external) = row.external_id.clone()
-            {
+            let earlier = row.origin.as_deref() == Some(origin.as_str());
+            if earlier && let Some(external) = row.external_id.clone() {
                 state
                     .earlier
                     .entry((origin.clone(), external))
                     .or_default()
                     .principal = Some(row.id.clone());
             }
+            if wanted.contains(row.id.as_str()) || earlier {
+                state.logins.insert(row.id.clone(), row.login.clone());
+            }
             state
                 .principals
-                .insert(row.login.to_lowercase(), Known { id: row.id });
+                .entry(row.login.to_lowercase())
+                .or_default()
+                .push(row.id);
         }
         let filter = json!([{ "key": "origin", "value": origin }]);
         let mut accounts = Vec::new();
@@ -452,18 +453,22 @@ impl State {
 
 async fn load(db: &Db, source: &str) -> Result<Vec<Row>> {
     let mut rows = Vec::new();
-    let mut after = String::new();
+    let mut after = (String::new(), String::new());
     loop {
         let page = db
             .query_all(statement(
                 OBJECTS,
-                vec![source.into(), after.clone().into()],
+                vec![
+                    source.into(),
+                    after.0.clone().into(),
+                    after.1.clone().into(),
+                ],
             ))
             .await?;
         let Some(last) = page.last() else {
             return Ok(rows);
         };
-        after = last.try_get("", "source_key")?;
+        after = (last.try_get("", "kind")?, last.try_get("", "source_key")?);
         for row in &page {
             rows.push(read_row(row)?);
         }
@@ -499,7 +504,6 @@ fn read_row(row: &keel::sdk::sea_orm::QueryResult) -> Result<Row> {
         },
         target_name: row.try_get("", "target_name")?,
         blocked: row.try_get("", "blocked")?,
-        apex: row.try_get("", "apex")?,
         target: row.try_get("", "target_id")?,
         same_digest: row
             .try_get::<Option<bool>>("", "same_digest")?
@@ -585,7 +589,9 @@ impl<'a> Planner<'a> {
                 .as_deref()
                 .and_then(|key| self.by_key.get(key).copied());
             while let Some(current) = at {
-                if self.needed[current] {
+                if self.needed[current]
+                    || self.rows[current].level.unwrap_or(0) >= ADMINISTRATOR_LEVEL
+                {
                     break;
                 }
                 self.needed[current] = true;
@@ -694,7 +700,8 @@ impl<'a> Planner<'a> {
         {
             blocked = true;
             problems.push(
-                Stored::new(Severity::Blocker, PARENT_REFUSED).param("parent", &rows[parent].name),
+                Stored::new(Severity::Blocker, PARENT_REFUSED)
+                    .param("parent", shown(&rows[parent].name)),
             );
         }
         if level >= RESELLER_LEVEL {
@@ -711,18 +718,19 @@ impl<'a> Planner<'a> {
             .target
             .as_deref()
             .filter(|target| state.principal_ids.contains(*target)));
+        let present = own_principal.and_then(|id| state.logins.get(id).map(String::as_str));
         let mut planned = None;
         if !blocked {
             if self.options.logins == Logins::NoLogin {
                 planned = Some(row.name.clone());
             } else {
-                match self.login(row, own_principal) {
+                match self.login(row, own_principal, present) {
                     Login::Free(login) => planned = Some(login),
                     Login::Renamed(login) => {
                         problems.push(
                             Stored::new(Severity::Warning, LOGIN_TAKEN)
-                                .param("name", &row.name)
-                                .param("login", &login),
+                                .param("name", shown(&row.name))
+                                .param("login", shown(&login)),
                         );
                         planned = Some(login);
                     }
@@ -741,9 +749,17 @@ impl<'a> Planner<'a> {
         {
             self.taken.insert(login.to_lowercase());
         }
+        let changed_login = match (present, planned.as_deref()) {
+            (Some(present), Some(planned)) => present != planned,
+            _ => false,
+        };
         let applied = self.applied(row);
         let action = if applied {
-            if row.same_digest { UNCHANGED } else { UPDATE }
+            if row.same_digest && !changed_login {
+                UNCHANGED
+            } else {
+                UPDATE
+            }
         } else if earlier.is_some() {
             problems.push(Stored::new(Severity::Info, USER_EARLIER));
             UPDATE
@@ -764,18 +780,23 @@ impl<'a> Planner<'a> {
         }
     }
 
-    fn login(&self, row: &Row, own: Option<&str>) -> Login {
+    fn login(&self, row: &Row, own: Option<&str>, present: Option<&str>) -> Login {
         let chosen = row.choice == Choice::Rename;
+        if !chosen && let Some(present) = present {
+            return Login::Free(present.to_owned());
+        }
         let wanted = if chosen {
             row.target_name.clone().unwrap_or_default()
         } else {
             row.name.clone()
         };
-        let length = wanted.chars().count();
-        if length == 0 || length > LOGIN_MAX {
+        if !valid_login(&wanted) {
             return Login::Refused(
                 Stored::new(Severity::Blocker, LOGIN_INVALID).param("limit", LOGIN_MAX),
             );
+        }
+        if present == Some(wanted.as_str()) {
+            return Login::Free(wanted);
         }
         let taken = |candidate: &str| {
             let lowered = candidate.to_lowercase();
@@ -784,14 +805,14 @@ impl<'a> Planner<'a> {
                     .state
                     .principals
                     .get(&lowered)
-                    .is_some_and(|known| Some(known.id.as_str()) != own)
+                    .is_some_and(|ids| ids.iter().any(|id| Some(id.as_str()) != own))
         };
         if !taken(&wanted) {
             return Login::Free(wanted);
         }
         if chosen {
             return Login::Refused(
-                Stored::new(Severity::Blocker, LOGIN_CHOSEN_TAKEN).param("login", &wanted),
+                Stored::new(Severity::Blocker, LOGIN_CHOSEN_TAKEN).param("login", shown(&wanted)),
             );
         }
         let mut number = 1_u64;
@@ -815,7 +836,7 @@ impl<'a> Planner<'a> {
             Some(at) if self.standing[at] == Standing::Refused => {
                 problems.push(
                     Stored::new(Severity::Blocker, ZONE_OWNER_REFUSED)
-                        .param("owner", &self.rows[at].name),
+                        .param("owner", shown(&self.rows[at].name)),
                 );
                 true
             }
@@ -904,7 +925,7 @@ impl<'a> Planner<'a> {
             blocked = true;
             problems.push(Stored::new(Severity::Blocker, ZONE_REPLICA_EXISTS));
         }
-        if !servers.is_empty() {
+        if !servers.is_empty() && !row.nameservers.is_empty() {
             let mut source: Vec<String> =
                 row.nameservers.iter().map(|name| lowered(name)).collect();
             let mut here: Vec<String> = servers.iter().map(|name| lowered(name)).collect();
@@ -913,14 +934,15 @@ impl<'a> Planner<'a> {
             here.sort();
             here.dedup();
             if source != here {
+                let mut old: Vec<String> = row.nameservers.iter().map(|name| shown(name)).collect();
+                old.sort();
+                old.dedup();
                 problems.push(
                     Stored::new(Severity::Warning, ZONE_NAMESERVERS)
-                        .param("nameservers", servers.join(", ")),
+                        .param("old", old.join(", "))
+                        .param("new", servers.join(", ")),
                 );
             }
-        }
-        if let Some(names) = &row.apex {
-            problems.push(Stored::new(Severity::Info, APEX_NS_REPLACED).param("names", names));
         }
         self.settle(row, blocked, problems)
     }
@@ -950,6 +972,11 @@ impl<'a> Planner<'a> {
         problems.push(Stored::new(Severity::Warning, REPLICA_TRANSFER));
         self.settle(row, blocked, problems)
     }
+}
+
+pub(crate) fn valid_login(login: &str) -> bool {
+    let length = login.chars().count();
+    (1..=LOGIN_MAX).contains(&length) && !login.trim().is_empty()
 }
 
 enum Login {

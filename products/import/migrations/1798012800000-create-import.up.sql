@@ -51,6 +51,7 @@ CREATE TABLE import_object (
     source_key     TEXT NOT NULL,
     parent_key     TEXT,
     name           TEXT NOT NULL,
+    position       TEXT COLLATE "C" NOT NULL,
     records        INT,
     payload        JSONB NOT NULL,
     sealed         TEXT,
@@ -72,6 +73,7 @@ CREATE TABLE import_object (
     UNIQUE (source_id, kind, source_key)
 );
 
+CREATE INDEX import_object_position ON import_object (source_id, position);
 CREATE INDEX import_object_snapshot ON import_object (snapshot_id);
 CREATE INDEX import_object_run ON import_object (run_id);
 CREATE INDEX import_object_created_by_run ON import_object (created_by_run);
@@ -94,10 +96,7 @@ CREATE FUNCTION import_effective(problems JSONB, plan JSONB, action TEXT) RETURN
 LANGUAGE sql IMMUTABLE AS $$
     SELECT CASE
         WHEN action IN ('skipped', 'not_carried', 'gone') THEN plan
-        ELSE coalesce(
-            (SELECT jsonb_agg(p) FROM jsonb_array_elements(problems) p
-             WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(plan) q WHERE q->>'key' = p->>'key')),
-            '[]'::jsonb) || plan
+        ELSE problems || plan
     END
 $$;
 
@@ -111,28 +110,19 @@ LANGUAGE sql IMMUTABLE AS $$
 $$;
 
 CREATE VIEW import_plan AS
-WITH shown AS (
-    SELECT o.id, o.source_id, o.kind, o.name, o.planned_name, o.records, o.choice, o.action, o.problems,
-           import_effective(o.problems, o.plan, o.action) AS effective,
-           (CASE o.kind WHEN 'zone' THEN '1' WHEN 'replica' THEN '2' ELSE '3' END
-               || lower(o.name) || chr(1) || o.id) COLLATE "C" AS position
-    FROM import_object o
-), rows AS (
-    SELECT s.id, s.source_id, s.id AS object_id, s.position, s.kind, s.name, s.planned_name, s.records,
-           s.choice, s.action,
-           jsonb_path_query_array(s.effective, '$[*] ? (!(exists(@.record)))') AS changes
-    FROM shown s
-    UNION ALL
-    SELECT s.id || '.' || r.ordinal, s.source_id, s.id,
-           s.position || chr(2) || lpad(r.ordinal::text, 9, '0'), 'record',
-           (r.problem->'record'->>'name') || ' ' || (r.problem->'record'->>'type'),
-           NULL, NULL, NULL,
-           CASE WHEN s.action IN ('gone', 'skipped') THEN s.action ELSE 'not_carried' END,
-           CASE WHEN s.action IN ('gone', 'skipped') THEN '[]'::jsonb ELSE jsonb_build_array(r.problem) END
-    FROM shown s,
-         LATERAL jsonb_array_elements(s.problems) WITH ORDINALITY AS r(problem, ordinal)
-    WHERE r.problem ? 'record'
-)
-SELECT id, source_id, object_id, position, kind, name, planned_name, records, choice, action,
-       import_severity(changes) AS severity, changes
-FROM rows;
+SELECT o.id, o.source_id, o.id AS object_id, o.position, o.kind, o.name, o.planned_name, o.records,
+       o.choice, o.action,
+       import_severity(c.changes) AS severity, c.changes
+FROM import_object o,
+     LATERAL (SELECT jsonb_path_query_array(import_effective(o.problems, o.plan, o.action),
+                                            '$[*] ? (!(exists(@.record)))') AS changes) c
+UNION ALL
+SELECT o.id || '.' || r.ordinal, o.source_id, o.id, o.position || chr(2) || lpad(r.ordinal::text, 9, '0'),
+       'record', (r.problem->'record'->>'name') || ' ' || (r.problem->'record'->>'type'),
+       NULL, NULL, NULL,
+       CASE WHEN o.action IN ('gone', 'skipped') THEN o.action ELSE 'not_carried' END,
+       CASE WHEN o.action IN ('gone', 'skipped') THEN NULL ELSE r.problem->>'severity' END,
+       CASE WHEN o.action IN ('gone', 'skipped') THEN '[]'::jsonb ELSE jsonb_build_array(r.problem) END
+FROM import_object o,
+     LATERAL jsonb_array_elements(o.problems) WITH ORDINALITY AS r(problem, ordinal)
+WHERE r.problem ? 'record';

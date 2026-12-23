@@ -21,7 +21,6 @@ pub(crate) const RECORDS_UNREADABLE: &str = "import.zone.records_unreadable";
 pub(crate) const MASTERS_TRUNCATED: &str = "import.zone.masters_truncated";
 pub(crate) const DROPPED_ROWS: &str = "import.dropped.rows";
 pub(crate) const DROPPED_VALUES: &str = "import.dropped.values";
-pub(crate) const APEX_NS_REPLACED: &str = "import.zone.apex_ns_replaced";
 const RECORD_VALUE_MAX: usize = 1024;
 const RECORD_PROBLEMS: [&str; 7] = [
     "record_type_unsupported",
@@ -83,7 +82,24 @@ fn cut(text: &str) -> String {
     format!("{}\u{2026}", text.get(..end).unwrap_or_default())
 }
 
-fn record_of(found: &Problem) -> Option<Record> {
+fn full_name(relative: &str, zone: &str) -> String {
+    if relative == "@" || relative.is_empty() {
+        return zone.to_owned();
+    }
+    let labels: Vec<String> = relative
+        .split('.')
+        .map(|label| {
+            if label.len() > 4 && label[..4].eq_ignore_ascii_case("xn--") {
+                idna::domain_to_unicode(label).0
+            } else {
+                label.to_owned()
+            }
+        })
+        .collect();
+    format!("{}.{zone}", labels.join("."))
+}
+
+fn record_of(found: &Problem, zone: &str) -> Option<Record> {
     if !RECORD_PROBLEMS.contains(&found.key) {
         return None;
     }
@@ -100,7 +116,7 @@ fn record_of(found: &Problem) -> Option<Record> {
         _ => param("type"),
     };
     Some(Record {
-        name: param("name").to_owned(),
+        name: full_name(param("name"), zone),
         kind: kind.to_owned(),
         value: cut(param("value")),
     })
@@ -121,12 +137,12 @@ impl Stored {
         self
     }
 
-    pub(crate) fn of_zone(found: &Problem) -> Self {
+    pub(crate) fn of_zone(found: &Problem, zone: &str) -> Self {
         Self {
             severity: found.severity,
             key: format!("{ZONE_PREFIX}.{}", found.key),
             params: found.params.clone(),
-            record: record_of(found),
+            record: record_of(found, zone),
         }
     }
 }

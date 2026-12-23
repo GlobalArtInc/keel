@@ -420,13 +420,6 @@ impl Planner {
         let soa = self.planned_soa();
         self.nameservers.sort();
         self.nameservers.dedup();
-        if !self.nameservers.is_empty() {
-            self.problems.push_zone(
-                Severity::Warning,
-                "apex_ns_replaced",
-                vec![("names", self.nameservers.join(", "))],
-            );
-        }
         PlannedZone {
             name: self.zone.ascii,
             unicode: self.zone.unicode,
