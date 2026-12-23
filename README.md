@@ -178,7 +178,7 @@ with `#[cfg(feature = ...)]` on the modules it needs, so a test is skipped when 
 job `rehearsal` proves that the `dns` module crates build and pass their tests when `bin/keel` takes
 them from a git revision instead of the workspace, and that a module crate reaching another
 workspace path is refused. The Build workflow builds the musl release of the binary with the
-frontend, measures it with `hack/check-size.sh` against the cap of 42,000,000 bytes in
+frontend, measures it with `hack/check-size.sh` against the cap of 45,000,000 bytes in
 `hack/size-cap` after `hack/check-size-test.sh` has proven the check, and uploads it as an artifact, after `keel-dev i18n pull` has
 refreshed the dictionaries when the translation token is present; `release.yml` publishes an
 annotated `keel-v*` tag to the release channel behind `https://dl.globalart.hu/keel/`, and
