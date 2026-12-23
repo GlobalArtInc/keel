@@ -354,10 +354,15 @@ pub(crate) async fn lock_names<C: ConnectionTrait>(tx: &C, names: &[String]) -> 
     if names.is_empty() {
         return Ok(());
     }
+    let mut locked: BTreeSet<String> = names.iter().cloned().collect();
+    for name in names {
+        locked.extend(parents(name));
+    }
+    let locked: Vec<String> = locked.into_iter().collect();
     tx.query_one(Statement::from_sql_and_values(
         DbBackend::Postgres,
         LOCK_NAMES,
-        [names.to_vec().into()],
+        [locked.into()],
     ))
     .await?;
     Ok(())

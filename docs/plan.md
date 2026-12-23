@@ -7719,12 +7719,18 @@ per primary rendered `0640 root:bind`, and the rules of zones counting a replica
 root account, all as the design names them. `dns-zones` gains `keel-client` and the settings
 `replica_dir` and `query_address` of `DnsConfig`. A manual primary serves the replicas an
 administrator adds by hand. The menu nodes `dns/replicas` and `dns/primaries` and their texts come
-with it. Risky: values from another installation become configuration that `named` reads as root;
-written by `coder-opus`, effort `xhigh`.
+with it. A refusal of the primary, `dns.secondary.error.unknown` included, keeps the replicas served;
+an administrator ends a copy by deleting the primary or the link. A file that turns bad later leaves
+the index and the local zones apply. In the files of 11b it changes three things on the primary
+side: a line of the check saying a zone loaded no longer names that zone as broken, the lookup of a
+nameserver gives up after 3 seconds rather than 5, and an installation without the `peers` module
+removes no server. Risky: values from another installation become configuration that `named` reads
+as root; written by `coder-opus`, effort `xhigh`.
 
 **Touches.** `products/dns/crates/dns-zones/` (`Cargo.toml`, a migration, new `src/primary.rs`,
 `src/replica.rs` and `src/sync.rs`, `src/functions.rs` for the rules of names, `src/config.rs`,
-`templates/bind/`, `i18n/`), `products/dns/tests/dns/`.
+`src/bind.rs`, `src/secondary.rs`, `src/tsig.rs`, `templates/bind/`, `i18n/`),
+`products/dns/tests/dns/`.
 
 **Out of scope.** The `SOA` reader and the problems (11d); `dns-peer`.
 
@@ -7737,13 +7743,21 @@ written by `coder-opus`, effort `xhigh`.
   `of_two_primaries_naming_one_zone_the_first_keeps_it`,
   `a_customer_cannot_create_a_zone_named_like_or_inside_a_replica`,
   `a_zone_gone_from_the_pull_loses_its_replica`,
-  `a_primary_that_removed_the_secondary_takes_its_replicas_with_it`,
+  `a_primary_that_removed_the_secondary_keeps_its_replicas_until_the_primary_is_deleted`, which proves
+  on the primary that the old key leaves the index and on the secondary that the problem is raised
+  and that the replicas go when the administrator deletes the primary,
+  `a_refusal_of_the_primary_other_than_an_unknown_server_keeps_the_replicas`,
+  `without_the_feature_the_secondary_keeps_serving_and_does_not_call_the_primary`,
+  `an_answer_asked_under_a_digest_the_row_no_longer_holds_is_dropped_and_its_zones_are_not_audited`,
+  `a_key_name_another_primary_holds_fails_the_sync_with_the_error_of_the_module`,
+  `a_read_only_token_cannot_sync_a_primary`,
+  `a_primary_file_that_turns_bad_leaves_the_index_and_lets_the_rest_apply`,
   `an_unreachable_primary_keeps_its_replicas_served`,
   `a_replica_file_refused_by_the_check_keeps_the_previous_one`,
   `a_manual_primary_serves_the_replicas_an_administrator_adds` and
   `a_linked_primary_refuses_a_replica_by_hand`;
 - in the tests of `dns-zones`: `the_replica_file_renders_one_statement_per_accepted_zone_and_nothing_else`,
-  a bounded property test over names, addresses, key names and secrets.
+  a bounded property test over names, addresses, key names of one label or more and secrets.
 
 ### 11d. The health of secondary servers
 
@@ -7759,12 +7773,18 @@ lists show `loaded`, `seenAt` and `behind`. Risky: a parser of packets; written 
 
 **Acceptance.**
 
-- in the tests of `dns-zones`: `the_soa_reader_takes_only_the_authoritative_answer_to_its_own_question`
-  and a bounded property test that no input makes it panic or read past the packet;
+- in the tests of `dns-zones`: `the_soa_reader_takes_only_the_authoritative_answer_to_its_own_question`,
+  `a_serial_is_behind_in_the_arithmetic_of_rfc_1982` and a bounded property test that no input makes
+  it panic or read past the packet;
 - under `products/dns/tests/`: `a_replica_behind_for_fifteen_minutes_raises_a_problem_and_clears_it`,
   `a_primary_failing_for_ten_minutes_raises_a_problem`,
   `the_pull_stamps_the_secondary_with_what_it_reports`,
-  `a_secondary_unseen_for_ten_minutes_raises_a_problem`.
+  `a_secondary_unseen_for_ten_minutes_raises_a_problem`,
+  `held_replicas_raise_one_problem_per_primary`,
+  `a_dead_bind_ends_the_run_quickly_and_marks_the_copies` and
+  `the_output_of_a_refused_check_is_masked_where_it_is_kept`;
+- a bind 9.20 on a free port of `127.0.0.1` serving one zone gives its serial to the reader and
+  nothing for a zone it does not serve.
 
 ### 11e. Secondary servers on two machines
 
@@ -7778,8 +7798,10 @@ authoritatively by the secondary's named with the primary's serial; `change` add
 primary and finds the new serial on the secondary within 10 seconds, which only a signed NOTIFY
 gives; `refused` finds a transfer from either machine without the key refused and a recursive query
 from the other machine refused; `conflict`, `suspend`, `rotate` and `delete` prove the hold, the
-removal of a suspended zone, a rotation without a gap in answers, and the revocation with the
-replicas gone and the `NS` of the primary's zones without the secondary. Run on Debian 13 (bind
+removal of a suspended zone, a rotation without a gap in answers, and the revocation: `delete` on
+the primary finds a transfer with the old key refused and the `NS` of the primary's zones without
+the secondary, `dns.primary.failed` raised on the secondary, and the replicas gone once the
+administrator deletes the primary on the secondary. Run on Debian 13 (bind
 9.20) and on Debian 12 (bind 9.18). `docs/operator/README.md` gains the section on secondary
 servers, checked by `hack/check-docs.sh`.
 

@@ -4,7 +4,9 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::futures::{StreamExt, stream};
-use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
+use keel::sdk::sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
+};
 use keel::sdk::system::{Caller, CallerOptions, PeerLink};
 use keel::sdk::{serde_json, tokio};
 use keel::types::ErrorCode;
@@ -13,8 +15,10 @@ use keel_system::cron::api::{CronJob, JobRun, JobRunExt, owner};
 
 use crate::bind::BindProvider;
 use crate::primary::{self, APPLY, ApplyKey, ApplyZone, Change, PrimaryApply};
+use crate::problems::BEHIND_FOR;
 use crate::replica;
-use crate::secondary::FEATURE;
+use crate::secondary::{FEATURE, MAX_BEHIND};
+use crate::soa::{self, Question};
 use crate::transfer::{EVERY_MINUTE, KeyName};
 use crate::tsig::{ALGORITHM, LINKED, TsigSecret};
 
@@ -37,8 +41,17 @@ const VALUE_CAP: usize = 256;
 const KEY_CAP: usize = 100;
 const TIMED_OUT: &str = "the primary did not answer in time";
 const NO_ADDRESS: &str = "the link has no address";
-const STAMP_SYNCED: &str = "UPDATE dns_primary SET synced_at = $2, failed_at = NULL WHERE id = $1";
+const STAMP_SYNCED: &str = "UPDATE dns_primary SET synced_at = $2, failed_at = NULL, \
+     error = CASE WHEN failed_at IS NULL THEN error END WHERE id = $1";
 const STAMP_FAILED: &str = "UPDATE dns_primary SET failed_at = $2, error = $3 WHERE id = $1";
+const BEHIND: &str = "SELECT name FROM dns_replica WHERE primary_id = $1 AND state = 'active' \
+     AND behind_since <= $2 ORDER BY behind_since, name LIMIT $3";
+const MEASURED: &str = "UPDATE dns_replica r SET loaded = f.loaded, \
+     behind_since = CASE WHEN f.behind THEN coalesce(r.behind_since, $2) END \
+     FROM jsonb_to_recordset($1::jsonb) AS f(id text, serial bigint, loaded bigint, behind boolean) \
+     WHERE r.id = f.id AND r.state = 'active' AND r.serial IS NOT DISTINCT FROM f.serial";
+const UNMEASURED: &str = "UPDATE dns_replica SET loaded = NULL, behind_since = NULL \
+     WHERE state <> 'active' AND (loaded IS NOT NULL OR behind_since IS NOT NULL)";
 
 pub(crate) struct Full {
     pub(crate) key: KeyName,
@@ -63,7 +76,6 @@ struct Wire {
 
 pub(crate) enum Fetched {
     Answer(Answer),
-    Revoked,
     Failed(KeelError),
 }
 
@@ -134,13 +146,15 @@ async fn run_sync(bind: &BindProvider, run: &JobRun) -> Result<()> {
                     .map(|(order, row)| {
                         let db = &db;
                         async move {
-                            let fetched = match linked_of(&row) {
-                                Ok(peer) => match links.link(peer, db).await {
-                                    Ok(Some(link)) => fetch(&link, row.digest.as_deref()).await,
+                            let fetched = match (linked_of(&row), behind(db, &row.id, now).await) {
+                                (Ok(peer), Ok(behind)) => match links.link(peer, db).await {
+                                    Ok(Some(link)) => {
+                                        fetch(&link, row.digest.as_deref(), &behind).await
+                                    }
                                     Ok(None) => Fetched::Failed(unreachable("", NO_ADDRESS)),
                                     Err(error) => Fetched::Failed(error),
                                 },
-                                Err(error) => Fetched::Failed(error),
+                                (Err(error), _) | (_, Err(error)) => Fetched::Failed(error),
                             };
                             (order, row, fetched)
                         }
@@ -156,23 +170,98 @@ async fn run_sync(bind: &BindProvider, run: &JobRun) -> Result<()> {
             }
         }
     }
-    bind.settle_replicas(&db, &request, now, &[]).await?;
-    failed.map_or(Ok(()), Err)
+    let settled = bind.settle_replicas(&db, &request, now, &[]).await;
+    let measured = if bind.allows(FEATURE)? {
+        measure(bind, &db, now).await
+    } else {
+        Ok(())
+    };
+    settled?;
+    if let Some(error) = failed {
+        return Err(error);
+    }
+    measured
 }
 
-pub(crate) async fn fetch(link: &PeerLink, digest: Option<&str>) -> Fetched {
+pub(crate) async fn behind(db: &Db, primary: &str, now: DateTime<Utc>) -> Result<Vec<String>> {
+    let limit = i64::try_from(MAX_BEHIND).unwrap_or(i64::MAX);
+    let mut names = Vec::new();
+    for found in db
+        .query_all(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            BEHIND,
+            [primary.into(), (now - BEHIND_FOR).into(), limit.into()],
+        ))
+        .await?
+    {
+        names.push(found.try_get("", "name")?);
+    }
+    Ok(names)
+}
+
+async fn measure(bind: &BindProvider, db: &Db, now: DateTime<Utc>) -> Result<()> {
+    let address = bind.query_address()?;
+    let rows = replica::row::Entity::find()
+        .filter(replica::row::Column::State.eq(replica::ACTIVE))
+        .order_by_asc(replica::row::Column::Name)
+        .all(db)
+        .await?;
+    let mut questions = Vec::with_capacity(rows.len());
+    let mut serials = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let question = replica::is_name(&row.name)
+            .then(|| Question::of(&row.name))
+            .flatten()
+            .ok_or_else(|| replica::stored(&row.id))?;
+        let serial = row
+            .serial
+            .map(u32::try_from)
+            .transpose()
+            .map_err(|_| replica::stored(&row.id))?;
+        questions.push(question);
+        serials.push(serial);
+    }
+    let found = soa::loaded(address, &questions).await?;
+    let changed: Vec<Value> = rows
+        .iter()
+        .zip(serials)
+        .zip(found)
+        .filter_map(|((row, serial), loaded)| {
+            let behind = soa::behind(loaded, serial);
+            let loaded = loaded.map(i64::from);
+            (loaded != row.loaded || behind != row.behind_since.is_some()).then(|| {
+                json!({ "id": row.id, "serial": row.serial, "loaded": loaded, "behind": behind })
+            })
+        })
+        .collect();
+    if !changed.is_empty() {
+        db.execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            MEASURED,
+            [Value::Array(changed).into(), now.into()],
+        ))
+        .await?;
+    }
+    db.execute(Statement::from_string(DbBackend::Postgres, UNMEASURED))
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn fetch(link: &PeerLink, digest: Option<&str>, behind: &[String]) -> Fetched {
     let client = match client_of(link) {
         Ok(client) => client,
         Err(error) => return Fetched::Failed(error),
     };
-    let mut params = json!({ "behind": [] });
+    let mut params = json!({ "behind": behind });
     if let Some(digest) = digest {
         params["digest"] = json!(digest);
     }
     let called = tokio::time::timeout(TIMEOUT, client.call::<Wire>(PULL, params).send()).await;
     match called {
         Err(_) => Fetched::Failed(unreachable(client.base(), TIMED_OUT)),
-        Ok(Err(Error::Refused(refusal))) if refusal.key() == UNKNOWN => Fetched::Revoked,
+        Ok(Err(Error::Refused(refusal))) if refusal.key() == UNKNOWN => {
+            Fetched::Failed(KeelError::with_key(ErrorCode::Peer, UNKNOWN))
+        }
         Ok(Err(error)) => Fetched::Failed(mapped(client.base(), error)),
         Ok(Ok(answer)) => {
             let wire = answer.data;
@@ -208,17 +297,13 @@ pub(crate) async fn settle(
                 Ok(())
             }
         }
-        Fetched::Revoked => {
-            applier.apply(&change(row, Change::Revoked)?).await?;
-            Err(KeelError::with_key(ErrorCode::Peer, UNKNOWN))
-        }
         Fetched::Failed(error) => Err(error),
     };
     match outcome {
         Ok(()) => stamp(db, STAMP_SYNCED, &row.id, now, None).await,
         Err(error) if error.code() == ErrorCode::NotFound && error.key() == NOT_FOUND => Ok(()),
         Err(error) => {
-            stamp(db, STAMP_FAILED, &row.id, now, Some(error.key())).await?;
+            stamp(db, STAMP_FAILED, &row.id, now, Some(&stored_key(&error))).await?;
             Err(error)
         }
     }
@@ -284,6 +369,8 @@ pub(crate) fn accept(
 
 fn pulled(row: &primary::row::Model, digest: String, full: Full) -> Result<PrimaryApply> {
     Ok(PrimaryApply {
+        asked: row.digest.clone(),
+        count: Some(full.zones.len()),
         digest: Some(digest),
         key: Some(ApplyKey {
             name: full.key.as_str().to_owned(),
@@ -304,6 +391,8 @@ fn change(row: &primary::row::Model, change: Change) -> Result<PrimaryApply> {
     Ok(PrimaryApply {
         id: row.id.parse().map_err(|_| primary::stored(&row.id))?,
         change,
+        asked: None,
+        count: None,
         digest: None,
         key: None,
         zones: None,
@@ -361,6 +450,15 @@ async fn stamp(
     ))
     .await?;
     Ok(())
+}
+
+fn stored_key(error: &KeelError) -> String {
+    error
+        .to_call_error()
+        .fields
+        .into_iter()
+        .find_map(|field| field.key)
+        .unwrap_or_else(|| error.key().to_owned())
 }
 
 fn refused(field: &str, value: &str) -> KeelError {

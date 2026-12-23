@@ -1,6 +1,8 @@
 mod backup;
 mod editions;
+mod health;
 mod history;
+mod named;
 mod records;
 mod replicas;
 mod report;

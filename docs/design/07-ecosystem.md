@@ -1189,10 +1189,13 @@ SHA-256 of the secret and the sorted lines, and when the caller sends the digest
 is `{ digest }` alone; `secret` is a `once` field. More than 10 000 zones answer
 `409 dns.secondary.error.too_many`, which keeps the answer under the 8 MiB `keel-client` reads
 before it parses (10 000 names of 253 characters come to less than 3 MiB).
-The pull makes one write, the bookkeeping of its own row: `seen_at` and `behind`, the names the
-secondary reports behind (at most 100), in one statement on its connection outside any transaction,
-with no event and no audit record, since a heartbeat once a minute is not a change of the
-configuration.
+Every pull that is answered, with `{ digest }` alone too, makes one write, the bookkeeping of its own
+row: `seen_at`, now, and `behind`, the names the secondary reports behind, in one statement on its
+connection outside any transaction, with no event and no audit record, since a heartbeat once a
+minute is not a change of the configuration. `behind` comes from another installation: the schema
+takes at most 100 names passing the `domain` check, and the handler, before it reads or writes
+anything, refuses more than 100 or a name that is not in lower case as a validation error on
+`behind` or `behind[i]` (`dns.secondary.error.behind`); a refused pull stamps nothing.
 
 **On the secondary.** `dns_primary(id, label, peer_id, addresses, key_name, key_algorithm, key_enc,
 digest, synced_at, failed_at, error, created_at, updated_at)` is a server this installation copies from. A
@@ -1210,24 +1213,36 @@ administrators', and the rules of zones count a replica that is not held as a zo
 account, so `dns.zone.create`,
 `dns.zone.check` and `dns.zone.claim` refuse a name equal to a replica (`dns.zone.error.exists`) and,
 below administrator level, a name inside one (`dns.zone.error.inside_foreign_zone`); the creation of
-a zone, the creation of a replica and the sync take a transaction lock on the name, a
-`pg_advisory_xact_lock` on one of 1024 buckets of the name's hash so that an answer of 10 000 names
-stays inside the lock table, so none races another. A replica
+a zone, the creation of a replica and the sync take a transaction lock on every name they write and
+on each of its parent names, a `pg_advisory_xact_lock` on one of 1024 buckets of the name's hash so
+that an answer of 10 000 names stays inside the lock table, all of them once per transaction in one
+statement in the order of the buckets and before the first write, so none races another and a zone
+inside a copy and the copy itself cannot pass each other. A replica
 has no records, no template and no edit, and the `dns.zones` limit does not count it.
 
 | Function | Access | Does |
 |---|---|---|
 | `dns.primary.list`, `dns.primary.get` | admin | the servers with their replica counts, `syncedAt` and `error`; never the secret |
-| `dns.primary.create { peer, label, addresses, key }` | admin | a linked primary from an active link offering `dns` (`dns.primary.error.peer`), one per link (`dns.primary.error.exists`); or a manual one from `addresses` and `label`, with an optional `key { name, algorithm, secret }`: a name passing the `domain` check, `hmac-sha256` or `hmac-sha512`, a `secret` field of base64 for 16 to 64 bytes |
-| `dns.primary.edit { id, label, addresses, key }` | admin | the same checks; `key` for a manual primary alone |
-| `dns.primary.delete { ids }`, `dns.primary.sync { id }` | admin | remove with the replicas; sync now |
+| `dns.primary.create { peer, label, addresses, key }` | admin | a linked primary from an active link offering `dns` (`dns.primary.error.peer`), one per link (`dns.primary.error.exists`); or a manual one from `addresses` and `label`, with an optional `key { name, algorithm, secret }`: a name of one label or more of lower-case letters, digits, `-` and `_` with dots between them, at most 63 characters a label and 253 in all, unused by another primary (`dns.primary.error.key_name`), `hmac-sha256` or `hmac-sha512`, a `secret` field of base64 for 16 to 64 bytes |
+| `dns.primary.edit { id, label, addresses, key }` | admin | the same checks under the lock of the row alone; `key` for a manual primary alone |
+| `dns.primary.delete { ids }` | admin | remove with the replicas |
+| `dns.primary.sync { id }` | admin | sync now: a read that calls the primary outside any transaction and writes through `dns.primary.apply`, so it refuses a read-only token itself before the call (`403 keel.error.token_read_only`) |
+| `dns.primary.peers` | admin | the options of `peer` in the creation: the active links offering `dns` without a primary |
+| `dns.primary.options` | admin | the options of `primary` in the creation of a replica: the manual primaries by label |
 | `dns.replica.list`, `dns.replica.get` | admin | name, primary, `serial`, `loaded`, state, error |
 | `dns.replica.create { primary, name }`, `dns.replica.delete { ids }` | admin | for a manual primary alone (`409 dns.replica.error.linked`); a name equal to or inside a zone or a served replica of another primary is refused on `name` (`dns.replica.error.taken`, `dns.replica.error.inside`) rather than held |
 
 **The sync.** The job `dns.primary.sync`, every minute, calls the pull of every linked primary with
 its digest and the names behind, outside any transaction, through `PeerLinks::link` and
 `keel-client`, and writes what changed through the internal write `dns.primary.apply`, so the change
-is audited and emits `dns.replica.*`. An answer is taken whole or not at all: every name must pass
+is audited and emits `dns.replica.*`. The list of zones is a secret parameter of the write, so the
+audit keeps `***` for it and the number of zones in `count` of its own, not up to 3 MiB at every
+edit on the primary. The write carries the digest its answer was asked with, or none, and does
+nothing when the row holds another one by now, so of two answers fetched under one digest, by the
+job and a `dns.primary.sync` at once, the later is dropped and the next run asks again. A
+`key_name` or `peer_id` another primary took in between fails the write, as the creation and the edit,
+with the module's own error on its field, `dns.primary.error.key_name` or `dns.primary.error.exists`,
+which the row keeps in `error`. An answer is taken whole or not at all: every name must pass
 the `domain` check in lower case, the key name must match `^keel-[0-9a-z]{26}$`, the algorithm must
 be `hmac-sha256` and the secret base64 of exactly 32 bytes, or the answer is refused with
 `dns.primary.error.answer` naming the value and nothing changes. A new name becomes a replica
@@ -1235,7 +1250,8 @@ be `hmac-sha256` and the secret base64 of exactly 32 bytes, or the answer is ref
 that name, or `dns.replica.error.inside` when the name lies inside one; a held replica is judged again
 at every sync and served once the other is gone, so of two primaries naming one zone the first keeps
 it. A name gone from the answer, deleted, suspended or of an account gone on the primary, loses its
-replica.
+replica: the primary is the authority on its list, and an answer with fewer zones, even with none, is
+followed.
 
 Every run then renders `bind/replicas.conf.j2` into `keel-dns-primary-<id>.conf` of `named`, mode
 `0640`, owner `root`, group `bind`: the key and one statement per replica that is not held, in name
@@ -1260,16 +1276,25 @@ the index stops naming a file before the file of a primary that is gone or has n
 removed. One file per primary makes a first sync of a thousand zones one check and one reload. A check that
 fails rolls the file back, so the replicas served stay served, and the lines of the check about the
 file or its replicas, never the lines of a zone that loaded, reach the primary's `error` and turn its
-pending replicas to `error`; a refusal naming none of them stops the run. The file bind keeps a replica in is named after the replica's id
+pending replicas to `error`; a refusal naming none of them stops the run. A file that turns bad later,
+after an upgrade of bind for one, fails every check while the index includes it: when a refusal names
+the file or a replica of a primary the index includes, that primary is refused, its replicas that are
+not held turn to `error`, the index is written without its file and what was being applied is tried
+again, the zone that was being published or the run of the job. The publication of a local zone
+does so only when the refusal names nothing of the zone itself. The file of a refused primary is
+tried again at every run as a new one is, with an index naming it first, and served again once the
+check passes. The file bind keeps a replica in is named after the replica's id
 under `dns.replica_dir`, `/var/cache/bind` by default, where named may write on Debian; a zone that
 comes back from another primary therefore never inherits an older copy with a higher serial. Keel
 never reads or removes that file, and the copy of a removed replica stays behind.
 
 A transport failure, a refusal and an answer out of contract keep every replica served and set
-`failed_at` and `error`; bind keeps a zone until the expire of its `SOA`. Only
-`dns.secondary.error.unknown`, the primary's administrator having removed the server, removes the
-primary's replicas at once. A link deleted on the secondary removes its primary with its replicas at
-the next run. Suspending a zone on the primary removes its replica, as the primary stops serving it
+`failed_at` and `error`; bind keeps a zone until the expire of its `SOA`. That holds for
+`dns.secondary.error.unknown` too, the primary's administrator having removed the server: the
+replicas, the file, the key and the digest stay, `dns.primary.failed` is raised at once, and an
+administrator ends the copy by deleting the primary or the link here. A primary restored from a
+backup older than the server answers `unknown` as well, and the copies are what a secondary exists
+for. A link deleted on the secondary removes its primary with its replicas at the next run. Suspending a zone on the primary removes its replica, as the primary stops serving it
 too.
 
 **Addresses and NAT.** Transfers are admitted by key and never by address, so the primary's named
@@ -1278,21 +1303,46 @@ signed by the key from any source. The primary notifies `dns_secondary.addresses
 public address, and the secondary transfers from `dns_primary.addresses`; both are set apart from the
 names in the link when the HTTPS address and the DNS address differ.
 
-**Health.** Every run of `dns.primary.sync` asks the local bind for the `SOA` of every served replica
-over UDP at `dns.query_address`, `127.0.0.1:53` by default, sixteen at a time with one second each
-and a random id, and takes a serial only from an authoritative answer to its own question; `loaded`
-records it, and a replica whose `loaded` is null or behind `serial` in serial arithmetic
-([RFC 1982](https://www.rfc-editor.org/rfc/rfc1982)) has `behind_since` until it catches up. The
-binary carries no DNS library, so the reader is a parser of one answer, bounded and covered by a
-property test. The names behind travel in the next pull. All problems are about the root account:
+**Health.** Every run of `dns.primary.sync` asks the local bind for the `SOA` of every replica in
+`active` over UDP at `dns.query_address`, `127.0.0.1:53` by default, sixteen at a time, each query
+from a fresh ephemeral socket with a random id from the operating system's generator, recursion not
+desired, and one second to be answered. The binary carries no DNS library, so the reader is a parser
+of one answer, bounded and covered by a property test. A datagram with another id or one that is not
+a response is skipped until the second is over; the first response with the id is the answer, and it
+gives a serial only when its opcode, `TC` and response code are zero, `AA` is set, its question is
+exactly the one asked (the name without regard to case, type `SOA`, class `IN`) and its first answer
+record is the `SOA` of that name with data of two names and five numbers ending where its length
+says. A name follows compression pointers only backwards, at most 127 of them, and is at most 255
+octets long; nothing is read past a datagram of at most 4096 octets. `loaded` is that serial, or null
+after any other outcome: `SERVFAIL`, `REFUSED`, an answer that is not authoritative, silence or a
+refused port. Sixteen queries in a row without any answer stop the asking of the run and leave the
+rest null, so a stopped bind costs about a second however many replicas there are. A replica is
+behind while `loaded` is null or, `serial` being known, before it in serial arithmetic
+([RFC 1982](https://www.rfc-editor.org/rfc/rfc1982)), the undefined distance of 2^31 counting as
+behind; a loaded copy whose `serial` is unknown, of a manual primary or of a zone pending on the
+primary, is not behind. `behind_since` keeps the moment a replica fell behind and is cleared when it
+catches up; a replica not in `active` has `loaded` and `behind_since` null. The run writes them in
+at most two statements, one over the replicas whose `loaded` or behind changed, guarded by the
+`serial` it compared against, and one clearing the replicas that are not in `active`; neither moves
+`updated_at` nor emits an event, since `loaded` follows every edit on the primary, so the list shows
+a new `loaded` when it is next read, which a `dns.replica.*` event such as a new serial triggers.
+The next pull of a linked primary carries the names of its replicas behind for 15 minutes or longer,
+the oldest first and at most 100, so a zone edited a minute ago raises nothing on the primary.
+Without the feature the run neither pulls nor asks. All problems are about the root account, and
+there is one per server rather than one per zone, so a stopped bind on a secondary of a thousand
+zones raises one warning:
 
 | Problem | Severity | Raised while |
 |---|---|---|
-| `dns.replica.behind` | warning | a replica has been behind for 15 minutes; `name`, `serial`, `loaded` |
-| `dns.replica.conflict` | warning | a replica is held; `name`, `error` |
-| `dns.primary.failed` | critical | the last sync failed and the last success is older than 10 minutes, the primary removed the server, or the check refused the file; `label`, `error` |
-| `dns.secondary.unseen` | warning | a server has not pulled for 10 minutes; `nameserver` |
-| `dns.secondary.behind` | warning | the last pull reported names behind; `nameserver`, `count` and the first five names |
+| `dns.replica.behind` | warning | replicas of the primary have been behind for 15 minutes; `label`, `count` and the first five names by name |
+| `dns.replica.conflict` | warning | replicas of the primary are held; `label`, `count` and the first five names by name |
+| `dns.primary.failed` | critical | the last sync failed and the last success, or the creation when there was none, is older than 10 minutes; at once when the primary removed the server or the check refused the file; `label`, `error` |
+| `dns.secondary.unseen` | warning | an active server has not pulled for 10 minutes since its last pull or its creation; `nameserver` |
+| `dns.secondary.behind` | warning | the last pull of an active server reported names behind; `nameserver`, `count` and the first five names by name |
+
+A sync that succeeds after one that failed clears `error`, so an `error` without `failed_at` is the
+check's. The problems sit behind the feature like the rest: without it no source raises anything,
+and the next poll clears what is open.
 
 The menu group `dns` gains `dns/replicas` ("Secondary zones") after the zones, and
 `dns/secondaries` ("Secondary servers") and `dns/primaries` ("Primary servers") after the report.
@@ -1303,8 +1353,10 @@ other zone says `allow-transfer { none; }`, replicas included, so a secondary is
 transfers either. A primary that names a zone it should not is bounded by the `domain` check, by the
 hold of a name equal to or inside a zone of another source, by replicas never travelling on and by
 the 10 000 names of an answer; what remains is that a primary makes the secondary answer for a name
-nobody holds there, which reaches a resolver only where the parent zone delegates to the secondary,
-so pair only primaries you run. No value reaches a template unparsed: names pass the `domain` check
+nobody holds there, which reaches a resolver elsewhere only where the parent zone delegates to the
+secondary. The clients that use this named as their resolver, the host itself and its local
+networks, get the copied names without any delegation, so a paired primary can answer them for any
+name nobody holds here. Pair only primaries you run. No value reaches a template unparsed: names pass the `domain` check
 again, addresses are rendered from parsed IP addresses with the port fixed, key names match their
 pattern, a secret is decoded and encoded again, the algorithm comes from a fixed set and file names
 come from ids; a property test renders accepted inputs and finds one statement per zone and nothing

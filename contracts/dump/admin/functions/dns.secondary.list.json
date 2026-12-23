@@ -128,6 +128,14 @@
         "type": "text"
       },
       {
+        "key": "seenAt",
+        "type": "datetime"
+      },
+      {
+        "key": "behind",
+        "type": "text"
+      },
+      {
         "key": "state",
         "type": "status",
         "map": {

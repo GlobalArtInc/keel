@@ -16,6 +16,7 @@ mod replica;
 mod report;
 mod secondary;
 mod service;
+mod soa;
 mod stats;
 mod svc;
 mod switch;
@@ -73,6 +74,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let primary_applied = Arc::clone(&bind);
     let replica_created = Arc::clone(&bind);
     let replica_deleted = Arc::clone(&bind);
+    let watched = Arc::clone(&bind);
     let changes = ZoneChanges::new(Arc::clone(&bind));
     r.require::<dyn HostExecutor>()
         .require::<dyn AccountSource>()
@@ -183,8 +185,12 @@ fn init(r: &mut Registrar) -> Result<()> {
                 cipher: ctx.require::<dyn SecretCipher>()?,
                 links: ctx.require::<dyn PeerLinks>().ok(),
                 features: ctx.require::<dyn Features>().ok(),
+                clock: ctx.require::<dyn Clock>()?,
             });
             Ok(())
         });
+    for source in problems::health(&watched) {
+        r.contribute(source);
+    }
     Ok(())
 }

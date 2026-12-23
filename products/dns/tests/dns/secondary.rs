@@ -2,7 +2,7 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use keel::prelude::*;
-use keel::sdk::chrono::Days;
+use keel::sdk::chrono::{Days, Duration};
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel::sdk::serde_json;
 use keel::sdk::system::{Features, SecretCipher};
@@ -14,7 +14,7 @@ use keel_system::cron::api::Outcome;
 
 use crate::support::{
     LIST as SECONDARIES, NAMESERVER, Site, create, data, dns, eventually, job_ends, peered, rows,
-    run_job, serving_as, state_becomes,
+    run_job, run_poll, serving_as, state_becomes,
 };
 
 const TICK: &str = "dns.secondary.tick";
@@ -53,7 +53,7 @@ impl Primary {
         Self::boot(|builder| builder).await
     }
 
-    async fn boot(extra: impl FnOnce(Builder) -> Builder) -> Self {
+    pub(crate) async fn boot(extra: impl FnOnce(Builder) -> Builder) -> Self {
         let site = Site::new();
         let harness = extra(peered(serving_as(&site, NAMESERVER))).boot().await;
         let http = harness.http().await;
@@ -64,7 +64,7 @@ impl Primary {
         }
     }
 
-    async fn pair(&self) -> Remote {
+    pub(crate) async fn pair(&self) -> Remote {
         self.pair_with(peered(
             Harness::new()
                 .module(&keel_system::cron::MODULE)
@@ -132,7 +132,7 @@ impl Primary {
         data(&created)["id"].as_str().expect("an id").to_owned()
     }
 
-    async fn pull(&self, remote: &Remote, params: Value) -> Answer {
+    pub(crate) async fn pull(&self, remote: &Remote, params: Value) -> Answer {
         self.call_with(&remote.token, PULL, params).await
     }
 
@@ -191,12 +191,12 @@ impl Primary {
     }
 }
 
-fn pulled(answer: &Answer) -> Value {
+pub(crate) fn pulled(answer: &Answer) -> Value {
     assert_eq!(answer.status, 200, "{}", answer.body);
     answer.json()["data"].clone()
 }
 
-fn refused(answer: &Answer, status: u16, key: &str) {
+pub(crate) fn refused(answer: &Answer, status: u16, key: &str) {
     assert_eq!(answer.status, status, "{}", answer.body);
     assert_eq!(answer.json()["error"]["key"], json!(key), "{}", answer.body);
 }
@@ -1158,38 +1158,20 @@ async fn a_revoked_link_loses_its_key_without_the_license_feature() {
     let id = primary.register(&remote, SECONDARY, ADDRESS).await;
     let key = key_of(&id);
     run_job(&primary.harness, TICK).await;
-    let now = primary.harness.clock().now();
-    let lease = issuer
-        .sign(&json!({
-            "instance_id": primary.harness.instance(),
-            "issued_at": now,
-            "expires_at": now + Days::new(365),
-            "grace_days": 30,
-            "products": [],
-        }))
-        .expect("the lease is signed");
-    data(
-        &primary
-            .harness
-            .call(
-                Who::Admin,
-                keel_system::license::INSTALL,
-                json!({ "lease": lease }),
-            )
-            .await,
-    );
-    let features = primary
-        .harness
-        .registry()
-        .services()
-        .get::<dyn Features>()
-        .expect("a feature set");
-    eventually("the lease without secondary servers", async || {
-        !features.allows(FEATURE)
-    })
-    .await;
+    unlicensed(&primary.harness, &issuer).await;
     run_job(&primary.harness, TICK).await;
     assert!(primary.site.key_file(&key).exists());
+    primary.harness.clock().advance(Duration::minutes(11));
+    run_poll(&primary.harness).await;
+    assert_eq!(
+        rows(
+            &primary.harness,
+            "SELECT count(*)::text FROM notify_problem \
+             WHERE key LIKE 'dns.secondary.%' AND cleared_at IS NULL"
+        )
+        .await,
+        ["0"]
+    );
 
     data(
         &primary
@@ -1208,6 +1190,37 @@ async fn a_revoked_link_loses_its_key_without_the_license_feature() {
         ["0"]
     );
     primary.finish(vec![remote]).await;
+}
+
+pub(crate) async fn unlicensed(harness: &Harness, issuer: &Issuer) {
+    let now = harness.clock().now();
+    let lease = issuer
+        .sign(&json!({
+            "instance_id": harness.instance(),
+            "issued_at": now,
+            "expires_at": now + Days::new(365),
+            "grace_days": 30,
+            "products": [],
+        }))
+        .expect("the lease is signed");
+    data(
+        &harness
+            .call(
+                Who::Admin,
+                keel_system::license::INSTALL,
+                json!({ "lease": lease }),
+            )
+            .await,
+    );
+    let features = harness
+        .registry()
+        .services()
+        .get::<dyn Features>()
+        .expect("a feature set");
+    eventually("the lease without secondary servers", async || {
+        !features.allows(FEATURE)
+    })
+    .await;
 }
 
 #[tokio::test]

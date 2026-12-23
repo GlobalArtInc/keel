@@ -1,6 +1,6 @@
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -9,6 +9,8 @@ use keel_system::cron::api::{Outcome, Scheduler};
 use keel_system::notify::POLL_JOB;
 use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 
+use crate::named::Named;
+
 pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 pub(crate) const NAMESERVER: &str = "ns1.example.net";
 pub(crate) const FAILED: &str = "dns.zone.failed";
@@ -16,6 +18,14 @@ pub(crate) const LIST: &str = "keel-secondaries";
 
 pub(crate) struct Site {
     dir: tempfile::TempDir,
+    named: Named,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Echo {
+    Off,
+    Lines,
+    Keys,
 }
 
 impl Site {
@@ -24,7 +34,10 @@ impl Site {
         for sub in ["zones", "named", "bin"] {
             fs::create_dir(dir.path().join(sub)).expect("a directory of the site");
         }
-        let site = Self { dir };
+        let site = Self {
+            dir,
+            named: Named::start(),
+        };
         fs::write(site.path("owner"), "").expect("a file of the test user");
         let owner = fs::metadata(site.path("owner")).expect("the file of the test user");
         let (uid, gid) = (owner.uid(), owner.gid());
@@ -45,11 +58,14 @@ impl Site {
         site.stub(
             "named-checkconf",
             &format!(
-                "echo \"$@\" >> {calls}\nif [ -f {leak} ]; then cat {named}/keel-dns-key-*.conf >&2; exit 1; fi\nif [ -f {flag} ]; then echo \"zone kept.example/IN: loaded serial 1\"; echo \"zone broken.example/IN: the zone of the test is broken\" >&2; exit 1; fi\nexit 0",
+                "echo \"$@\" >> {calls}\nif [ -f {leak} ]; then cat {named}/keel-dns-key-*.conf >&2; exit 1; fi\nif [ -f {lines} ]; then for f in {named}/keel-dns-primary-*.conf; do printf '%s: %s\\n' \"$f\" \"$(tr '\\n' ' ' < \"$f\")\" >&2; done; exit 1; fi\nif [ -f {keys} ]; then grep -h secret {named}/keel-dns-primary-*.conf >&2; exit 1; fi\nif [ -f {flag} ]; then echo \"zone kept.example/IN: loaded serial 1\"; echo \"zone broken.example/IN: the zone of the test is broken\" >&2; exit 1; fi\nif [ -f {refuse} ] && grep -qF \"$(cat {refuse})\" {named}/keel-dns-zones.conf; then echo \"$(cat {refuse}):1: the test refuses this file\" >&2; exit 1; fi\nexit 0",
                 calls = site.path("named-checkconf.calls").display(),
                 leak = site.path("leak").display(),
+                lines = site.path("echo-lines").display(),
+                keys = site.path("echo-keys").display(),
                 named = site.path("named").display(),
                 flag = site.path("broken").display(),
+                refuse = site.path("refuse").display(),
             ),
         );
         site.stub(
@@ -95,7 +111,12 @@ impl Site {
             "include_dir": self.path("named").display().to_string(),
             "nameserver": nameserver,
             "hostmaster": "hostmaster.example.net",
+            "query_address": self.named.address(),
         })
+    }
+
+    pub(crate) fn named(&self) -> &Named {
+        &self.named
     }
 
     pub(crate) fn zone_file(&self, zone: &str) -> PathBuf {
@@ -156,6 +177,24 @@ impl Site {
         } else {
             fs::remove_file(flag).expect("the flag is removed");
         }
+    }
+
+    pub(crate) fn echo(&self, echo: Echo) {
+        for (flag, on) in [
+            ("echo-lines", matches!(echo, Echo::Lines)),
+            ("echo-keys", matches!(echo, Echo::Keys)),
+        ] {
+            let path = self.path(flag);
+            if on {
+                fs::write(path, "").expect("the flag");
+            } else if path.exists() {
+                fs::remove_file(path).expect("the flag is removed");
+            }
+        }
+    }
+
+    pub(crate) fn refuse_while_included(&self, file: &Path) {
+        fs::write(self.path("refuse"), file.display().to_string()).expect("the flag");
     }
 
     pub(crate) fn fail_checks(&self, broken: bool) {

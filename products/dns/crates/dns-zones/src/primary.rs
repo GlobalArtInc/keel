@@ -5,8 +5,8 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, Set, Statement,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, Set, SqlErr, Statement,
 };
 use keel::sdk::serde::Deserializer;
 use keel::sdk::system::{Caller, PeerLinks, SecretCipher};
@@ -33,6 +33,8 @@ const FILE_PREFIX: &str = "keel-dns-primary-";
 const FILE_SUFFIX: &str = ".conf";
 const MAX_ADDRESSES: usize = 8;
 const MAX_LABEL: usize = 100;
+const MAX_KEY_NAME: usize = 253;
+const MAX_KEY_LABEL: usize = 63;
 const MAX_OPTIONS: u32 = 100;
 const ERROR_PEER: &str = "dns.primary.error.peer";
 const ERROR_EXISTS: &str = "dns.primary.error.exists";
@@ -45,6 +47,7 @@ const ERROR_KEY_NAME: &str = "dns.primary.error.key_name";
 const ERROR_ALGORITHM: &str = "dns.primary.error.algorithm";
 const ERROR_SECRET: &str = "dns.primary.error.secret";
 const ERROR_STORED: &str = "dns.primary.error.stored";
+const ERROR_READ_ONLY: &str = "keel.error.token_read_only";
 const SERIALISE: &str = "LOCK TABLE dns_primary IN SHARE ROW EXCLUSIVE MODE";
 const LOCKED: &str = "SELECT id FROM dns_primary WHERE id = $1 FOR UPDATE";
 const COUNTS: &str = "SELECT primary_id, count(*) FILTER (WHERE state <> 'held')::bigint AS served, \
@@ -214,7 +217,6 @@ struct PrimaryEdit {
 pub(crate) enum Change {
     Pulled,
     Judged,
-    Revoked,
     Unlinked,
 }
 
@@ -243,10 +245,15 @@ pub(crate) struct PrimaryApply {
     pub(crate) id: Id,
     pub(crate) change: Change,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) asked: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) key: Option<ApplyKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "secret": true })))]
     pub(crate) zones: Option<Vec<ApplyZone>>,
 }
 
@@ -435,6 +442,15 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
                 };
                 let addresses = addresses(&params.addresses)?;
                 let now = call.require::<dyn Clock>()?.now();
+                let taken = match (&peer, &key) {
+                    (Some(peer), _) => Some(
+                        KeelError::validation(ERROR_EXISTS)
+                            .field("peer")
+                            .param("peer", peer.as_str()),
+                    ),
+                    (None, Some((name, _, _))) => Some(key_name_taken(name)),
+                    (None, None) => None,
+                };
                 let (key_name, key_algorithm, key_enc) = match key {
                     Some((name, algorithm, sealed)) => (
                         Some(name),
@@ -459,7 +475,8 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
                     updated_at: Set(now),
                 }
                 .insert(tx)
-                .await?;
+                .await
+                .map_err(|error| unique(error, taken))?;
                 call.after_commit(move |ctx| async move {
                     bind.settle_replicas_after(&ctx, now, &[]).await
                 });
@@ -482,13 +499,13 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
             async move {
                 let params = call.params();
                 let tx = call.tx()?;
-                serialise(tx).await?;
                 let id = params.id.to_string();
                 let current = locked(tx, &id).await?.ok_or_else(not_found)?;
                 let label = label(&params.label)?;
                 let addresses = addresses(&params.addresses)?;
                 let now = call.require::<dyn Clock>()?.now();
                 let mut row: row::ActiveModel = current.clone().into();
+                let mut taken = None;
                 match (&current.peer_id, &params.key) {
                     (Some(_), Some(_)) => {
                         return Err(KeelError::validation(ERROR_LINKED).field("key"));
@@ -497,6 +514,7 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
                         let cipher = call.require::<dyn SecretCipher>()?;
                         let (name, algorithm, sealed) =
                             manual_key(tx, key, Some(&id), cipher.as_ref()).await?;
+                        taken = Some(key_name_taken(&name));
                         row.key_name = Set(Some(name));
                         row.key_algorithm = Set(Some(algorithm.as_str().to_owned()));
                         row.key_enc = Set(Some(sealed));
@@ -511,7 +529,7 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
                 row.label = Set(label);
                 row.addresses = Set(addresses);
                 row.updated_at = Set(now);
-                let row = row.update(tx).await?;
+                let row = row.update(tx).await.map_err(|error| unique(error, taken))?;
                 call.after_commit(move |ctx| async move {
                     bind.settle_replicas_after(&ctx, now, &[]).await
                 });
@@ -562,6 +580,9 @@ pub(crate) fn sync(bind: Arc<BindProvider>) -> FunctionDef {
         .handler(move |call: Call<Pick>| {
             let bind = Arc::clone(&bind);
             async move {
+                if !call.principal().scope.admits_write() {
+                    return Err(KeelError::forbidden(ERROR_READ_ONLY).param("function", SYNC));
+                }
                 let id = call.params().id.to_string();
                 let current = row::Entity::find_by_id(id.as_str())
                     .one(call.db())
@@ -582,7 +603,8 @@ pub(crate) fn sync(bind: Arc<BindProvider>) -> FunctionDef {
                         let link = link.ok_or_else(|| {
                             KeelError::conflict(ERROR_PEER).param("peer", peer.as_str())
                         })?;
-                        let fetched = sync::fetch(&link, current.digest.as_deref()).await;
+                        let behind = sync::behind(call.db(), &current.id, now).await?;
+                        let fetched = sync::fetch(&link, current.digest.as_deref(), &behind).await;
                         sync::settle(call.db(), &applier, &current, fetched, now).await
                     }
                     None => Ok(()),
@@ -680,24 +702,19 @@ pub(crate) fn apply(bind: Arc<BindProvider>) -> FunctionDef {
                         }
                         !live
                     }
-                    Change::Revoked => {
-                        current.peer_id.as_deref().ok_or_else(not_linked)?;
-                        drop_replicas(&call, tx, &id).await?;
-                        row::Entity::update_many()
-                            .col_expr(row::Column::KeyName, Expr::value(Option::<String>::None))
-                            .col_expr(
-                                row::Column::KeyAlgorithm,
-                                Expr::value(Option::<String>::None),
-                            )
-                            .col_expr(row::Column::KeyEnc, Expr::value(Option::<String>::None))
-                            .col_expr(row::Column::Digest, Expr::value(Option::<String>::None))
-                            .col_expr(row::Column::UpdatedAt, Expr::value(now))
-                            .filter(row::Column::Id.eq(id.as_str()))
-                            .exec(tx)
-                            .await?;
-                        true
+                    Change::Judged => {
+                        let names: Vec<String> = held(tx, &id)
+                            .await?
+                            .into_iter()
+                            .map(|row| row.name)
+                            .collect();
+                        replica::lock_names(tx, &names).await?;
+                        rejudge(&call, tx, &id, now).await?
                     }
-                    Change::Judged => rejudge(&call, tx, &id, now).await?,
+                    Change::Pulled if current.digest != params.asked => {
+                        current.peer_id.as_deref().ok_or_else(not_linked)?;
+                        false
+                    }
                     Change::Pulled => {
                         current.peer_id.as_deref().ok_or_else(not_linked)?;
                         let answer = sync::accept(
@@ -926,6 +943,8 @@ async fn pulled(
     let Some(full) = answer.full else {
         return Ok(());
     };
+    let listed: Vec<String> = full.zones.iter().map(|(name, _)| name.clone()).collect();
+    replica::lock_names(tx, &listed).await?;
     let cipher = call.require::<dyn SecretCipher>()?;
     let sealed = full.secret.seal(cipher.as_ref())?;
     row::Entity::update_many()
@@ -939,7 +958,8 @@ async fn pulled(
         .col_expr(row::Column::UpdatedAt, Expr::value(now))
         .filter(row::Column::Id.eq(current.id.as_str()))
         .exec(tx)
-        .await?;
+        .await
+        .map_err(|error| unique(error, Some(key_name_taken(full.key.as_str()))))?;
     let existing: HashMap<String, replica::row::Model> = replica::row::Entity::find()
         .filter(replica::row::Column::PrimaryId.eq(current.id.as_str()))
         .all(tx)
@@ -986,8 +1006,6 @@ async fn pulled(
         .filter(|(name, _)| !existing.contains_key(name))
         .map(|(name, serial)| (Id::generate().to_string(), name.clone(), *serial))
         .collect();
-    let names: Vec<String> = fresh.iter().map(|(_, name, _)| name.clone()).collect();
-    replica::lock_names(tx, &names).await?;
     let claims: Vec<replica::Claim<'_>> = fresh
         .iter()
         .map(|(id, name, _)| replica::Claim {
@@ -1033,18 +1051,10 @@ async fn rejudge(
     primary: &str,
     now: DateTime<Utc>,
 ) -> Result<bool> {
-    let held = replica::row::Entity::find()
-        .filter(replica::row::Column::PrimaryId.eq(primary))
-        .filter(replica::row::Column::State.eq(replica::HELD))
-        .order_by_asc(replica::row::Column::CreatedAt)
-        .order_by_asc(replica::row::Column::Id)
-        .all(tx)
-        .await?;
+    let held = held(tx, primary).await?;
     if held.is_empty() {
         return Ok(false);
     }
-    let names: Vec<String> = held.iter().map(|row| row.name.clone()).collect();
-    replica::lock_names(tx, &names).await?;
     let claims: Vec<replica::Claim<'_>> = held.iter().map(claim_of).collect();
     let verdicts = replica::judge(tx, primary, &claims).await?;
     let mut changed = false;
@@ -1068,6 +1078,16 @@ async fn rejudge(
         changed = true;
     }
     Ok(changed)
+}
+
+async fn held(tx: &Db, primary: &str) -> Result<Vec<replica::row::Model>> {
+    Ok(replica::row::Entity::find()
+        .filter(replica::row::Column::PrimaryId.eq(primary))
+        .filter(replica::row::Column::State.eq(replica::HELD))
+        .order_by_asc(replica::row::Column::CreatedAt)
+        .order_by_asc(replica::row::Column::Id)
+        .all(tx)
+        .await?)
 }
 
 async fn forget<P>(call: &Call<P>, tx: &Db, id: &str) -> Result<()> {
@@ -1111,10 +1131,8 @@ async fn manual_key(
     if let Some(id) = except {
         taken = taken.filter(row::Column::Id.ne(id));
     }
-    if !replica::is_name(&name) || taken.one(tx).await?.is_some() {
-        return Err(KeelError::validation(ERROR_KEY_NAME)
-            .field("key.name")
-            .param("name", name));
+    if !is_key_name(&name) || taken.one(tx).await?.is_some() {
+        return Err(key_name_taken(&name));
     }
     let algorithm = Algorithm::parse(&key.algorithm).ok_or_else(|| {
         KeelError::validation(ERROR_ALGORITHM)
@@ -1145,6 +1163,32 @@ async fn serialise<C: ConnectionTrait>(tx: &C) -> Result<()> {
     tx.execute(Statement::from_string(DbBackend::Postgres, SERIALISE))
         .await?;
     Ok(())
+}
+
+pub(crate) fn is_key_name(name: &str) -> bool {
+    name.len() <= MAX_KEY_NAME
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= MAX_KEY_LABEL
+                && label.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'-' | b'_')
+                })
+        })
+}
+
+fn key_name_taken(name: &str) -> KeelError {
+    KeelError::validation(ERROR_KEY_NAME)
+        .field("key.name")
+        .param("name", name)
+}
+
+fn unique(error: DbErr, refusal: Option<KeelError>) -> KeelError {
+    match (error.sql_err(), refusal) {
+        (Some(SqlErr::UniqueConstraintViolation(_)), Some(refusal)) => refusal.source(error),
+        _ => error.into(),
+    }
 }
 
 fn label(given: &str) -> Result<String> {
@@ -1191,7 +1235,7 @@ fn stored_key(row: &row::Model, cipher: &dyn SecretCipher) -> Result<Option<Sour
             LINKED,
         )
     } else {
-        (replica::is_name(name), MANUAL)
+        (is_key_name(name), MANUAL)
     };
     if !named {
         return Err(stored(&row.id));
@@ -1278,5 +1322,37 @@ mod tests {
             file_of("01J9Q3W6B1R8N5X2K4T7M0V9Z3"),
             "keel-dns-primary-01j9q3w6b1r8n5x2k4t7m0v9z3.conf"
         );
+    }
+
+    #[test]
+    fn a_manual_key_name_is_one_label_or_more_of_lower_case_letters_digits_hyphens_and_underscores()
+    {
+        for good in ["xfr", "transfer-key", "transfer_key.example", "a1.b2.c3"] {
+            assert!(is_key_name(good), "{good}");
+        }
+        let longest = [
+            "x".repeat(63),
+            "y".repeat(63),
+            "z".repeat(63),
+            "w".repeat(61),
+        ]
+        .join(".");
+        assert_eq!(longest.len(), MAX_KEY_NAME);
+        assert!(is_key_name(&longest));
+        assert!(!is_key_name(&format!("{longest}w")));
+        for bad in [
+            "",
+            "Xfr",
+            "a..b",
+            ".xfr",
+            "xfr.",
+            "x\"y",
+            "x y",
+            "x;y",
+            "x{y",
+            &"x".repeat(64),
+        ] {
+            assert!(!is_key_name(bad), "{bad}");
+        }
     }
 }

@@ -1357,7 +1357,7 @@
           "answer": "The primary server answered outside the contract at {field}",
           "client": "The call to the primary server could not be prepared: {reason}",
           "exists": "The link {peer} already has a primary server",
-          "key_name": "The key name {name} is not a domain name or another primary server uses it",
+          "key_name": "The key name {name} is used by another primary server or is not lower-case letters, digits, hyphens and underscores in labels joined by dots",
           "label": "The name is empty, longer than 100 characters or holds a control character",
           "linked": "A primary server with a link takes its key from the link",
           "peer": "The link {peer} is gone or does not offer dns",
@@ -1367,6 +1367,7 @@
           "unreachable": "The primary server {url} could not be reached: {reason}",
           "unresolved": "The name {name} resolves to no address a transfer can come from"
         },
+        "failed": "Zones cannot be copied from the primary server {label}: {error}",
         "label": "Name",
         "list": {
           "title": "Primary servers"
@@ -1378,6 +1379,7 @@
           "create": "New zone",
           "delete": "Delete"
         },
+        "behind": "Zones of the primary server {label} behind for 15 minutes or longer: {count} ({names}); check that named runs here and can transfer from the primary",
         "column": {
           "error": "Error",
           "label": "Primary server",
@@ -1387,6 +1389,7 @@
           "state": "State",
           "updatedAt": "Updated"
         },
+        "conflict": "Zones of the primary server {label} not served because the name is taken here: {count} ({names}); remove the local zone or the other copy if this primary should serve them",
         "create": {
           "title": "New secondary zone"
         },
@@ -1396,6 +1399,7 @@
           "inside": "The zone lies inside a zone of another source",
           "linked": "The zones of a primary server with a link come from its link alone",
           "name": "The name {name} is not a domain name in lower case",
+          "query": "The local name server could not be asked: {reason}",
           "stored": "The stored secondary zone {id} is not well formed",
           "taken": "A zone or a secondary zone of another primary server has this name"
         },
@@ -1442,10 +1446,13 @@
           "rotate": "Rotate key"
         },
         "addresses": "Notify addresses",
+        "behind": "The secondary server {nameserver} reports zones behind for 15 minutes or longer: {count} ({names}); check that transfers to it succeed",
         "column": {
           "addresses": "Addresses",
+          "behind": "Behind",
           "createdAt": "Added",
           "nameserver": "Name server",
+          "seenAt": "Last pull",
           "state": "State",
           "url": "Link"
         },
@@ -1458,6 +1465,7 @@
         "empty": "No secondary servers yet",
         "error": {
           "address": "The address {address} cannot receive a notify: it is unspecified, loopback, multicast, broadcast or repeated",
+          "behind": "A secondary server reports at most {limit} names behind, each a domain name in lower case",
           "entropy": "The operating system gave no random bytes for a transfer key",
           "exists": "The link {peer} already has a secondary server",
           "link": "Only a paired installation calls this function, as itself",
@@ -1480,7 +1488,8 @@
           "active": "Active",
           "removing": "Removing"
         },
-        "ttl": "Valid for, seconds"
+        "ttl": "Valid for, seconds",
+        "unseen": "The secondary server {nameserver} has not pulled its zones for 10 minutes; check that its installation runs and reaches this one"
       },
       "service": {
         "error": {

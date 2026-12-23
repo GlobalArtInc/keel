@@ -14,11 +14,11 @@ use keel::sdk::{serde_json, tokio};
 use keel::types::{Check, Scope, Via};
 use sha2::{Digest, Sha256};
 
-use crate::PRODUCT;
 use crate::bind::BindProvider;
 use crate::config::DnsConfig;
 use crate::transfer::KeyName;
 use crate::tsig::{ALGORITHM, TsigSecret, hex};
+use crate::{PRODUCT, replica};
 
 pub(crate) const FEATURE: &str = "dns.secondary";
 pub(crate) const LIST: &str = "dns.secondary.list";
@@ -35,7 +35,7 @@ const ACTIVE: &str = "active";
 const REMOVING: &str = "removing";
 const MAX_ADDRESSES: usize = 8;
 const MAX_ZONES: usize = 10_000;
-const MAX_BEHIND: usize = 100;
+pub(crate) const MAX_BEHIND: usize = 100;
 const MAX_OPTIONS: u32 = 100;
 const TTL_MIN: u32 = 60;
 const TTL_MAX: u32 = 86_400;
@@ -50,12 +50,14 @@ const ERROR_LINK: &str = "dns.secondary.error.link";
 const ERROR_UNKNOWN: &str = "dns.secondary.error.unknown";
 const ERROR_TOO_MANY: &str = "dns.secondary.error.too_many";
 const ERROR_STORED: &str = "dns.secondary.error.stored";
+const ERROR_BEHIND: &str = "dns.secondary.error.behind";
 const SERIALISE: &str = "LOCK TABLE dns_secondary IN SHARE ROW EXCLUSIVE MODE";
 const PULLED: &str = "SELECT s.id, s.key_enc, \
      (SELECT coalesce(json_agg(json_build_array(z.name, z.serial)), '[]'::json) FROM \
      (SELECT name, CASE WHEN state = 'active' THEN serial END AS serial FROM dns_zone \
      WHERE kind = 'primary' AND served AND NOT suspended LIMIT $2) z) AS zones \
      FROM dns_secondary s WHERE s.peer_id = $1 AND s.state = 'active'";
+const STAMP: &str = "UPDATE dns_secondary SET seen_at = $2, behind = $3 WHERE id = $1";
 
 pub(crate) mod row {
     use keel::sdk::sea_orm;
@@ -261,6 +263,8 @@ pub(crate) fn list() -> FunctionDef {
             )
             .column(Column::new("url", ColumnType::Text))
             .column(Column::new("addresses", ColumnType::Text))
+            .column(Column::new("seenAt", ColumnType::Datetime))
+            .column(Column::new("behind", ColumnType::Text))
             .column(
                 Column::new("state", ColumnType::Status)
                     .map([(ACTIVE, Tone::Success), (REMOVING, Tone::Neutral)])
@@ -498,6 +502,7 @@ pub(crate) fn pull() -> FunctionDef {
         .unowned()
         .handler(|call: Call<PullRequest>| async move {
             let link = linked(call.principal())?;
+            let behind = reported(&call.params().behind)?;
             let limit = i64::try_from(MAX_ZONES + 1).unwrap_or(i64::MAX);
             let found = call
                 .db()
@@ -520,6 +525,8 @@ pub(crate) fn pull() -> FunctionDef {
             let cipher = call.require::<dyn SecretCipher>()?;
             let secret = TsigSecret::open(cipher.as_ref(), &sealed, &id)?;
             let digest = digest(&key, &secret, &zones);
+            let now = call.require::<dyn Clock>()?.now();
+            stamp(call.db(), &id, now, behind).await?;
             if call.params().digest.as_deref() == Some(digest.as_str()) {
                 return Ok(Pulled {
                     digest,
@@ -640,6 +647,15 @@ pub(crate) async fn servers<C: ConnectionTrait>(db: &C) -> Result<Vec<Server>> {
         .into_iter()
         .map(parsed)
         .collect()
+}
+
+pub(crate) async fn active(db: &Db) -> Result<Vec<row::Model>> {
+    Ok(row::Entity::find()
+        .filter(row::Column::State.eq(ACTIVE))
+        .order_by_asc(row::Column::CreatedAt)
+        .order_by_asc(row::Column::Id)
+        .all(db)
+        .await?)
 }
 
 pub(crate) async fn drop_unlinked(
@@ -832,6 +848,32 @@ pub(crate) fn usable(address: IpAddr) -> bool {
 
 fn is_nameserver(name: &str) -> bool {
     Check::Domain.matches(name) && !name.bytes().any(|byte| byte.is_ascii_uppercase())
+}
+
+fn reported(names: &[String]) -> Result<Vec<String>> {
+    if names.len() > MAX_BEHIND {
+        return Err(KeelError::validation(ERROR_BEHIND)
+            .field("behind")
+            .param("limit", MAX_BEHIND));
+    }
+    for (index, name) in names.iter().enumerate() {
+        if !replica::is_name(name) {
+            return Err(KeelError::validation(ERROR_BEHIND)
+                .field(format!("behind[{index}]"))
+                .param("limit", MAX_BEHIND));
+        }
+    }
+    Ok(names.to_vec())
+}
+
+async fn stamp(db: &Db, id: &str, now: DateTime<Utc>, behind: Vec<String>) -> Result<()> {
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        STAMP,
+        [id.into(), now.into(), behind.into()],
+    ))
+    .await?;
+    Ok(())
 }
 
 fn linked(principal: &Principal) -> Result<Id> {

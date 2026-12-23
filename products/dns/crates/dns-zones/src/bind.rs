@@ -1,4 +1,6 @@
+use std::collections::HashSet;
 use std::io;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -19,6 +21,7 @@ use crate::config::DnsConfig;
 use crate::primary::{self, Source};
 use crate::provider::DnsProvider;
 use crate::secondary::{self, Server};
+use crate::soa;
 use crate::transfer::Transfers;
 use crate::tsig::{ALGORITHM, TsigSecret};
 use crate::{PRODUCT, history, replica, zone};
@@ -54,6 +57,9 @@ const SERVED: &str = "UPDATE dns_replica SET state = 'active', error = NULL, upd
 const REFUSED: &str = "UPDATE dns_replica r SET state = 'error', error = f.error, updated_at = $3 \
      FROM unnest($1::text[], $2::text[]) AS f(id, error) \
      WHERE r.id = f.id AND r.state IN ('pending', 'error')";
+const DISOWNED: &str = "UPDATE dns_replica r SET state = 'error', error = f.error, updated_at = $3 \
+     FROM unnest($1::text[], $2::text[]) AS f(id, error) \
+     WHERE r.id = f.id AND r.state <> 'held'";
 const BLAMED: &str = "UPDATE dns_primary SET error = $2 WHERE id = $1";
 const CLEARED: &str = "UPDATE dns_primary SET error = NULL \
      WHERE error IS NOT NULL AND failed_at IS NULL AND NOT (id = ANY($1))";
@@ -65,6 +71,7 @@ struct Attached {
     cipher: Arc<dyn SecretCipher>,
     links: Option<Arc<dyn PeerLinks>>,
     features: Option<Arc<dyn Features>>,
+    clock: Arc<dyn Clock>,
 }
 
 pub(crate) struct Seams {
@@ -74,6 +81,7 @@ pub(crate) struct Seams {
     pub(crate) cipher: Arc<dyn SecretCipher>,
     pub(crate) links: Option<Arc<dyn PeerLinks>>,
     pub(crate) features: Option<Arc<dyn Features>>,
+    pub(crate) clock: Arc<dyn Clock>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +94,11 @@ pub(crate) enum Reapplied {
     Done,
     Failed(KeelError),
     Held(KeelError),
+}
+
+enum Healed {
+    Retry,
+    Failed(KeelError),
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +125,7 @@ impl BindProvider {
             cipher: seams.cipher,
             links: seams.links,
             features: seams.features,
+            clock: seams.clock,
         });
     }
 
@@ -123,6 +137,17 @@ impl BindProvider {
 
     pub(crate) fn links(&self) -> Result<Option<&dyn PeerLinks>> {
         Ok(self.attached()?.links.as_deref())
+    }
+
+    pub(crate) fn now(&self) -> Result<DateTime<Utc>> {
+        Ok(self.attached()?.clock.now())
+    }
+
+    pub(crate) fn query_address(&self) -> Result<SocketAddr> {
+        let address = &self.attached()?.config.query_address;
+        address
+            .parse()
+            .map_err(|_| soa::failed(&format!("dns.query_address {address} is not an address")))
     }
 
     pub(crate) fn allows(&self, feature: &str) -> Result<bool> {
@@ -175,10 +200,17 @@ impl BindProvider {
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin);
-        let sources = primary::sources(db, attached.cipher.as_ref()).await?;
-        replicas(attached, &host, db, &sources, at, removed)
-            .await
-            .map_err(|error| masked(&sources, error))
+        let mut excluded = HashSet::new();
+        loop {
+            let sources = primary::sources(db, attached.cipher.as_ref()).await?;
+            let Err(error) = replicas(attached, &host, db, &sources, at, removed).await else {
+                return Ok(());
+            };
+            match exclude(attached, &host, db, at, error, &mut excluded).await? {
+                Healed::Retry => {}
+                Healed::Failed(error) => return Err(error),
+            }
+        }
     }
 
     pub(crate) async fn transfers(&self, db: &Db) -> Result<Transfers> {
@@ -216,7 +248,7 @@ impl BindProvider {
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin);
-        settled(attached, &host, db).await
+        healed(attached, &host, db).await
     }
 
     async fn publish_zone(
@@ -235,7 +267,20 @@ impl BindProvider {
             return Ok(Reapplied::Done);
         }
         let host = attached.host.on(origin);
-        match render(attached, &host, db, &current).await {
+        let mut excluded = HashSet::new();
+        let rendered = loop {
+            let error = match render(attached, &host, db, &current).await {
+                Ok(digest) => break Ok(digest),
+                Err(error) if named(&error, &current).is_some() => break Err(error),
+                Err(error) => error,
+            };
+            let at = attached.clock.now();
+            match exclude(attached, &host, db, at, error, &mut excluded).await? {
+                Healed::Retry => {}
+                Healed::Failed(error) => break Err(error),
+            }
+        };
+        match rendered {
             Ok(digest) => {
                 mark(db, &current, zone::STATE_ACTIVE, None, true, Some(digest)).await?;
                 let recorded = match cause {
@@ -308,7 +353,7 @@ impl DnsProvider for BindProvider {
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin(ctx));
-        settled(attached, &host, ctx.db()?).await?;
+        healed(attached, &host, ctx.db()?).await?;
         for zone in zones {
             host.fs()
                 .remove(&Dest::new(NAMED_ROOT, &zone.include()), false)
@@ -324,7 +369,7 @@ impl DnsProvider for BindProvider {
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin(ctx));
-        settled(attached, &host, ctx.db()?).await
+        healed(attached, &host, ctx.db()?).await
     }
 }
 
@@ -361,6 +406,55 @@ async fn render(
 async fn settled(attached: &Attached, host: &Host<'_>, db: &Db) -> Result<()> {
     let servers = secondary::servers(db).await?;
     settle(attached, host, db, &servers).await
+}
+
+async fn healed(attached: &Attached, host: &Host<'_>, db: &Db) -> Result<()> {
+    let mut excluded = HashSet::new();
+    loop {
+        let Err(error) = settled(attached, host, db).await else {
+            return Ok(());
+        };
+        let at = attached.clock.now();
+        match exclude(attached, host, db, at, error, &mut excluded).await? {
+            Healed::Retry => {}
+            Healed::Failed(error) => return Err(error),
+        }
+    }
+}
+
+async fn exclude(
+    attached: &Attached,
+    host: &Host<'_>,
+    db: &Db,
+    at: DateTime<Utc>,
+    error: KeelError,
+    excluded: &mut HashSet<String>,
+) -> Result<Healed> {
+    let mut error = error;
+    loop {
+        let sources = primary::sources(db, attached.cipher.as_ref()).await?;
+        let error_of = masked(&sources, error);
+        let mut found = false;
+        for source in sources.iter().filter(|source| source.served) {
+            if excluded.contains(&source.id) {
+                continue;
+            }
+            if let Some(detail) = blame(&error_of, source) {
+                refused(db, source, &error_of, &detail, at, DISOWNED).await?;
+                excluded.insert(source.id.clone());
+                found = true;
+            }
+        }
+        if !found {
+            return Ok(Healed::Failed(error_of));
+        }
+        let servers = secondary::servers(db).await?;
+        let active: Vec<&Server> = servers.iter().filter(|server| server.active).collect();
+        match index(host, &attached.config, db, None, &active, &[]).await {
+            Ok(()) => return Ok(Healed::Retry),
+            Err(next) => error = next,
+        }
+    }
 }
 
 async fn settle(attached: &Attached, host: &Host<'_>, db: &Db, servers: &[Server]) -> Result<()> {
@@ -695,7 +789,7 @@ async fn refuse(db: &Db, source: &Source, error: KeelError, at: DateTime<Utc>) -
     let Some(detail) = blame(&error, source) else {
         return Err(error);
     };
-    refused(db, source, &error, &detail, at).await?;
+    refused(db, source, &error, &detail, at, REFUSED).await?;
     Ok(source.id.clone())
 }
 
@@ -705,6 +799,7 @@ async fn refused(
     error: &KeelError,
     detail: &str,
     at: DateTime<Utc>,
+    sql: &str,
 ) -> Result<()> {
     let (ids, errors): (Vec<String>, Vec<String>) = source
         .zones
@@ -717,7 +812,7 @@ async fn refused(
         .unzip();
     db.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        REFUSED,
+        sql,
         [ids.into(), errors.into(), at.into()],
     ))
     .await?;

@@ -231,12 +231,21 @@ fn key_name() -> impl Strategy<Value = String> {
     ]
 }
 
+fn hand_name() -> impl Strategy<Value = String> {
+    prop_oneof![
+        3 => name(),
+        3 => "[a-z0-9_-]{1,12}(\\.[a-z0-9_-]{1,12}){0,2}",
+        2 => "[ -~]{1,16}",
+        1 => "[a-z]{64}",
+    ]
+}
+
 fn manual(name: &str, algorithm: &str, secret: &str) -> Option<SourceKey> {
     let name = name.to_ascii_lowercase();
     Some(SourceKey {
         algorithm: Algorithm::parse(algorithm)?,
         secret: TsigSecret::decode(secret, &MANUAL)?,
-        name: replica::is_name(&name).then_some(name)?,
+        name: primary::is_key_name(&name).then_some(name)?,
     })
 }
 
@@ -250,7 +259,7 @@ proptest! {
         addresses in prop::collection::vec(address(), 0..4),
         linked in key_name(),
         secret in secret(),
-        hand in prop_oneof![Just(None), (name(), prop_oneof![Just("hmac-sha256".to_owned()), Just("hmac-sha512".to_owned()), "[ -~]{0,12}"], secret()).prop_map(Some)],
+        hand in prop_oneof![Just(None), (hand_name(), prop_oneof![Just("hmac-sha256".to_owned()), Just("hmac-sha512".to_owned()), "[ -~]{0,12}"], secret()).prop_map(Some)],
         via_link in any::<bool>(),
     ) {
         let config = DnsConfig::default();
