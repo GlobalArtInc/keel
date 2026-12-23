@@ -191,7 +191,9 @@ file states it, `os`), `parts`, `schema` (the columns found per table), `members
 ## 5. Zones
 
 - **Names.** Zone and record names go to Keel in ASCII; a non-ASCII label is converted with `idna`
-  (UTS 46, workspace crate) and the plan shows the Unicode form; an invalid one is a blocker.
+  (UTS 46, workspace crate) and the plan shows the Unicode form of the zone. An invalid
+  zone name is a blocker; a record under an invalid name is left out with a warning, so that one
+  damaged row does not hold back the zone.
 - **SOA.** Not carried as a record: Keel renders it from `dns.nameserver` and `dns.hostmaster`.
   `refresh`, `retry`, `expire`, `minimum` are carried, clamped to the ranges of `dns.zone.create`
   with warning. A blocker on every zone while `dns.nameserver` is still `localhost`.
