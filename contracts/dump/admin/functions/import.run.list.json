@@ -63,10 +63,7 @@
             "minimum": 0
           },
           "startedBy": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         },
         "required": [
@@ -74,7 +71,8 @@
           "startedAt",
           "state",
           "applied",
-          "failed"
+          "failed",
+          "startedBy"
         ]
       },
       "ImportRunState": {

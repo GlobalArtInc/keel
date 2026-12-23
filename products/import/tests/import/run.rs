@@ -2,11 +2,12 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
-use keel::types::TaskState;
+use keel::types::{Scope, TaskState};
 use keel_testkit::{Harness, Who, tokio};
+use sha2::{Digest as _, Sha256};
 
 use crate::plan::{full, plan, planned, row};
-use crate::support::{boot_run, data, execute, rows, run_builder, wait};
+use crate::support::{Tar, add, boot_run, data, execute, put, rows, run_builder, table, wait};
 
 const WAIT: Duration = Duration::from_secs(30);
 const WAITERS: &str = "SELECT count(*) AS count FROM pg_stat_activity \
@@ -241,9 +242,9 @@ async fn a_record_the_module_refuses_is_reported_and_the_zone_stays() {
     planned(&harness, &full(), json!(["dns"])).await;
     execute(
         &harness,
-        "UPDATE import_object SET payload = jsonb_set(payload, '{records}', payload->'records' || \
+        "UPDATE import_object SET payload = jsonb_set(payload, '{records}', \
          '[{\"name\": \"bad\", \"kind\": \"A\", \"value\": \"192.0.2.300\", \"ttl\": 300, \
-         \"priority\": null, \"weight\": null, \"port\": null}]'::jsonb) \
+         \"priority\": null, \"weight\": null, \"port\": null}]'::jsonb || (payload->'records')) \
          WHERE kind = 'zone' AND name = 'example.org'",
     )
     .await;
@@ -285,20 +286,11 @@ async fn a_record_the_module_refuses_is_reported_and_the_zone_stays() {
 
     let events = count(
         &harness,
-        "SELECT count(*) AS count FROM keel_outbox WHERE type = 'dns.record.created' \
-         AND data_json::text LIKE '%192.0.2.300%'",
+        "SELECT count(*) AS count FROM keel_outbox WHERE type = 'dns.record.created'",
     )
     .await;
-    assert_eq!(events, 0);
-    flushed(&harness).await;
-    assert_eq!(
-        count(
-            &harness,
-            "SELECT count(*) AS count FROM audit_call WHERE function = 'dns.record.create'"
-        )
-        .await,
-        0
-    );
+    let records = count(&harness, "SELECT count(*) AS count FROM dns_record").await;
+    assert_eq!((events, records), (3, 3));
     harness.finish().await;
 }
 
@@ -985,5 +977,624 @@ async fn a_run_is_read_with_its_counts_and_its_error() {
         got["error"],
         json!("The work stopped before it ended. Start it again")
     );
+    harness.finish().await;
+}
+
+fn task_of(answer: &Value) -> Id {
+    answer["task"]["id"]
+        .as_str()
+        .expect("a task")
+        .parse()
+        .expect("a ulid")
+}
+
+fn users_archive(users: Value, emails: Value, domains: Value, records: Value) -> Vec<u8> {
+    let mut tar = Tar::default();
+    tar.flavour = "hosting";
+    tar.file(
+        "panel/users.json",
+        &table(
+            &[
+                "id", "name", "active", "level", "fullname", "passwd", "parent",
+            ],
+            users,
+        ),
+    );
+    tar.file(
+        "panel/userprops.json",
+        &table(&["users", "name", "value"], emails),
+    );
+    let pdns: Vec<Value> = domains
+        .as_array()
+        .expect("domains")
+        .iter()
+        .map(|domain| json!([domain[0], domain[1], "MASTER", null]))
+        .collect();
+    tar.file(
+        "panel/domain.json",
+        &table(&["id", "name", "name_idn", "users", "dtype"], domains),
+    );
+    tar.file(
+        "dns/pdns/domains.json",
+        &table(&["id", "name", "type", "master"], Value::Array(pdns)),
+    );
+    tar.file(
+        "dns/pdns/records.json",
+        &table(
+            &[
+                "domain_id",
+                "name",
+                "type",
+                "content",
+                "ttl",
+                "prio",
+                "disabled",
+            ],
+            records,
+        ),
+    );
+    tar.finish(&["dns", "users"])
+}
+
+async fn added(harness: &Harness, bytes: &[u8], params: Value) {
+    put(harness, "users.tar", bytes).await;
+    let (state, detail) = add(harness, params).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+}
+
+#[tokio::test]
+async fn two_names_that_would_share_an_external_id_get_two_accounts() {
+    let harness = boot_run().await;
+    let odd = "a b";
+    let twin = format!(
+        "sha256-{}",
+        Sha256::digest(odd.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
+    added(
+        &harness,
+        &users_archive(
+            json!([
+                [2, odd, "on", 16, "A", "x", null],
+                [3, twin, "on", 16, "B", "x", null]
+            ]),
+            json!([]),
+            json!([]),
+            json!([]),
+        ),
+        json!({ "name": "users.tar", "parts": ["users"], "logins": "no_login" }),
+    )
+    .await;
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(detail["result"]["applied"], json!(2), "{detail}");
+    let accounts = rows(
+        &harness,
+        &format!("SELECT id, external_id FROM keel_account WHERE origin = '{ORIGIN}'"),
+    )
+    .await;
+    assert_eq!(accounts.len(), 2, "{accounts:?}");
+    assert_ne!(accounts[0]["external_id"], accounts[1]["external_id"]);
+    let odd_row = object(&harness, "user", odd).await;
+    let twin_row = object(&harness, "user", &twin).await;
+    assert_ne!(odd_row["target_id"], twin_row["target_id"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_applied_zone_removed_here_is_planned_and_created_again() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    let (state, _) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done);
+    let first = object(&harness, "zone", "example.net").await;
+    data(
+        &harness
+            .call(
+                Who::Admin,
+                "dns.zone.delete",
+                json!({ "ids": [first["target_id"]] }),
+            )
+            .await,
+    );
+    crate::plan::refreshed(&harness).await;
+    let gone = object(&harness, "zone", "example.net").await;
+    assert_eq!(gone["action"], json!("create"), "{gone}");
+    assert_eq!(gone["state"], json!("planned"), "{gone}");
+    for column in ["target_id", "applied", "error"] {
+        assert_eq!(gone[column], Value::Null, "{column}");
+    }
+    assert_eq!(
+        row(&plan(&harness).await, "example.net")["action"],
+        json!("create")
+    );
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(detail["result"]["applied"], json!(1), "{detail}");
+    let again = object(&harness, "zone", "example.net").await;
+    assert_eq!(again["state"], json!("applied"), "{again}");
+    assert_ne!(again["target_id"], first["target_id"]);
+    assert_eq!(
+        zone_records(&harness, "example.net").await,
+        [record("@", "A", "198.51.100.10", 3600, None)]
+    );
+    assert_eq!(
+        row(&plan(&harness).await, "example.net")["action"],
+        json!("applied")
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_applied_account_removed_here_is_created_again_with_its_zone() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    let (state, _) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done);
+    let alice = object(&harness, "user", "alice").await;
+    let deleting = harness
+        .call(
+            Who::Admin,
+            "keel.account.delete",
+            json!({ "id": alice["target_id"] }),
+        )
+        .await;
+    assert_eq!(
+        wait(&harness, task_of(data(&deleting))).await,
+        TaskState::Done
+    );
+    crate::plan::refreshed(&harness).await;
+    for (kind, name) in [("user", "alice"), ("zone", "example.org")] {
+        let found = object(&harness, kind, name).await;
+        assert_eq!(
+            (&found["action"], &found["state"], &found["target_id"]),
+            (&json!("create"), &json!("planned"), &Value::Null),
+            "{found}"
+        );
+    }
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(detail["result"]["applied"], json!(2), "{detail}");
+    let account = object(&harness, "user", "alice").await["target_id"].clone();
+    assert_ne!(account, alice["target_id"]);
+    let zone = rows(
+        &harness,
+        "SELECT account_id FROM dns_zone WHERE name = 'example.org'",
+    )
+    .await;
+    assert_eq!(zone, [json!({ "account_id": account })]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_source_added_again_puts_its_new_zones_in_the_account_of_the_earlier_import() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    let (state, _) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done);
+    let account = object(&harness, "user", "alice").await["target_id"].clone();
+    let source = source_of(&harness).await;
+    data(
+        &harness
+            .call(
+                Who::Admin,
+                "import.source.delete",
+                json!({ "ids": [source] }),
+            )
+            .await,
+    );
+    let mut again = full();
+    again
+        .domains
+        .push(json!([9, "new.example", "new.example", 2, "master"]));
+    again
+        .pdns_domains
+        .push(json!([9, "new.example", "MASTER", null]));
+    again
+        .records
+        .push(json!([9, "new.example", "A", "192.0.2.77", 300, null, 0]));
+    planned(&harness, &again, json!(["dns", "users"])).await;
+    let alice = object(&harness, "user", "alice").await;
+    assert_eq!(alice["action"], json!("update"), "{alice}");
+    assert_eq!(alice["state"], json!("planned"), "{alice}");
+    assert_eq!(alice["target_id"], account);
+    assert_eq!(
+        object(&harness, "zone", "new.example").await["action"],
+        json!("create")
+    );
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(detail["result"]["state"], json!("done"), "{detail}");
+    let zone = object(&harness, "zone", "new.example").await;
+    assert_eq!(zone["state"], json!("applied"), "{zone}");
+    let placed = rows(
+        &harness,
+        "SELECT account_id FROM dns_zone WHERE name = 'new.example'",
+    )
+    .await;
+    assert_eq!(placed, [json!({ "account_id": account })]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_resumed_task_without_a_checkpoint_continues_its_own_run() {
+    let dir = tempfile::tempdir().expect("a data directory");
+    let first = run_builder().data_dir(dir.path()).boot().await;
+    planned(&first, &full(), json!(["dns", "users"])).await;
+    let gate = held(&first, "example.org").await;
+    let task = started(&first).await;
+    waiting(&first, APPLYING).await;
+    let drain = first
+        .registry()
+        .services()
+        .get::<keel_system::tasks::api::Drain>()
+        .expect("the tasks module provides the drain");
+    let stopping = tokio::spawn(first.stop());
+    tokio::time::timeout(WAIT, async {
+        while !drain.is_quiesced().expect("the runner is up") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the runner drains");
+    gate.commit().await.expect("the row is released");
+    let database = stopping.await.expect("the harness stops");
+    database
+        .rows(&format!(
+            "UPDATE task_job SET checkpoint_json = NULL WHERE id = '{task}' RETURNING id"
+        ))
+        .await;
+    database
+        .rows("UPDATE import_run SET state = 'running', finished_at = NULL RETURNING id")
+        .await;
+
+    let second = run_builder()
+        .data_dir(dir.path())
+        .database(database)
+        .boot()
+        .await;
+    let state = tokio::time::timeout(WAIT, async {
+        loop {
+            let state = wait(&second, task).await;
+            if state != TaskState::Interrupted {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the job is resumed");
+    let (_, detail) = ended(&second, task).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(detail["result"]["applied"], json!(5), "{detail}");
+    assert_eq!(
+        rows(&second, "SELECT state FROM import_run").await,
+        [json!({ "state": "done" })]
+    );
+    assert_eq!(
+        count(
+            &second,
+            "SELECT count(*) AS count FROM keel_outbox WHERE type = 'import.object.applied'"
+        )
+        .await,
+        5
+    );
+    second.finish().await;
+}
+
+#[tokio::test]
+async fn a_failed_row_counts_as_a_blocker_of_the_source() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    min_length(&harness, 64).await;
+    let (_, detail) = ran(&harness).await;
+    assert_eq!(detail["result"]["failed"], json!(4), "{detail}");
+    let shown = count(
+        &harness,
+        "SELECT count(*) AS count FROM import_plan v, jsonb_array_elements(v.changes) p \
+         WHERE v.action IS DISTINCT FROM 'gone' AND p->>'severity' = 'blocker'",
+    )
+    .await;
+    let failed = count(
+        &harness,
+        "SELECT count(*) AS count FROM import_plan WHERE action = 'failed'",
+    )
+    .await;
+    assert_eq!(failed, 4);
+    let listed = harness
+        .call(Who::Admin, "import.source.list", json!({}))
+        .await;
+    assert_eq!(data(&listed)["data"][0]["blockers"], json!(shown));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_zone_whose_records_are_all_refused_fails_and_leaves_nothing() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns"])).await;
+    execute(
+        &harness,
+        "UPDATE import_object SET payload = jsonb_set(payload, '{records}', \
+         '[{\"name\": \"a\", \"kind\": \"A\", \"value\": \"192.0.2.300\", \"ttl\": 300, \
+         \"priority\": null, \"weight\": null, \"port\": null}, \
+         {\"name\": \"b\", \"kind\": \"A\", \"value\": \"192.0.2.301\", \"ttl\": 300, \
+         \"priority\": null, \"weight\": null, \"port\": null}]'::jsonb) \
+         WHERE kind = 'zone' AND name = 'example.net'",
+    )
+    .await;
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(detail["result"]["state"], json!("partial"), "{detail}");
+    let zone = object(&harness, "zone", "example.net").await;
+    assert_eq!(zone["state"], json!("failed"), "{zone}");
+    assert_eq!(zone["error"], json!("import.error.records_refused"));
+    assert_eq!(zone["error_params"]["count"], json!(2));
+    assert_eq!(zone["error_params"]["reason"], json!("keel.check.ipv4"));
+    assert_eq!(zone["target_id"], Value::Null);
+    assert_eq!(
+        count(
+            &harness,
+            "SELECT count(*) AS count FROM dns_zone WHERE name = 'example.net'"
+        )
+        .await,
+        0
+    );
+    let shown = harness
+        .call(Who::Admin, "import.object.get", json!({ "id": zone["id"] }))
+        .await;
+    assert_eq!(
+        data(&shown)["changes"][0]["text"],
+        json!(
+            "No record was created (2 refused): Enter an IPv4 address. Correct the records and \
+             run the import again"
+        )
+    );
+    assert_eq!(
+        object(&harness, "zone", "example.org").await["state"],
+        json!("applied")
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_read_only_token_cannot_start_a_run() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    let source = source_of(&harness).await;
+    let mut reader = harness.principal(Who::Admin).clone();
+    reader.scope = Scope::ReadOnly;
+    let reply = harness
+        .call_as_principal(&reader, "import.run", json!({ "source": source }))
+        .await;
+    let (state, detail) = ended(&harness, task_of(data(&reply))).await;
+    assert_eq!(state, TaskState::Failed, "{detail}");
+    assert_eq!(detail["error"]["key"], json!("keel.error.token_read_only"));
+    assert_eq!(
+        count(&harness, "SELECT count(*) AS count FROM import_run").await,
+        0
+    );
+    assert_eq!(
+        count(
+            &harness,
+            "SELECT count(*) AS count FROM import_object WHERE state <> 'planned'"
+        )
+        .await,
+        0
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_run_started_over_the_socket_names_the_owner() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    let source = source_of(&harness).await;
+    let socket = harness.socket().await;
+    let envelope = socket.call("import.run", json!({ "source": source })).await;
+    let envelope = serde_json::to_value(&envelope).expect("an envelope");
+    let (state, detail) = ended(&harness, task_of(&envelope["data"])).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(
+        rows(&harness, "SELECT started_by FROM import_run").await,
+        [json!({ "started_by": "owner" })]
+    );
+    let listed = harness
+        .call(
+            Who::Admin,
+            "import.run.list",
+            json!({ "scope": { "source_id": source } }),
+        )
+        .await;
+    assert_eq!(data(&listed)["data"][0]["startedBy"], json!("owner"));
+    socket.stop().await.expect("the socket stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn users_three_levels_deep_keep_their_tree_with_a_reseller_in_the_middle() {
+    let harness = boot_run().await;
+    added(
+        &harness,
+        &users_archive(
+            json!([
+                [2, "top", "on", 16, "T", "x", null],
+                [3, "mid", "on", 20, "M", "x", 2],
+                [4, "low", "off", 16, "L", "x", 3]
+            ]),
+            json!([]),
+            json!([
+                [1, "top.example", "top.example", 2, "master"],
+                [2, "mid.example", "mid.example", 3, "master"],
+                [3, "low.example", "low.example", 4, "master"]
+            ]),
+            json!([
+                [1, "top.example", "A", "192.0.2.1", 300, null, 0],
+                [2, "mid.example", "A", "192.0.2.2", 300, null, 0],
+                [3, "low.example", "A", "192.0.2.3", 300, null, 0]
+            ]),
+        ),
+        json!({ "name": "users.tar", "parts": ["dns", "users"] }),
+    )
+    .await;
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(detail["result"]["applied"], json!(6), "{detail}");
+    let accounts = rows(
+        &harness,
+        &format!(
+            "SELECT a.external_id, a.kind, a.state, \
+             coalesce(p.external_id, 'root') AS parent, l.level, \
+             (SELECT z.name FROM dns_zone z WHERE z.account_id = a.id) AS zone \
+             FROM keel_account a LEFT JOIN keel_account p ON p.id = a.parent_id \
+             JOIN keel_principal l ON l.account_id = a.id \
+             WHERE a.origin = '{ORIGIN}' ORDER BY a.external_id"
+        ),
+    )
+    .await;
+    assert_eq!(
+        accounts,
+        [
+            json!({ "external_id": "low", "kind": "user", "state": "suspended", "parent": "mid",
+                    "level": "user", "zone": "low.example" }),
+            json!({ "external_id": "mid", "kind": "reseller", "state": "active", "parent": "top",
+                    "level": "reseller", "zone": "mid.example" }),
+            json!({ "external_id": "top", "kind": "user", "state": "active", "parent": "root",
+                    "level": "user", "zone": "top.example" }),
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_address_that_is_not_valid_is_reported_and_not_set() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    execute(
+        &harness,
+        "UPDATE import_object SET payload = jsonb_set(payload, '{email}', '\"not an address\"') \
+         WHERE kind = 'user' AND name = 'bob'",
+    )
+    .await;
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    let addresses = rows(
+        &harness,
+        "SELECT p.login, a.value FROM auth_principal_address a \
+         JOIN keel_principal p ON p.id = a.principal_id ORDER BY p.login",
+    )
+    .await;
+    assert_eq!(
+        addresses,
+        [json!({ "login": "alice", "value": "alice@example.org" })]
+    );
+    let bob = row(&plan(&harness).await, "bob").clone();
+    assert_eq!(bob["action"], json!("applied"), "{bob}");
+    let warned = bob["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .find(|change| change["key"] == json!("import.user.address_invalid"))
+        .cloned()
+        .unwrap_or_else(|| panic!("no warning: {bob}"));
+    assert_eq!(warned["severity"], json!("warning"));
+    assert_eq!(warned["params"]["address"], json!("not an address"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn no_password_creates_logins_without_a_password() {
+    let harness = boot_run().await;
+    added(
+        &harness,
+        &full().archive(),
+        json!({ "name": "users.tar", "parts": ["dns", "users"], "logins": "no_password" }),
+    )
+    .await;
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(
+        count(
+            &harness,
+            &format!("SELECT count(*) AS count FROM keel_principal WHERE origin = '{ORIGIN}'")
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        count(
+            &harness,
+            &format!(
+                "SELECT count(*) AS count FROM auth_password w JOIN keel_principal p \
+                 ON p.id = w.principal_id WHERE p.origin = '{ORIGIN}'"
+            )
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(&harness, "SELECT count(*) AS count FROM import_secret").await,
+        0
+    );
+    harness.finish().await;
+}
+
+async fn filtered(harness: &Harness, action: &str) -> Value {
+    let source = source_of(harness).await;
+    let listed = harness
+        .call(
+            Who::Admin,
+            "import.object.list",
+            json!({
+                "page": 1,
+                "pageSize": 50,
+                "scope": { "source_id": source },
+                "filters": [{ "key": "action", "op": "eq", "value": action }],
+            }),
+        )
+        .await;
+    data(&listed)["total"].clone()
+}
+
+#[tokio::test]
+async fn the_plan_list_filters_applied_and_failed_rows() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    min_length(&harness, 64).await;
+    let (_, detail) = ran(&harness).await;
+    assert_eq!(detail["result"]["failed"], json!(4), "{detail}");
+    assert_eq!(filtered(&harness, "failed").await, json!(4));
+    assert_eq!(filtered(&harness, "applied").await, json!(1));
+    min_length(&harness, 12).await;
+    let (state, _) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done);
+    assert_eq!(filtered(&harness, "failed").await, json!(0));
+    assert_eq!(filtered(&harness, "applied").await, json!(5));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_run_holds_no_transaction_of_its_own() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    let gate = held(&harness, "example.org").await;
+    let task = started(&harness).await;
+    waiting(&harness, APPLYING).await;
+    let mut fewest = i64::MAX;
+    for _ in 0..10 {
+        let open = count(
+            &harness,
+            "SELECT count(*) AS count FROM pg_stat_activity \
+             WHERE datname = current_database() AND state = 'idle in transaction'",
+        )
+        .await;
+        fewest = fewest.min(open);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(fewest, 1, "only the held row keeps a transaction open");
+    gate.commit().await.expect("the row is released");
+    let (state, detail) = ended(&harness, task).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
     harness.finish().await;
 }

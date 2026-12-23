@@ -130,8 +130,9 @@ async fn seeded(harness: &Harness) -> Seeded {
     execute(
         harness,
         &format!(
-            "INSERT INTO import_run (id, source_id, snapshot_id, kind, options, state, started_at) \
-             SELECT '{run}', source_id, id, 'import', '{{}}', 'running', now() \
+            "INSERT INTO import_run \
+             (id, source_id, snapshot_id, started_by, kind, options, state, started_at) \
+             SELECT '{run}', source_id, id, 'admin', 'import', '{{}}', 'running', now() \
              FROM import_snapshot WHERE state = 'ready'"
         ),
     )

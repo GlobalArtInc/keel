@@ -38,6 +38,7 @@
       "parent_failed": "The owner {parent} was not imported. Correct it and run the import again",
       "parent_pending": "The owner {parent} is not imported yet. Import the owner first",
       "part": "The archive does not hold the part {part}",
+      "records_refused": "No record was created ({count} refused): {reason}. Correct the records and run the import again",
       "rename_no_login": "The import creates no logins: there is nothing to rename",
       "rename_not_carried": "This user is not carried by the import: there is nothing to rename",
       "rename_skipped": "The user is skipped. Include it first",

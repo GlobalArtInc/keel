@@ -31,6 +31,7 @@ const LOCALHOST: &str = "localhost";
 const ADMINISTRATOR_LEVEL: i64 = 29;
 pub(crate) const RESELLER_LEVEL: i64 = 17;
 const ORIGIN_PREFIX: &str = "import:mgr5:";
+const HASHED_PREFIX: &str = "sha256-";
 
 pub(crate) const CREATE: &str = "create";
 pub(crate) const UPDATE: &str = "update";
@@ -99,7 +100,7 @@ const LOCK: &str = "SELECT source_key FROM import_source WHERE id = $1 FOR UPDAT
 const OPTIONS: &str = "SELECT id, options FROM import_snapshot WHERE source_id = $1 AND state = 'ready' \
      ORDER BY created_at DESC, id DESC LIMIT 1";
 const OBJECTS: &str = "SELECT id, kind, source_key, parent_key, name, choice, target_name, action, \
-     planned_name, plan, target_id, (digest = applied_digest) AS same_digest, \
+     planned_name, plan, target_id, state, (digest = applied_digest) AS same_digest, \
      EXISTS (SELECT 1 FROM jsonb_array_elements(problems) p WHERE p->>'severity' = 'blocker') AS blocked, \
      CASE WHEN kind = 'user' THEN (payload->>'level')::bigint END AS level, \
      CASE WHEN kind = 'user' THEN (payload->>'active')::boolean END AS active, \
@@ -109,8 +110,21 @@ const OBJECTS: &str = "SELECT id, kind, source_key, parent_key, name, choice, ta
      FROM import_object WHERE source_id = $1 AND (kind, source_key) > ($2, $3) \
      ORDER BY kind, source_key LIMIT 1000";
 const WRITE: &str = "UPDATE import_object o SET action = u.action, planned_name = NULLIF(u.planned, ''), \
-     plan = u.plan::jsonb FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) \
-     AS u(id, action, planned, plan) WHERE o.id = u.id AND o.source_id = $1";
+     plan = u.plan::jsonb, \
+     target_id = CASE WHEN u.target = 'keep' THEN o.target_id ELSE NULLIF(u.recognised, '') END, \
+     state = CASE WHEN u.target = 'reset' AND o.state = 'applied' THEN 'planned' ELSE o.state END, \
+     applied = CASE WHEN u.target = 'reset' THEN NULL ELSE o.applied END, \
+     applied_digest = CASE WHEN u.target = 'reset' THEN NULL ELSE o.applied_digest END, \
+     created_by_run = CASE WHEN u.target = 'reset' THEN NULL ELSE o.created_by_run END, \
+     error = CASE WHEN u.target = 'reset' AND o.state = 'applied' THEN NULL ELSE o.error END, \
+     error_params = CASE WHEN u.target = 'reset' AND o.state = 'applied' THEN NULL \
+        ELSE o.error_params END \
+     FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) \
+     AS u(id, action, planned, plan, target, recognised) WHERE o.id = u.id AND o.source_id = $1";
+const TARGET_KEEP: &str = "keep";
+const TARGET_SET: &str = "set";
+const TARGET_RESET: &str = "reset";
+const STATE_APPLIED: &str = "applied";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
@@ -139,10 +153,10 @@ pub(crate) struct Identity {
 }
 
 pub(crate) fn identity(source_key: &str, name: &str) -> Identity {
-    let external_id = if fits_external(name) {
+    let external_id = if fits_external(name) && !name.starts_with(HASHED_PREFIX) {
         name.to_owned()
     } else {
-        format!("sha256-{}", hex(&Sha256::digest(name.as_bytes())))
+        format!("{HASHED_PREFIX}{}", hex(&Sha256::digest(name.as_bytes())))
     };
     Identity {
         origin: format!("{ORIGIN_PREFIX}{source_key}"),
@@ -190,6 +204,7 @@ struct Row {
     target_name: Option<String>,
     blocked: bool,
     target: Option<String>,
+    applied_state: bool,
     same_digest: bool,
     gone: bool,
     level: Option<i64>,
@@ -199,10 +214,28 @@ struct Row {
     shown: Shown,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    Keep,
+    Set(String),
+    Reset(Option<String>),
+}
+
+impl Target {
+    fn written(&self) -> (&'static str, String) {
+        match self {
+            Target::Keep => (TARGET_KEEP, String::new()),
+            Target::Set(id) => (TARGET_SET, id.clone()),
+            Target::Reset(id) => (TARGET_RESET, id.clone().unwrap_or_default()),
+        }
+    }
+}
+
 struct Verdict {
     action: &'static str,
     planned: Option<String>,
     problems: Vec<Stored>,
+    target: Target,
 }
 
 impl Verdict {
@@ -211,6 +244,7 @@ impl Verdict {
             action,
             planned: None,
             problems,
+            target: Target::Keep,
         }
     }
 }
@@ -276,6 +310,7 @@ struct State {
     replicas: Option<HashMap<String, String>>,
     replica_ids: HashSet<String>,
     nameservers: Option<Vec<String>>,
+    users_listed: bool,
 }
 
 fn statement(sql: &str, values: Vec<SqlValue>) -> Statement {
@@ -394,7 +429,7 @@ impl State {
             .collect();
         let origin = format!("{ORIGIN_PREFIX}{source_key}");
         let mut principals = Vec::new();
-        each(call, PRINCIPALS, &json!([]), |row: PrincipalRow| {
+        let principals_listed = each(call, PRINCIPALS, &json!([]), |row: PrincipalRow| {
             principals.push(row);
         })
         .await?;
@@ -421,10 +456,11 @@ impl State {
         }
         let filter = json!([{ "key": "origin", "value": origin }]);
         let mut accounts = Vec::new();
-        each(call, ACCOUNTS, &filter, |row: AccountRow| {
+        let accounts_listed = each(call, ACCOUNTS, &filter, |row: AccountRow| {
             accounts.push(row)
         })
         .await?;
+        state.users_listed = principals_listed && accounts_listed;
         for row in accounts {
             if wanted.contains(row.id.as_str()) {
                 state.account_ids.insert(row.id.clone());
@@ -513,6 +549,7 @@ fn read_row(row: &keel::sdk::sea_orm::QueryResult) -> Result<Row> {
     };
     let choice: String = row.try_get("", "choice")?;
     let action: Option<String> = row.try_get("", "action")?;
+    let state: String = row.try_get("", "state")?;
     let ascii: Option<String> = row.try_get("", "ascii")?;
     let nameservers: Option<Value> = row.try_get("", "nameservers")?;
     let nameservers = nameservers
@@ -533,6 +570,7 @@ fn read_row(row: &keel::sdk::sea_orm::QueryResult) -> Result<Row> {
         target_name: row.try_get("", "target_name")?,
         blocked: row.try_get("", "blocked")?,
         target: row.try_get("", "target_id")?,
+        applied_state: state == STATE_APPLIED,
         same_digest: row
             .try_get::<Option<bool>>("", "same_digest")?
             .unwrap_or(false),
@@ -784,18 +822,28 @@ impl<'a> Planner<'a> {
             }
             _ => false,
         };
-        let applied = self.applied(row);
-        let action = if applied {
-            if row.same_digest && !changed_login {
+        let here = self.applied(row);
+        let stale = row.applied_state && !here && state.users_listed;
+        let recognised = earlier.and_then(|found| found.account.clone());
+        let (action, target) = if here && row.applied_state {
+            let action = if row.same_digest && !changed_login {
                 UNCHANGED
             } else {
                 UPDATE
-            }
+            };
+            (action, Target::Keep)
         } else if earlier.is_some() {
             problems.push(Stored::new(Severity::Info, USER_EARLIER));
-            UPDATE
+            let target = match recognised {
+                _ if stale => Target::Reset(recognised),
+                Some(id) if row.target.as_deref() != Some(id.as_str()) => Target::Set(id),
+                _ => Target::Keep,
+            };
+            (UPDATE, target)
+        } else if state.users_listed && (row.applied_state || row.target.is_some()) {
+            (CREATE, Target::Reset(None))
         } else {
-            CREATE
+            (CREATE, Target::Keep)
         };
         if action == CREATE {
             match self.options.logins {
@@ -808,6 +856,7 @@ impl<'a> Planner<'a> {
             action,
             planned,
             problems,
+            target,
         }
     }
 
@@ -884,15 +933,19 @@ impl<'a> Planner<'a> {
         if blocked {
             return Verdict::of(BLOCKED, problems);
         }
-        let action = if self.applied(row) {
-            if row.same_digest { UNCHANGED } else { UPDATE }
+        let (action, target) = if self.applied(row) {
+            let action = if row.same_digest { UNCHANGED } else { UPDATE };
+            (action, Target::Keep)
+        } else if row.applied_state || row.target.is_some() {
+            (CREATE, Target::Reset(None))
         } else {
-            CREATE
+            (CREATE, Target::Keep)
         };
         Verdict {
             action,
             planned: Some(row.ascii.clone()),
             problems,
+            target,
         }
     }
 
@@ -1017,13 +1070,22 @@ enum Login {
     Refused(Stored),
 }
 
+struct Change<'a> {
+    id: &'a str,
+    action: &'static str,
+    planned: String,
+    plan: String,
+    target: &'static str,
+    recognised: String,
+}
+
 pub(crate) async fn refresh<P>(call: &Call<P>, source: &str, options: &Options) -> Result<Planned> {
     let tx = call.tx()?;
     let source_key = hold(tx, source).await?;
     let rows = load(tx, source).await?;
     let state = State::read(call, &source_key, &rows, options).await?;
     let verdicts = Planner::new(&rows, options, &state, &source_key).run();
-    let mut changed: Vec<(&str, &'static str, String, String)> = Vec::new();
+    let mut changed: Vec<Change> = Vec::new();
     let mut planned = Planned {
         objects: u64::try_from(rows.len()).unwrap_or(u64::MAX),
         ..Planned::default()
@@ -1035,22 +1097,28 @@ pub(crate) async fn refresh<P>(call: &Call<P>, source: &str, options: &Options) 
         let plan = serde_json::to_value(&verdict.problems)?;
         let same = row.shown.action.as_deref() == Some(verdict.action)
             && row.shown.planned == verdict.planned
-            && row.shown.plan == plan;
+            && row.shown.plan == plan
+            && verdict.target == Target::Keep;
         if !same {
-            changed.push((
-                row.id.as_str(),
-                verdict.action,
-                verdict.planned.clone().unwrap_or_default(),
-                plan.to_string(),
-            ));
+            let (target, recognised) = verdict.target.written();
+            changed.push(Change {
+                id: row.id.as_str(),
+                action: verdict.action,
+                planned: verdict.planned.clone().unwrap_or_default(),
+                plan: plan.to_string(),
+                target,
+                recognised,
+            });
         }
     }
     planned.written = u64::try_from(changed.len()).unwrap_or(u64::MAX);
     for chunk in changed.chunks(BATCH) {
-        let ids: Vec<String> = chunk.iter().map(|item| item.0.to_owned()).collect();
-        let actions: Vec<String> = chunk.iter().map(|item| item.1.to_owned()).collect();
-        let names: Vec<String> = chunk.iter().map(|item| item.2.clone()).collect();
-        let plans: Vec<String> = chunk.iter().map(|item| item.3.clone()).collect();
+        let ids: Vec<String> = chunk.iter().map(|item| item.id.to_owned()).collect();
+        let actions: Vec<String> = chunk.iter().map(|item| item.action.to_owned()).collect();
+        let names: Vec<String> = chunk.iter().map(|item| item.planned.clone()).collect();
+        let plans: Vec<String> = chunk.iter().map(|item| item.plan.clone()).collect();
+        let targets: Vec<String> = chunk.iter().map(|item| item.target.to_owned()).collect();
+        let recognised: Vec<String> = chunk.iter().map(|item| item.recognised.clone()).collect();
         tx.execute(statement(
             WRITE,
             vec![
@@ -1059,6 +1127,8 @@ pub(crate) async fn refresh<P>(call: &Call<P>, source: &str, options: &Options) 
                 actions.into(),
                 names.into(),
                 plans.into(),
+                targets.into(),
+                recognised.into(),
             ],
         ))
         .await?;
@@ -1094,5 +1164,18 @@ mod tests {
                 .len(),
             256
         );
+    }
+
+    #[test]
+    fn a_name_that_looks_like_a_hash_is_hashed_too_so_no_two_names_share_an_external_id() {
+        let odd = identity("0123456789abcdef", "a b").external_id;
+        let twin = identity("0123456789abcdef", &odd).external_id;
+        assert!(twin.starts_with(HASHED_PREFIX) && twin.len() == 71);
+        assert_ne!(twin, odd);
+        assert_eq!(
+            identity("0123456789abcdef", "sha256-x").external_id,
+            format!("{HASHED_PREFIX}{}", hex(&Sha256::digest(b"sha256-x")))
+        );
+        assert_eq!(identity("0123456789abcdef", "sha256").external_id, "sha256");
     }
 }

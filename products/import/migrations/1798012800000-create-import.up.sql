@@ -29,6 +29,7 @@ CREATE TABLE import_run (
     source_id    TEXT NOT NULL REFERENCES import_source(id) ON DELETE CASCADE,
     snapshot_id  TEXT NOT NULL REFERENCES import_snapshot(id),
     task_id      TEXT,
+    started_by   TEXT NOT NULL,
     kind         TEXT NOT NULL CHECK (kind IN ('import', 'undo')),
     undoes       TEXT REFERENCES import_run(id),
     options      JSONB NOT NULL,
@@ -102,6 +103,12 @@ LANGUAGE sql IMMUTABLE AS $$
     END
 $$;
 
+CREATE FUNCTION import_failed(state TEXT, action TEXT, error TEXT) RETURNS BOOLEAN
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT coalesce(state = 'failed' AND error IS NOT NULL
+                    AND action NOT IN ('skipped', 'gone', 'not_carried'), false)
+$$;
+
 CREATE FUNCTION import_severity(changes JSONB) RETURNS TEXT
 LANGUAGE sql IMMUTABLE AS $$
     SELECT CASE
@@ -123,8 +130,7 @@ SELECT o.id, o.source_id, o.id AS object_id, o.position, o.kind, o.name, o.plann
 FROM import_object o,
      LATERAL (SELECT CASE
                  WHEN o.state = 'applied' AND o.action IN ('create', 'unchanged') THEN 'applied'
-                 WHEN o.state = 'failed' AND o.error IS NOT NULL
-                      AND o.action NOT IN ('skipped', 'gone', 'not_carried') THEN 'failed'
+                 WHEN import_failed(o.state, o.action, o.error) THEN 'failed'
                  ELSE o.action
              END AS action) s,
      LATERAL (SELECT jsonb_path_query_array(import_effective(o.problems, o.plan, o.action),

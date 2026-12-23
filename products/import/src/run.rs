@@ -23,6 +23,7 @@ pub(crate) const ERROR_NOTHING: &str = "import.error.nothing_to_run";
 const ERROR_INLINE: &str = "import.error.inline";
 const ERROR_TASK: &str = "import.error.run_task";
 const ERROR_RUN_GONE: &str = "import.error.run_gone";
+const ERROR_READ_ONLY: &str = "keel.error.token_read_only";
 #[cfg(test)]
 pub(crate) const KEYS: [&str; 5] = [
     ERROR_RUNNING,
@@ -43,6 +44,8 @@ const EVENT_OPENED: &str = "import.run.opened";
 const EVENT_CLOSED: &str = "import.run.closed";
 const RUNS: &str = "SELECT id, task_id FROM import_run WHERE source_id = $1 AND state = 'running' \
      ORDER BY started_at, id";
+const MINE: &str = "SELECT id FROM import_run WHERE source_id = $1 AND task_id = $2 \
+     AND kind = 'import' AND state IN ('running', 'cancelled') ORDER BY started_at DESC, id DESC LIMIT 1";
 const OWN: &str =
     "SELECT id, state, task_id, counts FROM import_run WHERE id = $1 AND source_id = $2";
 const INTERRUPT: &str = "UPDATE import_run SET state = 'interrupted', error = $2, error_params = '{}', \
@@ -52,8 +55,8 @@ const REOPEN: &str = "UPDATE import_run SET state = 'running', error = NULL, err
 const PLANNED: &str =
     "SELECT count(*) AS planned FROM import_object WHERE source_id = $1 AND action = 'create'";
 const INSERT: &str = "INSERT INTO import_run \
-     (id, source_id, snapshot_id, task_id, kind, options, counts, state, started_at) \
-     VALUES ($1, $2, $3, $4, 'import', $5, $6, 'running', $7)";
+     (id, source_id, snapshot_id, task_id, started_by, kind, options, counts, state, started_at) \
+     VALUES ($1, $2, $3, $4, $5, 'import', $6, $7, 'running', $8)";
 const ITEMS: &str = "SELECT id, kind, source_key, parent_key, name, state, \
      (run_id IS NOT DISTINCT FROM $2) AS mine FROM import_object \
      WHERE source_id = $1 AND (action = 'create' OR run_id = $2) ORDER BY position, id";
@@ -247,8 +250,19 @@ pub(crate) fn open() -> FunctionDef {
             plan::hold(tx, &source).await?;
             let now: DateTime<Utc> = call.require::<dyn Clock>()?.now();
             let runs = running(&call, &source).await?;
-            if let Some(run) = &params.run {
-                return resume(&call, &source, &task, &run.to_string(), &runs).await;
+            let mine = match &params.run {
+                Some(run) => Some(run.to_string()),
+                None => tx
+                    .query_one(statement(
+                        MINE,
+                        vec![source.clone().into(), task.clone().into()],
+                    ))
+                    .await?
+                    .map(|row| row.try_get::<String>("", "id"))
+                    .transpose()?,
+            };
+            if let Some(run) = mine {
+                return resume(&call, &source, &task, &run, &runs).await;
             }
             if let Some(run) = runs.iter().find(|run| run.alive) {
                 return Err(going(&source, &run.id));
@@ -283,6 +297,7 @@ pub(crate) fn open() -> FunctionDef {
                     source.clone().into(),
                     snapshot.into(),
                     task.into(),
+                    call.principal().login.clone().into(),
                     options.into(),
                     serde_json::to_value(&counts)?.into(),
                     now.into(),
@@ -719,6 +734,7 @@ impl Runner<'_> {
 pub(crate) fn run() -> FunctionDef {
     function::<RunStart, Ran>(RUN)
         .kind(Kind::Action)
+        .mode(Mode::Read)
         .level(Level::Admin)
         .key("source")
         .unowned()
@@ -726,6 +742,9 @@ pub(crate) fn run() -> FunctionDef {
         .resumable()
         .ui(ActionScreen::new("import.run.title").result(ScreenResult::Task))
         .handler(|call: Call<RunStart>| async move {
+            if !call.principal().scope.admits_write() {
+                return Err(KeelError::forbidden(ERROR_READ_ONLY).param("function", RUN));
+            }
             let task = call
                 .task()
                 .ok_or_else(|| KeelError::internal(ERROR_INLINE))?;

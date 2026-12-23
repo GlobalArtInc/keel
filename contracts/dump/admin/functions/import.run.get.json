@@ -53,10 +53,7 @@
         "format": "date-time"
       },
       "startedBy": {
-        "type": [
-          "string",
-          "null"
-        ]
+        "type": "string"
       },
       "planned": {
         "type": "integer",
@@ -90,6 +87,7 @@
       "source",
       "state",
       "startedAt",
+      "startedBy",
       "planned",
       "applied",
       "failed",

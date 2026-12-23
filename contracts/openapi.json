@@ -16312,7 +16312,7 @@
         ],
         "x-keel": {
           "kind": "action",
-          "mode": "write",
+          "mode": "read",
           "access": {
             "level": "admin"
           }
@@ -16474,10 +16474,7 @@
                           "format": "date-time"
                         },
                         "startedBy": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
+                          "type": "string"
                         },
                         "planned": {
                           "type": "integer",
@@ -16511,6 +16508,7 @@
                         "source",
                         "state",
                         "startedAt",
+                        "startedBy",
                         "planned",
                         "applied",
                         "failed",
@@ -28871,10 +28869,7 @@
             "minimum": 0
           },
           "startedBy": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         },
         "required": [
@@ -28882,7 +28877,8 @@
           "startedAt",
           "state",
           "applied",
-          "failed"
+          "failed",
+          "startedBy"
         ]
       },
       "ImportRunState": {

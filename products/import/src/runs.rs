@@ -1,19 +1,14 @@
-use std::collections::HashMap;
-
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
 use keel::sdk::serde_json;
-use keel::sdk::system::{Caller, CallerOptions, Texts};
-use keel::types::ErrorCode;
+use keel::sdk::system::Texts;
 
 use crate::entity::source;
 use crate::objects;
 
 pub(crate) const LIST: &str = "import.run.list";
 pub(crate) const GET: &str = "import.run.get";
-const TASK_GET: &str = "task.get";
-const PRINCIPAL_GET: &str = "keel.principal.get";
 const ERROR_STATE: &str = "import.error.run_state";
 const ERROR_SCOPE: &str = "import.error.scope";
 #[cfg(test)]
@@ -30,6 +25,7 @@ mod row {
         pub id: String,
         pub source_id: String,
         pub task_id: Option<String>,
+        pub started_by: String,
         pub state: String,
         pub counts: Json,
         pub error: Option<String>,
@@ -84,7 +80,7 @@ struct RunRow {
     state: State,
     applied: u64,
     failed: u64,
-    started_by: Option<String>,
+    started_by: String,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -100,7 +96,7 @@ struct RunDetail {
     state: State,
     started_at: DateTime<Utc>,
     finished_at: Option<DateTime<Utc>>,
-    started_by: Option<String>,
+    started_by: String,
     planned: u64,
     applied: u64,
     failed: u64,
@@ -130,55 +126,6 @@ fn error_text(texts: &dyn Texts, lang: &str, model: &row::Model) -> Option<Strin
     )
 }
 
-async fn invoke<P>(call: &Call<P>, func: &str, params: Value) -> Result<Option<Value>> {
-    let answer = call
-        .require::<dyn Caller>()?
-        .call(
-            call.principal().clone(),
-            func,
-            params,
-            CallerOptions {
-                request_id: Some(call.request_id().to_owned()),
-                task: None,
-            },
-        )
-        .await;
-    match answer {
-        Ok(answer) => Ok(Some(answer)),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-async fn login_of<P>(
-    call: &Call<P>,
-    task: Option<&str>,
-    known: &mut HashMap<String, Option<String>>,
-) -> Result<Option<String>> {
-    let Some(task) = task else {
-        return Ok(None);
-    };
-    let Some(shown) = invoke(call, TASK_GET, json!({ "id": task })).await? else {
-        return Ok(None);
-    };
-    let Some(principal) = shown.get("principalId").and_then(Value::as_str) else {
-        return Ok(None);
-    };
-    if let Some(login) = known.get(principal) {
-        return Ok(login.clone());
-    }
-    let login = invoke(call, PRINCIPAL_GET, json!({ "id": principal }))
-        .await?
-        .and_then(|found| {
-            found
-                .get("login")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
-    known.insert(principal.to_owned(), login.clone());
-    Ok(login)
-}
-
 struct Runs;
 
 #[async_trait]
@@ -202,13 +149,12 @@ impl ListSource for Runs {
         let found = paginator
             .fetch_page(u64::from(query.page).saturating_sub(1))
             .await?;
-        let mut known = HashMap::new();
         let mut data = Vec::with_capacity(found.len());
         for model in found {
             let tally = tally_of(&model)?;
             data.push(RunRow {
-                started_by: login_of(call, model.task_id.as_deref(), &mut known).await?,
                 state: state_of(&model)?,
+                started_by: model.started_by,
                 id: model.id,
                 started_at: model.started_at,
                 applied: tally.applied,
@@ -269,7 +215,6 @@ pub(crate) fn get() -> FunctionDef {
             let tally = tally_of(&model)?;
             let texts = call.require::<dyn Texts>()?;
             let error = error_text(texts.as_ref(), call.principal().lang.as_str(), &model);
-            let started_by = login_of(&call, model.task_id.as_deref(), &mut HashMap::new()).await?;
             let label = source::Entity::find_by_id(model.source_id.as_str())
                 .one(call.db())
                 .await?
@@ -280,7 +225,7 @@ pub(crate) fn get() -> FunctionDef {
                 source: label,
                 started_at: model.started_at,
                 finished_at: model.finished_at,
-                started_by,
+                started_by: model.started_by,
                 planned: tally.planned,
                 applied: tally.applied,
                 failed: tally.failed,

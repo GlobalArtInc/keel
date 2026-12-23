@@ -21,15 +21,17 @@ pub(crate) const ERROR_PARENT_FAILED: &str = "import.error.parent_failed";
 pub(crate) const ERROR_PARENT_PENDING: &str = "import.error.parent_pending";
 pub(crate) const ERROR_NOT_PLANNED: &str = "import.error.not_planned";
 pub(crate) const ERROR_RUN_CLOSED: &str = "import.error.run_closed";
+const ERROR_RECORDS_REFUSED: &str = "import.error.records_refused";
 pub(crate) const RECORD_REFUSED: &str = "import.record.refused";
 pub(crate) const ADDRESS_INVALID: &str = "import.user.address_invalid";
 const RUN_PROBLEMS: [&str; 2] = [RECORD_REFUSED, ADDRESS_INVALID];
 #[cfg(test)]
-pub(crate) const KEYS: [&str; 6] = [
+pub(crate) const KEYS: [&str; 7] = [
     ERROR_PARENT_FAILED,
     ERROR_PARENT_PENDING,
     ERROR_NOT_PLANNED,
     ERROR_RUN_CLOSED,
+    ERROR_RECORDS_REFUSED,
     RECORD_REFUSED,
     ADDRESS_INVALID,
 ];
@@ -429,17 +431,15 @@ async fn owner(target: &Target<'_>) -> Result<Id> {
     let action: Option<String> = row.try_get("", "action")?;
     let state: String = row.try_get("", "state")?;
     let account: Option<String> = row.try_get("", "target_id")?;
-    if state == "applied"
-        && let Some(account) = account
+    let present = matches!(action.as_deref(), Some(plan::UPDATE | plan::UNCHANGED));
+    if let Some(account) = account
+        && (state == "applied" || present)
     {
         return account.parse().map_err(|_| {
             KeelError::internal("keel.error.internal").param("account", shown(&account))
         });
     }
-    let carried = matches!(
-        action.as_deref(),
-        Some(plan::CREATE | plan::UPDATE | plan::UNCHANGED)
-    );
+    let carried = present || action.as_deref() == Some(plan::CREATE);
     match (carried, state.as_str()) {
         (false, _) => Ok(Id::ROOT_ACCOUNT),
         (true, "failed") => {
@@ -575,6 +575,7 @@ async fn zone(target: &Target<'_>) -> Result<Outcome> {
     let tx = call.tx()?;
     let mut records = Vec::with_capacity(payload.records.len());
     let mut problems = Vec::new();
+    let mut first_refusal = None;
     for record in &payload.records {
         tx.execute_unprepared(SAVEPOINT).await?;
         let created = call
@@ -611,9 +612,23 @@ async fn zone(target: &Target<'_>) -> Result<Outcome> {
                 tx.execute_unprepared(ROLLBACK).await?;
                 tx.execute_unprepared(RELEASE).await?;
                 problems.push(refused_record(&payload.unicode, record, &error));
+                if first_refusal.is_none() {
+                    first_refusal = Some(reason_of(&error));
+                }
             }
             Err(error) => return Err(error),
         }
+    }
+    if let Some((reason, params)) = first_refusal
+        && records.is_empty()
+    {
+        let mut error = KeelError::conflict(ERROR_RECORDS_REFUSED);
+        for (name, value) in &params {
+            error = error.param(name.as_str(), text_of(value));
+        }
+        return Err(error
+            .param("reason", reason)
+            .param("count", payload.records.len()));
     }
     Ok(Outcome {
         target: zone.id.clone(),

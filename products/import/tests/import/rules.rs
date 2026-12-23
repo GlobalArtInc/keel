@@ -74,11 +74,20 @@ async fn apply(harness: &Harness, name: &str, principal: &str, digest: &str) {
     execute(
         harness,
         &format!(
-            "UPDATE import_object SET target_id = '{principal}', applied_digest = {digest} \
-             WHERE kind = 'user' AND name = '{name}'"
+            "UPDATE import_object SET target_id = '{principal}', applied_digest = {digest}, \
+             state = 'applied' WHERE kind = 'user' AND name = '{name}'"
         ),
     )
     .await;
+}
+
+async fn stored_action(harness: &Harness, name: &str) -> Value {
+    rows(
+        harness,
+        &format!("SELECT action FROM import_object WHERE kind = 'user' AND name = '{name}'"),
+    )
+    .await[0]["action"]
+        .clone()
 }
 
 #[tokio::test]
@@ -322,7 +331,8 @@ async fn without_logins_another_login_here_does_not_keep_an_applied_user_updated
     apply(&harness, "bob", &present, "digest").await;
     refreshed(&harness).await;
     let bob = row(&plan(&harness).await, "bob").clone();
-    assert_eq!(bob["action"], json!("unchanged"));
+    assert_eq!(bob["action"], json!("applied"));
+    assert_eq!(stored_action(&harness, "bob").await, json!("unchanged"));
     harness.finish().await;
 }
 
@@ -337,7 +347,8 @@ async fn an_applied_user_keeps_the_login_it_has_here_unless_another_is_chosen() 
     assert_ne!(found, found_again);
     let bob = row(&found_again, "bob");
     assert_eq!(bob["planned_name"], json!("bobby"));
-    assert_eq!(bob["action"], json!("unchanged"));
+    assert_eq!(bob["action"], json!("applied"));
+    assert_eq!(stored_action(&harness, "bob").await, json!("unchanged"));
     assert!(!has(bob, "import.plan.login.taken"));
     let id = id_of(&found_again, "bob");
 
@@ -365,7 +376,7 @@ async fn an_applied_user_keeps_the_login_it_has_here_unless_another_is_chosen() 
     );
     let bob = row(&plan(&harness).await, "bob").clone();
     assert_eq!(bob["planned_name"], json!("bobby"));
-    assert_eq!(bob["action"], json!("unchanged"));
+    assert_eq!(stored_action(&harness, "bob").await, json!("unchanged"));
     harness.finish().await;
 }
 

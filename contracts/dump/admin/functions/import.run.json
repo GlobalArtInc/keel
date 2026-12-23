@@ -3,7 +3,7 @@
   "name": "import.run",
   "module": "import",
   "kind": "action",
-  "mode": "write",
+  "mode": "read",
   "access": {
     "level": "admin"
   },

@@ -46,7 +46,9 @@ const SUMMARY: &str = "SELECT s.id, \
      (SELECT count(*) FROM import_object o, \
         jsonb_array_elements(import_effective(o.problems, o.plan, o.action)) p \
         WHERE o.source_id = s.id AND o.action IS DISTINCT FROM 'gone' \
-        AND p->>'severity' = 'blocker') AS blockers, \
+        AND p->>'severity' = 'blocker') \
+     + (SELECT count(*) FROM import_object o WHERE o.source_id = s.id \
+        AND import_failed(o.state, o.action, o.error)) AS blockers, \
      (SELECT count(*) FROM import_object o, \
         jsonb_array_elements(import_effective(o.problems, o.plan, o.action)) p \
         WHERE o.source_id = s.id AND o.action IS DISTINCT FROM 'gone' \
