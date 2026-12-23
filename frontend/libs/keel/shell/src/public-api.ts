@@ -285,4 +285,4 @@ export { KeelTotpEnrollComponent } from './security/enroll.component';
 export type { EnrollStage } from './security/enroll.component';
 export { KeelTotpDisableComponent } from './security/disable.component';
 
-export const KEEL_SHELL_VERSION = '0.5.1';
+export const KEEL_SHELL_VERSION = '0.6.0';
