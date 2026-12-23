@@ -1,7 +1,7 @@
 import type { Boot } from '@globalart/keel/meta';
 
 export const BOOT_NONE: Boot = {
-  keel: { version: '0.5.0-rc.1', api: 1 },
+  keel: { version: '0.5.1', api: 1 },
   products: [],
   brand: { name: 'keel.brand', hue: 264, chroma: 0.18 },
   principal: {
@@ -111,7 +111,7 @@ export const BOOT_NONE: Boot = {
 };
 
 export const BOOT_ONE: Boot = {
-  keel: { version: '0.5.0-rc.1', api: 1 },
+  keel: { version: '0.5.1', api: 1 },
   products: [
     {
       id: 'demo',
