@@ -693,9 +693,10 @@ async fn new_passwords_log_in() {
     let source = source_of(&harness).await;
     let http = harness.http().await;
     let answer = http
-        .get(
+        .post(
             Who::Admin,
-            &format!("/api/v1/x/import/run.secrets?source={source}"),
+            "/api/v1/x/import/run.secrets",
+            &json!({ "source": source }),
         )
         .await;
     assert_eq!(answer.status, 200, "{}", answer.body);
