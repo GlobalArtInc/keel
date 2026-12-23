@@ -854,7 +854,7 @@ async fn refused(
         .iter()
         .map(|zone| {
             let text = lines_about(error, std::slice::from_ref(&zone.name), &[])
-                .unwrap_or_else(|| error.key().to_owned());
+                .unwrap_or_else(|| replica::ERROR_REFUSED.to_owned());
             (zone.id.clone(), text)
         })
         .unzip();

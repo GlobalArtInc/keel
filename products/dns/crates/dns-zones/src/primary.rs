@@ -9,7 +9,7 @@ use keel::sdk::sea_orm::{
     QueryOrder, Set, SqlErr, Statement,
 };
 use keel::sdk::serde::Deserializer;
-use keel::sdk::system::{Caller, PeerLinks, SecretCipher};
+use keel::sdk::system::{Caller, PeerLinks, SecretCipher, Texts};
 use keel::sdk::tokio;
 use keel_client::http::Uri;
 
@@ -30,6 +30,7 @@ const SYNC: &str = "dns.primary.sync";
 const PEERS: &str = "dns.primary.peers";
 const OPTIONS: &str = "dns.primary.options";
 const FILE_PREFIX: &str = "keel-dns-primary-";
+const REFUSED_KEY: &str = "key";
 const FILE_SUFFIX: &str = ".conf";
 const MAX_ADDRESSES: usize = 8;
 const MAX_LABEL: usize = 100;
@@ -76,6 +77,7 @@ pub(crate) mod row {
         pub synced_at: Option<DateTimeUtc>,
         pub failed_at: Option<DateTimeUtc>,
         pub error: Option<String>,
+        pub error_params: Option<Json>,
         pub created_at: DateTimeUtc,
         pub updated_at: DateTimeUtc,
     }
@@ -284,6 +286,8 @@ impl ListSource for Listing {
 struct Shown {
     urls: HashMap<String, Option<String>>,
     counts: HashMap<String, (i64, i64)>,
+    texts: Arc<dyn Texts>,
+    lang: String,
 }
 
 impl Shown {
@@ -307,7 +311,12 @@ impl Shown {
             let held: i64 = found.try_get("", "held")?;
             counts.insert(id, (served, held));
         }
-        Ok(Self { urls, counts })
+        Ok(Self {
+            urls,
+            counts,
+            texts: call.require::<dyn Texts>()?,
+            lang: call.principal().lang.clone(),
+        })
     }
 
     fn of(&self, row: row::Model) -> Primary {
@@ -327,7 +336,14 @@ impl Shown {
             held,
             synced_at: row.synced_at,
             failed_at: row.failed_at,
-            error: row.error,
+            error: row.error.map(|error| {
+                error_text(
+                    self.texts.as_ref(),
+                    &self.lang,
+                    error,
+                    row.error_params.unwrap_or_else(|| json!({})),
+                )
+            }),
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -471,6 +487,7 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
                     synced_at: Set(None),
                     failed_at: Set(None),
                     error: Set(None),
+                    error_params: Set(None),
                     created_at: Set(now),
                     updated_at: Set(now),
                 }
@@ -923,6 +940,18 @@ pub(crate) async fn included(db: &Db, also: &[&str]) -> Result<Vec<String>> {
         }
     }
     Ok(included)
+}
+
+pub(crate) fn error_text(texts: &dyn Texts, lang: &str, error: String, params: Value) -> String {
+    let mut params = params;
+    if error == sync::ERROR_REFUSED
+        && let Some(Value::String(key)) = params.get(REFUSED_KEY)
+        && key != sync::ERROR_REFUSED
+        && let Some(text) = texts.text(lang, key, &json!({}))
+    {
+        params[REFUSED_KEY] = Value::String(text);
+    }
+    texts.text(lang, &error, &params).unwrap_or(error)
 }
 
 pub(crate) fn file_of(id: &str) -> String {

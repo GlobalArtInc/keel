@@ -6,6 +6,7 @@ use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, Set, Statement,
 };
+use keel::sdk::system::Texts;
 use keel::types::Check;
 
 use crate::bind::BindProvider;
@@ -27,6 +28,7 @@ pub(crate) const HELD: &str = "held";
 pub(crate) const ERROR: &str = "error";
 pub(crate) const ERROR_TAKEN: &str = "dns.replica.error.taken";
 pub(crate) const ERROR_INSIDE: &str = "dns.replica.error.inside";
+pub(crate) const ERROR_REFUSED: &str = "dns.replica.error.refused";
 const ERROR_LINKED: &str = "dns.replica.error.linked";
 const ERROR_EXISTS: &str = "dns.replica.error.exists";
 const ERROR_NAME: &str = "dns.replica.error.name";
@@ -159,11 +161,13 @@ impl ListSource for Listing {
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Replica>> {
         let page = fetch_page(row::Entity::find(), call, spec).await?;
         let labels = primary::labels(call.db()).await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
         Ok(Page {
             data: page
                 .data
                 .into_iter()
-                .map(|row| shown(row, &labels))
+                .map(|row| shown(row, &labels, texts.as_ref(), lang))
                 .collect(),
             total: page.total,
             totals: page.totals,
@@ -228,7 +232,8 @@ pub(crate) fn get() -> FunctionDef {
                 .await?
                 .ok_or_else(not_found)?;
             let labels = primary::labels(call.db()).await?;
-            Ok(shown(row, &labels))
+            let texts = call.require::<dyn Texts>()?;
+            Ok(shown(row, &labels, texts.as_ref(), &call.principal().lang))
         })
 }
 
@@ -302,7 +307,8 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
                     bind.settle_replicas_after(&ctx, now, &[]).await
                 });
                 let labels = HashMap::from([(source.id, source.label)]);
-                Ok(shown(row, &labels))
+                let texts = call.require::<dyn Texts>()?;
+                Ok(shown(row, &labels, texts.as_ref(), &call.principal().lang))
             }
         })
 }
@@ -494,7 +500,12 @@ async fn column<C: ConnectionTrait>(
     Ok(found)
 }
 
-fn shown(row: row::Model, labels: &HashMap<String, String>) -> Replica {
+fn shown(
+    row: row::Model,
+    labels: &HashMap<String, String>,
+    texts: &dyn Texts,
+    lang: &str,
+) -> Replica {
     Replica {
         label: labels.get(&row.primary_id).cloned(),
         id: row.id,
@@ -503,7 +514,9 @@ fn shown(row: row::Model, labels: &HashMap<String, String>) -> Replica {
         serial: row.serial,
         loaded: row.loaded,
         state: row.state,
-        error: row.error,
+        error: row
+            .error
+            .map(|error| primary::error_text(texts, lang, error, json!({}))),
         created_at: row.created_at,
         updated_at: row.updated_at,
     }

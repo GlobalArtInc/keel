@@ -1363,7 +1363,7 @@
           "label": "The name is empty, longer than 100 characters or holds a control character",
           "linked": "A primary server with a link takes its key from the link",
           "peer": "The link {peer} is gone or does not offer dns",
-          "refused": "The primary server refused the sync with {key}",
+          "refused": "The primary server refused the sync: {key}",
           "secret": "The secret is not base64 of 16 to 64 bytes",
           "stored": "The stored primary server {id} is not well formed",
           "unreachable": "The primary server {url} could not be reached: {reason}",
@@ -1402,6 +1402,7 @@
           "linked": "The zones of a primary server with a link come from its link alone",
           "name": "The name {name} is not a domain name in lower case",
           "query": "The local name server could not be asked: {reason}",
+          "refused": "The name server refused the file of this primary server; the error of the primary server has the details",
           "stored": "The stored secondary zone {id} is not well formed",
           "taken": "A zone or a secondary zone of another primary server has this name"
         },

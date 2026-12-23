@@ -775,7 +775,7 @@ async fn a_primary_file_that_turns_bad_leaves_the_index_and_lets_the_rest_apply(
         path_of(&copy.site, &hand).display()
     );
     let refused = [
-        "hand.org error host.error.validate_failed",
+        "hand.org error dns.replica.error.refused",
         "linked.org active",
     ];
     assert_eq!(copy.replicas().await, refused);
@@ -828,8 +828,8 @@ async fn two_primary_files_refused_at_once_both_leave_the_index_and_the_rest_app
     assert_eq!(
         replicas(&harness).await,
         [
-            "first.org error host.error.validate_failed",
-            "second.org error host.error.validate_failed",
+            "first.org error dns.replica.error.refused",
+            "second.org error dns.replica.error.refused",
             "third.org active",
         ]
     );
@@ -868,7 +868,7 @@ async fn an_index_refused_again_without_the_blamed_file_fails_and_blames_no_othe
     assert_eq!(
         replicas(&harness).await,
         [
-            "first.org error host.error.validate_failed",
+            "first.org error dns.replica.error.refused",
             "second.org active"
         ]
     );
@@ -900,7 +900,7 @@ async fn deleting_a_zone_while_a_primary_file_is_refused_takes_the_primary_out_f
     .await;
     assert_eq!(
         replicas(&harness).await,
-        ["hand.org error host.error.validate_failed"]
+        ["hand.org error dns.replica.error.refused"]
     );
     assert_eq!(
         primary_column(&harness, &source, "error").await,
@@ -1135,4 +1135,79 @@ async fn a_linked_primary_refuses_a_replica_by_hand() {
     );
     assert_eq!(copy.replicas().await, ["pulled.org active"]);
     copy.finish().await;
+}
+
+#[tokio::test]
+async fn the_error_of_a_primary_reads_in_the_language_of_the_caller() {
+    let site = Site::new();
+    let harness = crate::support::dns(&site).await;
+    let stored = [
+        (
+            "far",
+            "'dns.primary.error.unreachable'",
+            "'{\"url\": \"https://ns.example.net\", \"reason\": \"connection refused\"}'",
+        ),
+        (
+            "refusing",
+            "'dns.primary.error.refused'",
+            "'{\"url\": \"https://ns.example.net\", \"status\": 403, \"key\": \"dns.secondary.error.unknown\"}'",
+        ),
+        ("checked", "'/etc/bind/x.conf:1: unknown option'", "NULL"),
+    ];
+    for (label, error, params) in stored {
+        let id = manual(&harness, label).await;
+        rows(
+            &harness,
+            &format!(
+                "UPDATE dns_primary SET error = {error}, error_params = {params}, failed_at = now() \
+                 WHERE id = '{id}' RETURNING id"
+            ),
+        )
+        .await;
+    }
+    let mut russian = harness.principal(Who::Admin).clone();
+    russian.lang = "ru".to_owned();
+    let english = harness.principal(Who::Admin).clone();
+    let listed = async |principal| {
+        let reply = harness
+            .call_as_principal(principal, "dns.primary.list", json!({}))
+            .await;
+        let mut errors: Vec<(String, String)> = data(&reply)["data"]
+            .as_array()
+            .expect("a page")
+            .iter()
+            .map(|row| {
+                (
+                    row["label"].as_str().expect("a label").to_owned(),
+                    row["error"].as_str().expect("an error").to_owned(),
+                )
+            })
+            .collect();
+        errors.sort();
+        errors
+    };
+    let pairs = |texts: [&str; 3]| -> Vec<(String, String)> {
+        ["checked", "far", "refusing"]
+            .into_iter()
+            .zip(texts)
+            .map(|(label, text)| (label.to_owned(), text.to_owned()))
+            .collect()
+    };
+    assert_eq!(
+        listed(&english).await,
+        pairs([
+            "/etc/bind/x.conf:1: unknown option",
+            "The primary server https://ns.example.net could not be reached: connection refused",
+            "The primary server refused the sync: No active secondary server is registered for this link",
+        ])
+    );
+    assert_eq!(
+        listed(&russian).await,
+        pairs([
+            "/etc/bind/x.conf:1: unknown option",
+            "Основной сервер https://ns.example.net недоступен: connection refused",
+            "Основной сервер отказал в синхронизации: Для этой связи не зарегистрирован активный вторичный сервер",
+        ])
+    );
+    harness.finish().await;
 }

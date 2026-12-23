@@ -28,7 +28,7 @@ mod zone;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
-use keel::sdk::system::{AccountSource, Features, PeerLinks, SecretCipher};
+use keel::sdk::system::{AccountSource, Features, PeerLinks, SecretCipher, Texts};
 use keel_host::api::HostExecutor;
 
 use api::{ZoneRecords, Zones};
@@ -79,6 +79,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.require::<dyn HostExecutor>()
         .require::<dyn AccountSource>()
         .require::<dyn SecretCipher>()
+        .require::<dyn Texts>()
         .provide::<dyn DnsProvider>(bind)
         .provide::<dyn Zones>(Arc::new(changes))
         .function(functions::list())
