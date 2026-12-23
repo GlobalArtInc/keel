@@ -2559,6 +2559,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "keel-import"
+version = "0.5.1"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tar",
+ "thiserror",
+]
+
+[[package]]
 name = "keel-kernel"
 version = "0.5.1"
 dependencies = [

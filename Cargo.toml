@@ -28,6 +28,7 @@ keel-hosting-services = { path = "products/panel/crates/hosting-services" }
 keel-hosting-ssl = { path = "products/panel/crates/hosting-ssl" }
 keel-hosting-users = { path = "products/panel/crates/hosting-users" }
 keel-hosting-web = { path = "products/panel/crates/hosting-web" }
+keel-import = { path = "products/import" }
 keel-kernel = { path = "crates/kernel" }
 keel-panel = { path = "products/panel" }
 keel-release = { path = "crates/release" }

@@ -208,6 +208,7 @@ import json, os, sys
 meta = json.load(sys.stdin)
 root = meta["workspace_root"]
 dirs = {p["name"]: os.path.dirname(p["manifest_path"]) for p in meta["packages"] if p["manifest_path"].startswith(root + "/products/")}
+shared = {"keel-import": {"keel-dns", "keel-panel"}}
 bad = 0
 def bundle_of(path):
     parent = os.path.dirname(path)
@@ -222,9 +223,10 @@ for package in meta["packages"]:
         sibling = package["name"] in dirs and name in dirs and bundle_of(here) is not None and bundle_of(here) == bundle_of(dirs[name])
         bundles = package["name"] in dirs and name in dirs and os.path.dirname(here) == root + "/products" and os.path.dirname(dirs[name]) == root + "/products"
         bridged = bundles and dependency["kind"] == "dev"
-        if name in dirs and not sibling and not bridged and not (package["name"] in dirs and dirs[name].startswith(own)):
+        named = package["name"] in shared.get(name, ())
+        if name in dirs and not sibling and not bridged and not named and not (package["name"] in dirs and dirs[name].startswith(own)):
             kind = dependency["kind"] or "normal"
-            print(package["name"] + " depends on the product crate " + name + " (" + kind + "); only bin/*, the bundle that owns a module crate, the module crates of that bundle and the tests of another bundle may", file=sys.stderr)
+            print(package["name"] + " depends on the product crate " + name + " (" + kind + "); only bin/*, the bundle that owns a module crate, the module crates of that bundle, the tests of another bundle and the bundles that name a shared module crate may", file=sys.stderr)
             bad = 1
 sys.exit(bad)
 '; then
@@ -248,13 +250,30 @@ print(" ".join(sorted(["keel-bin"] + owners)) + " ")
 print(" ".join(siblings))
 ' "$1"
 }
+shared_modules="keel-import"
+shared_bundles="keel-bin keel-dns keel-panel"
 for product in $products; do
+  if grep -qx "$product" <<<"${shared_modules// /$'\n'}"; then
+    direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
+    if [ -n "$direct" ] && [ "$direct" != "keel " ]; then
+      echo "$product is a shared module crate and depends on more than the facade keel: $direct" >&2
+      fail=1
+    fi
+    for dependant in $(cargo tree -i "$product" -e normal --prefix none | awk 'NR > 1 {print $1}' | sort -u); do
+      if ! grep -qx "$dependant" <<<"${shared_bundles// /$'\n'}"; then
+        echo "$product is depended on by $dependant; only $shared_bundles may" >&2
+        fail=1
+      fi
+    done
+    echo "$product graph checked"
+    continue
+  fi
   rules=$(product_rules "$product")
   modules=$(sed -n 1p <<<"$rules")
   expected_dependants=$(sed -n 2p <<<"$rules")
   siblings=$(sed -n 3p <<<"$rules")
   direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | { grep -vx -e keel-host || true; } | sort -u | tr '\n' ' ')
-  for module in $modules $siblings; do
+  for module in $modules $siblings $shared_modules; do
     direct=$(tr ' ' '\n' <<<"$direct" | { grep -vx "$module" || true; } | { grep -v '^$' || true; } | tr '\n' ' ')
   done
   if [ "$direct" != "keel " ] && [ "$direct" != "keel keel-system " ]; then
