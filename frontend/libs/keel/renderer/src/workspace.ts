@@ -14,6 +14,8 @@ export interface KeelWorkspaceHost {
   visible(): boolean;
   expectChild(openerId: string | null, label?: string): void;
   retitle(func: string, title: string): void;
+  leaveChild(): boolean;
+  canLeave(): boolean;
   readonly refreshes: Observable<void>;
   listState(tab: string, func: string): WorkspaceListState | null;
   saveListState(tab: string, func: string, state: WorkspaceListState): void;

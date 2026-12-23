@@ -391,4 +391,85 @@ describe('the open pages workspace', () => {
     expect(tabs().activeId()).toBe('/dns/zones');
     expect(url()).toBe('/f/dns.record.list');
   });
+
+  it('leaving a child closes it and returns to the tab that opened it at its stored url, which is stored with the tab', async () => {
+    const keel = workspace();
+    await go('/f/dns.zone.list?page=2');
+    await go('/f/dns.record.list');
+    await go('/f/dns.zone.list?page=2');
+    await TestBed.inject(KeelNavigation).screen({ screen: 'dns.zone.edit', params: { id: 'z1' } });
+    await settle();
+    expect(tab('/f/dns.zone.edit?id=z1').data).toMatchObject({ opener: '/f/dns.zone.list?page=2' });
+    expect(JSON.parse(localStorage.getItem(KEY(ADMIN)) ?? '{}').tabs[2].data.opener).toBe(
+      '/f/dns.zone.list?page=2',
+    );
+    expect(keel.canLeave()).toBe(true);
+
+    expect(keel.leaveChild()).toBe(true);
+    await settle();
+    expect(url()).toBe('/f/dns.zone.list?page=2');
+    expect(ids()).toEqual(['/f/dns.zone.list?page=2', '/f/dns.record.list']);
+  });
+
+  it('leaving a child whose opener is closed behaves as closing it and a stored opener survives a restore', async () => {
+    const keel = workspace();
+    await go('/f/dns.record.list');
+    await go('/f/dns.zone.list');
+    await TestBed.inject(KeelNavigation).screen({ screen: 'dns.zone.edit', params: { id: 'z1' } });
+    await settle();
+    tabs().close('/f/dns.zone.list');
+    expect(keel.leaveChild()).toBe(true);
+    await settle();
+    expect(url()).toBe('/f/dns.record.list');
+    expect(ids()).toEqual(['/f/dns.record.list']);
+  });
+
+  it('a stored opener is read back and leaving goes to it', async () => {
+    localStorage.setItem(
+      KEY(ADMIN),
+      JSON.stringify({
+        v: 1,
+        tabs: [
+          {
+            id: '/f/dns.zone.list',
+            label: 'Zones',
+            data: { url: '/f/dns.zone.list', func: 'dns.zone.list', lastActive: 1 },
+          },
+          {
+            id: '/f/dns.record.list',
+            label: 'Records',
+            data: { url: '/f/dns.record.list', func: 'dns.record.list', lastActive: 2 },
+          },
+          {
+            id: '/f/dns.zone.edit?id=z1',
+            label: 'Edit zone',
+            data: {
+              url: '/f/dns.zone.edit?id=z1',
+              func: 'dns.zone.edit',
+              lastActive: 3,
+              opener: '/f/dns.zone.list',
+            },
+          },
+        ],
+        active: '/f/dns.zone.edit?id=z1',
+        lists: {},
+      }),
+    );
+    await TestBed.inject(Router).navigateByUrl('/f/dns.zone.edit?id=z1');
+    const keel = workspace();
+    await settle();
+    expect(keel.leaveChild()).toBe(true);
+    await settle();
+    expect(url()).toBe('/f/dns.zone.list');
+  });
+
+  it('a section screen and a pinned tab cannot be left', async () => {
+    payload.set(bootAs(ADMIN, [], SECTIONED));
+    const keel = workspace();
+    await go('/f/dns.zone.edit');
+    expect(keel.canLeave()).toBe(false);
+    expect(keel.leaveChild()).toBe(false);
+    expect(ids()).toEqual(['/dns/zones']);
+    expect(url()).toBe('/f/dns.zone.edit');
+  });
 });

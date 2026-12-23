@@ -754,6 +754,7 @@
           "title": "Confirm the email address"
         }
       },
+      "challenge": "Sign-in challenge",
       "error": {
         "challenge": "The sign-in challenge is no longer valid; sign in again",
         "code": "The code is wrong",
@@ -1450,6 +1451,7 @@
         },
         "addresses": "Notify addresses",
         "behind": "The secondary server {nameserver} reports zones behind for 15 minutes or longer: {count} ({names}); check that transfers to it succeed",
+        "code": "Pairing code",
         "column": {
           "addresses": "Addresses",
           "behind": "Behind",

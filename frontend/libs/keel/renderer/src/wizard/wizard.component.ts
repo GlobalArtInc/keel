@@ -32,7 +32,6 @@ import {
 } from '@globalart/phoenix-ui';
 import { formLoader } from '../form/loader';
 import { BACK_KEY, FINISH_KEY, NEXT_KEY, RETRY_KEY, describeError } from '../messages';
-import { KeelNavigation } from '../navigation';
 import { KeelTasks } from '../tasks/follow';
 import { firstInvalidPage, stepsOf, validateStep } from './steps';
 
@@ -151,7 +150,6 @@ export class KeelWizardComponent {
   private readonly client = inject(KeelClient);
   private readonly boot = inject(KeelBoot);
   private readonly i18n = inject(KeelI18n);
-  private readonly navigation = inject(KeelNavigation);
   private readonly tasks = inject(KeelTasks);
   private readonly widgets = injectKeelWidgets();
   private readonly loader = formLoader(() => ({
@@ -264,9 +262,6 @@ export class KeelWizardComponent {
       return;
     }
     this.done.emit(envelope);
-    if (form.descriptor.ui?.result === 'redirect') {
-      this.navigation.back();
-    }
   }
 
   protected onStep(step: PhxWizardStep): void {

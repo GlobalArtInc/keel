@@ -103,6 +103,10 @@ export function toColumn(
     label: columnLabel(descriptor, column.key, scope.messages),
     type: COLUMN_TYPES[column.type],
   };
+  const words = flagWordsOf(descriptor, column, scope.messages);
+  if (words !== null) {
+    mapped.type = 'status';
+  }
   if (column.sortable) {
     mapped.sortable = true;
   }
@@ -119,9 +123,14 @@ export function toColumn(
       mapped.value = (row) => statusOf(row[column.key], map, valuePrefix, scope.messages);
       break;
     }
-    case 'boolean':
-      mapped.value = (row) => flagOf(row[column.key], scope.messages);
+    case 'boolean': {
+      const valuePrefix = `${prefix}.${column.key}`;
+      mapped.value =
+        words === null
+          ? (row) => flagOf(row[column.key], scope.messages)
+          : (row) => statusOf(row[column.key], {}, valuePrefix, scope.messages);
       break;
+    }
     case 'date':
       mapped.locale = scope.locale;
       mapped.dateFormat = { ...DAY_FORMAT, timeZone: UTC };
@@ -191,8 +200,15 @@ function contentWidthOf(descriptor: Descriptor, column: Column, scope: ColumnSco
       return NUMBER_LENGTH * LATIN_GLYPH_WIDTH + CELL_PADDING + editing;
     case 'toggle':
       return TOGGLE_WIDTH + CELL_PADDING;
-    case 'boolean':
-      return ICON_WIDTH + CELL_PADDING;
+    case 'boolean': {
+      const words = flagWordsOf(descriptor, column, scope.messages);
+      return words === null
+        ? ICON_WIDTH + CELL_PADDING
+        : STATUS_MARK_WIDTH +
+            Math.max(textWidthOf(words.yes), textWidthOf(words.no)) +
+            CELL_PADDING +
+            editing;
+    }
     case 'text':
     case 'link':
       return TEXT_MIN_WIDTH;
@@ -230,6 +246,20 @@ function statusWidthOf(descriptor: Descriptor, column: Column, messages: Message
     longest = Math.max(longest, textWidthOf(lookup(messages, `${prefix}.${value}`) ?? value));
   }
   return STATUS_MARK_WIDTH + longest + CELL_PADDING;
+}
+
+function flagWordsOf(
+  descriptor: Descriptor,
+  column: Column,
+  messages: Messages,
+): { yes: string; no: string } | null {
+  if (column.type !== 'boolean') {
+    return null;
+  }
+  const prefix = `${entityPrefix(descriptor.name)}.${column.key}`;
+  const yes = lookup(messages, `${prefix}.true`);
+  const no = lookup(messages, `${prefix}.false`);
+  return yes === undefined || no === undefined ? null : { yes, no };
 }
 
 function labelWidthOf(descriptor: Descriptor, column: Column, messages: Messages): number {

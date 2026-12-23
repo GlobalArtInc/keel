@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  booleanAttribute,
   computed,
   effect,
   inject,
@@ -33,7 +34,12 @@ import { formLoader } from './loader';
         </phx-panel>
       }
       @case ('ready') {
-        <keel-form [form]="form()" (closed)="closed.emit()" (submitted)="submitted($event)" />
+        <keel-form
+          [form]="form()"
+          [closable]="closable()"
+          (closed)="closed.emit()"
+          (submitted)="submitted($event)"
+        />
       }
     }
   `,
@@ -58,6 +64,7 @@ import { formLoader } from './loader';
 export class KeelFormScreenComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
+  readonly closable = input(true, { transform: booleanAttribute });
 
   readonly saved = output<Saved>();
   readonly closed = output<void>();

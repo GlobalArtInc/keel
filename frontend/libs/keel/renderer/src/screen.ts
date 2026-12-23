@@ -22,6 +22,7 @@ import {
 import {
   defsOf,
   isObject,
+  onceOf,
   propertiesOf,
   resolveSchema,
   unreachable,
@@ -34,6 +35,7 @@ import {
   PhxNotFoundComponent,
   PhxPanelComponent,
   PhxTabsService,
+  PhxToastService,
 } from '@globalart/phoenix-ui';
 import {
   catchError,
@@ -60,7 +62,14 @@ import {
 import { KeelObjectComponent } from './object/object.component';
 import { KeelReportComponent } from './report/report.component';
 import { KeelStreamComponent } from './stream/stream.component';
-import { NOT_FOUND_KEY, SCREEN_UNSUPPORTED_KEY, VIEW_MISSING_KEY, describeError } from './messages';
+import {
+  DONE_KEY,
+  NOT_FOUND_KEY,
+  SCREEN_UNSUPPORTED_KEY,
+  VIEW_MISSING_KEY,
+  describeError,
+} from './messages';
+import { KeelNavigation } from './navigation';
 import {
   injectKeelViews,
   productOf,
@@ -202,16 +211,18 @@ function nestedDepth(): number {
             <keel-form-screen
               [descriptor]="descriptor()"
               [params]="typedParams()"
-              (saved)="done.emit($event)"
-              (closed)="closed.emit()"
+              [closable]="closable()"
+              (saved)="finish($event)"
+              (closed)="dismiss()"
             />
           }
           @case ('upload') {
             <keel-form-screen
               [descriptor]="descriptor()"
               [params]="typedParams()"
-              (saved)="done.emit($event)"
-              (closed)="closed.emit()"
+              [closable]="closable()"
+              (saved)="finish($event)"
+              (closed)="dismiss()"
             />
           }
           @case ('get') {
@@ -235,8 +246,9 @@ function nestedDepth(): number {
             <keel-wizard
               [descriptor]="descriptor()"
               [params]="typedParams()"
-              (done)="done.emit($event)"
-              (closed)="closed.emit()"
+              [closable]="closable()"
+              (done)="finish($event)"
+              (closed)="dismiss()"
             />
           }
           @default {
@@ -287,6 +299,8 @@ export class KeelScreenComponent {
   private readonly injector = inject(Injector);
   private readonly views = injectKeelViews();
   private readonly router = inject(Router);
+  private readonly navigation = inject(KeelNavigation);
+  private readonly toasts = inject(PhxToastService);
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly depth = inject(KEEL_SCREEN_DEPTH);
   private readonly route = inject(ActivatedRoute, { optional: true });
@@ -303,6 +317,9 @@ export class KeelScreenComponent {
     equal: sameParams,
   });
   protected readonly selected = computed(() => selectionOf(this.screenParams()));
+  protected readonly closable = computed(
+    () => this.state().phase !== 'screen' || !this.routed() || (this.workspace?.canLeave() ?? true),
+  );
 
   readonly state = toSignal(
     combineLatest([toObservable(this.func), toObservable(this.resolvedParams)]).pipe(
@@ -375,6 +392,30 @@ export class KeelScreenComponent {
         untracked(() => this.workspace?.retitle(func, title));
       }
     });
+  }
+
+  protected finish(envelope: Saved): void {
+    this.done.emit(envelope);
+    if (!this.routed()) {
+      return;
+    }
+    const descriptor = this.descriptor();
+    const action = this.i18n.t(descriptor.ui?.title ?? descriptor.name);
+    this.toasts.success(this.i18n.t(DONE_KEY, { action }));
+    if (onceOf(descriptor, envelope.data).length === 0) {
+      this.navigation.leave();
+    }
+  }
+
+  protected dismiss(): void {
+    this.closed.emit();
+    if (this.routed()) {
+      this.navigation.leave();
+    }
+  }
+
+  private routed(): boolean {
+    return this.depth === 0 && !isObject(this.params()) && this.route !== null;
   }
 
   protected select(id: string): void {

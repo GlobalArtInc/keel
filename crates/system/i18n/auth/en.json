@@ -12,6 +12,7 @@
         "title": "Confirm the email address"
       }
     },
+    "challenge": "Sign-in challenge",
     "error": {
       "challenge": "The sign-in challenge is no longer valid; sign in again",
       "code": "The code is wrong",

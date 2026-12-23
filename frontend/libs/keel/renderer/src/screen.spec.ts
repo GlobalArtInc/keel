@@ -1,14 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import type { Provider } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { KeelBoot, KeelCallError, KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope } from '@globalart/keel/meta';
-import { KeelScreenComponent, paramsOf, typedParams } from '@globalart/keel/renderer';
+import {
+  KEEL_WORKSPACE,
+  KeelNavigation,
+  KeelScreenComponent,
+  paramsOf,
+  typedParams,
+  type KeelWorkspaceHost,
+} from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { convertToParamMap, provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { providePhoenixIcons } from '@globalart/phoenix-ui';
-import { throwError, type Observable } from 'rxjs';
+import { PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { EMPTY, throwError, type Observable } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 
@@ -26,7 +34,7 @@ const ID = '01J8A0000000000000000000Z1';
 const MESSAGES = {
   dns: { zone: { edit: { title: 'Zone' }, list: { title: 'Zones' }, name: 'Zone name' } },
   keel: {
-    action: { save: 'Save' },
+    action: { save: 'Save', done: 'Done: {action}' },
     error: {
       not_found: 'Not found',
       forbidden: 'You are not allowed to do this',
@@ -316,5 +324,148 @@ describe('keel-screen', () => {
     expect(
       paramsOf(convertToParamMap({ pace: '300', format: 'csv', tag: ['a', 'b'] }), schema),
     ).toEqual({ pace: 300, format: 'csv', tag: ['a', 'b'] });
+  });
+
+  describe('the outcome of a form at its route', () => {
+    const SECRET: Descriptor = {
+      ...EDIT,
+      result: {
+        type: 'object',
+        properties: { id: { type: 'string' }, code: { type: 'string', 'x-keel': { once: true } } },
+      },
+    };
+
+    function hostOf(canLeave: boolean): KeelWorkspaceHost {
+      return {
+        activeId: () => null,
+        visible: () => true,
+        expectChild: () => {},
+        retitle: () => {},
+        leaveChild: () => true,
+        canLeave: () => canLeave,
+        refreshes: EMPTY,
+        listState: () => null,
+        saveListState: () => {},
+      };
+    }
+
+    async function open(
+      descriptor: Descriptor,
+      saved: Envelope,
+      extra: Provider[] = [],
+    ): Promise<{
+      element: HTMLElement;
+      leave: jest.SpyInstance;
+      toast: jest.SpyInstance;
+      fixture: ComponentFixture<unknown>;
+    }> {
+      const client = new KeelMockClient({
+        boot: BOOT,
+        descriptors: [descriptor],
+        catalogue: { lang: 'en', messages: MESSAGES },
+        answers: {
+          'dns.zone.get': ok({ id: ID, name: 'a.org', kind: 'master', ttl: 300 }),
+          'dns.zone.edit': saved,
+        },
+      });
+      TestBed.configureTestingModule({
+        providers: [
+          providePhoenixIcons(),
+          provideRouter(
+            [{ path: 'f/:func', component: KeelScreenComponent }],
+            withComponentInputBinding(),
+          ),
+          { provide: KeelClient, useValue: client },
+          ...extra,
+        ],
+      });
+      await TestBed.inject(KeelBoot).load();
+      await TestBed.inject(KeelI18n).load('en');
+      const leave = jest
+        .spyOn(TestBed.inject(KeelNavigation), 'leave')
+        .mockImplementation(() => {});
+      const toast = jest.spyOn(TestBed.inject(PhxToastService), 'success');
+      const harness = await RouterTestingHarness.create();
+      await harness.navigateByUrl(`/f/${descriptor.name}?id=${ID}`, KeelScreenComponent);
+      await settle(harness.fixture);
+      await settle(harness.fixture);
+      return { element: harness.fixture.nativeElement, leave, toast, fixture: harness.fixture };
+    }
+
+    it('saved shows the toast and leaves the screen', async () => {
+      const { element, leave, toast, fixture } = await open(EDIT, ok({ id: ID }));
+      element.querySelector<HTMLButtonElement>('button.save')?.click();
+      await settle(fixture);
+      expect(toast).toHaveBeenCalledWith('Done: Zone');
+      expect(leave).toHaveBeenCalledTimes(1);
+    });
+
+    it('saved with a one-time value shows the toast and stays', async () => {
+      const { element, leave, toast, fixture } = await open(SECRET, ok({ id: ID, code: 'abc' }));
+      element.querySelector<HTMLButtonElement>('button.save')?.click();
+      await settle(fixture);
+      expect(toast).toHaveBeenCalledWith('Done: Zone');
+      expect(leave).not.toHaveBeenCalled();
+    });
+
+    it('closed leaves the screen without a toast', async () => {
+      const { element, leave, toast, fixture } = await open(EDIT, ok({ id: ID }));
+      element.querySelector<HTMLButtonElement>('phx-form-sheet .header__close')?.click();
+      await settle(fixture);
+      expect(leave).toHaveBeenCalledTimes(1);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('a form the host cannot leave has no close button', async () => {
+      const refused = await open(EDIT, ok({ id: ID }), [
+        { provide: KEEL_WORKSPACE, useValue: hostOf(false) },
+      ]);
+      expect(refused.element.querySelector('phx-form-sheet .header__close')).toBeNull();
+      TestBed.resetTestingModule();
+      const allowed = await open(EDIT, ok({ id: ID }), [
+        { provide: KEEL_WORKSPACE, useValue: hostOf(true) },
+      ]);
+      expect(allowed.element.querySelector('phx-form-sheet .header__close')).not.toBeNull();
+    });
+
+    it('a host that passes the params gets the outputs only', async () => {
+      const client = new KeelMockClient({
+        boot: BOOT,
+        descriptors: [EDIT],
+        catalogue: { lang: 'en', messages: MESSAGES },
+        answers: {
+          'dns.zone.get': ok({ id: ID, name: 'a.org', kind: 'master', ttl: 300 }),
+          'dns.zone.edit': ok({ id: ID }),
+        },
+      });
+      TestBed.configureTestingModule({
+        imports: [KeelScreenComponent],
+        providers: [
+          providePhoenixIcons(),
+          provideRouter([]),
+          { provide: KeelClient, useValue: client },
+        ],
+      });
+      await TestBed.inject(KeelBoot).load();
+      await TestBed.inject(KeelI18n).load('en');
+      const leave = jest
+        .spyOn(TestBed.inject(KeelNavigation), 'leave')
+        .mockImplementation(() => {});
+      const toast = jest.spyOn(TestBed.inject(PhxToastService), 'success');
+      const fixture = TestBed.createComponent(KeelScreenComponent);
+      fixture.componentRef.setInput('func', 'dns.zone.edit');
+      fixture.componentRef.setInput('params', { id: ID });
+      const done = jest.fn();
+      fixture.componentInstance.done.subscribe(done);
+      fixture.detectChanges();
+      await settle(fixture);
+      await settle(fixture);
+      const element: HTMLElement = fixture.nativeElement;
+      element.querySelector<HTMLButtonElement>('button.save')?.click();
+      await settle(fixture);
+      expect(done).toHaveBeenCalledTimes(1);
+      expect(toast).not.toHaveBeenCalled();
+      expect(leave).not.toHaveBeenCalled();
+    });
   });
 });

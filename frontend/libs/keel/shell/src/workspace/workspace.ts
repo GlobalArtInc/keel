@@ -40,6 +40,7 @@ export interface WorkspaceTabData {
   url: string;
   func: string | null;
   lastActive: number;
+  opener?: string;
 }
 
 export interface WorkspaceTab extends PhxTab {
@@ -55,6 +56,7 @@ export interface WorkspaceState {
 
 interface PendingChild {
   parent: string | null;
+  opener: string | null;
   label: string | null;
 }
 
@@ -105,7 +107,8 @@ function isTabData(value: unknown): value is WorkspaceTabData {
     isRecord(value) &&
     typeof value['url'] === 'string' &&
     (value['func'] === null || typeof value['func'] === 'string') &&
-    typeof value['lastActive'] === 'number'
+    typeof value['lastActive'] === 'number' &&
+    (value['opener'] === undefined || typeof value['opener'] === 'string')
   );
 }
 
@@ -169,8 +172,13 @@ function tabOfListKey(key: string): string {
   return key.slice(0, key.lastIndexOf('|'));
 }
 
-function tabData(url: string, func: string | null, lastActive: number): WorkspaceTabData {
-  return { url, func, lastActive };
+function tabData(
+  url: string,
+  func: string | null,
+  lastActive: number,
+  opener: string | null = null,
+): WorkspaceTabData {
+  return opener === null ? { url, func, lastActive } : { url, func, lastActive, opener };
 }
 
 function dataOf(tab: PhxTab): WorkspaceTabData | null {
@@ -183,6 +191,10 @@ function urlOf(tab: PhxTab): string | null {
 
 function funcOf(tab: PhxTab): string | null {
   return dataOf(tab)?.func ?? null;
+}
+
+function openerOf(tab: PhxTab): string | null {
+  return dataOf(tab)?.opener ?? null;
 }
 
 function lastActiveOf(tab: PhxTab): number {
@@ -296,7 +308,34 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   expectChild(openerId: string | null, label?: string): void {
     const opener =
       openerId === null ? undefined : this.tabs.tabs().find((tab) => tab.id === openerId);
-    this.expected = { parent: opener?.label ?? null, label: label ?? null };
+    this.expected = {
+      parent: opener?.label ?? null,
+      opener: opener?.id ?? null,
+      label: label ?? null,
+    };
+  }
+
+  canLeave(): boolean {
+    return this.leavable() !== null;
+  }
+
+  leaveChild(): boolean {
+    const tab = this.leavable();
+    if (tab === null) {
+      return false;
+    }
+    const opener = openerOf(tab);
+    const target =
+      opener === null ? undefined : this.tabs.tabs().find((item) => item.id === opener);
+    const url = target === undefined ? null : urlOf(target);
+    this.tabs.close(tab.id);
+    this.prune();
+    if (url === null) {
+      this.leave();
+    } else {
+      void this.router.navigateByUrl(url);
+    }
+    return true;
   }
 
   listState(tab: string, func: string): WorkspaceListState | null {
@@ -329,19 +368,24 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       return;
     }
     const parent = child?.parent ?? null;
+    const opener = child?.opener ?? null;
     this.show(
       {
         id: place.id,
         label: child?.label ?? this.labelOf(place.func),
         ...(parent === null ? {} : { parent }),
       },
-      tabData(url, place.func, now),
+      tabData(url, place.func, now, opener === place.id ? null : opener),
     );
   }
 
   private show(candidate: PhxTab, data: WorkspaceTabData): void {
     if (this.tabs.has(candidate.id)) {
-      this.tabs.update(candidate.id, { data });
+      const existing = this.tabs.tabs().find((tab) => tab.id === candidate.id);
+      const opener = data.opener ?? (existing === undefined ? null : openerOf(existing));
+      this.tabs.update(candidate.id, {
+        data: tabData(data.url, data.func, data.lastActive, opener),
+      });
     } else {
       if (!candidate.pinned) {
         this.makeRoom();
@@ -370,6 +414,15 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     const next = this.tabs.activeTab();
     const url = next === null ? null : urlOf(next);
     void this.router.navigateByUrl(url ?? HOME_URL);
+  }
+
+  private leavable(): PhxTab | null {
+    const place = this.locate(this.router.url);
+    if (place === null || place.func === null || sectionOf(this.boot.menu(), place.func) !== null) {
+      return null;
+    }
+    const tab = this.tabs.tabs().find((item) => item.id === place.id);
+    return tab === undefined || tab.pinned ? null : tab;
   }
 
   private routedId(): string | null {

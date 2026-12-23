@@ -231,7 +231,7 @@ describe('the wizard renderer', () => {
     fixture.destroy();
   });
 
-  it('the last step submits every page and redirect navigates back', async () => {
+  it('the last step submits every page and hands the result to the host without leaving itself', async () => {
     const client = mock({
       'note.import.check': ok({ lines: 2 }),
       'note.import': ok({ imported: 2, ids: ['n1', 'n2'] }, 'req-imported'),
@@ -254,7 +254,7 @@ describe('the wizard renderer', () => {
     expect(client.calls[1].options.idempotencyKey).toMatch(UUID);
     expect(done).toHaveLength(1);
     expect(done[0].data).toEqual({ imported: 2, ids: ['n1', 'n2'] });
-    expect(back).toHaveBeenCalledTimes(1);
+    expect(back).not.toHaveBeenCalled();
     fixture.destroy();
   });
 

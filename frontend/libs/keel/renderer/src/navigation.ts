@@ -45,6 +45,14 @@ export class KeelNavigation {
     this.location.back();
   }
 
+  leave(): void {
+    if (this.workspace === null) {
+      this.location.back();
+      return;
+    }
+    this.workspace.leaveChild();
+  }
+
   private child(url: string, label?: string): Promise<boolean> {
     const host = this.workspace;
     if (host !== null) {

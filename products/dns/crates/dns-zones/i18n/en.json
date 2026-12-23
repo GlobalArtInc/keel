@@ -127,6 +127,7 @@
       },
       "addresses": "Notify addresses",
       "behind": "The secondary server {nameserver} reports zones behind for 15 minutes or longer: {count} ({names}); check that transfers to it succeed",
+      "code": "Pairing code",
       "column": {
         "addresses": "Addresses",
         "behind": "Behind",

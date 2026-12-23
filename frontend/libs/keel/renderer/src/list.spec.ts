@@ -192,6 +192,8 @@ function fakeWorkspace(
     visible: () => true,
     expectChild: () => undefined,
     retitle: () => undefined,
+    leaveChild: () => false,
+    canLeave: () => false,
     refreshes: refreshed.asObservable(),
     listState: (tabId, func) => lists[`${tabId}|${func}`] ?? null,
     saveListState: (tabId, func, state) => {
@@ -226,6 +228,8 @@ function workspaceOf(shown: WritableSignal<boolean>): KeelWorkspaceHost {
     visible: () => shown(),
     expectChild: () => undefined,
     retitle: () => undefined,
+    leaveChild: () => false,
+    canLeave: () => false,
     refreshes: EMPTY,
     listState: () => null,
     saveListState: () => undefined,

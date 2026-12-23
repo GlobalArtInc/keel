@@ -348,6 +348,16 @@ modal that misses frames for five seconds polls `task.get`, and a details button
 the task drawer without giving up the follow; `redirect` navigates, `download` hands the file to
 the browser.
 
+The outcome of a form, an upload or a wizard on the screen a route opened (depth 0, no `params`
+given by a host) is handled by `keel-screen`: a saved envelope shows the success toast
+`keel.action.done` with the title of the screen and then leaves, unless the result carries a
+`x-keel.once` value, which keeps the screen open so that the person can copy it; the X of the form
+or the wizard leaves without a toast. Leaving is `KeelNavigation.leave()`: with a workspace
+`leaveChild()` closes the tab and returns to the tab that opened it (`opener` of the tab data, kept
+by id), or behaves as closing the tab when that one is gone, and does nothing on a screen of a menu
+section or a pinned tab, where `canLeave()` is false and the X is not shown; without a workspace
+it goes back in the history. A host that passes `params` receives the outputs only.
+
 The role `external`, named in the vocabulary since M2, is an action whose function answers `{ url
 }`, as `hosting.site.open_zone` answers the address the zone of a site opens at
 ([07-ecosystem.md](07-ecosystem.md)): the action runner calls the function and navigates inside the

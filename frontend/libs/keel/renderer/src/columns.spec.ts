@@ -4,7 +4,7 @@ import { ApplicationRef } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { KEEL_EVENT_SOURCE, KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
-import type { Boot, Column, Descriptor, Envelope } from '@globalart/keel/meta';
+import type { Boot, Column, Descriptor, Envelope, Messages } from '@globalart/keel/meta';
 import {
   KeelListComponent,
   PREF_GET,
@@ -13,6 +13,7 @@ import {
   columnsKeyOf,
   orderOf,
   reordered,
+  toColumn,
   type Row,
 } from '@globalart/keel/renderer';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
@@ -237,5 +238,36 @@ describe('column order and cell edit', () => {
     expect(update[0].params).toEqual({ id: 'z1', status: 'suspended' });
     expect(update[0].options.idempotencyKey).toMatch(UUID);
     expect(mock.callsOf('dns.zone.list')).toHaveLength(listed + 1);
+  });
+});
+
+describe('the boolean columns with their own words', () => {
+  const words = {
+    dns: { zone: { column: { open: 'On' }, open: { true: 'Open', false: 'Resolved' } } },
+    keel: { value: { true: 'Yes', false: 'No' } },
+  };
+  const scope = (messages: Messages) => ({
+    messages,
+    zone: 'UTC',
+    locale: 'en',
+    choices: () => null,
+  });
+  const flag: Column = { key: 'open', type: 'boolean' };
+
+  it('show those words as a neutral status and stay an icon without both of them', () => {
+    const worded = toColumn(LIST, flag, scope(words));
+    expect(worded.type).toBe('status');
+    expect(worded.value?.({ open: true })).toEqual({ status: 'default', label: 'Open' });
+    expect(worded.value?.({ open: false })).toEqual({ status: 'default', label: 'Resolved' });
+    expect(worded.value?.({ open: null })).toEqual({ status: 'default', label: '' });
+    expect(worded.minWidth).toBe(Math.ceil(16 + 8 * 7.2 + 24));
+
+    const half = {
+      dns: { zone: { column: { open: 'On' }, open: { true: 'Open' } } },
+      keel: words.keel,
+    };
+    const plain = toColumn(LIST, flag, scope(half));
+    expect(plain.type).toBe('icon');
+    expect(plain.value?.({ open: false })).toMatchObject({ icon: 'minus', label: 'No' });
   });
 });

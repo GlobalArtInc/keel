@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use keel_types::{ColumnFilter, Descriptor, UiAttrs, X_UI};
+use keel_types::{ColumnFilter, Descriptor, KeelAttrs, Kind, UiAttrs, X_KEEL, X_UI};
 use schemars::Schema;
 use serde_json::{Map, Value};
 
@@ -75,6 +75,15 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
                 &format!("column {} value {value}", column.key),
                 &format!("{}.{value}", column.key),
             );
+        }
+    }
+    if descriptor.kind == Kind::Form {
+        let result = &descriptor.result;
+        let defs = result.get("$defs").and_then(Value::as_object);
+        let mut once = Vec::new();
+        once_paths(result.as_value(), defs, "", 0, &mut once);
+        for path in once {
+            keys.push(&format!("result {path}"), &path);
         }
     }
     keys.derived
@@ -154,6 +163,61 @@ fn fields(descriptor: &Descriptor, properties: Option<&Map<String, Value>>) -> V
     fields
 }
 
+fn once_paths(
+    schema: &Value,
+    defs: Option<&Map<String, Value>>,
+    path: &str,
+    depth: usize,
+    found: &mut Vec<String>,
+) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let Some(properties) = resolved(schema, defs, depth)
+        .and_then(|schema| schema.get("properties"))
+        .and_then(Value::as_object)
+    else {
+        return;
+    };
+    for (name, property) in properties {
+        let nested = if path.is_empty() {
+            name.clone()
+        } else {
+            format!("{path}.{name}")
+        };
+        let once = property
+            .get(X_KEEL)
+            .or_else(|| resolved(property, defs, depth + 1)?.get(X_KEEL))
+            .and_then(|value| serde_json::from_value::<KeelAttrs>(value.clone()).ok())
+            .is_some_and(|attrs| attrs.once);
+        if once {
+            if !found.contains(&nested) {
+                found.push(nested);
+            }
+        } else {
+            once_paths(property, defs, &nested, depth + 1, found);
+        }
+    }
+}
+
+fn resolved<'a>(
+    schema: &'a Value,
+    defs: Option<&'a Map<String, Value>>,
+    depth: usize,
+) -> Option<&'a Value> {
+    let object = schema.as_object()?;
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    match object.get("$ref").and_then(Value::as_str) {
+        Some(reference) => {
+            let target = defs?.get(reference.strip_prefix("#/$defs/")?)?;
+            resolved(target, defs, depth + 1)
+        }
+        None => Some(schema),
+    }
+}
+
 fn enum_values(schema: &Value, defs: Option<&Map<String, Value>>, depth: usize) -> Vec<String> {
     let mut values = Vec::new();
     if depth > MAX_DEPTH {
@@ -188,4 +252,58 @@ fn enum_values(schema: &Value, defs: Option<&Map<String, Value>>, depth: usize) 
         }
     }
     unique
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_form_asks_for_a_label_of_each_one_time_value_of_its_result_nested_and_referenced_ones_too()
+    {
+        let descriptor: Descriptor = serde_json::from_value(json!({
+            "keel": 1,
+            "name": "dns.secondary.pair_code",
+            "module": "dns",
+            "kind": "form",
+            "mode": "write",
+            "access": { "level": "admin" },
+            "params": { "type": "object" },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "code": { "type": "string", "x-keel": { "once": true } },
+                    "expiresAt": { "type": "string" },
+                    "peer": { "$ref": "#/$defs/Peer" },
+                    "plain": { "type": "string", "x-keel": { "secret": true } }
+                },
+                "$defs": {
+                    "Peer": {
+                        "type": "object",
+                        "properties": {
+                            "key": { "type": "string", "x-keel": { "once": true } }
+                        }
+                    }
+                }
+            },
+            "ui": { "title": "dns.secondary.pair_code.title", "pages": [] }
+        }))
+        .unwrap();
+        let derived: Vec<(String, String)> = of(&descriptor)
+            .into_iter()
+            .map(|derived| (derived.member, derived.key))
+            .collect();
+        assert_eq!(
+            derived,
+            [
+                ("result code".to_owned(), "dns.secondary.code".to_owned()),
+                (
+                    "result peer.key".to_owned(),
+                    "dns.secondary.peer.key".to_owned()
+                ),
+            ]
+        );
+    }
 }
