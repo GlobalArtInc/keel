@@ -116,6 +116,75 @@ runuser -u keel -- keel product enable panel
 A site, with its zone and a Let's Encrypt certificate, is created by the wizard of the Sites
 screen.
 
+## Add a secondary name server
+
+An installation with `dns`, KeelDNS alone or KeelPanel with its own `dns`, can hand all its zones
+to a second installation of KeelDNS on another machine. That machine serves them as a secondary:
+bind copies each zone from the primary by a zone transfer signed with a key that only the pairing
+creates, the primary tells it about every change within seconds, and every zone of the primary
+lists the secondary in its `NS` records. Nothing else of the primary is shared, and the secondary
+keeps answering from its copies if the primary goes away.
+
+You need:
+
+- two installations, the primary with `dns` and the secondary with `dns`, each with its own
+  administrator; pair only installations you run yourself, since peers are a beta;
+- port 53, `tcp` and `udp`, open in both directions between the machines, and open to the world on
+  the secondary if it is to be a name server of your domains; the secondary reaches the primary
+  on its panel port (1500 by default), and the primary never calls the secondary's panel;
+- the secondary trusting the certificate of the primary: copy `/var/lib/keel/tls/cert.pem` of the
+  primary to the secondary and run there
+
+```
+install -m 0644 cert.pem /usr/local/share/ca-certificates/keel-primary.crt
+update-ca-certificates
+systemctl restart keel
+```
+
+- a name for the secondary, such as `ns2.example.net`, that is not the name server of the primary
+  (`dns.nameserver` in `/etc/keel/config.yaml`, which must be a real name by now) and resolves to
+  the secondary's address, and the license feature `dns.secondary`. Without the feature the
+  screens and calls below are refused; servers registered earlier keep transferring.
+
+In the console, in this order:
+
+1. On the primary, open DNS, Secondary servers and press Pairing code. The code shows once.
+2. On the secondary, open System, Settings, Peers, press "Pair with an installation" and enter the
+   address of the primary and the code.
+3. On the primary, press New server on Secondary servers, choose the Link of the secondary, enter
+   its Name server and, unless the name resolves from the primary, its Notify addresses.
+4. On the secondary, open DNS, Primary servers, press New server and choose the Link. Transfer
+   addresses stay empty when the address of the link is the one the primary's bind answers on.
+
+The same by command, on the primary and the secondary as the user `keel`:
+
+```
+runuser -u keel -- keel ctl dns.secondary.pair_code
+runuser -u keel -- keel ctl peer.create url=https://<primary>:1500 code=<code>
+runuser -u keel -- keel ctl peer.list
+runuser -u keel -- keel ctl dns.secondary.create peer=<link on the primary> nameserver=ns2.example.net
+runuser -u keel -- keel ctl dns.primary.create peer=<link on the secondary>
+```
+
+The secondary copies the list of zones every minute, so the zones appear in DNS, Secondary zones
+within about a minute and `dig @<secondary> <zone> SOA +norecurse` answers with the flag `aa` and
+the serial of the primary. At your registrar, set the name servers of each domain to the primary's
+name and the secondary's, with glue records when the names lie inside the domain.
+
+To see whether it keeps up: on the primary, Secondary servers shows Last pull and Behind for each
+server, and the problem `dns.secondary.unseen` or `dns.secondary.behind` is raised after ten or
+fifteen minutes; on the secondary, Secondary zones shows each zone's Serial next to its Loaded
+serial, and the problems `dns.replica.behind` and `dns.primary.failed` name a stuck primary. A
+zone is Waiting: the name is taken while a local zone or another primary's copy has its name, and
+is served once that is gone.
+
+Pressing Rotate key on the primary replaces the secret; the secondary takes it within a minute
+and answers throughout. Deleting the server on the primary stops its transfers at once and takes
+it out of the `NS` records. The secondary does not lose anything by that: it keeps serving the
+copies it holds until their `SOA` expires, and raises `dns.primary.failed`. Its administrator ends
+the copy by deleting the primary on the secondary, which removes the zones, their files and the
+include, or by deleting the link.
+
 ## Run it
 
 | Task | How |

@@ -258,6 +258,12 @@ jobs:
       - name: Dependency boundaries
         run: hack/check-deps.sh
 
+      - name: Install the bind tools the zone templates are checked with
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bind9-utils python3-jinja2
+
+      - name: The bind templates against the real named-checkconf of the runner
+        run: hack/check-bind.sh
+
       - name: Documents against the code
         run: hack/check-docs.sh target/debug/keel
 
