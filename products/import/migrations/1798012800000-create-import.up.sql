@@ -31,7 +31,6 @@ CREATE TABLE import_run (
     task_id      TEXT,
     started_by   TEXT NOT NULL,
     kind         TEXT NOT NULL CHECK (kind IN ('import', 'undo')),
-    undoes       TEXT REFERENCES import_run(id),
     options      JSONB NOT NULL,
     counts       JSONB NOT NULL DEFAULT '{}',
     state        TEXT NOT NULL,

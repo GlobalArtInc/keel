@@ -26,6 +26,7 @@ mod row {
         pub source_id: String,
         pub task_id: Option<String>,
         pub started_by: String,
+        pub kind: String,
         pub state: String,
         pub counts: Json,
         pub error: Option<String>,
@@ -49,6 +50,14 @@ enum State {
     Partial,
     Cancelled,
     Interrupted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ImportRunKindShown")]
+enum What {
+    Import,
+    Undo,
 }
 
 #[derive(Default, Deserialize)]
@@ -77,6 +86,7 @@ struct Pick {
 struct RunRow {
     id: String,
     started_at: DateTime<Utc>,
+    kind: What,
     state: State,
     applied: u64,
     failed: u64,
@@ -93,6 +103,7 @@ struct RunRow {
 struct RunDetail {
     id: String,
     source: String,
+    kind: What,
     state: State,
     started_at: DateTime<Utc>,
     finished_at: Option<DateTime<Utc>>,
@@ -106,6 +117,14 @@ struct RunDetail {
 
 fn state_of(model: &row::Model) -> Result<State> {
     serde_json::from_value(Value::String(model.state.clone())).map_err(|error| {
+        KeelError::internal(ERROR_STATE)
+            .param("run", model.id.as_str())
+            .source(error)
+    })
+}
+
+fn kind_of(model: &row::Model) -> Result<What> {
+    serde_json::from_value(Value::String(model.kind.clone())).map_err(|error| {
         KeelError::internal(ERROR_STATE)
             .param("run", model.id.as_str())
             .source(error)
@@ -153,6 +172,7 @@ impl ListSource for Runs {
         for model in found {
             let tally = tally_of(&model)?;
             data.push(RunRow {
+                kind: kind_of(&model)?,
                 state: state_of(&model)?,
                 started_by: model.started_by,
                 id: model.id,
@@ -177,6 +197,10 @@ pub(crate) fn list() -> FunctionDef {
         .key("id")
         .ui(List::new("import.run.list.title")
             .column(Column::new("startedAt", ColumnType::Datetime))
+            .column(
+                Column::new("kind", ColumnType::Status)
+                    .map([("import", Tone::Neutral), ("undo", Tone::Warning)]),
+            )
             .column(Column::new("state", ColumnType::Status).map([
                 ("running", Tone::Info),
                 ("done", Tone::Success),
@@ -220,6 +244,7 @@ pub(crate) fn get() -> FunctionDef {
                 .await?
                 .map_or_else(|| model.source_id.clone(), |found| found.label);
             Ok(RunDetail {
+                kind: kind_of(&model)?,
                 state: state_of(&model)?,
                 id: model.id,
                 source: label,

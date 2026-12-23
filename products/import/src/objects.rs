@@ -15,7 +15,7 @@ use keel::types::{Filter, FilterOp, FilterValue, SortDir};
 use crate::entity::plan as view;
 use crate::functions::Logins;
 use crate::plan::{self, Options};
-use crate::{run, secret};
+use crate::{run, secret, undo};
 
 pub(crate) const REFRESH: &str = "import.plan.refresh";
 pub(crate) const LIST: &str = "import.object.list";
@@ -457,6 +457,17 @@ pub(crate) fn list() -> FunctionDef {
                     .params([("source", SOURCE_FROM_LIST)])
                     .icon("download")
                     .confirm(),
+            )
+            .action(
+                Action::new("undo", ActionRole::Button)
+                    .function(undo::UNDO)
+                    .params([("source", SOURCE_FROM_LIST)])
+                    .icon("undo-2")
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        items: None,
+                        input: None,
+                    }),
             )
             .action(
                 Action::new("skip", ActionRole::Group)

@@ -32,6 +32,9 @@ const CLAIM: &str = "dns.zone.claim";
 const CHECK: &str = "dns.zone.check";
 const ADOPT: &str = "dns.zone.adopt";
 const NAMESERVERS: &str = "dns.zone.nameservers";
+const HOLD: &str = "dns.zone.hold";
+const HELD: &str = "SELECT id, account_id, refresh, retry, expire, minimum FROM dns_zone \
+     WHERE id = $1 FOR UPDATE";
 const NAME_MAX: u32 = 253;
 const MAX_OPTIONS: u32 = 100;
 const OWNERS: &str = "SELECT DISTINCT z.account_id FROM (SELECT name, account_id FROM dns_zone \
@@ -480,6 +483,52 @@ struct NoParams {}
 #[schemars(crate = "keel::sdk::schemars")]
 struct Nameservers {
     nameservers: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ZoneHeld",
+    rename_all = "camelCase"
+)]
+struct Held {
+    id: String,
+    account_id: String,
+    refresh: i32,
+    retry: i32,
+    expire: i32,
+    minimum: i32,
+    dnssec: Signing,
+}
+
+pub(crate) fn hold() -> FunctionDef {
+    function::<Pick, Held>(HOLD)
+        .kind(Kind::Action)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .internal()
+        .handler(|call: Call<Pick>| async move {
+            let row = call
+                .tx()?
+                .query_one(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    HELD,
+                    [call.params().id.to_string().into()],
+                ))
+                .await?
+                .ok_or_else(not_found)?;
+            Ok(Held {
+                id: row.try_get("", "id")?,
+                account_id: row.try_get("", "account_id")?,
+                refresh: row.try_get("", "refresh")?,
+                retry: row.try_get("", "retry")?,
+                expire: row.try_get("", "expire")?,
+                minimum: row.try_get("", "minimum")?,
+                dnssec: Signing::Unsigned,
+            })
+        })
 }
 
 pub(crate) fn nameservers(bind: Arc<BindProvider>) -> FunctionDef {

@@ -33,8 +33,10 @@ pub(crate) const ADDRESS_INVALID: &str = "import.user.address_invalid";
 pub(crate) const SOA_KEPT: &str = "import.zone.soa_kept";
 pub(crate) const OWNER_KEPT: &str = "import.zone.owner_kept";
 pub(crate) const MASTERS_KEPT: &str = "import.replica.masters_kept";
+pub(crate) const ZONE_MOVED: &str = "import.zone.moved";
 #[cfg(test)]
-pub(crate) const KEYS: [&str; 13] = [
+pub(crate) const KEYS: [&str; 14] = [
+    ZONE_MOVED,
     ERROR_PARENT_FAILED,
     ERROR_PARENT_PENDING,
     ERROR_NOT_PLANNED,
@@ -54,19 +56,19 @@ const EVENT_FAILED: &str = "import.object.failed";
 const ACCOUNT_UPSERT: &str = "keel.account.upsert";
 const ACCOUNT_GET: &str = "keel.account.get";
 const ACCOUNT_SUSPEND: &str = "keel.account.suspend";
-const ACCOUNT_DELETING: &str = "deleting";
+pub(crate) const ACCOUNT_DELETING: &str = "deleting";
 const PRINCIPAL_UPSERT: &str = "keel.principal.upsert";
 const PRINCIPAL_LIST: &str = "keel.principal.list";
 const PASSWORD_SET: &str = "auth.password.set";
 const ADDRESS_SET: &str = "auth.address.set";
 const ZONE_ADOPT: &str = "dns.zone.adopt";
-const ZONE_GET: &str = "dns.zone.get";
+pub(crate) const ZONE_HOLD: &str = "dns.zone.hold";
 const ZONE_EDIT: &str = "dns.zone.edit";
 const RECORD_CREATE: &str = "dns.record.create";
 const RECORD_GET: &str = "dns.record.get";
 const RECORD_DELETE: &str = "dns.record.delete";
 const PRIMARY_LIST: &str = "dns.primary.list";
-const PRIMARY_GET: &str = "dns.primary.get";
+pub(crate) const PRIMARY_HOLD: &str = "dns.primary.hold";
 const PRIMARY_CREATE: &str = "dns.primary.create";
 const REPLICA_GET: &str = "dns.replica.get";
 const REPLICA_CREATE: &str = "dns.replica.create";
@@ -92,6 +94,10 @@ const APPLIED: &str = "UPDATE import_object SET target_id = $2, applied = $3, \
 const FAILED: &str = "UPDATE import_object SET state = 'failed', run_id = $2, error = $3, \
      error_params = $4, updated_at = $5 WHERE id = $1 \
      AND (state <> 'applied' OR (action = 'update' AND run_id IS DISTINCT FROM $2))";
+const FAILED_UNDO: &str = "UPDATE import_object SET state = 'failed', run_id = $2, error = $3, \
+     error_params = $4, updated_at = $5 WHERE id = $1 AND applied IS NOT NULL \
+     AND run_id IS DISTINCT FROM $2";
+pub(crate) const KIND_UNDO: &str = "undo";
 
 fn statement(sql: &str, values: Vec<SqlValue>) -> Statement {
     Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
@@ -173,19 +179,20 @@ pub(crate) enum Applied {
 )]
 pub(crate) struct UserApplied {
     v: Version,
-    account: String,
-    account_created: bool,
-    principal: Option<String>,
-    principal_created: bool,
+    pub(crate) account: String,
+    pub(crate) account_created: bool,
+    pub(crate) principal: Option<String>,
+    pub(crate) principal_created: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
 pub(crate) struct ZoneApplied {
     v: Version,
-    zone: String,
-    soa: AppliedSoa,
-    records: Vec<AppliedRecord>,
+    pub(crate) zone: String,
+    pub(crate) account: String,
+    pub(crate) soa: AppliedSoa,
+    pub(crate) records: Vec<AppliedRecord>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,7 +207,7 @@ pub(crate) struct AppliedSoa {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
 pub(crate) struct AppliedRecord {
-    id: String,
+    pub(crate) id: String,
     source: String,
     name: String,
     #[serde(rename = "type")]
@@ -223,9 +230,38 @@ pub(crate) struct AppliedRecord {
 )]
 pub(crate) struct ReplicaApplied {
     v: Version,
-    replica: String,
-    primary: String,
-    primary_created: bool,
+    pub(crate) replica: String,
+    pub(crate) primary: String,
+    pub(crate) primary_created: bool,
+    pub(crate) masters: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) abandoned: Vec<Abandoned>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
+pub(crate) struct Abandoned {
+    pub(crate) primary: String,
+    pub(crate) masters: Vec<String>,
+}
+
+impl ReplicaApplied {
+    pub(crate) fn created(&self) -> Vec<Abandoned> {
+        let mut found = Vec::with_capacity(self.abandoned.len() + 1);
+        if self.primary_created {
+            found.push(Abandoned {
+                primary: self.primary.clone(),
+                masters: self.masters.clone(),
+            });
+        }
+        found.extend(
+            self.abandoned
+                .iter()
+                .filter(|earlier| earlier.primary != self.primary)
+                .cloned(),
+        );
+        found
+    }
 }
 
 #[derive(Deserialize)]
@@ -243,8 +279,17 @@ struct Made {
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
+struct PrimaryMade {
+    id: String,
+    addresses: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+#[serde(rename_all = "camelCase")]
 struct ZoneAnswer {
     id: String,
+    account_id: String,
     refresh: i64,
     retry: i64,
     expire: i64,
@@ -264,13 +309,25 @@ impl ZoneAnswer {
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
-struct ZoneHere {
-    id: String,
-    account_id: String,
+pub(crate) struct ZoneHere {
+    pub(crate) id: String,
+    pub(crate) account_id: String,
     refresh: i64,
     retry: i64,
     expire: i64,
     minimum: i64,
+    pub(crate) dnssec: String,
+}
+
+impl ZoneHere {
+    pub(crate) fn soa(&self) -> AppliedSoa {
+        AppliedSoa {
+            refresh: self.refresh,
+            retry: self.retry,
+            expire: self.expire,
+            minimum: self.minimum,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -289,8 +346,8 @@ struct RecordAnswer {
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
-struct RecordHere {
-    zone_id: String,
+pub(crate) struct RecordHere {
+    pub(crate) zone_id: String,
     name: String,
     #[serde(rename = "type")]
     kind: String,
@@ -309,26 +366,34 @@ struct PrimaryRow {
     addresses: Vec<String>,
 }
 
-#[derive(Deserialize)]
-#[serde(crate = "keel::sdk::serde")]
-struct PrimaryHere {
+struct Placed {
+    id: String,
     addresses: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
-struct ReplicaHere {
-    id: String,
-    primary: String,
+pub(crate) struct PrimaryHere {
+    pub(crate) peer: Option<String>,
+    pub(crate) addresses: Vec<String>,
+    pub(crate) replicas: i64,
+    pub(crate) held: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct ReplicaHere {
+    pub(crate) id: String,
+    pub(crate) primary: String,
 }
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
-struct AccountHere {
-    id: String,
-    state: String,
-    origin: Option<String>,
-    external_id: Option<String>,
+pub(crate) struct AccountHere {
+    pub(crate) id: String,
+    pub(crate) state: String,
+    pub(crate) origin: Option<String>,
+    pub(crate) external_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -340,9 +405,9 @@ struct PrincipalHere {
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
-struct Listed<T> {
-    data: Vec<T>,
-    total: u64,
+pub(crate) struct Listed<T> {
+    pub(crate) data: Vec<T>,
+    pub(crate) total: u64,
 }
 
 #[derive(Deserialize)]
@@ -417,10 +482,10 @@ struct ReplicaPayload {
     masters: Vec<String>,
 }
 
-struct RunRow {
-    source: String,
-    state: String,
-    kind: String,
+pub(crate) struct RunRow {
+    pub(crate) source: String,
+    pub(crate) state: String,
+    pub(crate) kind: String,
     options: plan::Options,
 }
 
@@ -512,7 +577,7 @@ fn object_gone(object: &str) -> KeelError {
         .param("object", object)
 }
 
-fn unreadable(object: &str) -> KeelError {
+pub(crate) fn unreadable(object: &str) -> KeelError {
     KeelError::internal(ERROR_APPLIED_UNREADABLE).param("object", object)
 }
 
@@ -520,7 +585,7 @@ fn target_gone(object: &ObjectRow) -> KeelError {
     KeelError::conflict(ERROR_TARGET_GONE).param("name", shown(&object.name))
 }
 
-async fn run_of(db: &Db, run: &str) -> Result<RunRow> {
+pub(crate) async fn run_of(db: &Db, run: &str) -> Result<RunRow> {
     let row = db
         .query_one(statement(RUN_ROW, vec![run.into()]))
         .await?
@@ -550,11 +615,15 @@ async fn object_of(db: &Db, object: &str, source: &str) -> Result<ObjectRow> {
     Ok(found)
 }
 
-async fn invoke<P, T: DeserializeOwned>(call: &Call<P>, func: &str, params: Value) -> Result<T> {
+pub(crate) async fn invoke<P, T: DeserializeOwned>(
+    call: &Call<P>,
+    func: &str,
+    params: Value,
+) -> Result<T> {
     Ok(serde_json::from_value(call.invoke(func, params).await?)?)
 }
 
-async fn lookup<P, T: DeserializeOwned>(
+pub(crate) async fn lookup<P, T: DeserializeOwned>(
     call: &Call<P>,
     func: &str,
     params: Value,
@@ -567,16 +636,21 @@ async fn lookup<P, T: DeserializeOwned>(
 }
 
 async fn owner(target: &Target<'_>) -> Result<Id> {
-    let Some(parent) = target.object.parent.as_deref() else {
+    owner_of(
+        target.call,
+        &target.object.source,
+        target.object.parent.as_deref(),
+    )
+    .await
+}
+
+async fn owner_of<P>(call: &Call<P>, source: &str, parent: Option<&str>) -> Result<Id> {
+    let Some(parent) = parent else {
         return Ok(Id::ROOT_ACCOUNT);
     };
-    let found = target
-        .call
+    let found = call
         .tx()?
-        .query_one(statement(
-            PARENT,
-            vec![target.object.source.clone().into(), parent.into()],
-        ))
+        .query_one(statement(PARENT, vec![source.into(), parent.into()]))
         .await?;
     let Some(row) = found else {
         return Ok(Id::ROOT_ACCOUNT);
@@ -999,13 +1073,14 @@ async fn zone(target: &Target<'_>) -> Result<Outcome> {
             v: Version,
             soa: zone.soa(),
             zone: zone.id,
+            account: zone.account_id,
             records: created.records,
         }),
         problems: created.problems,
     })
 }
 
-fn same_record(entry: &AppliedRecord, here: &RecordHere) -> bool {
+pub(crate) fn same_record(entry: &AppliedRecord, here: &RecordHere) -> bool {
     entry.name == here.name
         && entry.kind == here.kind
         && entry.value == here.value
@@ -1022,9 +1097,16 @@ async fn zone_update(target: &Target<'_>) -> Result<Outcome> {
     let Some(Applied::Zone(previous)) = object.previous()? else {
         return Err(unreadable(&object.id));
     };
-    let zone: ZoneHere = lookup(call, ZONE_GET, json!({ "id": previous.zone }))
+    let zone: ZoneHere = lookup(call, ZONE_HOLD, json!({ "id": previous.zone }))
         .await?
         .ok_or_else(|| target_gone(object))?;
+    if zone.account_id != previous.account {
+        return Ok(Outcome {
+            target: zone.id,
+            applied: Applied::Zone(previous),
+            problems: vec![Stored::new(Severity::Warning, ZONE_MOVED)],
+        });
+    }
     let wanted = sources(&payload.records)?;
     let wanted_refs: Vec<&str> = wanted.iter().map(String::as_str).collect();
     let held: Vec<&str> = previous
@@ -1072,12 +1154,7 @@ async fn zone_update(target: &Target<'_>) -> Result<Outcome> {
     let created = create_records(call, &zone.id, &payload.unicode, &fresh).await?;
     problems.extend(created.problems);
     kept.extend(created.records);
-    let here_soa = AppliedSoa {
-        refresh: zone.refresh,
-        retry: zone.retry,
-        expire: zone.expire,
-        minimum: zone.minimum,
-    };
+    let here_soa = zone.soa();
     let soa = if payload.soa.equals(&previous.soa) {
         previous.soa
     } else if payload.soa.equals(&here_soa) {
@@ -1101,7 +1178,7 @@ async fn zone_update(target: &Target<'_>) -> Result<Outcome> {
         previous.soa
     };
     let moved = match owner(target).await {
-        Ok(account) => account.to_string() != zone.account_id,
+        Ok(account) => account.to_string() != previous.account,
         Err(error) if matches!(error.key(), ERROR_PARENT_FAILED | ERROR_PARENT_PENDING) => true,
         Err(error) => return Err(error),
     };
@@ -1113,6 +1190,7 @@ async fn zone_update(target: &Target<'_>) -> Result<Outcome> {
         applied: Applied::Zone(ZoneApplied {
             v: Version,
             zone: zone.id,
+            account: previous.account,
             soa,
             records: kept,
         }),
@@ -1120,7 +1198,7 @@ async fn zone_update(target: &Target<'_>) -> Result<Outcome> {
     })
 }
 
-fn addresses(texts: &[String]) -> Option<BTreeSet<IpAddr>> {
+pub(crate) fn addresses(texts: &[String]) -> Option<BTreeSet<IpAddr>> {
     texts
         .iter()
         .map(|text| {
@@ -1131,7 +1209,7 @@ fn addresses(texts: &[String]) -> Option<BTreeSet<IpAddr>> {
         .collect()
 }
 
-async fn shared_primary(call: &Call<Pick>, wanted: &BTreeSet<IpAddr>) -> Result<Option<String>> {
+async fn shared_primary(call: &Call<Pick>, wanted: &BTreeSet<IpAddr>) -> Result<Option<Placed>> {
     let mut page = 1_u64;
     loop {
         let listed: Listed<PrimaryRow> = invoke(
@@ -1145,7 +1223,10 @@ async fn shared_primary(call: &Call<Pick>, wanted: &BTreeSet<IpAddr>) -> Result<
             .iter()
             .find(|row| row.peer.is_none() && addresses(&row.addresses).as_ref() == Some(wanted));
         if let Some(row) = found {
-            return Ok(Some(row.id.clone()));
+            return Ok(Some(Placed {
+                id: row.id.clone(),
+                addresses: row.addresses.clone(),
+            }));
         }
         if listed.data.is_empty() || page.saturating_mul(PAGE) >= listed.total {
             return Ok(None);
@@ -1163,16 +1244,16 @@ async fn place_replica(call: &Call<Pick>, payload: &ReplicaPayload) -> Result<Re
         Some(wanted) => shared_primary(call, &wanted).await?,
         None => None,
     };
-    let (primary, primary_created) = match shared {
-        Some(primary) => (primary, false),
+    let (primary, primary_created, written) = match shared {
+        Some(primary) => (primary.id, false, primary.addresses),
         None => {
-            let made: Made = invoke(
+            let made: PrimaryMade = invoke(
                 call,
                 PRIMARY_CREATE,
                 json!({ "label": payload.masters.first(), "addresses": payload.masters }),
             )
             .await?;
-            (made.id, true)
+            (made.id, true, made.addresses)
         }
     };
     let made: Made = invoke(
@@ -1186,6 +1267,8 @@ async fn place_replica(call: &Call<Pick>, payload: &ReplicaPayload) -> Result<Re
         replica: made.id,
         primary,
         primary_created,
+        masters: written,
+        abandoned: Vec::new(),
     })
 }
 
@@ -1199,11 +1282,6 @@ async fn replica(target: &Target<'_>) -> Result<Outcome> {
     })
 }
 
-async fn masters_of(call: &Call<Pick>, primary: &str) -> Result<Option<BTreeSet<IpAddr>>> {
-    let found: Option<PrimaryHere> = lookup(call, PRIMARY_GET, json!({ "id": primary })).await?;
-    Ok(found.and_then(|found| addresses(&found.addresses)))
-}
-
 async fn replica_update(target: &Target<'_>) -> Result<Outcome> {
     let call = target.call;
     let object = target.object;
@@ -1211,27 +1289,34 @@ async fn replica_update(target: &Target<'_>) -> Result<Outcome> {
     let Some(Applied::Replica(previous)) = object.previous()? else {
         return Err(unreadable(&object.id));
     };
+    let primary: Option<PrimaryHere> =
+        lookup(call, PRIMARY_HOLD, json!({ "id": previous.primary })).await?;
     let here: ReplicaHere = lookup(call, REPLICA_GET, json!({ "id": previous.replica }))
         .await?
         .ok_or_else(|| target_gone(object))?;
-    let wanted = wanted_masters(&payload);
-    let unchanged = wanted.is_some() && masters_of(call, &previous.primary).await? == wanted;
-    if unchanged {
-        return Ok(Outcome {
-            target: here.id,
-            applied: Applied::Replica(previous),
-            problems: Vec::new(),
-        });
-    }
-    if here.primary != previous.primary {
+    let written = addresses(&previous.masters);
+    let kept = primary.is_none_or(|primary| addresses(&primary.addresses) != written);
+    if here.primary != previous.primary || written.is_none() || kept {
         return Ok(Outcome {
             target: here.id,
             applied: Applied::Replica(previous),
             problems: vec![Stored::new(Severity::Warning, MASTERS_KEPT)],
         });
     }
+    if wanted_masters(&payload) == written {
+        return Ok(Outcome {
+            target: here.id,
+            applied: Applied::Replica(previous),
+            problems: Vec::new(),
+        });
+    }
     invoke::<_, Value>(call, REPLICA_DELETE, json!({ "ids": [here.id] })).await?;
-    let placed = place_replica(call, &payload).await?;
+    let mut placed = place_replica(call, &payload).await?;
+    placed.abandoned = previous
+        .created()
+        .into_iter()
+        .filter(|earlier| earlier.primary != placed.primary)
+        .collect();
     Ok(Outcome {
         target: placed.replica.clone(),
         applied: Applied::Replica(placed),
@@ -1331,9 +1416,14 @@ pub(crate) fn fail() -> FunctionDef {
             plan::hold(tx, &run.source).await?;
             let object = object_of(tx, &params.object, &run.source).await?;
             let now: DateTime<Utc> = call.require::<dyn Clock>()?.now();
+            let sql = if run.kind == KIND_UNDO {
+                FAILED_UNDO
+            } else {
+                FAILED
+            };
             let written = tx
                 .execute(statement(
-                    FAILED,
+                    sql,
                     vec![
                         object.id.clone().into(),
                         params.run.clone().into(),
@@ -1364,18 +1454,25 @@ mod tests {
     fn what_a_run_applied_reads_back_as_it_was_written_and_nothing_else() {
         let written = [
             json!({ "v": 1, "account": "a", "accountCreated": true, "principal": null, "principalCreated": false }),
-            json!({ "v": 1, "zone": "z", "soa": { "refresh": 1, "retry": 2, "expire": 3, "minimum": 4 },
+            json!({ "v": 1, "zone": "z", "account": "a", "soa": { "refresh": 1, "retry": 2, "expire": 3, "minimum": 4 },
                     "records": [{ "id": "r", "source": "s", "name": "@", "type": "MX", "value": "mail.example.org", "ttl": 300, "priority": 10 }] }),
-            json!({ "v": 1, "replica": "s", "primary": "p", "primaryCreated": true }),
+            json!({ "v": 1, "replica": "s", "primary": "p", "primaryCreated": false,
+                    "masters": ["192.0.2.1"] }),
+            json!({ "v": 1, "replica": "s", "primary": "q", "primaryCreated": true,
+                    "masters": ["192.0.2.2"],
+                    "abandoned": [{ "primary": "p", "masters": ["192.0.2.1"] }] }),
         ];
         for value in written {
             let read: Applied = serde_json::from_value(value.clone()).expect("it reads");
             assert_eq!(serde_json::to_value(&read).expect("it writes"), value);
         }
         for refused in [
-            json!({ "v": 2, "replica": "s", "primary": "p", "primaryCreated": true }),
-            json!({ "v": 1, "replica": "s", "primary": "p", "primaryCreated": true, "more": 1 }),
+            json!({ "v": 2, "replica": "s", "primary": "p", "primaryCreated": true, "masters": [] }),
+            json!({ "v": 1, "replica": "s", "primary": "p", "primaryCreated": true, "masters": [], "more": 1 }),
+            json!({ "v": 1, "replica": "s", "primary": "p", "primaryCreated": true }),
             json!({ "v": 1, "account": "a" }),
+            json!({ "v": 1, "replica": "s", "primary": "p", "primaryCreated": false,
+                    "masters": [], "abandoned": [{ "primary": "p" }] }),
         ] {
             assert!(
                 serde_json::from_value::<Applied>(refused.clone()).is_err(),
@@ -1400,7 +1497,7 @@ mod tests {
         assert_eq!(held[0], held[1]);
         assert_ne!(held[0], held[2]);
         let entry = |source: &str| json!({ "id": source, "source": source, "name": "@", "type": "A", "value": "x", "ttl": 300 });
-        let applied = json!({ "v": 1, "zone": "z",
+        let applied = json!({ "v": 1, "zone": "z", "account": "a",
             "soa": { "refresh": 1, "retry": 2, "expire": 3, "minimum": 4 },
             "records": [entry(&held[0]), entry("gone")] });
         let records = json!([

@@ -988,7 +988,12 @@ pub(crate) fn task_of(answer: &Value) -> Id {
         .expect("a ulid")
 }
 
-fn users_archive(users: Value, emails: Value, domains: Value, records: Value) -> Vec<u8> {
+pub(crate) fn users_archive(
+    users: Value,
+    emails: Value,
+    domains: Value,
+    records: Value,
+) -> Vec<u8> {
     let mut tar = Tar::default();
     tar.flavour = "hosting";
     tar.file(
@@ -1036,7 +1041,7 @@ fn users_archive(users: Value, emails: Value, domains: Value, records: Value) ->
     tar.finish(&["dns", "users"])
 }
 
-async fn added(harness: &Harness, bytes: &[u8], params: Value) {
+pub(crate) async fn added(harness: &Harness, bytes: &[u8], params: Value) {
     put(harness, "users.tar", bytes).await;
     let (state, detail) = add(harness, params).await;
     assert_eq!(state, TaskState::Done, "{detail}");

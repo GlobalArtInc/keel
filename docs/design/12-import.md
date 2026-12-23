@@ -281,7 +281,8 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   rows it deleted, never a value. The task log names subjects only.
 - A row older than 7 days is never answered; the job `import.secret.prune` (minute 35 of every
   hour) calls the internal function of that name, which deletes such rows. An undo deletes the
-  unread rows of its run; deleting the source deletes its rows through the foreign keys of
+  unread rows of every object it deletes, in the transaction of the deletion, and keeps those of
+  what stays; deleting the source deletes its rows through the foreign keys of
   `import_run` and `import_object`.
 - The archive of stage 1 contains no secret at all; with `mail`, `ftp`, `db` or `certs` it contains
   hashes and private keys and is to be handled like a backup (the manual says so, the target
@@ -332,13 +333,22 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   payload record that `applied` does not hold is created as on creation (refusals are warnings, and
   all of them refused does not fail an update); a record that `applied` holds is not touched, even
   when it was changed or deleted here by hand. Deletions come before creations (a CNAME may
-  replace an A). The SOA timers follow the source (`dns.zone.edit`) while the zone here still has
-  the values of `applied`, else they stay with warning `import.zone.soa_kept`. A zone is never moved
-  to another account: when the owner of the source maps to another account, warning
-  `import.zone.owner_kept`. A secondary zone whose masters changed is deleted and created again
-  (one transaction, primary shared or created as on creation) while it still points at the primary
-  the import gave it, else it stays with warning `import.replica.masters_kept`; a primary nobody
-  uses any more stays. An object deleted here after the plan fails with `import.error.target_gone`
+  replace an A). The update of a zone first calls the internal `dns.zone.hold {id}`, which locks
+  the row of the zone the way every write of a record or of the zone does, changes nothing and
+  answers its account, SOA and DNSSEC state; every read and write of the update comes after it in
+  the same transaction, so a change made by hand meanwhile is either seen or waits for the update.
+  A zone given here to another account than the one `applied` holds is not touched at all, warning
+  `import.zone.moved`. The SOA timers follow the source (`dns.zone.edit`) while the zone here still
+  has the values of `applied`, else they stay with warning `import.zone.soa_kept`. A zone is never
+  moved to another account: when the owner of the source maps to another account, warning
+  `import.zone.owner_kept`. The update of a secondary zone first calls the internal
+  `dns.primary.hold {id}` on the primary `applied` holds (the same row lock as `dns.primary.edit`,
+  `dns.primary.delete` and `dns.replica.create`). A secondary zone whose masters changed is deleted
+  and created again (one transaction, primary shared or created as on creation) while it still
+  points at the primary the import gave it and that primary still has the addresses the import
+  wrote (`masters`), else it stays with warning `import.replica.masters_kept`; a primary the import
+  created and the zone left is kept in `abandoned`, for the undo. An object deleted here after the
+  plan fails with `import.error.target_gone`
   and the next plan creates it again. A zone of the same name that the import did not create is a
   blocker (skip only). Records added here by hand are never touched.
 
@@ -365,7 +375,7 @@ Tables (one additive migration per stage):
   whole, with blocker `import.zone.name_too_long` or `import.user.name_too_long`),
   `parent_key`, `name` (the Unicode name the plan lists), `position` (the order of the list: kind rank, the lowered name cut at 256 characters, the id; `COLLATE "C"`, written by the intake, indexed with `source_id`), `records` (zones: the count), `payload` jsonb (normalised parameters, no secret), `sealed` (hashes, sealed),
   `digest`, `choice` (`import`, `skip`, `rename`), `target_name`, `planned_name` (the name or login the object becomes), `problems` jsonb (`[{severity, key,
-  params}]`; a record the zone normaliser does not carry adds `record: {name, type, value}`, the name whole and in Unicode without the final dot, the value cut at 1 KiB), `plan` jsonb (the problems of the plan, same shape), `run_problems` jsonb (what the last apply of the row had to say, same shape: `import.record.refused`, `import.record.kept`, `import.user.address_invalid`, `import.zone.soa_kept`, `import.zone.owner_kept`, `import.replica.masters_kept`; every apply writes it whole, the intake of another archive keeps it, a reset empties it; `problems` holds only what the intake found), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `skipped`, `gone`),
+  params}]`; a record the zone normaliser does not carry adds `record: {name, type, value}`, the name whole and in Unicode without the final dot, the value cut at 1 KiB), `plan` jsonb (the problems of the plan, same shape), `run_problems` jsonb (what the last apply of the row had to say, same shape: `import.record.refused`, `import.record.kept`, `import.user.address_invalid`, `import.zone.soa_kept`, `import.zone.owner_kept`, `import.zone.moved`, `import.replica.masters_kept`, and of an undo `import.undo.zone_changed`, `import.undo.replica_changed`, `import.undo.account_in_use`, `import.undo.account_kept`; every apply writes it whole, the intake of another archive keeps it, a reset empties it; `problems` holds only what the intake found), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `skipped`, `gone`),
   `target_id` (the object here: written by a run, and for a user by the plan when it recognises the
   account an earlier import of the same source created, its state staying `planned`),
   `applied_digest`, `applied` jsonb (what the owning modules answered, below),
@@ -373,10 +383,14 @@ Tables (one additive migration per stage):
   `state` (`planned`, `applied`, `failed`, `undone`), `error`, `error_params` jsonb, `updated_at`.
   `applied` is version 1 and typed, unknown fields refused: a user
   `{"v":1,"account":id,"accountCreated":bool,"principal":id|null,"principalCreated":bool}`, a zone
-  `{"v":1,"zone":id,"soa":{"refresh","retry","expire","minimum"},"records":[{"id","source","name","type","value","ttl","priority","weight","port"}]}`
+  `{"v":1,"zone":id,"account":id,"soa":{"refresh","retry","expire","minimum"},"records":[{"id","source","name","type","value","ttl","priority","weight","port"}]}`
   (the records the import made and still answers for, absent fields left out; `source` is the
-  sha256 in hex of the payload record it was made from, all its fields in a typed fixed order), a secondary zone
-  `{"v":1,"replica":id,"primary":id,"primaryCreated":bool}`. No function answers it. When the plan
+  sha256 in hex of the payload record it was made from, all its fields in a typed fixed order;
+  `account` the account the import gave the zone), a secondary zone
+  `{"v":1,"replica":id,"primary":id,"primaryCreated":bool,"masters":[address],"abandoned":[{"primary":id,"masters":[address]}]}`
+  (`masters` the addresses of the primary when the import created it or chose it, `abandoned`
+  the primaries the import created earlier for this zone and left in an update, absent when
+  empty). No function answers it. When the plan
   finds that the object of an `applied` row is not here any more and plans `create`, the same write
   puts the row back to `planned` and empties `target_id`, `applied`, `applied_digest`,
   `created_by_run` and `error`; the next run creates it again, its children too.
@@ -402,8 +416,7 @@ Tables (one additive migration per stage):
   `import_object (run_id)`, `import_object (created_by_run)`, `import_secret (run_id)`,
   `import_secret (object_id)`, `import_secret (created_at)`.
 - `import_run`: `id`, `source_id`, `snapshot_id`, `task_id`, `started_by` (the login of the
-  principal who started it, as the audit writes it: `owner` on the socket), `kind` (`import`, `undo`), `undoes`
-  (the run an undo reverses), `options` jsonb (copied from the current snapshot), `counts` jsonb
+  principal who started it, as the audit writes it: `owner` on the socket), `kind` (`import`, `undo`), `options` jsonb (copied from the current snapshot), `counts` jsonb
   (`planned`, `applied`, `failed`, `left`), `state` (`running`, `done`, `partial`, `cancelled`,
   `interrupted`), `error`, `error_params` jsonb, `started_at`, `finished_at`. A run goes while its
   state is `running` and its task exists and is not final, read through `task.get` and the hidden
@@ -491,11 +504,38 @@ CLI first; screens through the existing renderers in the same steps (descriptors
    report of the last run of each row stays until the row is applied again. Users that exist here
    are administered here: the run only adopts them or adds a missing login. A partial run is repeated the same way:
    failed and unapplied objects are retried, applied ones skipped.
-7. **Undo.** `import.run.undo run=<id>`: in reverse order deletes, through the modules' delete
-   functions, the objects that run created and that still exist; accounts the run created are
-   deleted with `keel.account.delete`, which removes everything in them, objects added by hand
-   included; the confirmation names the counts. Updates of a re-run are not reverted (said in the
-   confirmation). Unread secrets of the run are deleted.
+7. **Undo.** `import.run.undo source=<id>` undoes everything the imports of that source created,
+   of any run. It is a run like the others: an `import_run` row of kind `undo`, the same open and
+   close, `import.error.running` both ways, a resumable task of class `import`, the right to write
+   checked by hand, cancellation between objects. `counts`: `planned` what the source has here that
+   the import created, `applied` what was deleted, `failed`, `left` what stayed; nothing to undo is
+   conflict `import.error.nothing_to_undo`. The order is zones and secondary zones, then users,
+   deepest first; a primary goes right after the secondary zone that answered for it, the
+   secondary zones that answer for a primary the import created last. Each object is one step in
+   one transaction under the lock of its row:
+   - a zone (after `dns.zone.hold`) goes with `dns.zone.delete` when its records and SOA are
+     exactly those of `applied`, its account the one `applied` holds and it is not signed, else it
+     stays with `import.undo.zone_changed`;
+   - a secondary zone (after `dns.primary.hold` of its primary) goes when it still has the primary
+     the import gave it, else it stays with `import.undo.replica_changed`; a primary the import
+     created (`primaryCreated` or in `abandoned`) goes when no secondary zone is left on it, it has
+     no peer and still has the addresses of `masters`, else it stays and the task log says so;
+   - an account goes with `keel.account.delete` when the import created it and nothing is left in
+     it that the import did not make: no zone, zone template, hosting user or mail domain, no
+     account inside it, no principal but the one the import created (the lists of the modules, a
+     module not installed has nothing), else it stays with `import.undo.account_in_use`, `reason`
+     naming the first thing found. `keel.account.delete` marks the account and starts its own
+     task; the undo checkpoints that task, looks at it every second through `task.get`
+     (cancellable) and writes the row when the account is gone; a failed deletion fails the row
+     with the reason of that task; a resumed undo waits for an account still `deleting` or deletes
+     it again. An account that was here before the import never goes: the row is only forgotten,
+     `import.undo.account_kept`.
+   A deleted object (or one deleted here by hand before) turns its row `undone`: `target_id`,
+   `applied`, `applied_digest` and `created_by_run` empty, its unread secrets deleted, in the
+   transaction of the deletion. A row that stays keeps everything, the reason in `run_problems`
+   as a warning. The plan is refreshed in the closing write of a finished undo (the rows say
+   `create` again); a cancelled or interrupted undo leaves the plan alone, so an account whose
+   deletion is still going is not forgotten. Nothing changes on the other panel.
 
 **Cutover, DNS only (stage 1).** Import; compare answers (`hack/import-compare.sh old new <zone…>`:
 `dig +norec` of every name and type of the zone against both servers, the names first from
@@ -534,7 +574,7 @@ Add archive (wizard)
                      Logins (•) new password  ( ) no password  ( ) do not create
                      Addresses  [source address] → [this host's address]  (+)
 
-old-panel › Plan     [ Import ]  [ Check again ]  [ Download new passwords (once) ]   filters: kind · action
+old-panel › Plan     [ Import ]  [ Check again ]  [ Download new passwords (once) ]  [ Undo the import ]   filters: kind · action
  Kind     Source            Keel              Action     Problems
  zone     example.org       example.org       create     ▲ NS ns1.old.net → ns1.keel.example
  record   _sip._tcp SRV …   —                 create
@@ -544,7 +584,8 @@ old-panel › Plan     [ Import ]  [ Check again ]  [ Download new passwords (on
                                                     row: Skip · Include · Rename
  Import → progress modal: "Zone example.org (12 of 40)"
 
-old-panel › Runs › 23.12 11:02 (Report)     [ Undo this run ]
+old-panel › Runs     What (Import · Undo) · Started · State · Counts
+old-panel › Runs › 23.12 11:02 (Report)
  Severity  Object             Outcome   Message                                   [ Export CSV ]
 ```
 

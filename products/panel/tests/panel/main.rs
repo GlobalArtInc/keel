@@ -14,4 +14,5 @@ mod sites;
 mod ssl;
 mod support;
 mod svc;
+mod undo;
 mod users;

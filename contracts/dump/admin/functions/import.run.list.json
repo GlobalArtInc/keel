@@ -49,6 +49,9 @@
             "type": "string",
             "format": "date-time"
           },
+          "kind": {
+            "$ref": "#/$defs/ImportRunKindShown"
+          },
           "state": {
             "$ref": "#/$defs/ImportRunState"
           },
@@ -69,10 +72,18 @@
         "required": [
           "id",
           "startedAt",
+          "kind",
           "state",
           "applied",
           "failed",
           "startedBy"
+        ]
+      },
+      "ImportRunKindShown": {
+        "type": "string",
+        "enum": [
+          "import",
+          "undo"
         ]
       },
       "ImportRunState": {
@@ -93,6 +104,14 @@
       {
         "key": "startedAt",
         "type": "datetime"
+      },
+      {
+        "key": "kind",
+        "type": "status",
+        "map": {
+          "import": "neutral",
+          "undo": "warning"
+        }
       },
       {
         "key": "state",

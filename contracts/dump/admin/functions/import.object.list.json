@@ -191,6 +191,18 @@
         "confirm": true
       },
       {
+        "id": "undo",
+        "role": "button",
+        "function": "import.run.undo",
+        "icon": "undo-2",
+        "params": {
+          "source": "$screen.params.source_id"
+        },
+        "confirm": {
+          "destructive": true
+        }
+      },
+      {
         "id": "skip",
         "role": "group",
         "function": "import.object.choose",

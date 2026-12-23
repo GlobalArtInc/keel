@@ -11,6 +11,7 @@
       "values": "{table}: {count} values of {column} could not be read and were left empty. Check them after the import"
     },
     "error": {
+      "account_left": "The account {name} is still here after its deletion. Check it in Accounts and undo the import again",
       "applied_unreadable": "What an earlier run stored about this object cannot be read. Check the plan again",
       "archive_damaged": "The archive is damaged at {member} [{code}]",
       "archive_format": "The archive is not in the expected format at {member} [{code}]",
@@ -36,6 +37,7 @@
       "not_planned": "The plan no longer imports this object. Check the plan again",
       "not_started": "The import module has not started",
       "nothing_to_run": "The plan has nothing to import. Check the plan again",
+      "nothing_to_undo": "Nothing here was created by an import of this source. There is nothing to undo",
       "parent_failed": "The owner {parent} was not imported. Correct it and run the import again",
       "parent_pending": "The owner {parent} is not imported yet. Import the owner first",
       "part": "The archive does not hold the part {part}",
@@ -82,6 +84,7 @@
         "skip": "Skip",
         "skipped": "Skipped",
         "unchanged": "Unchanged",
+        "undo": "Undo the import",
         "update": "Update"
       },
       "column": {
@@ -94,7 +97,8 @@
       },
       "confirm": {
         "run": "Create the planned objects of this source here? Nothing changes on the other panel",
-        "secrets": "The new passwords are shown once and then deleted. Download them now?"
+        "secrets": "The new passwords are shown once and then deleted. Download them now?",
+        "undo": "Delete everything the imports of this source created? What was changed here since stays. Users are deleted with their logins. Nothing changes on the other panel"
       },
       "empty": "The archive has no objects",
       "get": {
@@ -183,6 +187,7 @@
         "failed": "Failed",
         "finishedAt": "Finished",
         "id": "Run",
+        "kind": "What",
         "left": "Left",
         "planned": "Planned",
         "source": "Source",
@@ -194,6 +199,10 @@
       "get": {
         "title": "Run"
       },
+      "kind": {
+        "import": "Import",
+        "undo": "Undo"
+      },
       "list": {
         "title": "Runs"
       },
@@ -204,7 +213,10 @@
         "partial": "Partly",
         "running": "Running"
       },
-      "title": "Import"
+      "title": "Import",
+      "undo": {
+        "title": "Undo the import"
+      }
     },
     "source": {
       "action": {
@@ -267,6 +279,20 @@
         "title": "Upload archive"
       }
     },
+    "undo": {
+      "account_in_use": "The account holds something the import did not create ({reason}), so it stays",
+      "account_kept": "The account was here before the import, so it stays",
+      "replica_changed": "The secondary zone got another primary server after the import, so it stays. If it is not needed, delete it in Secondary zones",
+      "what": {
+        "account": "an account inside it",
+        "hosting_user": "a hosting user",
+        "login": "a login",
+        "mail_domain": "a mail domain",
+        "template": "a zone template",
+        "zone": "a zone"
+      },
+      "zone_changed": "The zone was changed after the import, so it stays. If it is not needed, delete it in Zones"
+    },
     "user": {
       "address_invalid": "The e-mail address {address} is not valid and is not carried. Set it after the import",
       "cells_active_unreadable": "Values of {columns} could not be read; each is taken the safe way: suspended, an ordinary user, no owner. Its zones do not answer until you resume it. Check the user in the other panel",
@@ -288,6 +314,7 @@
       "masters_missing": "The secondary zone names no primary server",
       "masters_truncated": "The zone names {listed} primary servers; the first {kept} are carried. Check the list",
       "masters_unreadable": "Primary servers left out as unreadable: {count}. Check the list",
+      "moved": "This zone was given to another account here, so the import leaves it alone",
       "name_too_long": "The name is longer than {limit} bytes",
       "owner_kept": "In the other panel the zone belongs to another owner than here. It stays where it is; move it to another account here if needed",
       "owner_unreadable": "The owner of the zone could not be read; the zone goes to the main account. Check the owner in the other panel",

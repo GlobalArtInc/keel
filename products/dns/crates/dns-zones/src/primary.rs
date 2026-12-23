@@ -51,6 +51,7 @@ const ERROR_STORED: &str = "dns.primary.error.stored";
 const ERROR_READ_ONLY: &str = "keel.error.token_read_only";
 const SERIALISE: &str = "LOCK TABLE dns_primary IN SHARE ROW EXCLUSIVE MODE";
 const LOCKED: &str = "SELECT id FROM dns_primary WHERE id = $1 FOR UPDATE";
+const HOLD: &str = "dns.primary.hold";
 const COUNTS: &str = "SELECT primary_id, count(*) FILTER (WHERE state <> 'held')::bigint AS served, \
      count(*) FILTER (WHERE state = 'held')::bigint AS held FROM dns_replica GROUP BY primary_id";
 const SOURCES: &str = "SELECT p.id, EXISTS (SELECT 1 FROM dns_replica r \
@@ -410,6 +411,23 @@ pub(crate) fn get() -> FunctionDef {
                 .await?
                 .ok_or_else(not_found)?;
             Ok(Shown::read(&call, call.db()).await?.of(row))
+        })
+}
+
+pub(crate) fn hold() -> FunctionDef {
+    function::<Pick, Primary>(HOLD)
+        .kind(Kind::Action)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .key("id")
+        .unowned()
+        .internal()
+        .handler(|call: Call<Pick>| async move {
+            let tx = call.tx()?;
+            let row = locked(tx, &call.params().id.to_string())
+                .await?
+                .ok_or_else(not_found)?;
+            Ok(Shown::read(&call, tx).await?.of(row))
         })
 }
 

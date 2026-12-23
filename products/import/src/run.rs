@@ -23,17 +23,19 @@ pub(crate) const ERROR_NOTHING: &str = "import.error.nothing_to_run";
 const ERROR_INLINE: &str = "import.error.inline";
 const ERROR_TASK: &str = "import.error.run_task";
 const ERROR_RUN_GONE: &str = "import.error.run_gone";
-const ERROR_READ_ONLY: &str = "keel.error.token_read_only";
+pub(crate) const ERROR_READ_ONLY: &str = "keel.error.token_read_only";
+pub(crate) const ERROR_NOTHING_TO_UNDO: &str = "import.error.nothing_to_undo";
 #[cfg(test)]
-pub(crate) const KEYS: [&str; 5] = [
+pub(crate) const KEYS: [&str; 6] = [
     ERROR_RUNNING,
     ERROR_NOTHING,
+    ERROR_NOTHING_TO_UNDO,
     ERROR_INLINE,
     ERROR_TASK,
     ERROR_RUN_GONE,
 ];
 const TASK_GET: &str = "task.get";
-const RUNNING: &str = "running";
+pub(crate) const RUNNING: &str = "running";
 const APPLIED: &str = "applied";
 const FAILED: &str = "failed";
 const DONE: &str = "done";
@@ -45,29 +47,39 @@ const EVENT_CLOSED: &str = "import.run.closed";
 const RUNS: &str = "SELECT id, task_id FROM import_run WHERE source_id = $1 AND state = 'running' \
      ORDER BY started_at, id";
 const MINE: &str = "SELECT id FROM import_run WHERE source_id = $1 AND task_id = $2 \
-     AND kind = 'import' AND state IN ('running', 'cancelled') ORDER BY started_at DESC, id DESC LIMIT 1";
-const OWN: &str =
-    "SELECT id, state, task_id, counts FROM import_run WHERE id = $1 AND source_id = $2";
+     AND kind = $3 AND state IN ('running', 'cancelled') ORDER BY started_at DESC, id DESC LIMIT 1";
+const OWN: &str = "SELECT id, state, task_id, counts FROM import_run \
+     WHERE id = $1 AND source_id = $2 AND kind = $3";
 const INTERRUPT: &str = "UPDATE import_run SET state = 'interrupted', error = $2, error_params = '{}', \
      finished_at = $3 WHERE id = $1 AND state = 'running'";
 const REOPEN: &str = "UPDATE import_run SET state = 'running', error = NULL, error_params = NULL, \
      finished_at = NULL WHERE id = $1 AND state = 'cancelled'";
 const PLANNED: &str = "SELECT count(*) AS planned FROM import_object WHERE source_id = $1 \
      AND action IN ('create', 'update')";
+const UNDOABLE: &str = "SELECT count(*) AS planned FROM import_object WHERE source_id = $1 \
+     AND applied IS NOT NULL";
 const INSERT: &str = "INSERT INTO import_run \
      (id, source_id, snapshot_id, task_id, started_by, kind, options, counts, state, started_at) \
-     VALUES ($1, $2, $3, $4, $5, 'import', $6, $7, 'running', $8)";
+     VALUES ($1, $2, $3, $4, $5, $9, $6, $7, 'running', $8)";
 const ITEMS: &str = "SELECT id, kind, source_key, parent_key, name, state, action, \
      (run_id IS NOT DISTINCT FROM $2) AS mine FROM import_object \
      WHERE source_id = $1 AND (action IN ('create', 'update') OR run_id = $2) ORDER BY position, id";
 const USERS: &str = "SELECT source_key, parent_key, name FROM import_object \
      WHERE source_id = $1 AND kind = 'user'";
-const RUN_SOURCE: &str = "SELECT source_id FROM import_run WHERE id = $1";
+const RUN_SOURCE: &str = "SELECT source_id, kind FROM import_run WHERE id = $1";
 const COUNTS: &str = "SELECT \
      count(*) FILTER (WHERE run_id = $2 AND state = 'applied') AS applied, \
      count(*) FILTER (WHERE run_id = $2 AND state = 'failed') AS failed, \
      count(*) FILTER (WHERE action IN ('create', 'update') \
         AND NOT (run_id IS NOT DISTINCT FROM $2 AND state = 'failed')) AS remaining \
+     FROM import_object WHERE source_id = $1";
+const UNDONE: &str = "SELECT \
+     count(*) FILTER (WHERE run_id = $2 AND state = 'undone' \
+        AND NOT run_problems @> '[{\"key\": \"import.undo.account_kept\"}]') AS applied, \
+     count(*) FILTER (WHERE run_id = $2 AND state = 'failed') AS failed, \
+     count(*) FILTER (WHERE (applied IS NOT NULL AND NOT (run_id IS NOT DISTINCT FROM $2 \
+        AND state = 'failed')) OR (run_id = $2 AND state = 'undone' \
+        AND run_problems @> '[{\"key\": \"import.undo.account_kept\"}]')) AS remaining \
      FROM import_object WHERE source_id = $1";
 const FINISH: &str = "UPDATE import_run SET state = $2, counts = $3, error = $4, error_params = $5, \
      finished_at = $6 WHERE id = $1 AND state = 'running'";
@@ -97,11 +109,11 @@ pub(crate) struct Counts {
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ImportRan")]
-struct Ran {
-    run: String,
-    state: String,
+pub(crate) struct Ran {
+    pub(crate) run: String,
+    pub(crate) state: String,
     #[serde(flatten)]
-    counts: Counts,
+    pub(crate) counts: Counts,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -110,28 +122,48 @@ struct Checkpoint {
     run: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ImportRunKind")]
+pub(crate) enum RunKind {
+    #[default]
+    Import,
+    Undo,
+}
+
+impl RunKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            RunKind::Import => "import",
+            RunKind::Undo => apply::KIND_UNDO,
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct RunOpen {
-    source: Id,
-    task: Id,
-    run: Option<Id>,
+pub(crate) struct RunOpen {
+    pub(crate) source: Id,
+    pub(crate) task: Id,
+    pub(crate) run: Option<Id>,
+    #[serde(default)]
+    pub(crate) kind: RunKind,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ImportRunOpened")]
-struct Opened {
-    run: Option<String>,
-    state: String,
-    counts: Counts,
+pub(crate) struct Opened {
+    pub(crate) run: Option<String>,
+    pub(crate) state: String,
+    pub(crate) counts: Counts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ImportRunEnd")]
-enum Ending {
+pub(crate) enum Ending {
     Finished,
     Cancelled,
     Interrupted,
@@ -140,20 +172,20 @@ enum Ending {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct RunClose {
-    run: Id,
-    ending: Ending,
-    error: Option<String>,
+pub(crate) struct RunClose {
+    pub(crate) run: Id,
+    pub(crate) ending: Ending,
+    pub(crate) error: Option<String>,
     #[serde(default)]
-    params: Map<String, Value>,
+    pub(crate) params: Map<String, Value>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ImportRunClosed")]
-struct Closed {
-    state: String,
-    counts: Counts,
+pub(crate) struct Closed {
+    pub(crate) state: String,
+    pub(crate) counts: Counts,
 }
 
 #[derive(Deserialize)]
@@ -221,6 +253,26 @@ fn going(source: &str, run: &str) -> KeelError {
         .param("run", run)
 }
 
+pub(crate) async fn task_state<P>(call: &Call<P>, task: Id) -> Result<Option<Value>> {
+    let answer = call
+        .require::<dyn Caller>()?
+        .call(
+            call.principal().clone(),
+            TASK_GET,
+            json!({ "id": task }),
+            CallerOptions {
+                request_id: Some(call.request_id().to_owned()),
+                task: None,
+            },
+        )
+        .await;
+    match answer {
+        Ok(answer) => Ok(Some(answer)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) async fn refuse_going<P>(call: &Call<P>, source: &str) -> Result<()> {
     match running(call, source)
         .await?
@@ -255,14 +307,18 @@ pub(crate) fn open() -> FunctionDef {
                 None => tx
                     .query_one(statement(
                         MINE,
-                        vec![source.clone().into(), task.clone().into()],
+                        vec![
+                            source.clone().into(),
+                            task.clone().into(),
+                            params.kind.as_str().into(),
+                        ],
                     ))
                     .await?
                     .map(|row| row.try_get::<String>("", "id"))
                     .transpose()?,
             };
             if let Some(run) = mine {
-                return resume(&call, &source, &task, &run, &runs).await;
+                return resume(&call, &source, &task, &run, &runs, params.kind).await;
             }
             if let Some(run) = runs.iter().find(|run| run.alive) {
                 return Err(going(&source, &run.id));
@@ -275,8 +331,14 @@ pub(crate) fn open() -> FunctionDef {
                 .await?;
             }
             let (snapshot, options, parsed) = plan::current(tx, &source).await?;
-            plan::refresh(&call, &source, &parsed).await?;
-            let planned = count(tx, PLANNED, vec![source.clone().into()], "planned").await?;
+            let counted = match params.kind {
+                RunKind::Import => {
+                    plan::refresh(&call, &source, &parsed).await?;
+                    PLANNED
+                }
+                RunKind::Undo => UNDOABLE,
+            };
+            let planned = count(tx, counted, vec![source.clone().into()], "planned").await?;
             let counts = Counts {
                 planned,
                 left: planned,
@@ -301,10 +363,14 @@ pub(crate) fn open() -> FunctionDef {
                     options.into(),
                     serde_json::to_value(&counts)?.into(),
                     now.into(),
+                    params.kind.as_str().into(),
                 ],
             ))
             .await?;
-            call.emit(EVENT_OPENED, &json!({ "id": run, "source": source }))?;
+            call.emit(
+                EVENT_OPENED,
+                &json!({ "id": run, "source": source, "kind": params.kind.as_str() }),
+            )?;
             Ok(Opened {
                 run: Some(run),
                 state: RUNNING.to_owned(),
@@ -319,10 +385,14 @@ async fn resume(
     task: &str,
     run: &str,
     runs: &[Going],
+    kind: RunKind,
 ) -> Result<Opened> {
     let tx = call.tx()?;
     let row = tx
-        .query_one(statement(OWN, vec![run.into(), source.into()]))
+        .query_one(statement(
+            OWN,
+            vec![run.into(), source.into(), kind.as_str().into()],
+        ))
         .await?
         .ok_or_else(|| KeelError::not_found(ERROR_RUN_GONE).param("run", run))?;
     let state: String = row.try_get("", "state")?;
@@ -372,11 +442,17 @@ pub(crate) fn close() -> FunctionDef {
             let params = call.params();
             let run = params.run.to_string();
             let tx = call.tx()?;
-            let source: String = tx
+            let found = tx
                 .query_one(statement(RUN_SOURCE, vec![run.clone().into()]))
                 .await?
-                .ok_or_else(|| KeelError::not_found(ERROR_RUN_GONE).param("run", run.as_str()))?
-                .try_get("", "source_id")?;
+                .ok_or_else(|| KeelError::not_found(ERROR_RUN_GONE).param("run", run.as_str()))?;
+            let source: String = found.try_get("", "source_id")?;
+            let kind: String = found.try_get("", "kind")?;
+            let tallied = if kind == apply::KIND_UNDO {
+                UNDONE
+            } else {
+                COUNTS
+            };
             plan::hold(tx, &source).await?;
             let current = tx
                 .query_one(statement(STATE_OF, vec![run.clone().into()]))
@@ -387,11 +463,13 @@ pub(crate) fn close() -> FunctionDef {
             if state != RUNNING {
                 return Ok(Closed { state, counts });
             }
-            let options = plan::current_options(tx, &source).await?;
-            plan::refresh(&call, &source, &options).await?;
+            if kind != apply::KIND_UNDO || matches!(params.ending, Ending::Finished) {
+                let options = plan::current_options(tx, &source).await?;
+                plan::refresh(&call, &source, &options).await?;
+            }
             let tally = tx
                 .query_one(statement(
-                    COUNTS,
+                    tallied,
                     vec![source.clone().into(), run.clone().into()],
                 ))
                 .await?
@@ -432,7 +510,7 @@ pub(crate) fn close() -> FunctionDef {
             .await?;
             call.emit(
                 EVENT_CLOSED,
-                &json!({ "id": run, "source": source, "state": state }),
+                &json!({ "id": run, "source": source, "state": state, "kind": kind }),
             )?;
             Ok(Closed {
                 state: state.to_owned(),
@@ -496,7 +574,7 @@ fn rank(kind: &str) -> u8 {
     }
 }
 
-fn depths(users: &HashMap<String, (Option<String>, String)>) -> HashMap<String, usize> {
+pub(crate) fn depths(users: &HashMap<String, (Option<String>, String)>) -> HashMap<String, usize> {
     let mut found = HashMap::with_capacity(users.len());
     for key in users.keys() {
         let mut seen = HashSet::from([key.as_str()]);
@@ -553,6 +631,7 @@ impl Runner<'_> {
                     source: self.call.params().source,
                     task: self.task.id(),
                     run,
+                    kind: RunKind::Import,
                 },
             )
             .await?;

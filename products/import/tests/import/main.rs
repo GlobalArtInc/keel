@@ -9,4 +9,5 @@ mod rules;
 mod run;
 mod secret;
 mod support;
+mod undo;
 mod update;

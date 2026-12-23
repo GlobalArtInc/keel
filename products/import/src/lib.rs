@@ -18,6 +18,7 @@ pub mod snapshot;
 mod store;
 #[cfg(test)]
 mod testing;
+mod undo;
 pub mod zone;
 
 use keel::prelude::*;
@@ -66,6 +67,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(runs::get())
         .function(apply::apply())
         .function(apply::fail())
+        .function(undo::undo())
+        .function(undo::step())
         .function(secret::download())
         .function(secret::take())
         .function(secret::prune())

@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel::types::TaskState;
 use keel_testkit::{Harness, Who, tokio};
 
@@ -561,6 +562,12 @@ async fn a_secondary_zone_follows_new_masters_unless_it_was_moved_here_by_hand()
     assert_ne!(after["target_id"], before["target_id"]);
     assert_eq!(after["applied"]["primary"], moved["id"]);
     assert_eq!(after["applied"]["primaryCreated"], json!(true));
+    assert_eq!(after["applied"]["masters"], json!(["203.0.113.9"]));
+    assert_eq!(
+        after["applied"]["abandoned"],
+        json!([{ "primary": before["applied"]["primary"],
+                 "masters": before["applied"]["masters"] }])
+    );
     assert_eq!(
         primary_of(&harness, "two.example").await["id"],
         json!(manual)
@@ -817,4 +824,130 @@ async fn a_crash_between_two_updates_resumes_without_a_second_apply() {
         ["updated zone example.net", "updated zone example.org"]
     );
     resumed.finish().await;
+}
+
+fn without_www(source: &mut Source) {
+    without(source, "www.example.org", "A");
+}
+
+#[tokio::test]
+async fn a_record_edited_by_hand_while_the_run_waits_for_the_zone_stays() {
+    let harness = boot_run().await;
+    imported(&harness).await;
+    let mut second = full();
+    without_www(&mut second);
+    again(
+        &harness,
+        "second.tar",
+        &second,
+        json!({ "parts": ["dns", "users"] }),
+    )
+    .await;
+    let hand = harness.db().begin().await.expect("a transaction");
+    hand.execute_unprepared("SELECT 1 FROM dns_zone WHERE name = 'example.org' FOR UPDATE")
+        .await
+        .expect("the zone is held");
+    hand.execute_unprepared("UPDATE dns_record SET ttl = 999 WHERE name = 'www'")
+        .await
+        .expect("edited by hand");
+    let task = started(&harness).await;
+    waiting(&harness, "minimum FROM dns_zone WHERE id = $1 FOR UPDATE").await;
+    hand.commit().await.expect("the edit is committed");
+    let (state, detail) = ended(&harness, task).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(
+        zone_records(&harness, "example.org").await,
+        [
+            record("@", "MX", "mail.example.org", 3600, Some(10)),
+            record("www", "A", "192.0.2.10", 999, None),
+        ]
+    );
+    let found = plan(&harness).await;
+    assert_eq!(
+        row(&found, "www.example.org A")["changes"][0]["key"],
+        json!("import.record.kept")
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_primary_edited_by_hand_keeps_its_secondary_zone_when_the_masters_change() {
+    let harness = boot_run().await;
+    imported(&harness).await;
+    let primary = primary_of(&harness, "replica.example").await;
+    data(
+        &harness
+            .call(
+                Who::Admin,
+                "dns.primary.edit",
+                json!({ "id": primary["id"], "label": "mine", "addresses": ["203.0.113.50"] }),
+            )
+            .await,
+    );
+    let mut second = full();
+    for domain in &mut second.pdns_domains {
+        if domain[2] == json!("SLAVE") {
+            domain[3] = json!("203.0.113.9");
+        }
+    }
+    again(
+        &harness,
+        "second.tar",
+        &second,
+        json!({ "parts": ["dns", "users"] }),
+    )
+    .await;
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    let kept = primary_of(&harness, "replica.example").await;
+    assert_eq!(kept["id"], primary["id"]);
+    assert_eq!(kept["addresses"], json!(["203.0.113.50"]));
+    assert_eq!(
+        count(&harness, "SELECT count(*) AS count FROM dns_primary").await,
+        1
+    );
+    let found = plan(&harness).await;
+    assert_eq!(
+        severity_of(
+            row(&found, "replica.example"),
+            "import.replica.masters_kept"
+        ),
+        "warning"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_zone_given_to_another_account_here_is_left_alone() {
+    let harness = boot_run().await;
+    imported(&harness).await;
+    let root = Id::ROOT_ACCOUNT;
+    execute(
+        &harness,
+        &format!(
+            "UPDATE dns_zone SET account_id = '{root}' WHERE name = 'example.org'; \
+             UPDATE dns_record SET account_id = '{root}' WHERE zone_id IN \
+             (SELECT id FROM dns_zone WHERE name = 'example.org')"
+        ),
+    )
+    .await;
+    let before = zone_records(&harness, "example.org").await;
+    let mut second = full();
+    without_www(&mut second);
+    with(&mut second, 1, "new.example.org", "A", "192.0.2.20", 300);
+    again(
+        &harness,
+        "second.tar",
+        &second,
+        json!({ "parts": ["dns", "users"] }),
+    )
+    .await;
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(zone_records(&harness, "example.org").await, before);
+    let found = plan(&harness).await;
+    let zone = row(&found, "example.org");
+    assert_eq!(severity_of(zone, "import.zone.moved"), "warning", "{zone}");
+    assert!(!has(zone, "import.zone.owner_kept"), "{zone}");
+    harness.finish().await;
 }

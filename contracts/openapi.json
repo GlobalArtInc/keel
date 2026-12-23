@@ -16459,6 +16459,9 @@
                         "source": {
                           "type": "string"
                         },
+                        "kind": {
+                          "$ref": "#/components/schemas/ImportRunKindShown"
+                        },
                         "state": {
                           "$ref": "#/components/schemas/ImportRunState"
                         },
@@ -16506,6 +16509,7 @@
                       "required": [
                         "id",
                         "source",
+                        "kind",
                         "state",
                         "startedAt",
                         "startedBy",
@@ -16680,6 +16684,108 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/call/import.run.undo": {
+      "post": {
+        "operationId": "import.run.undo",
+        "tags": [
+          "import"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ImportUndoStart",
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "source"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ImportRan",
+                      "type": "object",
+                      "properties": {
+                        "run": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "planned": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0,
+                          "default": 0
+                        },
+                        "applied": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0,
+                          "default": 0
+                        },
+                        "failed": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0,
+                          "default": 0
+                        },
+                        "left": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0,
+                          "default": 0
+                        }
+                      },
+                      "required": [
+                        "run",
+                        "state"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         }
       }
@@ -28845,6 +28951,13 @@
           "users"
         ]
       },
+      "ImportRunKindShown": {
+        "type": "string",
+        "enum": [
+          "import",
+          "undo"
+        ]
+      },
       "ImportRunRow": {
         "type": "object",
         "properties": {
@@ -28854,6 +28967,9 @@
           "startedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ImportRunKindShown"
           },
           "state": {
             "$ref": "#/components/schemas/ImportRunState"
@@ -28875,6 +28991,7 @@
         "required": [
           "id",
           "startedAt",
+          "kind",
           "state",
           "applied",
           "failed",
