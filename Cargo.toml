@@ -112,3 +112,51 @@ debug = "line-tables-only"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+[profile.release.package.keel-dns]
+opt-level = "s"
+
+[profile.release.package.keel-dns-local]
+opt-level = "s"
+
+[profile.release.package.keel-dns-peer]
+opt-level = "s"
+
+[profile.release.package.keel-dns-records]
+opt-level = "s"
+
+[profile.release.package.keel-dns-templates]
+opt-level = "s"
+
+[profile.release.package.keel-dns-zones]
+opt-level = "s"
+
+[profile.release.package.keel-hosting-backup]
+opt-level = "s"
+
+[profile.release.package.keel-hosting-db]
+opt-level = "s"
+
+[profile.release.package.keel-hosting-ftp]
+opt-level = "s"
+
+[profile.release.package.keel-hosting-mail]
+opt-level = "s"
+
+[profile.release.package.keel-hosting-services]
+opt-level = "s"
+
+[profile.release.package.keel-hosting-ssl]
+opt-level = "s"
+
+[profile.release.package.keel-hosting-users]
+opt-level = "s"
+
+[profile.release.package.keel-hosting-web]
+opt-level = "s"
+
+[profile.release.package.keel-import]
+opt-level = "s"
+
+[profile.release.package.keel-panel]
+opt-level = "s"

@@ -766,8 +766,9 @@ login; then the real server's mailbox.
 - **Formats of the source are partly unverified** (below). The reader is tolerant (allowlist ∩ actual
   columns, schema in the manifest); the planner turns an unknown shape into a blocker naming the
   table, never into a guess.
-- **Binary size.** `hack/size-cap` leaves about 0.3 MB; the module, the tar walk and the parsers are
-  measured at S1.7. If over, the cap needs raising, which the owner decides.
+- **Binary size.** The import brought the release binary from 43,269,392 to 46,710,128 bytes, over the
+  cap of 45,000,000. The crates of the products are therefore compiled for size (`opt-level = "s"` in
+  the root `Cargo.toml`), which gives 42,327,408 bytes; the cap stays.
 - **Reading a live sqlite** without touching it relies on two equal copies; a busy panel may need a
   quiet minute.
 - **Long transactions are avoided** by one object per call; a zone of 10 000 records is one call.
