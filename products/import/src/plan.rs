@@ -60,13 +60,14 @@ pub(crate) const ZONE_OWNER_REFUSED: &str = "import.plan.zone.owner_refused";
 pub(crate) const ZONE_ROOT_OWNER: &str = "import.plan.zone.root_owner";
 pub(crate) const ZONE_NAMESERVER_UNSET: &str = "import.plan.zone.nameserver_unset";
 pub(crate) const ZONE_NAMESERVERS: &str = "import.plan.zone.nameservers";
+pub(crate) const ZONE_NAMESERVERS_WAS: &str = "import.plan.zone.nameservers_was";
 pub(crate) const REPLICA_EXISTS: &str = "import.plan.replica.exists";
 pub(crate) const REPLICA_ZONE_EXISTS: &str = "import.plan.replica.zone_exists";
 pub(crate) const REPLICA_ROOT_OWNER: &str = "import.plan.replica.root_owner";
 pub(crate) const REPLICA_TRANSFER: &str = "import.plan.replica.transfer";
 
 #[cfg(test)]
-pub(crate) const KEYS: [&str; 24] = [
+pub(crate) const KEYS: [&str; 25] = [
     USER_ADMINISTRATOR,
     USER_RESELLER,
     USER_OWNS_NOTHING,
@@ -87,6 +88,7 @@ pub(crate) const KEYS: [&str; 24] = [
     ZONE_ROOT_OWNER,
     ZONE_NAMESERVER_UNSET,
     ZONE_NAMESERVERS,
+    ZONE_NAMESERVERS_WAS,
     REPLICA_EXISTS,
     REPLICA_ZONE_EXISTS,
     REPLICA_ROOT_OWNER,
@@ -735,7 +737,7 @@ impl<'a> Planner<'a> {
             problems.push(Stored::new(Severity::Info, USER_RESELLER));
         }
         if row.active == Some(false) {
-            problems.push(Stored::new(Severity::Info, USER_SUSPENDED));
+            problems.push(Stored::new(Severity::Warning, USER_SUSPENDED));
         }
         let identity = identity(self.source_key, &row.name);
         let earlier = state
@@ -955,7 +957,7 @@ impl<'a> Planner<'a> {
             blocked = true;
             problems.push(Stored::new(Severity::Blocker, ZONE_REPLICA_EXISTS));
         }
-        if !servers.is_empty() && !row.nameservers.is_empty() {
+        if !servers.is_empty() {
             let mut source: Vec<String> =
                 row.nameservers.iter().map(|name| lowered(name)).collect();
             let mut here: Vec<String> = servers.iter().map(|name| lowered(name)).collect();

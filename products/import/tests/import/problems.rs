@@ -245,9 +245,10 @@ async fn a_damaged_cell_that_means_something_is_read_the_safe_way_and_named() {
     assert_eq!(alice["payload"]["level"], Value::Null);
     assert_eq!(alice["parent_key"], Value::Null);
     assert_eq!(
-        problem(alice, "import.user.cells_unreadable"),
-        json!({ "severity": "warning", "key": "import.user.cells_unreadable", "params": { "columns": "active, level, parent" } })
+        problem(alice, "import.user.cells_active_unreadable"),
+        json!({ "severity": "warning", "key": "import.user.cells_active_unreadable", "params": { "columns": "active, level, parent" } })
     );
+    assert!(!has_problem(alice, "import.user.cells_unreadable"));
     let bob = object(&objects, "user:bob");
     assert_eq!(bob["parent_key"], Value::Null);
     assert_eq!(

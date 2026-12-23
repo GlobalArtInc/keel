@@ -106,10 +106,6 @@
         "primary": true
       },
       {
-        "key": "plannedName",
-        "type": "text"
-      },
-      {
         "key": "action",
         "type": "status",
         "map": {
@@ -165,6 +161,15 @@
       }
     ],
     "actions": [
+      {
+        "id": "run",
+        "role": "new",
+        "screen": "import.run",
+        "icon": "play",
+        "params": {
+          "source": "$screen.params.source_id"
+        }
+      },
       {
         "id": "refresh",
         "role": "button",

@@ -6,7 +6,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::serde_json;
-use keel::sdk::system::{Caller, CallerOptions};
+use keel::sdk::system::{Caller, CallerOptions, Texts};
 use keel::sdk::task::CANCELLED_KEY;
 
 use crate::drop::{self, DropDir};
@@ -14,6 +14,9 @@ use crate::entity::{snapshot, source};
 use crate::intake::{self, Counts, Head, Next, Part, Receiver};
 use crate::objects;
 use crate::plan;
+use crate::run;
+use crate::runs;
+use crate::secret;
 use crate::store::{self, Opening, Target};
 
 pub(crate) const UPLOAD: &str = "import.source.upload";
@@ -233,6 +236,61 @@ struct SourceDetail {
     row: SourceRow,
     current: Option<snapshot::Model>,
     latest: Option<snapshot::Model>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dropped: Vec<DroppedLine>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ImportDroppedLine")]
+struct DroppedLine {
+    table: String,
+    column: String,
+    count: u64,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct DroppedEntry {
+    table: String,
+    column: String,
+    count: u64,
+    key: String,
+    params: serde_json::Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Stored {
+    #[serde(default)]
+    dropped: Vec<DroppedEntry>,
+}
+
+fn dropped_lines(
+    texts: &dyn Texts,
+    lang: &str,
+    counts: Option<&Value>,
+) -> Result<Vec<DroppedLine>> {
+    let Some(counts) = counts else {
+        return Ok(Vec::new());
+    };
+    let stored: Stored = serde_json::from_value(counts.clone())?;
+    Ok(stored
+        .dropped
+        .into_iter()
+        .map(|entry| {
+            let params = Value::Object(entry.params);
+            DroppedLine {
+                text: texts
+                    .text(lang, &entry.key, &params)
+                    .unwrap_or_else(|| entry.key.clone()),
+                table: entry.table,
+                column: entry.column,
+                count: entry.count,
+            }
+        })
+        .collect())
 }
 
 fn row_of(model: source::Model, summary: store::Summary) -> SourceRow {
@@ -662,7 +720,38 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("blockers", ColumnType::Number))
             .column(Column::new("warnings", ColumnType::Number))
             .column(Column::new("lastRun", ColumnType::Datetime))
+            .column(Column::new("lastRunState", ColumnType::Status).map([
+                ("running", Tone::Info),
+                ("done", Tone::Success),
+                ("partial", Tone::Warning),
+                ("cancelled", Tone::Neutral),
+                ("interrupted", Tone::Danger),
+            ]))
             .action(Action::new("add", ActionRole::New).screen(ADD).icon("plus"))
+            .action(
+                Action::new("run", ActionRole::Button)
+                    .function(run::RUN)
+                    .params([("source", "$id")])
+                    .icon("play")
+                    .confirm_with(ConfirmDetails {
+                        destructive: false,
+                        items: Some("label".to_owned()),
+                        input: None,
+                    }),
+            )
+            .action(
+                Action::new("secrets", ActionRole::Download)
+                    .function(secret::SECRETS)
+                    .params([("source", "$id")])
+                    .icon("download")
+                    .confirm(),
+            )
+            .action(
+                Action::new("runs", ActionRole::Child)
+                    .screen(runs::LIST)
+                    .params([(objects::PARENT, "$id")])
+                    .icon("history"),
+            )
             .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)
@@ -679,7 +768,7 @@ pub(crate) fn list() -> FunctionDef {
                     .params([(objects::PARENT, "$id")])
                     .icon("list"),
             )
-            .row_actions(["plan", "delete"])
+            .row_actions(["plan", "runs", "run", "secrets", "delete"])
             .empty("import.source.empty", Some("add"))
             .invalidate_on(["import.source.*"]))
         .default_sort("label", SortDir::Asc)
@@ -714,10 +803,17 @@ pub(crate) fn get() -> FunctionDef {
             };
             let current = newest(true).await?;
             let latest = newest(false).await?;
+            let texts = call.require::<dyn Texts>()?;
+            let dropped = dropped_lines(
+                texts.as_ref(),
+                call.principal().lang.as_str(),
+                current.as_ref().map(|found| &found.counts),
+            )?;
             Ok(SourceDetail {
                 row: row_of(model, summary),
                 current,
                 latest,
+                dropped,
             })
         })
 }

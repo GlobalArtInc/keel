@@ -46,6 +46,7 @@
       "row_is_record": "A record cannot be skipped or renamed. Change it in the other panel",
       "run_closed": "The run has ended. Start the import again",
       "run_gone": "The run of this task is gone. Start the import again",
+      "run_state": "The run has an unknown state",
       "run_task": "The task of a run cannot be read",
       "running": "An import of this source is running. Wait for it to end or cancel it",
       "scope": "The source is not valid",
@@ -72,6 +73,7 @@
         "not_carried": "Not carried",
         "refresh": "Check again",
         "rename": "Rename the login",
+        "run": "Import",
         "skip": "Skip",
         "skipped": "Skipped",
         "unchanged": "Unchanged",
@@ -82,7 +84,8 @@
         "changes": "What changes",
         "plannedName": "Becomes",
         "records": "Records",
-        "severity": "Severity"
+        "severity": "Severity",
+        "value": "Value"
       },
       "empty": "The archive has no objects",
       "get": {
@@ -136,12 +139,13 @@
         "earlier": "Created by an earlier import; it is updated",
         "owns_nothing": "Owns nothing in the chosen parts",
         "reseller": "Reseller of the other panel; it becomes a reseller here",
-        "suspended": "Suspended in the other panel; suspended here too"
+        "suspended": "Suspended in the other panel; suspended here too, and its zones do not answer until you resume it"
       },
       "zone": {
         "exists": "A zone of this name already exists. Skip this one or delete it there",
         "nameserver_unset": "Set the name of this server first",
-        "nameservers": "Name servers {old} become {new}. Change them at the registrar",
+        "nameservers": "The name servers become {new}. Change them at the registrar",
+        "nameservers_was": "The other panel holds the name servers {old}",
         "owner_refused": "The owner {owner} is skipped or blocked. Include the owner or skip this zone",
         "replica_exists": "A secondary zone of this name exists. Skip this zone or delete the secondary one",
         "root_owner": "The owner is not carried; the zone goes to the main account"
@@ -155,13 +159,46 @@
       "refused": "Not created: {reason}"
     },
     "run": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "applied": "Applied",
+        "error": "Error",
+        "failed": "Failed",
+        "finishedAt": "Finished",
+        "id": "Run",
+        "left": "Left",
+        "planned": "Planned",
+        "source": "Source",
+        "startedAt": "Started",
+        "startedBy": "Started by",
+        "state": "Result"
+      },
+      "empty": "No runs yet",
+      "get": {
+        "title": "Run"
+      },
+      "list": {
+        "title": "Runs"
+      },
+      "state": {
+        "cancelled": "Cancelled",
+        "done": "Done",
+        "interrupted": "Interrupted",
+        "partial": "Partly",
+        "running": "Running"
+      },
       "title": "Import"
     },
     "source": {
       "action": {
         "add": "Add archive",
         "delete": "Delete the source and its archive",
-        "plan": "Plan"
+        "plan": "Plan",
+        "run": "Import",
+        "runs": "Runs",
+        "secrets": "Download new passwords (once)"
       },
       "add": {
         "title": "Add archive"
@@ -172,14 +209,26 @@
         "flavour": "Kind",
         "label": "Source",
         "lastRun": "Last run",
+        "lastRunState": "Result",
         "objects": "Objects",
         "readAt": "Read at",
         "warnings": "Warnings"
+      },
+      "confirm": {
+        "run": "Create the planned objects of this source here? Nothing changes on the other panel",
+        "secrets": "The new passwords are shown once and then deleted. Download them now?"
       },
       "empty": "No archives of another panel yet",
       "flavour": {
         "dns": "DNS",
         "hosting": "Hosting"
+      },
+      "lastRunState": {
+        "cancelled": "Cancelled",
+        "done": "Done",
+        "interrupted": "Interrupted",
+        "partial": "Partly",
+        "running": "Running"
       },
       "list": {
         "title": "Import"
@@ -203,6 +252,7 @@
     },
     "user": {
       "address_invalid": "The e-mail address {address} is not valid and is not carried. Set it after the import",
+      "cells_active_unreadable": "Values of {columns} could not be read; each is taken the safe way: suspended, an ordinary user, no owner. Its zones do not answer until you resume it. Check the user in the other panel",
       "cells_unreadable": "Values of {columns} could not be read; each is taken the safe way: suspended, an ordinary user, no owner. Check the user in the other panel",
       "duplicate": "The user is listed more than once; other entries: {count}",
       "name_too_long": "The name is longer than {limit} bytes",
@@ -210,7 +260,7 @@
     },
     "zone": {
       "both_roles": "The zone is listed both as primary and as secondary. Keep one of them in the other panel and read it again.",
-      "cname_beside_data": "The CNAME {name} → {value} is dropped: the name has other records",
+      "cname_beside_data": "The CNAME is not carried: the name has other records",
       "duplicate": "The zone is listed more than once; other entries: {count}",
       "kind_unknown": "The kind of the zone is unknown",
       "master_directive_invalid": "Line {line}: the directive cannot be read: {text}",
@@ -224,12 +274,12 @@
       "name_too_long": "The name is longer than {limit} bytes",
       "owner_unreadable": "The owner of the zone could not be read; the zone goes to the main account. Check the owner in the other panel",
       "problems_truncated": "More problems are not shown: {count}",
-      "record_disabled": "The disabled record {name} {type} {value} is not carried",
+      "record_disabled": "The record is disabled in the other panel and is not carried",
       "record_duplicate": "The record {name} {type} {value} is listed twice; one is kept",
-      "record_name_invalid": "The name {name} of a {type} record is not valid",
-      "record_outside_zone": "The {type} record {name} lies outside the zone",
-      "record_type_unsupported": "The record type {type} of {name} is not supported",
-      "record_value_invalid": "The value of the {type} record {name} is not valid: {value}",
+      "record_name_invalid": "The name of this {type} record is not valid; it is not carried",
+      "record_outside_zone": "This {type} record lies outside the zone and is not carried",
+      "record_type_unsupported": "Keel does not store {type} records. The value stays in the report",
+      "record_value_invalid": "The value of this {type} record is not valid; it is not carried",
       "records_unread": "The records of the zone could not be read from the archive",
       "records_unreadable": "Records of this zone left out as unreadable: {count}. Compare the zone with the other panel",
       "signed": "The zone is signed and its keys are not carried. Remove the DS record at the registrar and wait its TTL before changing the name servers",
@@ -240,7 +290,7 @@
       "source_absent": "The archive holds no records for this zone",
       "ttl_clamped": "The TTL {ttl} of {name} {type} becomes {clamped}",
       "ttl_defaulted": "Records without a TTL: {count}; they get {ttl} [{from}]",
-      "txt_not_printable": "The TXT record {name} holds characters that cannot be shown",
+      "txt_not_printable": "The TXT value holds characters that cannot be shown",
       "zone_file_too_large": "The zone file is over {limit} bytes",
       "zone_name_invalid": "The zone name {name} is not valid",
       "zone_too_large": "The zone has more than {limit} records"

@@ -33,6 +33,7 @@ pub(crate) const BATCH_OBJECTS: usize = 200;
 pub(crate) const BATCH_BYTES: usize = 4 * 1024 * 1024;
 const FLAVOURS: [&str; 2] = ["hosting", "dns"];
 const ALL: &str = "all";
+const ACTIVE_COLUMN: &str = "active";
 const SHOWN: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -826,10 +827,13 @@ fn users(
         }
         let unreadable = user.damaged.columns::<User>();
         if !unreadable.is_empty() {
-            problems.push(
-                Stored::new(Severity::Warning, problem::CELLS_UNREADABLE)
-                    .param("columns", unreadable.join(", ")),
-            );
+            let key = if unreadable.contains(&ACTIVE_COLUMN) {
+                problem::CELLS_ACTIVE_UNREADABLE
+            } else {
+                problem::CELLS_UNREADABLE
+            };
+            problems
+                .push(Stored::new(Severity::Warning, key).param("columns", unreadable.join(", ")));
         }
         let parent = if cycles.get(at).copied().unwrap_or(false) {
             problems.push(Stored::new(Severity::Warning, problem::PARENT_CYCLE));

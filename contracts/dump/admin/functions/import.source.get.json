@@ -99,6 +99,12 @@
             "type": "null"
           }
         ]
+      },
+      "dropped": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ImportDroppedLine"
+        }
       }
     },
     "required": [
@@ -109,7 +115,8 @@
       "createdAt",
       "objects",
       "blockers",
-      "warnings"
+      "warnings",
+      "dropped"
     ],
     "$defs": {
       "ImportSnapshot": {
@@ -168,6 +175,31 @@
           "state",
           "counts",
           "createdAt"
+        ]
+      },
+      "ImportDroppedLine": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string"
+          },
+          "column": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "column",
+          "count",
+          "text"
         ]
       }
     }

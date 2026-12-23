@@ -15,6 +15,7 @@ use keel::types::{Filter, FilterOp, FilterValue, SortDir};
 use crate::entity::plan as view;
 use crate::functions::Logins;
 use crate::plan::{self, Options};
+use crate::run;
 
 pub(crate) const REFRESH: &str = "import.plan.refresh";
 pub(crate) const LIST: &str = "import.object.list";
@@ -23,6 +24,7 @@ pub(crate) const CHOOSE: &str = "import.object.choose";
 pub(crate) const RENAME: &str = "import.object.rename";
 pub(crate) const PARENT: &str = "source_id";
 const SOURCE_FROM_LIST: &str = "$screen.params.source_id";
+const OLD_SERVERS: &str = "old";
 const CLASS: &str = "import";
 const ERROR_INLINE: &str = "import.error.inline";
 const ERROR_RECORD: &str = "import.error.row_is_record";
@@ -151,6 +153,7 @@ struct Detail {
     login: Option<String>,
     records: Option<i32>,
     planned_name: Option<String>,
+    value: Option<String>,
     action: Option<String>,
     severity: Option<String>,
     changes: Vec<Change>,
@@ -171,6 +174,33 @@ fn sorted(changes: &Value) -> Vec<&Value> {
         .unwrap_or_default();
     found.sort_by_key(|problem| rank(problem));
     found
+}
+
+fn severity_of(problem: &Value) -> String {
+    problem
+        .get("severity")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn servers_was(problem: &Value) -> Option<Value> {
+    if problem.get("key").and_then(Value::as_str) != Some(plan::ZONE_NAMESERVERS) {
+        return None;
+    }
+    let params = problem.get("params")?;
+    let old = params.get(OLD_SERVERS).and_then(Value::as_str)?;
+    (!old.is_empty()).then(|| {
+        json!({ "severity": "info", "key": plan::ZONE_NAMESERVERS_WAS, "params": { OLD_SERVERS: old } })
+    })
+}
+
+fn record_value(changes: &Value) -> Option<String> {
+    changes
+        .as_array()?
+        .iter()
+        .find_map(|problem| problem.get("record")?.get("value")?.as_str())
+        .map(str::to_owned)
 }
 
 fn text_of(texts: &dyn Texts, lang: &str, problem: &Value) -> String {
@@ -370,7 +400,6 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable()
                     .primary(),
             )
-            .column(Column::new("plannedName", ColumnType::Text))
             .column(
                 Column::new("action", ColumnType::Status)
                     .map([
@@ -408,6 +437,12 @@ pub(crate) fn list() -> FunctionDef {
                     .filter_options(["zone", "replica", "user", "record"]),
             )
             .column(Column::new("records", ColumnType::Number))
+            .action(
+                Action::new("run", ActionRole::New)
+                    .screen(run::RUN)
+                    .params([("source", SOURCE_FROM_LIST)])
+                    .icon("play"),
+            )
             .action(
                 Action::new("refresh", ActionRole::Button)
                     .screen(REFRESH)
@@ -457,18 +492,20 @@ pub(crate) fn get() -> FunctionDef {
                 .ok_or_else(|| KeelError::not_found("keel.error.not_found").field("id"))?;
             let texts = call.require::<dyn Texts>()?;
             let lang = call.principal().lang.as_str();
-            let changes = sorted(&row.changes)
-                .into_iter()
-                .take(DETAIL_MAX)
-                .map(|problem| Change {
-                    severity: problem
-                        .get("severity")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
+            let mut changes = Vec::new();
+            for problem in sorted(&row.changes).into_iter().take(DETAIL_MAX) {
+                changes.push(Change {
+                    severity: severity_of(problem),
                     text: text_of(texts.as_ref(), lang, problem),
-                })
-                .collect();
+                });
+                if let Some(was) = servers_was(problem) {
+                    changes.push(Change {
+                        severity: severity_of(&was),
+                        text: text_of(texts.as_ref(), lang, &was),
+                    });
+                }
+            }
+            let value = record_value(&row.changes);
             let login = (row.kind == "user")
                 .then(|| row.planned_name.clone().unwrap_or_else(|| row.name.clone()));
             Ok(Detail {
@@ -479,6 +516,7 @@ pub(crate) fn get() -> FunctionDef {
                 login,
                 records: row.records,
                 planned_name: row.planned_name,
+                value,
                 action: row.action,
                 severity: row.severity,
                 changes,

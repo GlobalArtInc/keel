@@ -909,3 +909,78 @@ async fn the_plan_and_the_run_of_the_same_archive_agree() {
     assert_eq!(data(&listed)["total"], json!(5), "{:?}", data(&listed));
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn the_runs_of_a_source_are_listed_with_who_started_them() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    let source = source_of(&harness).await;
+    let own = harness
+        .call(
+            Who::Admin,
+            "import.run.list",
+            json!({ "scope": { "source_id": source } }),
+        )
+        .await;
+    let own = data(&own);
+    assert_eq!(own["total"], json!(1), "{own}");
+    let applied = count(
+        &harness,
+        "SELECT count(*) AS count FROM import_object WHERE state = 'applied'",
+    )
+    .await;
+    assert_eq!(own["data"][0]["state"], json!("done"));
+    assert_eq!(own["data"][0]["startedBy"], json!("admin"));
+    assert_eq!(own["data"][0]["applied"], json!(applied));
+    assert_eq!(own["data"][0]["failed"], json!(0));
+    let other = harness
+        .call(
+            Who::Admin,
+            "import.run.list",
+            json!({ "scope": { "source_id": Id::generate().to_string() } }),
+        )
+        .await;
+    assert_eq!(data(&other)["total"], json!(0));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_run_is_read_with_its_counts_and_its_error() {
+    let harness = boot_run().await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    execute(
+        &harness,
+        "UPDATE import_run SET state = 'interrupted', error = 'import.error.interrupted', \
+         error_params = '{}'",
+    )
+    .await;
+    let run = rows(&harness, "SELECT id FROM import_run").await[0]["id"].clone();
+    let applied = count(
+        &harness,
+        "SELECT count(*) AS count FROM import_object WHERE state = 'applied'",
+    )
+    .await;
+    let got = harness
+        .call(Who::Admin, "import.run.get", json!({ "id": run }))
+        .await;
+    let got = data(&got);
+    assert_eq!(got["state"], json!("interrupted"));
+    assert_eq!(got["applied"], json!(applied));
+    assert_eq!(got["failed"], json!(0));
+    assert_eq!(got["left"], json!(0));
+    assert!(
+        got["planned"]
+            .as_i64()
+            .is_some_and(|planned| planned >= applied)
+    );
+    assert_eq!(got["startedBy"], json!("admin"));
+    assert_eq!(
+        got["error"],
+        json!("The work stopped before it ended. Start it again")
+    );
+    harness.finish().await;
+}

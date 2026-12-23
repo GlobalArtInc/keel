@@ -22,6 +22,7 @@ pub(crate) const MASTERS_TRUNCATED: &str = "import.zone.masters_truncated";
 pub(crate) const MASTERS_UNREADABLE: &str = "import.zone.masters_unreadable";
 pub(crate) const OWNER_UNREADABLE: &str = "import.zone.owner_unreadable";
 pub(crate) const CELLS_UNREADABLE: &str = "import.user.cells_unreadable";
+pub(crate) const CELLS_ACTIVE_UNREADABLE: &str = "import.user.cells_active_unreadable";
 pub(crate) const DROPPED_ROWS: &str = "import.dropped.rows";
 pub(crate) const DROPPED_VALUES: &str = "import.dropped.values";
 const RECORD_VALUE_MAX: usize = 1024;
@@ -36,7 +37,7 @@ const RECORD_PROBLEMS: [&str; 7] = [
 ];
 
 #[cfg(test)]
-const OWN: [&str; 19] = [
+const OWN: [&str; 20] = [
     SOURCE_ABSENT,
     KIND_UNKNOWN,
     RECORDS_UNREAD,
@@ -54,6 +55,7 @@ const OWN: [&str; 19] = [
     MASTERS_UNREADABLE,
     OWNER_UNREADABLE,
     CELLS_UNREADABLE,
+    CELLS_ACTIVE_UNREADABLE,
     DROPPED_ROWS,
     DROPPED_VALUES,
 ];
@@ -199,6 +201,7 @@ mod tests {
             .chain(crate::plan::KEYS.iter().map(|key| (*key).to_owned()))
             .chain(crate::apply::KEYS.iter().map(|key| (*key).to_owned()))
             .chain(crate::run::KEYS.iter().map(|key| (*key).to_owned()))
+            .chain(crate::runs::KEYS.iter().map(|key| (*key).to_owned()))
             .chain([crate::store::ERROR_INTERRUPTED.to_owned()])
             .collect();
         keys.sort();

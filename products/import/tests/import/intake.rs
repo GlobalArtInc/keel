@@ -494,6 +494,17 @@ async fn damaged_rows_are_left_out_counted_and_shown_without_refusing_the_archiv
             }
         ])
     );
+    let lines = data(&got)["dropped"].as_array().expect("dropped lines");
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0]["table"], json!("records"));
+    assert_eq!(lines[0]["column"], json!("domain_id"));
+    assert_eq!(lines[0]["count"], json!(2));
+    assert!(
+        lines[0]["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("records: 2 rows without a readable domain_id")),
+        "{lines:?}"
+    );
     let objects = rows(&harness, OBJECTS).await;
     let damaged = problem(
         by_key(&objects, "zone:example.org"),

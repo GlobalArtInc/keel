@@ -1,0 +1,114 @@
+{
+  "keel": 1,
+  "name": "import.run.get",
+  "module": "import",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "ImportRunDetail",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "source": {
+        "type": "string"
+      },
+      "state": {
+        "$ref": "#/$defs/ImportRunState"
+      },
+      "startedAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "finishedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "startedBy": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "planned": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "applied": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "failed": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "left": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "source",
+      "state",
+      "startedAt",
+      "planned",
+      "applied",
+      "failed",
+      "left"
+    ],
+    "$defs": {
+      "ImportRunState": {
+        "type": "string",
+        "enum": [
+          "running",
+          "done",
+          "partial",
+          "cancelled",
+          "interrupted"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "import.run.get.title"
+  }
+}

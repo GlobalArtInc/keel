@@ -11,6 +11,7 @@ mod objects;
 mod plan;
 mod problem;
 mod run;
+mod runs;
 pub mod secret;
 pub mod snapshot;
 mod store;
@@ -59,6 +60,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(run::run())
         .function(run::open())
         .function(run::close())
+        .function(runs::list())
+        .function(runs::get())
         .function(apply::apply())
         .function(apply::fail())
         .function(secret::download())

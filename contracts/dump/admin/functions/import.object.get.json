@@ -57,6 +57,12 @@
           "null"
         ]
       },
+      "value": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "action": {
         "type": [
           "string",

@@ -152,6 +152,17 @@
       {
         "key": "lastRun",
         "type": "datetime"
+      },
+      {
+        "key": "lastRunState",
+        "type": "status",
+        "map": {
+          "cancelled": "neutral",
+          "done": "success",
+          "interrupted": "danger",
+          "partial": "warning",
+          "running": "info"
+        }
       }
     ],
     "actions": [
@@ -160,6 +171,37 @@
         "role": "new",
         "screen": "import.source.add",
         "icon": "plus"
+      },
+      {
+        "id": "run",
+        "role": "button",
+        "function": "import.run",
+        "icon": "play",
+        "params": {
+          "source": "$id"
+        },
+        "confirm": {
+          "items": "label"
+        }
+      },
+      {
+        "id": "secrets",
+        "role": "download",
+        "function": "import.run.secrets",
+        "icon": "download",
+        "params": {
+          "source": "$id"
+        },
+        "confirm": true
+      },
+      {
+        "id": "runs",
+        "role": "child",
+        "screen": "import.run.list",
+        "icon": "history",
+        "params": {
+          "source_id": "$id"
+        }
       },
       {
         "id": "delete",
@@ -184,6 +226,9 @@
     ],
     "row_actions": [
       "plan",
+      "runs",
+      "run",
+      "secrets",
       "delete"
     ],
     "empty": {

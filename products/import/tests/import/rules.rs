@@ -277,10 +277,22 @@ async fn name_servers_that_are_equal_give_no_warning_and_others_name_both_sets()
         param_of(zone, "import.plan.zone.nameservers", "old"),
         json!("ns1.example.org")
     );
-    assert!(!has(
-        row(&found, "example.net"),
-        "import.plan.zone.nameservers"
-    ));
+    let bare = row(&found, "example.net");
+    assert_eq!(severity_of(bare, "import.plan.zone.nameservers"), "warning");
+    assert_eq!(
+        param_of(bare, "import.plan.zone.nameservers", "old"),
+        json!("")
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_suspended_user_is_warned_that_its_zones_stop_answering() {
+    let harness = boot_dns(NAMESERVER).await;
+    let found = planned(&harness, &full(), json!(["dns", "users"])).await;
+    let bob = row(&found, "bob");
+    assert_eq!(severity_of(bob, "import.plan.user.suspended"), "warning");
+    assert!(!has(row(&found, "alice"), "import.plan.user.suspended"));
     harness.finish().await;
 }
 

@@ -178,9 +178,16 @@ async fn the_object_screen_shows_a_zone_a_user_and_a_record() {
         .iter()
         .map(|change| change["text"].as_str().expect("a text"))
         .collect();
-    assert_eq!(texts.len(), 2, "{texts:?}");
-    assert!(texts[0].contains("ns1.example.org"), "{texts:?}");
-    assert!(texts[0].contains("ns1.example.net"), "{texts:?}");
+    assert_eq!(texts.len(), 3, "{texts:?}");
+    assert_eq!(
+        texts[0],
+        "The name servers become ns1.example.net. Change them at the registrar"
+    );
+    assert_eq!(
+        texts[1],
+        "The other panel holds the name servers ns1.example.org"
+    );
+    assert_eq!(shown["value"], Value::Null);
 
     let user = row(&found, "alice");
     let shown = data(
@@ -206,6 +213,11 @@ async fn the_object_screen_shows_a_zone_a_user_and_a_record() {
     assert_eq!(shown["kind"], json!("record"));
     assert_eq!(shown["action"], json!("not_carried"));
     assert_eq!(shown["changes"].as_array().map(Vec::len), Some(1));
+    assert_eq!(shown["value"], json!("www.example.org"));
+    assert_eq!(
+        shown["changes"][0]["text"],
+        json!("Keel does not store PTR records. The value stays in the report")
+    );
 
     let (key, _, _) = refusal(
         &harness
@@ -238,6 +250,7 @@ async fn the_list_shows_blockers_and_warnings_and_info_only_when_there_is_nothin
     let zone = by("example.org");
     let text = zone["changes"].as_str().expect("a text");
     assert!(text.contains("ns1.example.net"), "{text}");
+    assert!(!text.contains("ns1.example.org"), "{text}");
     assert!(!text.contains("hostmaster"), "{text}");
     let user = by("alice");
     let text = user["changes"].as_str().expect("a text");
@@ -299,18 +312,26 @@ async fn the_screens_follow_the_approved_layout() {
         .iter()
         .map(|column| column["key"].as_str().expect("a key"))
         .collect();
-    assert_eq!(
-        columns,
-        [
-            "name",
-            "plannedName",
-            "action",
-            "changes",
-            "kind",
-            "records"
-        ]
-    );
+    assert_eq!(columns, ["name", "action", "changes", "kind", "records"]);
     let actions = list["ui"]["actions"].as_array().expect("actions");
+    let action_of = |id: &str| {
+        actions
+            .iter()
+            .find(|action| action["id"] == json!(id))
+            .unwrap_or_else(|| panic!("no action {id}"))
+    };
+    let run = action_of("run");
+    assert_eq!(run["role"], json!("new"));
+    assert_eq!(run["screen"], json!("import.run"));
+    assert_eq!(
+        run["params"],
+        json!({ "source": "$screen.params.source_id" })
+    );
+    assert!(
+        actions
+            .iter()
+            .all(|action| action["id"] != json!("secrets"))
+    );
     let hidden = |id: &str, fields: Value| {
         let action = actions
             .iter()
@@ -343,6 +364,30 @@ async fn the_screens_follow_the_approved_layout() {
         json!("import.source.upload")
     );
     let sources = descriptor(&harness, "import.source.list").await;
+    let source_columns: Vec<&str> = sources["ui"]["columns"]
+        .as_array()
+        .expect("columns")
+        .iter()
+        .map(|column| column["key"].as_str().expect("a key"))
+        .collect();
+    assert_eq!(source_columns.last(), Some(&"lastRunState"));
+    let source_run = sources["ui"]["actions"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .find(|action| action["id"] == json!("run"))
+        .expect("the run action");
+    assert_eq!(source_run["function"], json!("import.run"));
+    assert_eq!(source_run["confirm"]["items"], json!("label"));
+    let source_secrets = sources["ui"]["actions"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .find(|action| action["id"] == json!("secrets"))
+        .expect("the secrets action");
+    assert_eq!(source_secrets["role"], json!("download"));
+    assert_eq!(source_secrets["function"], json!("import.run.secrets"));
+    assert_eq!(source_secrets["params"], json!({ "source": "$id" }));
     assert!(
         sources["ui"]["actions"]
             .as_array()
