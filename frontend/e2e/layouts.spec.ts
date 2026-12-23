@@ -67,7 +67,7 @@ keelTest.describe('layouts', () => {
       const row = split
         .locator('keel-list[data-list="dns.zone.list"] .body [role="row"]')
         .filter({ has: page.locator('[data-column="name"]', { hasText: name }) });
-      await row.locator('[data-column="serial"]').click();
+      await row.locator('[data-column="state"]').click();
       await expect(page).toHaveURL(new RegExp(`\\?selected=${zone}$`));
 
       const records = split.locator('.detail keel-list[data-list="dns.record.list"]');

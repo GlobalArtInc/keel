@@ -383,11 +383,22 @@ export const Accounts: Story = {
 
 export const Settings: Story = {
   args: { func: 'settings.list' },
-  decorators: [withKeel({ calls: { 'settings.list': pageEnvelope(SETTINGS) } })],
+  decorators: [
+    withKeel({
+      calls: {
+        'settings.list': pageEnvelope(SETTINGS),
+        'keel.account.options': okEnvelope({
+          data: [{ value: id('A2'), label: 'Acme Ltd' }],
+          more: false,
+        }),
+      },
+    }),
+  ],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByText('auth.password.min_length')).toBeInTheDocument();
     await expect(canvas.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
+    await expect(await canvas.findByText('Acme Ltd')).toBeInTheDocument();
   },
 };
 
