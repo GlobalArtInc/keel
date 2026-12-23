@@ -9446,11 +9446,17 @@ named for M7 at the end.
   are also checked in CI by `keel-dev i18n missing`.
 - [ ] The production license key pair exists and its public half is compiled in
   (`crates/release/keys/license.pub`); the private half is in `~/.config/keel/license-prod/` on the
-  owner's machine and is to be kept offline. A lease for `keel-demo` is not issued, and `keel-demo` is
-  still at 0.1.0 with the `demo` bundle, which the release no longer carries: it is to be installed
-  again with `--product dns,panel`.
-- [ ] The release candidate: a tag `keel-vX.Y.Z-rc.1` needs the workspace version raised to the
-  candidate and the owner's word; the stable tag waits for the owner.
+  owner's machine and is to be kept offline. A lease for `keel-demo` is not issued.
+- [x] The release candidate: `keel-v0.5.0-rc.1` is tagged and published to the `beta` channel on
+  2026-12-23. `install.sh --channel beta` installed it on three machines, `keel-demo` among them with
+  `--product dns,panel`, and `keel doctor` ends with 14 ok on each. Two of them, a KeelPanel and a
+  KeelDNS in different networks, are paired: a new zone answered from the secondary after 11 seconds,
+  a changed record after 2, and a deleted zone was gone after 46.
+- [ ] The stable tag waits for the owner.
+- [ ] `hack/install-vm.sh prepare` takes the workspace version for a stable one and looks for
+  `stable/manifest.json`, so it cannot rehearse the installation of a candidate.
+- [ ] `dns` has no way to say that the primary is hidden: its own `dns.nameserver` stands in the `NS`
+  records of every zone even when only the secondaries answer the world.
 - [x] Secondary DNS on two machines, a KeelPanel with its own DNS as the primary and a KeelDNS as the
   secondary: every step of `hack/secondary-vm.sh` ends green, and the primary restored on the same
   machine from a backup loses no answer of the secondary. The feature `dns.secondary` stays in both
