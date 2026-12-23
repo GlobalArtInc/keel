@@ -472,7 +472,7 @@ mod tests {
         let wire = validator
             .validate(&json!({
                 "kind": "v4", "value": "2001:db8::1",
-                "entries": [ { "kind": "text", "value": "\"ok\"" }, { "kind": "text", "value": "bare" } ]
+                "entries": [ { "kind": "text", "value": "\"ok\"" }, { "kind": "text", "value": "two\nlines" } ]
             }))
             .unwrap_err()
             .to_call_error();

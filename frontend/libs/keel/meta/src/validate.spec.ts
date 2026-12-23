@@ -237,7 +237,7 @@ describe('validate applies check presets', () => {
           value: '2001:db8::1',
           entries: [
             { kind: 'text', value: '"ok"' },
-            { kind: 'text', value: 'bare' },
+            { kind: 'text', value: 'two\nlines' },
           ],
         }),
       ),

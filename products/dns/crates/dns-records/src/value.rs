@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::serde_json::Map;
-use keel::types::{Check, ErrorCode, FieldError};
+use keel::types::{Check, ErrorCode, FieldError, quote_text};
 
 use crate::record;
 
@@ -115,14 +115,14 @@ impl Entry {
             ));
         }
         let check = kind.check();
-        if !check.matches(value) {
+        let Some(canonical) = canonical(kind, value) else {
             return Err(refused(
                 "value",
                 check.code(),
                 check.key(),
                 Some(("value", value)),
             ));
-        }
+        };
         let priority = kind
             .has_priority()
             .then(|| required("priority", priority))
@@ -135,19 +135,25 @@ impl Entry {
         } else {
             (None, None)
         };
-        let value = if kind.names_a_host() {
-            value.to_ascii_lowercase()
-        } else {
-            value.to_owned()
-        };
         Ok(Self {
             kind,
             name: name.to_ascii_lowercase(),
-            value,
+            value: canonical,
             priority,
             weight,
             port,
         })
+    }
+}
+
+fn canonical(kind: RecordType, value: &str) -> Option<String> {
+    if !kind.check().matches(value) {
+        return None;
+    }
+    match kind {
+        RecordType::Txt => quote_text(value),
+        kind if kind.names_a_host() => Some(value.to_ascii_lowercase()),
+        _ => Some(value.to_owned()),
     }
 }
 
@@ -213,6 +219,9 @@ pub(crate) fn data(row: &record::Model) -> String {
         _ => target,
     }
 }
+
+#[cfg(test)]
+mod fuzz;
 
 #[cfg(test)]
 mod tests {
@@ -302,6 +311,16 @@ mod tests {
         )
         .expect("an MX record");
         assert_eq!(mx.value, "mail.example.org");
+        let txt = Entry::checked(RecordType::Txt, "@", "v=spf1 mx -all", None, None, None)
+            .expect("a TXT value without quotes");
+        assert_eq!(txt.value, "\"v=spf1 mx -all\"");
+        let quoted = Entry::checked(RecordType::Txt, "@", "\"a\" \"b\"", None, None, None)
+            .expect("a TXT value in quotes");
+        assert_eq!(quoted.value, "\"a\" \"b\"");
+        let refused = Entry::checked(RecordType::Txt, "@", "a\nb", None, None, None)
+            .expect_err("a line break in a TXT value")
+            .to_call_error();
+        assert_eq!(refused.fields[0].code.as_deref(), Some("check.quoted"));
     }
 
     #[test]

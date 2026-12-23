@@ -76,7 +76,7 @@ impl Check {
             Check::Name => is_name(value),
             Check::Port => is_port(value),
             Check::Path => is_path(value),
-            Check::Quoted => is_quoted(value),
+            Check::Quoted => is_text(trim_spaces(value)),
             Check::Caa => is_caa(value),
         }
     }
@@ -178,6 +178,97 @@ fn is_path(value: &str) -> bool {
             .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
+pub fn quote_text(value: &str) -> Option<String> {
+    let value = trim_spaces(value);
+    if !is_text(value) {
+        return None;
+    }
+    if is_quoted(value) {
+        return Some(value.to_owned());
+    }
+    let parts = decoded_strings(value).unwrap_or_else(|| vec![value.as_bytes().to_vec()]);
+    let quoted: Vec<String> = parts
+        .iter()
+        .flat_map(|part| {
+            if part.is_empty() {
+                vec![quote_part(part)]
+            } else {
+                part.chunks(CHARACTER_STRING).map(quote_part).collect()
+            }
+        })
+        .collect();
+    Some(quoted.join(" "))
+}
+
+fn trim_spaces(value: &str) -> &str {
+    value.trim_matches(' ')
+}
+
+fn decoded_strings(text: &str) -> Option<Vec<Vec<u8>>> {
+    let bytes = text.as_bytes();
+    let mut parts = Vec::new();
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        index += 1;
+        match byte {
+            b' ' => continue,
+            b'"' => {}
+            _ => return None,
+        }
+        let mut part = Vec::new();
+        loop {
+            let byte = *bytes.get(index)?;
+            index += 1;
+            match byte {
+                b'"' => break,
+                b'\\' => part.push(unescaped(bytes, &mut index)?),
+                other => part.push(other),
+            }
+        }
+        parts.push(part);
+    }
+    (!parts.is_empty()).then_some(parts)
+}
+
+fn unescaped(bytes: &[u8], index: &mut usize) -> Option<u8> {
+    let next = *bytes.get(*index)?;
+    if next == b'"' || next == b'\\' {
+        *index += 1;
+        return Some(next);
+    }
+    let digits = bytes.get(*index..*index + 3)?;
+    if !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let code = digits
+        .iter()
+        .fold(0u16, |code, digit| code * 10 + u16::from(digit - b'0'));
+    let byte = u8::try_from(code).ok().filter(|byte| is_printable(*byte))?;
+    *index += 3;
+    Some(byte)
+}
+
+fn quote_part(part: &[u8]) -> String {
+    let mut quoted = String::with_capacity(part.len() + 2);
+    quoted.push('"');
+    for &byte in part {
+        if byte == b'"' || byte == b'\\' {
+            quoted.push('\\');
+        }
+        quoted.push(char::from(byte));
+    }
+    quoted.push('"');
+    quoted
+}
+
+fn is_text(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(is_printable)
+}
+
+fn is_printable(byte: u8) -> bool {
+    (0x20..0x7f).contains(&byte)
+}
+
 // https://www.rfc-editor.org/rfc/rfc1035#section-5.1
 fn is_quoted(value: &str) -> bool {
     let mut rest = value;
@@ -200,7 +291,7 @@ fn character_string(text: &str) -> Option<&str> {
     let mut length = 0;
     let mut escaped = false;
     for (index, byte) in body.bytes().enumerate() {
-        if !(0x20..0x7f).contains(&byte) {
+        if !is_printable(byte) {
             return None;
         }
         if escaped {
@@ -267,21 +358,87 @@ mod tests {
     }
 
     #[test]
-    fn quoted_text_is_one_or_more_printable_character_strings_of_at_most_255() {
+    fn quoted_text_is_printable_ascii_with_or_without_its_quotes() {
         assert!(Check::Quoted.matches("\"v=spf1 -all\""));
         assert!(Check::Quoted.matches("\"a\" \"b\""));
         assert!(Check::Quoted.matches("\"\""));
-        assert!(Check::Quoted.matches("\"say \\\"hi\\\" \\\\ ok; (fine)\""));
-        assert!(Check::Quoted.matches(&format!("\"{}\"", "a".repeat(255))));
-        assert!(!Check::Quoted.matches(&format!("\"{}\"", "a".repeat(256))));
-        assert!(!Check::Quoted.matches("v=spf1"));
-        assert!(!Check::Quoted.matches("\"open"));
-        assert!(!Check::Quoted.matches("\"a\"\"b\""));
-        assert!(!Check::Quoted.matches("\"a\" "));
-        assert!(!Check::Quoted.matches(" \"a\""));
+        assert!(Check::Quoted.matches("v=spf1 mx -all"));
+        assert!(Check::Quoted.matches(" \"open "));
+        assert!(Check::Quoted.matches(&"a".repeat(600)));
         assert!(!Check::Quoted.matches("\"line\nbreak\""));
-        assert!(!Check::Quoted.matches("\"\\065\""));
-        assert!(!Check::Quoted.matches("\"caf\u{e9}\""));
+        assert!(!Check::Quoted.matches("tab\there"));
+        assert!(!Check::Quoted.matches("del\u{7f}"));
+        assert!(!Check::Quoted.matches("caf\u{e9}"));
+        assert!(!Check::Quoted.matches(""));
+        assert!(!Check::Quoted.matches("   "));
+    }
+
+    #[test]
+    fn a_canonical_value_stays_byte_for_byte() {
+        for kept in [
+            "\"v=spf1 -all\"",
+            "\"a\"  \"b\"",
+            "\"\"",
+            "\"say \\\"hi\\\" \\\\ ok; (fine)\"",
+        ] {
+            assert_eq!(quote_text(kept).as_deref(), Some(kept));
+        }
+        assert_eq!(quote_text("  \"a\" ").as_deref(), Some("\"a\""));
+    }
+
+    #[test]
+    fn quoted_strings_of_any_length_are_decoded_and_cut_into_parts_of_at_most_255() {
+        let key = "k".repeat(400);
+        let dkim = format!("v=DKIM1; k=rsa; p={key}");
+        let (head, tail) = dkim.split_at(255);
+        assert_eq!(
+            quote_text(&format!("\"{dkim}\"")),
+            Some(format!("\"{head}\" \"{tail}\""))
+        );
+        assert_eq!(quote_text("\"a\"\"b\"").as_deref(), Some("\"a\" \"b\""));
+        assert_eq!(
+            quote_text("\"\\065\\034\\092\" \"\"").as_deref(),
+            Some("\"A\\\"\\\\\" \"\"")
+        );
+        let escaped = format!("\"{}\"", "\\\"".repeat(256));
+        assert_eq!(
+            quote_text(&escaped),
+            Some(format!("\"{}\" \"\\\"\"", "\\\"".repeat(255)))
+        );
+    }
+
+    #[test]
+    fn plain_text_is_escaped_into_parts_of_at_most_255() {
+        assert_eq!(
+            quote_text(" v=spf1 mx -all ").as_deref(),
+            Some("\"v=spf1 mx -all\"")
+        );
+        assert_eq!(quote_text("\"open").as_deref(), Some("\"\\\"open\""));
+        assert_eq!(quote_text("\"a\" b").as_deref(), Some("\"\\\"a\\\" b\""));
+        assert_eq!(
+            quote_text("\"\\007\"").as_deref(),
+            Some("\"\\\"\\\\007\\\"\"")
+        );
+        assert_eq!(
+            quote_text("say \"hi\" \\065").as_deref(),
+            Some("\"say \\\"hi\\\" \\\\065\"")
+        );
+        let long = format!("{}{}", "a".repeat(255), "b");
+        assert_eq!(
+            quote_text(&long),
+            Some(format!("\"{}\" \"b\"", "a".repeat(255)))
+        );
+        for refused in [
+            "",
+            "  ",
+            "a\nb",
+            "a\rb",
+            "caf\u{e9}",
+            "\u{0}",
+            "\"a\u{7f}\"",
+        ] {
+            assert_eq!(quote_text(refused), None, "{refused:?}");
+        }
     }
 
     #[test]

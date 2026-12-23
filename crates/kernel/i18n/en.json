@@ -90,7 +90,7 @@
       "name": "Enter a name: a letter followed by letters, digits, underscores or dashes",
       "path": "Enter an absolute path",
       "port": "Enter a port between 1 and 65535",
-      "quoted": "Enter text in double quotes: printable characters, at most 255 in each quoted part"
+      "quoted": "Use printable characters only: Latin letters, digits, spaces and punctuation, without line breaks"
     },
     "column": {
       "createdAt": "Created",

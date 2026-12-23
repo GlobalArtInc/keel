@@ -66,6 +66,7 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
         json!({ "type": "CNAME", "name": "alias", "value": "Web.Example.NET" }),
         json!({ "type": "MX", "name": "@", "value": "mail.example.net", "priority": 10 }),
         json!({ "type": "TXT", "name": "@", "value": "\"v=spf1 -all\" \"second part\"" }),
+        json!({ "type": "TXT", "name": "mail", "value": format!("v=spf1 \"q\" \\ {}", "a".repeat(300)) }),
         json!({ "type": "NS", "name": "sub", "value": "ns1.example.net" }),
         json!({ "type": "SRV", "name": "_sip._tcp", "value": "sip.example.net", "priority": 10, "weight": 5, "port": 5060 }),
         json!({ "type": "CAA", "name": "@", "value": "0 issue \"letsencrypt.org\"" }),
@@ -77,6 +78,11 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
         assert_eq!(created["accountId"], json!(a1.to_string()));
         assert_eq!(created["type"], entry["type"]);
     }
+    let unquoted = format!(
+        "mail 3600 IN TXT \"v=spf1 \\\"q\\\" \\\\ {}\" \"{}\"",
+        "a".repeat(242),
+        "a".repeat(58)
+    );
     let lines = [
         "@ 3600 IN A 192.0.2.1",
         "www 300 IN AAAA 2001:db8::1",
@@ -86,6 +92,7 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
         "sub 3600 IN NS ns1.example.net.",
         "_sip._tcp 3600 IN SRV 10 5 5060 sip.example.net.",
         "@ 3600 IN CAA 0 issue \"letsencrypt.org\"",
+        unquoted.as_str(),
     ]
     .map(str::to_owned);
     zone_file_has(&site, "example.org", &lines).await;
@@ -98,7 +105,7 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
             json!({ "scope": { "zone_id": zone }, "pageSize": 50 }),
         )
         .await;
-    assert_eq!(data(&listed)["total"], json!(8));
+    assert_eq!(data(&listed)["total"], json!(9));
     let other = create(&harness, Who::A1, "other.example").await;
     let narrowed = harness
         .call(
@@ -134,7 +141,7 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
             json!({ "scope": { "zone_id": zone }, "pageSize": 50 }),
         )
         .await;
-    assert_eq!(data(&above)["total"], json!(8));
+    assert_eq!(data(&above)["total"], json!(9));
     harness.finish().await;
 }
 
@@ -170,7 +177,7 @@ async fn an_invalid_value_is_refused_on_the_field_before_the_transaction() {
         ("MX", "mail_server.example.net", "check.domain"),
         ("NS", "ns1", "check.domain"),
         ("SRV", "sip.example.net.", "check.domain"),
-        ("TXT", "v=spf1 -all", "check.quoted"),
+        ("TXT", "caf\u{e9}", "check.quoted"),
         ("TXT", "\"line\nbreak\"", "check.quoted"),
         ("CAA", "0 issue letsencrypt.org", "check.caa"),
         ("CAA", "300 issue \"letsencrypt.org\"", "check.caa"),

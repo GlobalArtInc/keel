@@ -11,3 +11,6 @@ repository.workspace = true
 [dependencies]
 keel = { workspace = true }
 keel-dns-zones = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

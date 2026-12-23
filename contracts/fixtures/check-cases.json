@@ -882,32 +882,32 @@
   {
     "check": "quoted",
     "value": "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
-    "expect": false
+    "expect": true
   },
   {
     "check": "quoted",
     "value": "v=spf1 -all",
-    "expect": false
+    "expect": true
   },
   {
     "check": "quoted",
     "value": "\"open",
-    "expect": false
+    "expect": true
   },
   {
     "check": "quoted",
     "value": "\"a\"\"b\"",
-    "expect": false
+    "expect": true
   },
   {
     "check": "quoted",
     "value": "\"a\" ",
-    "expect": false
+    "expect": true
   },
   {
     "check": "quoted",
     "value": " \"a\"",
-    "expect": false
+    "expect": true
   },
   {
     "check": "quoted",
@@ -922,7 +922,7 @@
   {
     "check": "quoted",
     "value": "\"\\065\"",
-    "expect": false
+    "expect": true
   },
   {
     "check": "quoted",
@@ -933,6 +933,46 @@
     "check": "quoted",
     "value": "",
     "expect": false
+  },
+  {
+    "check": "quoted",
+    "value": "v=spf1 include:_spf.example.net ip4:203.0.113.0/24 -all",
+    "expect": true
+  },
+  {
+    "check": "quoted",
+    "value": "say \"hi\" \\ ok; (fine)",
+    "expect": true
+  },
+  {
+    "check": "quoted",
+    "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expect": true
+  },
+  {
+    "check": "quoted",
+    "value": "line\nbreak",
+    "expect": false
+  },
+  {
+    "check": "quoted",
+    "value": "café",
+    "expect": false
+  },
+  {
+    "check": "quoted",
+    "value": "   ",
+    "expect": false
+  },
+  {
+    "check": "quoted",
+    "value": " v=spf1 mx -all ",
+    "expect": true
+  },
+  {
+    "check": "quoted",
+    "value": "\"v=DKIM1; k=rsa; p=kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\"",
+    "expect": true
   },
   {
     "check": "caa",

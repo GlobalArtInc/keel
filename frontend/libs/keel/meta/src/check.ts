@@ -50,7 +50,7 @@ export function check(preset: Check, value: string): boolean {
     case 'path':
       return isPath(value);
     case 'quoted':
-      return isQuoted(value);
+      return isText(trimSpaces(value));
     case 'caa':
       return isCaa(value);
   }
@@ -70,7 +70,7 @@ const LOCAL_PART_SYMBOLS = ".!#$%&'*+/=?^_`{|}~-";
 const CHARACTER_STRING = 255;
 const CAA_TAG = 15;
 const FLAGS_MAX = 255;
-const LEADING_SPACES = /^ +/;
+const EDGE_SPACES = /^ +| +$/g;
 
 function isDomain(value: string): boolean {
   if (value.length === 0 || value.length > 253) {
@@ -183,21 +183,16 @@ function isPath(value: string): boolean {
   );
 }
 
-function isQuoted(value: string): boolean {
-  let rest = value;
-  for (;;) {
-    const after = characterString(rest);
-    if (after === undefined) {
-      return false;
-    }
-    if (after === '') {
-      return true;
-    }
-    if (!after.startsWith(' ')) {
-      return false;
-    }
-    rest = after.replace(LEADING_SPACES, '');
-  }
+function trimSpaces(value: string): string {
+  return value.replace(EDGE_SPACES, '');
+}
+
+function isText(value: string): boolean {
+  return value.length > 0 && [...value].every((char) => isPrintable(char.charCodeAt(0)));
+}
+
+function isPrintable(code: number): boolean {
+  return code >= 0x20 && code < 0x7f;
 }
 
 function characterString(text: string): string | undefined {
@@ -207,8 +202,7 @@ function characterString(text: string): string | undefined {
   let length = 0;
   let escaped = false;
   for (let index = 1; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code < 0x20 || code >= 0x7f) {
+    if (!isPrintable(text.charCodeAt(index))) {
       return undefined;
     }
     const char = text[index];
