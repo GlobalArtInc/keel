@@ -14,6 +14,15 @@ pub const DESCRIPTOR_VERSION: u32 = 1;
 pub const IDEMPOTENCY_KEY_MAX_LEN: usize = 255;
 pub const X_KEEL: &str = "x-keel";
 pub const X_UI: &str = "x-ui";
+pub const POST_ONLY: &str = "postOnly";
+
+pub fn is_post_only(params: &Schema) -> bool {
+    params
+        .get(X_KEEL)
+        .and_then(|attrs| attrs.get(POST_ONLY))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Descriptor {

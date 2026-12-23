@@ -6,12 +6,13 @@ use keel::sdk::chrono::Duration;
 use keel::sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel::types::{Scope, TaskState, Via};
 use keel_testkit::tokio::sync::broadcast::error::TryRecvError;
-use keel_testkit::{Harness, Who, tokio};
+use keel_testkit::{Harness, PRINCIPAL_HEADER, Who, tokio};
 
 use crate::support::{Source, add, data, execute, put, refusal, rows, wait};
 
 const SECRETS: &str = "import.run.secrets";
 const PRUNE: &str = "import.secret.prune";
+const TAKE: &str = "import.secret.take";
 const ISSUE: &str = "probe.issue";
 const ISSUE_TASK: &str = "probe.issue.task";
 const TAKEN: &str = "import.error.secrets_taken";
@@ -248,8 +249,25 @@ async fn new_passwords_are_answered_once() {
     let seeded = seeded(&harness).await;
     issue(&harness, &seeded, &[0, 1, 2]).await;
     let http = harness.http().await;
-    let path = format!("/api/v1/x/import/run.secrets?source={}", seeded.source);
-    let first = http.get(Who::Admin, &path).await;
+    let path = "/api/v1/x/import/run.secrets";
+    let linked = format!("{path}?source={}", seeded.source);
+    let login = Who::Admin.login();
+    for method in ["GET", "HEAD"] {
+        let refused = http
+            .request(method, &linked, &[(PRINCIPAL_HEADER, login)], None)
+            .await;
+        assert_eq!(refused.status, 422, "{method} {}", refused.body);
+        assert_eq!(refused.header("allow"), Some("POST"), "{method}");
+        if method == "GET" {
+            assert_eq!(
+                refused.json()["error"]["key"],
+                json!("keel.error.method_not_allowed")
+            );
+        }
+    }
+    assert_eq!(count(&harness).await, json!(3));
+    let body = json!({ "source": seeded.source });
+    let first = http.post(Who::Admin, path, &body).await;
     assert_eq!(first.status, 200, "{}", first.body);
     let header = |name: &str| {
         first
@@ -266,7 +284,7 @@ async fn new_passwords_are_answered_once() {
         first.headers
     );
     assert_eq!(passwords(&first.body).len(), 3);
-    let second = http.get(Who::Admin, &path).await;
+    let second = http.post(Who::Admin, path, &body).await;
     assert_eq!(second.status, 409, "{}", second.body);
     assert!(second.body.contains(TAKEN), "{}", second.body);
     assert_eq!(count(&harness).await, json!(0));
@@ -466,6 +484,54 @@ async fn a_read_only_token_is_refused() {
         .await
         .expect("the password");
     assert_eq!(passwords(&csv).len(), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_token_that_cannot_take_the_passwords_is_refused_before_they_are_read() {
+    let harness = boot().await;
+    let seeded = seeded(&harness).await;
+    issue(&harness, &seeded, &[0]).await;
+    let mut narrow = harness.principal(Who::Admin).clone();
+    narrow.scope = Scope::Functions(vec![SECRETS.to_owned()]);
+    let mut reply = harness
+        .call_as_principal(&narrow, SECRETS, json!({ "source": seeded.source }))
+        .await;
+    assert!(reply.download.take().is_none());
+    let (key, params, _) = refusal(&reply);
+    assert_eq!(key, "keel.error.token_scope");
+    assert_eq!(params["function"], json!(SECRETS));
+    assert_eq!(count(&harness).await, json!(1));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_take_of_an_id_of_another_source_or_of_one_id_twice_takes_nothing() {
+    let harness = boot().await;
+    let seeded = seeded(&harness).await;
+    issue(&harness, &seeded, &[0, 1]).await;
+    let ids: Vec<String> = rows(&harness, "SELECT id FROM import_secret ORDER BY id")
+        .await
+        .iter()
+        .map(|row| text(&row["id"]))
+        .collect();
+    let mut internal = harness.principal(Who::Admin).clone();
+    internal.via = Via::Internal;
+    let other = Id::generate().to_string();
+    for (source, secrets) in [
+        (other.as_str(), json!([ids[0]])),
+        (seeded.source.as_str(), json!([ids[0], ids[0]])),
+    ] {
+        let reply = harness
+            .call_as_principal(
+                &internal,
+                TAKE,
+                json!({ "source": source, "secrets": secrets }),
+            )
+            .await;
+        assert_eq!(refusal(&reply).0, TAKEN, "{source} {secrets}");
+        assert_eq!(count(&harness).await, json!(2), "{source} {secrets}");
+    }
     harness.finish().await;
 }
 

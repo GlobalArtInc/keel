@@ -247,6 +247,11 @@ pub enum FreezeProblem {
     },
     #[error("function {function}: the upload carries no form block to render its fields")]
     UploadWithoutForm { function: String },
+    #[error("function {function}: only a download can be post only, not {kind}")]
+    PostOnlyNotDownload {
+        function: String,
+        kind: &'static str,
+    },
     #[error(
         "function {function}: field {field} names the upload function {upload} without {X_KEEL}.options"
     )]
@@ -1250,6 +1255,12 @@ impl Freezer {
                 problems: &mut problems,
             };
             checker.descriptor(&function.descriptor);
+            if function.def.is_post_only() && function.descriptor.kind != Kind::Download {
+                problems.push(FreezeProblem::PostOnlyNotDownload {
+                    function: function.name().to_owned(),
+                    kind: kind(function.descriptor.kind),
+                });
+            }
         }
         let mut placed = BTreeSet::new();
         for widget in self.contributions.of::<DashboardWidget>() {

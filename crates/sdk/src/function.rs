@@ -7,7 +7,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use keel_types::descriptor::{Access, DESCRIPTOR_VERSION, Descriptor, Idempotency, Kind, Mode};
+use keel_types::descriptor::{
+    Access, DESCRIPTOR_VERSION, Descriptor, Idempotency, Kind, Mode, POST_ONLY, X_KEEL,
+    is_post_only,
+};
 use keel_types::{DownloadFile, Level, ListQuery, LogLine, Page, Sort, SortDir};
 use schemars::{JsonSchema, Schema, json_schema, schema_for};
 use sea_orm::{IdenStatic, Iterable, PrimaryKeyToColumn};
@@ -77,6 +80,7 @@ struct Definition {
     resumable: bool,
     internal: bool,
     exempt_from_read_only: bool,
+    post_only: bool,
     idempotency: Idempotency,
 }
 
@@ -104,6 +108,7 @@ pub fn function<P, R>(name: &str) -> FunctionBuilder<P, R> {
             resumable: false,
             internal: false,
             exempt_from_read_only: false,
+            post_only: false,
             idempotency: Idempotency::Optional,
         },
         types: PhantomData,
@@ -274,6 +279,7 @@ where
             resumable: def.resumable,
             internal: def.internal,
             exempt_from_read_only: def.exempt_from_read_only,
+            post_only: def.post_only,
             idempotency: def.idempotency,
             list,
             handler,
@@ -285,6 +291,11 @@ impl<P> FunctionBuilder<P, DownloadFile>
 where
     P: DeserializeOwned + JsonSchema + Send + 'static,
 {
+    pub fn post_only(mut self) -> Self {
+        self.def.post_only = true;
+        self
+    }
+
     pub fn download<F, Fut>(mut self, handler: F) -> FunctionDef
     where
         F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
@@ -399,6 +410,7 @@ pub struct FunctionDef {
     resumable: bool,
     internal: bool,
     exempt_from_read_only: bool,
+    post_only: bool,
     idempotency: Idempotency,
     list: Option<Arc<ListSpec>>,
     handler: ErasedHandler,
@@ -406,6 +418,7 @@ pub struct FunctionDef {
 
 impl FunctionDef {
     pub(crate) fn described(descriptor: Descriptor, handler: ErasedHandler) -> Self {
+        let post_only = is_post_only(&descriptor.params);
         FunctionDef {
             name: descriptor.name,
             module: descriptor.module,
@@ -422,6 +435,7 @@ impl FunctionDef {
             resumable: false,
             internal: false,
             exempt_from_read_only: false,
+            post_only,
             idempotency: descriptor.idempotency,
             list: None,
             handler,
@@ -511,6 +525,10 @@ impl FunctionDef {
         self.exempt_from_read_only
     }
 
+    pub fn is_post_only(&self) -> bool {
+        self.post_only
+    }
+
     pub fn idempotency(&self) -> Idempotency {
         self.idempotency
     }
@@ -559,10 +577,25 @@ impl FunctionDef {
             access: self.access.clone(),
             key: self.key.clone(),
             idempotency: self.idempotency,
-            params: self.params.clone(),
+            params: self.described_params(),
             result: self.result.clone(),
             ui,
         })
+    }
+
+    fn described_params(&self) -> Schema {
+        let mut params = self.params.clone();
+        if !self.post_only {
+            return params;
+        }
+        let attrs = params
+            .ensure_object()
+            .entry(X_KEEL)
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if let Value::Object(attrs) = attrs {
+            attrs.insert(POST_ONLY.to_owned(), Value::Bool(true));
+        }
+        params
     }
 }
 
@@ -613,6 +646,7 @@ impl fmt::Debug for FunctionDef {
             .field("resumable", &self.resumable)
             .field("internal", &self.internal)
             .field("exempt_from_read_only", &self.exempt_from_read_only)
+            .field("post_only", &self.post_only)
             .field("idempotency", &self.idempotency)
             .finish()
     }
@@ -960,6 +994,8 @@ mod tests {
             });
         assert_eq!(def.kind(), Kind::Download);
         assert_eq!(def.mode(), Mode::Read);
+        assert!(!def.is_post_only());
+        assert!(!is_post_only(&def.descriptor().unwrap().params));
         let descriptor = serde_json::to_value(def.descriptor().unwrap()).unwrap();
         assert_eq!(descriptor["kind"], json!("download"));
         assert_eq!(descriptor["result"]["title"], json!("DownloadFile"));
@@ -994,6 +1030,34 @@ mod tests {
             json!({ "task": { "id": "01J9Q3W6B1R8N5X2K4T7M0V9Z3" } })
         );
         assert!(handle.take_download().is_none());
+    }
+
+    #[test]
+    fn a_download_that_spends_what_it_answers_says_post_only_at_the_root_of_its_params() {
+        let def = function::<Ping, DownloadFile>("m.e.take")
+            .level(Level::Admin)
+            .unowned()
+            .post_only()
+            .download(|_: Call<Ping>| async {
+                Ok(DownloadOutcome::stored("kept.csv", "text/csv"))
+            });
+        assert!(def.is_post_only());
+        assert_eq!(def.kind(), Kind::Download);
+        let descriptor = def.descriptor().unwrap();
+        assert!(is_post_only(&descriptor.params));
+        assert_eq!(
+            descriptor.params.get(X_KEEL),
+            Some(&serde_json::json!({ "postOnly": true }))
+        );
+        assert_eq!(
+            descriptor.params.get("properties"),
+            def.params().get("properties")
+        );
+        let plain = serde_json::to_value(&descriptor).unwrap();
+        assert!(plain.get("postOnly").is_none());
+        assert!(format!("{def:?}").contains("post_only: true"));
+        let again = FunctionDef::described(descriptor, def.handler().clone());
+        assert!(again.is_post_only());
     }
 
     #[tokio::test]

@@ -37,6 +37,7 @@ const TAKE_PARENT: &str = ", parent_key = EXCLUDED.parent_key";
 const TAKE_PAYLOAD: &str = ", records = EXCLUDED.records, payload = EXCLUDED.payload, \
      digest = EXCLUDED.digest";
 const SLOTS: usize = 13;
+const POSITION_MAX: usize = 256;
 const SUMMARY: &str = "SELECT s.id, \
      (SELECT n.read_at FROM import_snapshot n WHERE n.source_id = s.id AND n.state = 'ready' \
         ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS read_at, \
@@ -137,7 +138,8 @@ fn position_of(kind: &str, name: &str) -> String {
         crate::intake::KIND_REPLICA => '2',
         _ => '3',
     };
-    format!("{rank}{}\u{1}", name.to_lowercase())
+    let lowered: String = name.to_lowercase().chars().take(POSITION_MAX).collect();
+    format!("{rank}{lowered}\u{1}")
 }
 
 pub(crate) async fn upsert(db: &Db, target: &Target<'_>, objects: Vec<Object>) -> Result<()> {

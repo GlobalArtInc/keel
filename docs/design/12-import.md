@@ -160,13 +160,22 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   `records` requires `name`, `type` and `content` like `domain_id`, and its `ttl`, `prio` and
   `disabled` are optional columns of a third need, *whole*: NULL there is normal, a damaged cell
   leaves the row out, so a disabled record never becomes an active one and no MX gets another
-  priority; no row of `records` is carried with an emptied cell. A row whose `type` is NULL or blank
-  is an empty non-terminal and is left out without a count. A `records` row left out while its
+  priority; no row of `records` is carried with an emptied cell. A row whose `type` and `content`
+  are both NULL or blank is an empty non-terminal and is left out without a count; a blank `type`
+  beside a `content` is a damaged row counted under `type`. A `records` row left out while its
   `domain_id` was readable is counted by domain id against the budget, and its zone gets warning
   `import.zone.records_unreadable` with the count. The row limit counts every row read, left out or not; malformed JSON, a row with
   more or fewer cells than columns and the budget still refuse the archive. A zone of the bind index
   with more than 16 masters keeps the first 16 (the rest are only counted while they are read) and
-  gets warning `import.zone.masters_truncated` with `listed` and `kept`.
+  gets warning `import.zone.masters_truncated` with `listed` and `kept`; a master that is not a
+  readable text is left out and counted, and its zone gets warning `import.zone.masters_unreadable`
+  with the count, or blocker `import.zone.masters_missing` when none is left. A damaged cell of
+  `users.active`, `users.level`, `users.parent`, `users.owner` or `domain.users` is read the safe
+  way and named on its object: the user is suspended, an ordinary user and without a parent (a
+  damaged `parent` is not replaced by `owner`) and gets one warning `import.user.cells_unreadable`
+  naming the columns; the zone goes to the main account with warning
+  `import.zone.owner_unreadable` in place of the plan's `import.plan.zone.root_owner`. An empty or
+  absent cell there reads as before.
 - What the parsed archive keeps in memory (rows, members, index and manifest entries) is charged
   against one budget of 256 MiB before it is kept, because a row of a few bytes of JSON becomes
   hundreds of bytes of typed fields. The worst accepted archive peaks near 700 MiB while it is read.
@@ -244,11 +253,16 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
 - `import.run.secrets { source }` is a `download` (admin, unowned) of a CSV
   `kind,subject,login,password` with every unread row of the source, named `<label>-passwords.csv`
   where every character of the label outside `[A-Za-z0-9._-]` becomes `_`; downloads answer
-  `Cache-Control: no-store`. The client of the panel downloads it by POST; a GET has to name the id
-  of the source. Cells are quoted as the list export quotes them (RFC 4180). The list export has no
+  `Cache-Control: no-store`. It is taken by POST only (`post_only` of the SDK): a GET or a HEAD of
+  the raw route answers `keel.error.method_not_allowed` with `Allow: POST` before the handler runs,
+  because the download spends the rows and a link from another site carries a cookie with
+  `SameSite=Lax`. The client of the panel downloads it by POST. Cells are quoted as the list export quotes them (RFC 4180). The list export has no
   rule for a cell that starts like a formula, so here a cell that starts with `=`, `+`, `-`, `@`, a
   tab or a carriage return gets a leading apostrophe. The download runs in read
-  mode and refuses a read-only token (`keel.error.token_read_only`) before it reads anything.
+  mode and refuses before it reads anything a read-only token (`keel.error.token_read_only`) and a
+  token whose scope does not admit `import.secret.take` (`keel.error.token_scope` naming
+  `import.run.secrets`). One download answers at most 100 000 rows, the oldest first; the rest wait
+  for the next one.
   Order: read the rows, open each and build the whole body; then the internal write
   `import.secret.take { source, secrets }`, through the hidden `Caller`, locks the rows in id order
   and deletes them, all or none: when one of them is gone it answers `import.error.secrets_taken`
@@ -328,7 +342,7 @@ Tables (one additive migration per stage):
 - `import_object`: `id`, `source_id`, `snapshot_id` (the last snapshot that held the row), `kind`,
   `source_key` (`zone:example.org`, `user:alice`, …; over 512 bytes a prefix and the sha256 of the
   whole, with blocker `import.zone.name_too_long` or `import.user.name_too_long`),
-  `parent_key`, `name` (the Unicode name the plan lists), `position` (the order of the list: kind rank, lowered name, the id; `COLLATE "C"`, written by the intake, indexed with `source_id`), `records` (zones: the count), `payload` jsonb (normalised parameters, no secret), `sealed` (hashes, sealed),
+  `parent_key`, `name` (the Unicode name the plan lists), `position` (the order of the list: kind rank, the lowered name cut at 256 characters, the id; `COLLATE "C"`, written by the intake, indexed with `source_id`), `records` (zones: the count), `payload` jsonb (normalised parameters, no secret), `sealed` (hashes, sealed),
   `digest`, `choice` (`import`, `skip`, `rename`), `target_name`, `planned_name` (the name or login the object becomes), `problems` jsonb (`[{severity, key,
   params}]`; a record the zone normaliser does not carry adds `record: {name, type, value}`, the name whole and in Unicode without the final dot, the value cut at 1 KiB), `plan` jsonb (the problems of the plan, same shape), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `skipped`, `gone`),
   `target_id`, `applied_digest`, `applied` jsonb (what the owning modules answered, below),
@@ -352,7 +366,8 @@ Tables (one additive migration per stage):
   `import.user.duplicate` and `import.zone.duplicate` (warning on the first of several entries with
   one key, which wins; `count` names the others), `import.zone.both_roles` (blocker) on a
   secondary zone also listed as primary, `import.zone.masters_missing` (blocker),
-  `import.zone.masters_truncated` and `import.zone.records_unreadable` (warnings, §2). Two users whose
+  `import.zone.masters_truncated`, `import.zone.masters_unreadable`, `import.zone.records_unreadable`,
+  `import.zone.owner_unreadable` and `import.user.cells_unreadable` (warnings, §2). Two users whose
   names differ only by case are two rows; the plan decides, since the logins of Keel are compared
   without case.
 - Indexes besides the unique ones: `import_snapshot (source_id, created_at)`, `import_run
@@ -380,7 +395,7 @@ Functions (all `Level::Admin`, `.unowned()`, i18n `import.*` in en and ru):
 | `import.source.check` | action, read | format, manifest, flavour, counts; nothing written (the wizard's validate step, as `note.import.check`) |
 | `import.source.add` | wizard → task | takes the lock of the source row first (the order every writer follows: `choose` and `rename` lock the source before the objects), parses the archive, upserts the source, writes the snapshot and the objects, computes the plan; the source and a `checking` snapshot are written through the internal `import.snapshot.open` in their own transaction, the objects, `gone`, the flavour of the source and `ready` (last) in the task's transaction under a savepoint; a failure or a cancel rolls back to the savepoint, which releases the locks, and marks the snapshot `failed` through the internal `import.snapshot.fail`, which emits `import.source.failed` |
 | `import.source.list`, `.get`, `.delete` | list, get, action | sources with columns source, kind, read at, objects, blockers, warnings, last run; delete (role delete, `{ids}`, destructive confirmation by label, "Delete the source and its archive") removes rows of `import` and the file, never imported objects |
-| `import.plan.refresh` | action → task, class `import` | recomputes actions and problems against the current state, in one transaction under the lock of the source row; `import.source.add` calls the same code before `ready`. Reads `keel.account.list`, `keel.principal.list`, `dns.zone.list`, `dns.replica.list` page by page and `dns.zone.nameservers` through the hidden `Caller`; the view `import_plan` reads the stored rows of one source through the index `(source_id, position)` and shows one row per record that is not carried (`<object id>.<ordinal>`); an applied user keeps the login it has here unless another is chosen, and a chosen login that differs from it plans an `update` |
+| `import.plan.refresh` | action → task, class `import` | recomputes actions and problems against the current state, in one transaction under the lock of the source row; `import.source.add` calls the same code before `ready`. Reads `keel.account.list`, `keel.principal.list`, `dns.zone.list`, `dns.replica.list` page by page and `dns.zone.nameservers` through the hidden `Caller`; the view `import_plan` reads the stored rows of one source through the index `(source_id, position)` and shows one row per record that is not carried (`<object id>.<ordinal>`); an applied user keeps the login it has here unless another is chosen, and a chosen login that differs from it plans an `update` (only when the run creates logins) |
 | `import.object.list` | list, child of a source (scope `source_id`), filters kind/action (the severity is a column of the view and of `get`, not of the list), columns name, planned name, action, changes, kind, records; the changes are the blockers and warnings, and the info lines only for a row that has neither; the wizard's file field offers the upload through `x-keel.upload` | the plan and, after a run, the report |
 | `import.object.get` | get | one row with all its changes |
 | `import.object.choose`, `.rename` | action, form | `choice` of a group of rows (`import`, `skip`), and the login of one user (`rename`); both refresh the plan in the same transaction |
@@ -437,8 +452,10 @@ CLI first; screens through the existing renderers in the same steps (descriptors
 4. **Import.** `keel ctl import.run source=<id>` → task with progress (`zone example.org (12 of
    40)`); the parts and logins are the snapshot's; cancellation at the next object; a resume
    continues the same run.
-5. **Report.** `import.object.list` filtered by run; `keel ctl import.run.secrets source=<id> >
-   secrets.csv` once.
+5. **Report.** `import.object.list` filtered by run; the passwords once, by the button «Download
+   new passwords (once)» of the report of the run or by `POST /api/v1/x/import/run.secrets` with an
+   API token that admits `import.run.secrets` and `import.secret.take` (the socket of `keel ctl`
+   refuses downloads).
 6. **Repeat.** A new archive of the same source attaches to it by source id; objects are matched by
    key: `unchanged` (equal digest) skipped, `update` applied through edit/delete functions on what
    the import created, `gone` reported and left in place. A partial run is repeated the same way:

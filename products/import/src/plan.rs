@@ -102,7 +102,8 @@ const OBJECTS: &str = "SELECT id, kind, source_key, parent_key, name, choice, ta
      CASE WHEN kind = 'user' THEN (payload->>'level')::bigint END AS level, \
      CASE WHEN kind = 'user' THEN (payload->>'active')::boolean END AS active, \
      CASE WHEN kind <> 'user' THEN payload->>'name' END AS ascii, \
-     CASE WHEN kind = 'zone' THEN payload->'nameservers' END AS nameservers \
+     CASE WHEN kind = 'zone' THEN payload->'nameservers' END AS nameservers, \
+     (kind = 'zone' AND problems @> '[{\"key\": \"import.zone.owner_unreadable\"}]') AS owner_unreadable \
      FROM import_object WHERE source_id = $1 AND (kind, source_key) > ($2, $3) \
      ORDER BY kind, source_key LIMIT 1000";
 const WRITE: &str = "UPDATE import_object o SET action = u.action, planned_name = NULLIF(u.planned, ''), \
@@ -192,6 +193,7 @@ struct Row {
     level: Option<i64>,
     active: Option<bool>,
     nameservers: Vec<String>,
+    owner_unreadable: bool,
     shown: Shown,
 }
 
@@ -536,6 +538,7 @@ fn read_row(row: &keel::sdk::sea_orm::QueryResult) -> Result<Row> {
         level: row.try_get("", "level")?,
         active: row.try_get("", "active")?,
         nameservers,
+        owner_unreadable: row.try_get("", "owner_unreadable")?,
         shown: Shown {
             action,
             planned: row.try_get("", "planned_name")?,
@@ -774,7 +777,9 @@ impl<'a> Planner<'a> {
             self.taken.insert(login.to_lowercase());
         }
         let changed_login = match (present, planned.as_deref()) {
-            (Some(present), Some(planned)) => present != planned,
+            (Some(present), Some(planned)) => {
+                self.options.logins != Logins::NoLogin && present != planned
+            }
             _ => false,
         };
         let applied = self.applied(row);
@@ -865,6 +870,7 @@ impl<'a> Planner<'a> {
                 true
             }
             Some(at) if self.standing[at] == Standing::Carried => false,
+            _ if row.owner_unreadable => false,
             _ => {
                 problems.push(Stored::new(Severity::Info, root_key));
                 false

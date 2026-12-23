@@ -654,8 +654,54 @@ pub(crate) trait Table: Sized + Weigh {
     const NAME: &'static str;
     const FIELDS: &'static [Field];
     const SKIP_EMPTY: Option<&'static str> = None;
+    const SKIP_BESIDE: Option<&'static str> = None;
     const GROUP: Option<&'static str> = None;
     fn build(cells: Vec<Cell>) -> Result<Self, &'static str>;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Damaged(u32);
+
+impl Damaged {
+    fn of(fields: &[Field], marks: &[&str], cells: &[Cell]) -> Self {
+        let bits = fields
+            .iter()
+            .zip(cells)
+            .enumerate()
+            .filter(|(_, (field, cell))| matches!(cell, Cell::Bad) && marks.contains(&field.column))
+            .filter_map(|(at, _)| u32::try_from(at).ok().and_then(|at| 1_u32.checked_shl(at)))
+            .fold(0, |bits, bit| bits | bit);
+        Self(bits)
+    }
+
+    pub(crate) fn columns<T: Table>(self) -> Vec<&'static str> {
+        T::FIELDS
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| self.at(*at))
+            .map(|(_, field)| field.column)
+            .collect()
+    }
+
+    pub(crate) fn has<T: Table>(self, column: &str) -> bool {
+        T::FIELDS
+            .iter()
+            .position(|field| field.column == column)
+            .is_some_and(|at| self.at(at))
+    }
+
+    fn at(self, at: usize) -> bool {
+        u32::try_from(at)
+            .ok()
+            .and_then(|at| 1_u32.checked_shl(at))
+            .is_some_and(|bit| self.0 & bit != 0)
+    }
+}
+
+macro_rules! marked {
+    ($value:tt; $($mark:literal),+) => {
+        $value
+    };
 }
 
 macro_rules! field_type {
@@ -728,10 +774,11 @@ macro_rules! field_weight {
 }
 
 macro_rules! table {
-    ($row:ident = $table:literal $(skip $skip:literal)? $(group $group:literal)? { $($field:ident: $column:literal $need:ident $kind:ident),* $(,)? }) => {
+    ($row:ident = $table:literal $(skip $skip:literal $(beside $beside:literal)?)? $(group $group:literal)? $(marks [$($mark:literal),+])? { $($field:ident: $column:literal $need:ident $kind:ident),* $(,)? }) => {
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub struct $row {
             $(pub $field: field_type!($need $kind),)*
+            $(pub damaged: marked!(Damaged; $($mark),+),)?
         }
 
         impl Weigh for $row {
@@ -749,20 +796,25 @@ macro_rules! table {
                 kind: field_kind!($kind),
                 need: field_need!($need),
             }),*];
-            $(const SKIP_EMPTY: Option<&'static str> = Some($skip);)?
+            $(
+                const SKIP_EMPTY: Option<&'static str> = Some($skip);
+                $(const SKIP_BESIDE: Option<&'static str> = Some($beside);)?
+            )?
             $(const GROUP: Option<&'static str> = Some($group);)?
 
             fn build(cells: Vec<Cell>) -> Result<Self, &'static str> {
+                $(let unreadable = Damaged::of(Self::FIELDS, &[$($mark),+], &cells);)?
                 let mut cells = cells.into_iter();
                 Ok(Self {
                     $($field: field_take!(cells.next(), $column, $need $kind),)*
+                    $(damaged: marked!(unreadable; $($mark),+),)?
                 })
             }
         }
     };
 }
 
-table!(User = "users" {
+table!(User = "users" marks ["active", "level", "parent", "owner"] {
     id: "id" req Int,
     name: "name" req Text,
     active: "active" opt Text,
@@ -782,7 +834,7 @@ table!(UserProp = "userprops" {
     value: "value" opt Text,
 });
 
-table!(Domain = "domain" {
+table!(Domain = "domain" marks ["users"] {
     id: "id" req Int,
     name: "name" req Text,
     name_idn: "name_idn" opt Text,
@@ -916,7 +968,7 @@ table!(PdnsDomain = "domains" {
     master: "master" opt Text,
 });
 
-table!(PdnsRecord = "records" skip "type" group "domain_id" {
+table!(PdnsRecord = "records" skip "type" beside "content" group "domain_id" {
     domain_id: "domain_id" req Int,
     name: "name" req Text,
     kind: "type" req Text,
@@ -1093,6 +1145,7 @@ struct Tally {
     bad: Vec<usize>,
     damaged: BTreeMap<i64, u64>,
     skip: Option<usize>,
+    beside: Option<usize>,
     group: Option<usize>,
 }
 
@@ -1106,14 +1159,19 @@ impl Tally {
             bad: Vec::with_capacity(T::FIELDS.len()),
             damaged: BTreeMap::new(),
             skip: at(T::SKIP_EMPTY),
+            beside: at(T::SKIP_BESIDE),
             group: at(T::GROUP),
         }
     }
 
-    fn silent(&self, cells: &[Cell]) -> bool {
+    fn blank(&self, cells: &[Cell]) -> Option<usize> {
         self.skip
-            .and_then(|at| cells.get(at))
-            .is_some_and(Cell::empty)
+            .filter(|at| cells.get(*at).is_some_and(Cell::empty))
+    }
+
+    fn silent(&self, cells: &[Cell]) -> bool {
+        self.beside
+            .is_none_or(|at| cells.get(at).is_some_and(Cell::empty))
     }
 
     fn group_of(&self, cells: &[Cell]) -> Option<i64> {
@@ -1210,7 +1268,15 @@ impl<'de, T: Table> Visitor<'de> for RowsSeed<'_, T> {
                 }
             };
             read = index;
-            if tally.silent(&cells) {
+            if let Some(at) = tally.blank(&cells) {
+                if tally.silent(&cells) {
+                    continue;
+                }
+                tally.count(at);
+                let group = tally.group_of(&cells);
+                if !tally.damage(group, self.budget) {
+                    return Err(fail(format!("row {index}: over the budget")));
+                }
                 continue;
             }
             tally.bad.clear();
@@ -1440,6 +1506,7 @@ impl Weigh for BindZone {
 pub struct Masters {
     pub kept: Vec<String>,
     pub listed: u64,
+    pub unreadable: u64,
 }
 
 impl<'de> Deserialize<'de> for Masters {
@@ -1466,8 +1533,9 @@ impl<'de> Visitor<'de> for MastersVisitor {
                     break;
                 }
             } else {
-                match seq.next_element::<Text>() {
-                    Ok(Some(Text(master))) => masters.kept.push(master),
+                match seq.next_element_seed(MasterSeed) {
+                    Ok(Some(Some(master))) => masters.kept.push(master),
+                    Ok(Some(None)) => masters.unreadable = masters.unreadable.saturating_add(1),
                     Ok(None) => break,
                     Err(error) => {
                         locate("master", usize::try_from(index).unwrap_or(usize::MAX));
@@ -1479,6 +1547,62 @@ impl<'de> Visitor<'de> for MastersVisitor {
         }
         masters.kept.shrink_to_fit();
         Ok(masters)
+    }
+}
+
+struct MasterSeed;
+
+impl<'de> DeserializeSeed<'de> for MasterSeed {
+    type Value = Option<String>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for MasterSeed {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a master")
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+        Ok((!text_refused(value)).then(|| value.to_owned()))
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(None)
     }
 }
 
@@ -1838,6 +1962,7 @@ mod tests {
                 shell: None,
                 parent: None,
                 owner: None,
+                damaged: Damaged::default(),
             }
         );
         assert_eq!((users[1].id, users[1].level), (2, None));
@@ -1945,6 +2070,8 @@ mod tests {
             [1, "b.example.org", "", null, null, null, 0],
             [1, "c.example.org", " ", null, null, null, 0],
             [null, "d.example.org", null, null, null, null, 0],
+            [3, "t.example.org", null, "192.0.2.1", 300, null, 0],
+            [3, "u.example.org", " ", "192.0.2.1", 300, null, 0],
             [1, null, "A", "192.0.2.1", 300, null, 0],
             [1, ["e"], "A", "192.0.2.1", 300, null, 0],
             [1, "f.example.org", true, "192.0.2.1", 300, null, 0],
@@ -1960,11 +2087,14 @@ mod tests {
             [
                 dropped("records", "domain_id", 2, true),
                 dropped("records", "name", 2, true),
-                dropped("records", "type", 1, true),
+                dropped("records", "type", 3, true),
                 dropped("records", "content", 2, true),
             ]
         );
-        assert_eq!(snapshot.records_damaged, BTreeMap::from([(1, 3), (2, 2)]));
+        assert_eq!(
+            snapshot.records_damaged,
+            BTreeMap::from([(1, 3), (2, 2), (3, 2)])
+        );
     }
 
     #[test]
@@ -2153,6 +2283,22 @@ mod tests {
                 |r| {
                     matches!(r, Ok(s) if s.bind.as_ref().is_some_and(|b| {
                         b.zones[0].masters.kept.len() == 16 && b.zones[0].masters.listed == 17
+                    }))
+                },
+            ),
+            (
+                "masters that are no text",
+                Tar::new().file(
+                    BIND_INDEX,
+                    json!([{"zone": "example.org", "masters": ["192.0.2.1", 5, null, ["x"], "a\u{0}b"]}])
+                        .to_string()
+                        .as_bytes(),
+                ),
+                Limits::default(),
+                |r| {
+                    matches!(r, Ok(s) if s.bind.as_ref().is_some_and(|b| {
+                        let masters = &b.zones[0].masters;
+                        masters.kept == ["192.0.2.1"] && masters.unreadable == 4 && masters.listed == 5
                     }))
                 },
             ),

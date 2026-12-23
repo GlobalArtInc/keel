@@ -56,7 +56,7 @@ pub(super) async fn get(
     if let Some(refused) = refuse_guest(&caller) {
         return refused;
     }
-    if function.def().kind() == Kind::Upload {
+    if function.def().kind() == Kind::Upload || function.def().is_post_only() {
         return method_not_allowed(function, "POST", &caller.request_id);
     }
     let params = from_query(pairs);

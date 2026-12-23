@@ -36,6 +36,7 @@ const ERROR_SUBJECT: &str = "import.error.secret_subject";
 const ERROR_OBJECT: &str = "import.error.secret_object";
 const ERROR_STORED: &str = "import.error.secret_stored";
 const ERROR_READ_ONLY: &str = "keel.error.token_read_only";
+const ERROR_SCOPE: &str = "keel.error.token_scope";
 const ISSUE: &str = "INSERT INTO import_secret \
      (id, run_id, object_id, kind, subject, login, sealed, created_at) \
      SELECT $1, r.id, o.id, $4, $5, o.planned_name, $6, $7 \
@@ -47,7 +48,7 @@ const REPLACE: &str = "DELETE FROM import_secret \
 const UNREAD: &str = "SELECT s.id, s.kind, s.subject, s.login, s.sealed \
      FROM import_secret s JOIN import_run r ON r.id = s.run_id \
      WHERE r.source_id = $1 AND s.created_at > $2 \
-     ORDER BY s.created_at, s.id";
+     ORDER BY s.created_at, s.id LIMIT $3";
 const HOLD: &str = "WITH held AS (\
      SELECT s.id FROM import_secret s JOIN import_run r ON r.id = s.run_id \
      WHERE r.source_id = $1 AND s.id = ANY($2) \
@@ -204,7 +205,14 @@ impl Unread {
 
 async fn unread(db: &Db, source: &str, now: DateTime<Utc>) -> Result<Vec<Unread>> {
     let rows = db
-        .query_all(statement(UNREAD, vec![source.into(), cutoff(now).into()]))
+        .query_all(statement(
+            UNREAD,
+            vec![
+                source.into(),
+                cutoff(now).into(),
+                i64::try_from(TAKE_MAX).unwrap_or(i64::MAX).into(),
+            ],
+        ))
         .await?;
     rows.into_iter()
         .map(|row| {
@@ -227,9 +235,13 @@ pub(crate) fn download() -> FunctionDef {
         .level(Level::Admin)
         .unowned()
         .key("source")
+        .post_only()
         .download(|call: Call<SecretsOf>| async move {
             if !call.principal().scope.admits_write() {
                 return Err(KeelError::forbidden(ERROR_READ_ONLY).param("function", SECRETS));
+            }
+            if !call.principal().scope.admits(TAKE) {
+                return Err(KeelError::forbidden(ERROR_SCOPE).param("function", SECRETS));
             }
             let source = call.params().source.to_string();
             let label = source::Entity::find_by_id(source.as_str())

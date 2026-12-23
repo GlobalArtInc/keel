@@ -2602,6 +2602,7 @@
       },
       "user": {
         "address_invalid": "The e-mail address {address} is not valid and is not carried. Set it after the import",
+        "cells_unreadable": "Values of {columns} could not be read; each is taken the safe way: suspended, an ordinary user, no owner. Check the user in the other panel",
         "duplicate": "The user is listed more than once; other entries: {count}",
         "name_too_long": "The name is longer than {limit} bytes",
         "parent_cycle": "The owners of this user form a cycle; the owner is not carried"
@@ -2618,7 +2619,9 @@
         "master_owner_after_origin": "Line {line}: the record takes the name {name} after $ORIGIN",
         "masters_missing": "The secondary zone names no primary server",
         "masters_truncated": "The zone names {listed} primary servers; the first {kept} are carried. Check the list",
+        "masters_unreadable": "Primary servers left out as unreadable: {count}. Check the list",
         "name_too_long": "The name is longer than {limit} bytes",
+        "owner_unreadable": "The owner of the zone could not be read; the zone goes to the main account. Check the owner in the other panel",
         "problems_truncated": "More problems are not shown: {count}",
         "record_disabled": "The disabled record {name} {type} {value} is not carried",
         "record_duplicate": "The record {name} {type} {value} is listed twice; one is kept",

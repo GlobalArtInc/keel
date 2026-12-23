@@ -1,13 +1,16 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use keel_kernel::dispatcher::{DOWNLOAD_ROUTE_KEY, RAW_PREFIX};
+use keel_kernel::{Composition, Kernel};
 use keel_sdk::Registrar;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{AuditEvent, AuditSink};
-use keel_testkit::{Answer, Harness, Who};
+use keel_testkit::{Answer, Harness, PRINCIPAL_HEADER, TestDatabase, Who};
 use keel_types::{Envelope, ErrorCode};
 
 const ROUTE: &str = "/api/v1/x/vault/blob.fetch";
+const TAKE_ROUTE: &str = "/api/v1/x/vault/blob.take";
 const EN: &str = r#"{ "vault": { "blob": { "name": "Name", "fail": "Fail", "error": { "locked": "The blob is locked" } } } }"#;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -55,6 +58,28 @@ impl Recorder {
 }
 
 static RECORDER: LazyLock<Arc<Recorder>> = LazyLock::new(Arc::default);
+static TAKEN: AtomicUsize = AtomicUsize::new(0);
+
+static MISDECLARED: ModuleDef = ModuleDef {
+    id: "misdeclared",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: misdeclared,
+};
+
+fn misdeclared(r: &mut Registrar) -> Result<()> {
+    r.function(
+        function::<Nothing, DownloadFile>("misdeclared.blob.take")
+            .kind(Kind::Action)
+            .level(Level::User)
+            .unowned()
+            .post_only()
+            .handler(|_: Call<Nothing>| async { Ok(DownloadFile::new("a.txt", "text/plain")) }),
+    );
+    Ok(())
+}
 
 static VAULT: ModuleDef = ModuleDef {
     id: "vault",
@@ -81,6 +106,16 @@ fn init(r: &mut Registrar) -> Result<()> {
                     body,
                 )
                 .into())
+            }),
+    )
+    .function(
+        function::<Fetch, DownloadFile>("vault.blob.take")
+            .level(Level::User)
+            .unowned()
+            .post_only()
+            .download(|call: Call<Fetch>| async move {
+                TAKEN.fetch_add(1, Ordering::SeqCst);
+                Ok(Download::bytes(call.params().name.clone(), "text/plain", "once\n").into())
             }),
     )
     .function(
@@ -302,4 +337,56 @@ async fn a_guest_is_refused_on_the_raw_route() {
     );
     http.stop().await.expect("the server stops");
     harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
+async fn a_post_only_download_refuses_get_and_head_before_it_runs() {
+    let harness = boot().await;
+    let http = harness.http().await;
+    let login = Who::A1.login();
+    for method in ["GET", "HEAD"] {
+        let refused = http
+            .request(
+                method,
+                &format!("{TAKE_ROUTE}?name=a.txt"),
+                &[(PRINCIPAL_HEADER, login)],
+                None,
+            )
+            .await;
+        assert_eq!(refused.status, 422, "{method} {}", refused.body);
+        assert_eq!(refused.header("allow"), Some("POST"), "{method}");
+        if method == "GET" {
+            assert_eq!(
+                refused.json()["error"]["key"],
+                json!("keel.error.method_not_allowed")
+            );
+        }
+    }
+    assert_eq!(TAKEN.load(Ordering::SeqCst), 0);
+    let posted = http
+        .post(Who::A1, TAKE_ROUTE, &json!({ "name": "a.txt" }))
+        .await;
+    assert_eq!(posted.status, 200, "{}", posted.body);
+    assert_eq!(posted.body, "once\n");
+    assert_eq!(TAKEN.load(Ordering::SeqCst), 1);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
+async fn post_only_on_a_function_that_is_no_download_fails_the_freeze() {
+    let database = TestDatabase::create().await;
+    let storage = database.storage().await;
+    let error = Kernel::boot(Composition::new().module(&MISDECLARED), &storage)
+        .await
+        .expect_err("only a download is post only");
+    let text = error.to_string();
+    assert!(
+        text.contains(
+            "function misdeclared.blob.take: only a download can be post only, not action"
+        ),
+        "{text}"
+    );
+    storage.close().await.expect("the pool closes");
+    database.finish().await;
 }

@@ -662,7 +662,16 @@ impl<'a> Index<'a> {
         }
         let masters = &self.bind(parsed, ascii)?.masters;
         let kept = masters.kept.len();
-        (masters.listed > count_of(kept)).then_some((masters.listed, kept))
+        let read = count_of(kept).saturating_add(masters.unreadable);
+        (masters.listed > read).then_some((masters.listed, kept))
+    }
+
+    fn masters_unreadable(&self, parsed: &Snapshot, ascii: &str) -> u64 {
+        if self.pdns(parsed, ascii).is_some() {
+            return 0;
+        }
+        self.bind(parsed, ascii)
+            .map_or(0, |zone| zone.masters.unreadable)
     }
 
     fn cycles(&self) -> Vec<bool> {
@@ -721,7 +730,14 @@ enum DomainKind {
 }
 
 fn parent_of(user: &User) -> Option<i64> {
-    user.parent.or(user.owner)
+    if user.damaged.has::<User>("parent") {
+        return None;
+    }
+    match user.parent {
+        Some(parent) => Some(parent),
+        None if user.damaged.has::<User>("owner") => None,
+        None => user.owner,
+    }
 }
 
 fn ascii_of(name: &str) -> String {
@@ -808,6 +824,13 @@ fn users(
                 Stored::new(Severity::Blocker, problem::USER_NAME_TOO_LONG).param("limit", KEY_MAX),
             );
         }
+        let unreadable = user.damaged.columns::<User>();
+        if !unreadable.is_empty() {
+            problems.push(
+                Stored::new(Severity::Warning, problem::CELLS_UNREADABLE)
+                    .param("columns", unreadable.join(", ")),
+            );
+        }
         let parent = if cycles.get(at).copied().unwrap_or(false) {
             problems.push(Stored::new(Severity::Warning, problem::PARENT_CYCLE));
             None
@@ -821,7 +844,11 @@ fn users(
             name: &user.name,
             full_name: user.fullname.as_deref(),
             level: user.level,
-            active: flag(user.active.as_deref()),
+            active: if user.damaged.has::<User>("active") {
+                Some(false)
+            } else {
+                flag(user.active.as_deref())
+            },
             email: found(&index.emails, user.id)
                 .and_then(|at| props.get(at))
                 .and_then(|prop| prop.value.as_deref()),
@@ -925,6 +952,7 @@ struct Listing<'d> {
     domain: &'d Domain,
     ascii: String,
     owner: Option<String>,
+    owner_unreadable: bool,
 }
 
 fn zones(
@@ -947,6 +975,7 @@ fn zones(
             domain,
             ascii,
             owner,
+            owner_unreadable: domain.damaged.has::<Domain>("users"),
         };
         let object = match kind {
             DomainKind::Slave => replica(parsed, index, counts, listing)?,
@@ -995,8 +1024,13 @@ fn replica(
         );
     }
     let masters = index.masters(parsed, ascii);
+    let unreadable = index.masters_unreadable(parsed, ascii);
     if masters.is_empty() {
         problems.push(Stored::new(Severity::Blocker, problem::MASTERS_MISSING));
+    } else if unreadable > 0 {
+        problems.push(
+            Stored::new(Severity::Warning, problem::MASTERS_UNREADABLE).param("count", unreadable),
+        );
     }
     if let Some((listed, kept)) = index.masters_cut(parsed, ascii) {
         problems.push(
@@ -1073,6 +1107,9 @@ fn master(
     }
     if index.signed(parsed, ascii) {
         problems.push(Stored::new(Severity::Warning, problem::ZONE_SIGNED));
+    }
+    if listing.owner_unreadable {
+        problems.push(Stored::new(Severity::Warning, problem::OWNER_UNREADABLE));
     }
     counts.records += count_of(zone.records.len());
     let mut records: Vec<&PlannedRecord> = zone.records.iter().collect();

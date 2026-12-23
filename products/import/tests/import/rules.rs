@@ -285,6 +285,36 @@ async fn name_servers_that_are_equal_give_no_warning_and_others_name_both_sets()
 }
 
 #[tokio::test]
+async fn an_applied_user_whose_payload_changed_is_planned_update() {
+    let harness = boot_dns(NAMESERVER).await;
+    let present = principal_row(&harness, "bobby").await;
+    planned(&harness, &full(), json!(["dns", "users"])).await;
+    apply(&harness, "bob", &present, "'older'").await;
+    refreshed(&harness).await;
+    let bob = row(&plan(&harness).await, "bob").clone();
+    assert_eq!(bob["planned_name"], json!("bobby"));
+    assert_eq!(bob["action"], json!("update"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn without_logins_another_login_here_does_not_keep_an_applied_user_updated() {
+    let harness = boot_dns(NAMESERVER).await;
+    let present = principal_row(&harness, "bobby").await;
+    added(
+        &harness,
+        &full().archive(),
+        json!({ "parts": ["dns", "users"], "logins": "no_login" }),
+    )
+    .await;
+    apply(&harness, "bob", &present, "digest").await;
+    refreshed(&harness).await;
+    let bob = row(&plan(&harness).await, "bob").clone();
+    assert_eq!(bob["action"], json!("unchanged"));
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn an_applied_user_keeps_the_login_it_has_here_unless_another_is_chosen() {
     let harness = boot_dns(NAMESERVER).await;
     let present = principal_row(&harness, "bobby").await;
