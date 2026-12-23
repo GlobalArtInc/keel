@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use keel_sdk::MailTemplate;
 use keel_sdk::prelude::*;
-use keel_sdk::system::{Caller, OutboxSubscriber, PrincipalSource, SecretCipher};
+use keel_sdk::system::{Caller, OutboxSubscriber, PrincipalSource, SecretCipher, Texts};
 use tokio::sync::Notify;
 
 use super::templates::Templates;
@@ -13,6 +13,7 @@ pub struct Seams {
     pub cipher: Arc<dyn SecretCipher>,
     pub caller: Arc<dyn Caller>,
     pub principals: Arc<dyn PrincipalSource>,
+    pub texts: Arc<dyn Texts>,
     pub subscriber: Arc<dyn OutboxSubscriber>,
     pub instance: Option<Id>,
 }
@@ -23,6 +24,7 @@ pub struct Started {
     pub cipher: Arc<dyn SecretCipher>,
     pub caller: Arc<dyn Caller>,
     pub principals: Arc<dyn PrincipalSource>,
+    pub texts: Arc<dyn Texts>,
     pub subscriber: Arc<dyn OutboxSubscriber>,
     pub instance: Option<Id>,
     pub templates: Templates,
@@ -41,6 +43,7 @@ impl Started {
             cipher: seams.cipher,
             caller: seams.caller,
             principals: seams.principals,
+            texts: seams.texts,
             subscriber: seams.subscriber,
             instance: seams.instance,
             templates,

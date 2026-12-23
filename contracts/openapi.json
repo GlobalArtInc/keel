@@ -20123,6 +20123,12 @@
                             "null"
                           ],
                           "format": "date-time"
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -27575,6 +27581,12 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -29026,6 +29038,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "unread": {

@@ -114,11 +114,12 @@
         "accountId": "Account",
         "clearedAt": "Cleared",
         "count": "Seen",
-        "key": "Problem",
+        "key": "Code",
         "open": "State",
         "raisedAt": "Raised",
         "severity": "Severity",
-        "subject": "Subject"
+        "subject": "Subject",
+        "text": "Problem"
       },
       "empty": "No problem is open",
       "list": {
@@ -129,6 +130,7 @@
         "true": "Open"
       },
       "raised": "Problem {key} raised for {subject}",
+      "resolved": "Resolved: {text}",
       "severity": {
         "critical": "Critical",
         "warning": "Warning"

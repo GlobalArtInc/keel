@@ -8,6 +8,7 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use super::{Security, StoredEmail};
 
 pub const TIMEOUT: Duration = Duration::from_secs(30);
+pub const SUBJECT_LIMIT: usize = 150;
 pub const ERROR_ADDRESS: &str = "notify.error.email_address";
 pub const ERROR_TRANSPORT: &str = "notify.error.email_transport";
 pub const ERROR_SEND: &str = "notify.error.email_send";
@@ -46,6 +47,14 @@ pub fn transport(
     Ok(builder.build())
 }
 
+pub fn subject_line(subject: &str) -> String {
+    subject
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(SUBJECT_LIMIT)
+        .collect()
+}
+
 pub fn message(email: &StoredEmail, mail: &Mail<'_>) -> Result<Message> {
     let address = |field: &str, value: &str| {
         value.parse::<lettre::message::Mailbox>().map_err(|error| {
@@ -58,7 +67,7 @@ pub fn message(email: &StoredEmail, mail: &Mail<'_>) -> Result<Message> {
     Message::builder()
         .from(address("from", &email.from)?)
         .to(address("to", mail.to)?)
-        .subject(mail.subject)
+        .subject(subject_line(mail.subject))
         .header(ContentType::TEXT_PLAIN)
         .body(mail.body.to_owned())
         .map_err(|error| KeelError::internal(ERROR_SEND).source(error))
@@ -110,5 +119,28 @@ mod tests {
         let error = message(&email(Security::None), &broken).expect_err("the address is refused");
         assert_eq!(error.key(), ERROR_ADDRESS);
         assert_eq!(error.field_path(), Some("email.to"));
+    }
+
+    #[test]
+    fn a_subject_loses_its_control_characters_and_is_cut_at_the_limit() {
+        assert_eq!(subject_line("a\r\nBcc: x\t\u{7}b"), "a  Bcc: x  b");
+        assert_eq!(
+            subject_line(&"я".repeat(200)).chars().count(),
+            SUBJECT_LIMIT
+        );
+        let mail = Mail {
+            to: "ops@example.org",
+            subject: "Problem\r\nBcc: spy@example.org",
+            body: "World",
+        };
+        let formatted = message(&email(Security::None), &mail)
+            .expect("the message builds")
+            .formatted();
+        let text = String::from_utf8_lossy(&formatted);
+        assert!(
+            text.contains("Subject: Problem  Bcc: spy@example.org\r\n"),
+            "{text}"
+        );
+        assert!(!text.contains("\r\nBcc:"), "{text}");
     }
 }

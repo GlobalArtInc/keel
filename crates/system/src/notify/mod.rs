@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{
     Caller, ContextExt, Installation, LiveEvents, OutboxSubscriber, PrincipalSource,
-    ProblemCounter, SecretCipher,
+    ProblemCounter, SecretCipher, Texts,
 };
 
 pub use channels::ERROR_KIND_UNAVAILABLE;
@@ -89,6 +89,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn LiveEvents>()
         .require::<dyn PrincipalSource>()
         .require::<dyn SecretCipher>()
+        .require::<dyn Texts>()
         .require::<dyn OutboxSubscriber>()
         .contribute(poll::job(sources))
         .contribute(AccountLifecycle::new().on_delete(lifecycle::forget))
@@ -139,6 +140,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                     cipher: ctx.require::<dyn SecretCipher>()?,
                     caller: ctx.require::<dyn Caller>()?,
                     principals: ctx.require::<dyn PrincipalSource>()?,
+                    texts: ctx.require::<dyn Texts>()?,
                     subscriber: ctx.require::<dyn OutboxSubscriber>()?,
                     instance: ctx
                         .require::<Installation>()
@@ -276,10 +278,11 @@ mod tests {
             .iter()
             .map(|key| key.name())
             .collect();
-        assert_eq!(required.len(), 5);
+        assert_eq!(required.len(), 6);
         assert!(required.iter().any(|name| name.ends_with("Caller")));
         assert!(required.iter().any(|name| name.ends_with("LiveEvents")));
         assert!(required.iter().any(|name| name.ends_with("SecretCipher")));
+        assert!(required.iter().any(|name| name.ends_with("Texts")));
         assert!(
             required
                 .iter()

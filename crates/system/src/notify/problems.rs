@@ -2,10 +2,11 @@ use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 use keel_sdk::serde_json;
+use keel_sdk::system::Texts;
 
 use super::api::{
     Cleared, EVENT_PROBLEM_CLEARED, EVENT_PROBLEM_RAISED, KEY_PROBLEM_CLEARED, KEY_PROBLEM_RAISED,
-    Message, Pair, Problem, Raise, Recipients, SOURCE_PROBLEM, severity_of,
+    KEY_PROBLEM_RESOLVED, Message, Pair, Problem, Raise, Recipients, SOURCE_PROBLEM, severity_of,
 };
 use super::entity::problem;
 use super::functions::internal::MESSAGE_CREATE;
@@ -42,7 +43,38 @@ pub fn problem_of(row: problem::Model) -> Result<Problem> {
         raised_at: row.raised_at,
         updated_at: row.updated_at,
         cleared_at: row.cleared_at,
+        text: None,
     })
+}
+
+pub(super) fn stored_problem_text(texts: &dyn Texts, lang: &str, params: &Value) -> Option<String> {
+    let key = params.get("key")?.as_str()?;
+    let inner = params.get("params").unwrap_or(&Value::Null);
+    texts.text(lang, key, inner)
+}
+
+pub(super) fn with_text(texts: &dyn Texts, lang: &str, mut problem: Problem) -> Problem {
+    let text = texts
+        .text(lang, &problem.key, &problem.params)
+        .unwrap_or_else(|| problem.key.clone());
+    problem.text = Some(text);
+    problem
+}
+
+pub(super) fn note_text(
+    texts: &dyn Texts,
+    lang: &str,
+    key: &str,
+    params: &Value,
+) -> Option<String> {
+    match key {
+        KEY_PROBLEM_RAISED => stored_problem_text(texts, lang, params),
+        KEY_PROBLEM_CLEARED => {
+            let text = stored_problem_text(texts, lang, params)?;
+            texts.text(lang, KEY_PROBLEM_RESOLVED, &json!({ "text": text }))
+        }
+        _ => None,
+    }
 }
 
 pub(super) async fn open_pair(db: &Db, key: &str, subject: &str) -> Result<Option<problem::Model>> {

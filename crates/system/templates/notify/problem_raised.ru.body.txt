@@ -1,6 +1,8 @@
+{params.text}
+
 На установке возникла проблема.
 
-Проблема:     {params.key}
+Код:          {params.key}
 Объект:       {params.subject}
 Серьёзность:  {params.severity}
 Источник:     {params.source}

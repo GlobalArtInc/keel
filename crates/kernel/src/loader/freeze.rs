@@ -9,7 +9,7 @@ use keel_sdk::runtime::{
 use keel_sdk::system::{
     AccountSource, AdvisoryLock, Backups, Caller, EventRelay, Extension, Extensions, ExternalHook,
     Features, Installation, LanguageSource, LicenseKey, LimitSource, LiveEvents, OutboxSubscriber,
-    ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher, TaskRunner,
+    ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher, TaskRunner, Texts,
 };
 use keel_sdk::{
     BackupSource, ConfigSection, ConfigTemplate, DashboardWidget, FunctionDef, MenuNode,
@@ -46,6 +46,7 @@ use crate::registry::{Function, Group, Hook, ModuleInfo, Registry, View};
 use crate::restart;
 use crate::secret::DataKeyCipher;
 use crate::storage::SessionLocks;
+use crate::texts::Dictionaries;
 
 const PLATFORM: &str = "the platform";
 
@@ -462,6 +463,7 @@ struct Freezer {
     groups: Vec<Group>,
     group_owners: BTreeMap<String, String>,
     catalogue: Catalogue,
+    texts: Arc<Dictionaries>,
     dictionary_owners: BTreeMap<(String, String), String>,
     contributions: Contributions,
     lifecycle: Vec<Lifecycle>,
@@ -504,6 +506,7 @@ impl Initialised {
             groups: Vec::new(),
             group_owners: BTreeMap::new(),
             catalogue: Catalogue::default(),
+            texts: Arc::new(Dictionaries::new()),
             dictionary_owners: BTreeMap::new(),
             contributions: Contributions::default(),
             lifecycle: Vec::new(),
@@ -642,6 +645,7 @@ impl Freezer {
         services.provide::<dyn AccountSource>(Arc::new(StoredAccounts));
         services.provide::<dyn LimitSource>(Arc::new(StoredLimits::new(&self.contributions)));
         services.provide::<dyn LanguageSource>(Arc::new(Languages(self.catalogue.languages())));
+        services.provide::<dyn Texts>(self.texts.clone());
         services.provide::<dyn PermissionCatalogue>(Arc::new(RegisteredPermissions::new(
             self.permissions.clone(),
         )));
@@ -1322,6 +1326,8 @@ impl Freezer {
             )
             .collect();
         self.masks.fill(self.functions.values());
+        let i18n = Arc::new(self.catalogue.into_languages());
+        self.texts.fill(i18n.clone());
         let registry = Registry {
             platform: Platform {
                 version: graph.version().to_owned(),
@@ -1337,7 +1343,7 @@ impl Freezer {
             sections: self.menu_sections,
             permissions: self.permissions,
             guards: self.guards,
-            i18n: self.catalogue.into_languages(),
+            i18n,
             services: Arc::new(self.services),
             contributions: Arc::new(self.contributions),
             invoker: self.invoker.map(|(_, invoker)| invoker),

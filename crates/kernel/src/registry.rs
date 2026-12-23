@@ -22,7 +22,7 @@ pub struct Registry {
     pub(crate) sections: Vec<MenuSection>,
     pub(crate) permissions: BTreeMap<String, PermissionDef>,
     pub(crate) guards: Vec<Hook<Arc<dyn Guard>>>,
-    pub(crate) i18n: BTreeMap<String, Map<String, Value>>,
+    pub(crate) i18n: crate::texts::Languages,
     pub(crate) services: Arc<Services>,
     pub(crate) contributions: Arc<Contributions>,
     pub(crate) invoker: Option<Arc<dyn Invoker>>,

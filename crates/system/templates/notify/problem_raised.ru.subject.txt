@@ -1,1 +1,1 @@
-Проблема {params.key} у {params.subject}
+Проблема: {params.text}

@@ -97,6 +97,12 @@ info:
               "null"
             ],
             "format": "date-time"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -135,9 +141,8 @@ info:
     ],
     "columns": [
       {
-        "key": "key",
+        "key": "text",
         "type": "text",
-        "sortable": true,
         "primary": true
       },
       {
@@ -154,11 +159,6 @@ info:
             "critical"
           ]
         }
-      },
-      {
-        "key": "subject",
-        "type": "text",
-        "sortable": true
       },
       {
         "key": "count",
@@ -195,6 +195,16 @@ info:
         "access": {
           "level": "reseller"
         }
+      },
+      {
+        "key": "subject",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "key",
+        "type": "text",
+        "sortable": true
       }
     ],
     "empty": {

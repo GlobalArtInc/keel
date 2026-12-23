@@ -26,6 +26,7 @@ export interface Problem {
   raisedAt: string;
   updatedAt: string;
   clearedAt?: string | null;
+  text?: string | null;
 }
 
 export function openProblems(pageSize = PROBLEM_PAGE_SIZE): ListQuery {

@@ -1,6 +1,8 @@
+{params.text}
+
 A problem was raised on your installation.
 
-Problem:  {params.key}
+Code:     {params.key}
 Subject:  {params.subject}
 Severity: {params.severity}
 Source:   {params.source}

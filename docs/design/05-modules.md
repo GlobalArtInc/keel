@@ -349,7 +349,7 @@ example SSO in place of `auth`, or a different `notify` for billing.
 Hooks needed only by system modules — `Authenticator` with `Client`, `Authenticated` and
 `SessionChange`, `OnBehalf`, `PeerReach`, `PeerLinks` with `PeerLink`, `PrincipalSource`,
 `AccountSource`, `LimitSource`, `SecretCipher`, `SecondFactorSource`,
-`PreferenceSource`, `LanguageSource`, `PermissionSource` with `PermissionCatalogue`,
+`PreferenceSource`, `LanguageSource`, `Texts`, `PermissionSource` with `PermissionCatalogue`,
 `ManifestSource` with `ManifestPatch`, `ContextExt`, `AuditSink` with `AuditEvent`, `TaskRunner`
 with `TaskSpec` and `TaskSink`, `Caller` with `CallerOptions`, `LiveEvents` with `Frame`,
 `AdvisoryLock` with `LockGuard`, `ProblemCounter`, `OutboxSubscriber`, `EventRelay`, `Endpoint`
@@ -396,7 +396,12 @@ definition admits no unlimited; `InstanceInfo`, the handshake the kernel folds a
 `SecretCipher { seal, open }` over the data key the kernel opens from `keel_kv.secret_key`, whose
 sealed form is the same JSON text as the wrapped key, so a `TEXT` column holds nothing the key does
 not unlock and a composition without a key provides no cipher; `LanguageSource`, the languages the
-frozen catalogue serves; `Caller { call }`, the dispatcher entered outside a request with an
+frozen catalogue serves; `Texts { text }`, the message of a key in a language filled with the
+parameters by the rules of the frontend (`{name}` placeholders, a placeholder without a parameter
+stays as written, a `keel.` shared key as the fallback), the requested language over `en`, `None`
+when neither has the key; a string parameter named `error` or `reason` that is itself a key of the
+catalogue is replaced by its text, one level deep; values are not escaped, the text is text;
+`Caller { call }`, the dispatcher entered outside a request with an
 explicit principal, through which a module runs an internal function of its own or a job's call, so
 the outbox and the audit trail see it as any call; `LiveEvents { publish }`, the in-memory bus of
 the frames the event stream carries beside the outbox, `task.progress` and `notification` among
@@ -820,7 +825,9 @@ function attribute ([06-host.md](06-host.md)).
   and in the `problems` counters of `GET /api/v1/boot` through the hidden `ProblemCounter` the
   module provides.
 - Functions: `notify.problem.list` and `notify.problem.get` (unowned, a problem without an
-  account visible to admins alone), `notify.message.list`, `notify.message.mark` and
+  account visible to admins alone; every row carries `text`, the message of the problem's key
+  filled with its params in the caller's language, the key itself when the catalogue has none, and
+  the list does not sort or filter by it), `notify.message.list`, `notify.message.mark` and
   `notify.message.clear` on the caller's own rows, `notify.channel.list`, `.get`, `.set`,
   `.delete` and `.test`, `notify.delivery.list`; the menu nodes `monitor/problems` and
   `system/settings/channels`.
@@ -844,7 +851,15 @@ function attribute ([06-host.md](06-host.md)).
   message key it renders; the module ships `notify.problem.raised`, `notify.problem.cleared` and
   `notify.test` in `en` and `ru`, compiled at start.
 - In-app notifications reach the shell as the `notification` SSE event, a `NotificationFrame`
-  published on `LiveEvents` after commit.
+  published on `LiveEvents` after commit. For `notify.problem.raised` the frame and the rows of
+  `notify.message.list` carry an optional `text`, the problem's message in the recipient's
+  language; for `notify.problem.cleared` it is `notify.problem.resolved` ("Resolved: {text}") over
+  that message. The text is computed when the frame is built or the list answered and is never
+  stored; a row without it, and every other notification, renders from `key` and `params` as
+  before. The mail templates of the two problem keys take the same text as `params.text`, in the
+  language the template resolves to, put into the subject (control characters become spaces and
+  the subject stops at 150 characters, for every mail the channel sends) and at the head of the
+  body, the key staying as the `Code` line.
 
 ### webhooks
 

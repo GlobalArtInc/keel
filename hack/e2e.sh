@@ -547,7 +547,7 @@ check "ctl cron.job.run id=notify.problems.poll" keel_ok "$site/poll.json" ctl c
 check "cron.job.run answers the started run" json_is "$site/poll.json" 'doc["ok"] is True and doc["data"]["id"] == "notify.problems.poll"'
 check "notify.problem.list shows note.overdue for alice's account" problem_listed
 check "the catcher lists the mail whose subject names note.overdue" mail_arrives "$site/mail.json" "note.overdue"
-check "the mail is addressed from and to the channel's addresses" json_is "$site/mail.json" "any(message['Subject'] == 'Problem note.overdue raised for $user_account' and message['From']['Address'] == 'keel@example.org' and message['To'][0]['Address'] == 'ops@example.org' for message in doc['messages'])"
+check "the mail is addressed from and to the channel's addresses" json_is "$site/mail.json" "any(message['Subject'] == 'Problem: note.overdue' and message['From']['Address'] == 'keel@example.org' and message['To'][0]['Address'] == 'ops@example.org' for message in doc['messages'])"
 check "notify.delivery.list shows a sent delivery per notified principal" deliveries_sent 2
 
 echo "--- pnpm e2e $polled_tag"

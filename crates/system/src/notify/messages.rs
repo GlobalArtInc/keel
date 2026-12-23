@@ -2,11 +2,12 @@ use std::collections::BTreeSet;
 
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ActiveModelTrait, Set};
-use keel_sdk::system::{Frame, LiveEvents, PrincipalSource};
+use keel_sdk::system::{Frame, LiveEvents, PrincipalSource, Texts};
 use keel_sdk::types::{NotificationFrame, NotificationLevel};
 
 use super::api::{Created, EVENT_MESSAGE_CREATED, FRAME_KIND, Message, Recipients, level_of};
 use super::entity::message;
+use super::problems::note_text;
 
 pub const ERROR_ID: &str = "notify.error.id";
 
@@ -20,6 +21,8 @@ pub struct Note {
     pub level: NotificationLevel,
     pub source: String,
     pub problem: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
     pub unread: bool,
     pub read_at: Option<keel_sdk::chrono::DateTime<keel_sdk::chrono::Utc>>,
     pub created_at: keel_sdk::chrono::DateTime<keel_sdk::chrono::Utc>,
@@ -46,6 +49,7 @@ pub fn note_of(row: message::Model) -> Result<Note> {
         level: level_of(&row.level, &row.id)?,
         source: row.source,
         problem,
+        text: None,
         unread: row.unread,
         read_at: row.read_at,
         created_at: row.created_at,
@@ -116,6 +120,12 @@ pub(super) async fn insert<P: Send + Sync>(
     }
     .insert(call.tx()?)
     .await?;
+    let text = note_text(
+        call.require::<dyn Texts>()?.as_ref(),
+        &recipient.lang,
+        outgoing.key,
+        outgoing.params,
+    );
     call.emit(
         EVENT_MESSAGE_CREATED,
         &CreatedEvent {
@@ -139,6 +149,7 @@ pub(super) async fn insert<P: Send + Sync>(
             params: outgoing.params.clone(),
             level: outgoing.level,
             created_at: now,
+            text,
         })?,
     };
     Ok((id, frame))

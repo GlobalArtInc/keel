@@ -84,7 +84,7 @@ fn column_label(messages: &Map<String, Value>, function: &str, key: &str) -> Str
         .map_or(own, str::to_owned)
 }
 
-fn shared_keys(key: &str) -> Vec<String> {
+pub(crate) fn shared_keys(key: &str) -> Vec<String> {
     let segments: Vec<&str> = key.split('.').collect();
     SHARED_DEPTHS
         .iter()

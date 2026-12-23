@@ -23,6 +23,7 @@ pub const SOURCE_PROBLEM: &str = "problem";
 pub const SOURCE_TEST: &str = "test";
 pub const KEY_PROBLEM_RAISED: &str = "notify.problem.raised";
 pub const KEY_PROBLEM_CLEARED: &str = "notify.problem.cleared";
+pub const KEY_PROBLEM_RESOLVED: &str = "notify.problem.resolved";
 pub const KEY_TEST: &str = "notify.test";
 pub const EVENT_MESSAGE_CREATED: &str = "notify.message.created";
 pub const EVENT_PROBLEM_RAISED: &str = "notify.problem.raised";
@@ -145,6 +146,8 @@ pub struct Problem {
     pub raised_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub cleared_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -94,7 +94,7 @@ impl Templates {
         self.languages.keys().map(String::as_str)
     }
 
-    fn language_of(&self, id: &str, lang: &str) -> Result<String> {
+    pub fn language_of(&self, id: &str, lang: &str) -> Result<String> {
         let languages = self
             .languages
             .get(id)
@@ -196,12 +196,22 @@ mod tests {
             "key": "notify.problem.raised",
             "level": "warning",
             "principal": "admin",
-            "params": { "key": "note.overdue", "subject": "a1", "severity": "warning", "source": "note.overdue", "count": 3, "raisedAt": "2026-09-15T10:00:00Z" }
+            "params": { "text": "Notes are overdue: 3", "key": "note.overdue", "subject": "a1", "severity": "warning", "source": "note.overdue", "count": 3, "raisedAt": "2026-09-15T10:00:00Z" }
         });
         let rendered = templates
             .render(super::super::api::KEY_PROBLEM_RAISED, "en", &context)
             .expect("renders");
-        assert_eq!(rendered.subject, "Problem note.overdue raised for a1");
+        assert_eq!(rendered.subject, "Problem: Notes are overdue: 3");
+        assert!(
+            rendered.body.starts_with("Notes are overdue: 3\n\n"),
+            "{}",
+            rendered.body
+        );
+        assert!(
+            rendered.body.contains("Code:     note.overdue"),
+            "{}",
+            rendered.body
+        );
         assert!(
             rendered.body.contains("Seen:     3 times"),
             "{}",
@@ -219,16 +229,15 @@ mod tests {
         assert!(!opening.is_empty(), "{ru_subject}");
         assert!(russian.subject.starts_with(opening), "{}", russian.subject);
         assert!(
-            russian.subject.contains("note.overdue"),
+            russian.subject.ends_with("Notes are overdue: 3"),
             "{}",
             russian.subject
         );
-        assert!(russian.subject.ends_with("a1"), "{}", russian.subject);
         let fallback = templates
             .render(super::super::api::KEY_PROBLEM_RAISED, "de", &context)
             .expect("renders");
         assert_eq!(fallback.lang, "en");
-        let once = json!({ "params": { "key": "k", "subject": "s", "severity": "warning", "source": "x", "count": 1, "raisedAt": "now" } });
+        let once = json!({ "params": { "text": "t", "key": "k", "subject": "s", "severity": "warning", "source": "x", "count": 1, "raisedAt": "now" } });
         let rendered = templates
             .render(super::super::api::KEY_PROBLEM_RAISED, "en", &once)
             .expect("renders");
@@ -237,6 +246,11 @@ mod tests {
             "{}",
             rendered.body
         );
+        let cleared = templates
+            .render(super::super::api::KEY_PROBLEM_CLEARED, "ru", &context)
+            .expect("renders");
+        assert_eq!(cleared.subject, "Проблема устранена: Notes are overdue: 3");
+        assert!(cleared.body.starts_with("Notes are overdue: 3\n\n"));
         let missing = templates
             .render("notify.nothing", "en", &context)
             .expect_err("no such template");

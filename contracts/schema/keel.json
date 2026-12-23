@@ -1959,6 +1959,12 @@
         "createdAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

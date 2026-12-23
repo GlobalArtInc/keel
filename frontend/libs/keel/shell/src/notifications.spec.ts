@@ -305,6 +305,46 @@ describe('the notification centre', () => {
     expect(TestBed.inject(KeelNotifications).messages()[0].id).toBe(LIVE);
   });
 
+  it('a note shows the text the server computed and falls back to its key and parameters without one', async () => {
+    const mock = client(ALL);
+    mock.answer(
+      MESSAGE_LIST,
+      pageEnvelope([
+        {
+          ...note(RAISED, 'notify.problem.raised', true, problem()),
+          text: 'The zone <b>a.org</b> failed',
+        },
+        note(NOTICE, 'dns_zone_expiring', false, { name: 'a.org' }),
+      ]),
+    );
+    mock.answer(
+      PROBLEM_LIST,
+      pageEnvelope([problem({ text: 'The zone a.org is about to expire' })]),
+    );
+    const { harness, element, stream } = await render(mock);
+    element.querySelector<HTMLElement>('phx-rail-item[data-rail="notifications"] button')?.click();
+    await settle(harness);
+    stream.emit('notification', {
+      id: LIVE,
+      key: 'notify.problem.cleared',
+      params: { key: 'dns.zone.expiring' },
+      level: 'info',
+      createdAt: '2026-09-20T11:00:00Z',
+      text: 'Resolved: The zone a.org is back',
+    });
+    await settle(harness);
+    const open = centre(element);
+    expect(rowsOf(open)).toEqual([
+      '*Resolved: The zone a.org is back',
+      '*The zone <b>a.org</b> failed',
+      'The zone a.org expires soon',
+    ]);
+    expect(open?.querySelector('phx-notification-center .row__text b')).toBeNull();
+    expect(open?.querySelector('[data-problems] .problem__key')?.textContent).toBe(
+      'The zone a.org is about to expire',
+    );
+  });
+
   it('open problems fill the sidebar badges by key for a principal who may list them and nothing for one who may not', async () => {
     const boot = load<Boot>('boot.json');
     boot.menu[0].items[0].badge = { problem: 'dns.zone.expiring' };

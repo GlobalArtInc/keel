@@ -238,6 +238,10 @@ pub trait LanguageSource: Send + Sync {
     fn languages(&self) -> Vec<String>;
 }
 
+pub trait Texts: Send + Sync {
+    fn text(&self, lang: &str, key: &str, params: &Value) -> Option<String>;
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ManifestPatch {
     pub name: Option<String>,

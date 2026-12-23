@@ -1,1 +1,1 @@
-Проблема {params.key} устранена у {params.subject}
+Проблема устранена: {params.text}

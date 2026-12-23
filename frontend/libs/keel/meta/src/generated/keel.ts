@@ -493,6 +493,7 @@ export interface NotificationFrame {
   params?: unknown;
   level: NotificationLevel;
   createdAt: string;
+  text?: string | null;
 }
 export interface OptionsQuery {
   search?: string;

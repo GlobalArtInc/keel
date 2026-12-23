@@ -27,6 +27,7 @@ mod grants;
 mod kv;
 mod menu;
 mod meta;
+mod texts;
 
 pub use clock::{Clock, SystemClock};
 pub use config::{Config, ConfigError, DatabaseUrl, Log, LogFormat, Tls};

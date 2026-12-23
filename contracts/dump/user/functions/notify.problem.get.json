@@ -81,6 +81,12 @@
           "null"
         ],
         "format": "date-time"
+      },
+      "text": {
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [

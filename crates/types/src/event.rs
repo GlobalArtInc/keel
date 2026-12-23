@@ -61,6 +61,8 @@ pub struct NotificationFrame {
     pub level: NotificationLevel,
     #[serde(serialize_with = "millis")]
     pub created_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

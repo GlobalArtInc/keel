@@ -256,7 +256,7 @@ async fn a_raised_problem_reaches_the_mail_catcher_and_the_test_button_sends_a_t
     )
     .await
     .expect("the problem is raised");
-    let expected_subject = format!("Problem probe.disk raised for {subject}");
+    let expected_subject = "Problem: probe.disk".to_owned();
     wait_until("the raised problem reaches the catcher", || async {
         subjects(&messages(&catcher.api).await).contains(&expected_subject)
     })

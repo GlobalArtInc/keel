@@ -7,12 +7,13 @@ use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel_sdk::system::Caller;
 
-use super::api::{Problems, Raise, Severity};
+use super::api::{KEY_PROBLEM_CLEARED, KEY_PROBLEM_RAISED, Problems, Raise, Severity};
 use super::channels::email::{self, Mail};
 use super::channels::{ChannelKind, ERROR_KIND_UNAVAILABLE, StoredEmail, email_of, kind_of};
 use super::consumer::{STATE_FAILED, STATE_PENDING, STATE_SENT};
 use super::direct;
 use super::entity::{channel, delivery, message};
+use super::problems::stored_problem_text;
 use super::started::Started;
 
 pub const POLL: Duration = Duration::from_secs(1);
@@ -217,6 +218,20 @@ pub async fn dead_letter(caller: &dyn Caller, letter: &Letter<'_>, reason: &str)
     }
 }
 
+fn with_text(started: &Started, key: &str, lang: &str, mut params: Value) -> Result<Value> {
+    if key != KEY_PROBLEM_RAISED && key != KEY_PROBLEM_CLEARED {
+        return Ok(params);
+    }
+    let lang = started.templates.language_of(key, lang)?;
+    let text = stored_problem_text(started.texts.as_ref(), &lang, &params)
+        .or_else(|| params.get("key").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_else(|| key.to_owned());
+    if let Some(map) = params.as_object_mut() {
+        map.insert("text".to_owned(), Value::String(text));
+    }
+    Ok(params)
+}
+
 async fn send(started: &Started, row: &delivery::Model) -> Result<()> {
     let (channel, email, password) = mail_channel(started, &row.channel_id).await?;
     let message = message::Entity::find_by_id(row.message_id.clone())
@@ -226,6 +241,7 @@ async fn send(started: &Started, row: &delivery::Model) -> Result<()> {
             KeelError::not_found(ERROR_MESSAGE_GONE).param("id", row.message_id.as_str())
         })?;
     let (login, lang) = recipient(started, &message.principal_id).await?;
+    let params = with_text(started, &message.key, &lang, message.params_json.clone())?;
     let context = json!({
         "key": message.key,
         "level": message.level,
@@ -233,7 +249,7 @@ async fn send(started: &Started, row: &delivery::Model) -> Result<()> {
         "principal": login,
         "lang": lang,
         "channel": channel.name,
-        "params": message.params_json,
+        "params": params,
     });
     let rendered = started.templates.render(&message.key, &lang, &context)?;
     email::send(

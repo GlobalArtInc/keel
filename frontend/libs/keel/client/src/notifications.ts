@@ -26,6 +26,7 @@ export interface Note {
   level: NotificationLevel;
   source: string;
   problem?: Id | null;
+  text?: string | null;
   unread: boolean;
   readAt?: string | null;
   createdAt: string;
@@ -43,6 +44,7 @@ export function noteOf(frame: NotificationFrame): Note {
     level: frame.level,
     source: FRAME_SOURCE,
     problem: null,
+    text: frame.text ?? null,
     unread: true,
     createdAt: frame.createdAt,
   };

@@ -5,12 +5,13 @@ pub mod internal;
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel_sdk::system::Texts;
 use keel_sdk::types::NotificationLevel;
 
 use super::api::{Problem, Severity};
 use super::entity::{message, problem};
 use super::messages::{Note, note_of};
-use super::problems::problem_of;
+use super::problems::{note_text, problem_of, with_text};
 
 pub const MESSAGE_LIST: &str = "notify.message.list";
 pub const MESSAGE_MARK: &str = "notify.message.mark";
@@ -70,11 +71,17 @@ impl ListSource for MessageSource {
         let own = message::Entity::find()
             .filter(message::Column::PrincipalId.eq(call.principal().id.to_string()));
         let page = fetch_page(own, call, spec).await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
         Ok(Page {
             data: page
                 .data
                 .into_iter()
-                .map(note_of)
+                .map(|row| {
+                    let mut note = note_of(row)?;
+                    note.text = note_text(texts.as_ref(), lang, &note.key, &note.params);
+                    Ok(note)
+                })
                 .collect::<Result<Vec<_>>>()?,
             total: page.total,
             totals: page.totals,
@@ -181,16 +188,22 @@ impl ListSource for ProblemSource {
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Problem>> {
         let visible = call.account_scope().apply(problem::Entity::find());
         let page = fetch_page(visible, call, spec).await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
         Ok(Page {
             data: page
                 .data
                 .into_iter()
-                .map(problem_of)
+                .map(|row| row_of(texts.as_ref(), lang, row))
                 .collect::<Result<Vec<_>>>()?,
             total: page.total,
             totals: page.totals,
         })
     }
+}
+
+fn row_of(texts: &dyn Texts, lang: &str, row: problem::Model) -> Result<Problem> {
+    Ok(with_text(texts, lang, problem_of(row)?))
 }
 
 fn severity_tones() -> [(&'static str, Tone); 2] {
@@ -212,14 +225,13 @@ pub fn problem_list() -> FunctionDef {
         .key("id")
         .ui(List::new("notify.problem.list.title")
             .search(["key", "subject"])
-            .column(Column::new("key", ColumnType::Text).sortable().primary())
+            .column(Column::new("text", ColumnType::Text).primary())
             .column(
                 Column::new("severity", ColumnType::Status)
                     .sortable()
                     .map(severity_tones())
                     .filter_options(severities.iter().copied()),
             )
-            .column(Column::new("subject", ColumnType::Text).sortable())
             .column(Column::new("count", ColumnType::Number).sortable())
             .column(
                 Column::new("open", ColumnType::Boolean)
@@ -233,6 +245,8 @@ pub fn problem_list() -> FunctionDef {
                     .level(Level::Reseller)
                     .filter_remote("keel.account.options"),
             )
+            .column(Column::new("subject", ColumnType::Text).sortable())
+            .column(Column::new("key", ColumnType::Text).sortable())
             .empty("notify.problem.empty", None)
             .invalidate_on(["notify.problem.*"]))
         .default_sort("raisedAt", SortDir::Desc)
@@ -261,6 +275,10 @@ pub fn problem_get() -> FunctionDef {
             if !visible {
                 return Err(not_found());
             }
-            problem_of(row)
+            row_of(
+                call.require::<dyn Texts>()?.as_ref(),
+                &call.principal().lang,
+                row,
+            )
         })
 }

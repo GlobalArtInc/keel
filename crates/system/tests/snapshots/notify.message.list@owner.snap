@@ -72,6 +72,12 @@ info:
               }
             ]
           },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "unread": {
             "type": "boolean"
           },

@@ -110,6 +110,14 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .await?;
                 Err(KeelError::conflict("probe.error.after_the_message"))
             }),
+    )
+    .i18n(
+        "en",
+        r#"{ "probe": { "disk": "Disk {path} is full: {error}", "error": { "full": "no space left" } } }"#,
+    )
+    .i18n(
+        "ru",
+        r#"{ "probe": { "disk": "Диск {path} заполнен: {error}", "error": { "full": "нет места" } } }"#,
     );
     Ok(())
 }
@@ -643,6 +651,120 @@ async fn a_notification_frame_is_published_after_commit_and_not_for_a_rolled_bac
         ["probe.hello warning probe -"]
     );
     assert_eq!(events(&harness, EVENT_MESSAGE_CREATED).await.len(), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_problem_reads_in_the_language_of_the_caller_in_the_list_the_get_and_the_notifications() {
+    let harness = boot().await;
+    let admin = harness.principal(Who::Admin).clone();
+    let mut russian = admin.clone();
+    russian.lang = "ru".to_owned();
+    let mut frames = harness.live_events();
+    let full = raise(
+        &harness,
+        Raise::new("probe.disk", "/var", Severity::Warning)
+            .params(json!({ "path": "/var", "error": "probe.error.full" }))
+            .expect("params")
+            .source(SOURCE),
+    )
+    .await;
+    let unknown = raise(
+        &harness,
+        Raise::new("probe.unknown", "/", Severity::Warning).source(SOURCE),
+    )
+    .await;
+    let english = "Disk /var is full: no space left";
+    let native = "Диск /var заполнен: нет места";
+    let listed = harness.call(Who::Admin, PROBLEM_LIST, json!({})).await;
+    let rows = data(&listed)["data"].as_array().expect("rows");
+    let text_of = |id: Id| {
+        rows.iter()
+            .find(|row| row["id"] == json!(id))
+            .map(|row| row["text"].clone())
+    };
+    assert_eq!(text_of(full.id), Some(json!(english)));
+    assert_eq!(text_of(unknown.id), Some(json!("probe.unknown")));
+    let listed = harness
+        .call_as_principal(&russian, PROBLEM_LIST, json!({}))
+        .await;
+    assert!(
+        data(&listed)["data"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .any(|row| row["id"] == json!(full.id) && row["text"] == json!(native))
+    );
+    let fetched = harness
+        .call_as_principal(&russian, PROBLEM_GET, json!({ "id": full.id }))
+        .await;
+    assert_eq!(data(&fetched)["text"], json!(native));
+    assert_eq!(data(&fetched)["key"], json!("probe.disk"));
+
+    harness
+        .database()
+        .rows(&format!(
+            "UPDATE keel_principal SET lang = 'ru' WHERE id = '{}' RETURNING id",
+            admin.id
+        ))
+        .await;
+    let again = raise(
+        &harness,
+        Raise::new("probe.disk", "/home", Severity::Warning)
+            .params(json!({ "path": "/home", "error": "probe.error.full" }))
+            .expect("params")
+            .source(SOURCE),
+    )
+    .await;
+    Problems::clear(caller(&harness).as_ref(), "probe.disk", "/home")
+        .await
+        .expect("the problem is cleared");
+    let mut seen = Vec::new();
+    while seen.len() < 4 {
+        let frame: Frame = tokio::time::timeout(PATIENCE, frames.recv())
+            .await
+            .expect("a frame arrives in time")
+            .expect("the bus lives");
+        if frame.principal != admin.id {
+            continue;
+        }
+        let note: NotificationFrame =
+            serde_json::from_value(frame.data).expect("a notification frame");
+        seen.push((note.key, note.text));
+    }
+    assert_eq!(
+        seen,
+        [
+            (KEY_PROBLEM_RAISED.to_owned(), Some(english.to_owned())),
+            (KEY_PROBLEM_RAISED.to_owned(), None),
+            (
+                KEY_PROBLEM_RAISED.to_owned(),
+                Some("Диск /home заполнен: нет места".to_owned())
+            ),
+            (
+                KEY_PROBLEM_CLEARED.to_owned(),
+                Some("Решено: Диск /home заполнен: нет места".to_owned())
+            ),
+        ]
+    );
+    let notes = harness
+        .call_as_principal(&russian, MESSAGE_LIST, json!({}))
+        .await;
+    let notes = data(&notes)["data"].as_array().expect("rows");
+    let raised = notes
+        .iter()
+        .find(|row| {
+            row["key"] == json!(KEY_PROBLEM_RAISED) && row["params"]["id"] == json!(again.id)
+        })
+        .expect("the raised note");
+    assert_eq!(raised["text"], json!("Диск /home заполнен: нет места"));
+    let old = notes
+        .iter()
+        .find(|row| {
+            row["key"] == json!(KEY_PROBLEM_RAISED) && row["params"]["id"] == json!(unknown.id)
+        })
+        .expect("the note of an unknown key");
+    assert!(old.get("text").is_none(), "{old}");
     harness.finish().await;
 }
 

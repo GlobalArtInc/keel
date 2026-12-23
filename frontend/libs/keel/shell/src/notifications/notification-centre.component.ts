@@ -91,7 +91,7 @@ export interface NotificationCentreData {
                   (click)="openProblem(problem.key)"
                 >
                   <span class="problem__main">
-                    <span class="problem__key">{{ problem.key }}</span>
+                    <span class="problem__key">{{ problem.text ?? problem.key }}</span>
                     <phx-badge [color]="severityColor(problem.severity)">{{
                       severityOf(problem.severity)
                     }}</phx-badge>
@@ -251,7 +251,7 @@ export class KeelNotificationCentreComponent {
       id: note.id,
       status: LEVEL_STATUS[note.level],
       title: this.i18n.t(`${LEVEL_PREFIX}.${note.level}`),
-      text: this.i18n.t(note.key, paramsOf(note)),
+      text: note.text ?? this.i18n.t(note.key, paramsOf(note)),
       date: Date.parse(note.createdAt),
       read: !note.unread,
       actions: [],

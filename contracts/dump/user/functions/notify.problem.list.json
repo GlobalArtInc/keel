@@ -91,6 +91,12 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -129,9 +135,8 @@
     ],
     "columns": [
       {
-        "key": "key",
+        "key": "text",
         "type": "text",
-        "sortable": true,
         "primary": true
       },
       {
@@ -148,11 +153,6 @@
             "critical"
           ]
         }
-      },
-      {
-        "key": "subject",
-        "type": "text",
-        "sortable": true
       },
       {
         "key": "count",
@@ -178,6 +178,16 @@
       {
         "key": "clearedAt",
         "type": "datetime",
+        "sortable": true
+      },
+      {
+        "key": "subject",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "key",
+        "type": "text",
         "sortable": true
       }
     ],
