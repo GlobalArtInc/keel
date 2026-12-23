@@ -174,9 +174,16 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(
             ConfigTemplate::new(bind::PRIMARY_TEMPLATE, bind::PRIMARY_TEXT).validate(bind::CHECK),
         )
-        .contribute(BackupSource::new(BACKUP, |dir: BackupDir| async move {
-            bind::copy_zone_files(&dir).await
-        }))
+        .contribute(
+            BackupSource::new(BACKUP, |dir: BackupDir| async move {
+                bind::copy_zone_files(&dir).await
+            })
+            .forget("dns_zone", "transfer_digest")
+            .forget("dns_zone", "served")
+            .forget("dns_primary", "digest")
+            .forget("dns_replica", "loaded")
+            .forget("dns_replica", "behind_since"),
+        )
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
         .start(move |ctx| async move {

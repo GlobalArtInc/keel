@@ -142,7 +142,9 @@ impl Runtime {
                 }
                 None => (host_key(&config.data_dir)?, None),
             };
-            let loaded = restore.database(storage.db(), file_key.as_ref()).await?;
+            let loaded = restore
+                .database(storage.db(), file_key.as_ref(), site.contributions())
+                .await?;
             let files = restore.files(&config.data_dir, &config.file)?;
             let sources = restore
                 .sources(

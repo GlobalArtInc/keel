@@ -94,6 +94,23 @@ pub enum FreezeProblem {
     },
     #[error("module {module}: the backup source {name} does not carry the module prefix")]
     BackupSourceName { module: String, name: String },
+    #[error(
+        "module {module}: the backup source {name} forgets {table}.{column}, which is not a lowercase ascii name"
+    )]
+    BackupForgetName {
+        module: String,
+        name: String,
+        table: String,
+        column: String,
+    },
+    #[error(
+        "module {module}: the backup source {name} forgets a column of {table}, which does not carry the module prefix"
+    )]
+    BackupForgetForeign {
+        module: String,
+        name: String,
+        table: String,
+    },
     #[error("the backup source {name} is contributed by both {first} and {second}")]
     BackupSourceClaimedTwice {
         name: String,
@@ -426,6 +443,20 @@ fn access(access: &Access) -> String {
         Some(permission) => format!("level {}, permission {permission}", access.level),
         None => format!("level {}", access.level),
     }
+}
+
+fn is_plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+fn owns_table(module: &str, table: &str) -> bool {
+    table == module
+        || table
+            .strip_prefix(module)
+            .is_some_and(|rest| rest.starts_with('_') && rest.len() > 1)
 }
 
 fn kind(kind: Kind) -> &'static str {
@@ -763,6 +794,22 @@ impl Freezer {
                 module: module.to_owned(),
                 name: source.name().to_owned(),
             });
+        }
+        for (table, column) in source.forgotten() {
+            if !is_plain_name(table) || !is_plain_name(column) {
+                self.problems.push(FreezeProblem::BackupForgetName {
+                    module: module.to_owned(),
+                    name: source.name().to_owned(),
+                    table: table.clone(),
+                    column: column.clone(),
+                });
+            } else if !owns_table(module, table) {
+                self.problems.push(FreezeProblem::BackupForgetForeign {
+                    module: module.to_owned(),
+                    name: source.name().to_owned(),
+                    table: table.clone(),
+                });
+            }
         }
         if let Some(first) = self.source_owners.get(source.name()) {
             self.problems.push(FreezeProblem::BackupSourceClaimedTwice {
@@ -3437,8 +3484,42 @@ mod section_tests {
         Ok(())
     }
 
+    fn forgetful_init(r: &mut Registrar) -> Result<()> {
+        r.contribute(
+            BackupSource::new("zones.state", |_| async { Ok(()) })
+                .forget("zones", "digest")
+                .forget("zones_zone", "loaded_at")
+                .forget("zones_zone\"; --", "digest")
+                .forget("zonesx_zone", "digest")
+                .forget("keel_kv", "value"),
+        );
+        Ok(())
+    }
+
     module!(ZONES, "zones", [], zones_init);
     module!(ZONES_AGAIN, "zones_again", [], zones_again_init);
+    module!(FORGETFUL, "zones", [], forgetful_init);
+
+    #[test]
+    fn a_backup_source_forgets_columns_of_its_own_tables_by_plain_names_only() {
+        let refused = Composition::new()
+            .module(&FORGETFUL)
+            .resolve()
+            .expect("the composition resolves")
+            .init()
+            .expect("init registers")
+            .freeze()
+            .expect_err("foreign tables and odd names fail");
+        let listed: Vec<String> = refused.problems().iter().map(ToString::to_string).collect();
+        assert_eq!(
+            listed,
+            [
+                "module zones: the backup source zones.state forgets zones_zone\"; --.digest, which is not a lowercase ascii name",
+                "module zones: the backup source zones.state forgets a column of zonesx_zone, which does not carry the module prefix",
+                "module zones: the backup source zones.state forgets a column of keel_kv, which does not carry the module prefix",
+            ]
+        );
+    }
 
     #[test]
     fn a_backup_source_carries_its_module_prefix_and_is_contributed_once() {

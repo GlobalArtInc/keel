@@ -16,6 +16,7 @@ pub struct BackupSource {
     name: String,
     write: SourceHook,
     restore: Option<SourceHook>,
+    forget: Vec<(String, String)>,
 }
 
 impl BackupSource {
@@ -28,6 +29,7 @@ impl BackupSource {
             name: name.to_owned(),
             write: Arc::new(move |dir| Box::pin(write(dir))),
             restore: None,
+            forget: Vec::new(),
         }
     }
 
@@ -40,8 +42,17 @@ impl BackupSource {
         self
     }
 
+    pub fn forget(mut self, table: &str, column: &str) -> Self {
+        self.forget.push((table.to_owned(), column.to_owned()));
+        self
+    }
+
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn forgotten(&self) -> &[(String, String)] {
+        &self.forget
     }
 
     pub fn module(&self) -> &str {
@@ -70,6 +81,7 @@ impl fmt::Debug for BackupSource {
         f.debug_struct("BackupSource")
             .field("name", &self.name)
             .field("restores", &self.restores())
+            .field("forgets", &self.forget)
             .finish()
     }
 }
@@ -165,8 +177,9 @@ mod tests {
         assert!(source.restore_hook().is_none());
         assert_eq!(
             format!("{source:?}"),
-            "BackupSource { name: \"dns.zonefiles\", restores: false }"
+            "BackupSource { name: \"dns.zonefiles\", restores: false, forgets: [] }"
         );
+        assert!(source.forgotten().is_empty());
         let source = source.restore(move |dir: BackupDir| {
             let restored = restored.clone();
             async move {
@@ -178,6 +191,16 @@ mod tests {
             }
         });
         assert!(source.restores());
+        let source = source
+            .forget("dns_zone", "transfer_digest")
+            .forget("dns_replica", "loaded");
+        assert_eq!(
+            source.forgotten(),
+            [
+                ("dns_zone".to_owned(), "transfer_digest".to_owned()),
+                ("dns_replica".to_owned(), "loaded".to_owned())
+            ]
+        );
         let dir = BackupDir::new(
             "dns.zonefiles",
             PathBuf::from("/tmp/staging/sources/dns.zonefiles"),

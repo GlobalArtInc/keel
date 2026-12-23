@@ -705,7 +705,16 @@ because it lives in `keel_kv`; `restore` refuses a binary that does not carry on
 the manifest names, and the next start reports what the restored set changed. It runs the
 binary's migrations for the products the manifest names, then in one transaction truncates every
 table of the schema except the migration ledgers and loads the dump parents first, realigning the
-sequences; the ledgers stay the binary's, so the next start re-runs nothing. Without
+sequences; the ledgers stay the binary's, so the next start re-runs nothing. Before the commit the
+same transaction returns to their defaults the columns the loaded modules' `BackupSource`
+contributions forget, because they describe the machine the dump was taken on and not the one it
+lands on. `dns-zones` forgets the digest under which a zone was last published and whether the
+index of bind includes it, the digest of the last pull of a primary and what a replica had loaded,
+so after a restore on another machine the next run of the minute job `dns.secondary.tick` writes
+the index, the key files of the secondaries and the file of every primary that serves replicas,
+and publishes every active zone that is not suspended again with a higher serial. The file of a
+primary that bind cannot open is written again from the database before the primary is taken out
+of the index; one that bind refuses after that leaves the index as before. Without
 `--with-secret-key` the wrapped data key of the dump is kept when this host's `secret.key` opens
 it and dropped otherwise, so a restore on another host boots with a new data key while the sealed
 values of the dump do not open; the instance key, sealed under that data key, is dropped with it, so

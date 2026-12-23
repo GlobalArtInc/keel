@@ -208,6 +208,7 @@ pub async fn load(
     dir: &Path,
     tables: &[BackupTable],
     file_key: Option<&Key>,
+    forget: &[(String, String)],
 ) -> Result<Loaded, BackupError> {
     let mut held = acquire(db).await?;
     let conn: &mut PgConnection = &mut held;
@@ -215,7 +216,7 @@ pub async fn load(
         .execute(&mut *conn)
         .await
         .map_err(sql("begin the restore"))?;
-    let loaded = copy_all_in(conn, dir, tables, file_key).await;
+    let loaded = copy_all_in(conn, dir, tables, file_key, forget).await;
     match loaded {
         Ok(loaded) => {
             sqlx::query(COMMIT)
@@ -236,6 +237,7 @@ async fn copy_all_in(
     dir: &Path,
     tables: &[BackupTable],
     file_key: Option<&Key>,
+    forget: &[(String, String)],
 ) -> Result<Loaded, BackupError> {
     let schema: String = sqlx::query(SCHEMA)
         .fetch_one(&mut *conn)
@@ -283,6 +285,11 @@ async fn copy_all_in(
         realign_sequences(conn, &schema, &table.name).await?;
         loaded.push((table.name.clone(), rows));
     }
+    for (table, column) in forget {
+        if existing.contains(table) {
+            forget_column(conn, &schema, table, column).await?;
+        }
+    }
     let products_after = products_of(conn).await?;
     let data_key = reconcile_data_key(conn, file_key).await?;
     Ok(Loaded {
@@ -293,6 +300,25 @@ async fn copy_all_in(
         products_after,
         data_key,
     })
+}
+
+async fn forget_column(
+    conn: &mut PgConnection,
+    schema: &str,
+    table: &str,
+    column: &str,
+) -> Result<(), BackupError> {
+    let statement = format!(
+        "UPDATE {}.{} SET {} = DEFAULT",
+        quote(schema),
+        quote(table),
+        quote(column)
+    );
+    sqlx::query(&statement)
+        .execute(&mut *conn)
+        .await
+        .map_err(sql(&format!("forget {table}.{column}")))?;
+    Ok(())
 }
 
 async fn realign_sequences(
@@ -514,6 +540,86 @@ mod tests {
             column_list(&["id".to_owned(), "title".to_owned()]),
             "\"id\", \"title\""
         );
+    }
+
+    async fn values(db: &DatabaseConnection) -> Vec<String> {
+        use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
+        db.query_all(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT id || ' ' || coalesce(digest, '-') || ' ' || served || ' ' || note FROM probe_zone ORDER BY id",
+        ))
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.try_get_by_index::<String>(0).unwrap())
+        .collect()
+    }
+
+    #[tokio::test]
+    async fn a_forgotten_column_takes_its_default_after_the_load_and_a_refused_one_rolls_the_load_back()
+     {
+        use keel_sdk::sea_orm::ConnectionTrait;
+
+        let test = keel_testkit::TestDatabase::create().await;
+        let mut config = crate::config::Config::parse(None, |_| None).unwrap();
+        config.database = crate::config::DatabaseUrl::parse(test.url()).unwrap();
+        let storage = crate::Storage::connect(&config).await.unwrap();
+        storage.migrate().await.unwrap();
+        let db = storage.db();
+        db.execute_unprepared(
+            "CREATE TABLE probe_zone (id TEXT PRIMARY KEY, digest TEXT, \
+             served BOOLEAN NOT NULL DEFAULT false, note TEXT NOT NULL); \
+             INSERT INTO probe_zone VALUES ('a', 'd1', true, 'kept'), ('b', NULL, true, 'also kept')",
+        )
+        .await
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dumped = write(db, dir.path()).await.unwrap();
+        let pair = |table: &str, column: &str| (table.to_owned(), column.to_owned());
+
+        let loaded = load(
+            db,
+            dir.path(),
+            &dumped.tables,
+            None,
+            &[
+                pair("probe_zone", "digest"),
+                pair("probe_zone", "served"),
+                pair("probe_gone", "digest"),
+            ],
+        )
+        .await
+        .unwrap();
+        assert!(
+            loaded
+                .loaded
+                .iter()
+                .any(|(table, rows)| table == "probe_zone" && *rows == 2)
+        );
+        assert_eq!(values(db).await, ["a - false kept", "b - false also kept"]);
+
+        db.execute_unprepared("UPDATE probe_zone SET note = 'changed' WHERE id = 'a'")
+            .await
+            .unwrap();
+        let error = load(
+            db,
+            dir.path(),
+            &dumped.tables,
+            None,
+            &[pair("probe_zone", "digest"), pair("probe_zone", "note")],
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(&error, BackupError::Database { step, .. } if step == "forget probe_zone.note"),
+            "{error}"
+        );
+        assert_eq!(
+            values(db).await,
+            ["a - false changed", "b - false also kept"]
+        );
+        storage.close().await.unwrap();
+        test.finish().await;
     }
 
     #[test]

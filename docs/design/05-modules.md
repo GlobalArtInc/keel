@@ -967,8 +967,15 @@ function attribute ([06-host.md](06-host.md)).
   the state of an attach hook but never on the one of a start hook, because `keel backup` runs
   the attach hooks and the sources without starting any module. `keel restore` runs no attach
   hook, so the `restore` hook gets the configuration sections only, and no module registers a
-  restore hook with host needs today. The freeze refuses a name without its module's prefix and
-  one claimed by two modules. The kernel
+  restore hook with host needs today. `.forget(table, column)`, repeatable, names a column that
+  describes the state of the machine rather than data, such as the digest of a file written on
+  this host: the restore sets it to its default from the schema (`SET column = DEFAULT`, so `NULL`
+  for a column without one) in its own transaction, after every table is loaded and before the
+  commit, for the sources of the modules the restore loads; a table missing from the schema is
+  skipped, and a `NOT NULL` column without a default fails and rolls back the whole restore. The
+  freeze refuses a name without its module's prefix, one claimed by two modules, a forgotten table
+  or column whose name is not lowercase ascii letters, digits and underscores, and a forgotten
+  table that does not carry the module's prefix (`dns_zone` for `dns`). The kernel
   provides `dyn Backups` as a platform service, so the module reaches the archive writer without
   depending on the kernel. The archive has one target, the local directory
   `<data_dir>/backups/`. The S3 target and the crate `keel-storage` were moved to M5 with

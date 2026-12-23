@@ -103,6 +103,12 @@ enum Healed {
     Failed(KeelError),
 }
 
+#[derive(Default)]
+struct Healing {
+    excluded: HashSet<String>,
+    rewritten: HashSet<String>,
+}
+
 #[derive(Clone, Copy)]
 enum Cause {
     Change,
@@ -202,13 +208,13 @@ impl BindProvider {
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin);
-        let mut excluded = HashSet::new();
+        let mut healing = Healing::default();
         loop {
             let sources = primary::sources(db, attached.cipher.as_ref()).await?;
             let Err(error) = replicas(attached, &host, db, &sources, at, removed).await else {
                 return Ok(());
             };
-            match exclude(attached, &host, db, at, error, &mut excluded).await? {
+            match exclude(attached, &host, db, at, error, &mut healing).await? {
                 Healed::Retry => {}
                 Healed::Failed(error) => return Err(error),
             }
@@ -269,7 +275,7 @@ impl BindProvider {
             return Ok(Reapplied::Done);
         }
         let host = attached.host.on(origin);
-        let mut excluded = HashSet::new();
+        let mut healing = Healing::default();
         let rendered = loop {
             let error = match render(attached, &host, db, &current).await {
                 Ok(digest) => break Ok(digest),
@@ -277,7 +283,7 @@ impl BindProvider {
                 Err(error) => error,
             };
             let at = attached.clock.now();
-            match exclude(attached, &host, db, at, error, &mut excluded).await? {
+            match exclude(attached, &host, db, at, error, &mut healing).await? {
                 Healed::Retry => {}
                 Healed::Failed(error) => break Err(error),
             }
@@ -411,13 +417,13 @@ async fn settled(attached: &Attached, host: &Host<'_>, db: &Db) -> Result<()> {
 }
 
 async fn healed(attached: &Attached, host: &Host<'_>, db: &Db) -> Result<()> {
-    let mut excluded = HashSet::new();
+    let mut healing = Healing::default();
     loop {
         let Err(error) = settled(attached, host, db).await else {
             return Ok(());
         };
         let at = attached.clock.now();
-        match exclude(attached, host, db, at, error, &mut excluded).await? {
+        match exclude(attached, host, db, at, error, &mut healing).await? {
             Healed::Retry => {}
             Healed::Failed(error) => return Err(error),
         }
@@ -430,25 +436,53 @@ async fn exclude(
     db: &Db,
     at: DateTime<Utc>,
     error: KeelError,
-    excluded: &mut HashSet<String>,
+    healing: &mut Healing,
 ) -> Result<Healed> {
     let mut error = error;
     loop {
         let sources = primary::sources(db, attached.cipher.as_ref()).await?;
         let error_of = masked(&sources, error);
         let mut found = false;
+        let mut rewrote = false;
         for source in sources.iter().filter(|source| source.served) {
-            if excluded.contains(&source.id) {
+            if healing.excluded.contains(&source.id) {
                 continue;
             }
-            if let Some(detail) = blame(&error_of, source) {
-                refused(db, source, &error_of, &detail, at, DISOWNED).await?;
-                excluded.insert(source.id.clone());
-                found = true;
+            let Some(detail) = blame(&error_of, source) else {
+                continue;
+            };
+            let mut again = None;
+            if healing.rewritten.insert(source.id.clone()) {
+                match primary_file(attached, host, source).await {
+                    Ok(()) => {
+                        rewrote = true;
+                        continue;
+                    }
+                    Err(failed) => {
+                        let failed = masked(&sources, failed);
+                        if blame(&failed, source).is_none() && !checked(&failed) {
+                            return Ok(Healed::Failed(failed));
+                        }
+                        again = Some(failed);
+                    }
+                }
             }
+            let own = again
+                .as_ref()
+                .and_then(|failed| blame(failed, source).map(|own| (failed, own)));
+            match own {
+                Some((failed, own)) => refused(db, source, failed, &own, at, DISOWNED).await?,
+                None => refused(db, source, &error_of, &detail, at, DISOWNED).await?,
+            }
+            healing.excluded.insert(source.id.clone());
+            found = true;
         }
         if !found {
-            return Ok(Healed::Failed(error_of));
+            return Ok(if rewrote {
+                Healed::Retry
+            } else {
+                Healed::Failed(error_of)
+            });
         }
         let servers = secondary::servers(db).await?;
         let active: Vec<&Server> = servers.iter().filter(|server| server.active).collect();
@@ -770,6 +804,10 @@ fn masked(sources: &[Source], error: KeelError) -> KeelError {
         .iter()
         .filter_map(|source| source.key.as_ref())
         .fold(error, |error, key| key.secret.redact(error))
+}
+
+fn checked(error: &KeelError) -> bool {
+    error.params().get("detail").is_some_and(Value::is_string)
 }
 
 fn blame(error: &KeelError, source: &Source) -> Option<String> {

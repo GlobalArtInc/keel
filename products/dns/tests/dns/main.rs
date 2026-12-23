@@ -6,6 +6,7 @@ mod named;
 mod records;
 mod replicas;
 mod report;
+mod restore;
 mod secondary;
 mod stats;
 mod support;

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use keel_sdk::BackupSource;
 use keel_sdk::runtime::{Contributions, Services};
 use keel_sdk::sea_orm::DatabaseConnection;
 use keel_sdk::system::BackupManifest;
@@ -214,12 +215,18 @@ impl Restore {
         &self,
         db: &DatabaseConnection,
         file_key: Option<&Key>,
+        contributions: &Contributions,
     ) -> Result<dump::Loaded, BackupError> {
+        let forget: Vec<(String, String)> = contributions
+            .of::<BackupSource>()
+            .flat_map(|source| source.forgotten().iter().cloned())
+            .collect();
         dump::load(
             db,
             &self.staging.join(archive::DB_DIR),
             &self.manifest.tables,
             file_key,
+            &forget,
         )
         .await
     }
