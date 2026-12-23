@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 
 use keel::prelude::*;
@@ -14,7 +14,7 @@ use crate::drop::hex;
 use crate::functions::Logins;
 use crate::intake::{KIND_REPLICA, KIND_USER, KIND_ZONE, shown};
 use crate::plan;
-use crate::problem::Stored;
+use crate::problem::{self, Stored};
 use crate::secret;
 use crate::zone::Severity;
 
@@ -26,7 +26,7 @@ pub(crate) const ERROR_NOT_PLANNED: &str = "import.error.not_planned";
 pub(crate) const ERROR_RUN_CLOSED: &str = "import.error.run_closed";
 const ERROR_RECORDS_REFUSED: &str = "import.error.records_refused";
 pub(crate) const ERROR_TARGET_GONE: &str = "import.error.target_gone";
-const ERROR_APPLIED_UNREADABLE: &str = "import.error.applied_unreadable";
+pub(crate) const ERROR_APPLIED_UNREADABLE: &str = "import.error.applied_unreadable";
 pub(crate) const RECORD_REFUSED: &str = "import.record.refused";
 pub(crate) const RECORD_KEPT: &str = "import.record.kept";
 pub(crate) const ADDRESS_INVALID: &str = "import.user.address_invalid";
@@ -63,6 +63,7 @@ const PASSWORD_SET: &str = "auth.password.set";
 const ADDRESS_SET: &str = "auth.address.set";
 const ZONE_ADOPT: &str = "dns.zone.adopt";
 pub(crate) const ZONE_HOLD: &str = "dns.zone.hold";
+const FUNCTION_NOT_FOUND: &str = "keel.error.function_not_found";
 const ZONE_EDIT: &str = "dns.zone.edit";
 const RECORD_CREATE: &str = "dns.record.create";
 const RECORD_GET: &str = "dns.record.get";
@@ -77,6 +78,7 @@ const SECRET_KIND: &str = "login";
 const ADDRESS_MIN: usize = 3;
 const ADDRESS_MAX: usize = 254;
 const PAGE: u64 = 200;
+const DELETED_AT_ONCE: usize = 1000;
 const ID_MAX: u32 = 64;
 const KEY_MAX: u32 = 256;
 const SAVEPOINT: &str = "SAVEPOINT import_record";
@@ -84,11 +86,12 @@ const RELEASE: &str = "RELEASE SAVEPOINT import_record";
 const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT import_record";
 const RUN_ROW: &str = "SELECT source_id, state, kind, options FROM import_run WHERE id = $1";
 const OBJECT: &str = "SELECT id, source_id, kind, name, parent_key, planned_name, payload, action, \
-     state, target_id, applied, run_id FROM import_object WHERE id = $1 FOR UPDATE";
+     state, target_id, applied, run_id, problems FROM import_object WHERE id = $1 FOR UPDATE";
 const PARENT: &str = "SELECT name, action, state, target_id FROM import_object \
      WHERE source_id = $1 AND kind = 'user' AND source_key = $2";
 const APPLIED: &str = "UPDATE import_object SET target_id = $2, applied = $3, \
-     applied_digest = digest, created_by_run = CASE WHEN $7::boolean THEN $4 ELSE created_by_run END, \
+     applied_digest = CASE WHEN kind = 'user' AND applied IS NOT NULL AND applied_digest IS NOT NULL \
+        THEN applied_digest ELSE digest END, created_by_run = CASE WHEN $7::boolean THEN $4 ELSE created_by_run END, \
      run_id = $4, state = 'applied', error = NULL, error_params = NULL, run_problems = $5, \
      updated_at = $6 WHERE id = $1";
 const FAILED: &str = "UPDATE import_object SET state = 'failed', run_id = $2, error = $3, \
@@ -400,6 +403,8 @@ pub(crate) struct AccountHere {
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 struct PrincipalHere {
     id: String,
+    #[serde(default)]
+    origin: Option<String>,
     external_id: Option<String>,
 }
 
@@ -502,6 +507,7 @@ struct ObjectRow {
     target: Option<String>,
     applied: Option<Value>,
     run: Option<String>,
+    problems: Value,
 }
 
 impl ObjectRow {
@@ -519,6 +525,7 @@ impl ObjectRow {
             target: row.try_get("", "target_id")?,
             applied: row.try_get("", "applied")?,
             run: row.try_get("", "run_id")?,
+            problems: row.try_get("", "problems")?,
         })
     }
 
@@ -630,7 +637,9 @@ pub(crate) async fn lookup<P, T: DeserializeOwned>(
 ) -> Result<Option<T>> {
     match call.invoke(func, params).await {
         Ok(answer) => Ok(Some(serde_json::from_value(answer)?)),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) if error.code() == ErrorCode::NotFound && error.key() != FUNCTION_NOT_FOUND => {
+            Ok(None)
+        }
         Err(error) => Err(error),
     }
 }
@@ -802,24 +811,37 @@ async fn user(target: &Target<'_>) -> Result<Outcome> {
     })
 }
 
-async fn principal_of(call: &Call<Pick>, origin: &str, external: &str) -> Result<Option<String>> {
+async fn principal_of(
+    call: &Call<Pick>,
+    account: &str,
+    origin: &str,
+    external: &str,
+) -> Result<Option<String>> {
+    let mine = |row: &PrincipalHere| {
+        row.origin.as_deref() == Some(origin) && row.external_id.as_deref() == Some(external)
+    };
+    let here = json!([{ "key": "accountId", "value": account }]);
+    if let Some(found) = principal_found(call, here, &mine).await? {
+        return Ok(Some(found));
+    }
+    let anywhere = json!([{ "key": "origin", "value": origin }]);
+    principal_found(call, anywhere, &mine).await
+}
+
+async fn principal_found(
+    call: &Call<Pick>,
+    filters: Value,
+    mine: &impl Fn(&PrincipalHere) -> bool,
+) -> Result<Option<String>> {
     let mut page = 1_u64;
     loop {
         let listed: Listed<PrincipalHere> = invoke(
             call,
             PRINCIPAL_LIST,
-            json!({
-                "page": page,
-                "pageSize": PAGE,
-                "filters": [{ "key": "origin", "value": origin }],
-            }),
+            json!({ "page": page, "pageSize": PAGE, "filters": filters }),
         )
         .await?;
-        let found = listed
-            .data
-            .iter()
-            .find(|row| row.external_id.as_deref() == Some(external));
-        if let Some(row) = found {
+        if let Some(row) = listed.data.iter().find(|row| mine(row)) {
             return Ok(Some(row.id.clone()));
         }
         if listed.data.is_empty() || page.saturating_mul(PAGE) >= listed.total {
@@ -875,7 +897,13 @@ async fn user_update(target: &Target<'_>) -> Result<Outcome> {
         }
     };
     let mut problems = Vec::new();
-    let existing = principal_of(call, &identity.origin, &identity.external_id).await?;
+    let existing = principal_of(
+        call,
+        &account.to_string(),
+        &identity.origin,
+        &identity.external_id,
+    )
+    .await?;
     let (principal, principal_created) = match existing {
         Some(id) => {
             let created = previous.as_ref().is_some_and(|previous| {
@@ -1015,7 +1043,48 @@ fn matched(left: &[&str], right: &[&str]) -> Vec<bool> {
         .collect()
 }
 
-pub(crate) fn record_changes(records: Value, applied: Value) -> Result<(u64, u64)> {
+pub(crate) struct Losses {
+    all: bool,
+    named: HashSet<(String, String)>,
+}
+
+impl Losses {
+    pub(crate) fn of(problems: &Value) -> Self {
+        let mut losses = Self {
+            all: false,
+            named: HashSet::new(),
+        };
+        for found in problems.as_array().into_iter().flatten() {
+            let key = found.get("key").and_then(Value::as_str).unwrap_or_default();
+            if problem::LOSSES_ALL.contains(&key) {
+                losses.all = true;
+            }
+            let record = found.get("record");
+            let field = |name: &str| record.and_then(|record| record.get(name)?.as_str());
+            if let (Some(name), Some(kind)) = (field("name"), field("type")) {
+                losses
+                    .named
+                    .insert((name.to_lowercase(), kind.to_uppercase()));
+            }
+        }
+        losses
+    }
+
+    fn covers(&self, zone: &str, entry: &AppliedRecord) -> bool {
+        self.all
+            || self.named.contains(&(
+                problem::full_name(&entry.name, zone).to_lowercase(),
+                entry.kind.to_uppercase(),
+            ))
+    }
+}
+
+pub(crate) fn record_changes(
+    records: Value,
+    applied: Value,
+    zone: &str,
+    losses: &Losses,
+) -> Result<(u64, u64)> {
     let records: Vec<RecordPayload> = serde_json::from_value(records)?;
     let Applied::Zone(applied) = serde_json::from_value(applied)? else {
         return Err(KeelError::internal(ERROR_APPLIED_UNREADABLE));
@@ -1030,10 +1099,12 @@ pub(crate) fn record_changes(records: Value, applied: Value) -> Result<(u64, u64
     let unmatched = |found: Vec<bool>| {
         u64::try_from(found.into_iter().filter(|kept| !kept).count()).unwrap_or(u64::MAX)
     };
-    Ok((
-        unmatched(matched(&wanted, &held)),
-        unmatched(matched(&held, &wanted)),
-    ))
+    let removed = matched(&held, &wanted)
+        .into_iter()
+        .zip(&applied.records)
+        .map(|(kept, entry)| kept || losses.covers(zone, entry))
+        .collect();
+    Ok((unmatched(matched(&wanted, &held)), unmatched(removed)))
 }
 
 async fn zone(target: &Target<'_>) -> Result<Outcome> {
@@ -1119,8 +1190,9 @@ async fn zone_update(target: &Target<'_>) -> Result<Outcome> {
     let mut problems = Vec::new();
     let mut kept = Vec::with_capacity(previous.records.len());
     let mut doomed = Vec::new();
+    let losses = Losses::of(&object.problems);
     for (entry, stays) in previous.records.into_iter().zip(still) {
-        if stays {
+        if stays || losses.covers(&payload.unicode, &entry) {
             kept.push(entry);
             continue;
         }
@@ -1140,8 +1212,8 @@ async fn zone_update(target: &Target<'_>) -> Result<Outcome> {
             _ => {}
         }
     }
-    if !doomed.is_empty() {
-        invoke::<_, Value>(call, RECORD_DELETE, json!({ "ids": doomed })).await?;
+    for portion in doomed.chunks(DELETED_AT_ONCE) {
+        invoke::<_, Value>(call, RECORD_DELETE, json!({ "ids": portion })).await?;
     }
     let fresh: Vec<(&RecordPayload, String)> = payload
         .records
@@ -1505,7 +1577,22 @@ mod tests {
             record("192.0.2.1"),
             record("192.0.2.2")
         ]);
-        assert_eq!(record_changes(records, applied).expect("counts"), (2, 1));
+        let none = Losses::of(&json!([]));
+        assert_eq!(
+            record_changes(records.clone(), applied.clone(), "example.org", &none).expect("counts"),
+            (2, 1)
+        );
+        let lost = Losses::of(&json!([{ "key": "import.zone.record_type_unsupported",
+            "record": { "name": "example.org", "type": "a", "value": "x" } }]));
+        assert_eq!(
+            record_changes(records.clone(), applied.clone(), "example.org", &lost).expect("counts"),
+            (2, 0)
+        );
+        let damaged = Losses::of(&json!([{ "key": "import.zone.records_unreadable" }]));
+        assert_eq!(
+            record_changes(records, applied, "example.org", &damaged).expect("counts"),
+            (2, 0)
+        );
     }
 
     #[test]

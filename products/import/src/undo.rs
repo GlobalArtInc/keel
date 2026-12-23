@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -9,12 +10,11 @@ use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, CallerOptions};
 use keel::sdk::task::{CANCELLED_KEY, TaskHandle};
 use keel::sdk::tokio;
-use keel::types::{ErrorCode, TaskState};
+use keel::types::TaskState;
 
 use crate::apply::{
-    self, ACCOUNT_DELETING, AccountHere, Applied, Failing, Listed, Marked, PRIMARY_HOLD,
-    PrimaryHere, RecordHere, ReplicaApplied, ReplicaHere, UserApplied, ZONE_HOLD, ZoneApplied,
-    ZoneHere, lookup,
+    self, Applied, Failing, Listed, Marked, PRIMARY_HOLD, PrimaryHere, RecordHere, ReplicaApplied,
+    ReplicaHere, UserApplied, ZONE_HOLD, ZoneApplied, ZoneHere, lookup,
 };
 use crate::functions::CLASS;
 use crate::intake::{KIND_REPLICA, KIND_USER, KIND_ZONE, shown};
@@ -35,11 +35,54 @@ const WHAT_ZONE: &str = "import.undo.what.zone";
 const WHAT_TEMPLATE: &str = "import.undo.what.template";
 const WHAT_HOSTING_USER: &str = "import.undo.what.hosting_user";
 const WHAT_MAIL_DOMAIN: &str = "import.undo.what.mail_domain";
+const WHAT_SITE: &str = "import.undo.what.site";
+const WHAT_DATABASE: &str = "import.undo.what.database";
+const WHAT_FTP_LOGIN: &str = "import.undo.what.ftp_login";
+const WHAT_CERTIFICATE: &str = "import.undo.what.certificate";
+const WHAT_BACKUP: &str = "import.undo.what.backup";
+const WHAT_SERVICE: &str = "import.undo.what.service";
+const WHAT_OTHER: &str = "import.undo.what.other";
+pub const TRACES: [&str; 9] = [
+    "auth_grant",
+    "auth_session",
+    "auth_token",
+    "dns_account",
+    "notify_message",
+    "notify_problem",
+    "settings_value",
+    "webhook_delivery",
+    "webhook_subscription",
+];
+pub const WORDS: [(&str, &str); 16] = [
+    ("dns_record", WHAT_ZONE),
+    ("dns_service", WHAT_SERVICE),
+    ("dns_template", WHAT_TEMPLATE),
+    ("dns_zone", WHAT_ZONE),
+    ("hosting_backup", WHAT_BACKUP),
+    ("hosting_backup_schedule", WHAT_BACKUP),
+    ("hosting_certificate", WHAT_CERTIFICATE),
+    ("hosting_database", WHAT_DATABASE),
+    ("hosting_database_user", WHAT_DATABASE),
+    ("hosting_ftp_user", WHAT_FTP_LOGIN),
+    ("hosting_mail_domain", WHAT_MAIL_DOMAIN),
+    ("hosting_mailbox", WHAT_MAIL_DOMAIN),
+    ("hosting_site", WHAT_SITE),
+    ("hosting_site_service", WHAT_SERVICE),
+    ("hosting_user", WHAT_HOSTING_USER),
+    ("svc_service", WHAT_SERVICE),
+];
 const ERROR_ACCOUNT_LEFT: &str = "import.error.account_left";
 const ERROR_INLINE: &str = "import.error.inline";
 const ERROR_RUN_GONE: &str = "import.error.run_gone";
 #[cfg(test)]
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 18] = [
+    WHAT_SITE,
+    WHAT_DATABASE,
+    WHAT_FTP_LOGIN,
+    WHAT_CERTIFICATE,
+    WHAT_BACKUP,
+    WHAT_SERVICE,
+    WHAT_OTHER,
     ZONE_CHANGED,
     REPLICA_CHANGED,
     ACCOUNT_IN_USE,
@@ -52,24 +95,15 @@ const KEYS: [&str; 11] = [
     WHAT_MAIL_DOMAIN,
     ERROR_ACCOUNT_LEFT,
 ];
-const FUNCTION_NOT_FOUND: &str = "keel.error.function_not_found";
 const UNSIGNED: &str = "unsigned";
-const ACCOUNT_GET: &str = "keel.account.get";
-const ACCOUNT_LIST: &str = "keel.account.list";
 const ACCOUNT_DELETE: &str = "keel.account.delete";
-const PRINCIPAL_LIST: &str = "keel.principal.list";
-const ZONE_LIST: &str = "dns.zone.list";
+const ACCOUNT_HOLD: &str = "keel.account.hold";
 const ZONE_DELETE: &str = "dns.zone.delete";
 const RECORD_LIST: &str = "dns.record.list";
 const RECORD_PARENT: &str = "zone_id";
-const TEMPLATE_LIST: &str = "dns.template.list";
 const REPLICA_GET: &str = "dns.replica.get";
 const REPLICA_DELETE: &str = "dns.replica.delete";
 const PRIMARY_DELETE: &str = "dns.primary.delete";
-const HOSTING_USER_LIST: &str = "hosting.user.list";
-const MAIL_DOMAIN_LIST: &str = "hosting.mail.domain.list";
-const ACCOUNT_FILTER: &str = "accountId";
-const PARENT_FILTER: &str = "parentId";
 const PAGE: u64 = 200;
 const ID_MAX: u32 = 64;
 const LOOK: Duration = Duration::from_secs(1);
@@ -93,10 +127,6 @@ const UNDO_PREFIX: &str = "import.undo.";
 
 fn statement(sql: &str, values: Vec<SqlValue>) -> Statement {
     Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
-}
-
-fn absent(error: &KeelError) -> bool {
-    error.key() == FUNCTION_NOT_FOUND || error.code() == ErrorCode::License
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -178,9 +208,14 @@ struct RecordRow {
 }
 
 #[derive(Deserialize)]
-#[serde(crate = "keel::sdk::serde")]
-struct Row {
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct AccountHeld {
     id: String,
+    origin: Option<String>,
+    external_id: Option<String>,
+    principals: Vec<String>,
+    children: u64,
+    holds: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -231,55 +266,24 @@ async fn invoke<P, T: DeserializeOwned>(call: &Call<P>, func: &str, params: Valu
     apply::invoke(call, func, params).await
 }
 
-async fn listed<P>(
-    call: &Call<P>,
-    func: &str,
-    filters: Value,
-    scope: Value,
-    page: u64,
-) -> Result<Option<Listed<Value>>> {
-    let params = json!({ "page": page, "pageSize": PAGE, "filters": filters, "scope": scope });
-    match call.invoke(func, params).await {
-        Ok(answer) => Ok(Some(serde_json::from_value(answer)?)),
-        Err(error) if absent(&error) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-async fn every<P, T: DeserializeOwned>(
-    call: &Call<P>,
-    func: &str,
-    filters: Value,
-    scope: Value,
-) -> Result<Option<Vec<T>>> {
+async fn records_of(call: &Call<Step>, zone: &str) -> Result<Vec<RecordRow>> {
     let mut found = Vec::new();
     let mut page = 1_u64;
     loop {
-        let Some(listed) = listed(call, func, filters.clone(), scope.clone(), page).await? else {
-            return Ok(None);
-        };
+        let params = json!({
+            "page": page,
+            "pageSize": PAGE,
+            "filters": [],
+            "scope": { RECORD_PARENT: zone },
+        });
+        let listed: Listed<RecordRow> = invoke(call, RECORD_LIST, params).await?;
         let empty = listed.data.is_empty();
-        for row in listed.data {
-            found.push(serde_json::from_value(row)?);
-        }
+        found.extend(listed.data);
         if empty || page.saturating_mul(PAGE) >= listed.total {
-            return Ok(Some(found));
+            return Ok(found);
         }
         page += 1;
     }
-}
-
-async fn any_of<P>(call: &Call<P>, func: &str, key: &str, account: &str) -> Result<bool> {
-    let filters = json!([{ "key": key, "value": account }]);
-    Ok(listed(call, func, filters, json!({}), 1)
-        .await?
-        .is_some_and(|found| found.total > 0 || !found.data.is_empty()))
-}
-
-async fn records_of(call: &Call<Step>, zone: &str) -> Result<Vec<RecordRow>> {
-    every(call, RECORD_LIST, json!([]), json!({ RECORD_PARENT: zone }))
-        .await?
-        .ok_or_else(|| KeelError::not_found(FUNCTION_NOT_FOUND).param("function", RECORD_LIST))
 }
 
 async fn same_zone(call: &Call<Step>, applied: &ZoneApplied, here: &ZoneHere) -> Result<bool> {
@@ -355,39 +359,32 @@ async fn replica_undo(
     Ok((verdict, kept))
 }
 
-async fn in_use(
-    call: &Call<Step>,
-    applied: &UserApplied,
-    account: &str,
-) -> Result<Option<&'static str>> {
-    if any_of(call, ACCOUNT_LIST, PARENT_FILTER, account).await? {
-        return Ok(Some(WHAT_ACCOUNT));
+fn in_use(applied: &UserApplied, held: &AccountHeld) -> Option<&'static str> {
+    if held.children > 0 {
+        return Some(WHAT_ACCOUNT);
     }
-    let filters = json!([{ "key": ACCOUNT_FILTER, "value": account }]);
-    let principals: Vec<Row> = every(call, PRINCIPAL_LIST, filters, json!({}))
-        .await?
-        .unwrap_or_default();
     let own = applied
         .principal
         .as_deref()
         .filter(|_| applied.principal_created);
-    if principals
+    if held
+        .principals
         .iter()
-        .any(|principal| Some(principal.id.as_str()) != own)
+        .any(|principal| Some(principal.as_str()) != own)
     {
-        return Ok(Some(WHAT_LOGIN));
+        return Some(WHAT_LOGIN);
     }
-    for (func, what) in [
-        (ZONE_LIST, WHAT_ZONE),
-        (TEMPLATE_LIST, WHAT_TEMPLATE),
-        (HOSTING_USER_LIST, WHAT_HOSTING_USER),
-        (MAIL_DOMAIN_LIST, WHAT_MAIL_DOMAIN),
-    ] {
-        if any_of(call, func, ACCOUNT_FILTER, account).await? {
-            return Ok(Some(what));
-        }
-    }
-    Ok(None)
+    held.holds
+        .iter()
+        .find(|table| !TRACES.contains(&table.as_str()))
+        .map(|table| word_of(table))
+}
+
+fn word_of(table: &str) -> &'static str {
+    WORDS
+        .iter()
+        .find(|(known, _)| *known == table)
+        .map_or(WHAT_OTHER, |(_, word)| word)
 }
 
 async fn delete_account(call: &Call<Step>, account: &str) -> Result<Verdict> {
@@ -402,8 +399,8 @@ async fn user_undo(
     source_key: &str,
     settle: bool,
 ) -> Result<Verdict> {
-    let found: Option<AccountHere> =
-        lookup(call, ACCOUNT_GET, json!({ "id": applied.account })).await?;
+    let found: Option<AccountHeld> =
+        lookup(call, ACCOUNT_HOLD, json!({ "id": applied.account })).await?;
     let Some(found) = found else {
         return Ok(Verdict::Gone);
     };
@@ -416,10 +413,7 @@ async fn user_undo(
     if !ours || !applied.account_created {
         return Ok(Verdict::Forgotten);
     }
-    if found.state == ACCOUNT_DELETING {
-        return delete_account(call, &found.id).await;
-    }
-    if let Some(what) = in_use(call, applied, &found.id).await? {
+    if let Some(what) = in_use(applied, &found) {
         return Ok(Verdict::Kept(ACCOUNT_IN_USE, Some(what)));
     }
     delete_account(call, &found.id).await
@@ -641,6 +635,7 @@ struct Undoer<'a> {
     task: TaskHandle,
     caller: Arc<dyn Caller>,
     source: String,
+    deleting: AtomicBool,
 }
 
 enum Settled {
@@ -696,6 +691,7 @@ impl Undoer<'_> {
             });
         }
         let pending = resumed.and_then(|checkpoint| checkpoint.deleting);
+        self.deleting.store(pending.is_some(), Ordering::SeqCst);
         self.task
             .checkpoint(&Checkpoint {
                 run: run.clone(),
@@ -727,6 +723,7 @@ impl Undoer<'_> {
                 ending,
                 error,
                 params,
+                deleting: self.deleting.load(Ordering::SeqCst),
             },
         )
         .await
@@ -816,6 +813,7 @@ impl Undoer<'_> {
     }
 
     async fn deleted(&self, run: &str, object: &str, task: Id) -> Result<Settled> {
+        self.deleting.store(true, Ordering::SeqCst);
         self.task
             .checkpoint(&Checkpoint {
                 run: run.to_owned(),
@@ -847,6 +845,7 @@ impl Undoer<'_> {
                 deleting: None,
             })
             .await?;
+        self.deleting.store(false, Ordering::SeqCst);
         Ok(settled)
     }
 
@@ -969,6 +968,7 @@ pub(crate) fn undo() -> FunctionDef {
                 task: task.clone(),
                 caller: call.require::<dyn Caller>()?,
                 source: call.params().source.to_string(),
+                deleting: AtomicBool::new(false),
             };
             undoer.go().await
         })

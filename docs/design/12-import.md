@@ -332,8 +332,12 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   with warning `import.record.kept` when it was changed by hand, forgotten when it is gone; a
   payload record that `applied` does not hold is created as on creation (refusals are warnings, and
   all of them refused does not fail an update); a record that `applied` holds is not touched, even
-  when it was changed or deleted here by hand. Deletions come before creations (a CNAME may
-  replace an A). The update of a zone first calls the internal `dns.zone.hold {id}`, which locks
+  when it was changed or deleted here by hand. A record missing from the new archive because it
+  could not be carried is not taken for deleted at the source: when the intake of the zone
+  reported damaged rows (`import.zone.records_unreadable`) or cut its list of problems, no entry of
+  `applied` is deleted; a record the normaliser did not carry keeps the entries of the same name
+  and type. Deletions come before creations (a CNAME may replace an A) and go in portions of 1000
+  ids. The update of a zone first calls the internal `dns.zone.hold {id}`, which locks
   the row of the zone the way every write of a record or of the zone does, changes nothing and
   answers its account, SOA and DNSSEC state; every read and write of the update comes after it in
   the same transaction, so a change made by hand meanwhile is either seen or waits for the update.
@@ -442,7 +446,7 @@ Functions (all `Level::Admin`, `.unowned()`, i18n `import.*` in en and ru):
 | `import.object.get` | get | one row with all its changes, and the value of a record that is not carried; the old name servers of a zone are a line of their own here and not in the list |
 | `import.object.choose`, `.rename` | action, form | `choice` of a group of rows (`import`, `skip`), and the login of one user (`rename`); both refresh the plan in the same transaction |
 | `import.run` | action → task, resumable, class `import`, mode read (it holds no transaction of its own; a read-only token is refused by hand with `keel.error.token_read_only`, as `dns.primary.sync` does), confirmation "nothing changes on the other panel" | `{source}`; the options come from the current snapshot. Opens the run through the internal `import.run.open` (lock of the source, refuse a run that goes, close dead ones, refresh the plan, insert `running` with the task id, the options and the planned count; nothing planned is conflict `import.error.nothing_to_run`), checkpoints the run id, then applies every row planned `create` or `update` (also those a former run failed): users parents first, zones, secondary zones, by position. One object = one call of the internal `import.apply` through the hidden `Caller` (own transaction, as the administrator who started the run, as `dns.primary.sync` calls `dns.primary.apply`); a refusal is written by the internal `import.object.fail` in a transaction of its own. Progress "zone example.org (12 of 40)", one log line per object ("applied" or "updated"). A cancel closes the run `cancelled` at the next object; a resume of the same task continues its run (a run it closed `cancelled` on drain goes on) and skips the rows this run applied or failed. A failure that is not about the object (the database, `import.object.fail` itself) closes the run `interrupted` with its reason and leaves the other rows alone. The internal `import.run.close` refreshes the plan, stores the counts and the state: `done` without failures, else `partial` |
-| `import.apply` | internal write | one object, under the lock of the source row and then the object row: the run must be `running`, the row still planned `create`, or planned `update` and not applied by this run (see §5 for zones and secondary zones). A user planned `update` reads its account with `keel.account.get` (it must carry the origin and external id of the row) and its principal with `keel.principal.list` and writes nothing to them; only a missing login wanted by the options is created as on creation (with a password under `new_password`), the account fields left out of `keel.principal.upsert`. A user planned `create` is `keel.account.upsert` (kind `user` or `reseller`, under the account of its parent or the root), unless `no_login` `keel.principal.upsert` with the planned login, with `new_password` a password from §4 through `auth.password.set` when both were created here, the e-mail through `auth.address.set` when valid (else warning `import.user.address_invalid`), `keel.account.suspend` last for a suspended one. A zone is `dns.zone.adopt` with the SOA in the owner's account, then `dns.record.create` per record under a savepoint each: a validation, conflict, forbidden or not-found answer rolls the record back and becomes warning `import.record.refused` on a record row with the module's reason; any other error fails the zone, and so does a zone whose records were all refused (`import.error.records_refused` with the count and the reason of the first), which leaves nothing behind. The owner of a user or a zone is the account of its parent row when that row is applied, or planned `update` or `unchanged` with a `target_id`, whichever source applied it; a parent that failed gives `import.error.parent_failed`, one still to be created `import.error.parent_pending`. A secondary zone reuses a primary without a peer whose addresses equal its masters, else `dns.primary.create` (label = first master), then `dns.replica.create`. Writes `target_id`, `applied`, `applied_digest`, `run_problems`, `run_id`, state `applied` and, on creation only, `created_by_run`. `import.object.fail` marks a row failed unless this run applied it |
+| `import.apply` | internal write | one object, under the lock of the source row and then the object row: the run must be `running`, the row still planned `create`, or planned `update` and not applied by this run (see §5 for zones and secondary zones). A user planned `update` reads its account with `keel.account.get` (it must carry the origin and external id of the row) and its principal with `keel.principal.list`, first among the principals of the account (filter `accountId`) and only when none is there over the whole origin, and writes nothing to them; only a missing login wanted by the options is created as on creation (with a password under `new_password`), the account fields left out of `keel.principal.upsert`. A user planned `create` is `keel.account.upsert` (kind `user` or `reseller`, under the account of its parent or the root), unless `no_login` `keel.principal.upsert` with the planned login, with `new_password` a password from §4 through `auth.password.set` when both were created here, the e-mail through `auth.address.set` when valid (else warning `import.user.address_invalid`), `keel.account.suspend` last for a suspended one. A zone is `dns.zone.adopt` with the SOA in the owner's account, then `dns.record.create` per record under a savepoint each: a validation, conflict, forbidden or not-found answer rolls the record back and becomes warning `import.record.refused` on a record row with the module's reason; any other error fails the zone, and so does a zone whose records were all refused (`import.error.records_refused` with the count and the reason of the first), which leaves nothing behind. The owner of a user or a zone is the account of its parent row when that row is applied, or planned `update` or `unchanged` with a `target_id`, whichever source applied it; a parent that failed gives `import.error.parent_failed`, one still to be created `import.error.parent_pending`. A secondary zone reuses a primary without a peer whose addresses equal its masters, else `dns.primary.create` (label = first master), then `dns.replica.create`. Writes `target_id`, `applied`, `applied_digest` (of a user: the digest its account was created or adopted with, kept by later updates, so `import.plan.user.changed` stays), `run_problems`, `run_id`, state `applied` and, on creation only, `created_by_run`. The plan takes a parent as carried when its row is applied with a `target_id`, as the run does, also when the new archive no longer carries it. `import.object.fail` marks a row failed unless this run applied it |
 | `import.run.open`, `.close`, `import.object.fail` | internal write | see `import.run` |
 | `import.run.list`, `.get` | list (child of a source, scope `source_id`), get | runs of a source, newest first: started, result, applied, failed and `started_by`; one run with planned, applied, failed and left, the times and the text of its error |
 | `import.run.secrets` | download | §4 |
@@ -520,11 +524,20 @@ CLI first; screens through the existing renderers in the same steps (descriptors
      the import gave it, else it stays with `import.undo.replica_changed`; a primary the import
      created (`primaryCreated` or in `abandoned`) goes when no secondary zone is left on it, it has
      no peer and still has the addresses of `masters`, else it stays and the task log says so;
-   - an account goes with `keel.account.delete` when the import created it and nothing is left in
-     it that the import did not make: no zone, zone template, hosting user or mail domain, no
-     account inside it, no principal but the one the import created (the lists of the modules, a
-     module not installed has nothing), else it stays with `import.undo.account_in_use`, `reason`
-     naming the first thing found. `keel.account.delete` marks the account and starts its own
+   - an account is first held with the internal `keel.account.hold {id}` of the kernel: it locks
+     the row of the account (a row that refers to it cannot be inserted meanwhile) and answers its
+     state, origin and external id, its principals, the number of its child accounts and `holds`,
+     the names of the tables outside the kernel's own that have a row of the account (every foreign
+     key to `keel_account` from `pg_constraint`, one EXISTS each, identifiers quoted by the
+     database). The undo decides from that answer alone: it deletes the account with
+     `keel.account.delete` when the import created it, it has no child account, no principal but the
+     one the import created and no row in a table outside the short list of traces (sessions,
+     tokens, grants, notifications, problems, settings, webhook subscriptions and deliveries, the
+     DNS settings of the account); else it stays with `import.undo.account_in_use`, `reason` the
+     word of the first table found (zone, zone template, hosting user, site, database, mail domain,
+     FTP login, certificate, backup, service of the billing) or `other data` for a table without a
+     word, so the tables of a product that is switched off keep the account too. The panel tests
+     compare the foreign keys of the full panel with the traces and the words. `keel.account.delete` marks the account and starts its own
      task; the undo checkpoints that task, looks at it every second through `task.get`
      (cancellable) and writes the row when the account is gone; a failed deletion fails the row
      with the reason of that task; a resumed undo waits for an account still `deleting` or deletes
@@ -533,9 +546,10 @@ CLI first; screens through the existing renderers in the same steps (descriptors
    A deleted object (or one deleted here by hand before) turns its row `undone`: `target_id`,
    `applied`, `applied_digest` and `created_by_run` empty, its unread secrets deleted, in the
    transaction of the deletion. A row that stays keeps everything, the reason in `run_problems`
-   as a warning. The plan is refreshed in the closing write of a finished undo (the rows say
-   `create` again); a cancelled or interrupted undo leaves the plan alone, so an account whose
-   deletion is still going is not forgotten. Nothing changes on the other panel.
+   as a warning. A missing function or a licence refusal of a module fails the step, it never
+   counts as gone. The plan is refreshed in the closing write of the undo (the rows say `create`
+   again), of a cancelled or interrupted one too unless the deletion of an account is under way, so
+   that account is not forgotten. Nothing changes on the other panel.
 
 **Cutover, DNS only (stage 1).** Import; compare answers (`hack/import-compare.sh old new <zone…>`:
 `dig +norec` of every name and type of the zone against both servers, the names first from

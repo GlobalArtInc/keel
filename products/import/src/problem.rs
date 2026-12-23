@@ -21,6 +21,7 @@ pub(crate) const RECORDS_UNREADABLE: &str = "import.zone.records_unreadable";
 pub(crate) const MASTERS_TRUNCATED: &str = "import.zone.masters_truncated";
 pub(crate) const MASTERS_UNREADABLE: &str = "import.zone.masters_unreadable";
 pub(crate) const OWNER_UNREADABLE: &str = "import.zone.owner_unreadable";
+pub(crate) const LOSSES_ALL: [&str; 2] = [RECORDS_UNREADABLE, "import.zone.problems_truncated"];
 pub(crate) const CELLS_UNREADABLE: &str = "import.user.cells_unreadable";
 pub(crate) const CELLS_ACTIVE_UNREADABLE: &str = "import.user.cells_active_unreadable";
 pub(crate) const DROPPED_ROWS: &str = "import.dropped.rows";
@@ -90,7 +91,7 @@ fn cut(text: &str) -> String {
     format!("{}\u{2026}", text.get(..end).unwrap_or_default())
 }
 
-fn full_name(relative: &str, zone: &str) -> String {
+pub(crate) fn full_name(relative: &str, zone: &str) -> String {
     if relative == "@" || relative.is_empty() {
         return zone.to_owned();
     }

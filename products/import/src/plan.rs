@@ -26,6 +26,7 @@ const REPLICAS: &str = "dns.replica.list";
 const NAMESERVERS: &str = "dns.zone.nameservers";
 const PAGE: u64 = 200;
 const BATCH: usize = 1000;
+const ZONES_COUNTED: usize = 25;
 pub(crate) const LOGIN_MAX: usize = 64;
 const LOCALHOST: &str = "localhost";
 const ADMINISTRATOR_LEVEL: i64 = 29;
@@ -132,8 +133,8 @@ const TARGET_SET: &str = "set";
 const TARGET_RESET: &str = "reset";
 const STATE_APPLIED: &str = "applied";
 const STATE_FAILED: &str = "failed";
-const RECORDS: &str = "SELECT id, payload->'records' AS records, applied FROM import_object \
-     WHERE source_id = $1 AND id = ANY($2)";
+const RECORDS: &str = "SELECT id, payload->'records' AS records, payload->>'unicode' AS unicode, \
+     applied, problems FROM import_object WHERE source_id = $1 AND id = ANY($2)";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
@@ -214,6 +215,7 @@ struct Row {
     blocked: bool,
     target: Option<String>,
     applied_state: bool,
+    owns: bool,
     same_digest: bool,
     gone: bool,
     level: Option<i64>,
@@ -581,6 +583,7 @@ fn read_row(row: &keel::sdk::sea_orm::QueryResult) -> Result<Row> {
         blocked: row.try_get("", "blocked")?,
         target: row.try_get("", "target_id")?,
         applied_state: state == STATE_APPLIED || (state == STATE_FAILED && has_applied),
+        owns: state == STATE_APPLIED,
         same_digest: row
             .try_get::<Option<bool>>("", "same_digest")?
             .unwrap_or(false),
@@ -737,8 +740,10 @@ impl<'a> Planner<'a> {
             }
             while let Some(next) = chain.pop() {
                 let verdict = self.user(next);
+                let owns = rows[next].owns && rows[next].target.is_some() && applied[next];
                 self.standing[next] = match verdict.action {
                     CREATE | UPDATE | UNCHANGED => Standing::Carried,
+                    _ if owns => Standing::Carried,
                     SKIPPED | BLOCKED => Standing::Refused,
                     _ => Standing::Elsewhere,
                 };
@@ -831,12 +836,12 @@ impl<'a> Planner<'a> {
         let stale = row.applied_state && !here && state.users_listed;
         let recognised = earlier.and_then(|found| found.account.clone());
         let (action, target) = if here && row.applied_state {
+            if !row.same_digest {
+                problems.push(Stored::new(Severity::Info, USER_CHANGED));
+            }
             if login_wanted {
                 (UPDATE, Target::Keep)
             } else {
-                if !row.same_digest {
-                    problems.push(Stored::new(Severity::Info, USER_CHANGED));
-                }
                 (UNCHANGED, Target::Keep)
             }
         } else if earlier.is_some() {
@@ -1087,9 +1092,9 @@ async fn record_changes(
     db: &Db,
     source: &str,
     ids: &[String],
-) -> Result<HashMap<String, (u64, u64)>> {
+) -> Result<HashMap<String, Option<(u64, u64)>>> {
     let mut found = HashMap::with_capacity(ids.len());
-    for chunk in ids.chunks(BATCH) {
+    for chunk in ids.chunks(ZONES_COUNTED) {
         let rows = db
             .query_all(statement(
                 RECORDS,
@@ -1099,13 +1104,16 @@ async fn record_changes(
         for row in rows {
             let records: Option<Value> = row.try_get("", "records")?;
             let applied: Option<Value> = row.try_get("", "applied")?;
-            let (Some(records), Some(applied)) = (records, applied) else {
-                continue;
+            let unicode: Option<String> = row.try_get("", "unicode")?;
+            let problems: Value = row.try_get("", "problems")?;
+            let losses = crate::apply::Losses::of(&problems);
+            let counted = match (records, applied, unicode) {
+                (Some(records), Some(applied), Some(unicode)) => {
+                    crate::apply::record_changes(records, applied, &unicode, &losses).ok()
+                }
+                _ => None,
             };
-            found.insert(
-                row.try_get("", "id")?,
-                crate::apply::record_changes(records, applied)?,
-            );
+            found.insert(row.try_get("", "id")?, counted);
         }
     }
     Ok(found)
@@ -1125,12 +1133,17 @@ pub(crate) async fn refresh<P>(call: &Call<P>, source: &str, options: &Options) 
         .collect();
     let counted = record_changes(tx, source, &updating).await?;
     for (row, verdict) in rows.iter().zip(verdicts.iter_mut()) {
-        if let Some((added, removed)) = counted.get(&row.id) {
-            verdict.problems.push(
+        match counted.get(&row.id) {
+            Some(Some((added, removed))) => verdict.problems.push(
                 Stored::new(Severity::Info, ZONE_UPDATE)
                     .param("added", added)
                     .param("removed", removed),
-            );
+            ),
+            Some(None) => verdict.problems.push(Stored::new(
+                Severity::Warning,
+                crate::apply::ERROR_APPLIED_UNREADABLE,
+            )),
+            None => {}
         }
     }
     let mut changed: Vec<Change> = Vec::new();

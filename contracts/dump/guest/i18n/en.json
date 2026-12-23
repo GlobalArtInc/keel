@@ -2581,7 +2581,7 @@
           "open": "Open"
         },
         "column": {
-          "applied": "Applied",
+          "applied": "Done",
           "error": "Error",
           "failed": "Failed",
           "finishedAt": "Finished",
@@ -2684,9 +2684,16 @@
         "replica_changed": "The secondary zone got another primary server after the import, so it stays. If it is not needed, delete it in Secondary zones",
         "what": {
           "account": "an account inside it",
+          "backup": "a backup",
+          "certificate": "a certificate",
+          "database": "a database",
+          "ftp_login": "an FTP login",
           "hosting_user": "a hosting user",
           "login": "a login",
           "mail_domain": "a mail domain",
+          "other": "other data",
+          "service": "a service of the billing",
+          "site": "a site",
           "template": "a zone template",
           "zone": "a zone"
         },

@@ -19,6 +19,7 @@ mod store;
 #[cfg(test)]
 mod testing;
 mod undo;
+pub use undo::{TRACES, WORDS};
 pub mod zone;
 
 use keel::prelude::*;

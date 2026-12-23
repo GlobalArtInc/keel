@@ -951,3 +951,110 @@ async fn a_zone_given_to_another_account_here_is_left_alone() {
     assert!(!has(zone, "import.zone.owner_kept"), "{zone}");
     harness.finish().await;
 }
+
+fn with_level(source: &mut Source, name: &str, level: i64) {
+    for user in &mut source.users {
+        if user[1] == json!(name) {
+            user[3] = json!(level);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_parent_that_became_an_administrator_at_the_source_keeps_its_zones_in_plan_and_run() {
+    let harness = boot_run().await;
+    imported(&harness).await;
+    let mut second = full();
+    with_level(&mut second, "alice", 29);
+    with(&mut second, 1, "new.example.org", "A", "192.0.2.20", 300);
+    let found = again(
+        &harness,
+        "second.tar",
+        &second,
+        json!({ "parts": ["dns", "users"] }),
+    )
+    .await;
+    let zone = row(&found, "example.org");
+    assert!(!has(zone, "import.plan.zone.root_owner"), "{zone}");
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    let zone = row(&plan(&harness).await, "example.org").clone();
+    assert!(!has(&zone, "import.zone.owner_kept"), "{zone}");
+    assert!(!has(&zone, "import.plan.zone.root_owner"), "{zone}");
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT a.external_id FROM dns_zone z JOIN keel_account a ON a.id = z.account_id \
+             WHERE z.name = 'example.org'"
+        )
+        .await,
+        [json!({ "external_id": "alice" })]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_user_changed_at_the_source_keeps_its_notice_after_its_login_was_added() {
+    let harness = boot_run().await;
+    put(&harness, "old.tar", &full().archive()).await;
+    let (state, detail) = add(
+        &harness,
+        json!({ "name": "old.tar", "parts": ["dns", "users"], "logins": "no_login" }),
+    )
+    .await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    let mut second = full();
+    for user in &mut second.users {
+        if user[1] == json!("alice") {
+            user[2] = json!("off");
+        }
+    }
+    let found = again(
+        &harness,
+        "second.tar",
+        &second,
+        json!({ "parts": ["dns", "users"], "logins": "new_password" }),
+    )
+    .await;
+    assert!(has(row(&found, "alice"), "import.plan.user.changed"));
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    let alice = object(&harness, "user", "alice").await;
+    assert_eq!(alice["applied"]["principalCreated"], json!(true));
+    let found = plan(&harness).await;
+    let alice = row(&found, "alice");
+    assert!(has(alice, "import.plan.user.changed"), "{alice}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_record_the_new_archive_could_not_read_is_not_deleted() {
+    let harness = boot_run().await;
+    imported(&harness).await;
+    let before = zone_records(&harness, "example.org").await;
+    let mut second = full();
+    without_www(&mut second);
+    second
+        .records
+        .push(json!([1, "www.example.org", "A", { "x": 1 }, 3600, null, 0]));
+    let found = again(
+        &harness,
+        "second.tar",
+        &second,
+        json!({ "parts": ["dns", "users"] }),
+    )
+    .await;
+    let zone = row(&found, "example.org");
+    assert!(has(zone, "import.zone.records_unreadable"), "{zone}");
+    assert_eq!(
+        param_of(zone, "import.plan.zone.update", "removed"),
+        json!("0"),
+        "{zone}"
+    );
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(zone_records(&harness, "example.org").await, before);
+    harness.finish().await;
+}

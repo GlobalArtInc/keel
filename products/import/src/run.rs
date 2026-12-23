@@ -178,6 +178,8 @@ pub(crate) struct RunClose {
     pub(crate) error: Option<String>,
     #[serde(default)]
     pub(crate) params: Map<String, Value>,
+    #[serde(default)]
+    pub(crate) deleting: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -463,7 +465,10 @@ pub(crate) fn close() -> FunctionDef {
             if state != RUNNING {
                 return Ok(Closed { state, counts });
             }
-            if kind != apply::KIND_UNDO || matches!(params.ending, Ending::Finished) {
+            if kind != apply::KIND_UNDO
+                || matches!(params.ending, Ending::Finished)
+                || !params.deleting
+            {
                 let options = plan::current_options(tx, &source).await?;
                 plan::refresh(&call, &source, &options).await?;
             }
@@ -673,6 +678,7 @@ impl Runner<'_> {
                 ending,
                 error,
                 params,
+                deleting: false,
             },
         )
         .await

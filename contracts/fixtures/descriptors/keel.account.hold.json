@@ -1,0 +1,78 @@
+{
+  "keel": 1,
+  "name": "keel.account.hold",
+  "module": "keel",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "AccountHeld",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "origin": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "externalId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "principals": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "children": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "holds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "state",
+      "principals",
+      "children",
+      "holds"
+    ]
+  }
+}

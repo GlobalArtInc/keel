@@ -234,7 +234,7 @@ fn summary(texts: &dyn Texts, lang: &str, changes: &Value) -> String {
                 .unwrap_or_else(|| MORE.to_owned()),
         );
     }
-    lines.join("; ")
+    lines.join(". ")
 }
 
 fn refused_filter(index: usize, key: &str) -> KeelError {

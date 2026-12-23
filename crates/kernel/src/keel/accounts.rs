@@ -28,6 +28,7 @@ pub(super) const UPSERT: &str = "keel.account.upsert";
 pub(super) const SUSPEND: &str = "keel.account.suspend";
 pub(super) const RESUME: &str = "keel.account.resume";
 pub(super) const DELETE: &str = "keel.account.delete";
+pub const HOLD: &str = "keel.account.hold";
 const CREATED: &str = "keel.account.created";
 const SUSPENDED: &str = "keel.account.suspended";
 const RESUMED: &str = "keel.account.resumed";
@@ -46,6 +47,14 @@ const PARENT_SCOPE: &str = "keel.account.error.parent_scope";
 const REMOVE_LIMITS: &str = "DELETE FROM keel_limit WHERE account_id = $1";
 const REMOVE_PRINCIPALS: &str = "DELETE FROM keel_principal WHERE account_id = $1";
 const REMOVE_ACCOUNT: &str = "DELETE FROM keel_account WHERE id = $1";
+const REFERRING: &str = "SELECT format('%I.%I', n.nspname, t.relname) AS target, t.relname::text AS name, \
+     quote_ident(a.attname) AS col FROM pg_constraint c \
+     JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
+     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1] \
+     WHERE c.contype = 'f' AND c.confrelid = 'keel_account'::regclass AND cardinality(c.conkey) = 1 \
+     AND left(t.relname, 5) <> 'keel_' ORDER BY t.relname, a.attname";
+const MEMBERS: &str = "SELECT id FROM keel_principal WHERE account_id = $1 ORDER BY id";
+const CHILDREN: &str = "SELECT count(*)::bigint AS children FROM keel_account WHERE parent_id = $1";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 pub struct AccountCreate {
@@ -651,6 +660,97 @@ async fn erase(call: &Call<Pick>, task: &TaskHandle) -> Result<Deletion> {
     task.log("deleted the account row").await?;
     task.progress(total, Some(total), None).await?;
     Ok(Deletion::Deleted(Deleted { id, modules }))
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(rename = "AccountHeld", rename_all = "camelCase")]
+struct Held {
+    id: String,
+    state: String,
+    origin: Option<String>,
+    external_id: Option<String>,
+    principals: Vec<String>,
+    children: u64,
+    holds: Vec<String>,
+}
+
+pub fn hold() -> FunctionDef {
+    function::<Pick, Held>(HOLD)
+        .kind(Kind::Action)
+        .level(Level::Admin)
+        .unowned()
+        .internal()
+        .handler(|call: Call<Pick>| async move { held(&call).await })
+}
+
+async fn held(call: &Call<Pick>) -> Result<Held> {
+    let tx = call.tx()?;
+    let current = locked(tx, call.params().id).await?;
+    let id = || -> keel_sdk::sea_orm::Value { current.id.as_str().into() };
+    let principals = tx
+        .query_all(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            MEMBERS,
+            [id()],
+        ))
+        .await?
+        .iter()
+        .map(|row| row.try_get::<String>("", "id"))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let children: i64 = tx
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            CHILDREN,
+            [id()],
+        ))
+        .await?
+        .map(|row| row.try_get("", "children"))
+        .transpose()?
+        .unwrap_or_default();
+    let referring = tx
+        .query_all(Statement::from_string(DbBackend::Postgres, REFERRING))
+        .await?;
+    let mut names = Vec::with_capacity(referring.len());
+    let mut probes = Vec::with_capacity(referring.len());
+    for (index, row) in referring.iter().enumerate() {
+        let target: String = row.try_get("", "target")?;
+        let column: String = row.try_get("", "col")?;
+        names.push(row.try_get::<String>("", "name")?);
+        probes.push(format!(
+            "SELECT {index} AS i WHERE EXISTS (SELECT 1 FROM {target} WHERE {column} = $1)"
+        ));
+    }
+    let mut holds: Vec<String> = Vec::new();
+    if !probes.is_empty() {
+        let found = tx
+            .query_all(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                probes.join(" UNION ALL "),
+                [id()],
+            ))
+            .await?;
+        for row in found {
+            let index: i32 = row.try_get("", "i")?;
+            let name = usize::try_from(index)
+                .ok()
+                .and_then(|index| names.get(index))
+                .ok_or_else(|| KeelError::internal("keel.error.internal"))?;
+            if !holds.contains(name) {
+                holds.push(name.clone());
+            }
+        }
+        holds.sort_unstable();
+    }
+    Ok(Held {
+        id: current.id.clone(),
+        state: current.state.clone(),
+        origin: current.origin.clone(),
+        external_id: current.external_id.clone(),
+        principals,
+        children: u64::try_from(children).unwrap_or_default(),
+        holds,
+    })
 }
 
 fn rows_remain(error: DbErr) -> KeelError {

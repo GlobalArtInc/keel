@@ -16,6 +16,7 @@ const WAIT: Duration = Duration::from_secs(30);
 const ZONE_HELD: &str = "minimum FROM dns_zone WHERE id = $1 FOR UPDATE";
 const PRIMARY_HELD: &str = "FROM dns_primary WHERE id = $1 FOR UPDATE";
 const LIMITS_REMOVED: &str = "DELETE FROM keel_limit";
+const ACCOUNT_HELD: &str = "\"keel_account\".\"id\" = $1";
 
 async fn picture(harness: &Harness) -> Vec<Value> {
     rows(
@@ -611,6 +612,8 @@ async fn a_cancelled_undo_stops_at_the_next_object_and_a_new_one_ends_it() {
         [json!({ "state": "cancelled", "applied": 2 })]
     );
     assert_eq!(accounts(&harness).await, [json!("alice"), json!("bob")]);
+    let found = plan(&harness).await;
+    assert_eq!(row(&found, "example.org")["action"], json!("create"));
 
     let (state, detail) = undone(&harness).await;
     assert_eq!(state, TaskState::Done, "{detail}");
@@ -754,5 +757,80 @@ async fn an_undo_with_nothing_imported_is_refused() {
     );
     let started = started(&harness).await;
     assert_eq!(wait(&harness, started).await, TaskState::Done);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_account_with_a_service_of_the_billing_or_rows_of_a_module_switched_off_stays() {
+    let harness = boot_run().await;
+    imported(&harness, &full()).await;
+    let alice = account_of(&harness, "alice").await;
+    let bob = account_of(&harness, "bob").await;
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO dns_service (service_id, account_id, held, closed, updated_at) \
+             VALUES ('{}', '{alice}', false, false, now()); \
+             CREATE TABLE probe_thing (account_id TEXT NOT NULL REFERENCES keel_account(id)); \
+             INSERT INTO probe_thing VALUES ('{bob}')",
+            Id::generate()
+        ),
+    )
+    .await;
+    let (state, detail) = undone(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(detail["result"]["failed"], json!(0), "{detail}");
+    assert_eq!(accounts(&harness).await, [json!("alice"), json!("bob")]);
+    for (name, what) in [
+        ("alice", "import.undo.what.service"),
+        ("bob", "import.undo.what.other"),
+    ] {
+        assert_eq!(
+            reasons(&harness, name).await,
+            [json!({ "key": "import.undo.account_in_use", "reason": what })],
+            "{name}"
+        );
+    }
+    assert!(
+        texts(&harness, "bob").await.contains(
+            &"The account holds something the import did not create (other data), so it stays"
+                .to_owned()
+        )
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_zone_made_by_hand_while_the_undo_waits_for_the_account_keeps_it() {
+    let harness = boot_run().await;
+    imported(&harness, &full()).await;
+    let bob = account_of(&harness, "bob").await;
+    let hand = harness.db().begin().await.expect("a transaction");
+    hand.execute_unprepared(&format!(
+        "INSERT INTO dns_zone (id, account_id, name, serial, refresh, retry, expire, minimum, \
+         state, created_at, updated_at) VALUES ('{}', '{bob}', 'hand.example', 1, 3600, 600, \
+         604800, 300, 'pending', now(), now())",
+        Id::generate()
+    ))
+    .await
+    .expect("a zone made by hand");
+    let task = undo_started(&harness).await;
+    waiting(&harness, ACCOUNT_HELD).await;
+    hand.commit().await.expect("the zone is committed");
+    let (state, detail) = ended(&harness, task).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(accounts(&harness).await, [json!("bob")]);
+    assert_eq!(
+        reasons(&harness, "bob").await,
+        [json!({ "key": "import.undo.account_in_use", "reason": "import.undo.what.zone" })]
+    );
+    assert_eq!(
+        count(
+            &harness,
+            "SELECT count(*) AS count FROM dns_zone WHERE name = 'hand.example'"
+        )
+        .await,
+        1
+    );
     harness.finish().await;
 }
