@@ -332,7 +332,7 @@ the address rewrite (each source address → this host's, applied to A and AAAA 
 reported, not edited); switch NS or the A/MX records; after the old TTL, read `--parts mail
 --content` once more and run (merge); retire the source.
 
-### Screens (mock-up for the owner before the frontend is touched)
+### Screens (the owner approved the mock-up on 2026-12-23)
 
 ```
 System › Import                                              [ Add archive ]
