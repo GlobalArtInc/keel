@@ -718,9 +718,21 @@ def holds_settings(session, path):
         session.skip(path, str(reason))
         return False
 
+def names_database(session, path):
+    try:
+        keys = parse_keys(session.read_data(path, FILE_LIMIT).decode("utf-8", "surrogateescape"))
+    except Skip as reason:
+        raise ReaderError("%s: %s" % (shown(path), reason))
+    if keys.get("DBName"):
+        return True
+    say("%s names no DBName and is passed over" % shown(path))
+    return False
+
 def open_settings(session, chosen):
-    found = [chosen] if chosen else session.glob(PANEL_DIR + "/etc/*.conf.d/db.conf")
+    found = [chosen]
     if not chosen:
+        found = [path for path in session.glob(PANEL_DIR + "/etc/*.conf.d/db.conf")
+                 if names_database(session, path)]
         if not found:
             found = [path for path in session.glob(PANEL_DIR + "/etc/*.db") if holds_settings(session, path)]
         found += [path for path in session.glob("/opt/*/*/etc/*.conf") if holds_settings(session, path)]

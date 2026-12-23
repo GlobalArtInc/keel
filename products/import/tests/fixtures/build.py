@@ -226,6 +226,15 @@ def write_sqlite(dest, tables):
         shutil.rmtree(keep)
 
 
+def write_foreign_sqlite(dest):
+    if os.path.exists(dest):
+        os.remove(dest)
+    conn = sqlite3.connect(dest, isolation_level=None)
+    conn.execute("CREATE TABLE notice (id INTEGER PRIMARY KEY, text)")
+    conn.execute("INSERT INTO notice VALUES (1, 'disk almost full')")
+    conn.close()
+
+
 def put(root, rel, data, mode=0o644):
     path = os.path.join(root, rel)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -264,6 +273,8 @@ def build(root, variant):
         write_sqlite(dest, settings_tables(flavour))
     if flavour == "hosting":
         put(root, "etc/dovecot/dovecot.passwd", DOVECOT)
+        put(root, "usr/local/mgr5/etc/panel.conf.d/db.conf", b"")
+        write_foreign_sqlite(os.path.join(root, "usr/local/mgr5/etc/notify.db"))
     if variant in ("hosting-bind", "dns5"):
         write_bind(root)
     if variant == "hosting-pdns":

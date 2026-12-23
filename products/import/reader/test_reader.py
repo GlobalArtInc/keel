@@ -282,7 +282,7 @@ class ReaderTest(unittest.TestCase):
                                           os.path.join(self.work, "out.tar"))
         self.assertEqual(code, 0, error)
         shm = os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK)
-        self.assertEqual(modes, [(0o700, "/dev/shm" if shm else tempfile.gettempdir())])
+        self.assertEqual(set(modes), {(0o700, "/dev/shm" if shm else tempfile.gettempdir())})
 
     def test_other_files_beside_the_settings_are_skipped_and_their_copies_removed(self):
         reader, root, copies = load_reader(), self.fresh("hosting-bind"), []
@@ -298,7 +298,7 @@ class ReaderTest(unittest.TestCase):
         out = os.path.join(self.work, "out.tar")
         with mock.patch.object(reader.Sqlite, "discard", discarding):
             code, error = self.in_process(reader, "--root", root, "--out", out)
-        self.assertEqual((code, copies), (0, [False]), error)
+        self.assertEqual((code, copies), (0, [False, False]), error)
         reasons = self.skipped(unpack(read_quiet(out))[2])
         self.assertEqual(reasons["/usr/local/mgr5/etc/junk.db"], "not a sqlite database")
 
@@ -369,7 +369,7 @@ class ReaderTest(unittest.TestCase):
         original, changes = reader.read_pair, []
 
         def changing(session, path, copy=None):
-            if copy is None and len(changes) < limit:
+            if copy is None and path.endswith(DB) and len(changes) < limit:
                 changes.append(path)
                 with open(os.path.join(root, DB + "-wal"), "ab") as handle:
                     handle.write(b"\0" * 7)
@@ -662,6 +662,17 @@ class ReaderTest(unittest.TestCase):
         self.assertIn(b"is no longer the partial archive; it is left alone", error)
         self.assertEqual(read_quiet(out), b"foreign")
         self.assertEqual(self.private_dirs(), self.before)
+
+    def test_a_db_conf_without_dbname_is_passed_over_unless_it_is_chosen(self):
+        root, conf = self.fresh("hosting-bind"), "/usr/local/mgr5/etc/panel.conf.d/db.conf"
+        with open(os.path.join(root, conf.lstrip("/")), "w") as handle:
+            handle.write("DBHost localhost\nDBUser panel\nDBPassword SECRET-unused\n")
+        files, manifest, result = self.archive(root)
+        self.assertIn(("%s names no DBName and is passed over" % conf).encode(), result.stderr)
+        self.assertEqual(manifest["parts"], ["users", "dns", "mail"])
+        result = self.run_reader(root, "--settings", conf)
+        self.assertEqual(result.returncode, 1, result.stderr.decode())
+        self.assertIn(b"no MySQL database name is configured", result.stderr)
 
     def test_a_failed_cleanup_turns_success_into_1(self):
         reader = load_reader()

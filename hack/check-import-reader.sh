@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 READER=products/import/reader/read-mgr5.py
-MAX_LINES=1300
+MAX_LINES=1350
 MAX_WIDTH=110
 PYTHON=${KEEL_CHECK_IMPORT_PYTHON:-python3}
 
