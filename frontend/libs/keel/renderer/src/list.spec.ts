@@ -82,6 +82,8 @@ const MESSAGES = {
         suspend: 'Suspend',
         delete: 'Delete',
         export: 'Export',
+        run: 'Run',
+        check: 'Check',
       },
     },
   },
@@ -817,6 +819,7 @@ describe('the list renderer', () => {
       descriptor: LIST,
       action: LIST.ui?.actions?.find((action) => action.id === 'delete'),
       rows: ZONES,
+      screen: {},
     });
     expect(texts(overlay('phx-confirm .item'))).toEqual(['a.org', 'b.org']);
     const input = must(overlay('phx-confirm phx-input input')[0] as HTMLInputElement, 'count');
@@ -979,6 +982,77 @@ describe('the list renderer', () => {
       { key: 'columns.dns.zone.list', value: { order: ['status', 'name'], hidden: ['records'] } },
     ]);
     expect(element.querySelector('[role="columnheader"][data-column="records"]')).toBeNull();
+  });
+});
+
+function withFunctionActions(descriptor: Descriptor): Descriptor {
+  const ui = descriptor.ui;
+  if (!ui) {
+    throw new Error('the descriptor has no ui');
+  }
+  const params = { source: '$screen.params.source_id' };
+  return {
+    ...descriptor,
+    ui: {
+      ...ui,
+      row_actions: [],
+      actions: [
+        { id: 'run', role: 'new', function: 'dns.zone.run', params, confirm: true },
+        { id: 'check', role: 'button', function: 'dns.zone.check', params },
+      ],
+    },
+  };
+}
+
+describe('a function action of a list that takes a param of its screen', () => {
+  beforeEach(() => QuietEventSource.reset());
+
+  it('a toolbar button without a selected row fills the param and calls the function after the confirmation', async () => {
+    const descriptor = withFunctionActions(LIST);
+    const mock = client({ descriptors: [descriptor] })
+      .answer('dns.zone.run', ok({ done: true }))
+      .answer('dns.zone.check', ok({ done: true }));
+    const fixture = await render(mock, descriptor, { source_id: 's1' });
+    const element: HTMLElement = fixture.nativeElement;
+    expect(availability(element)).toEqual(['run:on', 'check:on']);
+
+    must(
+      pill(element).find((button) => button.getAttribute('data-action') === 'run'),
+      'run button',
+    ).click();
+    refresh(fixture);
+    expect(mock.callsOf('dns.zone.run')).toHaveLength(0);
+    must(overlay('phx-confirm .buttons button')[0], 'confirm').click();
+    await settle(fixture);
+    await settle(fixture);
+    expect(mock.callsOf('dns.zone.run').map((call) => call.params)).toEqual([{ source: 's1' }]);
+
+    must(
+      pill(element).find((button) => button.getAttribute('data-action') === 'check'),
+      'check button',
+    ).click();
+    await settle(fixture);
+    expect(mock.callsOf('dns.zone.check').map((call) => call.params)).toEqual([{ source: 's1' }]);
+  });
+
+  it('a param the screen lacks disables the buttons and calls nothing', async () => {
+    const descriptor = withFunctionActions(LIST);
+    const mock = client({ descriptors: [descriptor] })
+      .answer('dns.zone.run', ok({ done: true }))
+      .answer('dns.zone.check', ok({ done: true }));
+    for (const params of [{}, { source_id: null }, { source_id: '' }]) {
+      const fixture = await render(mock, descriptor, params);
+      const element: HTMLElement = fixture.nativeElement;
+      expect(availability(element)).toEqual(['run:off', 'check:off']);
+      for (const button of pill(element)) {
+        button.click();
+      }
+      await settle(fixture);
+      expect(overlay('phx-confirm')).toHaveLength(0);
+      TestBed.resetTestingModule();
+    }
+    expect(mock.callsOf('dns.zone.run')).toHaveLength(0);
+    expect(mock.callsOf('dns.zone.check')).toHaveLength(0);
   });
 });
 

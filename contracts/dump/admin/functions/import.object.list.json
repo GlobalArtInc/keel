@@ -164,11 +164,12 @@
       {
         "id": "run",
         "role": "new",
-        "screen": "import.run",
+        "function": "import.run",
         "icon": "play",
         "params": {
           "source": "$screen.params.source_id"
-        }
+        },
+        "confirm": true
       },
       {
         "id": "refresh",
@@ -178,6 +179,16 @@
         "params": {
           "source": "$screen.params.source_id"
         }
+      },
+      {
+        "id": "secrets",
+        "role": "download",
+        "function": "import.run.secrets",
+        "icon": "download",
+        "params": {
+          "source": "$screen.params.source_id"
+        },
+        "confirm": true
       },
       {
         "id": "skip",

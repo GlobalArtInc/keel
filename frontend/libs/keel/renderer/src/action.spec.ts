@@ -13,6 +13,7 @@ import {
   KeelTasks,
   bodyOf,
   isLocalPath,
+  lacksScreenParams,
   routeAction,
   substitute,
   targetOf,
@@ -312,6 +313,90 @@ describe('the action runner', () => {
     expect(dialogs()).toHaveLength(0);
     expect(outcome?.ok).toBe(true);
     expect(client.calls[0].params).toEqual({ id: 'z2', algorithm: 'ecdsa' });
+  });
+
+  it('a button of a list without a row fills the param of the screen and calls after the confirmation', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'dns.zone.move': ok({ moved: true }) },
+    });
+    const move: Action = {
+      id: 'move',
+      role: 'button',
+      function: 'dns.zone.move',
+      params: { source: '$screen.params.source_id', mode: 'all' },
+      confirm: true,
+    };
+    const run = (await runner(client)).run({
+      descriptor: LIST,
+      action: move,
+      screen: { source_id: 's1' },
+    });
+    tick();
+    expect(client.calls).toHaveLength(0);
+    confirmButton().click();
+    const outcome = await run;
+    expect(outcome?.ok).toBe(true);
+    expect(client.calls[0].params).toEqual({ source: 's1', mode: 'all' });
+  });
+
+  it('a param of the screen the screen lacks stops the action before the confirmation', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+    });
+    const move: Action = {
+      id: 'move',
+      role: 'button',
+      function: 'dns.zone.move',
+      params: { source: '$screen.params.source_id' },
+      confirm: true,
+    };
+    const service = await runner(client);
+    for (const screen of [{}, { source_id: null }, { source_id: '' }]) {
+      expect(await service.run({ descriptor: LIST, action: move, screen })).toBeNull();
+    }
+    expect(dialogs()).toHaveLength(0);
+    expect(client.calls).toHaveLength(0);
+    expect(lacksScreenParams(move, {})).toBe(true);
+    expect(lacksScreenParams(move, { source_id: 's1' })).toBe(false);
+    expect(lacksScreenParams({ ...move, role: 'delete' }, {})).toBe(false);
+    expect(lacksScreenParams({ ...move, params: { source: '$id' } }, {})).toBe(false);
+  });
+
+  it('a download takes the param of the screen after the confirmation', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+    });
+    client.file('dns.zone.secrets', {
+      ok: true,
+      file: { blob: new Blob(['x']), filename: 'secrets.csv' },
+    });
+    URL.createObjectURL = jest.fn(() => 'blob:secrets');
+    URL.revokeObjectURL = jest.fn();
+    const click = jest
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    const secrets: Action = {
+      id: 'secrets',
+      role: 'download',
+      function: 'dns.zone.secrets',
+      params: { source: '$screen.params.source_id' },
+      confirm: true,
+    };
+    const run = (await runner(client)).run({
+      descriptor: LIST,
+      action: secrets,
+      screen: { source_id: 's1' },
+    });
+    tick();
+    expect(client.downloads).toHaveLength(0);
+    confirmButton().click();
+    await run;
+    expect(client.downloads).toEqual([{ func: 'dns.zone.secrets', params: { source: 's1' } }]);
+    click.mockRestore();
   });
 
   it('an action of role download fetches its function through the download route and posts nothing', async () => {

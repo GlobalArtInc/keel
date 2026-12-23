@@ -49,6 +49,7 @@ export {
   isLocalPath,
   keyOf,
   labelKeyOf,
+  lacksScreenParams,
   substitute,
   targetOf,
 } from './action/runner';

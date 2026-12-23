@@ -349,6 +349,13 @@ export const BOOT_ONE: Boot = {
           icon: 'archive',
         },
         {
+          path: 'system/import',
+          label: 'import.source.list.title',
+          func: 'import.source.list',
+          kind: 'list',
+          icon: 'import',
+        },
+        {
           path: 'system/install',
           label: 'keel.menu.install',
           func: 'keel.product.list',

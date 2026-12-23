@@ -16,7 +16,6 @@ use crate::objects;
 use crate::plan;
 use crate::run;
 use crate::runs;
-use crate::secret;
 use crate::store::{self, Opening, Target};
 
 pub(crate) const UPLOAD: &str = "import.source.upload";
@@ -740,13 +739,6 @@ pub(crate) fn list() -> FunctionDef {
                     }),
             )
             .action(
-                Action::new("secrets", ActionRole::Download)
-                    .function(secret::SECRETS)
-                    .params([("source", "$id")])
-                    .icon("download")
-                    .confirm(),
-            )
-            .action(
                 Action::new("runs", ActionRole::Child)
                     .screen(runs::LIST)
                     .params([(objects::PARENT, "$id")])
@@ -768,7 +760,7 @@ pub(crate) fn list() -> FunctionDef {
                     .params([(objects::PARENT, "$id")])
                     .icon("list"),
             )
-            .row_actions(["plan", "runs", "run", "secrets", "delete"])
+            .row_actions(["plan", "runs", "run", "delete"])
             .empty("import.source.empty", Some("add"))
             .invalidate_on(["import.source.*"]))
         .default_sort("label", SortDir::Asc)

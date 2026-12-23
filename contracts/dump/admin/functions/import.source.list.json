@@ -185,16 +185,6 @@
         }
       },
       {
-        "id": "secrets",
-        "role": "download",
-        "function": "import.run.secrets",
-        "icon": "download",
-        "params": {
-          "source": "$id"
-        },
-        "confirm": true
-      },
-      {
         "id": "runs",
         "role": "child",
         "screen": "import.run.list",
@@ -228,7 +218,6 @@
       "plan",
       "runs",
       "run",
-      "secrets",
       "delete"
     ],
     "empty": {

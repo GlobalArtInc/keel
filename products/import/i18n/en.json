@@ -74,6 +74,7 @@
         "refresh": "Check again",
         "rename": "Rename the login",
         "run": "Import",
+        "secrets": "Download new passwords (once)",
         "skip": "Skip",
         "skipped": "Skipped",
         "unchanged": "Unchanged",
@@ -86,6 +87,10 @@
         "records": "Records",
         "severity": "Severity",
         "value": "Value"
+      },
+      "confirm": {
+        "run": "Create the planned objects of this source here? Nothing changes on the other panel",
+        "secrets": "The new passwords are shown once and then deleted. Download them now?"
       },
       "empty": "The archive has no objects",
       "get": {
@@ -197,8 +202,7 @@
         "delete": "Delete the source and its archive",
         "plan": "Plan",
         "run": "Import",
-        "runs": "Runs",
-        "secrets": "Download new passwords (once)"
+        "runs": "Runs"
       },
       "add": {
         "title": "Add archive"
@@ -215,8 +219,7 @@
         "warnings": "Warnings"
       },
       "confirm": {
-        "run": "Create the planned objects of this source here? Nothing changes on the other panel",
-        "secrets": "The new passwords are shown once and then deleted. Download them now?"
+        "run": "Create the planned objects of this source here? Nothing changes on the other panel"
       },
       "empty": "No archives of another panel yet",
       "flavour": {

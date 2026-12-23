@@ -31,7 +31,7 @@ import {
   switchMap,
   type Observable,
 } from 'rxjs';
-import { KeelActionRunner, labelKeyOf, type Row } from '../action/runner';
+import { KeelActionRunner, labelKeyOf, lacksScreenParams, type Row } from '../action/runner';
 import {
   actionOf,
   appearanceOf,
@@ -77,6 +77,7 @@ const EMPTY_ICON: PhxIconName = 'folder';
           [phxButton]="appearanceOf(action)"
           type="button"
           [icon]="iconOf(action)"
+          [disabled]="unresolved(action)"
           [attr.data-action]="action.id"
           (click)="run(action)"
         >
@@ -238,6 +239,10 @@ export class KeelTreeComponent {
     return this.i18n.t(labelKeyOf(this.descriptor(), action));
   }
 
+  protected unresolved(action: Action): boolean {
+    return lacksScreenParams(action, this.params());
+  }
+
   protected iconOf(action: Action): PhxIconName | null {
     return iconOf(action);
   }
@@ -269,11 +274,13 @@ export class KeelTreeComponent {
       return;
     }
     if (action.function) {
-      void this.runner.run({ descriptor: this.descriptor(), action, rows }).then((outcome) => {
-        if (outcome?.ok) {
-          this.refresh();
-        }
-      });
+      void this.runner
+        .run({ descriptor: this.descriptor(), action, rows, screen: this.params() })
+        .then((outcome) => {
+          if (outcome?.ok) {
+            this.refresh();
+          }
+        });
     }
   }
 

@@ -968,6 +968,9 @@ async fn a_run_is_read_with_its_counts_and_its_error() {
         .call(Who::Admin, "import.run.get", json!({ "id": run }))
         .await;
     let got = data(&got);
+    let source = rows(&harness, "SELECT id, label FROM import_source").await[0].clone();
+    assert_ne!(source["label"], source["id"]);
+    assert_eq!(got["source"], source["label"]);
     assert_eq!(got["state"], json!("interrupted"));
     assert_eq!(got["applied"], json!(applied));
     assert_eq!(got["failed"], json!(0));

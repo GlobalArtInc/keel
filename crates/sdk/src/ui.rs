@@ -145,18 +145,12 @@ impl UiDef {
         }
         let mut screen = self.screen.clone();
         for action in &screen.actions {
-            let by_screen = action.screen.is_some();
-            let allowed = if by_screen {
-                ACTION_SCREEN_VARIABLES
-            } else {
-                ACTION_FUNCTION_VARIABLES
-            };
             for (key, value) in &action.params {
                 check_token(
                     &format!("action {} param {key}", action.id),
                     value,
-                    allowed,
-                    |token| row_token(token, row_fields) || (by_screen && screen_token(token)),
+                    ACTION_VARIABLES,
+                    |token| row_token(token, row_fields) || screen_token(token),
                 )?;
             }
         }
@@ -337,8 +331,7 @@ fn is_system_variable(variable: &str) -> bool {
 }
 
 const CONDITION_VARIABLES: &str = "$mode, $principal.level and $screen.params.<name>";
-const ACTION_SCREEN_VARIABLES: &str = "$id, $<row field> and $screen.params.<name>";
-const ACTION_FUNCTION_VARIABLES: &str = "$id and $<row field>";
+const ACTION_VARIABLES: &str = "$id, $<row field> and $screen.params.<name>";
 const LINK_VARIABLES: &str = "$id";
 
 fn check_token(
@@ -1277,24 +1270,41 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_param_is_taken_by_a_screen_action_and_refused_for_a_function_action() {
-        let list = |action: Action| -> UiDef {
+    fn a_screen_param_is_taken_by_a_screen_action_and_by_a_function_action() {
+        let list = |action: Action, value: &str| -> UiDef {
             List::new("t")
                 .column(Column::new("name", ColumnType::Text))
-                .action(action.params([("zone", "$screen.params.zone_id")]))
+                .action(action.params([("zone", value)]))
                 .into()
         };
-        let by_screen = list(Action::new("open", ActionRole::Child).screen("m.r.list"));
-        assert!(by_screen.compile(&by_screen.column_keys()).is_ok());
-        let by_function = list(Action::new("run", ActionRole::Button).function("m.r.run"));
-        match by_function.compile(&by_function.column_keys()) {
-            Err(error @ UiError::UnknownVariable { .. }) => {
-                let text = error.to_string();
-                assert!(text.contains("action run param zone"), "{text}");
-                assert!(text.contains("$id and $<row field>"), "{text}");
-                assert!(!text.contains("$mode"), "{text}");
+        let actions = [
+            (
+                "open",
+                Action::new("open", ActionRole::Child).screen("m.r.list"),
+            ),
+            (
+                "run",
+                Action::new("run", ActionRole::Button).function("m.r.run"),
+            ),
+            (
+                "get",
+                Action::new("get", ActionRole::Download).function("m.r.get"),
+            ),
+        ];
+        for (id, action) in actions {
+            let def = list(action.clone(), "$screen.params.zone_id");
+            assert!(def.compile(&def.column_keys()).is_ok(), "{id}");
+            for value in ["$screen.params.", "$screen.params", "$scope.x", "$mode"] {
+                let def = list(action.clone(), value);
+                match def.compile(&def.column_keys()) {
+                    Err(error @ UiError::UnknownVariable { .. }) => {
+                        let text = error.to_string();
+                        assert!(text.contains(&format!("action {id} param zone")), "{text}");
+                        assert!(text.contains("$screen.params.<name>"), "{text}");
+                    }
+                    other => panic!("{value}: {other:?}"),
+                }
             }
-            other => panic!("{other:?}"),
         }
     }
 

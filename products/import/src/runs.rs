@@ -7,6 +7,7 @@ use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions, Texts};
 use keel::types::ErrorCode;
 
+use crate::entity::source;
 use crate::objects;
 
 pub(crate) const LIST: &str = "import.run.list";
@@ -269,10 +270,14 @@ pub(crate) fn get() -> FunctionDef {
             let texts = call.require::<dyn Texts>()?;
             let error = error_text(texts.as_ref(), call.principal().lang.as_str(), &model);
             let started_by = login_of(&call, model.task_id.as_deref(), &mut HashMap::new()).await?;
+            let label = source::Entity::find_by_id(model.source_id.as_str())
+                .one(call.db())
+                .await?
+                .map_or_else(|| model.source_id.clone(), |found| found.label);
             Ok(RunDetail {
                 state: state_of(&model)?,
                 id: model.id,
-                source: model.source_id,
+                source: label,
                 started_at: model.started_at,
                 finished_at: model.finished_at,
                 started_by,

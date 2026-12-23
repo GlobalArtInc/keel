@@ -322,15 +322,22 @@ async fn the_screens_follow_the_approved_layout() {
     };
     let run = action_of("run");
     assert_eq!(run["role"], json!("new"));
-    assert_eq!(run["screen"], json!("import.run"));
+    assert_eq!(run["function"], json!("import.run"));
+    assert_eq!(run["screen"], Value::Null);
+    assert_eq!(run["icon"], json!("play"));
+    assert_eq!(run["confirm"], json!(true));
     assert_eq!(
         run["params"],
         json!({ "source": "$screen.params.source_id" })
     );
-    assert!(
-        actions
-            .iter()
-            .all(|action| action["id"] != json!("secrets"))
+    let secrets = action_of("secrets");
+    assert_eq!(secrets["role"], json!("download"));
+    assert_eq!(secrets["function"], json!("import.run.secrets"));
+    assert_eq!(secrets["icon"], json!("download"));
+    assert_eq!(secrets["confirm"], json!(true));
+    assert_eq!(
+        secrets["params"],
+        json!({ "source": "$screen.params.source_id" })
     );
     let hidden = |id: &str, fields: Value| {
         let action = actions
@@ -379,15 +386,19 @@ async fn the_screens_follow_the_approved_layout() {
         .expect("the run action");
     assert_eq!(source_run["function"], json!("import.run"));
     assert_eq!(source_run["confirm"]["items"], json!("label"));
-    let source_secrets = sources["ui"]["actions"]
-        .as_array()
-        .expect("actions")
-        .iter()
-        .find(|action| action["id"] == json!("secrets"))
-        .expect("the secrets action");
-    assert_eq!(source_secrets["role"], json!("download"));
-    assert_eq!(source_secrets["function"], json!("import.run.secrets"));
-    assert_eq!(source_secrets["params"], json!({ "source": "$id" }));
+    assert!(
+        sources["ui"]["actions"]
+            .as_array()
+            .expect("actions")
+            .iter()
+            .all(|action| action["id"] != json!("secrets"))
+    );
+    assert!(
+        !sources["ui"]["row_actions"]
+            .as_array()
+            .expect("row actions")
+            .contains(&json!("secrets"))
+    );
     assert!(
         sources["ui"]["actions"]
             .as_array()

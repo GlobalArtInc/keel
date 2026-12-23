@@ -15,7 +15,7 @@ use keel::types::{Filter, FilterOp, FilterValue, SortDir};
 use crate::entity::plan as view;
 use crate::functions::Logins;
 use crate::plan::{self, Options};
-use crate::run;
+use crate::{run, secret};
 
 pub(crate) const REFRESH: &str = "import.plan.refresh";
 pub(crate) const LIST: &str = "import.object.list";
@@ -439,15 +439,23 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("records", ColumnType::Number))
             .action(
                 Action::new("run", ActionRole::New)
-                    .screen(run::RUN)
+                    .function(run::RUN)
                     .params([("source", SOURCE_FROM_LIST)])
-                    .icon("play"),
+                    .icon("play")
+                    .confirm(),
             )
             .action(
                 Action::new("refresh", ActionRole::Button)
                     .screen(REFRESH)
                     .params([("source", SOURCE_FROM_LIST)])
                     .icon("refresh-cw"),
+            )
+            .action(
+                Action::new("secrets", ActionRole::Download)
+                    .function(secret::SECRETS)
+                    .params([("source", SOURCE_FROM_LIST)])
+                    .icon("download")
+                    .confirm(),
             )
             .action(
                 Action::new("skip", ActionRole::Group)

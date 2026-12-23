@@ -81,7 +81,15 @@ import {
   tap,
   type Observable,
 } from 'rxjs';
-import { KeelActionRunner, idsOf, keyOf, labelKeyOf, substitute, type Row } from '../action/runner';
+import {
+  KeelActionRunner,
+  idsOf,
+  keyOf,
+  labelKeyOf,
+  lacksScreenParams,
+  substitute,
+  type Row,
+} from '../action/runner';
 import {
   ACTIONS_WIDTH,
   MOBILE_QUERY,
@@ -221,6 +229,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
                   type="button"
                   [primary]="$first"
                   [icon]="iconOf(action)"
+                  [disabled]="unresolved(action)"
                   [attr.data-action]="action.id"
                   (click)="run(action)"
                 >
@@ -264,6 +273,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
                   phxToolbarButton
                   type="button"
                   [icon]="iconOf(action)"
+                  [disabled]="unresolved(action)"
                   [attr.data-action]="action.id"
                   (click)="run(action)"
                 >
@@ -629,7 +639,7 @@ export class KeelListComponent {
       id: action.id,
       label: this.labelOf(action),
       appearance: action.role === 'delete' ? 'danger' : 'default',
-      hidden: (row: Row) => isHidden(action, row, scope),
+      hidden: (row: Row) => this.unresolved(action) || isHidden(action, row, scope),
     }));
   });
   readonly defaultAction = computed(() => defaultActionOf(this.descriptor()));
@@ -920,12 +930,14 @@ export class KeelListComponent {
       return;
     }
     if (action.function) {
-      void this.runner.run({ descriptor: this.descriptor(), action, rows }).then((outcome) => {
-        if (outcome?.ok) {
-          this.clearSelection();
-          this.refresh();
-        }
-      });
+      void this.runner
+        .run({ descriptor: this.descriptor(), action, rows, screen: this.params() })
+        .then((outcome) => {
+          if (outcome?.ok) {
+            this.clearSelection();
+            this.refresh();
+          }
+        });
     }
   }
 
@@ -937,7 +949,14 @@ export class KeelListComponent {
     this.run(action, this.selectedRows());
   }
 
+  protected unresolved(action: Action): boolean {
+    return lacksScreenParams(action, this.params());
+  }
+
   protected selectionEnabled(action: Action): boolean {
+    if (this.unresolved(action)) {
+      return false;
+    }
     if (isSelectionBulk(action, this.multiEdit())) {
       return this.selection().size > 0;
     }

@@ -32,6 +32,7 @@ export interface ActionRequest {
   descriptor: Descriptor;
   action: Action;
   rows?: readonly Row[];
+  screen?: Record<string, unknown>;
 }
 
 export type ActionOutcome<T = unknown> = Envelope<T> | null;
@@ -131,6 +132,22 @@ function tokenValue(value: unknown, scope: TokenScope): unknown {
   return current === null ? undefined : current;
 }
 
+function isBlank(value: unknown): boolean {
+  return value === undefined || value === null || value === '';
+}
+
+export function lacksScreenParams(action: Action, screen: Record<string, unknown>): boolean {
+  if (!action.function || action.role === 'delete' || action.role === 'group') {
+    return false;
+  }
+  return Object.values(action.params ?? {}).some(
+    (value) =>
+      typeof value === 'string' &&
+      value.startsWith(SCREEN_PARAM_PREFIX) &&
+      isBlank(screen[value.slice(SCREEN_PARAM_PREFIX.length)]),
+  );
+}
+
 export function bodyOf(request: ActionRequest): Record<string, unknown> {
   const rows = request.rows ?? [];
   const role = request.action.role;
@@ -140,7 +157,7 @@ export function bodyOf(request: ActionRequest): Record<string, unknown> {
   return resolveTokens(request.action.params ?? {}, {
     row: rows[0],
     key: keyOf(request.descriptor),
-    screen: {},
+    screen: request.screen ?? {},
   });
 }
 
@@ -164,6 +181,9 @@ export class KeelActionRunner {
     const func = request.action.function;
     if (func === null || func === undefined) {
       throw new TypeError(`the action ${request.action.id} names no function`);
+    }
+    if (lacksScreenParams(request.action, request.screen ?? {})) {
+      return null;
     }
     const label = this.label(request);
     if (!(await this.confirmed(request, label))) {
