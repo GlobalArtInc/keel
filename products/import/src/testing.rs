@@ -41,6 +41,13 @@ pub(crate) fn pax_header(records: &[(&str, &[u8])]) -> Vec<u8> {
     bytes
 }
 
+pub(crate) fn long_header(kind: EntryType, data: &[u8]) -> Vec<u8> {
+    let mut bytes = header(b"././@LongLink", kind, data.len() as u64).to_vec();
+    bytes.extend_from_slice(data);
+    padded(&mut bytes);
+    bytes
+}
+
 pub(crate) fn table_json(columns: &[&str], rows: Value) -> Vec<u8> {
     json!({"columns": columns, "rows": rows})
         .to_string()
@@ -86,6 +93,20 @@ impl Tar {
         padded(&mut self.bytes);
         if listed {
             self.list(std::str::from_utf8(name).unwrap(), data);
+        }
+        self
+    }
+
+    pub(crate) fn link(mut self, name: &[u8], target: &[u8], listed: bool) -> Self {
+        let mut block = Header::new_old();
+        block
+            .as_mut_bytes()
+            .copy_from_slice(&header(name, EntryType::Symlink, 0));
+        block.as_old_mut().linkname[..target.len()].copy_from_slice(target);
+        block.set_cksum();
+        self.bytes.extend_from_slice(block.as_bytes());
+        if listed {
+            self.list(std::str::from_utf8(name).unwrap(), b"");
         }
         self
     }

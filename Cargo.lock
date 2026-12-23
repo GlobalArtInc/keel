@@ -2562,6 +2562,7 @@ dependencies = [
 name = "keel-import"
 version = "0.5.1"
 dependencies = [
+ "keel-import",
  "proptest",
  "serde",
  "serde_json",

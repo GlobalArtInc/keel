@@ -5,7 +5,7 @@ use tar::EntryType;
 
 use crate::archive::{self, Kind, Limits};
 use crate::snapshot::{self, STRING, Snapshot};
-use crate::testing::{Tar, table_json};
+use crate::testing::{Tar, long_header, pax_header, table_json};
 
 const CASES: u32 = 512;
 const NAMES: [&str; 12] = [
@@ -30,6 +30,14 @@ const KINDS: [EntryType; 6] = [
     EntryType::Char,
     EntryType::Fifo,
 ];
+const PAX_KEYS: [&str; 5] = ["path", "linkpath", "size", "mtime", "GNU.sparse.major"];
+
+#[derive(Clone, Debug)]
+enum Piece {
+    Member(String, EntryType, Vec<u8>),
+    Pax(Vec<(&'static str, Vec<u8>)>),
+    Long(EntryType, Vec<u8>),
+}
 
 fn config() -> Config {
     let from_environment = Config::default();
@@ -51,6 +59,7 @@ fn small() -> Limits {
         extension: 1024,
         name: 256,
         rows: 16,
+        typed: 4096,
     }
 }
 
@@ -63,25 +72,55 @@ fn name() -> impl Strategy<Value = String> {
     ]
 }
 
-fn member() -> impl Strategy<Value = (String, EntryType, Vec<u8>)> {
-    (
-        name(),
-        prop_oneof![
-            8 => Just(EntryType::Regular),
-            1 => prop::sample::select(KINDS.to_vec()),
-        ],
-        prop_oneof![
-            prop::collection::vec(any::<u8>(), 0..5000),
-            prop::collection::vec(prop::sample::select(b"a\n{}[]\",:0".to_vec()), 0..3000),
-        ],
-    )
+fn value() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        name().prop_map(String::into_bytes),
+        "[0-9]{1,6}".prop_map(String::into_bytes),
+        prop::collection::vec(any::<u8>(), 0..300),
+    ]
 }
 
-fn tar_of(members: &[(String, EntryType, Vec<u8>)]) -> Vec<u8> {
-    members
+fn piece() -> impl Strategy<Value = Piece> {
+    prop_oneof![
+        8 => (
+            name(),
+            prop_oneof![
+                8 => Just(EntryType::Regular),
+                1 => prop::sample::select(KINDS.to_vec()),
+            ],
+            prop_oneof![
+                prop::collection::vec(any::<u8>(), 0..5000),
+                prop::collection::vec(prop::sample::select(b"a\n{}[]\",:0".to_vec()), 0..3000),
+            ],
+        )
+            .prop_map(|(name, kind, data)| Piece::Member(name, kind, data)),
+        1 => prop::collection::vec((prop::sample::select(PAX_KEYS.to_vec()), value()), 0..3)
+            .prop_map(Piece::Pax),
+        1 => (
+            prop::sample::select(vec![EntryType::GNULongName, EntryType::GNULongLink]),
+            value(),
+        )
+            .prop_map(|(kind, data)| Piece::Long(kind, data)),
+    ]
+}
+
+fn tar_of(pieces: &[Piece]) -> Vec<u8> {
+    pieces
         .iter()
-        .fold(Tar::new(), |tar, (name, kind, data)| {
-            tar.raw(name.as_bytes(), *kind, data, true)
+        .fold(Tar::new(), |mut tar, piece| match piece {
+            Piece::Member(name, kind, data) => tar.raw(name.as_bytes(), *kind, data, true),
+            Piece::Pax(records) => {
+                let records: Vec<(&str, &[u8])> = records
+                    .iter()
+                    .map(|(key, value)| (*key, value.as_slice()))
+                    .collect();
+                tar.push(&pax_header(&records));
+                tar
+            }
+            Piece::Long(kind, data) => {
+                tar.push(&long_header(*kind, data));
+                tar
+            }
         })
         .finish()
 }
@@ -105,11 +144,11 @@ proptest! {
 
     #[test]
     fn no_input_panics(
-        members in prop::collection::vec(member(), 0..6),
+        pieces in prop::collection::vec(piece(), 0..6),
         flips in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..8),
         noise in prop::collection::vec(any::<u8>(), 0..2048),
     ) {
-        let mut bytes = tar_of(&members);
+        let mut bytes = tar_of(&pieces);
         for (index, byte) in flips {
             let at = index.index(bytes.len());
             bytes[at] = byte;
@@ -121,19 +160,22 @@ proptest! {
     }
 
     #[test]
-    fn kept_memory_stays_within_the_limits(members in prop::collection::vec(member(), 0..10)) {
-        let bytes = tar_of(&members);
+    fn kept_memory_stays_within_the_limits(pieces in prop::collection::vec(piece(), 0..10)) {
+        let bytes = tar_of(&pieces);
         let limits = small();
         if let Ok(archive) = archive::read(bytes.as_slice(), bytes.len() as u64, &limits) {
-            prop_assert!(archive.kept() <= limits.metadata_sum + limits.metadata_member);
+            prop_assert!(archive.kept() <= limits.metadata_sum);
+            prop_assert!(archive.typed() <= limits.typed);
             prop_assert!(archive.members().len() <= limits.members);
             for member in archive.members() {
                 let kept = archive.metadata(&member.name).map_or(0, <[u8]>::len) as u64;
                 prop_assert!(kept <= limits.metadata_member);
                 prop_assert!(member.kind == Kind::File || member.size == 0);
+                prop_assert!(member.link.as_ref().is_none_or(|link| link.len() <= limits.name));
             }
             if let Ok(snapshot) = Snapshot::from_archive(archive, &limits) {
-                prop_assert!(snapshot.rows() <= 22 * limits.rows);
+                prop_assert_eq!(snapshot.typed(), snapshot.weight());
+                prop_assert!(snapshot.weight() <= limits.typed);
             }
         }
     }
@@ -145,11 +187,14 @@ proptest! {
     ) {
         let users = table_json(&columns, json!(rows));
         let bytes = Tar::new().file("panel/users.json", &users).finish();
-        let limits = Limits { rows: 16, ..Limits::default() };
+        let limits = Limits { rows: 16, typed: 8192, ..Limits::default() };
         if let Ok(snapshot) = snapshot::read(bytes.as_slice(), bytes.len() as u64, &limits) {
+            prop_assert_eq!(snapshot.typed(), snapshot.weight());
+            prop_assert!(snapshot.weight() <= limits.typed);
             let users = snapshot.panel.users.unwrap_or_default();
             prop_assert!(users.len() <= limits.rows);
             prop_assert!(users.iter().all(|user| user.name.len() <= STRING
+                && !user.name.contains('\0')
                 && user.home.as_ref().is_none_or(|home| home.len() <= STRING)));
         }
     }

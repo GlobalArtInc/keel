@@ -1,25 +1,120 @@
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::Read;
 use std::marker::PhantomData;
+use std::mem::size_of;
 
 use serde::Deserialize;
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-use crate::archive::{self, Archive, ArchiveError, BIND_INDEX, Limits, MANIFEST, Member, Refusal};
+use crate::archive::{
+    self, Archive, ArchiveError, BIND_INDEX, Budget, Limits, MANIFEST, Member, Refusal, bytes,
+    shown,
+};
 
 pub const FORMAT: &str = "keel-import-mgr5";
 pub const VERSION: u32 = 1;
 pub const STRING: usize = 4096;
 pub const PASSWD: &str = "mail/passwd.json";
 
-const MEMBERS: usize = 200_000;
 const COLUMNS: usize = 1024;
 const TABLES: usize = 1024;
 const PARTS: usize = 16;
-const MASTERS: usize = 64;
+const MASTERS: usize = 16;
 const SOURCE_ID: usize = 16;
-const SECRET_MEMBERS: [&str; 3] = [PASSWD, "mysql/users.json", "panel/ftp_users.json"];
+
+thread_local! {
+    static PROBLEM: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn fail<E: de::Error>(message: String) -> E {
+    PROBLEM.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(message);
+        }
+    });
+    E::custom("refused")
+}
+
+fn locate(label: &str, index: usize) {
+    PROBLEM.with(|cell| {
+        if let Some(message) = cell.borrow_mut().as_mut() {
+            *message = format!("{label} {index}: {message}");
+        }
+    });
+}
+
+fn take_problem() -> Option<String> {
+    PROBLEM.with(|cell| cell.borrow_mut().take())
+}
+
+fn parsing<T>(
+    member: &str,
+    budget: &Budget,
+    run: impl FnOnce() -> Result<T, serde_json::Error>,
+) -> Result<T, ArchiveError> {
+    take_problem();
+    let result = run();
+    let problem = take_problem();
+    result.map_err(|error| {
+        if budget.exceeded() {
+            budget.refusal(member)
+        } else {
+            json_error(member, &error, problem)
+        }
+    })
+}
+
+fn json_error(member: &str, error: &serde_json::Error, problem: Option<String>) -> ArchiveError {
+    let place = format!("at line {} column {}", error.line(), error.column());
+    let reason = match problem {
+        Some(problem) => format!("{problem} {place}"),
+        None => {
+            let what = match error.classify() {
+                serde_json::error::Category::Io => "cannot be read",
+                serde_json::error::Category::Syntax => "is not JSON",
+                serde_json::error::Category::Data => "does not have the expected shape",
+                serde_json::error::Category::Eof => "ends early",
+            };
+            format!("it {what} {place}")
+        }
+    };
+    ArchiveError::Json {
+        member: member.to_owned(),
+        reason,
+    }
+}
+
+fn text_problem(value: &str) -> Option<String> {
+    if value.len() > STRING {
+        Some(format!("a text longer than {STRING} bytes"))
+    } else if value.contains('\0') {
+        Some("a text with U+0000".to_owned())
+    } else {
+        None
+    }
+}
+
+fn length(text: &str) -> u64 {
+    bytes(text.len())
+}
+
+fn optional(text: Option<&String>) -> u64 {
+    text.map_or(0, |text| length(text))
+}
+
+fn strings(texts: &[String]) -> u64 {
+    texts
+        .iter()
+        .map(|text| bytes(size_of::<String>()).saturating_add(length(text)))
+        .fold(0, u64::saturating_add)
+}
+
+pub(crate) trait Weigh {
+    fn weight(&self) -> u64;
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
@@ -50,6 +145,12 @@ impl<'de> Deserialize<'de> for Text {
     }
 }
 
+impl Weigh for Text {
+    fn weight(&self) -> u64 {
+        bytes(size_of::<String>()).saturating_add(length(&self.0))
+    }
+}
+
 struct TextVisitor;
 
 impl Visitor<'_> for TextVisitor {
@@ -60,12 +161,10 @@ impl Visitor<'_> for TextVisitor {
     }
 
     fn visit_str<E: de::Error>(self, value: &str) -> Result<String, E> {
-        if value.len() > STRING {
-            return Err(E::custom(format_args!(
-                "a text is longer than {STRING} bytes"
-            )));
+        match text_problem(value) {
+            Some(problem) => Err(fail(problem)),
+            None => Ok(value.to_owned()),
         }
-        Ok(value.to_owned())
     }
 }
 
@@ -77,27 +176,41 @@ fn text_opt<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>
     Option::<Text>::deserialize(deserializer).map(|text| text.map(|text| text.0))
 }
 
-fn texts<'de, const N: usize, D: Deserializer<'de>>(
+fn texts<'de, D: Deserializer<'de>>(
     deserializer: D,
-) -> Result<Vec<String>, D::Error> {
-    list::<N, D, Text>(deserializer).map(|texts| texts.into_iter().map(|text| text.0).collect())
-}
-
-fn list<'de, const N: usize, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Vec<T>, D::Error> {
-    deserializer.deserialize_seq(ListVisitor::<T> {
-        limit: N,
-        marker: PhantomData,
-    })
-}
-
-struct ListVisitor<T> {
     limit: usize,
+    label: &'static str,
+) -> Result<Vec<String>, D::Error> {
+    deserializer
+        .deserialize_seq(ListVisitor::<Text> {
+            limit,
+            label,
+            budget: None,
+            marker: PhantomData,
+        })
+        .map(|texts| texts.into_iter().map(|text| text.0).collect())
+}
+
+fn parts<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    texts(deserializer, PARTS, "part")
+}
+
+fn masters<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    texts(deserializer, MASTERS, "master")
+}
+
+fn columns<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    texts(deserializer, COLUMNS, "column")
+}
+
+struct ListVisitor<'b, T> {
+    limit: usize,
+    label: &'static str,
+    budget: Option<&'b Budget>,
     marker: PhantomData<T>,
 }
 
-impl<'de, T: Deserialize<'de>> Visitor<'de> for ListVisitor<T> {
+impl<'de, T: Deserialize<'de> + Weigh> Visitor<'de> for ListVisitor<'_, T> {
     type Value = Vec<T>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -107,24 +220,38 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for ListVisitor<T> {
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
         let mut items = Vec::new();
         loop {
+            let index = items.len() + 1;
             if items.len() == self.limit {
                 if seq.next_element::<IgnoredAny>()?.is_some() {
-                    return Err(de::Error::custom(format_args!(
-                        "a list holds more than {} items",
-                        self.limit
+                    return Err(fail(format!(
+                        "the list holds more than {} items of kind {}",
+                        self.limit, self.label
                     )));
                 }
-                return Ok(items);
+                break;
             }
-            match seq.next_element()? {
-                Some(item) => items.push(item),
-                None => return Ok(items),
+            match seq.next_element::<T>() {
+                Ok(Some(item)) => {
+                    if let Some(budget) = self.budget
+                        && !budget.charge(item.weight())
+                    {
+                        return Err(fail(format!("{} {index}: over the budget", self.label)));
+                    }
+                    items.push(item);
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    locate(self.label, index);
+                    return Err(error);
+                }
             }
         }
+        items.shrink_to_fit();
+        Ok(items)
     }
 }
 
-impl<'de, T: Deserialize<'de>> DeserializeSeed<'de> for ListVisitor<T> {
+impl<'de, T: Deserialize<'de> + Weigh> DeserializeSeed<'de> for ListVisitor<'_, T> {
     type Value = Vec<T>;
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Vec<T>, D::Error> {
@@ -132,64 +259,38 @@ impl<'de, T: Deserialize<'de>> DeserializeSeed<'de> for ListVisitor<T> {
     }
 }
 
-struct Columns(Vec<String>);
+struct KeySeed(&'static [&'static str]);
 
-impl<'de> Deserialize<'de> for Columns {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        texts::<COLUMNS, D>(deserializer).map(Columns)
+impl<'de> DeserializeSeed<'de> for KeySeed {
+    type Value = Option<usize>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Option<usize>, D::Error> {
+        deserializer.deserialize_str(self)
     }
 }
 
-fn schema<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
-    struct SchemaVisitor;
+impl Visitor<'_> for KeySeed {
+    type Value = Option<usize>;
 
-    impl<'de> Visitor<'de> for SchemaVisitor {
-        type Value = BTreeMap<String, Vec<String>>;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write!(f, "the columns of at most {TABLES} tables")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut tables = BTreeMap::new();
-            while let Some(Text(table)) = map.next_key()? {
-                if tables.len() == TABLES {
-                    return Err(de::Error::custom(format_args!(
-                        "the schema names more than {TABLES} tables"
-                    )));
-                }
-                let Columns(columns) = map.next_value()?;
-                if tables.insert(table, columns).is_some() {
-                    return Err(de::Error::custom("the schema names a table twice"));
-                }
-            }
-            Ok(tables)
-        }
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a key")
     }
 
-    deserializer.deserialize_map(SchemaVisitor)
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<Option<usize>, E> {
+        Ok(self.0.iter().position(|key| *key == value))
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
-    #[serde(deserialize_with = "text")]
     pub format: String,
     pub version: u32,
-    #[serde(deserialize_with = "text")]
     pub reader: String,
-    #[serde(deserialize_with = "text")]
     pub created_at: String,
     pub source: Source,
-    #[serde(default, deserialize_with = "texts::<PARTS, _>")]
     pub parts: Vec<String>,
-    #[serde(default, deserialize_with = "schema")]
     pub schema: BTreeMap<String, Vec<String>>,
-    #[serde(deserialize_with = "list::<MEMBERS, _, _>")]
     pub members: Vec<Listed>,
-    #[serde(default, deserialize_with = "list::<MEMBERS, _, _>")]
     pub skipped: Vec<Skipped>,
 }
 
@@ -215,6 +316,14 @@ pub struct Listed {
     pub sha256: String,
 }
 
+impl Weigh for Listed {
+    fn weight(&self) -> u64 {
+        bytes(size_of::<Self>())
+            .saturating_add(length(&self.name))
+            .saturating_add(length(&self.sha256))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Skipped {
     #[serde(deserialize_with = "text")]
@@ -223,10 +332,225 @@ pub struct Skipped {
     pub reason: String,
 }
 
+impl Weigh for Skipped {
+    fn weight(&self) -> u64 {
+        bytes(size_of::<Self>())
+            .saturating_add(length(&self.path))
+            .saturating_add(length(&self.reason))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ManifestHead {
+    #[serde(deserialize_with = "text")]
+    format: String,
+    version: u32,
+    #[serde(deserialize_with = "text")]
+    reader: String,
+    #[serde(deserialize_with = "text")]
+    created_at: String,
+    source: Source,
+    #[serde(default, deserialize_with = "parts")]
+    parts: Vec<String>,
+}
+
+#[derive(Default)]
+struct ManifestLists {
+    schema: BTreeMap<String, Vec<String>>,
+    members: Option<Vec<Listed>>,
+    skipped: Vec<Skipped>,
+}
+
+struct ListsSeed<'b> {
+    limit: usize,
+    budget: &'b Budget,
+}
+
+impl<'de> DeserializeSeed<'de> for ListsSeed<'_> {
+    type Value = ManifestLists;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<ManifestLists, D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ListsSeed<'_> {
+    type Value = ManifestLists;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a manifest")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ManifestLists, A::Error> {
+        const KEYS: [&str; 3] = ["members", "skipped", "schema"];
+        let mut lists = ManifestLists::default();
+        let mut seen = [false; KEYS.len()];
+        while let Some(key) = map.next_key_seed(KeySeed(&KEYS))? {
+            let Some(index) = key else {
+                map.next_value::<IgnoredAny>()?;
+                continue;
+            };
+            if let Some(flag) = seen.get_mut(index) {
+                if *flag {
+                    return Err(fail("a key of the manifest appears twice".to_owned()));
+                }
+                *flag = true;
+            }
+            match index {
+                0 => {
+                    lists.members = Some(map.next_value_seed(ListVisitor::<Listed> {
+                        limit: self.limit,
+                        label: "member",
+                        budget: Some(self.budget),
+                        marker: PhantomData,
+                    })?);
+                }
+                1 => {
+                    lists.skipped = map.next_value_seed(ListVisitor::<Skipped> {
+                        limit: self.limit,
+                        label: "skipped",
+                        budget: Some(self.budget),
+                        marker: PhantomData,
+                    })?;
+                }
+                _ => {
+                    lists.schema = map.next_value_seed(SchemaSeed {
+                        budget: self.budget,
+                    })?;
+                }
+            }
+        }
+        if lists.members.is_none() {
+            return Err(fail("the manifest lists no members".to_owned()));
+        }
+        Ok(lists)
+    }
+}
+
+struct Columns(Vec<String>);
+
+impl<'de> Deserialize<'de> for Columns {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        columns(deserializer).map(Columns)
+    }
+}
+
+fn schema_weight(table: &str, columns: &[String]) -> u64 {
+    bytes(size_of::<(String, Vec<String>)>())
+        .saturating_add(length(table))
+        .saturating_add(strings(columns))
+}
+
+struct SchemaSeed<'b> {
+    budget: &'b Budget,
+}
+
+impl<'de> DeserializeSeed<'de> for SchemaSeed<'_> {
+    type Value = BTreeMap<String, Vec<String>>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for SchemaSeed<'_> {
+    type Value = BTreeMap<String, Vec<String>>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the columns of at most {TABLES} tables")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut tables = BTreeMap::new();
+        loop {
+            let index = tables.len() + 1;
+            let entry = map
+                .next_key::<Text>()
+                .and_then(|key| match key {
+                    Some(Text(table)) => map.next_value::<Columns>().map(|c| Some((table, c.0))),
+                    None => Ok(None),
+                })
+                .inspect_err(|_| locate("schema table", index))?;
+            let Some((table, columns)) = entry else {
+                return Ok(tables);
+            };
+            if tables.len() == TABLES {
+                return Err(fail(format!("the schema names more than {TABLES} tables")));
+            }
+            if !self.budget.charge(schema_weight(&table, &columns)) {
+                return Err(fail(format!("schema table {index}: over the budget")));
+            }
+            if tables.insert(table, columns).is_some() {
+                return Err(fail(format!("schema table {index}: named twice")));
+            }
+        }
+    }
+}
+
 impl Manifest {
-    pub(crate) fn parse(bytes: &[u8]) -> Result<Self, ArchiveError> {
-        let manifest: Self =
-            serde_json::from_slice(bytes).map_err(|error| json_error(MANIFEST, &error))?;
+    fn head_weight(&self) -> u64 {
+        [
+            bytes(size_of::<Self>()),
+            length(&self.format),
+            length(&self.reader),
+            length(&self.created_at),
+            length(&self.source.id),
+            length(&self.source.flavour),
+            optional(self.source.panel_version.as_ref()),
+            optional(self.source.os.as_ref()),
+            strings(&self.parts),
+        ]
+        .into_iter()
+        .fold(0, u64::saturating_add)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn weight(&self) -> u64 {
+        let lists = self
+            .members
+            .iter()
+            .map(Weigh::weight)
+            .chain(self.skipped.iter().map(Weigh::weight))
+            .chain(
+                self.schema
+                    .iter()
+                    .map(|(table, columns)| schema_weight(table, columns)),
+            )
+            .fold(0, u64::saturating_add);
+        self.head_weight().saturating_add(lists)
+    }
+
+    pub(crate) fn parse(
+        bytes: &[u8],
+        limits: &Limits,
+        budget: &Budget,
+    ) -> Result<Self, ArchiveError> {
+        let head: ManifestHead = parsing(MANIFEST, budget, || serde_json::from_slice(bytes))?;
+        let lists = parsing(MANIFEST, budget, || {
+            let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+            let lists = ListsSeed {
+                limit: limits.members,
+                budget,
+            }
+            .deserialize(&mut deserializer)?;
+            deserializer.end()?;
+            Ok(lists)
+        })?;
+        let manifest = Self {
+            format: head.format,
+            version: head.version,
+            reader: head.reader,
+            created_at: head.created_at,
+            source: head.source,
+            parts: head.parts,
+            schema: lists.schema,
+            members: lists.members.unwrap_or_default(),
+            skipped: lists.skipped,
+        };
+        if !budget.charge(manifest.head_weight()) {
+            return Err(budget.refusal(MANIFEST));
+        }
         let refused = |reason| ArchiveError::Refused {
             member: MANIFEST.to_owned(),
             reason,
@@ -256,28 +580,6 @@ impl Manifest {
             });
         }
         Ok(manifest)
-    }
-}
-
-fn json_error(member: &str, error: &serde_json::Error) -> ArchiveError {
-    let reason = if SECRET_MEMBERS.contains(&member) {
-        let what = match error.classify() {
-            serde_json::error::Category::Io => "cannot be read",
-            serde_json::error::Category::Syntax => "is not JSON",
-            serde_json::error::Category::Data => "does not have the expected shape",
-            serde_json::error::Category::Eof => "ends early",
-        };
-        format!(
-            "it {what} at line {} column {}",
-            error.line(),
-            error.column()
-        )
-    } else {
-        error.to_string()
-    };
-    ArchiveError::Json {
-        member: member.to_owned(),
-        reason,
     }
 }
 
@@ -318,7 +620,7 @@ impl Cell {
     }
 }
 
-pub(crate) trait Table: Sized {
+pub(crate) trait Table: Sized + Weigh {
     const NAME: &'static str;
     const FIELDS: &'static [Field];
     fn build(cells: Vec<Cell>) -> Result<Self, String>;
@@ -375,11 +677,34 @@ macro_rules! field_take {
     };
 }
 
+macro_rules! field_weight {
+    ($value:expr, req Text) => {
+        length(&$value)
+    };
+    ($value:expr, opt Text) => {
+        optional($value.as_ref())
+    };
+    ($value:expr, opt Secret) => {
+        $value.as_ref().map_or(0, |secret| length(&secret.0))
+    };
+    ($value:expr, $need:ident Int) => {
+        0
+    };
+}
+
 macro_rules! table {
     ($row:ident = $table:literal { $($field:ident: $column:literal $need:ident $kind:ident),* $(,)? }) => {
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub struct $row {
             $(pub $field: field_type!($need $kind),)*
+        }
+
+        impl Weigh for $row {
+            fn weight(&self) -> u64 {
+                [bytes(size_of::<Self>()), $(field_weight!(self.$field, $need $kind)),*]
+                    .into_iter()
+                    .fold(0, u64::saturating_add)
+            }
         }
 
         impl Table for $row {
@@ -584,10 +909,7 @@ impl<'de> DeserializeSeed<'de> for CellSeed {
 
 impl CellSeed {
     fn wrong<E: de::Error>(&self, what: &str) -> E {
-        E::custom(format_args!(
-            "the column {} holds {what}",
-            self.field.column
-        ))
+        fail(format!("the column {} holds {what}", self.field.column))
     }
 }
 
@@ -648,13 +970,10 @@ impl<'de> Visitor<'de> for CellSeed {
 
     fn visit_str<E: de::Error>(self, value: &str) -> Result<Cell, E> {
         match self.field.kind {
-            CellKind::Text => {
-                if value.len() > STRING {
-                    Err(self.wrong(&format!("a text longer than {STRING} bytes")))
-                } else {
-                    Ok(Cell::Text(value.to_owned()))
-                }
-            }
+            CellKind::Text => match text_problem(value) {
+                Some(problem) => Err(self.wrong(&problem)),
+                None => Ok(Cell::Text(value.to_owned())),
+            },
             CellKind::Int if value.is_empty() => Ok(Cell::Null),
             CellKind::Int => value
                 .parse()
@@ -714,7 +1033,7 @@ impl<'de> Visitor<'de> for RowSeed<'_> {
                 }
                 None => {
                     if seq.next_element::<IgnoredAny>()?.is_some() {
-                        return Err(de::Error::custom("a row has more cells than columns"));
+                        return Err(fail("it has more cells than columns".to_owned()));
                     }
                     break;
                 }
@@ -722,7 +1041,7 @@ impl<'de> Visitor<'de> for RowSeed<'_> {
             index += 1;
         }
         if index != self.slots.len() {
-            return Err(de::Error::custom("a row has fewer cells than columns"));
+            return Err(fail("it has fewer cells than columns".to_owned()));
         }
         Ok(cells)
     }
@@ -731,6 +1050,7 @@ impl<'de> Visitor<'de> for RowSeed<'_> {
 struct RowsSeed<'a, T> {
     slots: &'a [Option<(usize, Field)>],
     limit: usize,
+    budget: &'a Budget,
     marker: PhantomData<T>,
 }
 
@@ -750,56 +1070,43 @@ impl<'de, T: Table> Visitor<'de> for RowsSeed<'_, T> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
-        let seed = || RowSeed {
-            slots: self.slots,
-            width: T::FIELDS.len(),
-        };
         let mut rows = Vec::new();
         loop {
+            let index = rows.len() + 1;
             if rows.len() == self.limit {
                 if seq.next_element::<IgnoredAny>()?.is_some() {
-                    return Err(de::Error::custom(format_args!(
+                    return Err(fail(format!(
                         "the table holds more than {} rows",
                         self.limit
                     )));
                 }
-                return Ok(rows);
+                break;
             }
-            let Some(cells) = seq.next_element_seed(seed())? else {
-                return Ok(rows);
+            let seed = RowSeed {
+                slots: self.slots,
+                width: T::FIELDS.len(),
             };
-            let row = T::build(cells).map_err(|reason| {
-                de::Error::custom(format_args!("row {}: {reason}", rows.len() + 1))
-            })?;
+            let cells = match seq.next_element_seed(seed) {
+                Ok(Some(cells)) => cells,
+                Ok(None) => break,
+                Err(error) => {
+                    locate("row", index);
+                    return Err(error);
+                }
+            };
+            let row = T::build(cells).map_err(|reason| fail(format!("row {index}: {reason}")))?;
+            if !self.budget.charge(row.weight()) {
+                return Err(fail(format!("row {index}: over the budget")));
+            }
             rows.push(row);
         }
+        rows.shrink_to_fit();
+        Ok(rows)
     }
 }
 
 struct TableSeed<'a, T> {
     rows: RowsSeed<'a, T>,
-}
-
-struct RowsKey(bool);
-
-impl<'de> Deserialize<'de> for RowsKey {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct KeyVisitor;
-
-        impl Visitor<'_> for KeyVisitor {
-            type Value = RowsKey;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a key")
-            }
-
-            fn visit_str<E: de::Error>(self, value: &str) -> Result<RowsKey, E> {
-                Ok(RowsKey(value == "rows"))
-            }
-        }
-
-        deserializer.deserialize_str(KeyVisitor)
-    }
 }
 
 impl<'de, T: Table> DeserializeSeed<'de> for TableSeed<'_, T> {
@@ -820,32 +1127,40 @@ impl<'de, T: Table> Visitor<'de> for TableSeed<'_, T> {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Vec<T>, A::Error> {
         let mut rows = None;
         let mut seed = Some(self.rows);
-        while let Some(RowsKey(is_rows)) = map.next_key()? {
-            if !is_rows {
+        while let Some(key) = map.next_key_seed(KeySeed(&["rows"]))? {
+            if key.is_none() {
                 map.next_value::<IgnoredAny>()?;
                 continue;
             }
             let Some(seed) = seed.take() else {
-                return Err(de::Error::custom("the rows appear twice"));
+                return Err(fail("the rows appear twice".to_owned()));
             };
             rows = Some(map.next_value_seed(seed)?);
         }
-        rows.ok_or_else(|| de::Error::custom("the rows are missing"))
+        rows.ok_or_else(|| fail("the rows are missing".to_owned()))
     }
 }
 
 #[derive(Deserialize)]
 struct Head {
-    #[serde(deserialize_with = "texts::<COLUMNS, _>")]
+    #[serde(deserialize_with = "columns")]
     columns: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreadable {
+    pub member: String,
+    pub table: &'static str,
+    pub column: &'static str,
 }
 
 pub(crate) fn table<T: Table>(
     member: &str,
     bytes: &[u8],
     limits: &Limits,
-) -> Result<Vec<T>, ArchiveError> {
-    let head: Head = serde_json::from_slice(bytes).map_err(|error| json_error(member, &error))?;
+    budget: &Budget,
+) -> Result<Result<Vec<T>, Unreadable>, ArchiveError> {
+    let head: Head = parsing(member, budget, || serde_json::from_slice(bytes))?;
     let mut slots = Vec::with_capacity(head.columns.len());
     let mut found = vec![false; T::FIELDS.len()];
     for (index, column) in head.columns.iter().enumerate() {
@@ -856,7 +1171,7 @@ pub(crate) fn table<T: Table>(
         {
             return Err(ArchiveError::Json {
                 member: member.to_owned(),
-                reason: format!("the column {column} appears twice"),
+                reason: format!("the column {} appears twice", shown(column)),
             });
         }
         let slot = T::FIELDS
@@ -876,39 +1191,48 @@ pub(crate) fn table<T: Table>(
         .find(|(field, found)| field.required && !**found)
         .map(|(field, _)| field)
     {
-        return Err(ArchiveError::Column {
+        return Ok(Err(Unreadable {
             member: member.to_owned(),
             table: T::NAME,
             column: field.column,
-        });
+        }));
     }
-    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
-    let rows = TableSeed {
-        rows: RowsSeed::<T> {
-            slots: &slots,
-            limit: limits.rows,
-            marker: PhantomData,
-        },
-    }
-    .deserialize(&mut deserializer)
-    .and_then(|rows| deserializer.end().map(|()| rows))
-    .map_err(|error| json_error(member, &error))?;
-    Ok(rows)
+    let rows = parsing(member, budget, || {
+        let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+        let rows = TableSeed {
+            rows: RowsSeed::<T> {
+                slots: &slots,
+                limit: limits.rows,
+                budget,
+                marker: PhantomData,
+            },
+        }
+        .deserialize(&mut deserializer)?;
+        deserializer.end()?;
+        Ok(rows)
+    })?;
+    Ok(Ok(rows))
 }
 
-fn entries<'de, T: Deserialize<'de>>(
+fn entries<'de, T: Deserialize<'de> + Weigh>(
     member: &str,
     bytes: &'de [u8],
     limits: &Limits,
+    budget: &Budget,
+    label: &'static str,
 ) -> Result<Vec<T>, ArchiveError> {
-    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
-    ListVisitor::<T> {
-        limit: limits.rows,
-        marker: PhantomData,
-    }
-    .deserialize(&mut deserializer)
-    .and_then(|items| deserializer.end().map(|()| items))
-    .map_err(|error| json_error(member, &error))
+    parsing(member, budget, || {
+        let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+        let items = ListVisitor::<T> {
+            limit: limits.rows,
+            label,
+            budget: Some(budget),
+            marker: PhantomData,
+        }
+        .deserialize(&mut deserializer)?;
+        deserializer.end()?;
+        Ok(items)
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -918,16 +1242,38 @@ pub struct Mailbox {
     pub hash: Secret,
 }
 
+impl Weigh for Mailbox {
+    fn weight(&self) -> u64 {
+        bytes(size_of::<Self>())
+            .saturating_add(length(&self.address))
+            .saturating_add(length(&self.hash.0))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct BindZone {
     #[serde(deserialize_with = "text")]
     pub zone: String,
     #[serde(default, deserialize_with = "text_opt")]
     pub file: Option<String>,
-    #[serde(default, deserialize_with = "texts::<MASTERS, _>")]
+    #[serde(default, deserialize_with = "masters")]
     pub masters: Vec<String>,
     #[serde(default, rename = "type", deserialize_with = "text_opt")]
     pub kind: Option<String>,
+}
+
+impl Weigh for BindZone {
+    fn weight(&self) -> u64 {
+        [
+            bytes(size_of::<Self>()),
+            length(&self.zone),
+            optional(self.file.as_ref()),
+            optional(self.kind.as_ref()),
+            strings(&self.masters),
+        ]
+        .into_iter()
+        .fold(0, u64::saturating_add)
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -984,19 +1330,45 @@ pub struct Panel {
     pub slave_servers: Option<Vec<SlaveServer>>,
 }
 
-impl Panel {
-    fn read(
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pdns {
+    pub domains: Option<Vec<PdnsDomain>>,
+    pub records: Option<Vec<PdnsRecord>>,
+    pub signed: Option<Vec<PdnsSigned>>,
+}
+
+struct Reading<'a> {
+    limits: &'a Limits,
+    budget: Budget,
+    unreadable: Vec<Unreadable>,
+}
+
+impl Reading<'_> {
+    fn table<T: Table>(
         &mut self,
+        slot: &mut Option<Vec<T>>,
+        member: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        match table::<T>(member, bytes, self.limits, &self.budget)? {
+            Ok(rows) => *slot = Some(rows),
+            Err(unreadable) => self.unreadable.push(unreadable),
+        }
+        Ok(())
+    }
+
+    fn panel(
+        &mut self,
+        panel: &mut Panel,
         table_name: &str,
         member: &str,
         bytes: &[u8],
-        limits: &Limits,
     ) -> Result<bool, ArchiveError> {
         macro_rules! dispatch {
             ($($field:ident: $row:ty),* $(,)?) => {
                 $(
                     if table_name == <$row as Table>::NAME {
-                        self.$field = Some(table::<$row>(member, bytes, limits)?);
+                        self.table::<$row>(&mut panel.$field, member, bytes)?;
                         return Ok(true);
                     }
                 )*
@@ -1027,13 +1399,6 @@ impl Panel {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Pdns {
-    pub domains: Option<Vec<PdnsDomain>>,
-    pub records: Option<Vec<PdnsRecord>>,
-    pub signed: Option<Vec<PdnsSigned>>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub manifest: Manifest,
@@ -1043,42 +1408,56 @@ pub struct Snapshot {
     pub bind: Option<Bind>,
     pub mail: Option<Vec<Mailbox>>,
     pub unread: Vec<String>,
+    pub unreadable: Vec<Unreadable>,
+    typed: u64,
 }
 
 impl Snapshot {
-    pub fn rows(&self) -> usize {
-        fn count<T>(rows: Option<&Vec<T>>) -> usize {
-            rows.map_or(0, Vec::len)
+    pub fn typed(&self) -> u64 {
+        self.typed
+    }
+
+    #[cfg(test)]
+    pub(crate) fn weight(&self) -> u64 {
+        fn rows<T: Weigh>(rows: Option<&Vec<T>>) -> u64 {
+            rows.map_or(0, |rows| {
+                rows.iter().map(Weigh::weight).fold(0, u64::saturating_add)
+            })
         }
         let panel = &self.panel;
         [
-            count(panel.users.as_ref()),
-            count(panel.userprops.as_ref()),
-            count(panel.domain.as_ref()),
-            count(panel.dnssec.as_ref()),
-            count(panel.webdomain.as_ref()),
-            count(panel.webdomain_alias.as_ref()),
-            count(panel.webdomain_ipaddr.as_ref()),
-            count(panel.ipaddr.as_ref()),
-            count(panel.emaildomain.as_ref()),
-            count(panel.email.as_ref()),
-            count(panel.email_alias.as_ref()),
-            count(panel.email_forward.as_ref()),
-            count(panel.email_responder.as_ref()),
-            count(panel.db_server.as_ref()),
-            count(panel.db_assign.as_ref()),
-            count(panel.db_cache.as_ref()),
-            count(panel.sslcert.as_ref()),
-            count(panel.ftp_users.as_ref()),
-            count(panel.slave_servers.as_ref()),
-            count(self.pdns.domains.as_ref()),
-            count(self.pdns.records.as_ref()),
-            count(self.pdns.signed.as_ref()),
-            self.bind.as_ref().map_or(0, |bind| bind.zones.len()),
-            count(self.mail.as_ref()),
+            self.manifest.weight(),
+            self.members
+                .iter()
+                .map(Member::weight)
+                .fold(0, u64::saturating_add),
+            rows(panel.users.as_ref()),
+            rows(panel.userprops.as_ref()),
+            rows(panel.domain.as_ref()),
+            rows(panel.dnssec.as_ref()),
+            rows(panel.webdomain.as_ref()),
+            rows(panel.webdomain_alias.as_ref()),
+            rows(panel.webdomain_ipaddr.as_ref()),
+            rows(panel.ipaddr.as_ref()),
+            rows(panel.emaildomain.as_ref()),
+            rows(panel.email.as_ref()),
+            rows(panel.email_alias.as_ref()),
+            rows(panel.email_forward.as_ref()),
+            rows(panel.email_responder.as_ref()),
+            rows(panel.db_server.as_ref()),
+            rows(panel.db_assign.as_ref()),
+            rows(panel.db_cache.as_ref()),
+            rows(panel.sslcert.as_ref()),
+            rows(panel.ftp_users.as_ref()),
+            rows(panel.slave_servers.as_ref()),
+            rows(self.pdns.domains.as_ref()),
+            rows(self.pdns.records.as_ref()),
+            rows(self.pdns.signed.as_ref()),
+            rows(self.bind.as_ref().map(|bind| &bind.zones)),
+            rows(self.mail.as_ref()),
         ]
         .into_iter()
-        .sum()
+        .fold(0, u64::saturating_add)
     }
 
     pub fn from_archive(archive: Archive, limits: &Limits) -> Result<Self, ArchiveError> {
@@ -1086,7 +1465,13 @@ impl Snapshot {
             manifest,
             members,
             metadata,
+            typed,
         } = archive;
+        let mut reading = Reading {
+            limits,
+            budget: Budget::new(limits.typed, typed),
+            unreadable: Vec::new(),
+        };
         let mut panel = Panel::default();
         let mut pdns = Pdns::default();
         let mut index = None;
@@ -1098,19 +1483,37 @@ impl Snapshot {
                 .strip_prefix("panel/")
                 .and_then(|rest| rest.strip_suffix(".json"));
             match name.as_str() {
-                "dns/pdns/domains.json" => pdns.domains = Some(table(&name, &bytes, limits)?),
-                "dns/pdns/records.json" => pdns.records = Some(table(&name, &bytes, limits)?),
-                "dns/pdns/signed.json" => pdns.signed = Some(table(&name, &bytes, limits)?),
-                BIND_INDEX => index = Some(entries::<BindZone>(&name, &bytes, limits)?),
-                PASSWD => mail = Some(entries::<Mailbox>(&name, &bytes, limits)?),
+                "dns/pdns/domains.json" => reading.table(&mut pdns.domains, &name, &bytes)?,
+                "dns/pdns/records.json" => reading.table(&mut pdns.records, &name, &bytes)?,
+                "dns/pdns/signed.json" => reading.table(&mut pdns.signed, &name, &bytes)?,
+                BIND_INDEX => {
+                    index = Some(entries::<BindZone>(
+                        &name,
+                        &bytes,
+                        limits,
+                        &reading.budget,
+                        "zone",
+                    )?);
+                }
+                PASSWD => {
+                    mail = Some(entries::<Mailbox>(
+                        &name,
+                        &bytes,
+                        limits,
+                        &reading.budget,
+                        "entry",
+                    )?);
+                }
                 _ if archive::zone_file(&name) => {
                     zone_files.insert(name, bytes);
+                    continue;
                 }
                 _ => match table_name {
-                    Some(table_name) if panel.read(table_name, &name, &bytes, limits)? => {}
+                    Some(table_name) if reading.panel(&mut panel, table_name, &name, &bytes)? => {}
                     _ => unread.push(name),
                 },
             }
+            drop(bytes);
         }
         let bind = match index {
             Some(zones) => {
@@ -1124,8 +1527,9 @@ impl Snapshot {
                         return Err(ArchiveError::Json {
                             member: BIND_INDEX.to_owned(),
                             reason: format!(
-                                "the zone {} names the file {file}, which the archive does not carry",
-                                zone.zone
+                                "the zone {} names the file {}, which the archive does not carry",
+                                shown(&zone.zone),
+                                shown(file)
                             ),
                         });
                     };
@@ -1145,6 +1549,8 @@ impl Snapshot {
             bind,
             mail,
             unread,
+            unreadable: reading.unreadable,
+            typed: reading.budget.used(),
         })
     }
 }
@@ -1160,6 +1566,13 @@ mod tests {
 
     use super::*;
     use crate::testing::{Tar, table_json};
+
+    type Case = (
+        &'static str,
+        Tar,
+        Limits,
+        fn(&Result<Snapshot, ArchiveError>) -> bool,
+    );
 
     fn snapshot(tar: Tar) -> Result<Snapshot, ArchiveError> {
         let bytes = tar.finish();
@@ -1186,6 +1599,7 @@ mod tests {
                 .file("panel/unknown_table.json", b"[]"),
         )
         .unwrap();
+        assert_eq!(snapshot.typed(), snapshot.weight());
         let users = snapshot.panel.users.unwrap();
         assert_eq!(
             users[0],
@@ -1213,35 +1627,144 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_required_column_names_the_table_and_the_column() {
-        let domain = table_json(&["id", "users"], json!([[1, 1]]));
-        let error = snapshot(Tar::new().file("panel/domain.json", &domain)).unwrap_err();
-        assert!(
-            matches!(&error, ArchiveError::Column { member, table: "domain", column: "name" } if member == "panel/domain.json"),
-            "{error}"
-        );
-        let users = table_json(&["id", "name"], json!([[1, null]]));
-        let error = snapshot(Tar::new().file("panel/users.json", &users)).unwrap_err();
-        assert!(
-            error.to_string().contains("row 1: the column name is null"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_text_or_a_row_count_over_its_limit_is_refused() {
+    fn each_rule_of_the_tables_refuses_or_sets_aside_its_member() {
         let long = "a".repeat(STRING + 1);
-        let users = table_json(&["id", "name"], json!([[1, long]]));
-        let error = snapshot(Tar::new().file("panel/users.json", &users)).unwrap_err();
-        assert!(matches!(error, ArchiveError::Json { .. }), "{error}");
-        let users = table_json(&["id", "name"], json!([[1, "a"], [2, "b"]]));
-        let bytes = Tar::new().file("panel/users.json", &users).finish();
-        let limits = Limits {
-            rows: 1,
-            ..Limits::default()
-        };
-        let error = read(bytes.as_slice(), bytes.len() as u64, &limits).unwrap_err();
-        assert!(error.to_string().contains("more than 1 rows"), "{error}");
+        let huge = "x".repeat(200_000);
+        let cases: Vec<Case> = vec![
+            (
+                "a missing required column",
+                Tar::new().file(
+                    "panel/domain.json",
+                    &table_json(&["id", "users"], json!([[1, 1]])),
+                ),
+                Limits::default(),
+                |r| {
+                    matches!(r, Ok(s) if s.panel.domain.is_none() && s.unreadable == [Unreadable {
+                        member: "panel/domain.json".to_owned(),
+                        table: "domain",
+                        column: "name",
+                    }])
+                },
+            ),
+            (
+                "a required cell that is null",
+                Tar::new().file(
+                    "panel/users.json",
+                    &table_json(&["id", "name"], json!([[1, "a"], [2, null]])),
+                ),
+                Limits::default(),
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("row 2: the column name is null")),
+            ),
+            (
+                "a duplicate column",
+                Tar::new().file(
+                    "panel/users.json",
+                    &table_json(&["id", "name", "id"], json!([])),
+                ),
+                Limits::default(),
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.contains("the column id appears twice")),
+            ),
+            (
+                "a short row",
+                Tar::new().file(
+                    "panel/users.json",
+                    &table_json(&["id", "name"], json!([[1, "a"], [2]])),
+                ),
+                Limits::default(),
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("row 2: it has fewer cells")),
+            ),
+            (
+                "a long row",
+                Tar::new().file(
+                    "panel/users.json",
+                    &table_json(&["id", "name"], json!([[1, "a", 3]])),
+                ),
+                Limits::default(),
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("row 1: it has more cells")),
+            ),
+            (
+                "a text over its limit",
+                Tar::new().file(
+                    "panel/users.json",
+                    &table_json(&["id", "name"], json!([[1, "a"], [2, long]])),
+                ),
+                Limits::default(),
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("row 2: the column name holds a text longer than 4096 bytes")),
+            ),
+            (
+                "a text with U+0000",
+                Tar::new().file(
+                    "panel/users.json",
+                    &table_json(&["id", "name"], json!([[1, "a\u{0}b"]])),
+                ),
+                Limits::default(),
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("row 1: the column name holds a text with U+0000")),
+            ),
+            (
+                "a column name over the text limit",
+                Tar::new().file("panel/users.json", &table_json(&["id", &long], json!([]))),
+                Limits::default(),
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("column 2: a text longer")),
+            ),
+            (
+                "more rows than the limit",
+                Tar::new().file(
+                    "panel/users.json",
+                    &table_json(&["id", "name"], json!([[1, "a"], [2, "b"]])),
+                ),
+                Limits {
+                    rows: 1,
+                    ..Limits::default()
+                },
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.contains("more than 1 rows")),
+            ),
+            (
+                "rows over the typed budget",
+                Tar::new().file(
+                    "panel/users.json",
+                    &table_json(&["id", "name"], json!([[1, "a"], [2, "b"]])),
+                ),
+                Limits {
+                    typed: 1000,
+                    ..Limits::default()
+                },
+                |r| matches!(r, Err(ArchiveError::Refused { member, reason: Refusal::Typed { limit: 1000 } }) if member == "panel/users.json"),
+            ),
+            (
+                "more masters than the limit",
+                Tar::new().file(
+                    BIND_INDEX,
+                    json!([{"zone": "example.org", "masters": vec!["192.0.2.1"; 17]}])
+                        .to_string()
+                        .as_bytes(),
+                ),
+                Limits::default(),
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("zone 1: the list holds more than 16")),
+            ),
+            (
+                "a broken table",
+                Tar::new().file(
+                    "panel/users.json",
+                    b"{\"columns\": [\"id\"], \"rows\": [[1]",
+                ),
+                Limits::default(),
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("it ends early")),
+            ),
+            (
+                "a value in an error",
+                Tar::new().file(
+                    "panel/users.json",
+                    json!({"columns": huge}).to_string().as_bytes(),
+                ),
+                Limits::default(),
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.len() < 200),
+            ),
+        ];
+        for (rule, tar, limits, expected) in cases {
+            let bytes = tar.finish();
+            let result = read(bytes.as_slice(), bytes.len() as u64, &limits);
+            assert!(expected(&result), "{rule}: {result:?}");
+        }
     }
 
     #[test]
@@ -1257,14 +1780,16 @@ mod tests {
                 .file(BIND_INDEX, index.to_string().as_bytes()),
         )
         .unwrap();
-        let bind = snapshot.bind.unwrap();
+        let bind = snapshot.bind.as_ref().unwrap();
         assert_eq!(
             bind.file(&bind.zones[0]),
             Some(b"@ 3600 IN A 192.0.2.1\n".as_slice())
         );
         assert_eq!(bind.file(&bind.zones[1]), None);
         assert_eq!(bind.zones[1].masters, ["192.0.2.53"]);
+        assert_eq!(bind.zones[1].masters.capacity(), 1);
         assert_eq!(snapshot.unread, ["dns/bind/2.zone"]);
+        assert_eq!(snapshot.typed(), snapshot.weight());
         let index = json!([{"zone": "example.org", "file": "dns/bind/9.zone"}]);
         let error = snapshot_of(Tar::new().file(BIND_INDEX, index.to_string().as_bytes()));
         assert!(

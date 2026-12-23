@@ -1,6 +1,8 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{self, Read};
+use std::mem::size_of;
 
 use sha2::{Digest as _, Sha256};
 use tar::Header;
@@ -39,7 +41,9 @@ const FIXED: [&str; 7] = [
 const TABLE_NAME: usize = 64;
 const FILE_NAME: usize = 200;
 const ID: usize = 20;
+const SHOWN: usize = 256;
 const CHECKSUM_FIELD: std::ops::Range<usize> = 148..156;
+const BASE_256: [u8; 4] = [0x80, 0, 0, 0];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -52,6 +56,7 @@ pub struct Limits {
     pub extension: u64,
     pub name: usize,
     pub rows: usize,
+    pub typed: u64,
 }
 
 impl Default for Limits {
@@ -60,14 +65,60 @@ impl Default for Limits {
             archive: 64 * GIB,
             members: 200_000,
             metadata_member: 64 * MIB,
-            metadata_sum: 512 * MIB,
+            metadata_sum: 256 * MIB,
             zone_file: 16 * MIB,
             zone_line: 64 * KIB,
             extension: 64 * KIB,
             name: 4096,
             rows: 500_000,
+            typed: 256 * MIB,
         }
     }
+}
+
+pub(crate) struct Budget {
+    used: Cell<u64>,
+    limit: u64,
+    exceeded: Cell<bool>,
+}
+
+impl Budget {
+    pub(crate) fn new(limit: u64, used: u64) -> Self {
+        Self {
+            used: Cell::new(used),
+            limit,
+            exceeded: Cell::new(false),
+        }
+    }
+
+    pub(crate) fn charge(&self, bytes: u64) -> bool {
+        match self.used.get().checked_add(bytes) {
+            Some(used) if used <= self.limit => {
+                self.used.set(used);
+                true
+            }
+            _ => {
+                self.exceeded.set(true);
+                false
+            }
+        }
+    }
+
+    pub(crate) fn used(&self) -> u64 {
+        self.used.get()
+    }
+
+    pub(crate) fn exceeded(&self) -> bool {
+        self.exceeded.get()
+    }
+
+    pub(crate) fn refusal(&self, member: &str) -> ArchiveError {
+        refused(member, Refusal::Typed { limit: self.limit })
+    }
+}
+
+pub(crate) fn bytes(length: usize) -> u64 {
+    u64::try_from(length).unwrap_or(u64::MAX)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,12 +134,27 @@ pub struct Member {
     pub kind: Kind,
     pub size: u64,
     pub sha256: [u8; 32],
+    pub link: Option<String>,
+}
+
+impl Member {
+    #[cfg(test)]
+    pub(crate) fn weight(&self) -> u64 {
+        member_weight(&self.name, self.link.as_ref())
+    }
+}
+
+fn member_weight(name: &str, link: Option<&String>) -> u64 {
+    bytes(size_of::<Member>())
+        .saturating_add(bytes(name.len()))
+        .saturating_add(bytes(link.map_or(0, String::len)))
 }
 
 pub struct Archive {
     pub(crate) manifest: Manifest,
     pub(crate) members: Vec<Member>,
     pub(crate) metadata: BTreeMap<String, Vec<u8>>,
+    pub(crate) typed: u64,
 }
 
 impl Archive {
@@ -105,9 +171,12 @@ impl Archive {
     }
 
     pub fn kept(&self) -> u64 {
-        let bytes: usize = self.metadata.values().map(Vec::len).sum();
-        let names: usize = self.members.iter().map(|member| member.name.len()).sum();
-        u64::try_from(bytes.saturating_add(names)).unwrap_or(u64::MAX)
+        let raw: usize = self.metadata.values().map(Vec::len).sum();
+        bytes(raw)
+    }
+
+    pub fn typed(&self) -> u64 {
+        self.typed
     }
 }
 
@@ -124,6 +193,7 @@ impl fmt::Debug for Archive {
                     .map(|(name, bytes)| (name.as_str(), bytes.len()))
                     .collect::<Vec<_>>(),
             )
+            .field("typed", &self.typed)
             .finish()
     }
 }
@@ -144,7 +214,7 @@ impl fmt::Display for Forbidden {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::HardLink => f.write_str("a hard link"),
-            Self::Symlink => f.write_str("a symbolic link outside content/"),
+            Self::Symlink => f.write_str("a symbolic link here"),
             Self::Character => f.write_str("a character device"),
             Self::Block => f.write_str("a block device"),
             Self::Fifo => f.write_str("a fifo"),
@@ -175,6 +245,10 @@ pub enum Refusal {
     Kind(Forbidden),
     #[error("a directory or a link carries data")]
     Data,
+    #[error("its link target is empty, longer than the name limit, not UTF-8 or holds a NUL byte")]
+    Target,
+    #[error("a parent of it is a file or a symbolic link")]
+    Parent,
     #[error("it is {size} bytes, over the limit of {limit}")]
     TooLarge { size: u64, limit: u64 },
     #[error("the metadata members exceed {limit} bytes in sum")]
@@ -185,8 +259,10 @@ pub enum Refusal {
     PastEnd,
     #[error("the archive holds more than {limit} members")]
     Count { limit: usize },
-    #[error("the names of the members exceed {limit} bytes in sum")]
+    #[error("the names and link targets of the members exceed {limit} bytes in sum")]
     Names { limit: u64 },
+    #[error("the parsed rows exceed {limit} bytes")]
+    Typed { limit: u64 },
     #[error("it appears twice")]
     Duplicate,
     #[error("it follows the manifest, which must be the last member")]
@@ -211,40 +287,38 @@ pub enum ArchiveError {
     TooLarge { size: u64, limit: u64 },
     #[error("the header at byte {offset} is refused: {reason}")]
     Header { offset: u64, reason: &'static str },
-    #[error("{member}: {reason}")]
+    #[error("{}: {reason}", shown(.member))]
     Refused { member: String, reason: Refusal },
-    #[error("{}: the archive cannot be read: {source}", .member.as_deref().unwrap_or("the archive"))]
+    #[error("{}: the archive cannot be read: {source}", shown_place(.member.as_deref()))]
     Read {
         member: Option<String>,
         #[source]
         source: io::Error,
     },
-    #[error("{}: the archive ends before its declared size", .member.as_deref().unwrap_or("the archive"))]
+    #[error("{}: the archive ends before its declared size", shown_place(.member.as_deref()))]
     Truncated { member: Option<String> },
+    #[error("the archive ends without its two zero blocks")]
+    NoEnd,
     #[error("the archive carries data after its end")]
     Trailing,
     #[error("the archive carries no manifest")]
     NoManifest,
-    #[error("{member}: the manifest does not list it")]
+    #[error("{}: the manifest does not list it", shown(.member))]
     Unlisted { member: String },
-    #[error("{member}: the manifest lists it but the archive does not carry it")]
+    #[error("{}: the manifest lists it but the archive does not carry it", shown(.member))]
     Absent { member: String },
-    #[error("{member}: it is {actual} bytes, the manifest says {listed}")]
+    #[error("{}: the manifest lists it as another kind", shown(.member))]
+    KindDiffers { member: String },
+    #[error("{}: it is {actual} bytes, the manifest says {listed}", shown(.member))]
     Size {
         member: String,
         actual: u64,
         listed: u64,
     },
-    #[error("{member}: its sha256 differs from the manifest")]
+    #[error("{}: its sha256 differs from the manifest", shown(.member))]
     Digest { member: String },
-    #[error("{member}: {reason}")]
+    #[error("{}: {reason}", shown(.member))]
     Json { member: String, reason: String },
-    #[error("{member}: the table {table} has no column {column}")]
-    Column {
-        member: String,
-        table: &'static str,
-        column: &'static str,
-    },
 }
 
 impl ArchiveError {
@@ -253,14 +327,36 @@ impl ArchiveError {
             Self::Refused { member, .. }
             | Self::Unlisted { member }
             | Self::Absent { member }
+            | Self::KindDiffers { member }
             | Self::Size { member, .. }
             | Self::Digest { member }
-            | Self::Json { member, .. }
-            | Self::Column { member, .. } => Some(member),
+            | Self::Json { member, .. } => Some(member),
             Self::Read { member, .. } | Self::Truncated { member } => member.as_deref(),
-            Self::TooLarge { .. } | Self::Header { .. } | Self::Trailing | Self::NoManifest => None,
+            Self::TooLarge { .. }
+            | Self::Header { .. }
+            | Self::NoEnd
+            | Self::Trailing
+            | Self::NoManifest => None,
         }
     }
+}
+
+pub(crate) fn shown(raw: impl AsRef<[u8]>) -> String {
+    let raw = raw.as_ref();
+    let end = raw.len().min(SHOWN);
+    let text: String = String::from_utf8_lossy(raw.get(..end).unwrap_or_default())
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect();
+    if end < raw.len() {
+        format!("{text}…")
+    } else {
+        text
+    }
+}
+
+fn shown_place(member: Option<&str>) -> String {
+    member.map_or_else(|| "the archive".to_owned(), shown)
 }
 
 fn refused(member: impl Into<String>, reason: Refusal) -> ArchiveError {
@@ -297,6 +393,7 @@ pub fn read<R: Read>(reader: R, size: u64, limits: &Limits) -> Result<Archive, A
         manifest: None,
         names: 0,
         sum: 0,
+        budget: Budget::new(limits.typed, 0),
     };
     walk.run()
 }
@@ -309,7 +406,7 @@ struct Source<R> {
 
 impl<R: Read> Source<R> {
     fn fill(&mut self, buf: &mut [u8], member: Option<&str>) -> Result<(), ArchiveError> {
-        let wanted = u64::try_from(buf.len()).unwrap_or(u64::MAX);
+        let wanted = bytes(buf.len());
         if self
             .offset
             .checked_add(wanted)
@@ -356,11 +453,16 @@ impl<R: Read> Source<R> {
             }
         }
     }
+
+    fn exhausted(&self) -> bool {
+        self.offset >= self.size
+    }
 }
 
 #[derive(Default)]
 struct Pax {
     path: Option<Vec<u8>>,
+    link: Option<Vec<u8>>,
     size: Option<u64>,
     sparse: bool,
 }
@@ -369,12 +471,12 @@ struct Pax {
 struct Pending {
     pax: Option<Pax>,
     long_name: Option<Vec<u8>>,
-    long_link: bool,
+    long_link: Option<Vec<u8>>,
 }
 
 impl Pending {
     fn is_empty(&self) -> bool {
-        self.pax.is_none() && self.long_name.is_none() && !self.long_link
+        self.pax.is_none() && self.long_name.is_none() && self.long_link.is_none()
     }
 }
 
@@ -382,6 +484,7 @@ struct Seen {
     kind: Kind,
     size: u64,
     sha256: [u8; 32],
+    link: Option<String>,
 }
 
 struct Walk<'l, R> {
@@ -393,12 +496,16 @@ struct Walk<'l, R> {
     manifest: Option<Vec<u8>>,
     names: u64,
     sum: u64,
+    budget: Budget,
 }
 
 impl<R: Read> Walk<'_, R> {
     fn run(mut self) -> Result<Archive, ArchiveError> {
         let mut pending = Pending::default();
         loop {
+            if self.source.exhausted() {
+                return Err(ArchiveError::NoEnd);
+            }
             let offset = self.source.offset;
             let mut header = Header::new_old();
             self.source.fill(header.as_mut_bytes(), None)?;
@@ -408,6 +515,9 @@ impl<R: Read> Walk<'_, R> {
                         offset,
                         "an extension header is not followed by a member",
                     ));
+                }
+                if self.source.exhausted() {
+                    return Err(ArchiveError::NoEnd);
                 }
                 let mut second = [0u8; BLOCK as usize];
                 self.source.fill(&mut second, None)?;
@@ -420,9 +530,7 @@ impl<R: Read> Walk<'_, R> {
                 break;
             }
             checked(&header, offset)?;
-            let declared = header
-                .entry_size()
-                .map_err(|_| header_error(offset, "its size field is not a number"))?;
+            let declared = entry_size(&header, offset)?;
             match header.entry_type().as_byte() {
                 b'x' => {
                     if pending.pax.is_some() {
@@ -435,18 +543,13 @@ impl<R: Read> Walk<'_, R> {
                     if pending.long_name.is_some() {
                         return Err(header_error(offset, "two long names precede one member"));
                     }
-                    let mut bytes = self.extension(declared, offset)?;
-                    while bytes.last() == Some(&0) {
-                        bytes.pop();
-                    }
-                    pending.long_name = Some(bytes);
+                    pending.long_name = Some(self.long(declared, offset)?);
                 }
                 b'K' => {
-                    if pending.long_link {
+                    if pending.long_link.is_some() {
                         return Err(header_error(offset, "two long links precede one member"));
                     }
-                    self.extension(declared, offset)?;
-                    pending.long_link = true;
+                    pending.long_link = Some(self.long(declared, offset)?);
                 }
                 b'g' => {
                     return Err(header_error(offset, "a global pax header is not allowed"));
@@ -458,8 +561,9 @@ impl<R: Read> Walk<'_, R> {
             }
         }
         self.trailer()?;
+        parents(&self.seen)?;
         let bytes = self.manifest.take().ok_or(ArchiveError::NoManifest)?;
-        let manifest = Manifest::parse(&bytes)?;
+        let manifest = Manifest::parse(&bytes, self.limits, &self.budget)?;
         drop(bytes);
         listed(&manifest, &self.seen)?;
         let members = self
@@ -470,12 +574,14 @@ impl<R: Read> Walk<'_, R> {
                 kind: seen.kind,
                 size: seen.size,
                 sha256: seen.sha256,
+                link: seen.link,
             })
             .collect();
         Ok(Archive {
             manifest,
             members,
             metadata: self.metadata,
+            typed: self.budget.used(),
         })
     }
 
@@ -487,12 +593,13 @@ impl<R: Read> Walk<'_, R> {
         pending: Pending,
         offset: u64,
     ) -> Result<(), ArchiveError> {
-        let Pending { pax, long_name, .. } = pending;
-        let (pax_path, pax_size, sparse) = match pax {
-            Some(pax) => (pax.path, pax.size, pax.sparse),
-            None => (None, None, false),
-        };
-        let raw = match (pax_path, long_name) {
+        let Pending {
+            pax,
+            long_name,
+            long_link,
+        } = pending;
+        let pax = pax.unwrap_or_default();
+        let raw = match (pax.path, long_name) {
             (Some(_), Some(_)) => {
                 return Err(header_error(
                     offset,
@@ -502,15 +609,28 @@ impl<R: Read> Walk<'_, R> {
             (Some(path), None) | (None, Some(path)) => path,
             (None, None) => header.path_bytes().into_owned(),
         };
+        let target = match (pax.link, long_link) {
+            (Some(_), Some(_)) => {
+                return Err(header_error(
+                    offset,
+                    "a pax link path and a long link name one member",
+                ));
+            }
+            (Some(target), None) | (None, Some(target)) => Some(target),
+            (None, None) => header.link_name_bytes().map(|target| target.into_owned()),
+        };
         let directory = byte == b'5';
         let (name, area) = classify(&raw, directory, self.limits)
             .map_err(|reason| refused(shown(&raw), reason))?;
         let kind =
-            entry_kind(byte, area, sparse).map_err(|reason| refused(name.clone(), reason))?;
+            entry_kind(byte, area, pax.sparse).map_err(|reason| refused(name.clone(), reason))?;
+        if kind == Kind::Symlink && name.starts_with("content/db/") {
+            return Err(refused(name, Refusal::Kind(Forbidden::Symlink)));
+        }
         if self.manifest.is_some() {
             return Err(refused(name, Refusal::AfterManifest));
         }
-        if self.seen.len() >= self.limits.members {
+        if area != Area::Manifest && self.seen.len() >= self.limits.members {
             return Err(refused(
                 name,
                 Refusal::Count {
@@ -518,11 +638,18 @@ impl<R: Read> Walk<'_, R> {
                 },
             ));
         }
-        let size = pax_size.unwrap_or(declared);
+        let link = match kind {
+            Kind::Symlink => Some(
+                link_target(target, self.limits).ok_or_else(|| refused(&name, Refusal::Target))?,
+            ),
+            Kind::File | Kind::Directory => None,
+        };
+        let size = pax.size.unwrap_or(declared);
         if kind != Kind::File && size != 0 {
             return Err(refused(name, Refusal::Data));
         }
-        if let Area::Metadata { .. } | Area::Manifest = area {
+        let keeps = kind == Kind::File && area != Area::Content;
+        if keeps {
             let limit = match area {
                 Area::Metadata { zone: true } => self.limits.zone_file,
                 _ => self.limits.metadata_member,
@@ -551,7 +678,8 @@ impl<R: Read> Walk<'_, R> {
         }
         let names = self
             .names
-            .saturating_add(u64::try_from(name.len()).unwrap_or(u64::MAX));
+            .saturating_add(bytes(name.len()))
+            .saturating_add(bytes(link.as_ref().map_or(0, String::len)));
         if names > self.limits.metadata_member {
             return Err(refused(
                 name,
@@ -563,35 +691,45 @@ impl<R: Read> Walk<'_, R> {
         if self.seen.contains_key(&name) {
             return Err(refused(name, Refusal::Duplicate));
         }
+        if area != Area::Manifest && !self.budget.charge(member_weight(&name, link.as_ref())) {
+            return Err(self.budget.refusal(&name));
+        }
         self.names = names;
         let line = match area {
             Area::Metadata { zone: true } => Some(self.limits.zone_line),
             _ => None,
         };
-        let mut kept = match area {
-            Area::Metadata { .. } | Area::Manifest => {
-                self.sum += size;
-                Some(Vec::with_capacity(usize::try_from(size).map_err(|_| {
-                    refused(
-                        name.clone(),
-                        Refusal::TooLarge {
-                            size,
-                            limit: self.limits.metadata_member,
-                        },
-                    )
-                })?))
-            }
-            Area::Content => None,
+        let mut kept = if keeps {
+            self.sum += size;
+            let capacity = usize::try_from(size).map_err(|_| {
+                refused(
+                    name.clone(),
+                    Refusal::TooLarge {
+                        size,
+                        limit: self.limits.metadata_member,
+                    },
+                )
+            })?;
+            Some(Vec::with_capacity(capacity))
+        } else {
+            None
         };
         let sha256 = self.data(&name, size, kept.as_mut(), line)?;
         match (area, kept) {
             (Area::Manifest, Some(bytes)) => self.manifest = Some(bytes),
-            (Area::Metadata { .. }, Some(bytes)) => {
-                self.metadata.insert(name.clone(), bytes);
-                self.seen.insert(name, Seen { kind, size, sha256 });
-            }
-            _ => {
-                self.seen.insert(name, Seen { kind, size, sha256 });
+            (_, kept) => {
+                if let Some(bytes) = kept {
+                    self.metadata.insert(name.clone(), bytes);
+                }
+                self.seen.insert(
+                    name,
+                    Seen {
+                        kind,
+                        size,
+                        sha256,
+                        link,
+                    },
+                );
             }
         }
         Ok(())
@@ -608,7 +746,7 @@ impl<R: Read> Walk<'_, R> {
         let mut left = size;
         let mut line = 0u64;
         while left > 0 {
-            let take = usize::try_from(left.min(CHUNK as u64)).unwrap_or(CHUNK);
+            let take = usize::try_from(left.min(bytes(CHUNK))).unwrap_or(CHUNK);
             let chunk = self
                 .buffer
                 .get_mut(..take)
@@ -630,10 +768,18 @@ impl<R: Read> Walk<'_, R> {
             if let Some(kept) = kept.as_deref_mut() {
                 kept.extend_from_slice(chunk);
             }
-            left -= u64::try_from(take).unwrap_or(left);
+            left -= bytes(take).min(left);
         }
         self.padding(size, Some(name))?;
         Ok(hasher.finalize().into())
+    }
+
+    fn long(&mut self, declared: u64, offset: u64) -> Result<Vec<u8>, ArchiveError> {
+        let mut bytes = self.extension(declared, offset)?;
+        while bytes.last() == Some(&0) {
+            bytes.pop();
+        }
+        Ok(bytes)
     }
 
     fn extension(&mut self, declared: u64, offset: u64) -> Result<Vec<u8>, ArchiveError> {
@@ -668,9 +814,9 @@ impl<R: Read> Walk<'_, R> {
     }
 
     fn trailer(&mut self) -> Result<(), ArchiveError> {
-        while self.source.offset < self.source.size {
+        while !self.source.exhausted() {
             let left = self.source.size - self.source.offset;
-            let take = usize::try_from(left.min(CHUNK as u64)).unwrap_or(CHUNK);
+            let take = usize::try_from(left.min(bytes(CHUNK))).unwrap_or(CHUNK);
             let Some(chunk) = self.buffer.get_mut(..take) else {
                 return Err(ArchiveError::Trailing);
             };
@@ -693,6 +839,20 @@ fn header_error(offset: u64, reason: &'static str) -> ArchiveError {
 
 fn padded(size: u64) -> Option<u64> {
     size.checked_add(BLOCK - 1).map(|size| size & !(BLOCK - 1))
+}
+
+fn entry_size(header: &Header, offset: u64) -> Result<u64, ArchiveError> {
+    let field = &header.as_old().size;
+    let not_a_number = || header_error(offset, "its size field is not a number");
+    if field[0] & 0x80 == 0 {
+        return header.entry_size().map_err(|_| not_a_number());
+    }
+    let (high, low) = field.split_at(BASE_256.len());
+    if high != BASE_256 {
+        return Err(not_a_number());
+    }
+    let low: [u8; 8] = low.try_into().map_err(|_| not_a_number())?;
+    Ok(u64::from_be_bytes(low))
 }
 
 fn checked(header: &Header, offset: u64) -> Result<(), ArchiveError> {
@@ -754,6 +914,7 @@ fn pax(mut bytes: &[u8]) -> Result<Pax, &'static str> {
         }
         match key {
             b"path" => pax.path = Some(value.to_vec()),
+            b"linkpath" => pax.link = Some(value.to_vec()),
             b"size" => pax.size = Some(decimal(value).ok_or(MALFORMED)?),
             key if key.starts_with(b"GNU.sparse.") => pax.sparse = true,
             _ => {}
@@ -770,12 +931,11 @@ fn decimal(digits: &[u8]) -> Option<u64> {
     std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
-fn shown(raw: &[u8]) -> String {
-    let end = raw.len().min(256);
-    String::from_utf8_lossy(raw.get(..end).unwrap_or_default())
-        .chars()
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect()
+fn link_target(target: Option<Vec<u8>>, limits: &Limits) -> Option<String> {
+    let target = target.filter(|target| {
+        !target.is_empty() && target.len() <= limits.name && !target.contains(&0)
+    })?;
+    String::from_utf8(target).ok()
 }
 
 fn entry_kind(byte: u8, area: Area, sparse: bool) -> Result<Kind, Refusal> {
@@ -915,23 +1075,49 @@ pub(crate) fn zone_file(name: &str) -> bool {
     metadata_file(name) == Some(true)
 }
 
+fn parents(seen: &BTreeMap<String, Seen>) -> Result<(), ArchiveError> {
+    for (name, entry) in seen {
+        if entry.kind == Kind::Directory {
+            continue;
+        }
+        let prefix = format!("{name}/");
+        if let Some((child, _)) = seen.range(prefix.clone()..).next()
+            && child.starts_with(&prefix)
+        {
+            return Err(refused(child.clone(), Refusal::Parent));
+        }
+    }
+    Ok(())
+}
+
 fn listed(manifest: &Manifest, seen: &BTreeMap<String, Seen>) -> Result<(), ArchiveError> {
     let mut listing = BTreeMap::new();
     for entry in &manifest.members {
-        let name = entry.name.strip_suffix('/').unwrap_or(&entry.name);
+        let (name, directory) = match entry.name.strip_suffix('/') {
+            Some(name) => (name, true),
+            None => (entry.name.as_str(), false),
+        };
         if name == MANIFEST {
             return Err(refused(MANIFEST, Refusal::ListsItself));
         }
-        if listing.insert(name, entry).is_some() {
+        if listing.insert(name, (entry, directory)).is_some() {
             return Err(refused(name, Refusal::ListedTwice));
         }
     }
     for (name, seen) in seen {
-        let Some(entry) = listing.remove(name.as_str()) else {
+        let Some((entry, directory)) = listing.remove(name.as_str()) else {
+            if seen.kind == Kind::Directory {
+                continue;
+            }
             return Err(ArchiveError::Unlisted {
                 member: name.clone(),
             });
         };
+        if directory != (seen.kind == Kind::Directory) {
+            return Err(ArchiveError::KindDiffers {
+                member: name.clone(),
+            });
+        }
         if entry.size != seen.size {
             return Err(ArchiveError::Size {
                 member: name.clone(),
@@ -980,13 +1166,31 @@ mod tests {
     use tar::EntryType;
 
     use super::*;
-    use crate::testing::{Counting, Tar, header, pax_header};
+    use crate::testing::{Counting, Tar, header, long_header, pax_header};
+
+    type Case<T> = (&'static str, Vec<u8>, Limits, fn(&T) -> bool);
+
+    fn default_read(bytes: &[u8]) -> Result<Archive, ArchiveError> {
+        read(bytes, bytes.len() as u64, &Limits::default())
+    }
 
     fn refusal(bytes: &[u8]) -> (Option<String>, Refusal) {
-        match read(bytes, bytes.len() as u64, &Limits::default()).unwrap_err() {
+        match default_read(bytes).unwrap_err() {
             ArchiveError::Refused { member, reason } => (Some(member), reason),
             other => panic!("not a refusal: {other}"),
         }
+    }
+
+    fn prefixed(prefix: &[u8], tar: Tar) -> Vec<u8> {
+        let mut bytes = prefix.to_vec();
+        bytes.extend_from_slice(&tar.finish());
+        bytes
+    }
+
+    fn with_pax(records: &[(&str, &[u8])], name: &[u8], kind: EntryType, data: &[u8]) -> Tar {
+        let mut tar = Tar::new();
+        tar.push(&pax_header(records));
+        tar.raw(name, kind, data, false)
     }
 
     #[test]
@@ -995,7 +1199,7 @@ mod tests {
         assert_eq!(refusal(&climbing.finish()).1, Refusal::Climbs);
         let absolute = Tar::new().raw(b"/etc/passwd", EntryType::Regular, b"x", false);
         assert_eq!(refusal(&absolute.finish()).1, Refusal::Absolute);
-        let symlink = Tar::new().raw(b"panel/users.json", EntryType::Symlink, b"", false);
+        let symlink = Tar::new().link(b"panel/users.json", b"x", false);
         assert_eq!(
             refusal(&symlink.finish()),
             (
@@ -1014,19 +1218,23 @@ mod tests {
             Refusal::Kind(Forbidden::Character)
         );
         let allowed = Tar::new()
-            .raw(b"content/site/1/", EntryType::Directory, b"", true)
-            .raw(b"content/site/1/link", EntryType::Symlink, b"", true)
+            .raw(b"content/site/1/", EntryType::Directory, b"", false)
+            .link(b"content/site/1/link", b"../1/index.html", true)
             .finish();
-        let archive = read(allowed.as_slice(), allowed.len() as u64, &Limits::default()).unwrap();
+        let archive = default_read(&allowed).unwrap();
         assert_eq!(
             archive
                 .members()
                 .iter()
-                .map(|member| (member.name.as_str(), member.kind))
+                .map(|member| (member.name.as_str(), member.kind, member.link.as_deref()))
                 .collect::<Vec<_>>(),
             [
-                ("content/site/1", Kind::Directory),
-                ("content/site/1/link", Kind::Symlink)
+                ("content/site/1", Kind::Directory, None),
+                (
+                    "content/site/1/link",
+                    Kind::Symlink,
+                    Some("../1/index.html")
+                )
             ]
         );
     }
@@ -1130,6 +1338,357 @@ mod tests {
     }
 
     #[test]
+    fn a_digest_mismatch_names_the_member() {
+        let mut tar = Tar::new()
+            .file("panel/users.json", b"{}")
+            .file("panel/domain.json", b"{}");
+        tar.listing_mut()[1]["sha256"] = serde_json::json!("0".repeat(64));
+        let error = default_read(&tar.finish()).unwrap_err();
+        assert!(
+            matches!(&error, ArchiveError::Digest { member } if member == "panel/domain.json"),
+            "{error}"
+        );
+        assert_eq!(error.member(), Some("panel/domain.json"));
+    }
+
+    #[test]
+    fn a_member_missing_from_the_manifest_or_from_the_archive_is_refused() {
+        let unlisted = Tar::new()
+            .file("panel/users.json", b"{}")
+            .raw(b"panel/domain.json", EntryType::Regular, b"{}", false)
+            .finish();
+        let error = default_read(&unlisted).unwrap_err();
+        assert!(
+            matches!(&error, ArchiveError::Unlisted { member } if member == "panel/domain.json"),
+            "{error}"
+        );
+        let mut absent = Tar::new().file("panel/users.json", b"{}");
+        absent.list("dns/bind/1.zone", b"");
+        let error = default_read(&absent.finish()).unwrap_err();
+        assert!(
+            matches!(&error, ArchiveError::Absent { member } if member == "dns/bind/1.zone"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn each_rule_of_the_walk_refuses_its_archive() {
+        let mut base_256 = header(b"content/db/1.sql", EntryType::Regular, 0);
+        base_256[124..136].copy_from_slice(&[0x81, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut checksummed = Header::new_old();
+        checksummed.as_mut_bytes().copy_from_slice(&base_256);
+        checksummed.set_cksum();
+        let mut lone_zero = Tar::new()
+            .file("panel/users.json", b"{}")
+            .bytes_with_manifest();
+        lone_zero.extend_from_slice(&[0; 512]);
+        lone_zero.extend_from_slice(&header(b"panel/x.json", EntryType::Regular, 0));
+        lone_zero.extend_from_slice(&[0; 1024]);
+        let mut half_end = Tar::new()
+            .file("panel/users.json", b"{}")
+            .bytes_with_manifest();
+        half_end.extend_from_slice(&[0; 512]);
+        let mut after = Tar::new()
+            .file("panel/users.json", b"{}")
+            .bytes_with_manifest();
+        after.extend_from_slice(&Tar::new().file("panel/domain.json", b"{}").bytes());
+        after.extend_from_slice(&[0; 1024]);
+        let mut trailing = Tar::new().file("panel/users.json", b"{}").finish();
+        trailing.push(1);
+        let mut two_long_links = long_header(EntryType::GNULongLink, b"a");
+        two_long_links.extend_from_slice(&long_header(EntryType::GNULongLink, b"b"));
+        let mut listed_dir = Tar::new().raw(b"content/site/1/", EntryType::Directory, b"", false);
+        listed_dir.list("content/site/1", b"");
+        let mut listed_file = Tar::new().file("content/site/1/f", b"x");
+        listed_file.listing_mut()[0]["name"] = serde_json::json!("content/site/1/f/");
+        let mut sized_dir = Tar::new().raw(b"content/site/1/", EntryType::Directory, b"", false);
+        sized_dir.list("content/site/1/", b"x");
+        let long_target = vec![b'a'; 4097];
+
+        let cases: Vec<Case<ArchiveError>> = vec![
+            (
+                "duplicate member",
+                Tar::new()
+                    .file("panel/users.json", b"{}")
+                    .file("panel/users.json", b"{}")
+                    .finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Refused { reason: Refusal::Duplicate, .. }),
+            ),
+            (
+                "NUL in a name",
+                with_pax(&[("path", b"content/site/1/a\0b")], b"x", EntryType::Regular, b"")
+                    .finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Refused { reason: Refusal::Nul, .. }),
+            ),
+            (
+                "sum of names",
+                Tar::new()
+                    .file("content/site/1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", b"")
+                    .file("content/site/1/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", b"")
+                    .finish(),
+                Limits { metadata_member: 100, ..Limits::default() },
+                |e| matches!(e, ArchiveError::Refused { reason: Refusal::Names { .. }, .. }),
+            ),
+            (
+                "a single zero block",
+                lone_zero,
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Header { reason, .. } if reason.contains("single zero block")),
+            ),
+            (
+                "one zero block and the end",
+                half_end,
+                Limits::default(),
+                |e| matches!(e, ArchiveError::NoEnd),
+            ),
+            (
+                "no zero blocks",
+                Tar::new().file("panel/users.json", b"{}").bytes_with_manifest(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::NoEnd) && e.to_string().contains("two zero blocks"),
+            ),
+            (
+                "a member after the manifest",
+                after,
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Refused { member, reason: Refusal::AfterManifest } if member == "panel/domain.json"),
+            ),
+            ("data after the end", trailing, Limits::default(), |e| {
+                matches!(e, ArchiveError::Trailing)
+            }),
+            (
+                "a base-256 size above 64 bits",
+                prefixed(checksummed.as_bytes(), Tar::new()),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Header { reason, .. } if reason.contains("not a number")),
+            ),
+            (
+                "two GNU long links",
+                prefixed(&two_long_links, Tar::new().link(b"content/site/1/l", b"", false)),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Header { reason, .. } if reason.contains("two long links")),
+            ),
+            (
+                "a GNU long link over the name limit",
+                prefixed(
+                    &long_header(EntryType::GNULongLink, &long_target),
+                    Tar::new().link(b"content/site/1/l", b"", false),
+                ),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Refused { reason: Refusal::Target, .. }),
+            ),
+            (
+                "a link target with NUL",
+                with_pax(&[("linkpath", b"a\0b")], b"content/site/1/l", EntryType::Symlink, b"")
+                    .finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Refused { reason: Refusal::Target, .. }),
+            ),
+            (
+                "a global pax header",
+                {
+                    let mut block = pax_header(&[("comment", b"x")]);
+                    let mut first = Header::new_old();
+                    first.as_mut_bytes().copy_from_slice(&block[..512]);
+                    first.set_entry_type(EntryType::XGlobalHeader);
+                    first.set_cksum();
+                    block[..512].copy_from_slice(first.as_bytes());
+                    prefixed(&block, Tar::new().file("content/site/1/x", b""))
+                },
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Header { offset: 0, .. }),
+            ),
+            (
+                "a pax key twice",
+                with_pax(&[("path", b"a"), ("path", b"b")], b"x", EntryType::Regular, b"")
+                    .finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Header { offset: 0, .. }),
+            ),
+            (
+                "a pax sparse file",
+                with_pax(&[("GNU.sparse.major", b"1")], b"content/site/1/h", EntryType::Regular, b"")
+                    .finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Refused { reason: Refusal::Kind(Forbidden::Sparse), .. }),
+            ),
+            (
+                "a gnu sparse file",
+                Tar::new()
+                    .raw(b"content/site/1/h", EntryType::GNUSparse, b"", false)
+                    .finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Refused { reason: Refusal::Kind(Forbidden::Sparse), .. }),
+            ),
+            (
+                "a symlink as an earlier parent",
+                Tar::new()
+                    .link(b"content/site/1/l", b"x", true)
+                    .file("content/site/1/l/x", b"")
+                    .finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Refused { member, reason: Refusal::Parent } if member == "content/site/1/l/x"),
+            ),
+            (
+                "a file as a later parent",
+                Tar::new()
+                    .file("content/site/1/f/x", b"")
+                    .file("content/site/1/f", b"")
+                    .finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Refused { member, reason: Refusal::Parent } if member == "content/site/1/f/x"),
+            ),
+            (
+                "a dump that is a symlink",
+                Tar::new().link(b"content/db/1.sql", b"x", true).finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Refused { reason: Refusal::Kind(Forbidden::Symlink), .. }),
+            ),
+            (
+                "a listed directory without its slash",
+                listed_dir.finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::KindDiffers { .. }),
+            ),
+            (
+                "a file listed as a directory",
+                listed_file.finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::KindDiffers { .. }),
+            ),
+            (
+                "a listed directory with a size",
+                sized_dir.finish(),
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Size { listed: 1, .. }),
+            ),
+            (
+                "a manifest listing more members than the limit",
+                {
+                    let mut tar = Tar::new().file("panel/users.json", b"{}");
+                    tar.list("panel/domain.json", b"{}");
+                    tar.finish()
+                },
+                Limits { members: 1, ..Limits::default() },
+                |e| matches!(e, ArchiveError::Json { member, reason } if member == MANIFEST && reason.contains("more than 1")),
+            ),
+            (
+                "a manifest text over its limit",
+                {
+                    let mut tar = Tar::new().file("panel/users.json", b"{}");
+                    tar.listing_mut()[0]["name"] = serde_json::json!("a".repeat(4097));
+                    tar.finish()
+                },
+                Limits::default(),
+                |e| matches!(e, ArchiveError::Json { reason, .. } if reason.contains("member 1")),
+            ),
+            (
+                "a typed budget too small for the members",
+                Tar::new().file("content/site/1/a", b"").finish(),
+                Limits { typed: 10, ..Limits::default() },
+                |e| matches!(e, ArchiveError::Refused { reason: Refusal::Typed { limit: 10 }, .. }),
+            ),
+        ];
+        for (rule, bytes, limits, expected) in cases {
+            match read(bytes.as_slice(), bytes.len() as u64, &limits) {
+                Ok(_) => panic!("{rule}: the archive was accepted"),
+                Err(error) => assert!(expected(&error), "{rule}: {error}"),
+            }
+        }
+    }
+
+    #[test]
+    fn each_rule_of_the_walk_accepts_its_archive() {
+        let mut pax_size = Tar::new();
+        let mut sized = header(b"content/db/1.sql", EntryType::Regular, 0).to_vec();
+        sized.extend_from_slice(b"abc");
+        sized.resize(1024, 0);
+        pax_size.push(&pax_header(&[("size", b"3")]));
+        pax_size.push(&sized);
+        pax_size.list("content/db/1.sql", b"abc");
+        let mut base_256 = Tar::new();
+        let mut block = header(b"content/db/2.sql", EntryType::Regular, 0);
+        block[124..136].copy_from_slice(&[0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3]);
+        let mut checksummed = Header::new_old();
+        checksummed.as_mut_bytes().copy_from_slice(&block);
+        checksummed.set_cksum();
+        base_256.push(checksummed.as_bytes());
+        base_256.push(&{
+            let mut data = b"abc".to_vec();
+            data.resize(512, 0);
+            data
+        });
+        base_256.list("content/db/2.sql", b"abc");
+        let mut long_link = Tar::new();
+        long_link.push(&long_header(EntryType::GNULongLink, &[b'a'; 300]));
+        let mut long_link = long_link.link(b"content/site/1/l", b"", false);
+        long_link.list("content/site/1/l", b"");
+        let mut long_name = Tar::new();
+        let name = format!("content/site/7/{}file", "d/".repeat(60));
+        long_name.push(&pax_header(&[("path", name.as_bytes())]));
+        let mut long_name = long_name.raw(b"short", EntryType::Regular, b"abc", false);
+        long_name.list(&name, b"abc");
+        let mut listed_dir = Tar::new().raw(b"content/site/1/", EntryType::Directory, b"", false);
+        listed_dir.list("content/site/1/", b"");
+
+        let cases: Vec<Case<Archive>> = vec![
+            (
+                "a pax size over the header size",
+                pax_size.finish(),
+                Limits::default(),
+                |a| a.members()[0].size == 3,
+            ),
+            (
+                "a base-256 size",
+                base_256.finish(),
+                Limits::default(),
+                |a| a.members()[0].size == 3,
+            ),
+            (
+                "a GNU long link",
+                long_link.finish(),
+                Limits::default(),
+                |a| a.members()[0].link.as_deref() == Some("a".repeat(300).as_str()),
+            ),
+            ("a pax path", long_name.finish(), Limits::default(), |a| {
+                a.members()[0].name.ends_with("d/file")
+            }),
+            (
+                "an unlisted directory",
+                Tar::new()
+                    .raw(b"panel/", EntryType::Directory, b"", false)
+                    .file("panel/users.json", b"{}")
+                    .finish(),
+                Limits::default(),
+                |a| a.members().len() == 2 && a.metadata("panel").is_none(),
+            ),
+            (
+                "a listed directory",
+                listed_dir.finish(),
+                Limits::default(),
+                |a| a.members()[0].kind == Kind::Directory,
+            ),
+            (
+                "the manifest outside the member limit",
+                Tar::new().file("panel/users.json", b"{}").finish(),
+                Limits {
+                    members: 1,
+                    ..Limits::default()
+                },
+                |a| a.members().len() == 1,
+            ),
+        ];
+        for (rule, bytes, limits, expected) in cases {
+            match read(bytes.as_slice(), bytes.len() as u64, &limits) {
+                Ok(archive) => assert!(expected(&archive), "{rule}: {archive:?}"),
+                Err(error) => panic!("{rule}: {error}"),
+            }
+        }
+    }
+
+    #[test]
     fn a_zone_line_over_its_limit_is_refused() {
         let limits = Limits {
             zone_line: 8,
@@ -1150,116 +1709,19 @@ mod tests {
     }
 
     #[test]
-    fn a_digest_mismatch_names_the_member() {
-        let mut tar = Tar::new()
-            .file("panel/users.json", b"{}")
-            .file("panel/domain.json", b"{}");
-        tar.listing_mut()[1]["sha256"] = serde_json::json!("0".repeat(64));
-        let bytes = tar.finish();
-        let error = read(bytes.as_slice(), bytes.len() as u64, &Limits::default()).unwrap_err();
-        assert!(
-            matches!(&error, ArchiveError::Digest { member } if member == "panel/domain.json"),
-            "{error}"
-        );
-        assert_eq!(error.member(), Some("panel/domain.json"));
-    }
-
-    #[test]
-    fn a_member_missing_from_the_manifest_or_from_the_archive_is_refused() {
-        let unlisted = Tar::new()
-            .file("panel/users.json", b"{}")
-            .raw(b"panel/domain.json", EntryType::Regular, b"{}", false)
+    fn errors_show_names_without_control_characters() {
+        let bytes = Tar::new()
+            .raw(b"content/site/1/a\x1b[2J", EntryType::Regular, b"", false)
             .finish();
-        let error = read(
-            unlisted.as_slice(),
-            unlisted.len() as u64,
-            &Limits::default(),
-        )
-        .unwrap_err();
-        assert!(
-            matches!(&error, ArchiveError::Unlisted { member } if member == "panel/domain.json"),
-            "{error}"
-        );
-        let mut absent = Tar::new().file("panel/users.json", b"{}");
-        absent.list("dns/bind/1.zone", b"");
-        let bytes = absent.finish();
-        let error = read(bytes.as_slice(), bytes.len() as u64, &Limits::default()).unwrap_err();
-        assert!(
-            matches!(&error, ArchiveError::Absent { member } if member == "dns/bind/1.zone"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn the_manifest_is_the_last_member() {
-        let mut bytes = Tar::new()
-            .file("panel/users.json", b"{}")
-            .bytes_with_manifest();
-        bytes.extend_from_slice(&Tar::new().file("panel/domain.json", b"{}").bytes());
-        bytes.extend_from_slice(&[0; 1024]);
-        let error = read(bytes.as_slice(), bytes.len() as u64, &Limits::default()).unwrap_err();
-        assert!(
-            matches!(&error, ArchiveError::Refused { member, reason: Refusal::AfterManifest } if member == "panel/domain.json"),
-            "{error}"
-        );
-        let mut trailing = Tar::new().file("panel/users.json", b"{}").finish();
-        trailing.push(1);
-        let error = read(
-            trailing.as_slice(),
-            trailing.len() as u64,
-            &Limits::default(),
-        )
-        .unwrap_err();
-        assert!(matches!(error, ArchiveError::Trailing), "{error}");
-    }
-
-    #[test]
-    fn extension_headers_are_bounded_and_sparse_entries_are_refused() {
-        let long = format!("content/site/7/{}", "d/".repeat(60) + "file");
-        let mut tar = Tar::new();
-        tar.push(&pax_header(&[("path", long.as_bytes())]));
-        let mut named = tar.raw(b"content/site/7/short", EntryType::Regular, b"abc", false);
-        named.list(&long, b"abc");
-        let bytes = named.finish();
-        let archive = read(bytes.as_slice(), bytes.len() as u64, &Limits::default()).unwrap();
-        assert_eq!(archive.members()[0].name, long);
-
-        let mut tar = Tar::new();
-        tar.push(&pax_header(&[("GNU.sparse.major", b"1")]));
-        let bytes = tar
-            .raw(b"content/site/7/hole", EntryType::Regular, b"", false)
-            .finish();
-        assert_eq!(refusal(&bytes).1, Refusal::Kind(Forbidden::Sparse));
-
-        let sparse = Tar::new().raw(b"content/site/7/hole", EntryType::GNUSparse, b"", false);
+        let error = default_read(&bytes).unwrap_err();
+        assert!(matches!(error, ArchiveError::Unlisted { .. }), "{error}");
         assert_eq!(
-            refusal(&sparse.finish()).1,
-            Refusal::Kind(Forbidden::Sparse)
+            error.to_string(),
+            "content/site/1/a?[2J: the manifest does not list it"
         );
-
-        for (records, kind) in [
-            (
-                vec![("path", b"a".as_slice()), ("path", b"b".as_slice())],
-                EntryType::XHeader,
-            ),
-            (vec![("comment", b"x".as_slice())], EntryType::XGlobalHeader),
-        ] {
-            let mut block = pax_header(&records);
-            let mut first = Header::new_old();
-            first.as_mut_bytes().copy_from_slice(&block[..512]);
-            first.set_entry_type(kind);
-            first.set_cksum();
-            block[..512].copy_from_slice(first.as_bytes());
-            let mut tar = Tar::new();
-            tar.push(&block);
-            let bytes = tar
-                .raw(b"content/site/7/x", EntryType::Regular, b"", false)
-                .finish();
-            let error = read(bytes.as_slice(), bytes.len() as u64, &Limits::default()).unwrap_err();
-            assert!(
-                matches!(error, ArchiveError::Header { offset: 0, .. }),
-                "{error}"
-            );
-        }
+        let long = ArchiveError::Absent {
+            member: "a".repeat(5000),
+        };
+        assert!(long.to_string().len() < 400, "{long}");
     }
 }
