@@ -2242,6 +2242,7 @@ version = "0.5.0"
 dependencies = [
  "axum",
  "clap",
+ "keel-client",
  "keel-host-agent",
  "keel-kernel",
  "keel-release",
@@ -2390,7 +2391,6 @@ name = "keel-dns-peer"
 version = "0.5.0"
 dependencies = [
  "keel",
- "keel-client",
  "keel-hosting-users",
  "keel-hosting-web",
  "keel-system",
@@ -2420,7 +2420,6 @@ version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "keel",
- "keel-client",
  "keel-host",
  "keel-system",
  "minijinja",

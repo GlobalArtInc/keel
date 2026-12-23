@@ -294,9 +294,10 @@ contribution is consumed.
 - Every table, function, permission key, setting and i18n key of a module carries the module id
   as its prefix, literally or with its underscores read as dots.
 - A module crate of a product may depend on the `api` module of another module crate of the same
-  bundle it names in `requires`, which is how `dns-records` reaches `dns-zones`, and on
-  `keel-client`, a library of L4 like `keel-host`, which is how `dns-peer` reaches a neighbouring
-  installation; `hack/check-deps.sh` admits both.
+  bundle it names in `requires`, which is how `dns-records` reaches `dns-zones`, and reaches
+  `keel-client`, a library of L4 like `keel-host`, through the facade's `keel::client`, which is how
+  `dns-peer` reaches a neighbouring installation; `hack/check-deps.sh` admits the first and refuses
+  a direct dependency on `keel-client`.
 - Foreign keys between modules exist only inside a declared `requires` relation and towards
   `keel_account` and `keel_principal`. Another module's data is read through `call.invoke` or a
   service, never through SQL ([04-storage.md](04-storage.md)).
@@ -1106,7 +1107,7 @@ tool's output when the host refused it.
 | `hosting-ftp` | `hosting_ftp` | `panel.ftp` | FTP accounts per site, chrooted under the site's document root through vsftpd and PAM; the limit `hosting.ftp.max` |
 | `hosting-backup` | `hosting_backup` | `panel.backup` | per-site archives of the document root, the databases of the site's user and the mailboxes of the site's mail domain, with a schedule per site and retention |
 | `hosting-services` | `hosting_service` | none | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down` |
-| `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | none | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` depends on `keel-client`, on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
+| `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | none | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
 
 The editions `lite` and `pro` grant every feature of the bundle alike; `pro` has none of its own
 yet. The functions of `hosting-services` and the configuration editor are for the operator,

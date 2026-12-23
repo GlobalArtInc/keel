@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use keel::client::{Client, Credential, Error};
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::futures::{StreamExt, stream};
@@ -11,7 +12,6 @@ use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, CallerOptions, PeerLink};
 use keel::sdk::tokio;
 use keel::types::ErrorCode;
-use keel_client::{Client, Credential, Error};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt, owner};
 
 use crate::bind::BindProvider;

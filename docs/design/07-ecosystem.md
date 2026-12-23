@@ -927,9 +927,9 @@ check refreshes) and which carries an address, as `PeerLink { id, instance, url,
 outbound token opened. Without one a zone answers `503 dns_peer.error.unpaired` naming the zone,
 which says why where the generic `keel.error.unavailable` could not, a link paired after start
 serves without a restart, and of several neighbours the oldest wins. `dns-peer` is a product module
-crate that depends on `keel-client`, a library of L4 like `keel-host`, on the `api` of
-`hosting-users` and on the `notify` api of `keel-system`, and requires `hosting_site`, `hosting`,
-`task` and `notify` ([01-overview.md](01-overview.md)).
+crate that reaches `keel-client`, a library of L4 like `keel-host`, through `keel::client`, depends
+on the `api` of `hosting-users` and on the `notify` api of `keel-system`, and requires
+`hosting_site`, `hosting`, `task` and `notify` ([01-overview.md](01-overview.md)).
 
 **The customer.** The customer of a site is its account. Before each call on its behalf `dns-peer`
 calls `keel.principal.upsert` on the neighbour as the link itself, with the origin `panel:<instance

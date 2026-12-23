@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
+use keel::client::http::Uri;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
@@ -11,7 +12,6 @@ use keel::sdk::sea_orm::{
 use keel::sdk::serde::Deserializer;
 use keel::sdk::system::{Caller, PeerLinks, SecretCipher, Texts};
 use keel::sdk::tokio;
-use keel_client::http::Uri;
 
 use crate::bind::BindProvider;
 use crate::secondary::{self, FEATURE};

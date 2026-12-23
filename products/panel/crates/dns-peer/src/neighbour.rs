@@ -1,9 +1,9 @@
 use std::time::Duration;
 
+use keel::client::{Client, Credential, Error, OnBehalf};
 use keel::prelude::*;
 use keel::sdk::system::PeerLink;
 use keel::types::{CallError, ErrorCode, FieldError};
-use keel_client::{Client, Credential, Error, OnBehalf};
 
 pub const ORIGIN_NAME: &str = "panel";
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(4);
@@ -251,8 +251,8 @@ fn truncate(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use keel::client::Refusal;
     use keel::sdk::{Secret, serde_json};
-    use keel_client::Refusal;
 
     use super::*;
 

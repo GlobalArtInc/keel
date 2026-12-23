@@ -185,11 +185,11 @@ The kernel imports neither `keel-system` nor `keel-host`.
 
 The facade crate `keel` sits between products and the layers below it: it re-exports the SDK
 (`keel::sdk`, `keel::prelude`, `keel::ModuleDef`, `keel::ProductManifest`; the function builder
-is `keel::sdk::function`, also brought in by the prelude) and
-the types (`keel::types`), and it owns the runtime builder `keel::Runtime` with what it returns
-(`Running`, `Config`, `Change`, `ProductState`) and, from M2, `keel::embed_frontend!`. Bundles
-and module crates depend only on the facade `keel` and on `@globalart/keel`; `bin/keel` is the
-only crate that depends on them.
+is `keel::sdk::function`, also brought in by the prelude), the types (`keel::types`) and the
+client of the wire contract (`keel::client`), and it owns the runtime builder `keel::Runtime` with
+what it returns (`Running`, `Config`, `Change`, `ProductState`) and, from M2,
+`keel::embed_frontend!`. Bundles and module crates depend only on the facade `keel` and on
+`@globalart/keel`; `bin/keel` is the only crate that depends on them.
 
 The dependency rule at module level: a module depends on `keel-sdk` and, optionally, on the `api`
 of modules listed in its own `requires`; importing anything else is an error reported by
@@ -242,7 +242,7 @@ lists them with the product they belong to, not as a fixed path.
 | `crates/testkit` | `keel-testkit` |
 | `crates/conformance` | `keel-conformance` (bin) |
 | `crates/dev` | `keel-dev` (bin): `types`, `descriptors dump \| diff \| check`, `views share`, `openapi` and, under `src/i18n/`, `i18n extract \| missing \| pull`; depends on `keel-types` alone |
-| `crates/keel` | `keel`: the facade (lib): `Runtime` with the subcommands, `Running`, `Config`, `Change`, `ProductState`, re-exports of the SDK and the types; `embed_frontend!` from M2 |
+| `crates/keel` | `keel`: the facade (lib): `Runtime` with the subcommands, `Running`, `Config`, `Change`, `ProductState`, re-exports of the SDK, the types and `keel-client`; `embed_frontend!` from M2 |
 | `bin/keel` | `keel-bin`: the binary `keel`; the explicit composition of every module and every bundle; the only crate that depends on product crates; cargo feature `demo` |
 | `products/demo` | dogfood bundle without host access, a lib crate: `MANIFEST` and the `note` module; compiled in only with the `demo` feature |
 | `products/dns` | bundle crate (lib): `MANIFEST`, `brand/`, `i18n/`, the product's section of `agent.yaml`; owns the module crates `dns-zones`, `dns-records`, `dns-templates` |

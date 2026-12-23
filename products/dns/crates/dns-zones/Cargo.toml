@@ -14,7 +14,6 @@ fuzz = ["dep:minijinja", "dep:proptest"]
 [dependencies]
 base64 = { workspace = true }
 keel = { workspace = true }
-keel-client = { workspace = true }
 keel-host = { workspace = true }
 keel-system = { workspace = true, features = ["cron", "notify"] }
 minijinja = { workspace = true, optional = true }
