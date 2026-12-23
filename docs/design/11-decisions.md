@@ -258,7 +258,8 @@ Mitigation: lazily loaded frontend chunks per product, one named chunk per produ
 initial scripts reach only through a dynamic import, which `tools/product-chunks.mjs` checks at
 every `pnpm build`; the cap for the release binary, set at the start of M5 at 42,000,000 bytes in
 `hack/size-cap` and measured by `hack/check-size.sh` in the Build and release workflows, against
-33,777,536 bytes measured then, leaving 8.2 MB for `panel`, its ACME client and the code editor;
+33,777,536 bytes measured then, leaving 8.2 MB for `panel`, its ACME client and the code editor,
+and raised to 45,000,000 bytes for the secondary DNS servers;
 `cargo` incremental builds in CI. The binary still embeds every chunk of the shell, since leaving
 a product's chunk out of a composition without it would change `embed_frontend!` and the facade.
 See [08-frontend.md](08-frontend.md) and [09-operations.md](09-operations.md).
