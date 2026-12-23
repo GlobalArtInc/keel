@@ -43,7 +43,7 @@ METADATA = (
     (3, 1, "API-RECTIFY", "1"),
 )
 
-PDNS_CONF = "launch=gmysql\ngmysql-host=192.0.2.20\ngmysql-port=3306\ngmysql-dbname=pdns\nlocal-address=192.0.2.1\n"
+PDNS_CONF = "launch=gmysql\ninclude-dir=/etc/powerdns/pdns.d\ngmysql-host=192.0.2.20\ngmysql-port=3306\ngmysql-dbname=pdns\nlocal-address=192.0.2.1\n"
 PDNS_D = "gmysql-user=pdns\ngmysql-password=SECRET-gmysql-password\n"
 PANEL6_CONF = (
     "DBType mysql\nDBHost 192.0.2.30\nDBUser dnspanel\nDBPassword=SECRET-panel6-db-password\nDBName=dnspanel\n"

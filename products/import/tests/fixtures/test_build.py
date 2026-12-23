@@ -71,7 +71,10 @@ def secret_columns_sqlite(path):
 
 def shim(root, query, *extra):
     result = subprocess.run(
-        [os.path.join(root, "shim", "mysql"), "--batch", *extra, "-e", query], capture_output=True, text=True
+        [os.path.join(root, "shim", "mysql"), "--batch", *extra, "-e", query],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
     )
     lines = [line.split("\t") for line in result.stdout.splitlines()]
     return result.returncode, lines[1:], result.stderr

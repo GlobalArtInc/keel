@@ -431,6 +431,26 @@ jobs:
         if: always()
         run: df -h /
 
+  import-reader:
+    name: import reader
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: The import reader on Python 3.6
+        run: >-
+          docker run --rm --network none --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src
+          python:3.6-slim hack/check-import-reader.sh
+
+      - name: The import reader on Python 3.13
+        if: success() || failure()
+        run: >-
+          docker run --rm --network none --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src
+          python:3.13-slim hack/check-import-reader.sh
+
   frontend:
     name: frontend lint, format, test, build, storybook
     runs-on: ubuntu-24.04
