@@ -79,7 +79,7 @@ def dig(run, server, name, rtype, comments):
     host, _, port = server.partition("#")
     target = ["@" + host] + (["-p", port] if port else [])
     options = ["+norec", "+noall", "+answer"] + (["+comments"] if comments else [])
-    options += [f"+time={TIMEOUT}", "+tries=1"]
+    options += [f"+time={TIMEOUT}", "+tries=3"]
     return run(["dig"] + options + target + ["-q", name, "-t", rtype])
 
 
