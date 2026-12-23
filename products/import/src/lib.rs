@@ -4,3 +4,4 @@ mod fuzz;
 pub mod snapshot;
 #[cfg(test)]
 mod testing;
+pub mod zone;

@@ -2562,6 +2562,8 @@ dependencies = [
 name = "keel-import"
 version = "0.5.1"
 dependencies = [
+ "idna",
+ "keel",
  "keel-import",
  "proptest",
  "serde",
