@@ -50,7 +50,7 @@ export function check(preset: Check, value: string): boolean {
     case 'path':
       return isPath(value);
     case 'quoted':
-      return isText(trimSpaces(value));
+      return isText(value) && [...value].some((char) => char !== ' ');
     case 'caa':
       return isCaa(value);
   }
@@ -70,7 +70,6 @@ const LOCAL_PART_SYMBOLS = ".!#$%&'*+/=?^_`{|}~-";
 const CHARACTER_STRING = 255;
 const CAA_TAG = 15;
 const FLAGS_MAX = 255;
-const EDGE_SPACES = /^ +| +$/g;
 
 function isDomain(value: string): boolean {
   if (value.length === 0 || value.length > 253) {
@@ -181,10 +180,6 @@ function isPath(value: string): boolean {
     }) &&
     rest.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')
   );
-}
-
-function trimSpaces(value: string): string {
-  return value.replace(EDGE_SPACES, '');
 }
 
 function isText(value: string): boolean {

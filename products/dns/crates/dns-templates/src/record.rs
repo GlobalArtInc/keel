@@ -23,7 +23,7 @@ pub(crate) struct TemplateRecord {
     pub(crate) kind: RecordType,
     #[schemars(length(min = 1, max = 253))]
     pub(crate) name: String,
-    #[schemars(length(min = 1, max = 4000))]
+    #[schemars(length(min = 1, max = api::VALUE_MAX))]
     pub(crate) value: String,
     #[serde(default = "ttl")]
     #[schemars(range(min = 60, max = 604_800))]

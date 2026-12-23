@@ -6,7 +6,7 @@ use keel::sdk::sea_orm::{
 };
 use keel_dns_zones::api::{ZoneRef, Zones};
 
-use crate::value::{Entry, RecordType};
+use crate::value::{Entry, RecordType, VALUE_MAX};
 use crate::{LIMIT, record};
 
 const READ: &str = "dns.zone.read";
@@ -51,7 +51,7 @@ struct RecordCreate {
     #[schemars(length(min = 1, max = 253), pattern(OWNER))]
     name: String,
     #[schemars(
-        length(min = 1, max = 4000),
+        length(min = 1, max = VALUE_MAX),
         extend("x-keel" = value_check())
     )]
     value: String,
@@ -76,7 +76,7 @@ struct RecordEdit {
     #[schemars(length(min = 1, max = 253), pattern(OWNER))]
     name: String,
     #[schemars(
-        length(min = 1, max = 4000),
+        length(min = 1, max = VALUE_MAX),
         extend("x-keel" = value_check())
     )]
     value: String,

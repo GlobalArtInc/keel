@@ -251,6 +251,49 @@ async fn an_invalid_value_is_refused_on_the_field_before_the_transaction() {
 }
 
 #[tokio::test]
+async fn a_long_text_is_saved_again_unchanged_and_one_too_long_once_quoted_is_refused() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let zone = create(&harness, Who::A1, "example.org").await;
+    let created = record(
+        &harness,
+        Who::A1,
+        json!({ "zone": zone, "type": "TXT", "name": "@", "value": "k".repeat(3900) }),
+    )
+    .await;
+    let read = harness
+        .call(Who::A1, "dns.record.get", json!({ "id": created["id"] }))
+        .await;
+    let value = data(&read)["value"].clone();
+    assert!(
+        value.as_str().is_some_and(|value| value.len() > 3900),
+        "{value}"
+    );
+    let saved = harness
+        .call(
+            Who::A1,
+            "dns.record.edit",
+            json!({ "id": created["id"], "type": "TXT", "name": "@", "value": value, "ttl": 300 }),
+        )
+        .await;
+    assert_eq!(data(&saved)["value"], value);
+    assert_eq!(data(&saved)["ttl"], json!(300));
+
+    let refused = harness
+        .call(
+            Who::A1,
+            "dns.record.create",
+            json!({ "zone": zone, "type": "TXT", "name": "@", "value": "k".repeat(3990) }),
+        )
+        .await;
+    assert_eq!(
+        refusal(&refused),
+        ("value".to_owned(), "schema.maxLength".to_owned())
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn every_change_bumps_the_serial_once_per_transaction() {
     let site = Site::new();
     let harness = dns(&site).await;

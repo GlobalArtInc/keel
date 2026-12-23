@@ -1,6 +1,6 @@
 use keel::prelude::*;
 
-pub use crate::value::RecordType;
+pub use crate::value::{RecordType, VALUE_MAX};
 
 pub fn check(
     kind: RecordType,

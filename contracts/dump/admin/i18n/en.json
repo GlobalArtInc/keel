@@ -1485,7 +1485,7 @@
         "value.hint.MX": "Mail server host name, for example mail.example.com.",
         "value.hint.NS": "Name server host name, for example ns1.example.com.",
         "value.hint.SRV": "Host name of the server providing the service, for example sip.example.com.",
-        "value.hint.TXT": "Text in quotes, for example \"v=spf1 -all\"",
+        "value.hint.TXT": "Text, for example v=spf1 -all; quotes are added by themselves",
         "weight": "Weight",
         "zone": "Zone"
       },

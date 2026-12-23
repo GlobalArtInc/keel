@@ -1485,7 +1485,7 @@
         "value.hint.MX": "Имя хоста почтового сервера, например mail.example.com.",
         "value.hint.NS": "Имя хоста сервера имён, например ns1.example.com.",
         "value.hint.SRV": "Имя хоста сервера, предоставляющего службу, например sip.example.com.",
-        "value.hint.TXT": "Текст в кавычках, например \"v=spf1 -all\"",
+        "value.hint.TXT": "Текст, например v=spf1 -all; кавычки добавятся сами",
         "weight": "Вес",
         "zone": "Зона"
       },

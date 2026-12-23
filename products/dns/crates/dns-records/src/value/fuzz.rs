@@ -91,7 +91,7 @@ fn input_strings(text: &str) -> Option<Vec<Vec<u8>>> {
                 b'"' => break,
                 b'\\' => {
                     let next = *bytes.get(index)?;
-                    if next == b'"' || next == b'\\' {
+                    if !next.is_ascii_digit() {
                         index += 1;
                         part.push(next);
                         continue;

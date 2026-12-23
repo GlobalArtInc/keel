@@ -8,6 +8,9 @@ const REQUIRED_CODE: &str = "schema.required";
 const REQUIRED_KEY: &str = "keel.schema.required";
 const PATTERN_CODE: &str = "schema.pattern";
 const PATTERN_KEY: &str = "keel.schema.pattern";
+const TOO_LONG_CODE: &str = "schema.maxLength";
+const TOO_LONG_KEY: &str = "keel.schema.maxLength";
+pub const VALUE_MAX: usize = 4000;
 const OWNER_MAX: usize = 253;
 const LABEL_MAX: usize = 63;
 
@@ -120,9 +123,17 @@ impl Entry {
                 "value",
                 check.code(),
                 check.key(),
-                Some(("value", value)),
+                Some(("value", json!(value))),
             ));
         };
+        if canonical.len() > VALUE_MAX {
+            return Err(refused(
+                "value",
+                TOO_LONG_CODE.to_owned(),
+                TOO_LONG_KEY.to_owned(),
+                Some(("limit", json!(VALUE_MAX))),
+            ));
+        }
         let priority = kind
             .has_priority()
             .then(|| required("priority", priority))
@@ -163,7 +174,7 @@ fn required(field: &str, value: Option<u16>) -> Result<i32> {
             field,
             REQUIRED_CODE.to_owned(),
             REQUIRED_KEY.to_owned(),
-            Some(("property", field)),
+            Some(("property", json!(field))),
         )
     })
 }
@@ -185,10 +196,10 @@ fn is_owner(name: &str) -> bool {
         })
 }
 
-fn refused(path: &str, code: String, key: String, param: Option<(&str, &str)>) -> KeelError {
+fn refused(path: &str, code: String, key: String, param: Option<(&str, Value)>) -> KeelError {
     let mut params = Map::new();
     if let Some((name, value)) = param {
-        params.insert(name.to_owned(), Value::String(value.to_owned()));
+        params.insert(name.to_owned(), value);
     }
     KeelError::new(ErrorCode::Validation).fields([FieldError {
         path: path.to_owned(),
@@ -321,6 +332,25 @@ mod tests {
             .expect_err("a line break in a TXT value")
             .to_call_error();
         assert_eq!(refused.fields[0].code.as_deref(), Some("check.quoted"));
+    }
+
+    #[test]
+    fn a_value_is_refused_when_its_canonical_form_is_longer_than_the_field() {
+        let fits = "a".repeat(3953);
+        let entry = Entry::checked(RecordType::Txt, "@", &fits, None, None, None)
+            .expect("sixteen parts of exactly the limit once quoted");
+        assert_eq!(entry.value.len(), VALUE_MAX);
+        let over = "a".repeat(3954);
+        let refused = Entry::checked(RecordType::Txt, "@", &over, None, None, None)
+            .expect_err("one byte past the limit once quoted")
+            .to_call_error();
+        assert_eq!(refused.fields[0].path, "value");
+        assert_eq!(refused.fields[0].code.as_deref(), Some("schema.maxLength"));
+        assert_eq!(
+            refused.fields[0].key.as_deref(),
+            Some("keel.schema.maxLength")
+        );
+        assert_eq!(refused.fields[0].params["limit"], json!(VALUE_MAX));
     }
 
     #[test]

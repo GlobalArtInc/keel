@@ -232,9 +232,9 @@ fn decoded_strings(text: &str) -> Option<Vec<Vec<u8>>> {
 
 fn unescaped(bytes: &[u8], index: &mut usize) -> Option<u8> {
     let next = *bytes.get(*index)?;
-    if next == b'"' || next == b'\\' {
+    if !next.is_ascii_digit() {
         *index += 1;
-        return Some(next);
+        return is_printable(next).then_some(next);
     }
     let digits = bytes.get(*index..*index + 3)?;
     if !digits.iter().all(u8::is_ascii_digit) {
@@ -400,6 +400,7 @@ mod tests {
             quote_text("\"\\065\\034\\092\" \"\"").as_deref(),
             Some("\"A\\\"\\\\\" \"\"")
         );
+        assert_eq!(quote_text("\"a\\;b\\ c\"").as_deref(), Some("\"a;b c\""));
         let escaped = format!("\"{}\"", "\\\"".repeat(256));
         assert_eq!(
             quote_text(&escaped),
@@ -418,6 +419,10 @@ mod tests {
         assert_eq!(
             quote_text("\"\\007\"").as_deref(),
             Some("\"\\\"\\\\007\\\"\"")
+        );
+        assert_eq!(
+            quote_text("\"\\06\" \"\\;\"").as_deref(),
+            Some("\"\\\"\\\\06\\\" \\\"\\\\;\\\"\"")
         );
         assert_eq!(
             quote_text("say \"hi\" \\065").as_deref(),
