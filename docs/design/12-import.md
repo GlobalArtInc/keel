@@ -206,8 +206,9 @@ file states it, `os`), `parts`, `schema` (the columns found per table), `members
   templates are not carried.
 - **Records.** PowerDNS rows: name lowercased, the zone suffix stripped (`@` for the apex), rows
   outside the zone dropped with warning; `disabled=1` → info, not carried; rows with an empty type
-  (empty non-terminals) skipped silently; MX and SRV priority from `prio`, or from the first field
-  of `content` when `prio` is null; SRV `weight port target`; targets without the trailing dot. Zone
+  (empty non-terminals) skipped silently; MX and SRV priority from
+  `content` when it holds every field, else from `prio` put in front of it, since both layouts are
+  met; targets without the trailing dot. Zone
   files: a bounded RFC 1035 master-file parser (`$ORIGIN`, `$TTL`, blank owner, optional class and
   TTL, parentheses, quoted strings with escapes, `;` comments); `$INCLUDE` and `$GENERATE` are
   blockers. TTL outside 60…604800 clamped with warning. TXT with bytes outside printable ASCII:
