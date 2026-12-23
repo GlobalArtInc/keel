@@ -715,7 +715,9 @@ lands on. `dns-zones` forgets the digest under which a zone was last published a
 index of bind includes it, the digest of the last pull of a primary and what a replica had loaded,
 so after a restore on another machine the next run of the minute job `dns.secondary.tick` writes
 the index, the key files of the secondaries and the file of every primary that serves replicas,
-and publishes every active zone that is not suspended again with a higher serial. The file of a
+and publishes every active zone that is not suspended again with a higher serial; until then the
+pull of a secondary still lists every zone that was published before the restore, so it deletes none
+of its copies. The file of a
 primary that bind cannot open is written again from the database before the primary is taken out
 of the index; one that bind refuses after that leaves the index as before. Without
 `--with-secret-key` the wrapped data key of the dump is kept when this host's `secret.key` opens

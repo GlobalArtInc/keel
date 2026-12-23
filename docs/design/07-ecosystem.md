@@ -1180,11 +1180,13 @@ server in `active` (`404 dns.secondary.error.unknown`):
     "zones": [ { "name": "a.org", "serial": 2026122201 }, { "name": "b.org", "serial": null } ] }
 ```
 
-`zones` names every primary zone of the installation, of every account, that is served and not
-suspended, with the serial bind serves when the zone is `active` and `null` while it is pending or
-failed. Replicas are never listed, so a zone never travels on to a third installation and two
-installations that copy each other copy only their own. The server row is the grant: the account
-scope of the link's level does not bound the list. `digest` is the SHA-256 over the key name, the
+`zones` names every primary zone of the installation, of every account, that is served, or has been
+published once, and is not suspended, with the serial bind serves when the zone is `active` and
+`null` while it is pending or failed; a restore forgets whether a zone is served but not that it was
+published, so a secondary keeps its copies until the next tick publishes the zones again. Replicas
+are never listed, so a zone never travels on to a third installation and two installations that
+copy each other copy only their own. The server row is the grant: the account scope of the link's
+level does not bound the list. `digest` is the SHA-256 over the key name, the
 SHA-256 of the secret and the sorted lines, and when the caller sends the digest it holds the answer
 is `{ digest }` alone; `secret` is a `once` field. More than 10 000 zones answer
 `409 dns.secondary.error.too_many`, which keeps the answer under the 8 MiB `keel-client` reads

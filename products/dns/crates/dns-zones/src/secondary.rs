@@ -55,7 +55,8 @@ const SERIALISE: &str = "LOCK TABLE dns_secondary IN SHARE ROW EXCLUSIVE MODE";
 const PULLED: &str = "SELECT s.id, s.key_enc, \
      (SELECT coalesce(json_agg(json_build_array(z.name, z.serial)), '[]'::json) FROM \
      (SELECT name, CASE WHEN state = 'active' THEN serial END AS serial FROM dns_zone \
-     WHERE kind = 'primary' AND served AND NOT suspended LIMIT $2) z) AS zones \
+     WHERE kind = 'primary' AND (served OR transfer_serial IS NOT NULL) AND NOT suspended \
+     LIMIT $2) z) AS zones \
      FROM dns_secondary s WHERE s.peer_id = $1 AND s.state = 'active'";
 const STAMP: &str = "UPDATE dns_secondary SET seen_at = $2, behind = $3 WHERE id = $1";
 

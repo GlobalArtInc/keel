@@ -5,6 +5,7 @@ use keel::sdk::sea_orm::ConnectionTrait;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::replicas::{CREATE, MANUAL, replica_by_hand};
+use crate::secondary::{Primary, pulled};
 use crate::support::{LIST, Site, create, data, dns, rows, run_job, state_becomes};
 
 const TICK: &str = "dns.secondary.tick";
@@ -97,4 +98,51 @@ async fn a_restore_onto_an_empty_bind_directory_is_published_by_the_next_tick() 
         ["-"]
     );
     harness.finish().await;
+}
+
+fn listed(pull: &Value) -> Vec<(String, i64)> {
+    pull["zones"]
+        .as_array()
+        .expect("a list of zones")
+        .iter()
+        .map(|zone| {
+            (
+                zone["name"].as_str().expect("a name").to_owned(),
+                zone["serial"].as_i64().expect("a serial"),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_restore_keeps_every_published_zone_in_the_pull_until_the_next_tick() {
+    let primary = Primary::start().await;
+    let remote = primary.pair().await;
+    let active = primary.zone(Who::A1, "active.example").await;
+    let held = primary.zone(Who::A1, "held.example").await;
+    primary
+        .execute(&format!(
+            "UPDATE dns_zone SET suspended = true WHERE id = '{held}'"
+        ))
+        .await;
+    primary.site.fail_checks(true);
+    let never = create(&primary.harness, Who::A1, "never.example").await;
+    state_becomes(&primary.harness, &never, "error").await;
+    primary.site.fail_checks(false);
+    primary
+        .register(&remote, "ns2.example.net", "198.51.100.7")
+        .await;
+    let before = serial(&primary.harness, &active).await;
+
+    forget_as_the_restore_does(&primary.harness).await;
+    let restored = listed(&pulled(&primary.pull(&remote, json!({})).await));
+    assert_eq!(restored, [("active.example".to_owned(), before)]);
+
+    run_job(&primary.harness, TICK).await;
+    state_becomes(&primary.harness, &active, "active").await;
+    let after = listed(&pulled(&primary.pull(&remote, json!({})).await));
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].0, "active.example");
+    assert!(after[0].1 > before);
+    primary.finish(vec![remote]).await;
 }
