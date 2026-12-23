@@ -64,6 +64,7 @@ pub const INTERNAL_FUNCTIONS: [&str; 4] = [
 pub const MENU_PATH: &str = "monitor/problems";
 pub const CHANNELS_MENU_PATH: &str = "system/settings/channels";
 pub const WIDGET_LIMIT: u32 = 5;
+pub const ERROR_NOT_STARTED: &str = "notify.error.not_started";
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations/notify").table("keel_migration_notify");
@@ -82,6 +83,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let started = sources.clone();
     let mailer: direct::Mailer = Arc::new(OnceLock::new());
     let running = mailer.clone();
+    let consuming = mailer.clone();
     r.provide::<dyn ProblemCounter>(Arc::new(counter::Counter))
         .require::<dyn Caller>()
         .require::<dyn LiveEvents>()
@@ -148,8 +150,15 @@ fn init(r: &mut Registrar) -> Result<()> {
             if running.set(mail.clone()).is_err() {
                 tracing::warn!("the notify module was started twice; the first mailer stands");
             }
-            ctx.spawn(consumer::run(mail.clone()));
             ctx.spawn(sender::run(mail));
+            Ok(())
+        })
+        .ready(move |ctx| async move {
+            let mail = consuming
+                .get()
+                .cloned()
+                .ok_or_else(|| KeelError::internal(ERROR_NOT_STARTED))?;
+            ctx.spawn(consumer::run(mail));
             Ok(())
         });
     Ok(())

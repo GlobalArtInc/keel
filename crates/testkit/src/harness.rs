@@ -289,6 +289,7 @@ impl Builder {
         };
         dispatcher.fill_caller();
         dispatcher.fill_outbox(instance);
+        let kernel = kernel.ready().await.map_err(BootError::from)?;
         let fixtures = if seeded {
             recover(&dispatcher).await
         } else {

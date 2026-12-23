@@ -92,7 +92,7 @@
         "name": "Enter a name: a letter followed by letters, digits, underscores or dashes",
         "path": "Enter an absolute path",
         "port": "Enter a port between 1 and 65535",
-        "quoted": "Enter text in double quotes: printable characters, at most 255 in each quoted part"
+        "quoted": "Use printable characters only: Latin letters, digits, spaces and punctuation, without line breaks"
       },
       "column": {
         "createdAt": "Created",
@@ -1119,6 +1119,7 @@
         "message_gone": "The notification {id} no longer exists",
         "no_address": "The recipient has no email address to mail",
         "no_channel": "No enabled email channel can carry the mail",
+        "not_started": "The notify module has not started",
         "principal_unknown": "The recipient is not a known user",
         "severity": "The stored severity {severity} of the problem {id} is unknown",
         "template_missing": "No mail template renders {id}",
@@ -2424,6 +2425,7 @@
         "instance": "This installation has no instance id to name itself to a peer",
         "mask": "{mask} is not an event mask; write module.* or a dotted event name",
         "not_retryable": "The delivery {id} is {state}; only a failed or dead delivery can be retried",
+        "not_started": "The webhooks module has not started",
         "peer": "The subscription {id} belongs to the peer link {link} and changes with it",
         "secret": "The signing secret could not be opened",
         "secret_short": "The signing secret is shorter than {min} bytes",

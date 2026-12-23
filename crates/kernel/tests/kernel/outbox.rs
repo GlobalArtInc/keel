@@ -104,6 +104,7 @@ async fn bench() -> Bench {
     assert_eq!(unfilled.key(), "keel.error.outbox_unavailable");
     let instance = Id::generate();
     assert!(dispatcher.fill_outbox(instance));
+    let kernel = kernel.ready().await.expect("the modules are ready");
     Bench {
         database,
         storage,

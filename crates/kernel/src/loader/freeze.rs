@@ -61,6 +61,7 @@ pub(super) struct Lifecycle {
     pub module: String,
     pub attach: Option<StartHook>,
     pub start: Option<StartHook>,
+    pub ready: Option<StartHook>,
     pub stop: Option<StopHook>,
 }
 
@@ -573,6 +574,7 @@ impl Initialised {
                 module,
                 attach: registrations.attach,
                 start: registrations.start,
+                ready: registrations.ready,
                 stop: registrations.stop,
             });
         }

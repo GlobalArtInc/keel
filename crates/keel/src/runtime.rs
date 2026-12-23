@@ -8,7 +8,7 @@ use std::time::Duration;
 use keel_kernel::doctor::{self, Doctor, Layout};
 use keel_kernel::http::Frontend;
 use keel_kernel::keel::SetupHandle;
-use keel_kernel::loader::{Migrated, Sections};
+use keel_kernel::loader::{BootError, Migrated, Sections};
 use keel_kernel::restart::{self, Requested};
 use keel_kernel::socket::Serving;
 use keel_kernel::tls;
@@ -183,6 +183,7 @@ impl Runtime {
         )?);
         dispatcher.fill_caller();
         dispatcher.fill_outbox(instance.id());
+        let kernel = kernel.ready().await.map_err(BootError::from)?;
         http.attach(dispatcher.clone())?;
         let socket = match Socket::new(dispatcher).start(&config.socket).await {
             Ok(socket) => socket,

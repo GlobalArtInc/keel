@@ -72,6 +72,7 @@
       "message_gone": "The notification {id} no longer exists",
       "no_address": "The recipient has no email address to mail",
       "no_channel": "No enabled email channel can carry the mail",
+      "not_started": "The notify module has not started",
       "principal_unknown": "The recipient is not a known user",
       "severity": "The stored severity {severity} of the problem {id} is unknown",
       "template_missing": "No mail template renders {id}",

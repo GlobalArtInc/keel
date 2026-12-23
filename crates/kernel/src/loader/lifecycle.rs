@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
-use keel_sdk::runtime::{Spawner, StopHook};
+use keel_sdk::runtime::{Spawner, StartHook, StopHook};
 use keel_sdk::{Context, Db, KeelError};
 use sea_orm::DatabaseConnection;
 use tokio::task::JoinSet;
@@ -20,6 +20,8 @@ pub struct Kernel {
 
 struct Running {
     module: String,
+    ctx: Context,
+    ready: Option<StartHook>,
     stop: Option<StopHook>,
     tasks: Arc<TaskSet>,
 }
@@ -32,6 +34,14 @@ struct TaskSet {
 #[derive(Debug, thiserror::Error)]
 #[error("module {module}: start failed: {source}")]
 pub struct StartError {
+    pub module: String,
+    #[source]
+    pub source: KeelError,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("module {module}: ready failed: {source}")]
+pub struct ReadyError {
     pub module: String,
     #[source]
     pub source: KeelError,
@@ -88,6 +98,8 @@ impl Frozen {
             tracing::debug!(module = lifecycle.module, "module started");
             kernel.running.push(Running {
                 module: lifecycle.module,
+                ctx,
+                ready: lifecycle.ready,
                 stop: lifecycle.stop,
                 tasks,
             });
@@ -148,6 +160,30 @@ impl Kernel {
 
     pub fn running(&self) -> impl Iterator<Item = &str> {
         self.running.iter().map(|running| running.module.as_str())
+    }
+
+    pub async fn ready(mut self) -> Result<Kernel, ReadyError> {
+        let hooks: Vec<(String, Context, StartHook)> = self
+            .running
+            .iter_mut()
+            .filter_map(|running| {
+                let hook = running.ready.take()?;
+                Some((running.module.clone(), running.ctx.clone(), hook))
+            })
+            .collect();
+        for (module, ctx, hook) in hooks {
+            if let Err(source) = hook(ctx).await {
+                let failed = ReadyError { module, source };
+                tracing::error!(error = %failed, "ready failed; stopping what started");
+                if let Err(error) = self.stop().await {
+                    tracing::error!(error = %error, "stopping after a failed ready");
+                }
+                return Err(failed);
+            }
+            tracing::debug!(module, "module ready");
+        }
+        tracing::info!("modules ready");
+        Ok(self)
     }
 
     pub async fn stop(mut self) -> Result<(), StopError> {
@@ -575,6 +611,114 @@ mod tests {
         assert_eq!(
             events_of("stop_"),
             ["stop_a:start", "stop_a:stop", "stop_a:task_dropped"]
+        );
+    }
+
+    fn readying(r: &mut Registrar) -> Result<()> {
+        let id = r.module().to_owned();
+        let started = id.clone();
+        let ready = id.clone();
+        r.start(move |_| async move {
+            note(format!("{started}:start"));
+            Ok(())
+        })
+        .ready(move |ctx| async move {
+            note(format!("{ready}:ready"));
+            let guard = Dropped(ctx.module().to_owned());
+            ctx.spawn(async move {
+                let _guard = guard;
+                loop {
+                    tokio::time::sleep(Duration::from_secs(3600)).await;
+                }
+            });
+            Ok(())
+        })
+        .stop(move || async move {
+            note(format!("{id}:stop"));
+            Ok(())
+        });
+        Ok(())
+    }
+
+    fn failing_ready(r: &mut Registrar) -> Result<()> {
+        r.start(|ctx| async move {
+            note(format!("{}:start", ctx.module()));
+            Ok(())
+        })
+        .ready(|ctx| async move {
+            note(format!("{}:ready", ctx.module()));
+            Err(KeelError::unavailable("fault_b.error.no_feed"))
+        })
+        .stop(|| async {
+            note("fault_b:stop".to_owned());
+            Ok(())
+        });
+        Ok(())
+    }
+
+    module!(READY_A, "ready_a", [], readying);
+    module!(READY_B, "ready_b", ["ready_a"], readying);
+    module!(FAULT_A, "fault_a", [], readying);
+    module!(FAULT_B, "fault_b", ["fault_a"], failing_ready);
+    module!(FAULT_C, "fault_c", ["fault_b"], readying);
+
+    #[tokio::test]
+    async fn ready_hooks_run_in_start_order_once_every_module_started_and_their_tasks_stop_with_the_module()
+     {
+        let kernel = start(&[&READY_B, &READY_A]).await.unwrap();
+        assert_eq!(events_of("ready_"), ["ready_a:start", "ready_b:start"]);
+        let kernel = kernel.ready().await.unwrap();
+        assert_eq!(
+            events_of("ready_"),
+            [
+                "ready_a:start",
+                "ready_b:start",
+                "ready_a:ready",
+                "ready_b:ready"
+            ]
+        );
+        kernel.stop().await.unwrap();
+        assert_eq!(
+            events_of("ready_"),
+            [
+                "ready_a:start",
+                "ready_b:start",
+                "ready_a:ready",
+                "ready_b:ready",
+                "ready_b:stop",
+                "ready_b:task_dropped",
+                "ready_a:stop",
+                "ready_a:task_dropped",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_ready_stops_every_started_module_and_names_the_module() {
+        let error = start(&[&FAULT_A, &FAULT_B, &FAULT_C])
+            .await
+            .unwrap()
+            .ready()
+            .await
+            .unwrap_err();
+        assert_eq!(error.module, "fault_b");
+        assert_eq!(
+            error.to_string(),
+            "module fault_b: ready failed: unavailable: fault_b.error.no_feed"
+        );
+        assert_eq!(
+            events_of("fault_"),
+            [
+                "fault_a:start",
+                "fault_b:start",
+                "fault_c:start",
+                "fault_a:ready",
+                "fault_b:ready",
+                "fault_c:stop",
+                "fault_b:stop",
+                "fault_a:stop",
+                "fault_a:task_dropped",
+            ]
         );
     }
 

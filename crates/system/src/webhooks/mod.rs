@@ -10,6 +10,8 @@ mod signature;
 mod started;
 mod targets;
 
+use std::sync::OnceLock;
+
 use keel_sdk::prelude::*;
 use keel_sdk::schemars::schema_for;
 use keel_sdk::system::{
@@ -45,6 +47,7 @@ pub const FUNCTIONS: [&str; 8] = [
     DELIVERY_RETRY,
 ];
 pub const MENU_PATH: &str = "system/settings/webhooks";
+pub const ERROR_NOT_STARTED: &str = "webhook.error.not_started";
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations/webhooks").table("keel_migration_webhook");
@@ -59,6 +62,8 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    let running: Arc<OnceLock<Arc<started::Started>>> = Arc::new(OnceLock::new());
+    let consuming = running.clone();
     r.require::<dyn Caller>()
         .require::<dyn PrincipalSource>()
         .require::<dyn AccountSource>()
@@ -87,7 +92,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .i18n("en", include_str!("../../i18n/webhooks/en.json"))
         .i18n("ru", include_str!("../../i18n/webhooks/ru.json"))
-        .start(|ctx| async move {
+        .start(move |ctx| async move {
             let started = started::Started::new(started::Seams {
                 db: ctx.db(),
                 clock: ctx.require::<dyn Clock>()?,
@@ -104,8 +109,18 @@ fn init(r: &mut Registrar) -> Result<()> {
                     .ok()
                     .and_then(|installation| installation.instance),
             });
-            ctx.spawn(consumer::run(started.clone()));
+            if running.set(started.clone()).is_err() {
+                tracing::warn!("the webhooks module was started twice; the first deliveries stand");
+            }
             ctx.spawn(sender::run(started));
+            Ok(())
+        })
+        .ready(move |ctx| async move {
+            let started = consuming
+                .get()
+                .cloned()
+                .ok_or_else(|| KeelError::internal(ERROR_NOT_STARTED))?;
+            ctx.spawn(consumer::run(started));
             Ok(())
         });
     Ok(())

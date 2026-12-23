@@ -2402,6 +2402,7 @@ version = "0.5.0"
 dependencies = [
  "keel",
  "keel-dns-zones",
+ "proptest",
 ]
 
 [[package]]

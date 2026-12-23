@@ -4,6 +4,7 @@ use std::time::Duration;
 use keel::sdk::prelude::*;
 use keel::{Config, Running, Runtime, TlsMaterial};
 use keel_kernel::keel::{SETUP_KEY_PREFIX, SETUP_PATH};
+use keel_kernel::logs::LogLevel;
 use keel_kernel::{Log, LogFormat, logging, logs};
 use keel_testkit::TestDatabase;
 use tempfile::TempDir;
@@ -110,7 +111,7 @@ async fn get(running: &Running, path: &str, cookie: &str) -> (u16, Value) {
 
 fn capture_logs() {
     let _ = logging::init(&Log {
-        level: "keel::runtime=info".to_owned(),
+        level: "error,keel::runtime=info,keel_system::cron::scheduler=info".to_owned(),
         format: LogFormat::Text,
     });
 }
@@ -268,5 +269,53 @@ async fn the_runtime_sends_ready_and_watchdog_over_the_notify_socket() {
         std::env::remove_var(NOTIFY_SOCKET);
         std::env::remove_var(WATCHDOG_USEC);
     }
+    site.finish().await;
+}
+
+fn logged_after(seq: u64, at_least: LogLevel) -> Vec<logs::Entry> {
+    logs::ring()
+        .tail(logs::CAPACITY, Some(at_least))
+        .into_iter()
+        .filter(|entry| entry.seq > seq)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_start_with_every_system_module_logs_no_error_through_two_cron_ticks() {
+    let _serial = SERIAL.lock().await;
+    capture_logs();
+    let site = site().await;
+    let before = logs::ring()
+        .tail(1, None)
+        .last()
+        .map_or(0, |entry| entry.seq);
+    let running = Runtime::new()
+        .module(&keel_system::auth::MODULE)
+        .module(&keel_system::settings::MODULE)
+        .module(&keel_system::audit::MODULE)
+        .module(&keel_system::tasks::MODULE)
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::notify::MODULE)
+        .module(&keel_system::webhooks::MODULE)
+        .module(&keel_system::license::MODULE)
+        .module(&keel_system::update::MODULE)
+        .module(&keel_system::backup::MODULE)
+        .module(&keel_system::peers::MODULE)
+        .module(&keel_system::svc::MODULE)
+        .module(&keel_system::stats::MODULE)
+        .start(&site.config)
+        .await
+        .expect("the runtime starts with every system module");
+    tokio::time::sleep(keel_system::cron::TICK * 2 + keel_system::cron::TICK / 2).await;
+    let leading = logged_after(before, LogLevel::Info)
+        .into_iter()
+        .any(|entry| entry.message == "the cron leader holds the lock");
+    let errors: Vec<String> = logged_after(before, LogLevel::Error)
+        .iter()
+        .map(|entry| format!("{} {} {:?}", entry.target, entry.message, entry.fields))
+        .collect();
+    running.stop().await.expect("the runtime stops");
+    assert!(leading, "the cron leader took its lock");
+    assert!(errors.is_empty(), "{errors:#?}");
     site.finish().await;
 }

@@ -143,6 +143,11 @@ Between process start and the first served request the kernel runs these steps, 
    `ctx.spawn`, then transports open. `stop` runs in reverse order: a module's stop hook runs
    first, then the tasks it spawned are cancelled and awaited. An attach or start hook that fails
    stops the modules already started and fails the boot.
+8. `ready(ctx)`: once every module has started and the runtime has filled the caller and the
+   outbox, the ready hooks run in the order of the starts. They spawn the background loops that
+   read the state of other modules, such as the cron leader and the consumers of the outbox,
+   while whatever other modules wait for stays in the start hook; a ready hook that fails stops
+   every started module and fails the boot.
 
 There is deliberately no dynamic loading after boot: registries are immutable and every check
 runs at startup, so a typo in a condition or a missing translation cannot reach a deployed
@@ -212,10 +217,11 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   `r.patch(DescriptorPatch::new("hosting.site.edit").field("dnsZone", schema).after("name").store(hooks::store_zone))`,
   within the limits checked at freeze; the `store` mechanics of an added field are in
   [10-contracts.md](10-contracts.md).
-- Attach, start and stop hooks, `r.attach(|ctx| async move { … })`, `r.start(|ctx| async move { … })`
-  and `r.stop(|| async { … })`, one of each per module; the attach hook is for state that a
-  backup source or the start needs, and a task it spawns is refused when the hook runs outside a
-  start. `ctx` is the module's `Context`: `ctx.spawn` for background work,
+- Attach, start, ready and stop hooks, `r.attach(|ctx| async move { … })`,
+  `r.start(|ctx| async move { … })`, `r.ready(|ctx| async move { … })` and `r.stop(|| async { … })`,
+  one of each per module; the attach hook is for state that a backup source or the start needs,
+  and a task it spawns is refused when the hook runs outside a start. The ready hook runs after
+  every module started and spawns the loops that read the state of other modules. `ctx` is the module's `Context`: `ctx.spawn` for background work,
   `ctx.contributions::<T>()` for the typed bag, `ctx.require::<dyn Trait>()` for services,
   `ctx.config::<T>()` for the module's own `ConfigSection`. The public context carries no
   database handle; a system module that needs one outside a call, the `audit` worker being the

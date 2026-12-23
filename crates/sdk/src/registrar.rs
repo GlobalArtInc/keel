@@ -387,6 +387,7 @@ pub struct Registrar {
     requires: Vec<ServiceKey>,
     attach: Option<StartHook>,
     start: Option<StartHook>,
+    ready: Option<StartHook>,
     stop: Option<StopHook>,
     invoker: Option<Arc<dyn Invoker>>,
     derive: Option<DeriveHook>,
@@ -410,6 +411,7 @@ pub struct Registrations {
     pub requires: Vec<ServiceKey>,
     pub attach: Option<StartHook>,
     pub start: Option<StartHook>,
+    pub ready: Option<StartHook>,
     pub stop: Option<StopHook>,
     pub invoker: Option<Arc<dyn Invoker>>,
 }
@@ -432,6 +434,7 @@ impl fmt::Debug for Registrations {
             .field("requires", &self.requires)
             .field("attach", &self.attach.is_some())
             .field("start", &self.start.is_some())
+            .field("ready", &self.ready.is_some())
             .field("stop", &self.stop.is_some())
             .field("invoker", &self.invoker.is_some())
             .finish()
@@ -457,6 +460,7 @@ impl Registrar {
             requires: Vec::new(),
             attach: None,
             start: None,
+            ready: None,
             stop: None,
             invoker: None,
             derive: None,
@@ -712,6 +716,22 @@ impl Registrar {
         self
     }
 
+    pub fn ready<F, Fut>(&mut self, hook: F) -> &mut Self
+    where
+        F: FnOnce(Context) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        if self.ready.is_some() {
+            self.errors.push(RegistrationError::Duplicate {
+                module: self.module.clone(),
+                kind: "ready hook",
+                name: "ready".to_owned(),
+            });
+        }
+        self.ready = Some(Box::new(move |ctx| Box::pin(hook(ctx))));
+        self
+    }
+
     pub fn stop<F, Fut>(&mut self, hook: F) -> &mut Self
     where
         F: FnOnce() -> Fut + Send + 'static,
@@ -799,6 +819,7 @@ impl Registrar {
             requires: self.requires,
             attach: self.attach,
             start: self.start,
+            ready: self.ready,
             stop: self.stop,
             invoker: self.invoker,
         })
@@ -978,6 +999,7 @@ mod tests {
                 assert_eq!(ctx.module(), "dns");
                 Ok(())
             })
+            .ready(|_| async { Ok(()) })
             .stop(|| async { Ok(()) });
         assert!(r.errors().is_empty());
         let registrations = r.into_registrations().unwrap();
@@ -1039,6 +1061,7 @@ mod tests {
             "DescriptorPatch { target: \"hosting.site.edit\", fields: [AddedField { name: \"dnsZone\", after: Some(\"name\"), store: true }, AddedField { name: \"dnsTtl\", after: None, store: false }], access: None }"
         );
         assert!(registrations.start.is_some());
+        assert!(registrations.ready.is_some());
         assert!(registrations.stop.is_some());
         assert!(registrations.invoker.is_none());
         let widgets: Vec<&str> = registrations
@@ -1103,6 +1126,8 @@ mod tests {
             .attach(|_| async { Ok(()) })
             .start(|_| async { Ok(()) })
             .start(|_| async { Ok(()) })
+            .ready(|_| async { Ok(()) })
+            .ready(|_| async { Ok(()) })
             .stop(|| async { Ok(()) })
             .stop(|| async { Ok(()) })
             .invoker(Arc::new(Local))
@@ -1130,6 +1155,7 @@ mod tests {
                 .as_str(),
                 "module dns: attach hook \"attach\" is registered twice",
                 "module dns: start hook \"start\" is registered twice",
+                "module dns: ready hook \"ready\" is registered twice",
                 "module dns: stop hook \"stop\" is registered twice",
                 "module dns: invoker \"invoker\" is registered twice",
             ]

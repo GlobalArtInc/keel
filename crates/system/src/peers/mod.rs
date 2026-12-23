@@ -116,6 +116,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let links = Arc::new(Links::default());
     let offered: Arc<dyn PeerLinks> = links.clone();
     let delivery = Arc::new(Delivery::default());
+    let consuming = delivery.clone();
     let refusals = Arc::new(RateLimit::new());
     let [hook, feed] = delivery::endpoints(&delivery);
     r.require::<dyn Caller>()
@@ -172,8 +173,11 @@ fn init(r: &mut Registrar) -> Result<()> {
                     .ok()
                     .and_then(|installation| installation.instance),
             });
-            ctx.spawn(inbox::run(delivery.clone()));
-            ctx.spawn(pull::run(delivery));
+            Ok(())
+        })
+        .ready(move |ctx| async move {
+            ctx.spawn(inbox::run(consuming.clone()));
+            ctx.spawn(pull::run(consuming));
             Ok(())
         });
     Ok(())

@@ -1,8 +1,9 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use keel::sdk::prelude::*;
-use keel::sdk::system::SecretCipher;
+use keel::sdk::system::{OutboxSubscriber, SecretCipher};
 use keel::sdk::{Registrar, migrator};
 use keel::types::{Envelope, ErrorCode};
 use keel::{Change, Config, Error, ExitCode, Frontend, Running, Runtime, TlsMaterial};
@@ -357,6 +358,78 @@ async fn the_runtime_installs_the_ring_provider_before_the_modules_start() {
             rustls::crypto::ring::default_provider().secure_random
         ),
         "the installed provider is ring"
+    );
+    running.stop().await.expect("the runtime stops");
+    site.finish().await;
+}
+
+static OUTBOX_AT_START: AtomicBool = AtomicBool::new(true);
+static OUTBOX_AT_READY: AtomicBool = AtomicBool::new(false);
+static LAST_AT_READY: AtomicBool = AtomicBool::new(false);
+static LAST_STARTED: AtomicBool = AtomicBool::new(false);
+
+static EARLY: ModuleDef = ModuleDef {
+    id: "early",
+    version: "0.1.0",
+    sdk: keel::sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: early_init,
+};
+
+static ZLAST: ModuleDef = ModuleDef {
+    id: "zlast",
+    version: "0.1.0",
+    sdk: keel::sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: zlast_init,
+};
+
+fn early_init(r: &mut Registrar) -> Result<()> {
+    r.require::<dyn OutboxSubscriber>()
+        .start(|ctx| async move {
+            let answered = ctx.require::<dyn OutboxSubscriber>()?.after(0, 1).await;
+            OUTBOX_AT_START.store(answered.is_ok(), Ordering::SeqCst);
+            Ok(())
+        })
+        .ready(|ctx| async move {
+            LAST_AT_READY.store(LAST_STARTED.load(Ordering::SeqCst), Ordering::SeqCst);
+            let answered = ctx.require::<dyn OutboxSubscriber>()?.after(0, 1).await;
+            OUTBOX_AT_READY.store(answered.is_ok(), Ordering::SeqCst);
+            Ok(())
+        });
+    Ok(())
+}
+
+fn zlast_init(r: &mut Registrar) -> Result<()> {
+    r.start(|_| async {
+        LAST_STARTED.store(true, Ordering::SeqCst);
+        Ok(())
+    });
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_ready_hooks_run_after_the_last_module_started_and_the_outbox_is_filled() {
+    let site = site().await;
+    let running = Runtime::new()
+        .module(&ZLAST)
+        .module(&EARLY)
+        .start(&site.config)
+        .await
+        .expect("the kernel starts with the probes of readiness");
+    assert!(
+        !OUTBOX_AT_START.load(Ordering::SeqCst),
+        "the outbox answers nothing in a start hook"
+    );
+    assert!(
+        LAST_AT_READY.load(Ordering::SeqCst),
+        "the last module started before the first ready hook"
+    );
+    assert!(
+        OUTBOX_AT_READY.load(Ordering::SeqCst),
+        "the outbox answers in a ready hook"
     );
     running.stop().await.expect("the runtime stops");
     site.finish().await;

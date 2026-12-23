@@ -40,6 +40,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let core = Arc::new(scheduler::Core::new());
     let started = core.clone();
+    let ready = core.clone();
     let stopped = core.clone();
     r.provide::<api::Scheduler>(Arc::new(api::Scheduler::new(core)))
         .require::<dyn Caller>()
@@ -63,14 +64,19 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../../i18n/cron/en.json"))
         .i18n("ru", include_str!("../../i18n/cron/ru.json"))
         .start(move |ctx| async move {
-            let shared = started.start(
-                ctx.db(),
-                ctx.require::<dyn Clock>()?,
-                ctx.require::<dyn Caller>()?,
-                ctx.require::<dyn SettingsSource>()?,
-                ctx.clone(),
-                ctx.contributions::<api::CronJob>(),
-            )?;
+            started
+                .start(
+                    ctx.db(),
+                    ctx.require::<dyn Clock>()?,
+                    ctx.require::<dyn Caller>()?,
+                    ctx.require::<dyn SettingsSource>()?,
+                    ctx.clone(),
+                    ctx.contributions::<api::CronJob>(),
+                )
+                .map(drop)
+        })
+        .ready(move |ctx| async move {
+            let shared = ready.started()?.clone();
             let lock = ctx.require::<dyn AdvisoryLock>()?;
             ctx.spawn(scheduler::lead(shared, lock));
             Ok(())
