@@ -1,0 +1,30 @@
+{
+  "keel": 1,
+  "name": "import.reader",
+  "module": "import",
+  "kind": "download",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "ImportReaderParams",
+    "type": "object"
+  },
+  "result": {
+    "title": "DownloadFile",
+    "type": "object",
+    "properties": {
+      "filename": {
+        "type": "string"
+      },
+      "contentType": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "filename",
+      "contentType"
+    ]
+  }
+}

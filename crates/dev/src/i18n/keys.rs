@@ -51,6 +51,12 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
     }
     for page in &ui.pages {
         keys.push(&format!("page {}", page.id), &format!("page.{}", page.id));
+        if let Some(note) = &page.note {
+            keys.explicit(&format!("page {} note", page.id), &note.text);
+            if let Some(label) = &note.download_label {
+                keys.explicit(&format!("page {} note download", page.id), label);
+            }
+        }
     }
     for action in &ui.actions {
         keys.push(
@@ -302,6 +308,54 @@ mod tests {
                 (
                     "result peer.key".to_owned(),
                     "dns.secondary.peer.key".to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_page_note_asks_for_its_text_and_its_download_label_without_a_shared_fallback() {
+        let descriptor: Descriptor = serde_json::from_value(json!({
+            "keel": 1,
+            "name": "cook.recipe.add",
+            "module": "cook",
+            "kind": "wizard",
+            "mode": "write",
+            "access": { "level": "admin" },
+            "params": { "type": "object", "properties": { "name": { "type": "string" } } },
+            "result": { "type": "object" },
+            "ui": {
+                "title": "cook.recipe.add.title",
+                "pages": [{
+                    "id": "file",
+                    "fields": ["name"],
+                    "note": {
+                        "text": "cook.recipe.add.note",
+                        "command": "cook --all",
+                        "download": "cook.recipe.reader",
+                        "download_label": "cook.recipe.add.note_download"
+                    }
+                }]
+            }
+        }))
+        .unwrap();
+        let notes: Vec<(String, String, Option<String>)> = of(&descriptor)
+            .into_iter()
+            .filter(|derived| derived.member.contains(" note"))
+            .map(|derived| (derived.member, derived.key, derived.shared))
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                (
+                    "page file note".to_owned(),
+                    "cook.recipe.add.note".to_owned(),
+                    None
+                ),
+                (
+                    "page file note download".to_owned(),
+                    "cook.recipe.add.note_download".to_owned(),
+                    None
                 ),
             ]
         );

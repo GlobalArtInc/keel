@@ -31,6 +31,8 @@ CHANNEL_FILE = ROOT / "crates" / "release" / "channel.json"
 UNIT_DIR = ROOT / "deploy" / "systemd"
 CONFIG_SAMPLE = ROOT / "deploy" / "config-sample.yaml"
 DEPLOY_DIR = ROOT / "deploy"
+IMPORT_READER = ROOT / "products" / "import" / "reader" / "read-mgr5.py"
+IMPORT_READER_NAME = "share/import/read-mgr5.py"
 RELEASE_KEY_FILE = ROOT / "crates" / "release" / "keys" / "release.pub"
 INSTALLER = "install.sh"
 DEPLOY_FILES = {"agent.yaml": 0o644, "uninstall.sh": 0o755}
@@ -170,6 +172,7 @@ def package(
     config_sample: Path,
     deploy_dir: Path,
     installer: bytes,
+    import_reader: Path,
     out: Path,
     level: int,
 ) -> None:
@@ -197,6 +200,8 @@ def package(
     for name in DEPLOY_FILES:
         if not (deploy_dir / name).is_file():
             raise Failure(f"{deploy_dir / name} is not a file")
+    if not import_reader.is_file():
+        raise Failure(f"{import_reader} is not a file")
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         add_file(tar, binary, "keel", 0o755)
@@ -208,6 +213,9 @@ def package(
         tar.addfile(entry("deploy/systemd", 0o755, tarfile.DIRTYPE))
         for unit in units_of(unit_dir):
             add_file(tar, unit, f"deploy/systemd/{unit.name}", 0o644)
+        tar.addfile(entry("share", 0o755, tarfile.DIRTYPE))
+        tar.addfile(entry("share/import", 0o755, tarfile.DIRTYPE))
+        add_file(tar, import_reader, IMPORT_READER_NAME, 0o644)
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
         subprocess.run(
@@ -510,6 +518,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="the directory of install.sh, uninstall.sh and agent.yaml the archive carries",
     )
     add(
+        "--import-reader",
+        type=Path,
+        default=IMPORT_READER,
+        help=f"the reader of the import module the archive carries as {IMPORT_READER_NAME}",
+    )
+    add(
         "--release-key-file",
         type=Path,
         default=RELEASE_KEY_FILE,
@@ -672,6 +686,7 @@ def main(argv: list[str]) -> int:
             args.config_sample,
             args.deploy_dir,
             installer,
+            args.import_reader,
             archive,
             args.zstd_level,
         )

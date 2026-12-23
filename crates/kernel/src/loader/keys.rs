@@ -58,6 +58,12 @@ pub fn of(descriptor: &Descriptor, patched: &BTreeMap<String, String>) -> Vec<De
     }
     for page in &ui.pages {
         keys.push(&format!("page {}", page.id), &format!("page.{}", page.id));
+        if let Some(note) = &page.note {
+            keys.explicit(&format!("page {} note", page.id), &note.text);
+            if let Some(label) = &note.download_label {
+                keys.explicit(&format!("page {} note download", page.id), label);
+            }
+        }
     }
     for action in &ui.actions {
         keys.push(
@@ -389,6 +395,38 @@ mod tests {
                 "base.report.kind.heavy",
                 "base.report.column.count",
                 "base.report.chart.trend",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_page_note_requires_its_text_and_its_download_label_without_a_shared_fallback() {
+        let descriptor = function::<Recipe, Nothing>("cook.recipe.edit")
+            .kind(Kind::Form)
+            .unowned()
+            .ui(Form::new("cook.recipe.edit.title")
+                .page("main", ["name"])
+                .note("cook.recipe.edit.note")
+                .note_command("cook --all")
+                .note_download("cook.recipe.reader", "cook.recipe.edit.note_download"))
+            .handler(|_: Call<Recipe>| async { Ok(Nothing {}) })
+            .descriptor()
+            .unwrap();
+        let keys = of(&descriptor, &BTreeMap::new());
+        let notes: Vec<_> = keys
+            .iter()
+            .filter(|key| key.member.contains("note"))
+            .map(|key| (key.member.as_str(), key.key.as_str(), key.shared.as_deref()))
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                ("page main note", "cook.recipe.edit.note", None),
+                (
+                    "page main note download",
+                    "cook.recipe.edit.note_download",
+                    None
+                ),
             ]
         );
     }

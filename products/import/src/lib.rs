@@ -10,6 +10,7 @@ mod intake;
 mod objects;
 mod plan;
 mod problem;
+mod reader;
 mod run;
 mod runs;
 pub mod secret;
@@ -47,6 +48,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::files(Arc::clone(&shared)))
         .function(functions::check(Arc::clone(&shared)))
         .function(functions::add(Arc::clone(&shared)))
+        .function(reader::download())
         .function(functions::list())
         .function(functions::get())
         .function(functions::delete(Arc::clone(&shared)))

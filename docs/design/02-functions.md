@@ -102,7 +102,7 @@ What the `ui` block carries, as seen in the two examples in this document set:
 |-------------|-------------------------------------------------------------------------------------------------------|
 | list        | `title`, `search` (fields), `columns[]` (`key`, `type`, `to`, `sortable`, `primary`, `total`, `map`, `filter` with `options` or `remote`, inline `edit` naming a function, per-column `access`), `actions[]` (`id`, `role`, `screen` or `function`, `icon`, `default`, `params`, `confirm` incl. `destructive` / `items` / `input`, `hidden_if`, `formats`), `row_actions`, `empty` (`title`, `action`), `invalidate_on` (event patterns) |
 | form        | `title`, `read` (the `get` function that supplies current values), `pages[]` with field lists and `show_if`, per-field `readonly_if` / `required_if` / `recompute`, `multi` (fields allowed in group editing) |
-| wizard      | `pages[]`, each with `validate` naming the function that checks the step on the server; `result` after the final step: `redirect`, `task` or `download` |
+| wizard      | `pages[]`, each with `validate` naming the function that checks the step on the server and an optional `note` (`text` an i18n key, `command` literal text that is not translated and is shown with a copy button, `download` a `kind: download` function without parameters with `download_label` its i18n key, required with it), shown above the fields of the page; `result` after the final step: `redirect`, `task` or `download` |
 | action      | `title`; `result` when the call does not answer inline: `task` opens the progress modal on the `TaskRef` the dispatcher answers ([10-contracts.md](10-contracts.md)) |
 
 A form is therefore a pair: the `get` function named in `ui.read` supplies the values, and the

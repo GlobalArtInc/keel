@@ -2044,6 +2044,35 @@
         "total"
       ]
     },
+    "PageNote": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "download": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "download_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
     "PeerScope": {
       "type": "object",
       "properties": {
@@ -2258,6 +2287,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "note": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageNote"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },

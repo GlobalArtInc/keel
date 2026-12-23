@@ -187,6 +187,59 @@ copies it holds until their `SOA` expires, and raises `dns.primary.failed`. Its 
 the copy by deleting the primary on the secondary, which removes the zones, their files and the
 include, or by deleting the link.
 
+## Import from another panel
+
+Keel takes over the DNS zones, the secondary zones and the users of a server that runs the older
+panel installed in `/usr/local/mgr5`, both its hosting and its DNS edition. Sites, mail, databases
+and FTP are not carried over in this release. The import only reads the old server; nothing there
+is changed, stopped or left behind.
+
+You need root on the old server over ssh and Python 3.6 or newer there. On Keel, set
+`dns.nameserver` and `dns.hostmaster` in `/etc/keel/config.yaml` to the real names first: every
+imported zone gets them, and the import refuses `localhost`.
+
+1. Open Import in the menu, press "Add archive" and download the reader `read-mgr5.py` there. The
+   same file is in the release archive as `share/import/read-mgr5.py`.
+2. Run the command the page shows, in the folder of the reader:
+
+   ```
+   ssh root@<old server> 'python3 - --parts users,dns' < read-mgr5.py > old.tar
+   ```
+
+   It prints what it found and the checksum of the archive. The line `INCOMPLETE` means that a part
+   could not be read; the reason stands above it. The archive holds the zones and the logins of your
+   customers but no passwords: keep it private and delete it when you are done.
+3. Upload `old.tar`, or copy a large one to `/var/lib/keel/import` on the Keel host and choose it
+   from the list. Choose whether the users get new passwords.
+4. Read the plan. It names for every zone and user what will happen, and nothing is created before
+   you press "Import". Something that is in the way, a zone that another account already has or a
+   login that is taken, is skipped or renamed in the list. Records of a type Keel does not store are
+   listed with their value and are not carried over.
+5. Press "Import". The same list turns into the report. Then download the new passwords: they are
+   given out once and deleted, and what nobody downloads is deleted after 7 days.
+
+A second archive of the same server updates what the first one made: new records are added, vanished
+ones deleted. What you changed in Keel by hand stays as you left it, and so do the login, password
+and rights of a user. "Undo the import" deletes what the imports of that server created and nobody
+changed since; a zone or an account that was changed stays, and the report says why.
+
+### Switch the zones over
+
+1. Import, then compare the answers of both servers. The script needs `dig` and is in the source
+   tree of the release:
+
+   ```
+   hack/import-compare.sh --archive old.tar <old server> <keel host>
+   ```
+
+   It asks both servers for every name of the archive and prints what differs. The `SOA` and the
+   `NS` records of the zone itself differ by design. Exit code 0 means equal.
+2. A zone signed with DNSSEC on the old server: remove its `DS` record at the registrar and wait
+   until its time to live has passed before you go on. Keel signs with new keys of its own.
+3. Change the name servers at the registrar to those of Keel.
+4. Keep the old server running, unchanged, for at least two days. If something changed there in the
+   meantime, read it again and import once more.
+
 ## Run it
 
 | Task | How |
@@ -237,6 +290,7 @@ keel ctl --help
 ## What is not in this release
 
 The plugin host and the cluster of nodes are not built into the release binary. Peers are a beta.
+The import from another panel carries DNS and users, not sites, mail, databases and FTP.
 The FTP directory of a hosting user is confined by its name, not by a root-owned jail. The full
 list of what is left to later milestones is at the end of the manual and in
 [docs/plan.md](../plan.md).

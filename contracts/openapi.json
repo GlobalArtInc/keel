@@ -16185,6 +16185,125 @@
         }
       }
     },
+    "/api/v1/x/import/reader": {
+      "get": {
+        "tags": [
+          "import"
+        ],
+        "x-keel": {
+          "kind": "download",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          },
+          "result": {
+            "title": "DownloadFile",
+            "type": "object",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "contentType": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentType"
+            ]
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file is streamed under Content-Type and Content-Disposition; the metadata of the result schema names it.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "import.reader.get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "The parameters as one JSON object; bare pairs of the query are accepted instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "ImportReaderParams",
+                  "type": "object"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "import"
+        ],
+        "x-keel": {
+          "kind": "download",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          },
+          "result": {
+            "title": "DownloadFile",
+            "type": "object",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "contentType": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentType"
+            ]
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file is streamed under Content-Type and Content-Disposition; the metadata of the result schema names it.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "import.reader",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ImportReaderParams",
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/call/import.run": {
       "post": {
         "operationId": "import.run",

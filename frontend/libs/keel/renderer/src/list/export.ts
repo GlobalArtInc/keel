@@ -1,12 +1,11 @@
 import { DOCUMENT } from '@angular/common';
 import { Injectable, inject } from '@angular/core';
 import { KeelClient, KeelI18n, type DownloadResult, type Scope } from '@globalart/keel/client';
-import { unreachable } from '@globalart/keel/forms';
+import { saveFile, unreachable } from '@globalart/keel/forms';
 import type { Action, ExportFormat, ListQuery } from '@globalart/keel/meta';
 import { PhxToastService, type PhxColumnFilter, type PhxSort } from '@globalart/phoenix-ui';
 import { firstValueFrom } from 'rxjs';
 import { describeError } from '../messages';
-import { handToBrowser } from '../tasks/download';
 import { KeelTasks } from '../tasks/follow';
 import { EXPORT_FUNCTION } from './actions';
 
@@ -77,7 +76,7 @@ export class KeelExports {
       const outcome = await this.tasks.follow(result.task, { title });
       return outcome === null ? { kind: 'cancelled' } : { kind: 'task', done: outcome.ok };
     }
-    handToBrowser(result.file, this.document);
+    saveFile(result.file, this.document);
     return { kind: 'file' };
   }
 }

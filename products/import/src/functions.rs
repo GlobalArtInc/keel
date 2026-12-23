@@ -14,6 +14,7 @@ use crate::entity::{snapshot, source};
 use crate::intake::{self, Counts, Head, Next, Part, Receiver};
 use crate::objects;
 use crate::plan;
+use crate::reader;
 use crate::run;
 use crate::runs;
 use crate::store::{self, Opening, Target};
@@ -40,6 +41,9 @@ const RELEASE: &str = "RELEASE SAVEPOINT import_store";
 const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT import_store";
 const NAME_PATTERN: &str = "^[A-Za-z0-9._-]{1,100}$";
 const OPTIONS_MAX: u32 = 100;
+const NOTE_FILE: &str = "import.source.add.note.file";
+const NOTE_FILE_DOWNLOAD: &str = "import.source.add.note.file_download";
+const READER_COMMAND: &str = "ssh root@old 'python3 - --parts users,dns' < read-mgr5.py > old.tar";
 
 pub(crate) type Shared = std::sync::Arc<OnceLock<DropDir>>;
 
@@ -453,6 +457,9 @@ pub(crate) fn add(shared: Shared) -> FunctionDef {
         .class(CLASS)
         .ui(Form::new("import.source.add.title")
             .page("file", ["name"])
+            .note(NOTE_FILE)
+            .note_command(READER_COMMAND)
+            .note_download(reader::READER, NOTE_FILE_DOWNLOAD)
             .validate(CHECK)
             .page("options", ["parts", "logins"])
             .validate(CHECK)

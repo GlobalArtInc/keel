@@ -12,6 +12,7 @@ import {
   type FieldError,
   type FieldUi,
   type KeelAttrs,
+  type PageNote,
   type ScreenPage,
   type UiAttrs,
 } from '@globalart/keel/meta';
@@ -74,6 +75,7 @@ export interface FormPage {
   readonly labelKey: string;
   readonly showIf: Expr | null;
   readonly validate: string | null;
+  readonly note: PageNote | null;
   readonly fields: readonly FormField[];
   readonly visible: Signal<boolean>;
 }
@@ -155,6 +157,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
       labelKey: `${site.prefix}.page.${declared.id}`,
       showIf,
       validate: declared.validate ?? null,
+      note: declared.note ?? null,
       fields: fields.sort(byOrder),
       visible,
     });

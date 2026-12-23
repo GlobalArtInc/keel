@@ -4,7 +4,7 @@ use keel_types::expr::ParseError;
 use keel_types::ui::{
     Action as WireAction, Band as WireBand, Chart as WireChart, ChartType, Column as WireColumn,
     ColumnFilter, ColumnType, Confirm, ConfirmDetails, Empty, ExportFormat, FieldUi, InlineEdit,
-    Layout, Link, ScreenPage, ScreenResult, ScreenUi, Tone, Total,
+    Layout, Link, PageNote, ScreenPage, ScreenResult, ScreenUi, Tone, Total,
 };
 use keel_types::{Access, Expr, Level, MemberAccess};
 use serde_json::{Map, Value};
@@ -417,6 +417,7 @@ impl Form {
             fields: fields.into_iter().map(Into::into).collect(),
             show_if: None,
             validate: None,
+            note: None,
         });
         self.cursor = Cursor::Page(id.to_owned());
         self
@@ -436,6 +437,56 @@ impl Form {
                 .push(format!("validate({func:?}) follows no page")),
         }
         self
+    }
+
+    pub fn note(mut self, text: &str) -> Self {
+        match self.page_mut() {
+            Some(page) => {
+                page.note = Some(PageNote {
+                    text: text.to_owned(),
+                    command: None,
+                    download: None,
+                    download_label: None,
+                });
+            }
+            None => self
+                .def
+                .mistakes
+                .push(format!("note({text:?}) follows no page")),
+        }
+        self
+    }
+
+    pub fn note_command(mut self, command: &str) -> Self {
+        match self.page_mut().and_then(|page| page.note.as_mut()) {
+            Some(note) => note.command = Some(command.to_owned()),
+            None => self
+                .def
+                .mistakes
+                .push(format!("note_command({command:?}) follows no note")),
+        }
+        self
+    }
+
+    pub fn note_download(mut self, func: &str, label: &str) -> Self {
+        match self.page_mut().and_then(|page| page.note.as_mut()) {
+            Some(note) => {
+                note.download = Some(func.to_owned());
+                note.download_label = Some(label.to_owned());
+            }
+            None => self
+                .def
+                .mistakes
+                .push(format!("note_download({func:?}) follows no note")),
+        }
+        self
+    }
+
+    fn page_mut(&mut self) -> Option<&mut ScreenPage> {
+        let Cursor::Page(id) = &self.cursor else {
+            return None;
+        };
+        self.def.screen.pages.iter_mut().find(|page| &page.id == id)
     }
 
     pub fn field(mut self, name: &str) -> Self {
@@ -1354,6 +1405,42 @@ mod tests {
         assert_eq!(screen.pages[0].validate.as_deref(), Some("m.w.check"));
         assert_eq!(screen.pages[1].validate, None);
         assert_eq!(screen.result, Some(ScreenResult::Task));
+    }
+
+    #[test]
+    fn a_page_carries_its_note_and_a_note_without_a_page_is_a_mistake() {
+        let def: UiDef = Form::new("t")
+            .page("one", ["a"])
+            .note("m.w.note")
+            .note_command("run it")
+            .note_download("m.reader", "m.w.note_download")
+            .page("two", ["b"])
+            .into();
+        let screen = def.compile(&known(["a", "b"])).unwrap();
+        assert_eq!(
+            screen.pages[0].note,
+            Some(PageNote {
+                text: "m.w.note".into(),
+                command: Some("run it".into()),
+                download: Some("m.reader".into()),
+                download_label: Some("m.w.note_download".into()),
+            })
+        );
+        assert_eq!(screen.pages[1].note, None);
+
+        let stray: UiDef = Form::new("t")
+            .page("one", ["a"])
+            .note_command("run it")
+            .into();
+        assert!(matches!(
+            stray.compile(&known(["a"])),
+            Err(UiError::Misuse(message)) if message == "note_command(\"run it\") follows no note"
+        ));
+        let first: UiDef = Form::new("t").note("m.w.note").page("one", ["a"]).into();
+        assert!(matches!(
+            first.compile(&known(["a"])),
+            Err(UiError::Misuse(message)) if message == "note(\"m.w.note\") follows no page"
+        ));
     }
 
     #[test]

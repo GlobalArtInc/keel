@@ -322,6 +322,7 @@ check "the archive carries the policy template deploy/agent.yaml" grep -qE '^-rw
 for unit in "${units[@]}"; do
   check "the archive carries deploy/systemd/$unit" grep -qE " deploy/systemd/$unit\$" <<<"$listing"
 done
+check "the archive carries the import reader share/import/read-mgr5.py as a plain file" grep -qE '^-rw-r--r-- .* share/import/read-mgr5.py$' <<<"$listing"
 check "the archive carries regular files and directories alone" test -z "$(grep -vE '^[-d]' <<<"$listing")"
 check "the archive carries no setuid, setgid or sticky bit" test -z "$(grep -E '^.{1,9}[sStT]' <<<"$listing")"
 mkdir -p "$tmp/unpacked"
@@ -329,6 +330,7 @@ zstd -d -c "$out/versions/$version/$archive" | tar -x -C "$tmp/unpacked"
 check "the unpacked keel prints the version of the tag" test "$("$tmp/unpacked/keel" --version)" = "keel $version"
 check "the unpacked install.sh is the published one" cmp -s "$tmp/unpacked/deploy/install.sh" "$out/install.sh"
 check "the unpacked agent.yaml is the repository's template" cmp -s "$tmp/unpacked/deploy/agent.yaml" deploy/agent.yaml
+check "the unpacked import reader is the file of the tree" cmp -s "$tmp/unpacked/share/import/read-mgr5.py" products/import/reader/read-mgr5.py
 
 tree=$tmp/tree
 mkdir -p "$tree/opt/versions/$version" "$tree/opt/bin" "$tree/units" "$tree/stub"

@@ -391,6 +391,13 @@ export interface ScreenPage {
   fields?: string[];
   show_if?: Expr | null;
   validate?: string | null;
+  note?: PageNote | null;
+}
+export interface PageNote {
+  text: string;
+  command?: string | null;
+  download?: string | null;
+  download_label?: string | null;
 }
 export interface FieldUi {
   show_if?: Expr | null;

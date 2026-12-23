@@ -36,10 +36,16 @@ names of the source appear as they are: they are data, not names of products.
 
 ### The reader, `read-mgr5.py`
 
-- Lives at `products/import/reader/read-mgr5.py`; embedded in the binary (`include_str!`) and served
-  by `import.reader` (a `download`); shipped in the release archive as `share/import/read-mgr5.py`,
-  so the Ed25519-signed channel manifest covers it through the archive's sha256. The add wizard and
-  the operator manual show the command lines and the file's sha256.
+- Lives at `products/import/reader/read-mgr5.py`; embedded in the binary (`include_bytes!`) and served
+  by `import.reader` (a `download`: admin, unowned, no parameters, `GET` or `POST`, named
+  `read-mgr5.py`, `text/x-python; charset=utf-8`; nothing of the installation is in it); shipped in
+  the release archive as `share/import/read-mgr5.py` with mode 0644 (`hack/check-release.sh` proves it
+  is there and equal to the file of the tree; the installer and the updater take any regular file, so
+  they need no list), so the Ed25519-signed channel manifest covers it through the archive's sha256.
+  The `file` page of the add wizard carries a `note` (see `pages[].note` in
+  [10-contracts.md](10-contracts.md)): the sentence, the command to copy
+  `ssh root@old 'python3 - --parts users,dns' < read-mgr5.py > old.tar` and the button that downloads
+  the reader. The operator manual shows the command lines and the file's sha256.
 - Flags: `--parts dns|users|web|mail|db|ftp|certs|cron|all` (default `dns`), `--content` (stage 2:
   document roots, maildirs, dumps), `--out FILE|-` (default `-`), `--root DIR` (a mounted copy of
   the source's `/`, used by the tests and for an offline read), `--settings PATH` to choose one
@@ -467,7 +473,15 @@ CLI first; screens through the existing renderers in the same steps (descriptors
    confirmation). Unread secrets of the run are deleted.
 
 **Cutover, DNS only (stage 1).** Import; compare answers (`hack/import-compare.sh old new <zone…>`:
-`dig +norec` of every name and type of the plan against both servers); resolve DNSSEC blockers (DS
+`dig +norec` of every name and type of the zone against both servers, the names first from
+`--archive FILE`, the tar of the reader, whose PowerDNS rows hold what Keel may have lost and the
+types Keel does not carry (a zone the archive holds as a zone file needs a transfer or
+`--records`), united with `--records FILE`, the answer of `keel ctl dns.record.list` for the zone,
+one file per zone, or else with a zone transfer of the zone from the old server; a zone with none
+of them stops with exit code 2. The strings of a TXT record are joined before they are compared,
+and a different split is printed and not counted. Answers are compared without their order and names without case, the TTL is shown and is a
+difference only with `--ttl`, SOA and the NS of the apex are printed apart and not counted; exit code
+0 equal, 1 different, 2 could not ask; `--self-test` is run by CI); resolve DNSSEC blockers (DS
 removed at the registrar, wait its TTL); change NS at the registrar; keep the source unchanged for
 twice the parent's NS TTL, re-reading and re-importing if anything changed there; retire the source.
 
@@ -487,7 +501,7 @@ System › Import                                              [ Add archive ]
                                                     row: Plan · Runs · Delete
 
 Add archive (wizard)
- 1 Get the archive   text: the two command lines with a copy button, sha256 of the reader
+ 1 Get the archive   note: the sentence, the command in a block with a copy button, [ Download read-mgr5.py ]
                      ( ) upload a file   ( ) a file in /var/lib/keel/import  [select]
                      → validate: format, flavour, counts
  2 Options           Parts [x] DNS [ ] users [ ] sites [ ] mail [ ] databases [ ] FTP [ ] certificates

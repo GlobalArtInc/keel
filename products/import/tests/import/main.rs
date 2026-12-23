@@ -4,6 +4,7 @@ mod intake;
 mod objects;
 mod plan;
 mod problems;
+mod reader;
 mod rules;
 mod run;
 mod secret;

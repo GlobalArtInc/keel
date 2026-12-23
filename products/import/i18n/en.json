@@ -205,6 +205,10 @@
         "runs": "Runs"
       },
       "add": {
+        "note": {
+          "file": "Download the reader and run this command in its folder, with the address of the old server instead of old. Nothing is left on the old server",
+          "file_download": "Download read-mgr5.py"
+        },
         "title": "Add archive"
       },
       "archive": "Archive",

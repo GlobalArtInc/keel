@@ -207,6 +207,19 @@ pub struct ScreenPage {
     pub show_if: Option<Expr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<PageNote>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PageNote {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_label: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -399,6 +412,43 @@ mod tests {
     }
 
     #[test]
+    fn a_page_note_travels_with_its_command_and_download_and_is_absent_otherwise() {
+        let page = ScreenPage {
+            id: "file".into(),
+            fields: vec!["name".into()],
+            show_if: None,
+            validate: None,
+            note: Some(PageNote {
+                text: "m.w.note".into(),
+                command: Some("ssh old < read.py > old.tar".into()),
+                download: Some("m.reader".into()),
+                download_label: Some("m.w.note_download".into()),
+            }),
+        };
+        let wire = serde_json::to_value(&page).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "id": "file",
+                "fields": ["name"],
+                "note": {
+                    "text": "m.w.note",
+                    "command": "ssh old < read.py > old.tar",
+                    "download": "m.reader",
+                    "download_label": "m.w.note_download"
+                }
+            })
+        );
+        assert_eq!(serde_json::from_value::<ScreenPage>(wire).unwrap(), page);
+        let bare: ScreenPage = serde_json::from_value(json!({ "id": "main" })).unwrap();
+        assert_eq!(bare.note, None);
+        assert_eq!(
+            serde_json::to_value(&bare).unwrap(),
+            json!({ "id": "main" })
+        );
+    }
+
+    #[test]
     fn form_ui_round_trips() {
         let form = ScreenUi {
             title: "dns.zone.edit.title".into(),
@@ -409,12 +459,14 @@ mod tests {
                     fields: vec!["name".into(), "kind".into()],
                     show_if: None,
                     validate: None,
+                    note: None,
                 },
                 ScreenPage {
                     id: "transfer".into(),
                     fields: vec!["master_ips".into()],
                     show_if: Some(Expr::parse("kind == 'slave'").unwrap()),
                     validate: None,
+                    note: None,
                 },
             ],
             fields: BTreeMap::from([

@@ -213,7 +213,13 @@
         "fields": [
           "name"
         ],
-        "validate": "import.source.check"
+        "validate": "import.source.check",
+        "note": {
+          "text": "import.source.add.note.file",
+          "command": "ssh root@old 'python3 - --parts users,dns' < read-mgr5.py > old.tar",
+          "download": "import.reader",
+          "download_label": "import.source.add.note.file_download"
+        }
       },
       {
         "id": "options",

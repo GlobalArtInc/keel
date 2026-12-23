@@ -270,6 +270,9 @@ jobs:
       - name: Vocabulary check proves itself
         run: hack/check-vocabulary.sh --self-test
 
+      - name: Import comparison proves itself
+        run: hack/import-compare.sh --self-test
+
       - name: Vocabulary
         run: hack/check-vocabulary.sh
 

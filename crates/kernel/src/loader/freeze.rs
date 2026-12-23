@@ -1869,6 +1869,13 @@ impl References<'_> {
             if let Some(validate) = &page.validate {
                 self.function(&format!("page {} validate", page.id), validate, None);
             }
+            if let Some(download) = page.note.as_ref().and_then(|note| note.download.as_ref()) {
+                self.function(
+                    &format!("page {} note download", page.id),
+                    download,
+                    Some(Kind::Download),
+                );
+            }
         }
         for (name, field) in &ui.fields {
             if let Some(recompute) = &field.recompute {
@@ -3179,6 +3186,12 @@ mod tests {
                 .read("dangling.item.fetch")
                 .page("main", ["title"])
                 .validate("dangling.item.check")
+                .page("help", [] as [&str; 0])
+                .note("dangling.item.edit.help")
+                .note_download("dangling.item.guide", "dangling.item.edit.guide")
+                .page("sheet", [] as [&str; 0])
+                .note("dangling.item.edit.sheet")
+                .note_download("dangling.item.list", "dangling.item.edit.sheet_get")
                 .field("title")
                 .recompute("dangling.item.recompute"),
         ))
@@ -3222,7 +3235,7 @@ mod tests {
                 .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
         )
         .menu(MenuNode::new("system/dangling", "dangling.item.nowhere"))
-        .i18n("en", r#"{ "dangling": { "item": { "edit": { "title": "E" }, "list": { "title": "L" }, "wrong": { "title": "W" }, "empty": "N",
+        .i18n("en", r#"{ "dangling": { "item": { "edit": { "title": "E", "help": "H", "guide": "G", "sheet": "S", "sheet_get": "SG" }, "page": { "help": "H", "sheet": "S" }, "list": { "title": "L" }, "wrong": { "title": "W" }, "empty": "N",
                                           "action": { "new": "New", "drop": "Drop" }, "column": { "weight": "Weight" } },
                                 "report": { "sums": { "title": "S" }, "band": { "totals": "T" }, "column": { "weight": "W" },
                                             "chart": { "trend": "Tr", "share": "Sh" } } } }"#);
@@ -3238,6 +3251,8 @@ mod tests {
             [
                 "function dangling.item.edit: ui.read names dangling.item.fetch, which is not registered",
                 "function dangling.item.edit: page main validate names dangling.item.check, which is not registered",
+                "function dangling.item.edit: page help note download names dangling.item.guide, which is not registered",
+                "function dangling.item.edit: page sheet note download names dangling.item.list, which is a list function, not download",
                 "function dangling.item.edit: field title recompute names dangling.item.recompute, which is not registered",
                 "function dangling.item.list: access.permission names the permission dangling.item.read, which no module registers",
                 "function dangling.item.list: action new screen names dangling.item.create, which is not registered",
