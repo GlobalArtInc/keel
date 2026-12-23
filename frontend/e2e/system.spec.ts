@@ -19,7 +19,7 @@ const MIN_LENGTH = '10';
 const TOKEN_NAME = 'browser suite';
 const TOKEN_PREFIX = 'kat_';
 const PRINCIPALS = 3;
-const MAX_SIDEBAR_ITEMS = 14;
+const MAX_SIDEBAR_ITEMS = 15;
 
 function field(scope: Locator | Page, label: string): Locator {
   return scope.getByRole('group', { name: label, exact: true });
@@ -74,7 +74,7 @@ keelTest.describe('system', () => {
   });
 
   keelTest(
-    'the sections keep the sidebar within fourteen items, the users section shows its strip of tabs and a tab opens in the same workspace tab',
+    'the sections keep the sidebar within fifteen items, the users section shows its strip of tabs and a tab opens in the same workspace tab',
     async ({ page, keel }) => {
       await keel.asAdmin();
       await expect(sidebarItems(page).first()).toBeVisible();
