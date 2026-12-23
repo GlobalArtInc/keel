@@ -340,9 +340,8 @@ pub(crate) fn refresh() -> FunctionDef {
                 .task()
                 .ok_or_else(|| KeelError::internal(ERROR_INLINE))?;
             let source = call.params().source.to_string();
-            let tx = call.tx()?;
-            plan::lock(tx, &source).await?;
-            let options = plan::current_options(tx, &source).await?;
+            plan::lock(&call, &source).await?;
+            let options = plan::current_options(call.tx()?, &source).await?;
             let planned = plan::refresh(&call, &source, &options).await?;
             task.log(&format!(
                 "planned {} object(s), {} changed, {} blocked",
@@ -382,6 +381,8 @@ pub(crate) fn list() -> FunctionDef {
                         ("not_carried", Tone::Neutral),
                         ("skipped", Tone::Warning),
                         ("gone", Tone::Neutral),
+                        ("applied", Tone::Success),
+                        ("failed", Tone::Danger),
                     ])
                     .filter_options([
                         "create",
@@ -391,6 +392,8 @@ pub(crate) fn list() -> FunctionDef {
                         "not_carried",
                         "skipped",
                         "gone",
+                        "applied",
+                        "failed",
                     ]),
             )
             .column(Column::new("changes", ColumnType::Text))
@@ -540,13 +543,12 @@ async fn replan<P>(call: &Call<P>, objects: &[Found]) -> Result<()> {
 }
 
 async fn locked<P>(call: &Call<P>, ids: &[String]) -> Result<Vec<Found>> {
-    let tx = call.tx()?;
-    let early = found(tx, ids).await?;
+    let early = found(call.tx()?, ids).await?;
     let sources: BTreeSet<&str> = early.iter().map(|object| object.source.as_str()).collect();
     for source in sources {
-        plan::lock(tx, source).await?;
+        plan::lock(call, source).await?;
     }
-    found(tx, ids).await
+    found(call.tx()?, ids).await
 }
 
 pub(crate) fn choose() -> FunctionDef {

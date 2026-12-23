@@ -3,7 +3,7 @@ use keel_testkit::{Who, tokio};
 
 use crate::support::{boot, data};
 
-const FUNCTIONS: [&str; 13] = [
+const FUNCTIONS: [&str; 14] = [
     "import.source.upload",
     "import.file.options",
     "import.source.check",
@@ -17,6 +17,7 @@ const FUNCTIONS: [&str; 13] = [
     "import.object.choose",
     "import.object.rename",
     "import.run.secrets",
+    "import.run",
 ];
 
 #[tokio::test]
@@ -49,7 +50,14 @@ async fn nobody_below_admin_calls_or_sees_any_import_function() {
         let booted = http.get(who, "/api/v1/boot").await;
         assert!(!booted.body.contains(keel_import::MENU_PATH), "{who:?}");
     }
-    for name in ["import.snapshot.open", "import.snapshot.fail"] {
+    for name in [
+        "import.snapshot.open",
+        "import.snapshot.fail",
+        "import.run.open",
+        "import.run.close",
+        "import.apply",
+        "import.object.fail",
+    ] {
         let answer = http
             .post(Who::Admin, &format!("/api/v1/call/{name}"), &json!({}))
             .await;

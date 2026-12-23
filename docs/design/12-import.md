@@ -331,8 +331,14 @@ Tables (one additive migration per stage):
   `parent_key`, `name` (the Unicode name the plan lists), `position` (the order of the list: kind rank, lowered name, the id; `COLLATE "C"`, written by the intake, indexed with `source_id`), `records` (zones: the count), `payload` jsonb (normalised parameters, no secret), `sealed` (hashes, sealed),
   `digest`, `choice` (`import`, `skip`, `rename`), `target_name`, `planned_name` (the name or login the object becomes), `problems` jsonb (`[{severity, key,
   params}]`; a record the zone normaliser does not carry adds `record: {name, type, value}`, the name whole and in Unicode without the final dot, the value cut at 1 KiB), `plan` jsonb (the problems of the plan, same shape), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `skipped`, `gone`),
-  `target_id`, `applied_digest`, `created_by_run`, `run_id` (the last run that touched the row),
+  `target_id`, `applied_digest`, `applied` jsonb (what the owning modules answered, below),
+  `created_by_run`, `run_id` (the last run that touched the row),
   `state` (`planned`, `applied`, `failed`, `undone`), `error`, `error_params` jsonb, `updated_at`.
+  `applied` is version 1 and typed, unknown fields refused: a user
+  `{"v":1,"account":id,"accountCreated":bool,"principal":id|null,"principalCreated":bool}`, a zone
+  `{"v":1,"zone":id,"soa":{"refresh","retry","expire","minimum"},"records":[{"id","name","type","value","ttl","priority","weight","port"}]}`
+  (only the records the run created, absent fields left out), a secondary zone
+  `{"v":1,"replica":id,"primary":id,"primaryCreated":bool}`. No function answers it.
   Unique `(source_id, kind, source_key)`. A second archive of the same source updates the rows it
   holds (payload, digest, problems, `snapshot_id`; `action` back to empty until the plan), keeps
   `choice`, `target_name`, `target_id` and what a run recorded, and marks `gone` the rows of a kind
@@ -354,8 +360,14 @@ Tables (one additive migration per stage):
   `import_object (run_id)`, `import_object (created_by_run)`, `import_secret (run_id)`,
   `import_secret (object_id)`, `import_secret (created_at)`.
 - `import_run`: `id`, `source_id`, `snapshot_id`, `task_id`, `kind` (`import`, `undo`), `undoes`
-  (the run an undo reverses), `options` jsonb, `counts` jsonb, `state`, `error`, `error_params` jsonb,
-  `started_at`, `finished_at`.
+  (the run an undo reverses), `options` jsonb (copied from the current snapshot), `counts` jsonb
+  (`planned`, `applied`, `failed`, `left`), `state` (`running`, `done`, `partial`, `cancelled`,
+  `interrupted`), `error`, `error_params` jsonb, `started_at`, `finished_at`. A run goes while its
+  state is `running` and its task exists and is not final, read through `task.get` and the hidden
+  `Caller`; the next open closes a run whose task is final or missing as `interrupted` with
+  `import.error.interrupted`. While a run of a source goes, `import.source.add`, `.delete`,
+  `import.plan.refresh`, `import.object.choose` and `.rename` answer conflict `import.error.running`,
+  checked in one place right after the lock of the source row.
 - `import_secret` as §4.
 
 Functions (all `Level::Admin`, `.unowned()`, i18n `import.*` in en and ru):
@@ -372,16 +384,20 @@ Functions (all `Level::Admin`, `.unowned()`, i18n `import.*` in en and ru):
 | `import.object.list` | list, child of a source (scope `source_id`), filters kind/action (the severity is a column of the view and of `get`, not of the list), columns name, planned name, action, changes, kind, records; the changes are the blockers and warnings, and the info lines only for a row that has neither; the wizard's file field offers the upload through `x-keel.upload` | the plan and, after a run, the report |
 | `import.object.get` | get | one row with all its changes |
 | `import.object.choose`, `.rename` | action, form | `choice` of a group of rows (`import`, `skip`), and the login of one user (`rename`); both refresh the plan in the same transaction |
-| `import.run` | action → task, resumable, class `import` | applies the plan in order; one object = one call of the internal `import.apply` through the hidden `Caller` (own transaction, as `dns.primary.sync` calls `dns.primary.apply`); checkpoint after each object |
-| `import.apply` | internal write | one object: invokes the owning module's functions; records `target_id`, `applied_digest`, state, problems |
+| `import.run` | action → task, resumable, class `import`, confirmation "nothing changes on the other panel" | `{source}`; the options come from the current snapshot. Opens the run through the internal `import.run.open` (lock of the source, refuse a run that goes, close dead ones, refresh the plan, insert `running` with the task id, the options and the planned count; nothing planned is conflict `import.error.nothing_to_run`), checkpoints the run id, then applies every row planned `create` (also those a former run failed): users parents first, zones, secondary zones, by position. One object = one call of the internal `import.apply` through the hidden `Caller` (own transaction, as the administrator who started the run, as `dns.primary.sync` calls `dns.primary.apply`); a refusal is written by the internal `import.object.fail` in a transaction of its own. Progress "zone example.org (12 of 40)", one log line per object. A cancel closes the run `cancelled` at the next object; a resume of the same task continues its run (a run it closed `cancelled` on drain goes on) and skips the rows this run applied or failed. A failure that is not about the object (the database, `import.object.fail` itself) closes the run `interrupted` with its reason and leaves the other rows alone. The internal `import.run.close` refreshes the plan, stores the counts and the state: `done` without failures, else `partial` |
+| `import.apply` | internal write | one object, under the lock of the source row and then the object row: the run must be `running`, the row still planned `create`. A user is `keel.account.upsert` (kind `user` or `reseller`, under the account of its parent or the root), unless `no_login` `keel.principal.upsert` with the planned login, with `new_password` a password from §4 through `auth.password.set` when both were created here, the e-mail through `auth.address.set` when valid (else warning `import.user.address_invalid`), `keel.account.suspend` last for a suspended one. A zone is `dns.zone.adopt` with the SOA in the owner's account, then `dns.record.create` per record under a savepoint each: a validation, conflict, forbidden or not-found answer rolls the record back and becomes warning `import.record.refused` on a record row with the module's reason; any other error fails the zone. A secondary zone reuses a primary without a peer whose addresses equal its masters, else `dns.primary.create` (label = first master), then `dns.replica.create`. Writes `target_id`, `applied`, `applied_digest`, `created_by_run`, `run_id` and state `applied` |
+| `import.run.open`, `.close`, `import.object.fail` | internal write | see `import.run` |
 | `import.run.list`, `.get` | list, get | runs with counts |
 | `import.run.secrets` | download | §4 |
 | `import.run.undo` | action → task, with confirmation | §8 |
 
 Order of a run: accounts and principals → hosting users (waits for `active`, ≤ 2 min, through
 `hosting.user.get`) → databases and their users → sites → certificates → mail domains → mailboxes →
-FTP → zones with records → slave zones → content (stage 2). A failed object fails its children with
-the parent's error and the run goes on. Parts the installation lacks (no `hosting.*` functions, no
+FTP → zones with records → slave zones → content (stage 2). A failed user fails its children and
+its zones with `import.error.parent_failed` naming it, without calling anything, and the run goes
+on. In the plan list a row shows `applied` when the run applied it and nothing changed since,
+`failed` with the error as the first change (blocker) when its last attempt failed, else the
+planned action. Parts the installation lacks (no `hosting.*` functions, no
 `dns.*`, no feature `dns.secondary`) are `not_carried` with info "needs KeelPanel/KeelDNS here"; on
 two installations the same archive is imported on each, panel side first. On a panel installation
 whose DNS is a neighbour, zones are imported on the neighbour.
@@ -418,8 +434,9 @@ CLI first; screens through the existing renderers in the same steps (descriptors
    source=<id>`. Nothing outside `import_*` is written.
 3. **Choose.** `import.object.choose` skips or renames; `import.plan.refresh` after changing
    something on Keel.
-4. **Import.** `keel ctl import.run source=<id> parts='["dns"]'` → task with progress (`object n of
-   N`, its name); cancellation at the next object; a resume continues after the checkpoint.
+4. **Import.** `keel ctl import.run source=<id>` → task with progress (`zone example.org (12 of
+   40)`); the parts and logins are the snapshot's; cancellation at the next object; a resume
+   continues the same run.
 5. **Report.** `import.object.list` filtered by run; `keel ctl import.run.secrets source=<id> >
    secrets.csv` once.
 6. **Repeat.** A new archive of the same source attaches to it by source id; objects are matched by

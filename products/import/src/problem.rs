@@ -66,7 +66,7 @@ pub(crate) struct Record {
 pub(crate) struct Stored {
     severity: Severity,
     key: String,
-    params: BTreeMap<&'static str, String>,
+    params: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     record: Option<Record>,
 }
@@ -132,8 +132,8 @@ impl Stored {
         }
     }
 
-    pub(crate) fn param(mut self, name: &'static str, value: impl ToString) -> Self {
-        self.params.insert(name, value.to_string());
+    pub(crate) fn param(mut self, name: &str, value: impl ToString) -> Self {
+        self.params.insert(name.to_owned(), value.to_string());
         self
     }
 
@@ -141,9 +141,22 @@ impl Stored {
         Self {
             severity: found.severity,
             key: format!("{ZONE_PREFIX}.{}", found.key),
-            params: found.params.clone(),
+            params: found
+                .params
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                .collect(),
             record: record_of(found, zone),
         }
+    }
+
+    pub(crate) fn with_record(mut self, zone: &str, name: &str, kind: &str, value: &str) -> Self {
+        self.record = Some(Record {
+            name: full_name(name, zone),
+            kind: kind.to_owned(),
+            value: cut(value),
+        });
+        self
     }
 }
 
@@ -178,6 +191,9 @@ mod tests {
             .map(|key| format!("{ZONE_PREFIX}.{key}"))
             .chain(OWN.iter().map(|key| (*key).to_owned()))
             .chain(crate::plan::KEYS.iter().map(|key| (*key).to_owned()))
+            .chain(crate::apply::KEYS.iter().map(|key| (*key).to_owned()))
+            .chain(crate::run::KEYS.iter().map(|key| (*key).to_owned()))
+            .chain([crate::store::ERROR_INTERRUPTED.to_owned()])
             .collect();
         keys.sort();
         keys.dedup();

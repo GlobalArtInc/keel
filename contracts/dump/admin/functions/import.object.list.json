@@ -113,8 +113,10 @@
         "key": "action",
         "type": "status",
         "map": {
+          "applied": "success",
           "blocked": "danger",
           "create": "success",
+          "failed": "danger",
           "gone": "neutral",
           "not_carried": "neutral",
           "skipped": "warning",
@@ -129,7 +131,9 @@
             "blocked",
             "not_carried",
             "skipped",
-            "gone"
+            "gone",
+            "applied",
+            "failed"
           ]
         }
       },

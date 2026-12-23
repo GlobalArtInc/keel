@@ -1,5 +1,11 @@
 {
   "import": {
+    "action": {
+      "run": "Import"
+    },
+    "confirm": {
+      "run": "Create the planned objects of this source here? Nothing changes on the other panel"
+    },
     "dropped": {
       "rows": "{table}: {count} rows without a readable {column} were left out. Correct them in the other panel and read it again",
       "values": "{table}: {count} values of {column} could not be read and were left empty. Check them after the import"
@@ -17,8 +23,8 @@
       "exists": "A file of this name already exists",
       "flavour": "The archive comes from an unknown kind of panel",
       "gate": "The archive could not be read",
-      "inline": "Adding an archive runs as a task",
-      "interrupted": "The reading stopped before it ended",
+      "inline": "This runs only as a task",
+      "interrupted": "The work stopped before it ended. Start it again",
       "io": "The import directory cannot be read or written [{code}]",
       "kind": "The kind of the object is unknown",
       "links": "The file has more than one link",
@@ -26,7 +32,11 @@
       "name": "The file name holds only letters, digits, dots, dashes and underscores, at most {max}",
       "no_plan": "The source has no archive that was read to the end",
       "not_file": "The file is not a regular file",
+      "not_planned": "The plan no longer creates this object. Check the plan again",
       "not_started": "The import module has not started",
+      "nothing_to_run": "The plan has nothing to create. Check the plan again",
+      "parent_failed": "The owner {parent} was not imported. Correct it and run the import again",
+      "parent_pending": "The owner {parent} is not imported yet. Import the owner first",
       "part": "The archive does not hold the part {part}",
       "rename_no_login": "The import creates no logins: there is nothing to rename",
       "rename_not_carried": "This user is not carried by the import: there is nothing to rename",
@@ -34,6 +44,10 @@
       "rename_users_only": "Only a login can be renamed",
       "row_is_gone": "The object is gone from the archive",
       "row_is_record": "A record cannot be skipped or renamed. Change it in the other panel",
+      "run_closed": "The run has ended. Start the import again",
+      "run_gone": "The run of this task is gone. Start the import again",
+      "run_task": "The task of a run cannot be read",
+      "running": "An import of this source is running. Wait for it to end or cancel it",
       "scope": "The source is not valid",
       "secret_entropy": "The system gave no random numbers. Run the import again",
       "secret_kind": "A new password has an unknown kind {kind}",
@@ -49,8 +63,10 @@
     },
     "object": {
       "action": {
+        "applied": "Applied",
         "blocked": "Blocked",
         "create": "Create",
+        "failed": "Failed",
         "gone": "Gone",
         "include": "Include",
         "not_carried": "Not carried",
@@ -135,6 +151,12 @@
       "read": "Reading the archive",
       "store": "Storing the objects"
     },
+    "record": {
+      "refused": "Not created: {reason}"
+    },
+    "run": {
+      "title": "Import"
+    },
     "source": {
       "action": {
         "add": "Add archive",
@@ -180,6 +202,7 @@
       }
     },
     "user": {
+      "address_invalid": "The e-mail address {address} is not valid and is not carried. Set it after the import",
       "duplicate": "The user is listed more than once; other entries: {count}",
       "name_too_long": "The name is longer than {limit} bytes",
       "parent_cycle": "The owners of this user form a cycle; the owner is not carried"

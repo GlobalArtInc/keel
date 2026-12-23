@@ -29,7 +29,7 @@ const BATCH: usize = 1000;
 pub(crate) const LOGIN_MAX: usize = 64;
 const LOCALHOST: &str = "localhost";
 const ADMINISTRATOR_LEVEL: i64 = 29;
-const RESELLER_LEVEL: i64 = 17;
+pub(crate) const RESELLER_LEVEL: i64 = 17;
 const ORIGIN_PREFIX: &str = "import:mgr5:";
 
 pub(crate) const CREATE: &str = "create";
@@ -94,7 +94,7 @@ pub(crate) const KEYS: [&str; 24] = [
 ];
 
 const LOCK: &str = "SELECT source_key FROM import_source WHERE id = $1 FOR UPDATE";
-const OPTIONS: &str = "SELECT options FROM import_snapshot WHERE source_id = $1 AND state = 'ready' \
+const OPTIONS: &str = "SELECT id, options FROM import_snapshot WHERE source_id = $1 AND state = 'ready' \
      ORDER BY created_at DESC, id DESC LIMIT 1";
 const OBJECTS: &str = "SELECT id, kind, source_key, parent_key, name, choice, target_name, action, \
      planned_name, plan, target_id, (digest = applied_digest) AS same_digest, \
@@ -282,21 +282,45 @@ fn absent(error: &KeelError) -> bool {
     error.key() == FUNCTION_NOT_FOUND || error.code() == ErrorCode::License
 }
 
-pub(crate) async fn lock(db: &Db, source: &str) -> Result<String> {
-    let row = db
-        .query_one(statement(LOCK, vec![source.into()]))
+pub(crate) async fn hold(db: &Db, source: &str) -> Result<String> {
+    hold_present(db, source)
         .await?
-        .ok_or_else(|| KeelError::not_found("keel.error.not_found").field("source"))?;
-    Ok(row.try_get("", "source_key")?)
+        .ok_or_else(|| KeelError::not_found("keel.error.not_found").field("source"))
 }
 
-pub(crate) async fn current_options(db: &Db, source: &str) -> Result<Options> {
+pub(crate) async fn hold_present(db: &Db, source: &str) -> Result<Option<String>> {
+    match db.query_one(statement(LOCK, vec![source.into()])).await? {
+        Some(row) => Ok(Some(row.try_get("", "source_key")?)),
+        None => Ok(None),
+    }
+}
+
+pub(crate) async fn lock<P>(call: &Call<P>, source: &str) -> Result<String> {
+    let source_key = hold(call.tx()?, source).await?;
+    crate::run::refuse_going(call, source).await?;
+    Ok(source_key)
+}
+
+pub(crate) async fn lock_present<P>(call: &Call<P>, source: &str) -> Result<bool> {
+    if hold_present(call.tx()?, source).await?.is_none() {
+        return Ok(false);
+    }
+    crate::run::refuse_going(call, source).await?;
+    Ok(true)
+}
+
+pub(crate) async fn current(db: &Db, source: &str) -> Result<(String, Value, Options)> {
     let row = db
         .query_one(statement(OPTIONS, vec![source.into()]))
         .await?
         .ok_or_else(|| KeelError::conflict(ERROR_NOT_READY).param("source", source))?;
     let options: Value = row.try_get("", "options")?;
-    Ok(serde_json::from_value(options)?)
+    let parsed = serde_json::from_value(options.clone())?;
+    Ok((row.try_get("", "id")?, options, parsed))
+}
+
+pub(crate) async fn current_options(db: &Db, source: &str) -> Result<Options> {
+    Ok(current(db, source).await?.2)
 }
 
 async fn each<P, T: DeserializeOwned>(
@@ -987,7 +1011,7 @@ enum Login {
 
 pub(crate) async fn refresh<P>(call: &Call<P>, source: &str, options: &Options) -> Result<Planned> {
     let tx = call.tx()?;
-    let source_key = lock(tx, source).await?;
+    let source_key = hold(tx, source).await?;
     let rows = load(tx, source).await?;
     let state = State::read(call, &source_key, &rows, options).await?;
     let verdicts = Planner::new(&rows, options, &state, &source_key).run();

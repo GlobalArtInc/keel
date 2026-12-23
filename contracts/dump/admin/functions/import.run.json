@@ -1,0 +1,75 @@
+{
+  "keel": 1,
+  "name": "import.run",
+  "module": "import",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "key": "source",
+  "params": {
+    "title": "RunStart",
+    "type": "object",
+    "properties": {
+      "source": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "source"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "ImportRan",
+    "type": "object",
+    "properties": {
+      "run": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "planned": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0,
+        "default": 0
+      },
+      "applied": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0,
+        "default": 0
+      },
+      "failed": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0,
+        "default": 0
+      },
+      "left": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0,
+        "default": 0
+      }
+    },
+    "required": [
+      "run",
+      "state"
+    ]
+  },
+  "ui": {
+    "title": "import.run.title",
+    "result": "task"
+  }
+}

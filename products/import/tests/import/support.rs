@@ -68,6 +68,17 @@ pub(crate) async fn boot_dns(nameserver: &str) -> Harness {
     dns_builder(&keel_dns::MANIFEST, nameserver).boot().await
 }
 
+pub(crate) fn run_builder() -> Builder {
+    dns_builder(&keel_dns::MANIFEST, NAMESERVER)
+        .module(&keel_system::auth::MODULE)
+        .module(&keel_system::settings::MODULE)
+        .module(&keel_system::audit::MODULE)
+}
+
+pub(crate) async fn boot_run() -> Harness {
+    run_builder().boot().await
+}
+
 pub(crate) async fn boot_without_secondary() -> Harness {
     dns_builder(&WITHOUT_SECONDARY, NAMESERVER).boot().await
 }

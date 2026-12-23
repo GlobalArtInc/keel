@@ -500,8 +500,8 @@ async fn store_objects(
     let task = call
         .task()
         .ok_or_else(|| KeelError::internal(ERROR_INLINE))?;
+    plan::lock(call, &opened.source).await?;
     let tx = call.tx()?;
-    plan::lock(tx, &opened.source).await?;
     task.progress(1, Some(2), Some(PROGRESS_STORE)).await?;
     let target = Target {
         source: &opened.source,
@@ -731,11 +731,20 @@ pub(crate) fn delete(shared: Shared) -> FunctionDef {
         .handler(move |call: Call<Batch>| {
             let shared = shared.clone();
             async move {
+                let mut ids: Vec<String> =
+                    call.params().ids.iter().map(ToString::to_string).collect();
+                ids.sort();
+                ids.dedup();
+                let mut present = Vec::with_capacity(ids.len());
+                for id in ids {
+                    if plan::lock_present(&call, &id).await? {
+                        present.push(id);
+                    }
+                }
                 let tx = call.tx()?;
                 let mut files = Vec::new();
                 let mut deleted = 0_u64;
-                for id in &call.params().ids {
-                    let id = id.to_string();
+                for id in present {
                     let kept = store::own_files(tx, &id).await?;
                     if store::delete(tx, &id).await? {
                         deleted += 1;

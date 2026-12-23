@@ -1,3 +1,4 @@
+mod apply;
 pub mod archive;
 mod drop;
 mod entity;
@@ -9,6 +10,7 @@ mod intake;
 mod objects;
 mod plan;
 mod problem;
+mod run;
 pub mod secret;
 pub mod snapshot;
 mod store;
@@ -54,6 +56,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(objects::get())
         .function(objects::choose())
         .function(objects::rename())
+        .function(run::run())
+        .function(run::open())
+        .function(run::close())
+        .function(apply::apply())
+        .function(apply::fail())
         .function(secret::download())
         .function(secret::take())
         .function(secret::prune())

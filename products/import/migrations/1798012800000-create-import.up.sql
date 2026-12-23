@@ -64,6 +64,7 @@ CREATE TABLE import_object (
     action         TEXT CHECK (action IN ('create', 'update', 'unchanged', 'blocked', 'not_carried', 'skipped', 'gone')),
     target_id      TEXT,
     applied_digest TEXT,
+    applied        JSONB,
     created_by_run TEXT REFERENCES import_run(id) ON DELETE SET NULL,
     run_id         TEXT REFERENCES import_run(id) ON DELETE SET NULL,
     state          TEXT NOT NULL DEFAULT 'planned' CHECK (state IN ('planned', 'applied', 'failed', 'undone')),
@@ -112,9 +113,20 @@ $$;
 
 CREATE VIEW import_plan AS
 SELECT o.id, o.source_id, o.id AS object_id, o.position, o.kind, o.name, o.planned_name, o.records,
-       o.choice, o.action,
-       import_severity(c.changes) AS severity, c.changes
+       o.choice, s.action,
+       CASE WHEN s.action = 'failed' THEN 'blocker' ELSE import_severity(c.changes) END AS severity,
+       CASE WHEN s.action = 'failed'
+            THEN jsonb_build_array(jsonb_build_object('severity', 'blocker', 'key', o.error,
+                                                      'params', coalesce(o.error_params, '{}'::jsonb)))
+                 || c.changes
+            ELSE c.changes END AS changes
 FROM import_object o,
+     LATERAL (SELECT CASE
+                 WHEN o.state = 'applied' AND o.action IN ('create', 'unchanged') THEN 'applied'
+                 WHEN o.state = 'failed' AND o.error IS NOT NULL
+                      AND o.action NOT IN ('skipped', 'gone', 'not_carried') THEN 'failed'
+                 ELSE o.action
+             END AS action) s,
      LATERAL (SELECT jsonb_path_query_array(import_effective(o.problems, o.plan, o.action),
                                             '$[*] ? (!(exists(@.record)))') AS changes) c
 UNION ALL
