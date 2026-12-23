@@ -118,6 +118,16 @@ The HTTP and SSE client.
   reaches the lists through `invalidations()`, debounced at 250 ms so a burst of frames on one
   list is one refetch. The server filters the stream by the principal's account scope: a `user`
   receives `data.invalidate` only for objects of their own account.
+- Restarts. Enabling or disabling a product and an update restart the service, so for some seconds
+  every call fails, often with the 502 of a proxy. `KeelRestart` decides when the shell covers the
+  page: at once when the answer of an action, or the result of its task, holds `restart: true`; after
+  two seconds without `GET /readyz` when the event stream drops, so that a proxy that closes an idle
+  stream shows nothing. The cover ends when the stream or `/readyz` is back: `/boot` is fetched again,
+  the open list reloads, and a screen whose function no longer exists leads home. An announced restart
+  that never comes ends it after a minute; after a minute of silence it offers a retry, and then any
+  answer of `/boot`, an error envelope included, counts as the return. The cover is a native modal
+  dialog, above the overlays of phoenix-ui and with the typed values left alone behind it; error
+  toasts are not shown meanwhile, since each would repeat the same loss.
 - Notifications and problems. `KeelNotifications` keeps the messages and the unread count over
   `notify.message.list`, prepends `notification` frames and marks through `notify.message.mark`;
   `KeelProblems` keeps the open problems by key over `notify.problem.list`, refreshed on a

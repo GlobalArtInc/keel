@@ -98,6 +98,19 @@ export {
 export type { Note } from './notifications';
 export { KeelProblems, PROBLEM_LIST, countsByKey, openProblems } from './problems';
 export type { Problem, Severity } from './problems';
+export {
+  EXPECT_WINDOW_MS,
+  KEEL_READY_PROBE,
+  KeelRestart,
+  LOSS_DELAY_MS,
+  PROBE_INTERVAL_MS,
+  PROBE_TIMEOUT_MS,
+  READY_PATH,
+  STALL_MS,
+  announcesRestart,
+} from './restart';
+export type { ReadyProbe } from './restart';
+export { KeelToastService } from './toasts';
 export { provideKeelClient } from './provide';
 
 export const KEEL_CLIENT_VERSION = '0.5.1';

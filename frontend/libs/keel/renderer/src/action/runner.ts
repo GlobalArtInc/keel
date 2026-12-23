@@ -1,7 +1,13 @@
 import { DOCUMENT } from '@angular/common';
 import { Injectable, InjectionToken, inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { KeelClient, KeelI18n, isTaskRef } from '@globalart/keel/client';
+import {
+  KeelClient,
+  KeelI18n,
+  KeelRestart,
+  announcesRestart,
+  isTaskRef,
+} from '@globalart/keel/client';
 import { newIdempotencyKey, unreachable } from '@globalart/keel/forms';
 import { entityPrefix, type Action, type Descriptor, type Envelope } from '@globalart/keel/meta';
 import { PhxConfirmService, PhxToastService, type PhxConfirmOptions } from '@globalart/phoenix-ui';
@@ -147,6 +153,7 @@ export class KeelActionRunner {
   private readonly tasks = inject(KeelTasks);
   private readonly downloads = inject(KeelDownloads);
   private readonly router = inject(Router);
+  private readonly restart = inject(KeelRestart);
   private readonly openExternal = inject(KEEL_OPEN_EXTERNAL);
 
   label(request: ActionRequest): string {
@@ -174,12 +181,21 @@ export class KeelActionRunner {
       return envelope;
     }
     if (isTaskRef(envelope.data)) {
-      return this.tasks.follow<T>(envelope.data, { title: label });
+      const finished = await this.tasks.follow<T>(envelope.data, { title: label });
+      this.expectRestart(finished);
+      return finished;
     }
+    this.expectRestart(envelope);
     if (request.action.role === 'external') {
       await this.open(envelope.data, label);
     }
     return envelope;
+  }
+
+  private expectRestart(outcome: ActionOutcome): void {
+    if (outcome?.ok && announcesRestart(outcome.data)) {
+      this.restart.expect();
+    }
   }
 
   private async open(data: unknown, label: string): Promise<void> {

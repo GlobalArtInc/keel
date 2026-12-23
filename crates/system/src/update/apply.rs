@@ -44,6 +44,7 @@ pub(super) struct Requested {
     pub(super) tables: u32,
     pub(super) request: String,
     pub(super) left_running: u32,
+    pub(super) restart: bool,
 }
 
 pub(super) fn apply(pool: Pool) -> FunctionDef {
@@ -221,6 +222,7 @@ async fn requested(
         tables: u32::try_from(dumped.tables.len()).unwrap_or(u32::MAX),
         request: written.display().to_string(),
         left_running: u32::try_from(left_running).unwrap_or(u32::MAX),
+        restart: true,
     })
 }
 

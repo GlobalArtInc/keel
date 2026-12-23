@@ -4,12 +4,13 @@ import { ApplicationRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
+import { KeelBoot, KeelClient, KeelI18n, KeelRestart } from '@globalart/keel/client';
 import type { Action, Boot, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
   KEEL_OPEN_EXTERNAL,
   KeelActionRunner,
   KeelScreenComponent,
+  KeelTasks,
   bodyOf,
   isLocalPath,
   routeAction,
@@ -348,6 +349,45 @@ describe('the action runner', () => {
     expect(client.downloads).toEqual([{ func: 'dns.zone.file', params: { id: 'z2' } }]);
     expect(clicks).toEqual(['blob:zone as b.org.zone']);
     click.mockRestore();
+  });
+
+  it('an answer with restart true tells the restart watch to expect it, and any other answer does not', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: {
+        'dns.zone.sign': [
+          ok({ signed: true, restart: false }),
+          ok({ signed: true, restart: true }),
+        ],
+      },
+    });
+    const sign: Action = { id: 'sign', role: 'button', function: 'dns.zone.sign' };
+    const run = await runner(client);
+    const expected = jest
+      .spyOn(TestBed.inject(KeelRestart), 'expect')
+      .mockImplementation(() => undefined);
+    await run.run({ descriptor: LIST, action: sign, rows: [] });
+    expect(expected).not.toHaveBeenCalled();
+    await run.run({ descriptor: LIST, action: sign, rows: [] });
+    expect(expected).toHaveBeenCalledTimes(1);
+  });
+
+  it('the result of a followed task with restart true, as an update answers, tells the restart watch to expect it', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'update.apply': ok({ task: { id: 'task-1' } }) },
+    });
+    const apply: Action = { id: 'apply', role: 'button', function: 'update.apply' };
+    const run = await runner(client);
+    const finished = ok({ kind: 'apply', to: '0.6.0', restart: true });
+    jest.spyOn(TestBed.inject(KeelTasks), 'follow').mockResolvedValue(finished);
+    const expected = jest
+      .spyOn(TestBed.inject(KeelRestart), 'expect')
+      .mockImplementation(() => undefined);
+    expect(await run.run({ descriptor: LIST, action: apply, rows: [] })).toBe(finished);
+    expect(expected).toHaveBeenCalledTimes(1);
   });
 
   it('the route /f/<func> of a kind: action descriptor runs the same runner with $id from the route parameters', async () => {

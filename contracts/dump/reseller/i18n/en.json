@@ -500,6 +500,12 @@
           "title": "Reset the password",
           "to_login": "Back to sign in"
         },
+        "restart": {
+          "lost": "No connection to Keel",
+          "stalled": "Keel has not answered for a minute. The page keeps trying and continues by itself.",
+          "text": "This page continues by itself when Keel is back.",
+          "title": "Keel is restarting"
+        },
         "security": {
           "address": "Email address",
           "address_none": "No address is set, so the password cannot be reset by mail",

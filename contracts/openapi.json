@@ -24284,6 +24284,9 @@
                           "type": "integer",
                           "format": "uint32",
                           "minimum": 0
+                        },
+                        "restart": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -24295,7 +24298,8 @@
                         "dump",
                         "tables",
                         "request",
-                        "leftRunning"
+                        "leftRunning",
+                        "restart"
                       ]
                     },
                     "meta": {
@@ -24510,6 +24514,9 @@
                           "type": "integer",
                           "format": "uint32",
                           "minimum": 0
+                        },
+                        "restart": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -24521,7 +24528,8 @@
                         "dump",
                         "tables",
                         "request",
-                        "leftRunning"
+                        "leftRunning",
+                        "restart"
                       ]
                     },
                     "meta": {

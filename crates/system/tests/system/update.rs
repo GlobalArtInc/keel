@@ -655,6 +655,7 @@ async fn apply_drains_dumps_every_loaded_table_and_writes_the_request_with_the_p
     assert_eq!(detail["result"]["requestedBy"], json!(admin.login));
     assert_eq!(detail["result"]["tables"], json!(tables.len()));
     assert_eq!(detail["result"]["leftRunning"], json!(0));
+    assert_eq!(detail["result"]["restart"], json!(true));
     assert_eq!(detail["progress"], json!("3/3"));
     let log = detail["logTail"].to_string();
     assert!(log.contains("the root unit takes over"), "{log}");
@@ -801,6 +802,7 @@ async fn rollback_writes_a_rollback_request() {
         .await;
     assert_eq!(data(&detail)["result"]["kind"], json!("rollback"));
     assert_eq!(data(&detail)["result"]["to"], json!("0.0.9"));
+    assert_eq!(data(&detail)["result"]["restart"], json!(true));
     harness.finish().await;
 }
 

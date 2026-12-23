@@ -89,7 +89,14 @@ export {
   provideKeelLabels,
 } from './labels';
 export type { LabelName } from './labels';
-export { BOOT_FAILED_KEY, KeelShellComponent } from './shell';
+export {
+  BOOT_FAILED_KEY,
+  KeelShellComponent,
+  RESTART_LOST_KEY,
+  RESTART_STALLED_KEY,
+  RESTART_TEXT_KEY,
+  RESTART_TITLE_KEY,
+} from './shell';
 export {
   ACTING_AS_KEY,
   ACTING_EXIT_KEY,
