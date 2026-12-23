@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::runtime::Db;
-use keel_sdk::sea_orm::sea_query::Expr;
-use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel_sdk::sea_orm::sea_query::{Expr, LockType};
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel_sdk::system::{AccountSource, NewPrincipal, PrincipalSource};
 use keel_sdk::{KeelError, Result};
 use keel_types::{Account, AccountState, Id, Level, Principal, Scope, Via};
@@ -50,6 +50,15 @@ impl AccountSource for StoredAccounts {
             .into_iter()
             .map(account_of)
             .collect()
+    }
+
+    async fn held_by_id(&self, account: Id, db: &Db) -> Result<Option<Account>> {
+        account::Entity::find_by_id(account.to_string())
+            .lock(LockType::KeyShare)
+            .one(db)
+            .await?
+            .map(account_of)
+            .transpose()
     }
 }
 

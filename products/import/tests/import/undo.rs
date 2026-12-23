@@ -10,7 +10,7 @@ use crate::run::{
     APPLYING, ORIGIN, added, count, ended, held, ran, source_of, started, task_of, users_archive,
     waiting,
 };
-use crate::support::{Source, add, boot_run, data, execute, put, rows, run_builder, wait};
+use crate::support::{Source, add, boot_run, data, execute, put, refusal, rows, run_builder, wait};
 
 const WAIT: Duration = Duration::from_secs(30);
 const ZONE_HELD: &str = "minimum FROM dns_zone WHERE id = $1 FOR UPDATE";
@@ -831,6 +831,437 @@ async fn a_zone_made_by_hand_while_the_undo_waits_for_the_account_keeps_it() {
         )
         .await,
         1
+    );
+    harness.finish().await;
+}
+
+async fn edited_primary(
+    harness: &Harness,
+    replica: &str,
+    label: Option<&str>,
+    key: bool,
+) -> String {
+    let found = rows(
+        harness,
+        &format!(
+            "SELECT p.id, p.label, p.addresses FROM dns_primary p JOIN dns_replica r \
+             ON r.primary_id = p.id WHERE r.name = '{replica}'"
+        ),
+    )
+    .await;
+    let primary = found[0]["id"].as_str().expect("a primary").to_owned();
+    let mut params = json!({
+        "id": primary,
+        "label": label.map_or(found[0]["label"].clone(), |label| json!(label)),
+        "addresses": found[0]["addresses"],
+    });
+    if key {
+        params["key"] = json!({
+            "name": "hand-key",
+            "algorithm": "hmac-sha256",
+            "secret": "c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0MTIzNDU2",
+        });
+    }
+    by_hand(harness, "dns.primary.edit", params).await;
+    primary
+}
+
+#[tokio::test]
+async fn a_primary_given_a_key_or_another_label_by_hand_stays() {
+    let harness = boot_run().await;
+    let mut source = full();
+    secondary(&mut source, 5, "two.example", "203.0.113.7");
+    imported(&harness, &source).await;
+    let keyed = edited_primary(&harness, "replica.example", None, true).await;
+    let relabelled = edited_primary(&harness, "two.example", Some("mine"), false).await;
+    let task = undo_started(&harness).await;
+    let (state, detail) = ended(&harness, task).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(
+        count(&harness, "SELECT count(*) AS count FROM dns_replica").await,
+        0
+    );
+    let mut kept: Vec<String> = rows(&harness, "SELECT id FROM dns_primary")
+        .await
+        .into_iter()
+        .map(|found| found["id"].as_str().expect("an id").to_owned())
+        .collect();
+    kept.sort_unstable();
+    let mut expected = vec![keyed, relabelled];
+    expected.sort_unstable();
+    assert_eq!(kept, expected);
+    let log = log_of(&harness, task);
+    for primary in &expected {
+        assert!(
+            log.contains(&format!("kept primary server {primary}")),
+            "{log}"
+        );
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_zone_for_an_account_under_deletion_is_refused() {
+    let harness = boot_run().await;
+    imported(&harness, &full()).await;
+    let bob = account_of(&harness, "bob").await;
+    execute(
+        &harness,
+        &format!("UPDATE keel_account SET state = 'deleting' WHERE id = '{bob}'"),
+    )
+    .await;
+    let reply = harness
+        .call(
+            Who::Admin,
+            "dns.zone.create",
+            json!({ "name": "late.example", "account": bob }),
+        )
+        .await;
+    let (key, _, whole) = refusal(&reply);
+    assert_eq!(key, "keel.account.error.deleting", "{whole}");
+    assert_eq!(reply.error().expect("a refusal").fields[0].path, "account");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_zone_waiting_for_the_hold_of_its_account_is_refused_once_the_account_is_marked() {
+    let harness = boot_run().await;
+    imported(&harness, &full()).await;
+    let alice = account_of(&harness, "alice").await;
+    execute(
+        &harness,
+        "CREATE TABLE probe_gate (account_id TEXT REFERENCES keel_account(id))",
+    )
+    .await;
+    let gate = harness.db().begin().await.expect("a transaction");
+    gate.execute_unprepared("LOCK TABLE probe_gate IN ACCESS EXCLUSIVE MODE")
+        .await
+        .expect("the probe is held");
+    let task = undo_started(&harness).await;
+    waiting(&harness, "probe_gate").await;
+    let (reply, ()) = tokio::join!(
+        harness.call(
+            Who::Admin,
+            "dns.zone.create",
+            json!({ "name": "late.example", "account": alice }),
+        ),
+        async {
+            waiting(&harness, "FOR KEY SHARE").await;
+            gate.commit().await.expect("the probe is released");
+        }
+    );
+    let (key, _, whole) = refusal(&reply);
+    assert_eq!(key, "keel.account.error.deleting", "{whole}");
+    let (state, detail) = ended(&harness, task).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(detail["result"]["failed"], json!(0), "{detail}");
+    assert_eq!(accounts(&harness).await, Vec::<Value>::new());
+    assert_eq!(
+        count(&harness, "SELECT count(*) AS count FROM dns_zone").await,
+        0
+    );
+    harness.finish().await;
+}
+
+async fn holds_of(harness: &Harness, account: &str) -> Vec<String> {
+    let caller = harness
+        .registry()
+        .services()
+        .get::<dyn keel::sdk::system::Caller>()
+        .expect("the kernel provides the caller");
+    let held = caller
+        .call(
+            harness.principal(Who::Admin).clone(),
+            "keel.account.hold",
+            json!({ "id": account }),
+            keel::sdk::system::CallerOptions {
+                request_id: None,
+                task: None,
+            },
+        )
+        .await
+        .expect("the account is held");
+    held["holds"]
+        .as_array()
+        .expect("holds")
+        .iter()
+        .map(|table| table.as_str().expect("a name").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_hold_counts_a_composite_key_a_key_without_the_id_and_names_other_schemas() {
+    let harness = boot_run().await;
+    imported(&harness, &full()).await;
+    let alice = account_of(&harness, "alice").await;
+    let bob = account_of(&harness, "bob").await;
+    execute(
+        &harness,
+        &format!(
+            "ALTER TABLE keel_account ADD CONSTRAINT probe_account_kind UNIQUE (id, kind); \
+             CREATE TABLE probe_pair (account_id TEXT, kind TEXT, \
+               FOREIGN KEY (kind, account_id) REFERENCES keel_account(kind, id) ON DELETE CASCADE); \
+             INSERT INTO probe_pair SELECT id, kind FROM keel_account WHERE id = '{alice}'; \
+             CREATE SCHEMA probe; \
+             CREATE TABLE probe.auth_session (account_id TEXT REFERENCES keel_account(id) \
+               ON DELETE CASCADE); \
+             INSERT INTO probe.auth_session VALUES ('{bob}'); \
+             CREATE TABLE probe_named (origin TEXT, external_id TEXT, \
+               FOREIGN KEY (origin, external_id) REFERENCES keel_account(origin, external_id))"
+        ),
+    )
+    .await;
+    let alice_holds = holds_of(&harness, &alice).await;
+    assert!(
+        alice_holds.contains(&"probe_pair".to_owned()),
+        "{alice_holds:?}"
+    );
+    assert!(
+        !alice_holds.iter().any(|table| table.starts_with("probe.")),
+        "{alice_holds:?}"
+    );
+    assert!(
+        !alice_holds.contains(&"probe_named".to_owned()),
+        "{alice_holds:?}"
+    );
+    let bob_holds = holds_of(&harness, &bob).await;
+    assert!(
+        bob_holds.contains(&"probe.auth_session".to_owned()),
+        "{bob_holds:?}"
+    );
+    assert!(
+        !bob_holds.contains(&"probe_pair".to_owned()),
+        "{bob_holds:?}"
+    );
+    execute(&harness, "INSERT INTO probe_named VALUES (NULL, NULL)").await;
+    assert!(
+        holds_of(&harness, &bob)
+            .await
+            .contains(&"probe_named".to_owned())
+    );
+
+    let (state, detail) = undone(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(accounts(&harness).await, [json!("alice"), json!("bob")]);
+    for name in ["alice", "bob"] {
+        assert_eq!(
+            reasons(&harness, name).await,
+            [json!({ "key": "import.undo.account_in_use", "reason": "import.undo.what.other" })],
+            "{name}"
+        );
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_setting_or_a_grant_made_here_keeps_the_account() {
+    let harness = boot_run().await;
+    imported(&harness, &full()).await;
+    let alice = account_of(&harness, "alice").await;
+    let bob = account_of(&harness, "bob").await;
+    for account in [&alice, &bob] {
+        let found = holds_of(&harness, account).await;
+        assert!(
+            !found.iter().any(|table| [
+                "auth_grant",
+                "auth_token",
+                "settings_value",
+                "webhook_subscription"
+            ]
+            .contains(&table.as_str())),
+            "{found:?}"
+        );
+    }
+    let login = id_of(
+        &harness,
+        &format!("SELECT id FROM keel_principal WHERE account_id = '{bob}'"),
+    )
+    .await;
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO settings_value (scope_id, key, value, updated_at, updated_by) \
+             VALUES ('{alice}', 'dns.nameserver', '\"ns9.example\"', now(), 'admin'); \
+             INSERT INTO auth_grant (id, principal_id, account_id, key, granted, created_at, \
+             created_by) VALUES ('{}', '{login}', '{bob}', 'dns.zone.read', true, now(), 'admin')",
+            Id::generate()
+        ),
+    )
+    .await;
+    let (state, detail) = undone(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(accounts(&harness).await, [json!("alice"), json!("bob")]);
+    for (name, what) in [
+        ("alice", "import.undo.what.setting"),
+        ("bob", "import.undo.what.grant"),
+    ] {
+        assert_eq!(
+            reasons(&harness, name).await,
+            [json!({ "key": "import.undo.account_in_use", "reason": what })],
+            "{name}"
+        );
+    }
+    assert!(
+        texts(&harness, "alice").await.contains(
+            &"The account holds something the import did not create (a setting), so it stays"
+                .to_owned()
+        )
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_account_renamed_by_hand_is_forgotten_with_its_reason_and_its_password() {
+    let harness = boot_run().await;
+    imported(&harness, &full()).await;
+    let alice = account_of(&harness, "alice").await;
+    execute(
+        &harness,
+        &format!("UPDATE keel_account SET external_id = 'renamed' WHERE id = '{alice}'"),
+    )
+    .await;
+    let (state, detail) = undone(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(
+        reasons(&harness, "alice").await,
+        [json!({ "key": "import.undo.account_renamed", "reason": null })]
+    );
+    assert!(texts(&harness, "alice").await.contains(
+        &"The external id of the account was changed after the import, so it stays".to_owned()
+    ));
+    assert_eq!(
+        count(&harness, "SELECT count(*) AS count FROM import_secret").await,
+        0
+    );
+    assert_eq!(
+        count(
+            &harness,
+            &format!("SELECT count(*) AS count FROM keel_account WHERE id = '{alice}'")
+        )
+        .await,
+        1
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_account_here_before_keeps_the_login_the_import_added_and_says_so() {
+    let harness = boot_run().await;
+    by_hand(
+        &harness,
+        "keel.account.upsert",
+        json!({ "origin": ORIGIN, "externalId": "alice", "kind": "user", "parent": Id::ROOT_ACCOUNT }),
+    )
+    .await;
+    imported(&harness, &full()).await;
+    let (state, detail) = undone(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(
+        reasons(&harness, "alice").await,
+        [json!({ "key": "import.undo.account_login_kept", "reason": null })]
+    );
+    let alice = texts(&harness, "alice").await;
+    assert!(
+        alice.contains(
+            &"The account was here before the import, so it stays, and so does the login alice \
+              the import added to it"
+                .to_owned()
+        ),
+        "{alice:?}"
+    );
+    assert_eq!(
+        count(
+            &harness,
+            "SELECT count(*) AS count FROM keel_principal WHERE login = 'alice'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(&harness, "SELECT count(*) AS count FROM import_secret").await,
+        0
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_zone_with_more_records_of_one_name_than_a_page_is_updated_and_undone() {
+    let harness = boot_run().await;
+    let many = |count: usize| -> Value {
+        (0..count)
+            .map(|index| {
+                json!([
+                    1,
+                    "many.many.example",
+                    "A",
+                    format!("10.0.{}.{}", index / 200, index % 200 + 1),
+                    300,
+                    null,
+                    0
+                ])
+            })
+            .collect()
+    };
+    let archive = |records: Value| {
+        users_archive(
+            json!([[2, "u1", "on", 16, "One", "x", null]]),
+            json!([]),
+            json!([[1, "many.example", "many.example", 2, "master"]]),
+            records,
+        )
+    };
+    let params = json!({ "name": "users.tar", "parts": ["dns", "users"] });
+    added(&harness, &archive(many(250)), params.clone()).await;
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(
+        count(&harness, "SELECT count(*) AS count FROM dns_record").await,
+        250
+    );
+    added(&harness, &archive(many(240)), params).await;
+    let (state, detail) = ran(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(
+        count(&harness, "SELECT count(*) AS count FROM dns_record").await,
+        240
+    );
+    let (state, detail) = undone(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    assert_eq!(detail["result"]["left"], json!(0), "{detail}");
+    assert_eq!(
+        count(&harness, "SELECT count(*) AS count FROM dns_zone").await,
+        0
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_step_of_an_undo_names_its_object_in_the_audit() {
+    let harness = boot_run().await;
+    imported(&harness, &full()).await;
+    let (state, detail) = undone(&harness).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    harness
+        .registry()
+        .services()
+        .get::<keel_system::audit::api::Flush>()
+        .expect("the audit module provides Flush")
+        .flush()
+        .await
+        .expect("the audit rows are written");
+    let audited = rows(
+        &harness,
+        "SELECT params_redacted->>'kind' AS kind, params_redacted->>'name' AS name \
+         FROM audit_call WHERE function = 'import.undo.apply' AND status = 'committed'",
+    )
+    .await;
+    assert!(
+        audited.contains(&json!({ "kind": "zone", "name": "example.org" })),
+        "{audited:?}"
+    );
+    assert!(
+        audited.contains(&json!({ "kind": "user", "name": "bob" })),
+        "{audited:?}"
     );
     harness.finish().await;
 }

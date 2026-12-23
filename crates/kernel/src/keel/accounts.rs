@@ -47,12 +47,17 @@ const PARENT_SCOPE: &str = "keel.account.error.parent_scope";
 const REMOVE_LIMITS: &str = "DELETE FROM keel_limit WHERE account_id = $1";
 const REMOVE_PRINCIPALS: &str = "DELETE FROM keel_principal WHERE account_id = $1";
 const REMOVE_ACCOUNT: &str = "DELETE FROM keel_account WHERE id = $1";
-const REFERRING: &str = "SELECT format('%I.%I', n.nspname, t.relname) AS target, t.relname::text AS name, \
-     quote_ident(a.attname) AS col FROM pg_constraint c \
+const REFERRING: &str = "SELECT CASE WHEN t.relnamespace = k.relnamespace THEN t.relname::text \
+     ELSE n.nspname || '.' || t.relname END AS name, format('%I.%I', n.nspname, t.relname) AS target, \
+     (SELECT quote_ident(a.attname) FROM unnest(c.conkey, c.confkey) AS u(own, theirs) \
+     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.own \
+     JOIN pg_attribute r ON r.attrelid = c.confrelid AND r.attnum = u.theirs \
+     WHERE r.attname = 'id') AS col FROM pg_constraint c \
      JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
-     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1] \
-     WHERE c.contype = 'f' AND c.confrelid = 'keel_account'::regclass AND cardinality(c.conkey) = 1 \
-     AND left(t.relname, 5) <> 'keel_' ORDER BY t.relname, a.attname";
+     JOIN pg_class k ON k.oid = c.confrelid \
+     WHERE c.contype = 'f' AND c.confrelid = 'keel_account'::regclass AND c.conparentid = 0 \
+     AND NOT (t.relnamespace = k.relnamespace AND left(t.relname, 5) = 'keel_') \
+     ORDER BY 1, 3";
 const MEMBERS: &str = "SELECT id FROM keel_principal WHERE account_id = $1 ORDER BY id";
 const CHILDREN: &str = "SELECT count(*)::bigint AS children FROM keel_account WHERE parent_id = $1";
 
@@ -713,21 +718,29 @@ async fn held(call: &Call<Pick>) -> Result<Held> {
         .await?;
     let mut names = Vec::with_capacity(referring.len());
     let mut probes = Vec::with_capacity(referring.len());
+    let mut by_id = false;
     for (index, row) in referring.iter().enumerate() {
         let target: String = row.try_get("", "target")?;
-        let column: String = row.try_get("", "col")?;
+        let column: Option<String> = row.try_get("", "col")?;
         names.push(row.try_get::<String>("", "name")?);
-        probes.push(format!(
-            "SELECT {index} AS i WHERE EXISTS (SELECT 1 FROM {target} WHERE {column} = $1)"
-        ));
+        probes.push(match column {
+            Some(column) => {
+                by_id = true;
+                format!(
+                    "SELECT {index} AS i WHERE EXISTS (SELECT 1 FROM {target} WHERE {column} = $1)"
+                )
+            }
+            None => format!("SELECT {index} AS i WHERE EXISTS (SELECT 1 FROM {target})"),
+        });
     }
     let mut holds: Vec<String> = Vec::new();
     if !probes.is_empty() {
+        let values = if by_id { vec![id()] } else { Vec::new() };
         let found = tx
             .query_all(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 probes.join(" UNION ALL "),
-                [id()],
+                values,
             ))
             .await?;
         for row in found {

@@ -214,6 +214,10 @@ pub trait AccountSource: Send + Sync {
     async fn ancestry(&self, account: Id, db: &Db) -> Result<Vec<Id>>;
     async fn by_id(&self, account: Id, db: &Db) -> Result<Option<Account>>;
     async fn of_external_id(&self, external_id: &str, db: &Db) -> Result<Vec<Account>>;
+
+    async fn held_by_id(&self, account: Id, db: &Db) -> Result<Option<Account>> {
+        self.by_id(account, db).await
+    }
 }
 
 #[async_trait]

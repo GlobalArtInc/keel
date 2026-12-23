@@ -502,6 +502,14 @@ let account = call.resolve_account(call.params().account).await?;
   `account` field, which the envelope carries as `422 validation` with one entry in `fields[]`
   ([10-contracts.md](10-contracts.md)), so the form shows the error on the field and the
   existence of foreign accounts is not revealed.
+- In a call with a transaction, the resolved account is read through `AccountSource::held_by_id`,
+  which the kernel answers with `FOR KEY SHARE` on its row: the call waits for a writer that holds
+  the row (`keel.account.hold`, the step that marks the account) and then sees its new state. An
+  account in `deleting` is refused with conflict `keel.account.error.deleting` on the `account`
+  field, so nothing new is created for an account under deletion; `keel.account.create` and
+  `keel.account.upsert` move the refusal to their `parent` field. A call without a transaction
+  is not checked. A provider of `AccountSource` that does not override `held_by_id` answers
+  `by_id`, without the lock.
 
 The `account` field of such a form uses `keel.account.options` as its remote option source, so
 the select shows only what the caller may pick.

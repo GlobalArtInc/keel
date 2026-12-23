@@ -562,10 +562,13 @@ async fn a_secondary_zone_follows_new_masters_unless_it_was_moved_here_by_hand()
     assert_ne!(after["target_id"], before["target_id"]);
     assert_eq!(after["applied"]["primary"], moved["id"]);
     assert_eq!(after["applied"]["primaryCreated"], json!(true));
+    assert_eq!(after["applied"]["label"], json!("203.0.113.9"));
+    assert_eq!(before["applied"]["label"], json!("198.51.100.7"));
     assert_eq!(after["applied"]["masters"], json!(["203.0.113.9"]));
     assert_eq!(
         after["applied"]["abandoned"],
         json!([{ "primary": before["applied"]["primary"],
+                 "label": before["applied"]["label"],
                  "masters": before["applied"]["masters"] }])
     );
     assert_eq!(

@@ -282,6 +282,8 @@
     "undo": {
       "account_in_use": "The account holds something the import did not create ({reason}), so it stays",
       "account_kept": "The account was here before the import, so it stays",
+      "account_login_kept": "The account was here before the import, so it stays, and so does the login {login} the import added to it",
+      "account_renamed": "The external id of the account was changed after the import, so it stays",
       "replica_changed": "The secondary zone got another primary server after the import, so it stays. If it is not needed, delete it in Secondary zones",
       "what": {
         "account": "an account inside it",
@@ -289,13 +291,17 @@
         "certificate": "a certificate",
         "database": "a database",
         "ftp_login": "an FTP login",
+        "grant": "an access grant",
         "hosting_user": "a hosting user",
         "login": "a login",
         "mail_domain": "a mail domain",
         "other": "other data",
         "service": "a service of the billing",
+        "setting": "a setting",
         "site": "a site",
         "template": "a zone template",
+        "token": "an API token",
+        "webhook": "a webhook",
         "zone": "a zone"
       },
       "zone_changed": "The zone was changed after the import, so it stays. If it is not needed, delete it in Zones"

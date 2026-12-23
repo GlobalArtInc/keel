@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono_tz::Tz;
 use futures::future::BoxFuture;
-use keel_types::{EventSubject, Id, Mode, Principal, TaskRef};
+use keel_types::{AccountState, EventSubject, Id, Mode, Principal, TaskRef};
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -18,12 +18,15 @@ use crate::error::{KeelError, Result};
 use crate::services::Services;
 use crate::settings::SettingsSource;
 use crate::stream::Lines;
-use crate::system::{Client, LimitSource, SessionChange, TaskRunner, TaskSpec};
+use crate::system::{AccountSource, Client, LimitSource, SessionChange, TaskRunner, TaskSpec};
 use crate::task::TaskHandle;
 
 pub const TASKS_UNAVAILABLE_KEY: &str = "keel.error.tasks_unavailable";
 const LIMIT_EXCEEDED_KEY: &str = "keel.error.limit_exceeded";
 const SERVICE_MISSING_KEY: &str = "keel.error.service_missing";
+const ACCOUNT_NOT_FOUND_KEY: &str = "keel.error.account_not_found";
+const ACCOUNT_DELETING_KEY: &str = "keel.account.error.deleting";
+const ACCOUNT_FIELD: &str = "account";
 
 pub struct Call<P> {
     state: Arc<CallState>,
@@ -298,15 +301,32 @@ impl<P> Call<P> {
                 requested
             }
             Some(_) => {
-                return Err(KeelError::not_found("keel.error.account_not_found").field("account"));
+                return Err(KeelError::not_found(ACCOUNT_NOT_FOUND_KEY).field(ACCOUNT_FIELD));
             }
         };
+        if self.state.db.is_transaction() {
+            self.refuse_deleting(resolved).await?;
+        }
         *self
             .state
             .resolved
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(resolved);
         Ok(resolved)
+    }
+
+    async fn refuse_deleting(&self, account: Id) -> Result<()> {
+        let accounts = self.require::<dyn AccountSource>()?;
+        let held = accounts
+            .held_by_id(account, &self.state.db)
+            .await?
+            .ok_or_else(|| KeelError::not_found(ACCOUNT_NOT_FOUND_KEY).field(ACCOUNT_FIELD))?;
+        if held.state == AccountState::Deleting {
+            return Err(KeelError::conflict(ACCOUNT_DELETING_KEY)
+                .field(ACCOUNT_FIELD)
+                .param("id", account.to_string()));
+        }
+        Ok(())
     }
 
     pub(crate) fn unit(&self) -> Call<()> {

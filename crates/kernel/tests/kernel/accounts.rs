@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use keel_kernel::dispatcher::{CallOptions, Dispatcher, Reply};
 use keel_kernel::{Composition, Kernel, Storage};
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::ConnectionTrait;
 use keel_testkit::TestDatabase;
 use keel_types::{ErrorCode, PeerScope, Scope, Via};
 
@@ -719,6 +720,63 @@ async fn the_account_parameter_is_resolved_inside_the_callers_scope() {
         bench.accounts(&reseller).await,
         ids(&[bench.reseller, bench.customer, nested, under_reseller])
     );
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn an_account_under_deletion_takes_no_child_account_and_no_login() {
+    let bench = bench().await;
+    bench
+        .storage
+        .db()
+        .execute_unprepared(&format!(
+            "UPDATE keel_account SET state = 'deleting' WHERE id = '{}'",
+            bench.reseller
+        ))
+        .await
+        .expect("the account is marked");
+    let refused = |reply: &Reply, path: &str| {
+        let error = reply.error().expect("a refusal");
+        let field = error.fields.first().expect("a field error");
+        assert_eq!(field.path, path, "{error:?}");
+        assert_eq!(
+            field.key.as_deref(),
+            Some("keel.account.error.deleting"),
+            "{error:?}"
+        );
+    };
+    let child = bench
+        .call(
+            &admin(),
+            "keel.account.create",
+            json!({ "kind": "user", "parent": bench.reseller }),
+        )
+        .await;
+    refused(&child, "parent");
+    let upserted = bench
+        .call(
+            &admin(),
+            "keel.account.upsert",
+            json!({ "origin": "bill", "externalId": "late", "parent": bench.reseller }),
+        )
+        .await;
+    refused(&upserted, "parent");
+    let login = bench
+        .call(
+            &admin(),
+            "keel.principal.create",
+            json!({ "login": "late", "level": "user", "account": bench.reseller }),
+        )
+        .await;
+    refused(&login, "account");
+    let elsewhere = bench
+        .call(
+            &admin(),
+            "keel.account.create",
+            json!({ "kind": "user", "parent": bench.other }),
+        )
+        .await;
+    data(&elsewhere);
     bench.finish().await;
 }
 

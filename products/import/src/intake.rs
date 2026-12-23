@@ -34,7 +34,7 @@ pub(crate) const BATCH_BYTES: usize = 4 * 1024 * 1024;
 const FLAVOURS: [&str; 2] = ["hosting", "dns"];
 const ALL: &str = "all";
 const ACTIVE_COLUMN: &str = "active";
-const SHOWN: usize = 256;
+pub(crate) const SHOWN: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]

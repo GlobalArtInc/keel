@@ -1,8 +1,10 @@
 use std::collections::BTreeSet;
+use std::str::FromStr;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, Order, PaginatorTrait,
+    QueryFilter, QueryOrder, Set,
 };
 use keel_dns_zones::api::{ZoneRef, Zones};
 
@@ -119,6 +121,19 @@ impl ListSource for Records {
             })?;
             select = select.filter(record::Column::ZoneId.eq(zone));
         }
+        if let Some(sort) = &call.params().sort {
+            let column = record::Column::from_str(&sort.key).map_err(|_| {
+                KeelError::validation("keel.error.list.unknown_field")
+                    .field("sort.key")
+                    .param("field", sort.key.clone())
+            })?;
+            let order = match sort.dir {
+                SortDir::Asc => Order::Asc,
+                SortDir::Desc => Order::Desc,
+            };
+            select = select.order_by(column, order);
+        }
+        select = select.order_by_asc(record::Column::Id);
         fetch_page(select, call, spec).await
     }
 }

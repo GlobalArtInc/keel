@@ -236,6 +236,8 @@ pub(crate) struct ReplicaApplied {
     pub(crate) replica: String,
     pub(crate) primary: String,
     pub(crate) primary_created: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) label: Option<String>,
     pub(crate) masters: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) abandoned: Vec<Abandoned>,
@@ -245,6 +247,8 @@ pub(crate) struct ReplicaApplied {
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
 pub(crate) struct Abandoned {
     pub(crate) primary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) label: Option<String>,
     pub(crate) masters: Vec<String>,
 }
 
@@ -254,6 +258,7 @@ impl ReplicaApplied {
         if self.primary_created {
             found.push(Abandoned {
                 primary: self.primary.clone(),
+                label: self.label.clone(),
                 masters: self.masters.clone(),
             });
         }
@@ -284,6 +289,7 @@ struct Made {
 #[serde(crate = "keel::sdk::serde")]
 struct PrimaryMade {
     id: String,
+    label: String,
     addresses: Vec<String>,
 }
 
@@ -377,6 +383,9 @@ struct Placed {
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct PrimaryHere {
+    pub(crate) label: String,
+    #[serde(rename = "keyName")]
+    pub(crate) key_name: Option<String>,
     pub(crate) peer: Option<String>,
     pub(crate) addresses: Vec<String>,
     pub(crate) replicas: i64,
@@ -1316,8 +1325,8 @@ async fn place_replica(call: &Call<Pick>, payload: &ReplicaPayload) -> Result<Re
         Some(wanted) => shared_primary(call, &wanted).await?,
         None => None,
     };
-    let (primary, primary_created, written) = match shared {
-        Some(primary) => (primary.id, false, primary.addresses),
+    let (primary, label, written) = match shared {
+        Some(primary) => (primary.id, None, primary.addresses),
         None => {
             let made: PrimaryMade = invoke(
                 call,
@@ -1325,7 +1334,7 @@ async fn place_replica(call: &Call<Pick>, payload: &ReplicaPayload) -> Result<Re
                 json!({ "label": payload.masters.first(), "addresses": payload.masters }),
             )
             .await?;
-            (made.id, true, made.addresses)
+            (made.id, Some(made.label), made.addresses)
         }
     };
     let made: Made = invoke(
@@ -1338,7 +1347,8 @@ async fn place_replica(call: &Call<Pick>, payload: &ReplicaPayload) -> Result<Re
         v: Version,
         replica: made.id,
         primary,
-        primary_created,
+        primary_created: label.is_some(),
+        label,
         masters: written,
         abandoned: Vec::new(),
     })

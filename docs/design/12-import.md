@@ -379,7 +379,7 @@ Tables (one additive migration per stage):
   whole, with blocker `import.zone.name_too_long` or `import.user.name_too_long`),
   `parent_key`, `name` (the Unicode name the plan lists), `position` (the order of the list: kind rank, the lowered name cut at 256 characters, the id; `COLLATE "C"`, written by the intake, indexed with `source_id`), `records` (zones: the count), `payload` jsonb (normalised parameters, no secret), `sealed` (hashes, sealed),
   `digest`, `choice` (`import`, `skip`, `rename`), `target_name`, `planned_name` (the name or login the object becomes), `problems` jsonb (`[{severity, key,
-  params}]`; a record the zone normaliser does not carry adds `record: {name, type, value}`, the name whole and in Unicode without the final dot, the value cut at 1 KiB), `plan` jsonb (the problems of the plan, same shape), `run_problems` jsonb (what the last apply of the row had to say, same shape: `import.record.refused`, `import.record.kept`, `import.user.address_invalid`, `import.zone.soa_kept`, `import.zone.owner_kept`, `import.zone.moved`, `import.replica.masters_kept`, and of an undo `import.undo.zone_changed`, `import.undo.replica_changed`, `import.undo.account_in_use`, `import.undo.account_kept`; every apply writes it whole, the intake of another archive keeps it, a reset empties it; `problems` holds only what the intake found), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `skipped`, `gone`),
+  params}]`; a record the zone normaliser does not carry adds `record: {name, type, value}`, the name whole and in Unicode without the final dot, the value cut at 1 KiB), `plan` jsonb (the problems of the plan, same shape), `run_problems` jsonb (what the last apply of the row had to say, same shape: `import.record.refused`, `import.record.kept`, `import.user.address_invalid`, `import.zone.soa_kept`, `import.zone.owner_kept`, `import.zone.moved`, `import.replica.masters_kept`, and of an undo `import.undo.zone_changed`, `import.undo.replica_changed`, `import.undo.account_in_use`, `import.undo.account_kept`, `import.undo.account_login_kept`, `import.undo.account_renamed`; every apply writes it whole, the intake of another archive keeps it, a reset empties it; `problems` holds only what the intake found), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `skipped`, `gone`),
   `target_id` (the object here: written by a run, and for a user by the plan when it recognises the
   account an earlier import of the same source created, its state staying `planned`),
   `applied_digest`, `applied` jsonb (what the owning modules answered, below),
@@ -391,10 +391,11 @@ Tables (one additive migration per stage):
   (the records the import made and still answers for, absent fields left out; `source` is the
   sha256 in hex of the payload record it was made from, all its fields in a typed fixed order;
   `account` the account the import gave the zone), a secondary zone
-  `{"v":1,"replica":id,"primary":id,"primaryCreated":bool,"masters":[address],"abandoned":[{"primary":id,"masters":[address]}]}`
-  (`masters` the addresses of the primary when the import created it or chose it, `abandoned`
-  the primaries the import created earlier for this zone and left in an update, absent when
-  empty). No function answers it. When the plan
+  `{"v":1,"replica":id,"primary":id,"primaryCreated":bool,"label":text,"masters":[address],"abandoned":[{"primary":id,"label":text,"masters":[address]}]}`
+  (`masters` the addresses of the primary when the import created it or chose it, `label` the
+  label `dns.primary.create` answered when the import created the primary, absent otherwise and in
+  rows written before it was kept, `abandoned` the primaries the import created earlier for this
+  zone and left in an update, absent when empty). No function answers it. When the plan
   finds that the object of an `applied` row is not here any more and plans `create`, the same write
   puts the row back to `planned` and empties `target_id`, `applied`, `applied_digest`,
   `created_by_run` and `error`; the next run creates it again, its children too.
@@ -524,29 +525,44 @@ CLI first; screens through the existing renderers in the same steps (descriptors
    - a secondary zone (after `dns.primary.hold` of its primary) goes when it still has the primary
      the import gave it, else it stays with `import.undo.replica_changed`; a primary the import
      created (`primaryCreated` or in `abandoned`) goes when no secondary zone is left on it, it has
-     no peer and still has the addresses of `masters`, else it stays and the task log says so;
+     no peer and no TSIG key, still has the label `applied` holds and the addresses of `masters`,
+     else it stays and the task log says so (an entry without a label stays too);
    - an account is first held with the internal `keel.account.hold {id}` of the kernel: it locks
      the row of the account (a row that refers to it cannot be inserted meanwhile) and answers its
      state, origin and external id, its principals, the number of its child accounts and `holds`,
      the names of the tables outside the kernel's own that have a row of the account (every foreign
-     key to `keel_account` from `pg_constraint`, one EXISTS each, identifiers quoted by the
-     database). The undo decides from that answer alone: it deletes the account with
+     key to `keel_account` from `pg_constraint` but those a partition inherits, one EXISTS each,
+     identifiers quoted by the database; a composite key is probed by its column that points at
+     `id`, and a key without such a column counts its table as holding when the table has any row;
+     a table outside the schema of `keel_account` is named `schema.table`, so it is never taken for
+     a trace or a word, and only `keel_*` tables of that schema are the kernel's own). While an
+     account is held or marked, nothing new is created for it: `Call::resolve_account` reads the
+     account `FOR KEY SHARE` and refuses one in `deleting` ([03-access.md](03-access.md)). The undo
+     decides from that answer alone: it deletes the account with
      `keel.account.delete` when the import created it, it has no child account, no principal but the
-     one the import created and no row in a table outside the short list of traces (sessions,
-     tokens, grants, notifications, problems, settings, webhook subscriptions and deliveries, the
-     DNS settings of the account); else it stays with `import.undo.account_in_use`, `reason` the
+     one the import created and no row in a table outside the short list of traces, what use leaves
+     behind by itself (sessions, notifications, problems, webhook deliveries, the DNS settings of
+     the account); else it stays with `import.undo.account_in_use`, `reason` the
      word of the first table found (zone, zone template, hosting user, site, database, mail domain,
-     FTP login, certificate, backup, service of the billing) or `other data` for a table without a
-     word, so the tables of a product that is switched off keep the account too. The panel tests
-     compare the foreign keys of the full panel with the traces and the words. `keel.account.delete` marks the account and starts its own
+     FTP login, certificate, backup, service of the billing, API token, access grant, webhook,
+     setting) or `other data` for a table without a word, so the tables of a product that is
+     switched off keep the account too. Neither the import nor a first login writes a token, a
+     grant, a webhook subscription or a setting of the account; a login writes only its session.
+     The panel tests compare the foreign keys of the full panel with the traces and the words, and
+     those of the kernel's own tables with a fixed list. `keel.account.delete` marks the account and starts its own
      task; the undo checkpoints that task, looks at it every second through `task.get`
      (cancellable) and writes the row when the account is gone; a failed deletion fails the row
      with the reason of that task; a resumed undo waits for an account still `deleting` or deletes
      it again. An account that was here before the import never goes: the row is only forgotten,
-     `import.undo.account_kept`.
-   A deleted object (or one deleted here by hand before) turns its row `undone`: `target_id`,
-   `applied`, `applied_digest` and `created_by_run` empty, its unread secrets deleted, in the
-   transaction of the deletion. A row that stays keeps everything, the reason in `run_problems`
+     `import.undo.account_kept`, or `import.undo.account_login_kept` naming the login when the
+     import added one to it (the login stays as well). An account the import created whose origin
+     or external id was changed here is forgotten too, `import.undo.account_renamed`. The step
+     `import.undo.apply` takes the kind and the name of the object (cut as in the log) for the
+     audit only; it reads the row itself. The records of a zone are read page by page sorted by
+     name and id (`dns.record.list` breaks ties by `id`).
+   A deleted object (or one deleted here by hand before) and a forgotten account turn the row
+   `undone`: `target_id`, `applied`, `applied_digest` and `created_by_run` empty, its unread
+   secrets deleted, in the transaction of the step. A row that stays keeps everything, the reason in `run_problems`
    as a warning. A missing function or a licence refusal of a module fails the step, it never
    counts as gone. The plan is refreshed in the closing write of the undo (the rows say `create`
    again), of a cancelled or interrupted one too unless the deletion of an account is under way, so

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use keel_sdk::prelude::*;
 use keel_sdk::runtime::{CallBuilder, CallHandle, Ownership};
-use keel_sdk::sea_orm::{ActiveModelTrait, Set, TransactionTrait};
+use keel_sdk::sea_orm::{ActiveModelTrait, ConnectionTrait, Set, TransactionTrait};
 use keel_sdk::types::ErrorCode;
 
 use crate::support::{CUSTOMER, OTHER, RESELLER, ROOT};
@@ -213,6 +213,7 @@ fn services() -> (Arc<keel_sdk::runtime::Services>, Arc<Counter>) {
     let counter = Arc::new(Counter(AtomicUsize::new(0)));
     let mut services = keel_sdk::runtime::Services::new();
     services.provide::<dyn Notifier>(counter.clone());
+    services.provide::<dyn keel_sdk::system::AccountSource>(Arc::new(support::Accounts));
     (Arc::new(services), counter)
 }
 
@@ -358,6 +359,47 @@ async fn a_handler_error_keeps_its_field_and_the_transaction_rolls_back() {
     let page = list_as(&database, Level::User, CUSTOMER, json!({})).await;
     assert_eq!(page["total"], json!(1));
     assert_eq!(page["data"][0]["weight"], json!(1));
+    database.drop().await;
+}
+
+#[tokio::test]
+async fn resolve_account_refuses_an_account_under_deletion() {
+    let database = migrated().await;
+    database
+        .db
+        .execute_unprepared(&format!(
+            "UPDATE keel_account SET state = 'deleting' WHERE id = '{CUSTOMER}'"
+        ))
+        .await
+        .expect("the account is marked");
+    let (refused, handle) = save(
+        &database,
+        Level::Reseller,
+        RESELLER,
+        json!({ "title": "x", "weight": 1, "account": CUSTOMER }),
+    )
+    .await;
+    let error = refused.expect_err("an account under deletion takes nothing new");
+    assert_eq!(error.code(), ErrorCode::Conflict);
+    assert_eq!(error.key(), "keel.account.error.deleting");
+    assert_eq!(error.field_path(), Some("account"));
+    drop(handle);
+
+    let (own, handle) = save(
+        &database,
+        Level::User,
+        CUSTOMER,
+        json!({ "title": "x", "weight": 1 }),
+    )
+    .await;
+    assert_eq!(
+        own.expect_err("nor for its own principals").code(),
+        ErrorCode::Conflict
+    );
+    drop(handle);
+
+    let page = list_as(&database, Level::Reseller, RESELLER, json!({})).await;
+    assert_eq!(page["total"], json!(0));
     database.drop().await;
 }
 

@@ -390,8 +390,10 @@ on a kernel table.
 The kernel provides its own hidden services under the name of the platform before the requirements
 of the modules are checked at freeze, so a module may `r.require` one at `init` and a module
 providing one of them is reported as a second provider rather than replacing the kernel:
-`PrincipalSource`; `AccountSource { ancestry, by_id, of_external_id }`, the chain from an account up
-to the root read from `keel_account.path`, an account by its id and the accounts of an external id;
+`PrincipalSource`; `AccountSource { ancestry, by_id, of_external_id, held_by_id }`, the chain from an account up
+to the root read from `keel_account.path`, an account by its id, the accounts of an external id
+and an account by its id read `FOR KEY SHARE` (a provided method that defaults to `by_id`; the
+check of `resolve_account`);
 `LimitSource { effective, store }`, the effective limit of an account and the write of its own row
 of `keel_limit` the service kinds make, refused for an undeclared key and for `null` where the
 definition admits no unlimited; `InstanceInfo`, the handshake the kernel folds at freeze;

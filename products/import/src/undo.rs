@@ -17,7 +17,7 @@ use crate::apply::{
     ReplicaHere, UserApplied, ZONE_HOLD, ZoneApplied, ZoneHere, lookup,
 };
 use crate::functions::CLASS;
-use crate::intake::{KIND_REPLICA, KIND_USER, KIND_ZONE, shown};
+use crate::intake::{KIND_REPLICA, KIND_USER, KIND_ZONE, SHOWN, shown};
 use crate::plan;
 use crate::problem::Stored;
 use crate::run::{self, Closed, Ending, Opened, Ran, RunClose, RunKind, RunOpen};
@@ -29,6 +29,8 @@ const ZONE_CHANGED: &str = "import.undo.zone_changed";
 const REPLICA_CHANGED: &str = "import.undo.replica_changed";
 const ACCOUNT_IN_USE: &str = "import.undo.account_in_use";
 const ACCOUNT_KEPT: &str = "import.undo.account_kept";
+const ACCOUNT_LOGIN_KEPT: &str = "import.undo.account_login_kept";
+const ACCOUNT_RENAMED: &str = "import.undo.account_renamed";
 const WHAT_ACCOUNT: &str = "import.undo.what.account";
 const WHAT_LOGIN: &str = "import.undo.what.login";
 const WHAT_ZONE: &str = "import.undo.what.zone";
@@ -42,18 +44,20 @@ const WHAT_CERTIFICATE: &str = "import.undo.what.certificate";
 const WHAT_BACKUP: &str = "import.undo.what.backup";
 const WHAT_SERVICE: &str = "import.undo.what.service";
 const WHAT_OTHER: &str = "import.undo.what.other";
-pub const TRACES: [&str; 9] = [
-    "auth_grant",
+const WHAT_TOKEN: &str = "import.undo.what.token";
+const WHAT_GRANT: &str = "import.undo.what.grant";
+const WHAT_WEBHOOK: &str = "import.undo.what.webhook";
+const WHAT_SETTING: &str = "import.undo.what.setting";
+pub const TRACES: [&str; 5] = [
     "auth_session",
-    "auth_token",
     "dns_account",
     "notify_message",
     "notify_problem",
-    "settings_value",
     "webhook_delivery",
-    "webhook_subscription",
 ];
-pub const WORDS: [(&str, &str); 16] = [
+pub const WORDS: [(&str, &str); 20] = [
+    ("auth_grant", WHAT_GRANT),
+    ("auth_token", WHAT_TOKEN),
     ("dns_record", WHAT_ZONE),
     ("dns_service", WHAT_SERVICE),
     ("dns_template", WHAT_TEMPLATE),
@@ -69,13 +73,15 @@ pub const WORDS: [(&str, &str); 16] = [
     ("hosting_site", WHAT_SITE),
     ("hosting_site_service", WHAT_SERVICE),
     ("hosting_user", WHAT_HOSTING_USER),
+    ("settings_value", WHAT_SETTING),
     ("svc_service", WHAT_SERVICE),
+    ("webhook_subscription", WHAT_WEBHOOK),
 ];
 const ERROR_ACCOUNT_LEFT: &str = "import.error.account_left";
 const ERROR_INLINE: &str = "import.error.inline";
 const ERROR_RUN_GONE: &str = "import.error.run_gone";
 #[cfg(test)]
-const KEYS: [&str; 18] = [
+const KEYS: [&str; 24] = [
     WHAT_SITE,
     WHAT_DATABASE,
     WHAT_FTP_LOGIN,
@@ -87,6 +93,12 @@ const KEYS: [&str; 18] = [
     REPLICA_CHANGED,
     ACCOUNT_IN_USE,
     ACCOUNT_KEPT,
+    ACCOUNT_LOGIN_KEPT,
+    ACCOUNT_RENAMED,
+    WHAT_TOKEN,
+    WHAT_GRANT,
+    WHAT_WEBHOOK,
+    WHAT_SETTING,
     WHAT_ACCOUNT,
     WHAT_LOGIN,
     WHAT_ZONE,
@@ -98,6 +110,7 @@ const KEYS: [&str; 18] = [
 const UNSIGNED: &str = "unsigned";
 const ACCOUNT_DELETE: &str = "keel.account.delete";
 const ACCOUNT_HOLD: &str = "keel.account.hold";
+const PRINCIPAL_GET: &str = "keel.principal.get";
 const ZONE_DELETE: &str = "dns.zone.delete";
 const RECORD_LIST: &str = "dns.record.list";
 const RECORD_PARENT: &str = "zone_id";
@@ -144,6 +157,10 @@ struct Step {
     run: String,
     #[schemars(length(min = 1, max = ID_MAX))]
     object: String,
+    #[schemars(length(min = 1, max = ID_MAX))]
+    kind: String,
+    #[schemars(length(max = SHOWN))]
+    name: String,
     #[serde(default)]
     settle: bool,
 }
@@ -208,6 +225,12 @@ struct RecordRow {
 }
 
 #[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct PrincipalSeen {
+    login: String,
+}
+
+#[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 struct AccountHeld {
     id: String,
@@ -230,7 +253,7 @@ enum Verdict {
     Deleted,
     Gone,
     Kept(&'static str, Option<&'static str>),
-    Forgotten,
+    Forgotten(&'static str, Option<String>),
     Deleting(Id),
 }
 
@@ -274,6 +297,7 @@ async fn records_of(call: &Call<Step>, zone: &str) -> Result<Vec<RecordRow>> {
             "page": page,
             "pageSize": PAGE,
             "filters": [],
+            "sort": { "key": "name", "dir": "asc" },
             "scope": { RECORD_PARENT: zone },
         });
         let listed: Listed<RecordRow> = invoke(call, RECORD_LIST, params).await?;
@@ -327,7 +351,9 @@ async fn primaries_undo(call: &Call<Step>, applied: &ReplicaApplied) -> Result<V
         };
         let written = apply::addresses(&created.masters);
         let unused = found.replicas == 0 && found.held == 0 && found.peer.is_none();
-        if unused && written.is_some() && apply::addresses(&found.addresses) == written {
+        let ours =
+            found.key_name.is_none() && created.label.as_deref() == Some(found.label.as_str());
+        if unused && ours && written.is_some() && apply::addresses(&found.addresses) == written {
             invoke::<_, Value>(call, PRIMARY_DELETE, json!({ "ids": [created.primary] })).await?;
         } else {
             kept.push(created.primary);
@@ -407,16 +433,40 @@ async fn user_undo(
     if settle {
         return Err(KeelError::conflict(ERROR_ACCOUNT_LEFT).param("name", shown(&object.name)));
     }
+    if !applied.account_created {
+        return kept_before(call, applied, &found).await;
+    }
     let identity = plan::identity(source_key, &object.name);
     let ours = found.origin.as_deref() == Some(identity.origin.as_str())
         && found.external_id.as_deref() == Some(identity.external_id.as_str());
-    if !ours || !applied.account_created {
-        return Ok(Verdict::Forgotten);
+    if !ours {
+        return Ok(Verdict::Forgotten(ACCOUNT_RENAMED, None));
     }
     if let Some(what) = in_use(applied, &found) {
         return Ok(Verdict::Kept(ACCOUNT_IN_USE, Some(what)));
     }
     delete_account(call, &found.id).await
+}
+
+async fn kept_before(
+    call: &Call<Step>,
+    applied: &UserApplied,
+    found: &AccountHeld,
+) -> Result<Verdict> {
+    let added = applied
+        .principal
+        .as_deref()
+        .filter(|_| applied.principal_created)
+        .filter(|principal| found.principals.iter().any(|held| held == principal));
+    let Some(principal) = added else {
+        return Ok(Verdict::Forgotten(ACCOUNT_KEPT, None));
+    };
+    let seen: Option<PrincipalSeen> =
+        lookup(call, PRINCIPAL_GET, json!({ "id": principal })).await?;
+    Ok(match seen {
+        Some(seen) => Verdict::Forgotten(ACCOUNT_LOGIN_KEPT, Some(shown(&seen.login))),
+        None => Verdict::Forgotten(ACCOUNT_KEPT, None),
+    })
 }
 
 fn reason_of(key: &str, what: Option<&str>) -> Stored {
@@ -458,11 +508,14 @@ async fn written(
         Verdict::Deleting(_) => return Ok(Outcome::Deleting),
         Verdict::Deleted => (Outcome::Deleted, UNDONE, json!([])),
         Verdict::Gone => (Outcome::Gone, UNDONE, json!([])),
-        Verdict::Forgotten => (
-            Outcome::Forgotten,
-            UNDONE,
-            serde_json::to_value([reason_of(ACCOUNT_KEPT, None)])?,
-        ),
+        Verdict::Forgotten(key, login) => {
+            let reason = Stored::new(Severity::Warning, key);
+            let reason = match login {
+                Some(login) => reason.param("login", login.as_str()),
+                None => reason,
+            };
+            (Outcome::Forgotten, UNDONE, serde_json::to_value([reason])?)
+        }
         Verdict::Kept(key, what) => (
             Outcome::Kept,
             KEPT,
@@ -479,7 +532,10 @@ async fn written(
         ],
     ))
     .await?;
-    if matches!(outcome, Outcome::Deleted | Outcome::Gone) {
+    if matches!(
+        outcome,
+        Outcome::Deleted | Outcome::Gone | Outcome::Forgotten
+    ) {
         tx.execute(statement(SECRETS, vec![object.id.clone().into()]))
             .await?;
     }
@@ -544,7 +600,7 @@ pub(crate) fn step() -> FunctionDef {
             let outcome = written(&call, &object, &params.run, &verdict).await?;
             let (reason, task) = match verdict {
                 Verdict::Kept(key, _) => (Some(key.to_owned()), None),
-                Verdict::Forgotten => (Some(ACCOUNT_KEPT.to_owned()), None),
+                Verdict::Forgotten(key, _) => (Some(key.to_owned()), None),
                 Verdict::Deleting(task) => (None, Some(task)),
                 Verdict::Deleted | Verdict::Gone => (None, None),
             };
@@ -778,12 +834,14 @@ impl Undoer<'_> {
         Ok(items)
     }
 
-    async fn step(&self, run: &str, object: &str, settle: bool) -> Result<Stepped> {
+    async fn step(&self, run: &str, item: &Item, settle: bool) -> Result<Stepped> {
         self.invoke(
             STEP,
             &Step {
                 run: run.to_owned(),
-                object: object.to_owned(),
+                object: item.id.clone(),
+                kind: item.kind.clone(),
+                name: shown(&item.name),
                 settle,
             },
         )
@@ -812,19 +870,19 @@ impl Undoer<'_> {
         }
     }
 
-    async fn deleted(&self, run: &str, object: &str, task: Id) -> Result<Settled> {
+    async fn deleted(&self, run: &str, item: &Item, task: Id) -> Result<Settled> {
         self.deleting.store(true, Ordering::SeqCst);
         self.task
             .checkpoint(&Checkpoint {
                 run: run.to_owned(),
                 deleting: Some(Pending {
-                    object: object.to_owned(),
+                    object: item.id.clone(),
                     task,
                 }),
             })
             .await?;
         let seen = self.waited(run, task).await?;
-        let settled = match self.step(run, object, true).await {
+        let settled = match self.step(run, item, true).await {
             Ok(stepped) => Settled::Done(stepped.outcome, stepped.reason, stepped.primaries),
             Err(error) if error.key() == ERROR_ACCOUNT_LEFT => {
                 let (key, params) = if seen.state == TaskState::Done {
@@ -851,14 +909,14 @@ impl Undoer<'_> {
 
     async fn settle(&self, run: &str, item: &Item, pending: Option<&Pending>) -> Result<Settled> {
         if let Some(pending) = pending.filter(|pending| pending.object == item.id) {
-            return self.deleted(run, &item.id, pending.task).await;
+            return self.deleted(run, item, pending.task).await;
         }
-        match self.step(run, &item.id, false).await {
+        match self.step(run, item, false).await {
             Ok(Stepped {
                 outcome: Outcome::Deleting,
                 task: Some(task),
                 ..
-            }) => self.deleted(run, &item.id, task).await,
+            }) => self.deleted(run, item, task).await,
             Ok(stepped) => Ok(Settled::Done(
                 stepped.outcome,
                 stepped.reason,

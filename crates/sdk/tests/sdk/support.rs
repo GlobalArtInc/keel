@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 
-use keel_sdk::sea_orm::{ConnectionTrait, Database, DatabaseConnection};
-use keel_sdk::types::{Scope, Via};
-use keel_sdk::{Id, Level, Principal};
+use keel_sdk::async_trait::async_trait;
+use keel_sdk::runtime::Db;
+use keel_sdk::sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
+use keel_sdk::system::AccountSource;
+use keel_sdk::types::{AccountState, Scope, Via};
+use keel_sdk::{Account, Id, Level, Principal, Result};
 
 pub const ROOT: &str = "01J8A0000000000000000000A0";
 pub const RESELLER: &str = "01J8A0000000000000000000A1";
@@ -95,6 +98,46 @@ fn with_database(url: &str, name: &str) -> String {
         .find('/')
         .map_or(base.len(), |index| scheme_end + index);
     format!("{}/{name}{query}", &base[..path_start])
+}
+
+pub struct Accounts;
+
+#[async_trait]
+impl AccountSource for Accounts {
+    async fn ancestry(&self, _: Id, _: &Db) -> Result<Vec<Id>> {
+        Ok(Vec::new())
+    }
+
+    async fn by_id(&self, account: Id, db: &Db) -> Result<Option<Account>> {
+        let found = db
+            .query_one(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT kind, path, state FROM keel_account WHERE id = $1",
+                [account.to_string().into()],
+            ))
+            .await?;
+        let Some(row) = found else {
+            return Ok(None);
+        };
+        let state: String = row.try_get("", "state")?;
+        Ok(Some(Account {
+            id: account,
+            kind: row.try_get("", "kind")?,
+            parent_id: None,
+            path: row.try_get("", "path")?,
+            state: match state.as_str() {
+                "deleting" => AccountState::Deleting,
+                "suspended" => AccountState::Suspended,
+                _ => AccountState::Active,
+            },
+            external_id: None,
+            origin: None,
+        }))
+    }
+
+    async fn of_external_id(&self, _: &str, _: &Db) -> Result<Vec<Account>> {
+        Ok(Vec::new())
+    }
 }
 
 pub fn principal(level: Level, account: &str) -> Principal {
