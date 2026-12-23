@@ -1,0 +1,549 @@
+# Import from another panel
+
+Status: design for briefs. Stage 1 (DNS) targets 0.6.0, the first release after 0.5.1; stage 2
+(hosting) targets 0.7.0. Nothing here is built yet.
+
+The source is named by its directory, `mgr5`; texts say "another panel". Two flavours share one
+reader and one archive format:
+
+- **hosting flavour**: the hosting panel of `/usr/local/mgr5`, settings in sqlite (or MySQL),
+  zones in bind files or in a PowerDNS `gmysql` database;
+- **DNS flavour**: the DNS panel of the same family. Version 5 lives in `/usr/local/mgr5` like the
+  hosting panel. **Version 6 does not**: its vendor documentation puts it in a directory of its own
+  under `/opt`, with its settings in a MySQL database and PowerDNS keeping one MySQL database per
+  name space (see "Unverified facts"). The reader therefore finds version 6 by a glob, never by a literal path.
+
+Vocabulary: the reader and every repository text avoid the vendor's product and company names, which
+`hack/check-vocabulary.sh` hashes (its company name is one of them, and it is part of the version 6
+path). The reader identifies files by content and globs (`etc/*.db` holding the tables `users` and
+`domain`; `etc/*.conf.d/db.conf`; `/opt/*/*/etc/*.conf` holding `PdnsDBHost`). Table and column
+names of the source appear as they are: they are data, not names of products.
+
+## 1. Decisions
+
+| # | Decision | Rejected, one line each |
+|---|----------|-------------------------|
+| D1 | A **reader** run by root on the source writes **one tar archive** to a file or to stdout; the target checks and imports it. The recommended call writes nothing on the source: `ssh root@old 'python3 - --parts dns' < read-mgr5.py > old.tar` | target pulls over ssh: the unprivileged Keel process would hold a root credential to another machine · the vendor's HTTP API: same core and lock as the panel's own command, and it hides the hashes · AXFR plus a list of names: needs a change of the source's transfer ACL, gives neither owners nor mail, sites or slave zones |
+| D2 | The reader is **one Python 3 file, stdlib only, Python ≥ 3.6**, at most ~600 lines, which reads files and opens databases read-only and does nothing else. Only external programs: `mysql` and `mysqldump`, through an allowlist | POSIX shell: no sqlite reader without the `sqlite3` CLI, which a source rarely has · a static Rust binary: not readable by an administrator, and a sqlite engine would cost the `keel` binary ~1 MB of a 0.3 MB margin |
+| D3 | The reader is **dumb**: it copies rows of allowlisted columns to JSON and zone files as raw bytes. **All interpretation happens on the target**, in Rust, under limits, fuzzed | interpreting on the source: two parsers in two languages, and the untrusted side would decide |
+| D4 | The archive is **untrusted input**. It is parsed by the unprivileged `keel` process in the new module `import`; file contents (stage 2) are extracted by a worker running **as the target uid** of the hosting user, never as root | parsing content in the agent as root |
+| D5 | Every object is created **through the functions of the module that owns it**, invoked as the importing administrator, so their validation, limits, audit and after-commit host work apply. Where a function cannot take what the import carries (no template, a foreign hash), the owning module adds an **internal** sibling (`.internal()`, reachable only through `invoke`) that shares the create code. `import` never writes another module's table | the import writing tables directly; a rehearsal through savepoints, which needs a dispatcher change and still would not see the host refusals that happen after commit |
+| D6 | One module `import` (crate `products/import`, `keel-import`), named by **both** bundles `dns` and `panel`, so it is loaded once when either is enabled, and it imports the parts whose functions the installation has. It depends on no product crate; it reaches them by function name | a module per product: two plans and two runs of one archive on an installation with both products · a platform module: product knowledge in `keel-system` |
+| D7 | **Panel logins get new passwords**; mailbox, FTP and MariaDB hashes are **carried** when their scheme is one the target daemon verifies, otherwise a new password is issued. New passwords are sealed in `import_secret` and answered **once** by a download | carrying `$1$` panel hashes into `auth`: a legacy verifier in the security core for a handful of logins · decrypting mailbox passwords with the panel's key: puts every plaintext in the archive and makes the reader handle a private key |
+| D8 | Admin-level only, no license feature | gating migration from another product behind an edition |
+
+## 2. Transport
+
+### The reader, `read-mgr5.py`
+
+- Lives at `products/import/reader/read-mgr5.py`; embedded in the binary (`include_str!`) and served
+  by `import.reader` (a `download`); shipped in the release archive as `share/import/read-mgr5.py`,
+  so the Ed25519-signed channel manifest covers it through the archive's sha256. The add wizard and
+  the operator manual show the command lines and the file's sha256.
+- Flags: `--parts dns|users|web|mail|db|ftp|certs|cron|all` (default `dns`), `--content` (stage 2:
+  document roots, maildirs, dumps), `--out FILE|-` (default `-`), `--root DIR` (a mounted copy of
+  the source's `/`, used by the tests and for an offline read), `--settings PATH` to choose one
+  settings database when several match.
+- What it reads, in order:
+  1. **Settings.** sqlite: copy `X.db` and `X.db-wal` (never `-shm`) into a private `0700`
+     directory under `/dev/shm` (else `$TMPDIR`), twice; when both copies hash alike, open the copy
+     with `sqlite3`; else retry up to 5 times, then fail asking to run when the panel is idle.
+     MySQL (when `etc/*.conf.d/db.conf` exists, or the version-6 config names `DBType mysql`): read
+     `DBHost`, `DBUser`, `DBPassword`, `DBName` (key and value split by space or `=`), write a `0600`
+     `--defaults-extra-file` into the private directory, run `mysql --batch` with
+     `SET SESSION TRANSACTION READ ONLY; START TRANSACTION WITH CONSISTENT SNAPSHOT` and
+     `MYSQL_HISTFILE=/dev/null`. Root's unix-socket login is tried when no password is configured.
+  2. **Tables**: only the allowlist below, only the columns of the allowlist that exist; the actual
+     column list goes into the manifest. Never read: `users.passwd`, `users.safepasswd`,
+     `email.password`, `email.depr_password`, `db_server.password`, `slave_ns.username/password`,
+     anything of `core_slaveserver` but its name.
+  3. **Zones.** PowerDNS `gmysql` (`launch=` in `pdns.conf` and `pdns.d/*.conf` under `/etc/powerdns`
+     or `/etc/pdns`; `gmysql-host|port|socket|user|password|dbname`; for version 6 `PdnsDBHost`,
+     `PdnsDBUser`, `PdnsDBPassword` and the default name space as the database): `domains(id, name,
+     type, master)` and `records(domain_id, name, type, content, ttl, prio, disabled)` of the
+     domains the settings list, plus the **count** of `cryptokeys` and `domainmetadata` rows per
+     domain, never their content. `gsqlite3`: as the settings sqlite. bind: `named.conf` from
+     `/etc/bind/named.conf` or `/etc/named.conf`, `include` followed four deep under `/etc`, the
+     `directory` option, `zone "N" { file "F"; masters {…}; }` by a small regex; each listed zone's
+     file copied raw, at most 16 MiB.
+  4. **Mail** (`--parts mail`): `/etc/dovecot/dovecot.passwd`, else `/etc/dovecot/dovecot-passwd`,
+     fields 1 and 2 only (address, hash).
+  5. Stage 2 parts: `ftp_users`; `mysql.user` (`User, Host, plugin, authentication_string`) for the
+     users granted on the panel's databases; certificates by the `sslcert` rows under
+     `/var/www/httpd-cert/<owner>/<name>.{crt,key,ca}`; crontabs `/var/spool/cron/crontabs/<user>`
+     or `/var/spool/cron/<user>`; with `--content`: each document root (only when it lies inside the
+     owner's home), each `email.path` maildir, and `mysqldump --single-transaction
+     --skip-lock-tables --routines --triggers --events --hex-blob --default-character-set=utf8mb4`
+     per MySQL database.
+- Rules: every source file opened `O_RDONLY | O_NOATIME | O_NOFOLLOW` (root holds `CAP_FOWNER`),
+  directories walked by descriptor, no link followed, hard links and special files skipped and
+  listed; `subprocess` only through one function whose first argument must be `mysql` or
+  `mysqldump`; the private directory removed in `finally` and on `SIGINT`/`SIGTERM`; output created
+  with `O_EXCL` mode `0600`; stderr prints the counts, the skipped items and the archive's sha256.
+  It never calls `mgrctl` or anything else of the panel, never writes under the panel's tree.
+- Allowlist (hosting flavour; the DNS flavour reads `users` and `domain` and lists its own table
+  names into the manifest): `users(id,name,active,level,home,fullname,uid,gid,shell,parent?,
+  owner?)`, `userprops(users,name,value)` for `name='email'` only, `domain(id,name,name_idn,users,
+  dtype,comment)`, `core_dnssec_domain(*)` names only, `webdomain(id,name,name_idn,docroot,active,
+  users,php,php_mode,php_cgi_version,secure,ssl_cert,ssl_cert_id,redirect_http,redirect_www,hsts,
+  nodejs,python,nginx_proxy,autosubdomain,cgi)`, `webdomain_alias(name,name_idn,webdomain)`,
+  `webdomain_ipaddr(value,webdomain)`, `ipaddr(name)`, `emaildomain(id,name,name_idn,defaction,
+  redirval,active,users)`, `email(id,name,domain,maxsize,path,active)`, `email_alias(name,email)`,
+  `email_forward(name,email)`, `email_responder(email)` count only, `db_server(id,name,type,host)`,
+  `db_assign(id,name,users,db_server)`, `db_cache(db_assign,size)`, `sslcert(id,name,users,
+  valid_after,type,letsencrypt)`, `ftp_users(id,name,home,passwd,hash,active,enabled,users)`,
+  `core_slaveserver(name)`.
+
+### The archive, format `keel-import-mgr5` version 1
+
+An uncompressed POSIX tar (stdlib `tarfile`, format `PAX`). Member names come from a fixed grammar:
+
+```
+panel/<table>.json             {"columns":[…],"rows":[[…],…]}
+dns/pdns/domains.json, dns/pdns/records.json, dns/pdns/signed.json
+dns/bind/index.json            [{"zone","file":"dns/bind/<n>.zone","masters":[…],"type"}]
+dns/bind/<n>.zone              raw bytes
+mail/passwd.json               [{"address","hash"}]
+mysql/users.json               [{"user","host","plugin","hash"}]
+certs/<n>.crt|.key|.ca
+cron/<n>.txt                   with cron/index.json [{"user","file"}]
+content/site/<webdomain id>/…  content/mail/<email id>/…  content/db/<db_assign id>.sql
+keel-import/manifest.json      last member
+```
+
+`manifest.json`: `format`, `version`, `reader` (version string), `createdAt`, `source` (`id` = the
+first 16 hex of sha256 of `/etc/machine-id` and the settings path, `flavour`, `panelVersion` when a
+file states it, `os`), `parts`, `schema` (the columns found per table), `members` (`name`, `size`,
+`sha256`), `skipped` (path and reason).
+
+### Intake on the target
+
+- The drop directory `<data_dir>/import/` (`keel:keel 0700`). The operator puts the file there
+  (`install -o keel -m 0600 old.tar /var/lib/keel/import/`), or uploads it through
+  `import.source.upload` (`upload`, at most 64 MiB, enough for any DNS archive).
+- `import.source.add { name }` names a file of the drop directory, `^[A-Za-z0-9._-]{1,100}$`,
+  never a path, opened with `O_NOFOLLOW`.
+- Parsing limits (refusal before reading further, `import.error.archive` naming the member): the
+  archive ≤ 64 GiB; ≤ 200 000 members; a metadata member (`panel/`, `dns/`, `mail/`, `mysql/`,
+  `certs/`, `cron/`, `keel-import/`) ≤ 64 MiB and ≤ 512 MiB in sum; a zone file ≤ 16 MiB, a line ≤
+  64 KiB; only regular files and directories outside `content/`; inside `content/` also symlinks;
+  no hard link, device, fifo; no absolute name, `..`, NUL, name > 4096 bytes; every member's sha256
+  equals the manifest's; JSON read by `serde_json` from a size-capped reader into typed structs
+  (unknown columns ignored, missing optional columns `None`); strings ≤ 4096 bytes except zone and
+  certificate bytes.
+- The parsed snapshot (metadata only) is kept as typed rows in `import_object`; content stays in the
+  archive until stage 2 stages it.
+
+## 3. Mapping
+
+"Report" names the problem the plan and the run report show for the object. Severities: **blocker**
+(the object is not imported until resolved), **warning** (imported with a change), **info**.
+
+| Source | Keel function | Carried | Not carried, and what the report says |
+|---|---|---|---|
+| user, level 16 | `keel.account.upsert` (origin `import:mgr5:<source id>`, external id = name, kind `user`), `keel.principal.upsert` (login = name, level `user`) | name, full name, active (suspended → `keel.account.suspend`), e-mail from `userprops` → `auth.address.set` | password: warning "new password issued" (D7); quotas, presets, limits: info; a login taken by another origin: blocker, choice skip or rename |
+| user, level 29/30 | none | — | info "administrator of the other panel: not imported; its objects go to the account chosen in options" |
+| user, reseller level (if present) | account of kind `user` under the chosen parent; principal level `reseller`; children under it when `parent`/`owner` exists | tree | warning "tree flattened" when no parent column exists |
+| user (OS side) | `hosting.user.create` (name = source name when it fits `^[a-z][a-z0-9_-]{0,28}$`, else a derived name), `hosting.user.edit` shell | shell: `/bin/bash` or `/bin/sh` → true, `nologin`/`false` → false | another shell: warning; uid/gid: info "new uid" |
+| domain, dtype master | internal `dns.zone.adopt` + `dns.record.create` per record | see §5 | see §5 |
+| domain, dtype slave | `dns.primary.create` (manual, label `import <source id>`, addresses = masters) once per distinct master set, `dns.replica.create` per zone | name, masters | owner: warning "replicas belong to the root account"; TSIG: warning "the master must allow transfers to this host"; no masters found: blocker |
+| DNSSEC (`core_dnssec_domain`, `cryptokeys`) | none | zone unsigned | **blocker on cutover**, not on import: "remove the DS record at the registrar and wait its TTL before changing NS"; keys never read |
+| `core_slaveserver`, `slave_ns` | none | — | info listing the names; Keel secondaries are `dns.secondary.*` |
+| webdomain | `hosting.site.create` (`dnsZone=false`, `letsEncrypt=false`, `root` = docroot relative to the owner's home, `php` = nearest offered version ≥ source, else highest) | domain (ASCII), aliases ≤ 16, root, PHP | apache/mod_php/cgi mode: warning "served by nginx and php-fpm; .htaccess is ignored" (+ count of `.htaccess` files with `--content`); nodejs, python, cgi: warning "not carried"; redirects, HSTS, `nginx_proxy`, custom templates: info "re-create with the configuration editor"; aliases beyond 16 and `autosubdomain`: warning; docroot outside the home: blocker |
+| sslcert / files | `hosting.certificate.upload` | certificate, key, chain | expired: info, skipped; `letsencrypt`: info "request after the DNS switch" (row action calls `hosting.certificate.request`) |
+| emaildomain | internal `hosting.mail.domain.adopt` (no MX/SPF added: the zone carries its own) | name | catch-all (`defaction`, `redirval`): warning; DKIM keys: info "TXT kept, signing not carried" |
+| email | internal `hosting.mail.mailbox.adopt` | local part, quota (`maxsize` MiB → Keel unit), aliases ≤ 16, forwards ≤ 16, hash | responders, filters: warning; hash not carriable: warning "new password issued" |
+| ftp_users | internal `hosting.ftp.adopt` on the site whose root contains `home` | name, directory, hash | home outside every site root: warning "not carried"; hash not carriable: new password |
+| db_assign, type mysql | `hosting.database.create` (name `hp_<user>_<suffix>`, suffix = source name folded to `[a-z0-9]{1,16}`, collisions get a digit) | name (renamed), data (stage 2, `--content`) | warning "renamed X → Y; update the application's configuration"; MyISAM tables: info "dump not transactional" |
+| db_assign, type postgresql | none | — | warning "PostgreSQL is not served by Keel: move with pg_dump to a server you run", with size from `db_cache` |
+| MySQL users | internal `hosting.database.user.adopt` with grants on the mapped databases | name (renamed), hash when `mysql_native_password` (`^\*[0-9A-F]{40}$`) | `caching_sha2_password`, `sha256_password`, `ed25519`, `unix_socket`: new password; host other than `localhost`: info |
+| crontab | none | — | warning listing each line; Keel runs no customer commands |
+| shells, SSH keys, API tokens, 2FA | none | — | info |
+| documents, maildirs, dumps | stage 2 content, §7 | bytes, modes masked `0775`, mtimes | special files and hard links: info listing |
+
+## 4. Passwords and secrets
+
+- **Panel logins.** Principals are created without the source hash. The run generates a password
+  (20 characters from the OS generator, no ambiguous characters) and sets it through
+  `auth.password.set`; option "no password" leaves the principal to `auth.password.reset.request`
+  when an address was carried.
+- **Mailboxes.** Carried from the dovecot passwd file when the hash matches `^\$(1|5|6|y|2[aby])\$`
+  or `^\{ARGON2I?D?\}`; stored as `{CRYPT}<hash>`, which Keel's dovecot passwd-file verifies through
+  crypt(3). `$1$` is carried with warning "weak hash, change the password": losing every mail
+  client's password at cutover is worse than a hash the source already holds. DES crypt, `{PLAIN}`,
+  anything else: new password. The panel's encrypted copy is never read (D7).
+- **FTP.** `pam_pwdfile` verifies any crypt(3) hash: `$1$`, `$5$`, `$6$`, `$y$` carried, else new.
+- **MariaDB users.** `mysql_native_password` hash carried through a new `mariadb.exec` statement
+  `user.adopt` (`IDENTIFIED BY PASSWORD '<hash>'`, the hash checked `^\*[0-9A-F]{40}$` by the agent);
+  else new password.
+- **Adopt functions** take `hash` as a `Secret` field (`x-keel.secret`), so audit and task params
+  mask it; each validates its grammar again before rendering; a later password change replaces it
+  with the module's own scheme.
+- **New secrets reach people once.** `import_secret(run, object, kind, subject, sealed)` sealed by
+  `SecretCipher`; `import.run.secrets { run }` is a `download` that answers a CSV
+  (`kind,subject,login,password`) and deletes the rows in the same transaction, so a second call
+  answers `import.error.secrets_taken`; audit records the call and the count, never values; the task
+  log names subjects only; unread rows are deleted after 7 days by the job `import.secret.prune` and
+  by an undo. The archive of stage 1 contains no secret at all; with `mail`, `ftp`, `db` or `certs`
+  it contains hashes and private keys and is to be handled like a backup (the manual says so, the
+  target deletes it with the source unless kept).
+
+## 5. Zones
+
+- **Names.** Zone and record names go to Keel in ASCII; a non-ASCII label is converted with `idna`
+  (UTS 46, workspace crate) and the plan shows the Unicode form; an invalid one is a blocker.
+- **SOA.** Not carried as a record: Keel renders it from `dns.nameserver` and `dns.hostmaster`.
+  `refresh`, `retry`, `expire`, `minimum` are carried, clamped to the ranges of `dns.zone.create`
+  with warning. A blocker on every zone while `dns.nameserver` is still `localhost`.
+- **Serial.** Not carried: Keel starts its own serial. Info shows the source's. Only Keel
+  secondaries transfer from Keel, so no secondary compares the two.
+- **NS.** Apex NS records are dropped; Keel renders `dns.nameserver` and its secondaries. The plan
+  shows per zone "source NS → Keel NS" as warning "change the delegation at the registrar". NS below
+  the apex (delegations) and their glue are kept. When a source NS name lies inside an imported zone,
+  info "set dns.nameserver to this name and point its A record here to keep the names".
+- **Templates.** `dns.zone.adopt` creates the zone **without** a template (and without the account's
+  default one), because the source's records already are the result of its templates. Source
+  templates are not carried.
+- **Records.** PowerDNS rows: name lowercased, the zone suffix stripped (`@` for the apex), rows
+  outside the zone dropped with warning; `disabled=1` → info, not carried; rows with an empty type
+  (empty non-terminals) skipped silently; MX and SRV priority from `prio`, or from the first field
+  of `content` when `prio` is null; SRV `weight port target`; targets without the trailing dot. Zone
+  files: a bounded RFC 1035 master-file parser (`$ORIGIN`, `$TTL`, blank owner, optional class and
+  TTL, parentheses, quoted strings with escapes, `;` comments); `$INCLUDE` and `$GENERATE` are
+  blockers. TTL outside 60…604800 clamped with warning. TXT with bytes outside printable ASCII:
+  warning, not carried. A CNAME beside other data at one name: warning, the CNAME not carried.
+- **Unsupported types.** Anything but A, AAAA, CNAME, MX, TXT, NS, SRV, CAA (PTR, DS, TLSA, SSHFP,
+  NAPTR, DNAME, LOC, HINFO, SPF, ALIAS, LUA, DNSSEC types…): warning per record, not carried, with
+  name, type and value in the report.
+- **Limits.** The zone and record limits of the target account apply as for any call; the plan reads
+  them through `dns.zone.check` and counts records, so an excess is a blocker in the plan, not a
+  failure in the run.
+- **Re-run.** A zone the import created is updated, not recreated: records the import created and
+  that vanished at the source are deleted (`dns.record.delete`), new ones created, equal ones kept;
+  records added on Keel by hand are never touched. A zone of the same name that the import did not
+  create is a blocker (skip only).
+
+## 6. The module `import`
+
+Crate `products/import` (`keel-import`), module id `import`, requires `task`; named in the
+`modules` of `products/dns/src/lib.rs` and `products/panel/src/lib.rs`; menu node `system/import`.
+Its stage-2 agent operation is class `import` in `deploy/agent.yaml`. `hack/check-deps.sh` gains
+the crate as a module crate.
+
+Tables (one additive migration per stage):
+
+- `import_source`: `id`, `source_key` (the manifest's source id, unique), `flavour`, `label`,
+  `created_at`.
+- `import_snapshot`: `id`, `source_id`, `file`, `sha256`, `size`, `read_at` (manifest), `parts`,
+  `state` (`checking`, `ready`, `failed`), `error`, `counts` jsonb, `created_at`. The newest ready
+  snapshot of a source is its current one.
+- `import_object`: `id`, `source_id`, `kind`, `source_key` (`zone:example.org`, `user:alice`, …),
+  `parent_key`, `payload` jsonb (normalised parameters, no secret), `sealed` (hashes, sealed),
+  `digest`, `choice` (`import`, `skip`, `rename`), `target_name`, `problems` jsonb (`[{severity, key,
+  params}]`), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `gone`),
+  `target_id`, `applied_digest`, `created_by_run`, `state` (`planned`, `applied`, `failed`,
+  `undone`), `error`, `updated_at`. Unique `(source_id, kind, source_key)`.
+- `import_run`: `id`, `source_id`, `snapshot_id`, `task_id`, `kind` (`import`, `undo`), `options`
+  jsonb, `counts` jsonb, `state`, `started_at`, `finished_at`.
+- `import_secret` as §4.
+
+Functions (all `Level::Admin`, `.unowned()`, i18n `import.*` in en and ru):
+
+| Function | Kind | What |
+|---|---|---|
+| `import.reader` | download | the embedded reader |
+| `import.source.upload` | upload | a file into the drop directory |
+| `import.file.options` | options | files of the drop directory |
+| `import.source.check` | action, read | format, manifest, flavour, counts; nothing written (the wizard's validate step, as `note.import.check`) |
+| `import.source.add` | wizard → task | parses the archive, upserts the source, writes the snapshot and the objects, computes the plan |
+| `import.source.list`, `.get`, `.delete` | list, get, action | sources; delete removes rows of `import` and the file, never imported objects |
+| `import.plan.refresh` | action → task | recomputes actions and problems against the current state |
+| `import.object.list` | list, child of a source (scope `source_id`), filters kind/action/severity, export | the plan and, after a run, the report |
+| `import.object.choose` | form | `choice` and `target_name` for one or a group of rows |
+| `import.run` | action → task, resumable, class `import` | applies the plan in order; one object = one call of the internal `import.apply` through the hidden `Caller` (own transaction, as `dns.primary.sync` calls `dns.primary.apply`); checkpoint after each object |
+| `import.apply` | internal write | one object: invokes the owning module's functions; records `target_id`, `applied_digest`, state, problems |
+| `import.run.list`, `.get` | list, get | runs with counts |
+| `import.run.secrets` | download | §4 |
+| `import.run.undo` | action → task, with confirmation | §8 |
+
+Order of a run: accounts and principals → hosting users (waits for `active`, ≤ 2 min, through
+`hosting.user.get`) → databases and their users → sites → certificates → mail domains → mailboxes →
+FTP → zones with records → slave zones → content (stage 2). A failed object fails its children with
+the parent's error and the run goes on. Parts the installation lacks (no `hosting.*` functions, no
+`dns.*`, no feature `dns.secondary`) are `not_carried` with info "needs KeelPanel/KeelDNS here"; on
+two installations the same archive is imported on each, panel side first. On a panel installation
+whose DNS is a neighbour, zones are imported on the neighbour.
+
+## 7. Content (stage 2)
+
+1. The `keel` process re-serialises the members of one object (`content/site/<id>/`,
+   `content/mail/<id>/`) into a staged tar `<data_dir>/import/<run>/<object>.tar`, keeping regular
+   files, directories and symlinks whose target is relative and does not climb out of the object,
+   modes masked to `0775`; refusing everything else with a listed info. Free space is checked first
+   (2.2 × the content size, `import.error.space`).
+2. The agent operation `import.unpack { object, uid, dest }` of class `import` copies the staged file
+   into a root-only directory while hashing it, as `hosting.backup.unpack` does, then runs
+   `keel agent-exec --uid <owner>` with a hidden worker that reads the tar from stdin and writes under
+   `dest` (a home-relative path checked like `host.home.*`): openat by descriptor, `O_NOFOLLOW`, no
+   write through a link. Because the worker runs as the owner, a hostile archive can do nothing the
+   owner could not. Maildirs go to the owner of the maildirs the way `hosting.backup` restores them.
+   Re-run: files overwritten or added, nothing deleted; maildir messages merged by the unique part of
+   the name before `:2,`, so flags changed on the source do not duplicate messages.
+3. Dumps: the agent creates the database's own user first (`user.adopt` with a temporary random
+   password the agent alone holds), loads the dump as that user (`mariadb --sandbox
+   --database=<db>`, rights on that database only: no `FILE`, `SUPER`, grant option), rewriting
+   `DEFINER=<anything>` inside versioned comments to `DEFINER=CURRENT_USER` on the stream, then sets
+   the carried hash or the new password. On a re-run the database is replaced only when the option
+   "replace databases" is set (the final sync).
+
+## 8. Flow for the administrator
+
+CLI first; screens through the existing renderers in the same steps (descriptors, no custom view).
+
+1. **Read.** On the target: `keel ctl import.reader > read-mgr5.py` (or `/opt/keel/current/share/import/`).
+   `ssh root@old 'python3 - --parts dns' < read-mgr5.py > /var/lib/keel/import/old.tar`, `chown keel`.
+2. **Check and plan.** `keel ctl import.source.add name=old.tar` → task; `keel ctl import.object.list
+   source=<id>`. Nothing outside `import_*` is written.
+3. **Choose.** `import.object.choose` skips or renames; `import.plan.refresh` after changing
+   something on Keel.
+4. **Import.** `keel ctl import.run source=<id> parts='["dns"]'` → task with progress (`object n of
+   N`, its name); cancellation at the next object; a resume continues after the checkpoint.
+5. **Report.** `import.object.list` filtered by run; `keel ctl import.run.secrets run=<id> >
+   secrets.csv` once.
+6. **Repeat.** A new archive of the same source attaches to it by source id; objects are matched by
+   key: `unchanged` (equal digest) skipped, `update` applied through edit/delete functions on what
+   the import created, `gone` reported and left in place. A partial run is repeated the same way:
+   failed and unapplied objects are retried, applied ones skipped.
+7. **Undo.** `import.run.undo run=<id>`: in reverse order deletes, through the modules' delete
+   functions, the objects that run created and that still exist; accounts the run created are
+   deleted with `keel.account.delete`, which removes everything in them, objects added by hand
+   included; the confirmation names the counts. Updates of a re-run are not reverted (said in the
+   confirmation). Unread secrets of the run are deleted.
+
+**Cutover, DNS only (stage 1).** Import; compare answers (`hack/import-compare.sh old new <zone…>`:
+`dig +norec` of every name and type of the plan against both servers); resolve DNSSEC blockers (DS
+removed at the registrar, wait its TTL); change NS at the registrar; keep the source unchanged for
+twice the parent's NS TTL, re-reading and re-importing if anything changed there; retire the source.
+
+**Cutover, hosting (stage 2).** Two days before: lower TTLs to 300 on the source (in the other panel;
+the report lists each zone's largest TTL). Day −1: read with `--content`, import, test sites with a
+hosts entry. Day 0: freeze the source, read again with `--content`, run with "replace databases" and
+the address rewrite (each source address → this host's, applied to A and AAAA values; SPF text is
+reported, not edited); switch NS or the A/MX records; after the old TTL, read `--parts mail
+--content` once more and run (merge); retire the source.
+
+### Screens (mock-up for the owner before the frontend is touched)
+
+```
+System › Import                                              [ Add archive ]
+ Source        Kind      Read at          Objects  Problems     Last run
+ old-panel     hosting   23.12 10:41      186      3 ■  12 ▲    applied 23.12 11:02
+                                                    row: Plan · Runs · Delete
+
+Add archive (wizard)
+ 1 Get the archive   text: the two command lines with a copy button, sha256 of the reader
+                     ( ) upload a file   ( ) a file in /var/lib/keel/import  [select]
+                     → validate: format, flavour, counts
+ 2 Options           Parts [x] DNS [ ] users [ ] sites [ ] mail [ ] databases [ ] FTP [ ] certificates
+                     Accounts (•) one per user of the other panel, under [root ▾]  ( ) all into [▾]
+                     Logins (•) new password  ( ) no password  ( ) do not create
+                     Addresses  [source address] → [this host's address]  (+)
+
+old-panel › Plan                            [ Import ]  [ Re-plan ]   filters: kind · action · severity
+ Kind     Source            Keel              Action     Problems
+ zone     example.org       example.org       create     ▲ NS ns1.old.net → ns1.keel.example
+ record   _sip._tcp SRV …   —                 create
+ record   @ PTR …           —                 not carried ▲ type PTR is not supported
+ zone     shop.example      —                 blocked    ■ zone exists in another account
+ login    alice             alice-1           create     ▲ renamed · new password
+                                                    row: Skip · Include · Rename
+ Import → progress modal: "Zone example.org (12 of 40)"
+
+old-panel › Runs › 23.12 11:02 (Report)     [ Download new passwords (once) ]  [ Undo this run ]
+ Severity  Object             Outcome   Message                                   [ Export CSV ]
+```
+
+Renderers: list with child navigation and scope (as records under a zone), wizard with a validate
+step (as `note.import`), form for `choose`, action with `ScreenResult::Task` (progress modal),
+`download` actions, list export. No custom view.
+
+## 9. Stages and briefs
+
+Briefs within a stage name what they wait for; those without a wait run in parallel. `dns-zones` is
+being edited by another stream: brief S1.4 starts after that stream lands.
+
+### Stage 1 — DNS from both flavours (0.6.0)
+
+**S1.1 Fixtures.** coder-pro, high. Goal: synthetic sources for every test. Touches
+`products/import/tests/fixtures/` (new): `build.py` writes, under a given directory, a fake `/`:
+`usr/local/mgr5/etc/` with a hosting-flavour sqlite in WAL mode (the tables and columns of §2, 3
+users, 6 zones of which 1 slave and 1 signed, an IDN zone, 2 mail domains, rows with secret columns
+filled with marked garbage `SECRET-…`), a DNS-flavour-5 sqlite, `etc/bind/named.conf` with includes
+and zone files (every supported and some unsupported types, `$ORIGIN`, parentheses, a `$INCLUDE` zone),
+`etc/powerdns/pdns.conf`, `etc/dovecot/dovecot.passwd`, and canned `mysql --batch` answers with a
+`mysql` shim for the PowerDNS and version-6 variants; no real names, `example.*` only. Acceptance:
+`python3 build.py /tmp/x` is deterministic (two runs hash alike); `hack/check-vocabulary.sh` green.
+
+**S1.2 Reader, DNS parts.** coder-opus, high (root on a foreign production machine; must not leak
+or write). Waits for S1.1. Touches `products/import/reader/read-mgr5.py`,
+`products/import/reader/test_reader.py`, `hack/check-import-reader.sh`, `.github/workflows/ci.yml`
+(one step). Recipe: §2, parts `dns` and `mail`. Acceptance: tests
+`the_archive_of_each_flavour_lists_every_zone_and_owner`, `no_secret_column_reaches_the_archive`
+(no `SECRET-` byte in the output), `the_source_tree_is_unchanged` (hash and mtime of every fixture
+file, `-shm` included, before and after), `only_mysql_and_mysqldump_are_executed`,
+`a_wal_copy_changing_between_reads_is_retried`, `stdout_mode_writes_no_file`,
+`links_hard_links_and_special_files_are_skipped_and_listed`,
+`the_script_uses_nothing_newer_than_python_3_6` (an `ast` check: no walrus, no `dataclasses`, no
+`from __future__ import annotations`); ≤ 600 lines. Check: `hack/check-import-reader.sh`.
+
+**S1.3 Archive and snapshot parser.** coder-opus, high (untrusted input). Parallel with S1.2 (the
+format is §2). Touches `products/import/` (new crate: `Cargo.toml`, `src/archive.rs`,
+`src/snapshot.rs`, `src/fuzz.rs`), workspace `Cargo.toml`, `hack/check-deps.sh`. Recipe: tar walk
+with the limits of §2, digests against the manifest, typed rows per table and per DNS source.
+Acceptance: `an_archive_with_a_climbing_name_a_link_or_a_device_is_refused`,
+`a_member_over_its_limit_is_refused_before_it_is_read`, `a_digest_mismatch_names_the_member`,
+`missing_optional_columns_read_as_none_and_unknown_ones_are_ignored`, a bounded proptest that no
+input panics or allocates past the limits. Check: `cargo test -p keel-import --features fuzz`, clippy.
+
+**S1.4 Zone normaliser.** coder-opus, high. Parallel with S1.2 and S1.3. Touches
+`products/import/src/zone/` (`master.rs`, `pdns.rs`, `normalise.rs`, `fuzz.rs`). Recipe: §5 into
+`PlannedZone { name, unicode, soa, records, problems }`. Acceptance:
+`apex_ns_and_soa_are_replaced_and_delegations_kept`, `relative_and_absolute_targets_lose_the_origin`,
+`unsupported_types_are_listed_with_their_values`, `ttl_out_of_range_is_clamped_with_a_warning`,
+`include_and_generate_block_the_zone`, `an_idn_label_becomes_ascii`,
+`mx_priority_comes_from_prio_or_from_content`, `a_cname_beside_data_is_not_carried`, proptest of the
+master-file parser (no panic, bounded). Check: `cargo test -p keel-import --features fuzz`.
+
+**S1.5 `dns.zone.adopt`.** coder-pro, high. Waits for the stream now in `dns-zones`. Touches
+`products/dns/crates/dns-zones/src/functions.rs`, `src/lib.rs`, `products/dns/tests/dns/zones.rs`.
+Recipe: an internal sibling of `dns.zone.create` with the same checks and limit and no template, not
+even the account default. Acceptance: `an_adopted_zone_has_no_template_records`,
+`adopt_refuses_what_create_refuses`, `adopt_is_not_callable_over_http`. Check: `cargo test -p keel-dns`.
+
+**S1.6 The module, plan side.** coder-pro, high. Waits for S1.3 and S1.4. Touches
+`products/import/src/{lib,functions,plan,migrations}`, `products/import/i18n/`, the `modules` of
+`products/dns/src/lib.rs` and `products/panel/src/lib.rs`, `contracts/dump` (regenerated),
+`products/import/tests/`. Recipe: tables of §6; `import.reader`, `.source.upload`, `.file.options`,
+`.source.check`, `.source.add`, `.source.list|get|delete`, `.plan.refresh`, `.object.list`,
+`.object.choose`; DNS-part planning (accounts, principals, zones, records, slave zones) with the
+problems of §3 and §5 using `dns.zone.check`, `dns.zone.claim`, `keel.principal.list`. Acceptance:
+`each_flavour_plans_every_zone_with_its_owner`, `a_zone_of_another_account_is_blocked`,
+`a_login_taken_elsewhere_is_blocked_until_renamed_or_skipped`,
+`the_plan_writes_nothing_outside_its_own_tables`,
+`localhost_as_nameserver_blocks_every_zone`, `a_second_archive_of_the_source_marks_unchanged_updated_and_gone`,
+`a_dns_only_installation_marks_hosting_parts_not_carried`, descriptors snapshot updated. Check:
+`cargo test -p keel-import`, `hack/descriptors.sh`.
+
+**S1.7 The module, run side.** coder-pro, high. Waits for S1.5 and S1.6. Touches
+`products/import/src/{run,apply,undo}.rs`, tests. Recipe: `import.run`, `import.apply`,
+`import.run.list|get`, `import.run.undo` as §6 and §8, DNS parts only. Acceptance:
+`a_run_creates_accounts_principals_zones_and_records_through_the_modules`,
+`a_record_refused_by_dns_record_create_fails_alone`, `a_resumed_run_skips_what_it_applied`,
+`a_re_run_updates_records_it_created_and_leaves_hand_made_ones`,
+`slave_zones_become_replicas_of_a_manual_primary`, `undo_removes_what_the_run_created`,
+`a_cancelled_run_stops_at_the_next_object`. Check: `cargo test -p keel-import`.
+
+**S1.8 Secrets.** coder-opus, high. Waits for S1.6; parallel with S1.7. Touches
+`products/import/src/secret.rs`, the job `import.secret.prune`, tests. Recipe: §4 for principals.
+Acceptance: `new_passwords_are_answered_once`, `no_password_reaches_the_audit_the_task_log_or_the_task_row`,
+`unread_secrets_expire_after_seven_days`, `undo_deletes_the_runs_secrets`. Check: `cargo test -p keel-import`.
+
+**S1.9 Delivery and manual.** coder, high (mechanics). Waits for S1.2. Touches `hack/release.py`
+(add `share/import/read-mgr5.py` to the archive), `docs/operator/README.md` (section "Import from
+another panel": commands of §8, the stage-1 cutover), `hack/import-compare.sh`. Acceptance:
+`hack/check-release.sh` lists the file; `hack/check-docs.sh` and the vocabulary check green.
+
+**S1.10 Proof.** Operator-run by the coordinator. `hack/import-vm.sh` (coder-pro): a source VM with
+PowerDNS and bind fed from the S1.1 fixture, a Keel VM with `--product dns`; read over ssh, add,
+run, compare with `hack/import-compare.sh`, undo. Then the real server, read only:
+`ssh root@<real> 'python3 - --parts dns,mail' < read-mgr5.py > real.tar`, with before/after: `find
+/usr/local/mgr5 /etc -newer <stamp>` empty, the panel's login page answering during the read, no
+`mgrctl` process; import into a test installation; 14 zones planned, PostgreSQL databases and the
+mailbox listed as not in this stage; compare answers of all 14 zones. The archive is deleted after.
+
+Design document: the coordinator turns this file into `docs/design/12-import.md` and plan steps
+(not code).
+
+### Stage 2 — hosting (0.7.0)
+
+**S2.1 Reader, hosting parts and content.** coder-opus, high. Parts `users,web,mail,db,ftp,certs,cron`
+and `--content` (§2). Acceptance adds `a_docroot_outside_the_home_is_skipped`,
+`a_dump_runs_in_one_consistent_snapshot`, `private_keys_are_read_only_with_certs`.
+
+**S2.2 Hosting snapshot and planner.** coder-pro, high. Waits for S2.1 format only. The rows of §3
+into plan objects with renames (hosting users, databases) and problems.
+
+**S2.3a Mail and FTP adopt.** coder-opus, xhigh (foreign hashes rendered into files daemons read as
+root). `hosting.mail.domain.adopt`, `hosting.mail.mailbox.adopt`, `hosting.ftp.adopt` with the grammar
+of §4. Touches `products/panel/crates/hosting-mail/`, `hosting-ftp/`, `products/panel/tests/panel/`.
+Acceptance: `a_carried_hash_logs_in_through_dovecot` (VM), `a_hash_outside_the_grammar_is_refused`,
+`an_adopted_mail_domain_adds_no_record`. Parallel with S2.3b.
+
+**S2.3b MariaDB adopt.** coder-opus, xhigh (agent). `mariadb.exec` statement `user.adopt`,
+`hosting.database.user.adopt`. Touches `crates/host-agent/`, `products/panel/crates/hosting-db/`.
+
+**S2.4 Hosting apply.** coder-pro, high. Waits for S2.2, S2.3a, S2.3b. Order and waits of §6.
+
+**S2.5 Content.** coder-opus, xhigh (privileges). Waits for S2.4. Staging, `import.unpack`, the
+worker, dump load, maildir merge (§7), `deploy/agent.yaml` class `import`.
+
+**S2.6 Cutover options and proof.** coder-pro, high. "Replace databases", the address rewrite, the
+"request certificates" row action, `hack/import-vm.sh` with a site, a database, a mailbox and an FTP
+login; then the real server's mailbox.
+
+## 10. Testing
+
+- Synthetic sources only (S1.1), committed as a builder, never as copies of a real server. The reader
+  is tested on them through `--root`; the Rust side is tested on archives the reader writes from
+  them, so the format is proved end to end in CI.
+- Per-rule tests as named above; property tests for the two parsers.
+- One manual proof per stage against the real server, read only, with the before/after checks of
+  S1.10.
+
+## 11. Risks
+
+- **Formats of the source are partly unverified** (below). The reader is tolerant (allowlist ∩ actual
+  columns, schema in the manifest); the planner turns an unknown shape into a blocker naming the
+  table, never into a guess.
+- **Binary size.** `hack/size-cap` leaves about 0.3 MB; the module, the tar walk and the parsers are
+  measured at S1.7. If over, the cap needs raising, which the owner decides.
+- **Reading a live sqlite** without touching it relies on two equal copies; a busy panel may need a
+  quiet minute.
+- **Long transactions are avoided** by one object per call; a zone of 10 000 records is one call.
+- **Undo deletes whole accounts** the run created; the confirmation says so.
+- **PowerDNS general query log**, if enabled on the source, records the reader's queries; the manual
+  says so.
+
+## 12. Unverified facts about the source
+
+Verified in the vendor's public documentation: the settings sqlite under `/usr/local/mgr5/etc/`; the
+optional switch of the hosting panel's settings to MySQL from 6.79.0, recorded in
+`etc/<panel>.conf.d/db.conf`, database name likely `<panel>`; levels 30, 29, 16; the tables and most
+columns listed in §2 (`ftp_users` with `passwd` and `hash`); `docroot` as a full path; certificates as
+`/var/www/httpd-cert/<user>/<name>.crt|.key|.ca|.crtca`; the dovecot passwd file
+`/etc/dovecot/dovecot.passwd` (another page says `dovecot-passwd`) read with `scheme=CRYPT`; the
+DNS panel 6 in its own directory under `/opt`, settings in MySQL `dnsmgr`, connection keys `DBHost`,
+`DBUser`, `DBPassword`, `DBName`, PowerDNS keys `PdnsDBHost`, `PdnsDBUser`, `PdnsDBPassword`,
+`DefViewName`, records in one MySQL database per name space.
+
+Unverified, to be settled by the fixture review and the S1.10 proof:
+
+1. Tables and columns of the DNS panel 5 sqlite and of the DNS panel 6 MySQL (users, zones, owners).
+2. Parameter names inside the hosting panel's `db.conf`.
+3. How `email.password` is encrypted (344 base64 characters suggest RSA-2048) — irrelevant to the
+   design, which never reads it.
+4. Which crypt scheme the dovecot passwd file holds in practice, and whether exim reads its own
+   `/etc/exim4/passwd` with the same hash.
+5. Which of `ftp_users.passwd` and `.hash` holds the crypt hash, and which FTP daemon reads it.
+6. `name` versus `name_idn` (assumed: `name` ASCII, `name_idn` Unicode).
+7. The value of a reseller level, and a parent column, in the editions that have resellers.
+8. Where bind zone files live when the hosting panel uses bind (the reader reads `named.conf`
+   instead of assuming).
+9. The layout of maildirs (the reader takes `email.path`).
+10. That `python3` exists on a typical source (Debian 12/13 with the panel; EL 8 has
+    `/usr/libexec/platform-python` 3.6).
+
+## Noted nearby (not part of this design)
+
+- `hosting.mail.domain.create` adds `v=spf1 …` through `DnsProvider::add_records` without looking
+  for an SPF already in the zone; a zone that has one ends with two, which is an SPF `permerror`.
