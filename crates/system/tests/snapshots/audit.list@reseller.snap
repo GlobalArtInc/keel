@@ -173,22 +173,6 @@ info:
         "sortable": true
       },
       {
-        "key": "principalId",
-        "type": "text"
-      },
-      {
-        "key": "actorLogin",
-        "type": "text"
-      },
-      {
-        "key": "via",
-        "type": "text"
-      },
-      {
-        "key": "ip",
-        "type": "text"
-      },
-      {
         "key": "subject",
         "type": "text"
       },
@@ -209,6 +193,22 @@ info:
       },
       {
         "key": "errorKey",
+        "type": "text"
+      },
+      {
+        "key": "ip",
+        "type": "text"
+      },
+      {
+        "key": "via",
+        "type": "text"
+      },
+      {
+        "key": "actorLogin",
+        "type": "text"
+      },
+      {
+        "key": "principalId",
         "type": "text"
       },
       {

@@ -104,14 +104,14 @@ pub fn list() -> FunctionDef {
                     .sortable()
                     .filter_options(["session", "su"]),
             )
+            .column(Column::new("current", ColumnType::Boolean))
             .column(Column::new("ip", ColumnType::Text).sortable().primary())
             .column(Column::new("userAgent", ColumnType::Text))
-            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .column(Column::new("idleUntil", ColumnType::Datetime).sortable())
+            .column(Column::new("revokedAt", ColumnType::Datetime).sortable())
+            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .column(Column::new("absoluteUntil", ColumnType::Datetime).sortable())
             .column(Column::new("actor", ColumnType::Text))
-            .column(Column::new("current", ColumnType::Boolean))
-            .column(Column::new("revokedAt", ColumnType::Datetime).sortable())
             .action(
                 Action::new("revoke", ActionRole::Button)
                     .function("auth.session.revoke")

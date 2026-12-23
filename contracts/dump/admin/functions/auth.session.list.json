@@ -130,6 +130,10 @@
         }
       },
       {
+        "key": "current",
+        "type": "boolean"
+      },
+      {
         "key": "ip",
         "type": "text",
         "sortable": true,
@@ -140,12 +144,17 @@
         "type": "text"
       },
       {
-        "key": "createdAt",
+        "key": "idleUntil",
         "type": "datetime",
         "sortable": true
       },
       {
-        "key": "idleUntil",
+        "key": "revokedAt",
+        "type": "datetime",
+        "sortable": true
+      },
+      {
+        "key": "createdAt",
         "type": "datetime",
         "sortable": true
       },
@@ -157,15 +166,6 @@
       {
         "key": "actor",
         "type": "text"
-      },
-      {
-        "key": "current",
-        "type": "boolean"
-      },
-      {
-        "key": "revokedAt",
-        "type": "datetime",
-        "sortable": true
       }
     ],
     "actions": [

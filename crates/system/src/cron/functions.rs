@@ -206,16 +206,16 @@ pub fn job_list() -> FunctionDef {
         .ui(List::new("cron.job.list.title")
             .search(["id", "module"])
             .column(Column::new("id", ColumnType::Text).sortable().primary())
-            .column(Column::new("module", ColumnType::Text).sortable())
-            .column(Column::new("schedule", ColumnType::Text))
-            .column(Column::new("effective", ColumnType::Text))
+            .column(Column::new("nextRunAt", ColumnType::Datetime).sortable())
             .column(Column::new("lastRunAt", ColumnType::Datetime).sortable())
             .column(
                 Column::new("lastOutcome", ColumnType::Status)
                     .map(outcome_tones())
                     .filter_options(outcomes.iter().copied()),
             )
-            .column(Column::new("nextRunAt", ColumnType::Datetime).sortable())
+            .column(Column::new("effective", ColumnType::Text))
+            .column(Column::new("schedule", ColumnType::Text))
+            .column(Column::new("module", ColumnType::Text).sortable())
             .action(
                 Action::new("run", ActionRole::Button)
                     .function(JOB_RUN)

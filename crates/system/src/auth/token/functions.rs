@@ -74,11 +74,11 @@ pub fn list() -> FunctionDef {
                     .sortable()
                     .filter_options(["service", "user", "reseller", "admin"]),
             )
+            .column(Column::new("expiresAt", ColumnType::Datetime).sortable())
+            .column(Column::new("revokedAt", ColumnType::Datetime).sortable())
+            .column(Column::new("lastUsedAt", ColumnType::Datetime).sortable())
             .column(Column::new("scope", ColumnType::Text))
             .column(Column::new("ipAllow", ColumnType::Text))
-            .column(Column::new("expiresAt", ColumnType::Datetime).sortable())
-            .column(Column::new("lastUsedAt", ColumnType::Datetime).sortable())
-            .column(Column::new("revokedAt", ColumnType::Datetime).sortable())
             .action(
                 Action::new("create", ActionRole::New)
                     .screen("auth.token.create")

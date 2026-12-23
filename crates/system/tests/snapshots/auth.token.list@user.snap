@@ -164,15 +164,12 @@ info:
         }
       },
       {
-        "key": "scope",
-        "type": "text"
-      },
-      {
-        "key": "ipAllow",
-        "type": "text"
-      },
-      {
         "key": "expiresAt",
+        "type": "datetime",
+        "sortable": true
+      },
+      {
+        "key": "revokedAt",
         "type": "datetime",
         "sortable": true
       },
@@ -182,9 +179,12 @@ info:
         "sortable": true
       },
       {
-        "key": "revokedAt",
-        "type": "datetime",
-        "sortable": true
+        "key": "scope",
+        "type": "text"
+      },
+      {
+        "key": "ipAllow",
+        "type": "text"
       }
     ],
     "actions": [

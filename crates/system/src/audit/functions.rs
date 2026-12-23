@@ -28,10 +28,6 @@ pub fn list() -> FunctionDef {
                     .primary(),
             )
             .column(Column::new("principalLogin", ColumnType::Text).sortable())
-            .column(Column::new("principalId", ColumnType::Text))
-            .column(Column::new("actorLogin", ColumnType::Text))
-            .column(Column::new("via", ColumnType::Text))
-            .column(Column::new("ip", ColumnType::Text))
             .column(Column::new("subject", ColumnType::Text))
             .column(
                 Column::new("status", ColumnType::Status)
@@ -43,6 +39,10 @@ pub fn list() -> FunctionDef {
                     .filter_options([STATUS_COMMITTED, STATUS_FAILED]),
             )
             .column(Column::new("errorKey", ColumnType::Text))
+            .column(Column::new("ip", ColumnType::Text))
+            .column(Column::new("via", ColumnType::Text))
+            .column(Column::new("actorLogin", ColumnType::Text))
+            .column(Column::new("principalId", ColumnType::Text))
             .column(Column::new("elapsedMs", ColumnType::Number).sortable())
             .column(Column::new("requestId", ColumnType::Text))
             .empty("audit.empty", None))

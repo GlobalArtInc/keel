@@ -112,17 +112,9 @@
         "primary": true
       },
       {
-        "key": "module",
-        "type": "text",
+        "key": "nextRunAt",
+        "type": "datetime",
         "sortable": true
-      },
-      {
-        "key": "schedule",
-        "type": "text"
-      },
-      {
-        "key": "effective",
-        "type": "text"
       },
       {
         "key": "lastRunAt",
@@ -150,8 +142,16 @@
         }
       },
       {
-        "key": "nextRunAt",
-        "type": "datetime",
+        "key": "effective",
+        "type": "text"
+      },
+      {
+        "key": "schedule",
+        "type": "text"
+      },
+      {
+        "key": "module",
+        "type": "text",
         "sortable": true
       }
     ],
