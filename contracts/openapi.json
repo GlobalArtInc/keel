@@ -16179,6 +16179,141 @@
         }
       }
     },
+    "/api/v1/x/import/run.secrets": {
+      "get": {
+        "tags": [
+          "import"
+        ],
+        "x-keel": {
+          "kind": "download",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          },
+          "result": {
+            "title": "DownloadFile",
+            "type": "object",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "contentType": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentType"
+            ]
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file is streamed under Content-Type and Content-Disposition; the metadata of the result schema names it.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "import.run.secrets.get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "The parameters as one JSON object; bare pairs of the query are accepted instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "ImportSecretsOf",
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "source"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "import"
+        ],
+        "x-keel": {
+          "kind": "download",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          },
+          "result": {
+            "title": "DownloadFile",
+            "type": "object",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "contentType": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentType"
+            ]
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file is streamed under Content-Type and Content-Disposition; the metadata of the result schema names it.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "import.run.secrets",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ImportSecretsOf",
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "source"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/call/import.source.add": {
       "post": {
         "operationId": "import.source.add",

@@ -231,14 +231,41 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
 - **Adopt functions** take `hash` as a `Secret` field (`x-keel.secret`), so audit and task params
   mask it; each validates its grammar again before rendering; a later password change replaces it
   with the module's own scheme.
-- **New secrets reach people once.** `import_secret(run, object, kind, subject, sealed)` sealed by
-  `SecretCipher`; `import.run.secrets { run }` is a `download` that answers a CSV
-  (`kind,subject,login,password`) and deletes the rows in the same transaction, so a second call
-  answers `import.error.secrets_taken`; audit records the call and the count, never values; the task
-  log names subjects only; unread rows are deleted after 7 days by the job `import.secret.prune` and
-  by an undo. The archive of stage 1 contains no secret at all; with `mail`, `ftp`, `db` or `certs`
-  it contains hashes and private keys and is to be handled like a backup (the manual says so, the
-  target deletes it with the source unless kept).
+- **New secrets reach people once.** `secret::issue(call, run, object, kind, subject)` draws 20
+  characters from the generator of the operating system (letters and digits without `0 O 1 l I`,
+  at least one digit, one capital and one small letter; the password rules of Keel take it unless
+  an administrator raised `auth.password.min_length` above 20, and then the owning module refuses
+  the password and the run reports that object as failed), seals them with `SecretCipher` and
+  writes one row `import_secret(run, object, kind, subject, login, sealed, created_at)` in the
+  caller's transaction: an object that rolls back leaves no row. `login` is the object's
+  `planned_name` at that moment; the run and the object must belong to one source. A new row for
+  the same object, kind and subject replaces an unread older one. The value comes back as a
+  `Secret`, which prints `***`.
+- `import.run.secrets { source }` is a `download` (admin, unowned) of a CSV
+  `kind,subject,login,password` with every unread row of the source, named `<label>-passwords.csv`
+  where every character of the label outside `[A-Za-z0-9._-]` becomes `_`; downloads answer
+  `Cache-Control: no-store`. The client of the panel downloads it by POST; a GET has to name the id
+  of the source. Cells are quoted as the list export quotes them (RFC 4180). The list export has no
+  rule for a cell that starts like a formula, so here a cell that starts with `=`, `+`, `-`, `@`, a
+  tab or a carriage return gets a leading apostrophe. The download runs in read
+  mode and refuses a read-only token (`keel.error.token_read_only`) before it reads anything.
+  Order: read the rows, open each and build the whole body; then the internal write
+  `import.secret.take { source, secrets }`, through the hidden `Caller`, locks the rows in id order
+  and deletes them, all or none: when one of them is gone it answers `import.error.secrets_taken`
+  and deletes nothing. Two calls at the same time therefore never both get a row, and a failure
+  before the body is built loses nothing; a failure after the take (the connection drops while the
+  file is sent) loses the rows, and the logins need new passwords. Nothing unread: conflict
+  `import.error.secrets_taken`.
+- The audit has a row of `import.run.secrets` and a row of `import.secret.take` per download, both
+  with the source as subject and the administrator as principal; the take lists the ids of the
+  rows it deleted, never a value. The task log names subjects only.
+- A row older than 7 days is never answered; the job `import.secret.prune` (minute 35 of every
+  hour) calls the internal function of that name, which deletes such rows. An undo deletes the
+  unread rows of its run; deleting the source deletes its rows through the foreign keys of
+  `import_run` and `import_object`.
+- The archive of stage 1 contains no secret at all; with `mail`, `ftp`, `db` or `certs` it contains
+  hashes and private keys and is to be handled like a backup (the manual says so, the target
+  deletes it with the source unless kept).
 
 ## 5. Zones
 
@@ -282,7 +309,8 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
 
 ## 6. The module `import`
 
-Crate `products/import` (`keel-import`), module id `import`, requires `task`; named in the
+Crate `products/import` (`keel-import`), module id `import`, requires `task` and `cron` (the one
+crate beside the facade `keel` it depends on is `keel-system` with feature `cron`); named in the
 `modules` of `products/dns/src/lib.rs` and `products/panel/src/lib.rs`; menu node `system/import`.
 Its stage-2 agent operation is class `import` in `deploy/agent.yaml`. `hack/check-deps.sh` gains
 the crate as a module crate.
@@ -392,7 +420,7 @@ CLI first; screens through the existing renderers in the same steps (descriptors
    something on Keel.
 4. **Import.** `keel ctl import.run source=<id> parts='["dns"]'` → task with progress (`object n of
    N`, its name); cancellation at the next object; a resume continues after the checkpoint.
-5. **Report.** `import.object.list` filtered by run; `keel ctl import.run.secrets run=<id> >
+5. **Report.** `import.object.list` filtered by run; `keel ctl import.run.secrets source=<id> >
    secrets.csv` once.
 6. **Repeat.** A new archive of the same source attaches to it by source id; objects are matched by
    key: `unchanged` (equal digest) skipped, `update` applied through edit/delete functions on what
@@ -529,8 +557,12 @@ problems of §3 and §5 using `dns.zone.list`, `dns.replica.list`, the internal 
 
 **S1.8 Secrets.** coder-opus, high. Waits for S1.6; parallel with S1.7. Touches
 `products/import/src/secret.rs`, the job `import.secret.prune`, tests. Recipe: §4 for principals.
-Acceptance: `new_passwords_are_answered_once`, `no_password_reaches_the_audit_the_task_log_or_the_task_row`,
-`unread_secrets_expire_after_seven_days`, `undo_deletes_the_runs_secrets`. Check: `cargo test -p keel-import`.
+Acceptance: `new_passwords_are_answered_once`,
+`no_password_reaches_the_audit_the_task_log_or_the_event_stream`,
+`unread_secrets_expire_after_seven_days`, `a_rolled_back_object_leaves_no_secret`,
+`a_read_only_token_is_refused`, `a_formula_in_a_name_is_defused`,
+`deleting_the_source_deletes_its_secrets`, `an_issued_password_passes_the_policy_of_auth_password_set`;
+`undo_deletes_the_runs_secrets` goes with the undo of S1.7. Check: `cargo test -p keel-import`.
 
 **S1.9 Delivery and manual.** coder, high (mechanics). Waits for S1.2. Touches `hack/release.py`
 (add `share/import/read-mgr5.py` to the archive), `docs/operator/README.md` (section "Import from

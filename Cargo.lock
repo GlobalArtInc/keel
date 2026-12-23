@@ -2571,6 +2571,7 @@ dependencies = [
  "keel-system",
  "keel-testkit",
  "proptest",
+ "rand 0.10.2",
  "regex",
  "rustix",
  "serde",

@@ -5,4 +5,5 @@ mod objects;
 mod plan;
 mod problems;
 mod rules;
+mod secret;
 mod support;

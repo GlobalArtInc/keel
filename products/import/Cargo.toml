@@ -15,7 +15,9 @@ fuzz = ["dep:proptest"]
 base64 = { workspace = true }
 idna = { workspace = true }
 keel = { workspace = true }
+keel-system = { workspace = true, features = ["cron"] }
 proptest = { workspace = true, optional = true }
+rand = { workspace = true }
 regex = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 serde = { workspace = true }
@@ -27,6 +29,6 @@ thiserror = { workspace = true }
 [dev-dependencies]
 keel-dns = { workspace = true }
 keel-import = { workspace = true, features = ["fuzz"] }
-keel-system = { workspace = true, features = ["audit", "tasks", "cron", "notify", "stats"] }
+keel-system = { workspace = true, features = ["audit", "auth", "settings", "tasks", "cron", "notify", "stats"] }
 keel-testkit = { workspace = true }
 tempfile = { workspace = true }

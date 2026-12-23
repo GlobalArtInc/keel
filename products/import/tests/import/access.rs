@@ -3,7 +3,7 @@ use keel_testkit::{Who, tokio};
 
 use crate::support::{boot, data};
 
-const FUNCTIONS: [&str; 12] = [
+const FUNCTIONS: [&str; 13] = [
     "import.source.upload",
     "import.file.options",
     "import.source.check",
@@ -16,6 +16,7 @@ const FUNCTIONS: [&str; 12] = [
     "import.object.get",
     "import.object.choose",
     "import.object.rename",
+    "import.run.secrets",
 ];
 
 #[tokio::test]

@@ -18,6 +18,7 @@ pub(crate) async fn boot() -> Harness {
     Harness::new()
         .module(&keel_import::MODULE)
         .module(&keel_system::tasks::MODULE)
+        .module(&keel_system::cron::MODULE)
         .boot()
         .await
 }
@@ -75,6 +76,7 @@ pub(crate) async fn boot_audited() -> Harness {
     Harness::new()
         .module(&keel_import::MODULE)
         .module(&keel_system::tasks::MODULE)
+        .module(&keel_system::cron::MODULE)
         .module(&keel_system::audit::MODULE)
         .boot()
         .await

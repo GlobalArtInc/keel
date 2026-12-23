@@ -255,8 +255,14 @@ shared_bundles="keel-bin keel-dns keel-panel"
 for product in $products; do
   if grep -qx "$product" <<<"${shared_modules// /$'\n'}"; then
     direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
-    if [ -n "$direct" ] && [ "$direct" != "keel " ]; then
-      echo "$product is a shared module crate and depends on more than the facade keel: $direct" >&2
+    allowed="keel "
+    limit="the facade keel"
+    if [ "$product" = "keel-import" ]; then
+      allowed="keel keel-system "
+      limit="the facade keel and the api modules of keel-system"
+    fi
+    if [ -n "$direct" ] && [ "$direct" != "keel " ] && [ "$direct" != "$allowed" ]; then
+      echo "$product is a shared module crate and depends on more than $limit: $direct" >&2
       fail=1
     fi
     for dependant in $(cargo tree -i "$product" -e normal --prefix none | awk 'NR > 1 {print $1}' | sort -u); do

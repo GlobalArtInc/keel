@@ -9,6 +9,7 @@ mod intake;
 mod objects;
 mod plan;
 mod problem;
+pub mod secret;
 pub mod snapshot;
 mod store;
 #[cfg(test)]
@@ -16,7 +17,7 @@ mod testing;
 pub mod zone;
 
 use keel::prelude::*;
-use keel::sdk::system::ContextExt;
+use keel::sdk::system::{ContextExt, SecretCipher};
 
 use drop::DropDir;
 
@@ -31,7 +32,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "import",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["task"],
+    requires: &["task", "cron"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -53,6 +54,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(objects::get())
         .function(objects::choose())
         .function(objects::rename())
+        .function(secret::download())
+        .function(secret::take())
+        .function(secret::prune())
+        .contribute(secret::pruning())
+        .require::<dyn SecretCipher>()
         .menu(
             MenuNode::new(MENU_PATH, functions::LIST)
                 .icon(MENU_ICON)

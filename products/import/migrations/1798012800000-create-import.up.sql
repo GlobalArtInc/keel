@@ -81,9 +81,10 @@ CREATE INDEX import_object_created_by_run ON import_object (created_by_run);
 CREATE TABLE import_secret (
     id         TEXT PRIMARY KEY,
     run_id     TEXT NOT NULL REFERENCES import_run(id) ON DELETE CASCADE,
-    object_id  TEXT REFERENCES import_object(id) ON DELETE CASCADE,
+    object_id  TEXT NOT NULL REFERENCES import_object(id) ON DELETE CASCADE,
     kind       TEXT NOT NULL,
     subject    TEXT NOT NULL,
+    login      TEXT NOT NULL,
     sealed     TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL
 );
