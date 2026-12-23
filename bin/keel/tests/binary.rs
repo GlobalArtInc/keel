@@ -266,7 +266,7 @@ mod privileged {
         child.wait().expect("the agent is reaped");
         let text = fs::read_to_string(&log).unwrap_or_default();
         let templates = 1
-            + if cfg!(feature = "dns") { 3 } else { 0 }
+            + if cfg!(feature = "dns") { 5 } else { 0 }
             + if cfg!(feature = "panel") { 6 } else { 0 };
         let operations = 1 + if cfg!(feature = "panel") { 2 } else { 0 };
         assert!(
