@@ -436,3 +436,105 @@ async fn a_failed_first_add_leaves_no_source_behind() {
     assert!(left.is_empty(), "{left:?}");
     harness.finish().await;
 }
+
+fn problem<'a>(object: &'a Value, key: &str) -> Option<&'a Value> {
+    object["problems"]
+        .as_array()
+        .expect("problems")
+        .iter()
+        .find(|found| found["key"] == json!(key))
+}
+
+#[tokio::test]
+async fn damaged_rows_are_left_out_counted_and_shown_without_refusing_the_archive() {
+    let harness = boot().await;
+    let mut source = Source::hosting();
+    source
+        .users
+        .push(json!([4, null, "on", 16, "Nobody", "SECRET-passwd-x"]));
+    source.records.extend([
+        json!([1, "a.example.org", null, null, null, null, 0]),
+        json!([1, "b.example.org", "TXT", { "x": 1 }, 3600, null, 0]),
+        json!([null, "c.example.org", "A", "192.0.2.1", 3600, null, 0]),
+        json!([[2], "d.example.org", "A", "192.0.2.1", 3600, null, 0]),
+    ]);
+    put(&harness, "old.tar", &source.archive()).await;
+    let (state, detail) = add(&harness, json!({ "name": "old.tar" })).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    let tail = detail["logTail"].as_array().expect("the log tail");
+    for line in [
+        "users: 1 row(s) without a readable value in name were left out",
+        "records: 2 row(s) without a readable value in domain_id were left out",
+        "records: 1 row(s) without a readable value in content were left out",
+    ] {
+        assert!(
+            tail.iter()
+                .any(|logged| logged.as_str().is_some_and(|text| text.ends_with(line))),
+            "{line} in {tail:?}"
+        );
+    }
+    let id = rows(&harness, "SELECT id FROM import_source").await[0]["id"].clone();
+    let got = harness
+        .call(Who::Admin, "import.source.get", json!({ "id": id }))
+        .await;
+    assert_eq!(
+        data(&got)["current"]["counts"]["dropped"],
+        json!([
+            {
+                "table": "records", "column": "domain_id", "count": 2, "key": "import.dropped.rows",
+                "params": { "table": "records", "column": "domain_id", "count": "2" }
+            },
+            {
+                "table": "records", "column": "content", "count": 1, "key": "import.dropped.rows",
+                "params": { "table": "records", "column": "content", "count": "1" }
+            },
+            {
+                "table": "users", "column": "name", "count": 1, "key": "import.dropped.rows",
+                "params": { "table": "users", "column": "name", "count": "1" }
+            }
+        ])
+    );
+    let objects = rows(&harness, OBJECTS).await;
+    let damaged = problem(
+        by_key(&objects, "zone:example.org"),
+        "import.zone.records_unreadable",
+    )
+    .expect("the warning");
+    assert_eq!(damaged["severity"], json!("warning"));
+    assert_eq!(damaged["params"]["count"], json!("1"));
+    assert!(
+        problem(
+            by_key(&objects, "zone:example.net"),
+            "import.zone.records_unreadable"
+        )
+        .is_none()
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_zone_with_more_than_sixteen_masters_keeps_the_first_sixteen_with_a_warning() {
+    let harness = boot().await;
+    let masters: Vec<String> = (1..=20).map(|n| format!("198.51.100.{n}")).collect();
+    let mut tar = Tar::default();
+    tar.file(
+        "panel/domain.json",
+        &table(&["id", "name"], json!([[1, "replica.example"]])),
+    );
+    tar.file(
+        "dns/bind/index.json",
+        &json!([{ "zone": "replica.example", "masters": masters, "type": "slave" }])
+            .to_string()
+            .into_bytes(),
+    );
+    put(&harness, "bind.tar", &tar.finish(&["dns"])).await;
+    let (state, detail) = add(&harness, json!({ "name": "bind.tar" })).await;
+    assert_eq!(state, TaskState::Done, "{detail}");
+    let objects = rows(&harness, OBJECTS).await;
+    let replica = by_key(&objects, "replica:replica.example");
+    assert_eq!(replica["payload"]["masters"], json!(masters[..16]));
+    let warning = problem(replica, "import.zone.masters_truncated").expect("the warning");
+    assert_eq!(warning["severity"], json!("warning"));
+    assert_eq!(warning["params"], json!({ "listed": "20", "kept": "16" }));
+    harness.finish().await;
+}

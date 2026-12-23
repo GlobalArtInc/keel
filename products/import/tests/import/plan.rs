@@ -388,6 +388,26 @@ async fn zones_of_an_administrator_go_to_the_main_account() {
 }
 
 #[tokio::test]
+async fn zones_of_a_user_row_that_was_left_out_go_to_the_main_account() {
+    let harness = boot_dns(NAMESERVER).await;
+    let mut source = full();
+    source
+        .users
+        .push(json!([4, null, "on", 16, "Nobody", "SECRET-passwd-x"]));
+    source
+        .domains
+        .push(json!([4, "nobody.example", "nobody.example", 4, "master"]));
+    source
+        .pdns_domains
+        .push(json!([5, "nobody.example", "MASTER", null]));
+    let found = planned(&harness, &source, json!(["dns", "users"])).await;
+    let zone = row(&found, "nobody.example");
+    assert_eq!(zone["action"], json!("create"));
+    assert_eq!(severity_of(zone, "import.plan.zone.root_owner"), "info");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn localhost_as_nameserver_blocks_every_zone() {
     let harness = boot_dns("localhost").await;
     let found = planned(&harness, &full(), json!(["dns"])).await;

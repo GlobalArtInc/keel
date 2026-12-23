@@ -135,6 +135,12 @@
             "items": {
               "$ref": "#/$defs/ImportUnreadable"
             }
+          },
+          "dropped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ImportDropped"
+            }
           }
         },
         "required": [
@@ -145,7 +151,8 @@
           "members",
           "skipped",
           "unread",
-          "unreadable"
+          "unreadable",
+          "dropped"
         ]
       },
       "ImportUnreadable": {
@@ -161,6 +168,38 @@
         "required": [
           "table",
           "column"
+        ]
+      },
+      "ImportDropped": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string"
+          },
+          "column": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "table",
+          "column",
+          "count",
+          "key",
+          "params"
         ]
       }
     }

@@ -1,5 +1,9 @@
 {
   "import": {
+    "dropped": {
+      "rows": "{table}: пропущено строк без читаемого {column}: {count}. Исправьте их в другой панели и прочитайте её снова",
+      "values": "{table}: не удалось прочитать значений {column}: {count}, они оставлены пустыми. Проверьте их после импорта"
+    },
     "error": {
       "archive_damaged": "Архив повреждён: {member} [{code}]",
       "archive_format": "Архив в неожиданном формате: {member} [{code}]",
@@ -183,6 +187,7 @@
       "master_line_invalid": "Строка {line} не читается [{reason}]: {text}",
       "master_owner_after_origin": "Строка {line}: запись получает имя {name} после $ORIGIN",
       "masters_missing": "У вторичной зоны не указан первичный сервер",
+      "masters_truncated": "У зоны указано первичных серверов: {listed}; переносятся первые {kept}. Проверьте список",
       "name_too_long": "Имя длиннее {limit} байт",
       "problems_truncated": "Ещё проблем, которые не показаны: {count}",
       "record_disabled": "Отключённая запись {name} {type} {value} не переносится",
@@ -192,6 +197,7 @@
       "record_type_unsupported": "Тип записи {type} у {name} не поддерживается",
       "record_value_invalid": "Значение записи {type} {name} недопустимо: {value}",
       "records_unread": "Записи зоны не удалось прочитать из архива",
+      "records_unreadable": "Записей этой зоны пропущено как нечитаемые: {count}. Сверьте зону с другой панелью",
       "signed": "Зона подписана, ключи не переносятся. Удалите запись DS у регистратора и дождитесь её TTL, прежде чем менять серверы имён",
       "soa_clamped": "Значение SOA {field} {value} становится {clamped}",
       "soa_ignored": "Лишняя запись SOA у {name} пропущена",

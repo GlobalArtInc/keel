@@ -1,5 +1,9 @@
 {
   "import": {
+    "dropped": {
+      "rows": "{table}: {count} rows without a readable {column} were left out. Correct them in the other panel and read it again",
+      "values": "{table}: {count} values of {column} could not be read and were left empty. Check them after the import"
+    },
     "error": {
       "archive_damaged": "The archive is damaged at {member} [{code}]",
       "archive_format": "The archive is not in the expected format at {member} [{code}]",
@@ -183,6 +187,7 @@
       "master_line_invalid": "Line {line} cannot be read [{reason}]: {text}",
       "master_owner_after_origin": "Line {line}: the record takes the name {name} after $ORIGIN",
       "masters_missing": "The secondary zone names no primary server",
+      "masters_truncated": "The zone names {listed} primary servers; the first {kept} are carried. Check the list",
       "name_too_long": "The name is longer than {limit} bytes",
       "problems_truncated": "More problems are not shown: {count}",
       "record_disabled": "The disabled record {name} {type} {value} is not carried",
@@ -192,6 +197,7 @@
       "record_type_unsupported": "The record type {type} of {name} is not supported",
       "record_value_invalid": "The value of the {type} record {name} is not valid: {value}",
       "records_unread": "The records of the zone could not be read from the archive",
+      "records_unreadable": "Records of this zone left out as unreadable: {count}. Compare the zone with the other panel",
       "signed": "The zone is signed and its keys are not carried. Remove the DS record at the registrar and wait its TTL before changing the name servers",
       "soa_clamped": "The SOA value {field} {value} becomes {clamped}",
       "soa_ignored": "An extra SOA at {name} is ignored",

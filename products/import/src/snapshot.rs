@@ -87,6 +87,10 @@ fn json_error(member: &str, error: &serde_json::Error, problem: Option<String>) 
     }
 }
 
+fn text_refused(value: &str) -> bool {
+    value.len() > STRING || value.contains('\0')
+}
+
 fn text_problem(value: &str) -> Option<String> {
     if value.len() > STRING {
         Some(format!("a text longer than {STRING} bytes"))
@@ -193,10 +197,6 @@ fn texts<'de, D: Deserializer<'de>>(
 
 fn parts<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
     texts(deserializer, PARTS, "part")
-}
-
-fn masters<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
-    texts(deserializer, MASTERS, "master")
 }
 
 fn columns<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
@@ -589,16 +589,31 @@ pub(crate) enum CellKind {
     Int,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Need {
+    Required,
+    Optional,
+    Whole,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Field {
     column: &'static str,
     kind: CellKind,
-    required: bool,
+    need: Need,
+}
+
+#[cfg(all(test, feature = "fuzz"))]
+impl Field {
+    pub(crate) fn column(&self) -> &'static str {
+        self.column
+    }
 }
 
 pub(crate) enum Cell {
     Missing,
     Null,
+    Bad,
     Text(String),
     Int(i64),
 }
@@ -608,14 +623,29 @@ impl Cell {
         match self {
             Self::Text(text) => Some(text),
             Self::Int(number) => Some(number.to_string()),
-            Self::Missing | Self::Null => None,
+            Self::Missing | Self::Null | Self::Bad => None,
         }
     }
 
     fn int(self) -> Option<i64> {
         match self {
             Self::Int(number) => Some(number),
-            Self::Missing | Self::Null | Self::Text(_) => None,
+            Self::Missing | Self::Null | Self::Bad | Self::Text(_) => None,
+        }
+    }
+
+    fn whole_int(self, column: &'static str) -> Result<Option<i64>, &'static str> {
+        match self {
+            Self::Bad => Err(column),
+            cell => Ok(cell.int()),
+        }
+    }
+
+    fn empty(&self) -> bool {
+        match self {
+            Self::Null => true,
+            Self::Text(text) => text.trim().is_empty(),
+            Self::Missing | Self::Bad | Self::Int(_) => false,
         }
     }
 }
@@ -623,11 +653,9 @@ impl Cell {
 pub(crate) trait Table: Sized + Weigh {
     const NAME: &'static str;
     const FIELDS: &'static [Field];
-    fn build(cells: Vec<Cell>) -> Result<Self, String>;
-}
-
-fn null(column: &str) -> String {
-    format!("the column {column} is null")
+    const SKIP_EMPTY: Option<&'static str> = None;
+    const GROUP: Option<&'static str> = None;
+    fn build(cells: Vec<Cell>) -> Result<Self, &'static str>;
 }
 
 macro_rules! field_type {
@@ -635,6 +663,7 @@ macro_rules! field_type {
     (opt Text) => { Option<String> };
     (req Int) => { i64 };
     (opt Int) => { Option<i64> };
+    (whole Int) => { Option<i64> };
     (opt Secret) => { Option<Secret> };
 }
 
@@ -650,27 +679,33 @@ macro_rules! field_kind {
     };
 }
 
-macro_rules! field_required {
+macro_rules! field_need {
     (req) => {
-        true
+        Need::Required
     };
     (opt) => {
-        false
+        Need::Optional
+    };
+    (whole) => {
+        Need::Whole
     };
 }
 
 macro_rules! field_take {
     ($cell:expr, $column:literal, req Text) => {
-        $cell.and_then(Cell::text).ok_or_else(|| null($column))?
+        $cell.and_then(Cell::text).ok_or($column)?
     };
     ($cell:expr, $column:literal, opt Text) => {
         $cell.and_then(Cell::text)
     };
     ($cell:expr, $column:literal, req Int) => {
-        $cell.and_then(Cell::int).ok_or_else(|| null($column))?
+        $cell.and_then(Cell::int).ok_or($column)?
     };
     ($cell:expr, $column:literal, opt Int) => {
         $cell.and_then(Cell::int)
+    };
+    ($cell:expr, $column:literal, whole Int) => {
+        $cell.map_or(Ok(None), |cell| cell.whole_int($column))?
     };
     ($cell:expr, $column:literal, opt Secret) => {
         $cell.and_then(Cell::text).map(Secret)
@@ -693,7 +728,7 @@ macro_rules! field_weight {
 }
 
 macro_rules! table {
-    ($row:ident = $table:literal { $($field:ident: $column:literal $need:ident $kind:ident),* $(,)? }) => {
+    ($row:ident = $table:literal $(skip $skip:literal)? $(group $group:literal)? { $($field:ident: $column:literal $need:ident $kind:ident),* $(,)? }) => {
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub struct $row {
             $(pub $field: field_type!($need $kind),)*
@@ -712,10 +747,12 @@ macro_rules! table {
             const FIELDS: &'static [Field] = &[$(Field {
                 column: $column,
                 kind: field_kind!($kind),
-                required: field_required!($need),
+                need: field_need!($need),
             }),*];
+            $(const SKIP_EMPTY: Option<&'static str> = Some($skip);)?
+            $(const GROUP: Option<&'static str> = Some($group);)?
 
-            fn build(cells: Vec<Cell>) -> Result<Self, String> {
+            fn build(cells: Vec<Cell>) -> Result<Self, &'static str> {
                 let mut cells = cells.into_iter();
                 Ok(Self {
                     $($field: field_take!(cells.next(), $column, $need $kind),)*
@@ -879,14 +916,14 @@ table!(PdnsDomain = "domains" {
     master: "master" opt Text,
 });
 
-table!(PdnsRecord = "records" {
+table!(PdnsRecord = "records" skip "type" group "domain_id" {
     domain_id: "domain_id" req Int,
-    name: "name" opt Text,
-    kind: "type" opt Text,
-    content: "content" opt Text,
-    ttl: "ttl" opt Int,
-    prio: "prio" opt Int,
-    disabled: "disabled" opt Int,
+    name: "name" req Text,
+    kind: "type" req Text,
+    content: "content" req Text,
+    ttl: "ttl" whole Int,
+    prio: "prio" whole Int,
+    disabled: "disabled" whole Int,
 });
 
 table!(PdnsSigned = "signed" {
@@ -904,12 +941,6 @@ impl<'de> DeserializeSeed<'de> for CellSeed {
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Cell, D::Error> {
         deserializer.deserialize_any(self)
-    }
-}
-
-impl CellSeed {
-    fn wrong<E: de::Error>(&self, what: &str) -> E {
-        fail(format!("the column {} holds {what}", self.field.column))
     }
 }
 
@@ -931,7 +962,7 @@ impl<'de> Visitor<'de> for CellSeed {
     fn visit_bool<E: de::Error>(self, value: bool) -> Result<Cell, E> {
         match self.field.kind {
             CellKind::Int => Ok(Cell::Int(i64::from(value))),
-            CellKind::Text => Err(self.wrong("a boolean")),
+            CellKind::Text => Ok(Cell::Bad),
         }
     }
 
@@ -944,9 +975,7 @@ impl<'de> Visitor<'de> for CellSeed {
 
     fn visit_u64<E: de::Error>(self, value: u64) -> Result<Cell, E> {
         match self.field.kind {
-            CellKind::Int => i64::try_from(value)
-                .map(Cell::Int)
-                .map_err(|_| self.wrong("a number out of range")),
+            CellKind::Int => Ok(i64::try_from(value).map_or(Cell::Bad, Cell::Int)),
             CellKind::Text => Ok(Cell::Text(value.to_string())),
         }
     }
@@ -956,12 +985,9 @@ impl<'de> Visitor<'de> for CellSeed {
             CellKind::Int => {
                 let whole = value.fract() == 0.0 && value.abs() < 9.0e15;
                 if whole {
-                    format!("{value:.0}")
-                        .parse()
-                        .map(Cell::Int)
-                        .map_err(|_| self.wrong("a number out of range"))
+                    Ok(format!("{value:.0}").parse().map_or(Cell::Bad, Cell::Int))
                 } else {
-                    Err(self.wrong("a number that is not whole"))
+                    Ok(Cell::Bad)
                 }
             }
             CellKind::Text => Ok(Cell::Text(value.to_string())),
@@ -970,24 +996,21 @@ impl<'de> Visitor<'de> for CellSeed {
 
     fn visit_str<E: de::Error>(self, value: &str) -> Result<Cell, E> {
         match self.field.kind {
-            CellKind::Text => match text_problem(value) {
-                Some(problem) => Err(self.wrong(&problem)),
-                None => Ok(Cell::Text(value.to_owned())),
-            },
+            CellKind::Text if text_refused(value) => Ok(Cell::Bad),
+            CellKind::Text => Ok(Cell::Text(value.to_owned())),
             CellKind::Int if value.is_empty() => Ok(Cell::Null),
-            CellKind::Int => value
-                .parse()
-                .map(Cell::Int)
-                .map_err(|_| self.wrong("a text that is not a whole number")),
+            CellKind::Int => Ok(value.parse().map_or(Cell::Bad, Cell::Int)),
         }
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, _seq: A) -> Result<Cell, A::Error> {
-        Err(self.wrong("a list"))
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Cell, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Cell::Bad)
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, _map: A) -> Result<Cell, A::Error> {
-        Err(self.wrong("an object"))
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Cell, A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(Cell::Bad)
     }
 }
 
@@ -1047,10 +1070,100 @@ impl<'de> Visitor<'de> for RowSeed<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dropped {
+    pub table: &'static str,
+    pub column: &'static str,
+    pub count: u64,
+    pub rows: bool,
+}
+
+fn dropped_weight(count: usize) -> u64 {
+    bytes(size_of::<Dropped>()).saturating_mul(bytes(count))
+}
+
+fn damaged_weight(count: usize) -> u64 {
+    bytes(size_of::<(i64, u64)>())
+        .saturating_mul(3)
+        .saturating_mul(bytes(count))
+}
+
+struct Tally {
+    counts: Vec<u64>,
+    bad: Vec<usize>,
+    damaged: BTreeMap<i64, u64>,
+    skip: Option<usize>,
+    group: Option<usize>,
+}
+
+impl Tally {
+    fn of<T: Table>() -> Self {
+        let at = |column: Option<&str>| {
+            column.and_then(|column| T::FIELDS.iter().position(|field| field.column == column))
+        };
+        Self {
+            counts: vec![0; T::FIELDS.len()],
+            bad: Vec::with_capacity(T::FIELDS.len()),
+            damaged: BTreeMap::new(),
+            skip: at(T::SKIP_EMPTY),
+            group: at(T::GROUP),
+        }
+    }
+
+    fn silent(&self, cells: &[Cell]) -> bool {
+        self.skip
+            .and_then(|at| cells.get(at))
+            .is_some_and(Cell::empty)
+    }
+
+    fn group_of(&self, cells: &[Cell]) -> Option<i64> {
+        match self.group.and_then(|at| cells.get(at)) {
+            Some(Cell::Int(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
+    fn count(&mut self, at: usize) {
+        if let Some(count) = self.counts.get_mut(at) {
+            *count = count.saturating_add(1);
+        }
+    }
+
+    fn damage(&mut self, group: Option<i64>, budget: &Budget) -> bool {
+        let Some(id) = group else {
+            return true;
+        };
+        if let Some(count) = self.damaged.get_mut(&id) {
+            *count = count.saturating_add(1);
+            return true;
+        }
+        if !budget.charge(damaged_weight(1)) {
+            return false;
+        }
+        self.damaged.insert(id, 1);
+        true
+    }
+
+    fn dropped<T: Table>(&self) -> Vec<Dropped> {
+        T::FIELDS
+            .iter()
+            .zip(&self.counts)
+            .filter(|(_, count)| **count > 0)
+            .map(|(field, count)| Dropped {
+                table: T::NAME,
+                column: field.column,
+                count: *count,
+                rows: field.need != Need::Optional,
+            })
+            .collect()
+    }
+}
+
 struct RowsSeed<'a, T> {
     slots: &'a [Option<(usize, Field)>],
     limit: usize,
     budget: &'a Budget,
+    tally: &'a mut Tally,
     marker: PhantomData<T>,
 }
 
@@ -1070,10 +1183,12 @@ impl<'de, T: Table> Visitor<'de> for RowsSeed<'_, T> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+        let tally = self.tally;
         let mut rows = Vec::new();
+        let mut read = 0;
         loop {
-            let index = rows.len() + 1;
-            if rows.len() == self.limit {
+            let index = read + 1;
+            if read == self.limit {
                 if seq.next_element::<IgnoredAny>()?.is_some() {
                     return Err(fail(format!(
                         "the table holds more than {} rows",
@@ -1094,7 +1209,36 @@ impl<'de, T: Table> Visitor<'de> for RowsSeed<'_, T> {
                     return Err(error);
                 }
             };
-            let row = T::build(cells).map_err(|reason| fail(format!("row {index}: {reason}")))?;
+            read = index;
+            if tally.silent(&cells) {
+                continue;
+            }
+            tally.bad.clear();
+            tally.bad.extend(
+                cells
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, cell)| matches!(cell, Cell::Bad))
+                    .map(|(at, _)| at),
+            );
+            let group = tally.group_of(&cells);
+            let row = match T::build(cells) {
+                Ok(row) => row,
+                Err(column) => {
+                    if let Some(at) = T::FIELDS.iter().position(|field| field.column == column) {
+                        tally.count(at);
+                    }
+                    if !tally.damage(group, self.budget) {
+                        return Err(fail(format!("row {index}: over the budget")));
+                    }
+                    continue;
+                }
+            };
+            let bad = std::mem::take(&mut tally.bad);
+            for at in &bad {
+                tally.count(*at);
+            }
+            tally.bad = bad;
             if !self.budget.charge(row.weight()) {
                 return Err(fail(format!("row {index}: over the budget")));
             }
@@ -1154,12 +1298,18 @@ pub struct Unreadable {
     pub column: &'static str,
 }
 
+pub(crate) struct Parsed<T> {
+    pub(crate) rows: Vec<T>,
+    pub(crate) dropped: Vec<Dropped>,
+    pub(crate) damaged: BTreeMap<i64, u64>,
+}
+
 pub(crate) fn table<T: Table>(
     member: &str,
     bytes: &[u8],
     limits: &Limits,
     budget: &Budget,
-) -> Result<Result<Vec<T>, Unreadable>, ArchiveError> {
+) -> Result<Result<Parsed<T>, Unreadable>, ArchiveError> {
     let head: Head = parsing(member, budget, || serde_json::from_slice(bytes))?;
     let mut slots = Vec::with_capacity(head.columns.len());
     let mut found = vec![false; T::FIELDS.len()];
@@ -1188,7 +1338,7 @@ pub(crate) fn table<T: Table>(
     if let Some(field) = T::FIELDS
         .iter()
         .zip(&found)
-        .find(|(field, found)| field.required && !**found)
+        .find(|(field, found)| field.need == Need::Required && !**found)
         .map(|(field, _)| field)
     {
         return Ok(Err(Unreadable {
@@ -1197,6 +1347,7 @@ pub(crate) fn table<T: Table>(
             column: field.column,
         }));
     }
+    let mut tally = Tally::of::<T>();
     let rows = parsing(member, budget, || {
         let mut deserializer = serde_json::Deserializer::from_slice(bytes);
         let rows = TableSeed {
@@ -1204,6 +1355,7 @@ pub(crate) fn table<T: Table>(
                 slots: &slots,
                 limit: limits.rows,
                 budget,
+                tally: &mut tally,
                 marker: PhantomData,
             },
         }
@@ -1211,7 +1363,15 @@ pub(crate) fn table<T: Table>(
         deserializer.end()?;
         Ok(rows)
     })?;
-    Ok(Ok(rows))
+    let dropped = tally.dropped::<T>();
+    if !budget.charge(dropped_weight(dropped.len())) {
+        return Err(budget.refusal(member));
+    }
+    Ok(Ok(Parsed {
+        rows,
+        dropped,
+        damaged: tally.damaged,
+    }))
 }
 
 fn entries<'de, T: Deserialize<'de> + Weigh>(
@@ -1256,8 +1416,8 @@ pub struct BindZone {
     pub zone: String,
     #[serde(default, deserialize_with = "text_opt")]
     pub file: Option<String>,
-    #[serde(default, deserialize_with = "masters")]
-    pub masters: Vec<String>,
+    #[serde(default)]
+    pub masters: Masters,
     #[serde(default, rename = "type", deserialize_with = "text_opt")]
     pub kind: Option<String>,
 }
@@ -1269,10 +1429,56 @@ impl Weigh for BindZone {
             length(&self.zone),
             optional(self.file.as_ref()),
             optional(self.kind.as_ref()),
-            strings(&self.masters),
+            strings(&self.masters.kept),
         ]
         .into_iter()
         .fold(0, u64::saturating_add)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Masters {
+    pub kept: Vec<String>,
+    pub listed: u64,
+}
+
+impl<'de> Deserialize<'de> for Masters {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_seq(MastersVisitor)
+    }
+}
+
+struct MastersVisitor;
+
+impl<'de> Visitor<'de> for MastersVisitor {
+    type Value = Masters;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a list of masters")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Masters, A::Error> {
+        let mut masters = Masters::default();
+        loop {
+            let index = masters.listed.saturating_add(1);
+            if masters.kept.len() == MASTERS {
+                if seq.next_element::<IgnoredAny>()?.is_none() {
+                    break;
+                }
+            } else {
+                match seq.next_element::<Text>() {
+                    Ok(Some(Text(master))) => masters.kept.push(master),
+                    Ok(None) => break,
+                    Err(error) => {
+                        locate("master", usize::try_from(index).unwrap_or(usize::MAX));
+                        return Err(error);
+                    }
+                }
+            }
+            masters.listed = index;
+        }
+        masters.kept.shrink_to_fit();
+        Ok(masters)
     }
 }
 
@@ -1341,6 +1547,8 @@ struct Reading<'a> {
     limits: &'a Limits,
     budget: Budget,
     unreadable: Vec<Unreadable>,
+    dropped: Vec<Dropped>,
+    damaged: BTreeMap<i64, u64>,
 }
 
 impl Reading<'_> {
@@ -1351,7 +1559,14 @@ impl Reading<'_> {
         bytes: &[u8],
     ) -> Result<(), ArchiveError> {
         match table::<T>(member, bytes, self.limits, &self.budget)? {
-            Ok(rows) => *slot = Some(rows),
+            Ok(parsed) => {
+                *slot = Some(parsed.rows);
+                self.dropped.extend(parsed.dropped);
+                for (id, count) in parsed.damaged {
+                    let total = self.damaged.entry(id).or_default();
+                    *total = total.saturating_add(count);
+                }
+            }
             Err(unreadable) => self.unreadable.push(unreadable),
         }
         Ok(())
@@ -1409,6 +1624,8 @@ pub struct Snapshot {
     pub mail: Option<Vec<Mailbox>>,
     pub unread: Vec<String>,
     pub unreadable: Vec<Unreadable>,
+    pub dropped: Vec<Dropped>,
+    pub records_damaged: BTreeMap<i64, u64>,
     typed: u64,
 }
 
@@ -1455,6 +1672,8 @@ impl Snapshot {
             rows(self.pdns.signed.as_ref()),
             rows(self.bind.as_ref().map(|bind| &bind.zones)),
             rows(self.mail.as_ref()),
+            dropped_weight(self.dropped.len()),
+            damaged_weight(self.records_damaged.len()),
         ]
         .into_iter()
         .fold(0, u64::saturating_add)
@@ -1471,6 +1690,8 @@ impl Snapshot {
             limits,
             budget: Budget::new(limits.typed, typed),
             unreadable: Vec::new(),
+            dropped: Vec::new(),
+            damaged: BTreeMap::new(),
         };
         let mut panel = Panel::default();
         let mut pdns = Pdns::default();
@@ -1550,6 +1771,8 @@ impl Snapshot {
             mail,
             unread,
             unreadable: reading.unreadable,
+            dropped: reading.dropped,
+            records_damaged: reading.damaged,
             typed: reading.budget.used(),
         })
     }
@@ -1589,7 +1812,7 @@ mod tests {
             &["domain_id", "name", "type", "content", "prio"],
             json!([
                 [1, "www.example.org", "A", "192.0.2.1", null],
-                ["1", "", "", null, 10.0]
+                ["1", "", "MX", "mail.example.org", 10.0]
             ]),
         );
         let snapshot = snapshot(
@@ -1620,10 +1843,159 @@ mod tests {
         assert_eq!((users[1].id, users[1].level), (2, None));
         let records = snapshot.pdns.records.unwrap();
         assert_eq!(records[1].prio, Some(10));
-        assert_eq!(records[1].kind.as_deref(), Some(""));
+        assert_eq!(records[1].kind, "MX");
         assert_eq!(records[0].ttl, None);
         assert_eq!(snapshot.panel.domain, None);
         assert_eq!(snapshot.unread, ["panel/unknown_table.json"]);
+        assert_eq!(snapshot.dropped, []);
+    }
+
+    fn dropped(table: &'static str, column: &'static str, count: u64, rows: bool) -> Dropped {
+        Dropped {
+            table,
+            column,
+            count,
+            rows,
+        }
+    }
+
+    #[test]
+    fn a_damaged_cell_empties_an_optional_value_or_leaves_its_row_out() {
+        let long = "a".repeat(STRING + 1);
+        let users = table_json(
+            &["id", "name", "level", "home", "fullname"],
+            json!([
+                [1, "a", "x", null, null],
+                [2, "b", 1.5, null, null],
+                [3, "c", 18_446_744_073_709_551_615_u64, null, null],
+                [4, "d", null, ["nested", [1]], null],
+                [5, "e", null, {"a": {"b": 1}}, null],
+                [6, long, null, null, null],
+                [7, true, null, null, null],
+                [null, "f", null, null, null],
+                ["x", "g", null, null, null],
+                [9.5, "h", null, null, null],
+                [10, "i", null, "a\u{0}b", 42],
+                [11, "j", 16, "/home/j", null]
+            ]),
+        );
+        let snapshot = snapshot(Tar::new().file("panel/users.json", &users)).unwrap();
+        assert_eq!(snapshot.typed(), snapshot.weight());
+        let users = snapshot.panel.users.as_ref().unwrap();
+        let read: Vec<(i64, Option<i64>, Option<&str>)> = users
+            .iter()
+            .map(|user| (user.id, user.level, user.home.as_deref()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (1, None, None),
+                (2, None, None),
+                (3, None, None),
+                (4, None, None),
+                (5, None, None),
+                (10, None, None),
+                (11, Some(16), Some("/home/j"))
+            ]
+        );
+        assert_eq!(users[5].fullname.as_deref(), Some("42"));
+        assert_eq!(
+            snapshot.dropped,
+            [
+                dropped("users", "id", 3, true),
+                dropped("users", "name", 2, true),
+                dropped("users", "level", 3, false),
+                dropped("users", "home", 3, false),
+            ]
+        );
+    }
+
+    fn records_of(rows: serde_json::Value) -> Snapshot {
+        let records = table_json(
+            &[
+                "domain_id",
+                "name",
+                "type",
+                "content",
+                "ttl",
+                "prio",
+                "disabled",
+            ],
+            rows,
+        );
+        let snapshot = snapshot(Tar::new().file("dns/pdns/records.json", &records)).unwrap();
+        assert_eq!(snapshot.typed(), snapshot.weight());
+        snapshot
+    }
+
+    fn names_of(snapshot: &Snapshot) -> Vec<&str> {
+        snapshot
+            .pdns
+            .records
+            .iter()
+            .flatten()
+            .map(|record| record.name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_record_without_a_readable_name_type_or_content_is_left_out_but_an_ent_goes_silently() {
+        let snapshot = records_of(json!([
+            [1, "a.example.org", null, null, null, null, 0],
+            [1, "b.example.org", "", null, null, null, 0],
+            [1, "c.example.org", " ", null, null, null, 0],
+            [null, "d.example.org", null, null, null, null, 0],
+            [1, null, "A", "192.0.2.1", 300, null, 0],
+            [1, ["e"], "A", "192.0.2.1", 300, null, 0],
+            [1, "f.example.org", true, "192.0.2.1", 300, null, 0],
+            [2, "g.example.net", "A", null, 300, null, 0],
+            [2, "h.example.net", "TXT", {"a": 1}, 300, null, 0],
+            [null, "x.example.org", "A", "192.0.2.1", 300, null, 0],
+            [{"id": 1}, "y.example.org", "A", "192.0.2.1", 300, null, 0],
+            [1, "ok.example.org", "A", "192.0.2.2", 300, null, 0]
+        ]));
+        assert_eq!(names_of(&snapshot), ["ok.example.org"]);
+        assert_eq!(
+            snapshot.dropped,
+            [
+                dropped("records", "domain_id", 2, true),
+                dropped("records", "name", 2, true),
+                dropped("records", "type", 1, true),
+                dropped("records", "content", 2, true),
+            ]
+        );
+        assert_eq!(snapshot.records_damaged, BTreeMap::from([(1, 3), (2, 2)]));
+    }
+
+    #[test]
+    fn a_damaged_ttl_prio_or_disabled_leaves_the_record_out_and_a_null_one_is_normal() {
+        let snapshot = records_of(json!([
+            [1, "a.example.org", "A", "192.0.2.1", "x", null, 0],
+            [1, "b.example.org", "MX", "mail.example.org", 300, 1.5, 0],
+            [2, "c.example.net", "A", "192.0.2.1", 300, null, [1]],
+            [2, "d.example.net", "A", "192.0.2.1", 300, null, "yes"],
+            [
+                1,
+                "ok.example.org",
+                "MX",
+                "mail.example.org",
+                null,
+                null,
+                null
+            ]
+        ]));
+        assert_eq!(names_of(&snapshot), ["ok.example.org"]);
+        let kept = &snapshot.pdns.records.as_ref().unwrap()[0];
+        assert_eq!((kept.ttl, kept.prio, kept.disabled), (None, None, None));
+        assert_eq!(
+            snapshot.dropped,
+            [
+                dropped("records", "ttl", 1, true),
+                dropped("records", "prio", 1, true),
+                dropped("records", "disabled", 2, true),
+            ]
+        );
+        assert_eq!(snapshot.records_damaged, BTreeMap::from([(1, 2), (2, 2)]));
     }
 
     #[test]
@@ -1647,13 +2019,34 @@ mod tests {
                 },
             ),
             (
+                "a table of records without content",
+                Tar::new().file(
+                    "dns/pdns/records.json",
+                    &table_json(
+                        &["domain_id", "name", "type", "ttl"],
+                        json!([[1, "a", "A", 1]]),
+                    ),
+                ),
+                Limits::default(),
+                |r| {
+                    matches!(r, Ok(s) if s.pdns.records.is_none() && s.unreadable == [Unreadable {
+                        member: "dns/pdns/records.json".to_owned(),
+                        table: "records",
+                        column: "content",
+                    }])
+                },
+            ),
+            (
                 "a required cell that is null",
                 Tar::new().file(
                     "panel/users.json",
                     &table_json(&["id", "name"], json!([[1, "a"], [2, null]])),
                 ),
                 Limits::default(),
-                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("row 2: the column name is null")),
+                |r| {
+                    matches!(r, Ok(s) if s.panel.users.as_ref().is_some_and(|u| u.len() == 1)
+                        && s.dropped == [dropped("users", "name", 1, true)])
+                },
             ),
             (
                 "a duplicate column",
@@ -1689,7 +2082,10 @@ mod tests {
                     &table_json(&["id", "name"], json!([[1, "a"], [2, long]])),
                 ),
                 Limits::default(),
-                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("row 2: the column name holds a text longer than 4096 bytes")),
+                |r| {
+                    matches!(r, Ok(s) if s.panel.users.as_ref().is_some_and(|u| u.len() == 1)
+                        && s.dropped == [dropped("users", "name", 1, true)])
+                },
             ),
             (
                 "a text with U+0000",
@@ -1698,7 +2094,10 @@ mod tests {
                     &table_json(&["id", "name"], json!([[1, "a\u{0}b"]])),
                 ),
                 Limits::default(),
-                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("row 1: the column name holds a text with U+0000")),
+                |r| {
+                    matches!(r, Ok(s) if s.panel.users.as_ref().is_some_and(Vec::is_empty)
+                        && s.dropped == [dropped("users", "name", 1, true)])
+                },
             ),
             (
                 "a column name over the text limit",
@@ -1711,6 +2110,18 @@ mod tests {
                 Tar::new().file(
                     "panel/users.json",
                     &table_json(&["id", "name"], json!([[1, "a"], [2, "b"]])),
+                ),
+                Limits {
+                    rows: 1,
+                    ..Limits::default()
+                },
+                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.contains("more than 1 rows")),
+            ),
+            (
+                "more rows than the limit, left out ones included",
+                Tar::new().file(
+                    "panel/users.json",
+                    &table_json(&["id", "name"], json!([[1, null], [2, "b"]])),
                 ),
                 Limits {
                     rows: 1,
@@ -1739,7 +2150,11 @@ mod tests {
                         .as_bytes(),
                 ),
                 Limits::default(),
-                |r| matches!(r, Err(ArchiveError::Json { reason, .. }) if reason.starts_with("zone 1: the list holds more than 16")),
+                |r| {
+                    matches!(r, Ok(s) if s.bind.as_ref().is_some_and(|b| {
+                        b.zones[0].masters.kept.len() == 16 && b.zones[0].masters.listed == 17
+                    }))
+                },
             ),
             (
                 "a broken table",
@@ -1786,8 +2201,9 @@ mod tests {
             Some(b"@ 3600 IN A 192.0.2.1\n".as_slice())
         );
         assert_eq!(bind.file(&bind.zones[1]), None);
-        assert_eq!(bind.zones[1].masters, ["192.0.2.53"]);
-        assert_eq!(bind.zones[1].masters.capacity(), 1);
+        assert_eq!(bind.zones[1].masters.kept, ["192.0.2.53"]);
+        assert_eq!(bind.zones[1].masters.kept.capacity(), 1);
+        assert_eq!(bind.zones[1].masters.listed, 1);
         assert_eq!(snapshot.unread, ["dns/bind/2.zone"]);
         assert_eq!(snapshot.typed(), snapshot.weight());
         let index = json!([{"zone": "example.org", "file": "dns/bind/9.zone"}]);

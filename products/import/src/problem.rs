@@ -17,6 +17,10 @@ pub(crate) const PARENT_CYCLE: &str = "import.user.parent_cycle";
 pub(crate) const USER_DUPLICATE: &str = "import.user.duplicate";
 pub(crate) const USER_NAME_TOO_LONG: &str = "import.user.name_too_long";
 pub(crate) const ZONE_SIGNED: &str = "import.zone.signed";
+pub(crate) const RECORDS_UNREADABLE: &str = "import.zone.records_unreadable";
+pub(crate) const MASTERS_TRUNCATED: &str = "import.zone.masters_truncated";
+pub(crate) const DROPPED_ROWS: &str = "import.dropped.rows";
+pub(crate) const DROPPED_VALUES: &str = "import.dropped.values";
 pub(crate) const APEX_NS_REPLACED: &str = "import.zone.apex_ns_replaced";
 const RECORD_VALUE_MAX: usize = 1024;
 const RECORD_PROBLEMS: [&str; 7] = [
@@ -30,7 +34,7 @@ const RECORD_PROBLEMS: [&str; 7] = [
 ];
 
 #[cfg(test)]
-const OWN: [&str; 12] = [
+const OWN: [&str; 16] = [
     SOURCE_ABSENT,
     KIND_UNKNOWN,
     RECORDS_UNREAD,
@@ -43,6 +47,10 @@ const OWN: [&str; 12] = [
     USER_DUPLICATE,
     USER_NAME_TOO_LONG,
     ZONE_SIGNED,
+    RECORDS_UNREADABLE,
+    MASTERS_TRUNCATED,
+    DROPPED_ROWS,
+    DROPPED_VALUES,
 ];
 
 #[derive(Debug, Serialize)]

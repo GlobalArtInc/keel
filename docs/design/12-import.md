@@ -149,6 +149,24 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   symlink; every member's sha256 equals the manifest's; JSON read by `serde_json` from a size-capped
   reader into typed structs (unknown columns ignored, missing optional columns `None`); strings ≤ 4096
   bytes and without U+0000, except zone and certificate bytes.
+- A damaged row does not refuse the archive. A cell of a table that holds a value of the wrong type,
+  a list or an object, a number that is not whole or lies outside `i64`, or a text over the limit or
+  with U+0000 empties an optional column and leaves the row out when the column is required; NULL
+  in a required column leaves the row out, NULL in an optional one is a plain `None`. Each is
+  counted per table and column (one entry per column the module reads, names from the module's own
+  list, never from the archive) and kept in the snapshot's `counts` as `dropped: [{table, column,
+  count, key, params}]` beside `skipped`; the key is `import.dropped.rows` or
+  `import.dropped.values`, and the task log of `import.source.add` prints one line per entry.
+  `records` requires `name`, `type` and `content` like `domain_id`, and its `ttl`, `prio` and
+  `disabled` are optional columns of a third need, *whole*: NULL there is normal, a damaged cell
+  leaves the row out, so a disabled record never becomes an active one and no MX gets another
+  priority; no row of `records` is carried with an emptied cell. A row whose `type` is NULL or blank
+  is an empty non-terminal and is left out without a count. A `records` row left out while its
+  `domain_id` was readable is counted by domain id against the budget, and its zone gets warning
+  `import.zone.records_unreadable` with the count. The row limit counts every row read, left out or not; malformed JSON, a row with
+  more or fewer cells than columns and the budget still refuse the archive. A zone of the bind index
+  with more than 16 masters keeps the first 16 (the rest are only counted while they are read) and
+  gets warning `import.zone.masters_truncated` with `listed` and `kept`.
 - What the parsed archive keeps in memory (rows, members, index and manifest entries) is charged
   against one budget of 256 MiB before it is kept, because a row of a few bytes of JSON becomes
   hundreds of bytes of typed fields. The worst accepted archive peaks near 700 MiB while it is read.
@@ -242,7 +260,7 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   templates are not carried.
 - **Records.** PowerDNS rows: name lowercased, the zone suffix stripped (`@` for the apex), rows
   outside the zone dropped with warning; `disabled=1` → info, not carried; rows with an empty type
-  (empty non-terminals) skipped silently; MX and SRV priority from
+  (empty non-terminals) skipped silently, already at intake (§2); MX and SRV priority from
   `content` when it holds every field, else from `prio` put in front of it, since both layouts are
   met; targets without the trailing dot. Zone
   files: a bounded RFC 1035 master-file parser (`$ORIGIN`, `$TTL`, blank owner, optional class and
@@ -299,7 +317,8 @@ Tables (one additive migration per stage):
   zone normaliser: `import.user.parent_cycle` (warning, the parent dropped),
   `import.user.duplicate` and `import.zone.duplicate` (warning on the first of several entries with
   one key, which wins; `count` names the others), `import.zone.both_roles` (blocker) on a
-  secondary zone also listed as primary, `import.zone.masters_missing` (blocker). Two users whose
+  secondary zone also listed as primary, `import.zone.masters_missing` (blocker),
+  `import.zone.masters_truncated` and `import.zone.records_unreadable` (warnings, §2). Two users whose
   names differ only by case are two rows; the plan decides, since the logins of Keel are compared
   without case.
 - Indexes besides the unique ones: `import_snapshot (source_id, created_at)`, `import_run

@@ -4,7 +4,7 @@ use serde_json::json;
 use tar::EntryType;
 
 use crate::archive::{self, Kind, Limits};
-use crate::snapshot::{self, STRING, Snapshot};
+use crate::snapshot::{self, PdnsRecord, STRING, Snapshot, Table, User};
 use crate::testing::{Tar, long_header, pax_header, table_json};
 
 const CASES: u32 = 512;
@@ -191,11 +191,36 @@ proptest! {
         if let Ok(snapshot) = snapshot::read(bytes.as_slice(), bytes.len() as u64, &limits) {
             prop_assert_eq!(snapshot.typed(), snapshot.weight());
             prop_assert!(snapshot.weight() <= limits.typed);
+            let read = rows.len() as u64;
+            prop_assert!(snapshot.dropped.iter().all(|dropped| dropped.table == "users"
+                && dropped.count <= read
+                && <User as Table>::FIELDS.iter().any(|field| field.column() == dropped.column)));
             let users = snapshot.panel.users.unwrap_or_default();
             prop_assert!(users.len() <= limits.rows);
             prop_assert!(users.iter().all(|user| user.name.len() <= STRING
                 && !user.name.contains('\0')
                 && user.home.as_ref().is_none_or(|home| home.len() <= STRING)));
+        }
+    }
+
+    #[test]
+    fn damaged_records_are_counted_within_their_limits(
+        rows in prop::collection::vec(prop::collection::vec(cell(), 5..6), 0..24),
+    ) {
+        let records = table_json(&["domain_id", "name", "type", "content", "ttl"], json!(rows));
+        let bytes = Tar::new().file("dns/pdns/records.json", &records).finish();
+        let limits = Limits { rows: 16, typed: 8192, ..Limits::default() };
+        if let Ok(snapshot) = snapshot::read(bytes.as_slice(), bytes.len() as u64, &limits) {
+            prop_assert_eq!(snapshot.typed(), snapshot.weight());
+            prop_assert!(snapshot.weight() <= limits.typed);
+            let read = rows.len() as u64;
+            prop_assert!(snapshot.dropped.len() <= <PdnsRecord as Table>::FIELDS.len());
+            prop_assert!(snapshot.dropped.iter().all(|dropped| dropped.rows && dropped.count <= read));
+            let kept = snapshot.pdns.records.as_ref().map_or(0, Vec::len) as u64;
+            let left: u64 = snapshot.dropped.iter().map(|dropped| dropped.count).sum();
+            prop_assert!(kept + left <= read);
+            prop_assert!(snapshot.records_damaged.values().sum::<u64>() <= left);
+            prop_assert!(snapshot.pdns.records.iter().flatten().all(|record| !record.kind.trim().is_empty()));
         }
     }
 }

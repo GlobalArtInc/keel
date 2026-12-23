@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
 
@@ -110,6 +111,7 @@ pub(crate) struct Counts {
     pub(crate) skipped: u64,
     pub(crate) unread: u64,
     pub(crate) unreadable: Vec<Unreadable>,
+    pub(crate) dropped: Vec<Dropped>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -122,6 +124,56 @@ pub(crate) struct Counts {
 pub(crate) struct Unreadable {
     pub(crate) table: String,
     pub(crate) column: String,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ImportDropped",
+    rename_all = "camelCase"
+)]
+pub(crate) struct Dropped {
+    pub(crate) table: String,
+    pub(crate) column: String,
+    pub(crate) count: u64,
+    pub(crate) key: String,
+    pub(crate) params: BTreeMap<String, String>,
+}
+
+impl Dropped {
+    fn of(dropped: &snapshot::Dropped) -> Self {
+        let key = if dropped.rows {
+            problem::DROPPED_ROWS
+        } else {
+            problem::DROPPED_VALUES
+        };
+        Self {
+            table: dropped.table.to_owned(),
+            column: dropped.column.to_owned(),
+            count: dropped.count,
+            key: key.to_owned(),
+            params: BTreeMap::from([
+                ("table".to_owned(), dropped.table.to_owned()),
+                ("column".to_owned(), dropped.column.to_owned()),
+                ("count".to_owned(), dropped.count.to_string()),
+            ]),
+        }
+    }
+
+    pub(crate) fn line(&self) -> String {
+        let Self {
+            table,
+            column,
+            count,
+            ..
+        } = self;
+        if self.key == problem::DROPPED_ROWS {
+            format!("{table}: {count} row(s) without a readable value in {column} were left out")
+        } else {
+            format!("{table}: {count} value(s) of {column} could not be read and were left empty")
+        }
+    }
 }
 
 pub(crate) enum Message {
@@ -309,6 +361,7 @@ fn emit(read: &Read, field: &str, sender: &Sender) -> Result<(), Stop> {
                 column: unreadable.column.to_owned(),
             })
             .collect(),
+        dropped: parsed.dropped.iter().map(Dropped::of).collect(),
         ..Counts::default()
     };
     let mut index = Index::of(parsed);
@@ -595,12 +648,21 @@ impl<'a> Index<'a> {
                 .collect(),
             None => self
                 .bind(parsed, ascii)
-                .map(|zone| zone.masters.clone())
+                .map(|zone| zone.masters.kept.clone())
                 .unwrap_or_default(),
         };
         let mut seen = std::collections::BTreeSet::new();
         masters.retain(|master| seen.insert(master.clone()));
         masters
+    }
+
+    fn masters_cut(&self, parsed: &Snapshot, ascii: &str) -> Option<(u64, usize)> {
+        if self.pdns(parsed, ascii).is_some() {
+            return None;
+        }
+        let masters = &self.bind(parsed, ascii)?.masters;
+        let kept = masters.kept.len();
+        (masters.listed > count_of(kept)).then_some((masters.listed, kept))
     }
 
     fn cycles(&self) -> Vec<bool> {
@@ -803,9 +865,9 @@ struct ReplicaPayload<'a> {
 
 fn pdns_row(record: &PdnsRecord) -> PdnsRow {
     PdnsRow {
-        name: record.name.clone().unwrap_or_default(),
-        kind: record.kind.clone().unwrap_or_default(),
-        content: record.content.clone().unwrap_or_default(),
+        name: record.name.clone(),
+        kind: record.kind.clone(),
+        content: record.content.clone(),
         ttl: record.ttl,
         prio: record.prio,
         disabled: record.disabled.is_some_and(|disabled| disabled != 0),
@@ -815,6 +877,7 @@ fn pdns_row(record: &PdnsRecord) -> PdnsRow {
 struct Planned {
     zone: PlannedZone,
     missing: Option<&'static str>,
+    damaged: Option<u64>,
 }
 
 fn plan(parsed: &Snapshot, index: &Index<'_>, raw: &str, ascii: &str) -> Planned {
@@ -823,11 +886,13 @@ fn plan(parsed: &Snapshot, index: &Index<'_>, raw: &str, ascii: &str) -> Planned
             return Planned {
                 zone: zone::from_pdns(raw, &[]),
                 missing: Some(problem::RECORDS_UNREAD),
+                damaged: None,
             };
         }
         return Planned {
             zone: zone::from_pdns_rows(raw, index.records(parsed, domain.id).map(pdns_row)),
             missing: None,
+            damaged: parsed.records_damaged.get(&domain.id).copied(),
         };
     }
     if let Some(bind) = parsed.bind.as_ref()
@@ -836,11 +901,13 @@ fn plan(parsed: &Snapshot, index: &Index<'_>, raw: &str, ascii: &str) -> Planned
         return Planned {
             zone: zone::from_master(raw, file),
             missing: None,
+            damaged: None,
         };
     }
     Planned {
         zone: zone::from_pdns(raw, &[]),
         missing: Some(problem::SOURCE_ABSENT),
+        damaged: None,
     }
 }
 
@@ -921,6 +988,13 @@ fn replica(
     if masters.is_empty() {
         problems.push(Stored::new(Severity::Blocker, problem::MASTERS_MISSING));
     }
+    if let Some((listed, kept)) = index.masters_cut(parsed, ascii) {
+        problems.push(
+            Stored::new(Severity::Warning, problem::MASTERS_TRUNCATED)
+                .param("listed", listed)
+                .param("kept", kept),
+        );
+    }
     let mut sorted = masters.clone();
     sorted.sort();
     let digest = digest_of(
@@ -966,6 +1040,11 @@ fn master(
     let mut problems: Vec<Stored> = zone.problems.iter().map(Stored::of_zone).collect();
     if let Some(missing) = planned.missing {
         problems.push(Stored::new(Severity::Blocker, missing));
+    }
+    if let Some(count) = planned.damaged {
+        problems.push(
+            Stored::new(Severity::Warning, problem::RECORDS_UNREADABLE).param("count", count),
+        );
     }
     if unknown {
         problems.push(Stored::new(Severity::Blocker, problem::KIND_UNKNOWN));

@@ -531,6 +531,9 @@ async fn store_objects(
         counts.users, counts.zones, counts.replicas, counts.records
     ))
     .await?;
+    for dropped in &counts.dropped {
+        task.log(&dropped.line()).await?;
+    }
     let params = call.params();
     let planned = plan::refresh(
         call,
