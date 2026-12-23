@@ -231,7 +231,7 @@ pub(crate) fn data(row: &record::Model) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "fuzz"))]
 mod fuzz;
 
 #[cfg(test)]

@@ -8,9 +8,10 @@ repository.workspace = true
 
 [lib]
 
+[features]
+fuzz = ["dep:proptest"]
+
 [dependencies]
 keel = { workspace = true }
 keel-dns-zones = { workspace = true }
-
-[dev-dependencies]
-proptest = { workspace = true }
+proptest = { workspace = true, optional = true }
