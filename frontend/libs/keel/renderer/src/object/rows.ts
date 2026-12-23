@@ -61,7 +61,7 @@ function collect(
 }
 
 function valueOf(schema: JsonObject, value: unknown, labelPrefix: string): ObjectValue {
-  if (value === null || value === undefined) {
+  if (value === null || value === undefined || isBlank(value)) {
     return { kind: 'empty' };
   }
   const listed = schema['enum'];
@@ -85,6 +85,13 @@ function valueOf(schema: JsonObject, value: unknown, labelPrefix: string): Objec
     return { kind: 'text', text: value.map(String).join(', ') };
   }
   return { kind: 'json', text: JSON.stringify(value) };
+}
+
+function isBlank(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.length === 0;
+  }
+  return isObject(value) && Object.keys(value).length === 0;
 }
 
 function isScalar(value: unknown): value is string | number | boolean {

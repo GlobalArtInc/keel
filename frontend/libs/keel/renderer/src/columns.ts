@@ -43,6 +43,25 @@ export const TONES: Readonly<Record<Tone, PhxTableStatus>> = {
 export const CELL_EDIT_TYPES: readonly ColumnType[] = ['status', 'number', 'text'];
 
 export const PRIMARY_MIN_WIDTH = 220;
+export const WRAPPED_MIN_WIDTH = 360;
+export const SELECT_WIDTH = 46;
+export const ACTIONS_WIDTH = 56;
+export const MOBILE_QUERY = '(max-width: 640px)';
+export const PRIMARY_WEIGHT = 3;
+export const TEXT_MIN_WIDTH = 120;
+const LATIN_GLYPH_WIDTH = 7.2;
+const CYRILLIC_GLYPH_WIDTH = 8;
+const CELL_PADDING = 24;
+const SORT_ALLOWANCE = 28;
+const FILTER_ALLOWANCE = 28;
+const EDIT_ALLOWANCE = 28;
+const STATUS_MARK_WIDTH = 16;
+const STATUS_DEFAULT_LENGTH = 12;
+const NUMBER_LENGTH = 8;
+const ICON_WIDTH = 16;
+const TOGGLE_WIDTH = 36;
+const SAMPLE_MONTHS = 12;
+const CYRILLIC = /\p{Script=Cyrillic}/u;
 
 export const DAY_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: 'medium' };
 export const MOMENT_FORMAT: Intl.DateTimeFormatOptions = {
@@ -89,8 +108,10 @@ export function toColumn(
   }
   if (column.primary) {
     mapped.primary = true;
-    mapped.minWidth = PRIMARY_MIN_WIDTH;
   }
+  const sizing = sizingOf(descriptor, column, scope);
+  mapped.width = sizing.width;
+  mapped.minWidth = sizing.minWidth;
   switch (column.type) {
     case 'status': {
       const map = column.map ?? {};
@@ -132,6 +153,98 @@ export function toColumn(
   return mapped;
 }
 
+export interface ColumnSizing {
+  width: number | string;
+  minWidth: number;
+}
+
+export function sizingOf(descriptor: Descriptor, column: Column, scope: ColumnScope): ColumnSizing {
+  const label = labelWidthOf(descriptor, column, scope.messages);
+  if (column.primary) {
+    const floor = wrapsOf(column) ? WRAPPED_MIN_WIDTH : PRIMARY_MIN_WIDTH;
+    const minWidth = Math.ceil(Math.max(floor, label));
+    return { width: `minmax(${minWidth}px, ${PRIMARY_WEIGHT}fr)`, minWidth };
+  }
+  switch (column.type) {
+    case 'text':
+    case 'link': {
+      const minWidth = Math.ceil(Math.max(TEXT_MIN_WIDTH, label));
+      return { width: `minmax(${minWidth}px, 1fr)`, minWidth };
+    }
+    default: {
+      const width = Math.ceil(Math.max(contentWidthOf(descriptor, column, scope), label));
+      return { width, minWidth: width };
+    }
+  }
+}
+
+function contentWidthOf(descriptor: Descriptor, column: Column, scope: ColumnScope): number {
+  const editing = column.edit ? EDIT_ALLOWANCE : 0;
+  switch (column.type) {
+    case 'date':
+      return sampleWidthOf(scope.locale, DAY_FORMAT) + editing;
+    case 'datetime':
+      return sampleWidthOf(scope.locale, MOMENT_FORMAT) + editing;
+    case 'status':
+      return statusWidthOf(descriptor, column, scope.messages) + editing;
+    case 'number':
+      return NUMBER_LENGTH * LATIN_GLYPH_WIDTH + CELL_PADDING + editing;
+    case 'toggle':
+      return TOGGLE_WIDTH + CELL_PADDING;
+    case 'boolean':
+      return ICON_WIDTH + CELL_PADDING;
+    case 'text':
+    case 'link':
+      return TEXT_MIN_WIDTH;
+  }
+}
+
+function sampleWidthOf(locale: string, format: Intl.DateTimeFormatOptions): number {
+  const formatter = new Intl.DateTimeFormat(locale, { ...format, timeZone: UTC });
+  let widest = 0;
+  for (let month = 0; month < SAMPLE_MONTHS; month += 1) {
+    widest = Math.max(widest, textWidthOf(formatter.format(Date.UTC(2026, month, 28, 23, 58))));
+  }
+  return widest + CELL_PADDING;
+}
+
+function textWidthOf(text: string): number {
+  let width = 0;
+  for (const glyph of text) {
+    width += CYRILLIC.test(glyph) ? CYRILLIC_GLYPH_WIDTH : LATIN_GLYPH_WIDTH;
+  }
+  return width;
+}
+
+function statusWidthOf(descriptor: Descriptor, column: Column, messages: Messages): number {
+  const prefix = `${entityPrefix(descriptor.name)}.${column.key}`;
+  const values = new Set(Object.keys(column.map ?? {}));
+  const filter = column.filter ?? null;
+  if (filter !== null && 'options' in filter) {
+    for (const value of filter.options) {
+      values.add(value);
+    }
+  }
+  let longest = values.size === 0 ? STATUS_DEFAULT_LENGTH * LATIN_GLYPH_WIDTH : 0;
+  for (const value of values) {
+    longest = Math.max(longest, textWidthOf(lookup(messages, `${prefix}.${value}`) ?? value));
+  }
+  return STATUS_MARK_WIDTH + longest + CELL_PADDING;
+}
+
+function labelWidthOf(descriptor: Descriptor, column: Column, messages: Messages): number {
+  const label = columnLabel(descriptor, column.key, messages);
+  const sort = column.sortable ? SORT_ALLOWANCE : 0;
+  const filter = column.filter ? FILTER_ALLOWANCE : 0;
+  return textWidthOf(label) + CELL_PADDING + sort + filter;
+}
+
+export function wrapsOf(column: Column): boolean {
+  return (
+    column.primary === true && column.type === 'text' && !column.edit && remoteOf(column) === null
+  );
+}
+
 export function remoteOf(column: Column): string | null {
   const filter = column.filter ?? null;
   return column.type === 'text' && !column.edit && filter !== null && 'remote' in filter
@@ -146,14 +259,55 @@ export function hiddenInMaster(columns: readonly PhxColumn<Row>[]): string[] | n
   return hidden.length === columns.length ? null : hidden;
 }
 
+export function hiddenToFit(
+  columns: readonly PhxColumn<Row>[],
+  order: readonly string[] | null,
+  width: number,
+  service: number,
+  kept: ReadonlySet<string>,
+): string[] | null {
+  if (width <= 0) {
+    return null;
+  }
+  const declared = columns.map((column) => column.key);
+  const shown = order === null ? declared : order.filter((key) => declared.includes(key));
+  const byKey = new Map(columns.map((column) => [column.key, column] as const));
+  let total = service;
+  for (const key of shown) {
+    total += byKey.get(key)?.minWidth ?? 0;
+  }
+  const hidden: string[] = [];
+  for (let index = shown.length - 1; index >= 0 && total > width; index -= 1) {
+    const column = byKey.get(shown[index]);
+    if (
+      column === undefined ||
+      column.primary ||
+      column.type === 'status' ||
+      kept.has(column.key)
+    ) {
+      continue;
+    }
+    hidden.push(column.key);
+    total -= column.minWidth ?? 0;
+  }
+  return hidden.length === 0 ? null : hidden;
+}
+
 export function compactOf(value: unknown): unknown {
   if (typeof value !== 'object' || value === null) {
     return value;
   }
-  if (Array.isArray(value) && value.length > 0 && value.every(isWord)) {
+  if (isBlank(value)) {
+    return '';
+  }
+  if (Array.isArray(value) && value.every(isWord)) {
     return value.join(', ');
   }
   return JSON.stringify(value);
+}
+
+function isBlank(value: object): boolean {
+  return Array.isArray(value) ? value.length === 0 : Object.keys(value).length === 0;
 }
 
 function isWord(item: unknown): item is string | number {

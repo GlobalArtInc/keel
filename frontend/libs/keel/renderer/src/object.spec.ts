@@ -355,5 +355,16 @@ describe('objectRows', () => {
       ['extra', 'dns.zone.extra', { kind: 'json', text: '{"ttl":300}' }],
       ['missing', 'dns.zone.missing', { kind: 'empty' }],
     ]);
+    expect(
+      objectRows(nested, { name: 'a.org', tags: [], extra: {} }).map((row) => [
+        row.path,
+        row.value,
+      ]),
+    ).toEqual([
+      ['name', { kind: 'text', text: 'a.org' }],
+      ['tags', { kind: 'empty' }],
+      ['extra', { kind: 'empty' }],
+      ['missing', { kind: 'empty' }],
+    ]);
   });
 });

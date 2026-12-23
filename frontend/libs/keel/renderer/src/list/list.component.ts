@@ -1,8 +1,12 @@
+import { BreakpointObserver } from '@angular/cdk/layout';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
+  ElementRef,
   Injector,
   booleanAttribute,
+  afterNextRender,
   computed,
   effect,
   inject,
@@ -78,7 +82,18 @@ import {
   type Observable,
 } from 'rxjs';
 import { KeelActionRunner, idsOf, keyOf, labelKeyOf, substitute, type Row } from '../action/runner';
-import { columnsOf, hiddenInMaster, remoteOf, totalsOf, type ColumnTotal } from '../columns';
+import {
+  ACTIONS_WIDTH,
+  MOBILE_QUERY,
+  SELECT_WIDTH,
+  columnsOf,
+  hiddenInMaster,
+  hiddenToFit,
+  remoteOf,
+  totalsOf,
+  wrapsOf,
+  type ColumnTotal,
+} from '../columns';
 import { describeError } from '../messages';
 import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form.component';
 import { KeelNavigation } from '../navigation';
@@ -112,6 +127,13 @@ export interface ReadonlyToggle {
 }
 
 type RowKey = string | number;
+
+function sameKeys(left: string[] | null, right: string[] | null): boolean {
+  if (left === null || right === null) {
+    return left === right;
+  }
+  return left.length === right.length && left.every((key, index) => key === right[index]);
+}
 
 export type CompactRows = { phase: 'loading' } | { phase: 'loaded'; rows: Row[]; total: number };
 
@@ -291,6 +313,11 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
               <span class="remote" [attr.title]="rawOf(row, key)">{{ value }}</span>
             </ng-template>
           }
+          @for (key of wrappedKeys(); track key) {
+            <ng-template [phxTableCell]="key" let-value>
+              <span class="wrapped" [attr.title]="value">{{ value }}</span>
+            </ng-template>
+          }
           @for (toggle of readonlyToggles(); track toggle.key) {
             <ng-template [phxTableCell]="toggle.key" let-value>
               <phx-toggle [checked]="!!value" disabled [ariaLabel]="toggle.label" />
@@ -317,6 +344,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     .header-tools {
       display: flex;
       flex-wrap: wrap;
+      width: 100%;
       align-items: center;
       gap: 8px;
       min-width: 0;
@@ -326,6 +354,18 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     }
     .totals {
       display: contents;
+    }
+    .wrapped {
+      display: -webkit-box;
+      min-width: 0;
+      margin: 6px 0;
+      overflow: hidden;
+      font: var(--phx-text-14);
+      color: var(--phx-ink);
+      overflow-wrap: anywhere;
+      -webkit-line-clamp: 6;
+      line-clamp: 6;
+      -webkit-box-orient: vertical;
     }
     .remote {
       min-width: 0;
@@ -382,6 +422,9 @@ export class KeelListComponent {
   private readonly refreshes = new Subject<void>();
   private readonly known = new Map<RowKey, Row>();
   private readonly table = viewChild(PhxDataTableComponent);
+  private readonly breakpoints = inject(BreakpointObserver);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly selection = signal<Set<RowKey>>(new Set());
   readonly reload = merge(
@@ -402,8 +445,33 @@ export class KeelListComponent {
   readonly tableFilters = signal<PhxColumnFilter[]>([]);
   readonly order = signal<string[] | null>(null);
   readonly hiddenColumns = signal<string[] | null>(null);
+  readonly width = signal(0);
+  readonly narrow = toSignal(
+    this.breakpoints.observe(MOBILE_QUERY).pipe(map((state) => state.matches)),
+    { initialValue: false },
+  );
+  readonly fitHidden = computed(
+    () => {
+      if (this.narrow()) {
+        return null;
+      }
+      const kept = new Set<string>();
+      const sort = this.tableSort();
+      if (sort !== null) {
+        kept.add(sort.key);
+      }
+      for (const filter of this.tableFilters()) {
+        kept.add(filter.key);
+      }
+      const service = (this.selectable() ? SELECT_WIDTH : 0) + ACTIONS_WIDTH;
+      return hiddenToFit(this.columns(), this.order(), this.width(), service, kept);
+    },
+    { equal: sameKeys },
+  );
   readonly shownHidden = computed(
-    () => this.hiddenColumns() ?? (this.picking() ? hiddenInMaster(this.columns()) : null),
+    () =>
+      this.hiddenColumns() ?? (this.picking() ? hiddenInMaster(this.columns()) : this.fitHidden()),
+    { equal: sameKeys },
   );
   readonly exporting = signal(false);
   readonly fetch = computed<KeelListFetch<Row>>(() =>
@@ -465,6 +533,9 @@ export class KeelListComponent {
   });
   readonly remoteKeys = computed(() =>
     remoteColumnsOf(this.descriptor()).map((column) => column.key),
+  );
+  readonly wrappedKeys = computed(() =>
+    (this.descriptor().ui?.columns ?? []).filter(wrapsOf).map((column) => column.key),
   );
   readonly chips = computed<PhxFilterChip[]>(() =>
     chipsOf(this.columns(), this.tableFilters(), CHIP_OPTIONS),
@@ -570,6 +641,19 @@ export class KeelListComponent {
   });
 
   constructor() {
+    afterNextRender(() => {
+      if (typeof ResizeObserver === 'undefined') {
+        return;
+      }
+      const observer = new ResizeObserver((entries) => {
+        const last = entries.at(-1);
+        if (last !== undefined) {
+          this.width.set(Math.floor(last.contentRect.width));
+        }
+      });
+      observer.observe(this.host.nativeElement);
+      this.destroyRef.onDestroy(() => observer.disconnect());
+    });
     effect((onCleanup) => {
       const descriptor = this.descriptor();
       const scope = this.scope();

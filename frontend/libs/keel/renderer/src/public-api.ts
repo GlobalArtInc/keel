@@ -85,6 +85,7 @@ export {
   columnLabel,
   columnsOf,
   flagOf,
+  hiddenToFit,
   statusOf,
   toColumn,
   totalsOf,

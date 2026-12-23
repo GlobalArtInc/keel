@@ -21,6 +21,7 @@ import {
   maskMatches,
   scopeOf,
   searchOf,
+  hiddenToFit,
   toColumn,
   usableZone,
   type KeelWorkspaceHost,
@@ -28,7 +29,12 @@ import {
   type WorkspaceListState,
 } from '@globalart/keel/renderer';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
-import { PhxTabsService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import {
+  PhxTabsService,
+  PhxToastService,
+  providePhoenixIcons,
+  type PhxColumn,
+} from '@globalart/phoenix-ui';
 import { EMPTY, Subject } from 'rxjs';
 import { PREF_GET, PREF_SET, columnsKeyOf } from './list/order';
 
@@ -1050,6 +1056,99 @@ describe('the labels of remote columns', () => {
   });
 });
 
+describe('the columns that do not fit', () => {
+  beforeEach(() => QuietEventSource.reset());
+
+  afterEach(() => {
+    TestBed.inject(PhxToastService).closeAll();
+    TestBed.inject(KeelEvents).close();
+    TestBed.resetTestingModule();
+  });
+
+  function shown(element: HTMLElement): string[] {
+    return [...element.querySelectorAll<HTMLElement>('[role="columnheader"][data-column]')].map(
+      (header) => header.dataset['column'] ?? '',
+    );
+  }
+
+  it('hides the last columns while the width is short, keeps the main and the status and shows all when it is unknown', async () => {
+    const fixture = await render(client());
+    const element: HTMLElement = fixture.nativeElement;
+    expect(shown(element)).toEqual(['name', 'records', 'status', 'dnssec', 'account']);
+    fixture.componentInstance.width.set(560);
+    await settle(fixture);
+    expect(shown(element)).toEqual(['name', 'records', 'status']);
+    fixture.componentInstance.width.set(2000);
+    await settle(fixture);
+    expect(shown(element)).toEqual(['name', 'records', 'status', 'dnssec', 'account']);
+  });
+
+  it('a stored choice of the user wins over the automatic hiding', async () => {
+    const fixture = await render(prefClient({ hidden: [] }));
+    fixture.componentInstance.width.set(560);
+    await settle(fixture);
+    expect(shown(fixture.nativeElement)).toEqual([
+      'name',
+      'records',
+      'status',
+      'dnssec',
+      'account',
+    ]);
+  });
+
+  it('showing a hidden column stores the whole set as the choice of the user', async () => {
+    const mock = prefClient({});
+    const fixture = await render(mock);
+    fixture.componentInstance.width.set(560);
+    await settle(fixture);
+    fixture.componentInstance['hideColumns'](['account']);
+    await settle(fixture);
+    expect(mock.callsOf(PREF_SET).map((call) => call.params)).toEqual([
+      { key: 'columns.dns.zone.list', value: { hidden: ['account'] } },
+    ]);
+    expect(shown(fixture.nativeElement)).toEqual(['name', 'records', 'status', 'dnssec']);
+  });
+});
+
+describe('the wrapped primary cell', () => {
+  beforeEach(() => QuietEventSource.reset());
+
+  afterEach(() => {
+    TestBed.inject(PhxToastService).closeAll();
+    TestBed.inject(KeelEvents).close();
+    TestBed.resetTestingModule();
+  });
+
+  function primaryAs(type: 'text' | 'link'): Descriptor {
+    return {
+      ...LIST,
+      ui: {
+        ...LIST.ui!,
+        columns: LIST.ui!.columns!.map((column) => (column.primary ? { ...column, type } : column)),
+      },
+    };
+  }
+
+  function wrapped(element: HTMLElement): Element[] {
+    return [...element.querySelectorAll('.body .row [data-column="name"] .wrapped')];
+  }
+
+  it('a text primary column wraps and keeps the whole text in the title', async () => {
+    const fixture = await render(client(), primaryAs('text'));
+    expect(
+      wrapped(fixture.nativeElement).map((cell) => [cell.textContent, cell.getAttribute('title')]),
+    ).toEqual([
+      ['a.org', 'a.org'],
+      ['b.org', 'b.org'],
+    ]);
+  });
+
+  it('a link primary column keeps the table cell', async () => {
+    const fixture = await render(client(), primaryAs('link'));
+    expect(wrapped(fixture.nativeElement)).toEqual([]);
+  });
+});
+
 describe('the column mapping', () => {
   const MESSAGES_ONLY = { keel: { value: { true: 'Yes', false: 'No' } } };
   const scope = {
@@ -1114,8 +1213,8 @@ describe('the cell values and widths', () => {
   it('a text cell prints an object or an array as compact json and a scalar as it is', () => {
     const text = toColumn(LIST, { key: 'value', type: 'text' }, scope);
     expect(text.value?.({ value: { a: [1, 2] } })).toBe('{"a":[1,2]}');
-    expect(text.value?.({ value: {} })).toBe('{}');
-    expect(text.value?.({ value: [] })).toBe('[]');
+    expect(text.value?.({ value: {} })).toBe('');
+    expect(text.value?.({ value: [] })).toBe('');
     expect(text.value?.({ value: ['host', 'dns', 3] })).toBe('host, dns, 3');
     expect(text.value?.({ value: ['host', { a: 1 }] })).toBe('["host",{"a":1}]');
     expect(text.value?.({ value: ['host', null] })).toBe('["host",null]');
@@ -1133,9 +1232,104 @@ describe('the cell values and widths', () => {
     expect(level.value?.({ level: 'guest' })).toBe('guest');
   });
 
-  it('the primary column asks for 220 px and the others for the default', () => {
-    expect(toColumn(LIST, { key: 'name', type: 'link', primary: true }, scope).minWidth).toBe(220);
-    expect(toColumn(LIST, { key: 'note', type: 'text' }, scope).minWidth).toBeUndefined();
+  it('the primary column takes three shares from 220 px and the other text columns one from 120 px', () => {
+    const named = {
+      ...scope,
+      messages: { dns: { zone: { column: { name: 'Name', note: 'Note' } } } },
+    };
+    expect(toColumn(LIST, { key: 'name', type: 'link', primary: true }, named)).toMatchObject({
+      width: 'minmax(220px, 3fr)',
+      minWidth: 220,
+    });
+    expect(toColumn(LIST, { key: 'note', type: 'text' }, named)).toMatchObject({
+      width: 'minmax(120px, 1fr)',
+      minWidth: 120,
+    });
+  });
+
+  it('a column of a known type is as wide as its content in either locale and not narrower than its label', () => {
+    const named = {
+      ...scope,
+      messages: {
+        dns: {
+          zone: {
+            column: { at: 'At', due: 'Due', signed: 'On', level: 'Level' },
+            level: { admin: 'Administrator of everything' },
+          },
+        },
+      },
+    };
+    const moment = (locale: string): number | string | undefined =>
+      toColumn(LIST, { key: 'at', type: 'datetime' }, { ...named, locale }).width;
+    expect(moment('en')).toBeGreaterThanOrEqual(176);
+    expect(moment('ru')).toBeGreaterThanOrEqual(176);
+    expect(toColumn(LIST, { key: 'due', type: 'date' }, named).width).toBeLessThan(
+      moment('en') as number,
+    );
+    expect(toColumn(LIST, { key: 'signed', type: 'boolean' }, named)).toMatchObject({
+      width: 40,
+      minWidth: 40,
+    });
+    const long = {
+      ...named,
+      messages: { dns: { zone: { column: { signed: 'Signed by the registry' } } } },
+    };
+    expect(toColumn(LIST, { key: 'signed', type: 'boolean' }, long).width).toBeGreaterThan(150);
+    const levels = toColumn(
+      LIST,
+      { key: 'level', type: 'status', map: { admin: 'success', guest: 'neutral' } },
+      named,
+    );
+    expect(levels.width).toBeGreaterThan(200);
+  });
+
+  it('a long label widens a text column so the header stays whole', () => {
+    const wide = {
+      ...scope,
+      messages: { dns: { zone: { column: { note: 'An effective schedule of the note' } } } },
+    };
+    const note = toColumn(LIST, { key: 'note', type: 'text' }, wide);
+    expect(note.minWidth).toBeGreaterThan(120);
+    expect(note.width).toBe(`minmax(${note.minWidth}px, 1fr)`);
+  });
+});
+
+describe('the columns that fit the table', () => {
+  function column(
+    key: string,
+    minWidth: number,
+    extra: Partial<PhxColumn<Row>> = {},
+  ): PhxColumn<Row> {
+    return { key, label: key, minWidth, ...extra };
+  }
+
+  const columns = [
+    column('name', 300, { primary: true }),
+    column('state', 150, { type: 'status' }),
+    column('seen', 100),
+    column('note', 200),
+    column('code', 150),
+  ];
+  const none = new Set<string>();
+
+  it('keeps every column when they fit or the width is not measured', () => {
+    expect(hiddenToFit(columns, null, 1000, 100, none)).toBeNull();
+    expect(hiddenToFit(columns, null, 0, 100, none)).toBeNull();
+  });
+
+  it('hides from the end of the order until the rest fits with the service columns', () => {
+    expect(hiddenToFit(columns, null, 800, 100, none)).toEqual(['code', 'note']);
+    expect(hiddenToFit(columns, null, 900, 100, none)).toEqual(['code']);
+  });
+
+  it('never hides the main column, a status or a column that is sorted or filtered', () => {
+    expect(hiddenToFit(columns, null, 100, 100, new Set(['note']))).toEqual(['code', 'seen']);
+  });
+
+  it('counts from the end of the order of the user and skips the columns that are not in it', () => {
+    expect(hiddenToFit(columns, ['code', 'name', 'note', 'state'], 700, 100, none)).toEqual([
+      'note',
+    ]);
   });
 });
 
