@@ -1236,17 +1236,17 @@ describe('the cell values and widths', () => {
     expect(level.value?.({ level: 'guest' })).toBe('guest');
   });
 
-  it('the primary column takes three shares from 220 px and the other text columns one from 120 px', () => {
+  it('the primary column asks for 220 px and the other text columns for 120 px when there are no rows', () => {
     const named = {
       ...scope,
       messages: { dns: { zone: { column: { name: 'Name', note: 'Note' } } } },
     };
     expect(toColumn(LIST, { key: 'name', type: 'link', primary: true }, named)).toMatchObject({
-      width: 'minmax(220px, 3fr)',
+      width: 'minmax(220px, 220fr)',
       minWidth: 220,
     });
     expect(toColumn(LIST, { key: 'note', type: 'text' }, named)).toMatchObject({
-      width: 'minmax(120px, 1fr)',
+      width: 'minmax(120px, 120fr)',
       minWidth: 120,
     });
   });
@@ -1294,7 +1294,7 @@ describe('the cell values and widths', () => {
     };
     const note = toColumn(LIST, { key: 'note', type: 'text' }, wide);
     expect(note.minWidth).toBeGreaterThan(120);
-    expect(note.width).toBe(`minmax(${note.minWidth}px, 1fr)`);
+    expect(note.width).toBe(`minmax(${note.minWidth}px, ${note.minWidth}fr)`);
   });
 });
 

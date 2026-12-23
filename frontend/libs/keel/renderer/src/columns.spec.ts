@@ -11,9 +11,11 @@ import {
   PREF_SET,
   cellEditOf,
   columnsKeyOf,
+  needsOf,
   orderOf,
   reordered,
   toColumn,
+  wrapsOf,
   type Row,
 } from '@globalart/keel/renderer';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
@@ -269,5 +271,63 @@ describe('the boolean columns with their own words', () => {
     const plain = toColumn(LIST, flag, scope(half));
     expect(plain.type).toBe('icon');
     expect(plain.value?.({ open: false })).toMatchObject({ icon: 'minus', label: 'No' });
+  });
+});
+
+describe('the width of a text column follows its content', () => {
+  const columns: Column[] = [
+    { key: 'name', type: 'link', primary: true },
+    { key: 'result', type: 'text' },
+    { key: 'owner', type: 'text', sortable: true },
+  ];
+  const descriptor: Descriptor = { ...LIST, ui: { ...must(LIST.ui, 'ui'), columns } };
+  const scope = {
+    messages: { dns: { zone: { column: { name: 'Name', result: 'Result', owner: 'Owner' } } } },
+    zone: 'UTC',
+    locale: 'en',
+    choices: () => null,
+  };
+  const widthOf = (key: string, rows: Row[]): number | string | undefined => {
+    const column = must(
+      columns.find((candidate) => candidate.key === key),
+      key,
+    );
+    return toColumn(descriptor, column, { ...scope, needs: needsOf(descriptor, scope, rows) })
+      .width;
+  };
+
+  it('asks for the longest value of the loaded rows and shares the space in that proportion', () => {
+    const rows: Row[] = [{ result: 'ok' }, { result: 'x'.repeat(40) }];
+    expect(widthOf('result', rows)).toBe(`minmax(120px, ${Math.ceil(40 * 7.2 + 24)}fr)`);
+    expect(widthOf('name', rows)).toBe('minmax(220px, 220fr)');
+  });
+
+  it('asks for no more than 480 and for no less than the minimum', () => {
+    expect(widthOf('result', [{ result: 'x'.repeat(200) }])).toBe('minmax(120px, 480fr)');
+    expect(widthOf('result', [{ result: 'ok' }])).toBe('minmax(120px, 120fr)');
+  });
+
+  it('asks for the minimum while there are no rows and keeps the width on the same rows', () => {
+    expect(widthOf('result', [])).toBe('minmax(120px, 120fr)');
+    const rows: Row[] = [{ result: 'x'.repeat(40) }];
+    expect(widthOf('result', rows)).toBe(widthOf('result', [...rows]));
+  });
+
+  it('measures a Cyrillic status word not below the width of the font', () => {
+    const word = needsOf(descriptor, scope, [{ result: 'Выключен' }])['result'];
+    expect(word).toBeGreaterThanOrEqual(Math.ceil(71.1 + 24));
+  });
+
+  it('wraps free text and the primary column but not a sortable, filtered, edited or remote one', () => {
+    const wraps = (column: Column): boolean => wrapsOf(column);
+    expect(wraps({ key: 'result', type: 'text' })).toBe(true);
+    expect(wraps({ key: 'name', type: 'text', primary: true, sortable: true })).toBe(true);
+    expect(wraps(columns[2])).toBe(false);
+    expect(wraps({ key: 'level', type: 'text', filter: { options: ['a'] } })).toBe(false);
+    expect(wraps({ key: 'note', type: 'text', edit: { function: 'dns.zone.update' } })).toBe(false);
+    expect(wraps({ key: 'owner', type: 'text', filter: { remote: 'keel.account.options' } })).toBe(
+      false,
+    );
+    expect(wraps({ key: 'link', type: 'link' })).toBe(false);
   });
 });

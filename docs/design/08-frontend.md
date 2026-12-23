@@ -283,7 +283,11 @@ button with the count of active filters appears in front of the pill only while 
 active. The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
 user hides is written to the preference of the function, the primary column and the last visible
 column cannot be hidden, and the export still carries every column. The primary column asks for
-at least 220 px, a text cell prints a non-empty array of strings and numbers as its items
+at least 220 px and every other text column for at least 120 px, and each of them shares the free
+width in proportion to its longest value among the loaded rows (the text width plus the cell
+padding, at most 480 px, the minimum while there are no rows), so nothing is cut while everything
+fits; a text column that is not sortable, filtered, edited or remote wraps like the primary one up
+to six lines. A text cell prints a non-empty array of strings and numbers as its items
 separated by commas (`host, dns`) and any other object or array as compact JSON, and a text column
 with static filter options prints the same label as its filter, the raw value when there is none. A
 text column whose filter is remote prints the label of its options function the same way: after

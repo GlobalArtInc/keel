@@ -86,10 +86,12 @@ export {
   columnsOf,
   flagOf,
   hiddenToFit,
+  needsOf,
   statusOf,
   toColumn,
   totalsOf,
   usableZone,
+  wrapsOf,
 } from './columns';
 export type { ColumnScope, ColumnTotal } from './columns';
 export {

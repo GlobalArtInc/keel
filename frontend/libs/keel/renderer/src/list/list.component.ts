@@ -89,9 +89,11 @@ import {
   columnsOf,
   hiddenInMaster,
   hiddenToFit,
+  needsOf,
   remoteOf,
   totalsOf,
   wrapsOf,
+  type ColumnScope,
   type ColumnTotal,
 } from '../columns';
 import { describeError } from '../messages';
@@ -127,6 +129,11 @@ export interface ReadonlyToggle {
 }
 
 type RowKey = string | number;
+
+function sameNeeds(left: Record<string, number>, right: Record<string, number>): boolean {
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
+}
 
 function sameKeys(left: string[] | null, right: string[] | null): boolean {
   if (left === null || right === null) {
@@ -421,6 +428,7 @@ export class KeelListComponent {
   private readonly resolvers = signal<ReadonlyMap<string, RemoteLabels>>(new Map());
   private readonly refreshes = new Subject<void>();
   private readonly known = new Map<RowKey, Row>();
+  private readonly shownRows = signal<readonly Row[]>([]);
   private readonly table = viewChild(PhxDataTableComponent);
   private readonly breakpoints = inject(BreakpointObserver);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -518,19 +526,31 @@ export class KeelListComponent {
     ),
     { initialValue: null },
   );
-  readonly columns = computed<PhxColumn<Row>[]>(() => {
+  readonly columnScope = computed<ColumnScope>(() => {
     const remotes = this.remotes();
     const answers = new Map(
       [...this.resolvers()].map(([func, resolver]) => [func, resolver.labels()] as const),
     );
-    return columnsOf(this.descriptor(), {
+    return {
       messages: this.i18n.messages(),
       zone: this.dates.zone(),
       locale: this.dates.locale(),
       choices: (func) => remotes.get(func)?.choices() ?? null,
       label: (func, value) => answers.get(func)?.get(value) ?? null,
-    });
+    };
   });
+  readonly needs = computed(
+    () =>
+      needsOf(
+        this.descriptor(),
+        this.columnScope(),
+        this.compact() === null ? this.shownRows() : this.firstRowsOf(this.compactRows()),
+      ),
+    { equal: sameNeeds },
+  );
+  readonly columns = computed<PhxColumn<Row>[]>(() =>
+    columnsOf(this.descriptor(), { ...this.columnScope(), needs: this.needs() }),
+  );
   readonly remoteKeys = computed(() =>
     remoteColumnsOf(this.descriptor()).map((column) => column.key),
   );
@@ -681,6 +701,7 @@ export class KeelListComponent {
       untracked(() => {
         this.known.clear();
         this.clearSelection();
+        this.shownRows.set([]);
       });
     });
     effect(() => {
@@ -1026,6 +1047,7 @@ export class KeelListComponent {
 
   protected remember(page: PhxDataTablePage<Row>): void {
     this.wantLabels(page.data);
+    this.shownRows.set(page.data);
     const key = this.key();
     for (const row of page.data) {
       const value = row[key];

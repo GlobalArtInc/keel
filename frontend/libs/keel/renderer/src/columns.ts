@@ -47,10 +47,12 @@ export const WRAPPED_MIN_WIDTH = 360;
 export const SELECT_WIDTH = 46;
 export const ACTIONS_WIDTH = 56;
 export const MOBILE_QUERY = '(max-width: 640px)';
-export const PRIMARY_WEIGHT = 3;
 export const TEXT_MIN_WIDTH = 120;
+export const TEXT_MAX_NEED = 480;
 const LATIN_GLYPH_WIDTH = 7.2;
-const CYRILLIC_GLYPH_WIDTH = 8;
+const CYRILLIC_GLYPH_WIDTH = 9;
+const WIDE_CYRILLIC_GLYPH_WIDTH = 12;
+const WIDE_CYRILLIC = 'ЖМШЩЮЫФДжмшщюыф';
 const CELL_PADDING = 24;
 const SORT_ALLOWANCE = 28;
 const FILTER_ALLOWANCE = 28;
@@ -75,6 +77,7 @@ export interface ColumnScope {
   locale: string;
   choices(func: string): readonly Choice[] | null;
   label?(func: string, value: string): string | null;
+  needs?: Readonly<Record<string, number>>;
 }
 
 export interface ColumnTotal {
@@ -171,20 +174,48 @@ export function sizingOf(descriptor: Descriptor, column: Column, scope: ColumnSc
   const label = labelWidthOf(descriptor, column, scope.messages);
   if (column.primary) {
     const floor = wrapsOf(column) ? WRAPPED_MIN_WIDTH : PRIMARY_MIN_WIDTH;
-    const minWidth = Math.ceil(Math.max(floor, label));
-    return { width: `minmax(${minWidth}px, ${PRIMARY_WEIGHT}fr)`, minWidth };
+    return sharedOf(Math.ceil(Math.max(floor, label)), scope.needs?.[column.key]);
   }
   switch (column.type) {
     case 'text':
     case 'link': {
-      const minWidth = Math.ceil(Math.max(TEXT_MIN_WIDTH, label));
-      return { width: `minmax(${minWidth}px, 1fr)`, minWidth };
+      return sharedOf(Math.ceil(Math.max(TEXT_MIN_WIDTH, label)), scope.needs?.[column.key]);
     }
     default: {
       const width = Math.ceil(Math.max(contentWidthOf(descriptor, column, scope), label));
       return { width, minWidth: width };
     }
   }
+}
+
+function sharedOf(minWidth: number, content: number | undefined): ColumnSizing {
+  const need = Math.ceil(Math.max(minWidth, Math.min(content ?? 0, TEXT_MAX_NEED)));
+  return { width: `minmax(${minWidth}px, ${need}fr)`, minWidth };
+}
+
+export function needsOf(
+  descriptor: Descriptor,
+  scope: ColumnScope,
+  rows: readonly Row[],
+): Record<string, number> {
+  const prefix = entityPrefix(descriptor.name);
+  const needs: Record<string, number> = {};
+  for (const column of descriptor.ui?.columns ?? []) {
+    if (column.type !== 'text' && column.type !== 'link') {
+      continue;
+    }
+    const value = textValueOf(column, prefix, scope.messages, scope.label?.bind(scope));
+    let longest = 0;
+    for (const row of rows) {
+      longest = Math.max(longest, textWidthOf(shownOf(value?.(row))));
+    }
+    needs[column.key] = Math.ceil(longest + CELL_PADDING);
+  }
+  return needs;
+}
+
+function shownOf(value: unknown): string {
+  return value === null || value === undefined ? '' : String(value);
 }
 
 function contentWidthOf(descriptor: Descriptor, column: Column, scope: ColumnScope): number {
@@ -227,7 +258,11 @@ function sampleWidthOf(locale: string, format: Intl.DateTimeFormatOptions): numb
 function textWidthOf(text: string): number {
   let width = 0;
   for (const glyph of text) {
-    width += CYRILLIC.test(glyph) ? CYRILLIC_GLYPH_WIDTH : LATIN_GLYPH_WIDTH;
+    if (WIDE_CYRILLIC.includes(glyph)) {
+      width += WIDE_CYRILLIC_GLYPH_WIDTH;
+    } else {
+      width += CYRILLIC.test(glyph) ? CYRILLIC_GLYPH_WIDTH : LATIN_GLYPH_WIDTH;
+    }
   }
   return width;
 }
@@ -270,9 +305,10 @@ function labelWidthOf(descriptor: Descriptor, column: Column, messages: Messages
 }
 
 export function wrapsOf(column: Column): boolean {
-  return (
-    column.primary === true && column.type === 'text' && !column.edit && remoteOf(column) === null
-  );
+  if (column.type !== 'text' || column.edit || remoteOf(column) !== null) {
+    return false;
+  }
+  return column.primary === true || (!column.sortable && !column.filter);
 }
 
 export function remoteOf(column: Column): string | null {
