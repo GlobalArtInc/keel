@@ -593,7 +593,8 @@ in a step without secrets; the key and the deploy account are the repository sec
 `KEEL_RELEASE_KEY` and `KEEL_RELEASE_ASTRUM_PASSWORD` of the release workflow, handed only to the
 two refresh steps. The workflow and `release.yml` share the concurrency group `release-channel`,
 so a release and a refresh never run at once (GitHub keeps one waiting run per group: a run that
-is replaced while it waits is started again from the Actions tab). An installation that meets an
+is replaced while it waits is started again from the Actions tab). The account may publish to `npm-hosted` as
+well: the job `publish` of `publish-npm.yml` receives its password and never the key. An installation that meets an
 expired head keeps running the version it runs: `keel update check` and the screen "Updates"
 answer `update.error.head_expired` (`update.error.head_no_expiry` for a head without the field),
 no update is offered or applied until the channel is refreshed, and nothing else changes. A

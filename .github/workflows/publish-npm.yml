@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 jobs:
-  publish:
-    name: '@globalart/keel to Astrum'
+  build:
+    name: Build and stamp @globalart/keel
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -67,6 +67,86 @@ jobs:
           version="${INPUT_VERSION:-${TAG#keel-v}}"
           node tools/stamp.mjs ${version:+"$version"}
 
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: keel-npm
+          path: frontend/dist/keel
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish @globalart/keel to Astrum as keel-release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Enable pnpm through corepack
+        working-directory: frontend
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          corepack enable
+          pnpm --version
+
+      - name: Download
+        uses: actions/download-artifact@v4
+        with:
+          name: keel-npm
+          path: frontend/dist/keel
+
+      - name: Check the artifact
+        working-directory: frontend/dist/keel
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          fail() {
+            echo "$1" >&2
+            exit 1
+          }
+          name=$(node -p "require('./package.json').name" 2>/dev/null) || fail "the artifact carries no readable package.json"
+          [ "$name" = "@globalart/keel" ] || fail "the artifact is not @globalart/keel"
+          version=$(node -p "require('./package.json').version")
+          binary=$(node -p 'require("fs").readFileSync("../../../Cargo.toml", "utf8").split(/^\[/m).find((part) => part.startsWith("workspace.package]"))?.match(/^version = "([^"]+)"$/m)?.[1] ?? ""')
+          [ -n "$binary" ] || fail "Cargo.toml carries no [workspace.package] version"
+          [ "$version" = "$binary" ] || fail "the artifact does not carry the version $binary of Cargo.toml"
+          if [ -n "$TAG" ] && [ "$version" != "${TAG#keel-v}" ]; then
+            fail "the artifact does not carry the version ${TAG#keel-v} of the tag"
+          fi
+          publish_config=$(node -p "JSON.stringify(require('./package.json').publishConfig)")
+          [ "$publish_config" = '{"registry":"https://astrum.globalart.hu/repository/npm-hosted/"}' ] || fail "the publishConfig of the artifact is not the one tools/stamp.mjs writes"
+          pinned=$(node -p "['packageManager', 'devEngines'].filter((key) => key in require('./package.json')).join(' ')")
+          [ -z "$pinned" ] || fail "the package.json of the artifact names its own package manager"
+          stray=$(find . \( -name .npmrc -o -name pnpm-workspace.yaml -o -name '.pnpmfile.*' -o -name node_modules \) -print -quit)
+          [ -z "$stray" ] || fail "the artifact carries a .npmrc, pnpm-workspace.yaml, .pnpmfile.* or node_modules"
+
+      - name: Authenticate to the Astrum npm registry as the publisher
+        uses: ./.github/actions/astrum-npm-auth
+        with:
+          username: keel-release
+          password: ${{ secrets.KEEL_RELEASE_ASTRUM_PASSWORD }}
+
       - name: Publish
         working-directory: frontend/dist/keel
-        run: pnpm publish --no-git-checks
+        run: |
+          version=$(node -p "require('./package.json').version")
+          case "${version%%+*}" in
+            *-*) tag=next ;;
+            *) tag=latest ;;
+          esac
+          pnpm publish --no-git-checks --ignore-scripts --tag "$tag"

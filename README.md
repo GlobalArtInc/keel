@@ -183,7 +183,9 @@ frontend, measures it with `hack/check-size.sh` against the cap of 45,000,000 by
 refreshed the dictionaries when the translation token is present; `release.yml` publishes an
 annotated `keel-v*` tag to the release channel behind `https://dl.globalart.hu/keel/`, and
 `publish-npm.yml` publishes `@globalart/keel` to Astrum on a `keel-v*` tag or by hand, stamped with
-the binary's version.
+the binary's version. One job installs and builds as the reader; a second one installs nothing,
+runs no script of the artifact, checks it before the password is written and publishes it as
+`keel-release`. A version with a pre-release part gets the dist-tag `next`, any other `latest`.
 
 ### Running by hand
 
