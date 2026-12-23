@@ -1,14 +1,18 @@
 use std::rc::Rc;
 
-use super::normalise::{Name, Problems, Source, Syntax, Token, display};
-use super::{DISPLAY_MAX, FILE_MAX, LABEL_MAX, LINE_MAX, NESTING_MAX, RECORDS_MAX, Severity};
+use super::normalise::{Name, Planner, Source, Syntax, Token, display, display_name};
+use super::{
+    DISPLAY_MAX, FILE_MAX, LABEL_MAX, LINE_MAX, NESTING_MAX, RECORDS_MAX, Severity, TOKENS_MAX,
+};
 
 const NAME_MAX: usize = 255;
 const BLOCKER: Severity = Severity::Blocker;
+const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reason {
     TooLong,
+    Tokens,
     Quote,
     Escape,
     Parentheses,
@@ -24,6 +28,7 @@ impl Reason {
     const fn as_str(self) -> &'static str {
         match self {
             Reason::TooLong => "too_long",
+            Reason::Tokens => "too_many_tokens",
             Reason::Quote => "quote",
             Reason::Escape => "escape",
             Reason::Parentheses => "parentheses",
@@ -46,13 +51,27 @@ struct Pending {
     text: Vec<u8>,
 }
 
-struct State {
+impl Pending {
+    fn fail(&mut self, reason: Reason) {
+        if self.error.is_none() {
+            self.error = Some(reason);
+            self.tokens = Vec::new();
+        }
+    }
+
+    fn directive(&self) -> bool {
+        !self.blank && self.text.first() == Some(&b'$')
+    }
+}
+
+struct State<'a> {
+    planner: &'a mut Planner,
     origin: Rc<Name>,
     default_ttl: Option<u32>,
     last_ttl: Option<u32>,
     last_owner: Option<Name>,
-    sources: Vec<Source>,
-    full: bool,
+    after_origin: bool,
+    count: usize,
 }
 
 enum Flow {
@@ -61,22 +80,24 @@ enum Flow {
 }
 
 // https://www.rfc-editor.org/rfc/rfc1035#section-5.1
-pub(super) fn parse(zone: &Name, file: &[u8], problems: &mut Problems) -> Vec<Source> {
+pub(super) fn parse(zone: &Name, file: &[u8], planner: &mut Planner) {
     if file.len() > FILE_MAX {
-        problems.push(
+        planner.problems.push_zone(
             BLOCKER,
             "zone_file_too_large",
             vec![("limit", FILE_MAX.to_string())],
         );
-        return Vec::new();
+        return;
     }
+    let file = file.strip_prefix(BYTE_ORDER_MARK).unwrap_or(file);
     let mut state = State {
+        planner,
         origin: Rc::new(zone.clone()),
         default_ttl: None,
         last_ttl: None,
         last_owner: None,
-        sources: Vec::new(),
-        full: false,
+        after_origin: false,
+        count: 0,
     };
     let mut pending: Option<Pending> = None;
     let mut depth = 0;
@@ -93,9 +114,8 @@ pub(super) fn parse(zone: &Name, file: &[u8], problems: &mut Problems) -> Vec<So
             text: line[..line.len().min(DISPLAY_MAX)].to_vec(),
         });
         entry.bytes = entry.bytes.saturating_add(line.len());
-        if entry.bytes > LINE_MAX && entry.error.is_none() {
-            entry.error = Some(Reason::TooLong);
-            entry.tokens = Vec::new();
+        if entry.bytes > LINE_MAX {
+            entry.fail(Reason::TooLong);
         }
         let keep = entry.error.is_none();
         let found = scan(
@@ -104,71 +124,99 @@ pub(super) fn parse(zone: &Name, file: &[u8], problems: &mut Problems) -> Vec<So
             &mut depth,
             keep.then_some(&mut entry.tokens),
         );
-        if let Some(reason) = found
-            && entry.error.is_none()
-        {
-            entry.error = Some(reason);
-            entry.tokens = Vec::new();
+        if let Some(reason) = found {
+            entry.fail(reason);
+        }
+        if entry.tokens.len() > TOKENS_MAX {
+            entry.fail(Reason::Tokens);
         }
         if depth == 0
             && let Some(done) = pending.take()
-            && let Flow::Stop = state.entry(done, problems)
+            && let Flow::Stop = state.entry(done)
         {
-            return state.sources;
+            return;
         }
     }
     if let Some(open) = pending {
-        line_problem(problems, &open, Reason::Parentheses, BLOCKER);
+        state.line_problem(&open, Reason::Parentheses, BLOCKER);
     }
-    state.sources
 }
 
-fn line_problem(problems: &mut Problems, entry: &Pending, reason: Reason, severity: Severity) {
-    problems.push(
-        severity,
-        "master_line_invalid",
-        vec![
-            ("line", entry.line.to_string()),
-            ("reason", reason.as_str().to_owned()),
-            ("text", display(&entry.text)),
-        ],
-    );
-}
+impl State<'_> {
+    fn line_problem(&mut self, entry: &Pending, reason: Reason, severity: Severity) {
+        self.planner.problems.push(
+            severity,
+            "master_line_invalid",
+            vec![
+                ("line", entry.line.to_string()),
+                ("reason", reason.as_str().to_owned()),
+                ("text", display(&entry.text)),
+            ],
+        );
+    }
 
-impl State {
-    fn entry(&mut self, entry: Pending, problems: &mut Problems) -> Flow {
+    fn directive_problem(&mut self, entry: &Pending) {
+        self.planner.problems.push(
+            BLOCKER,
+            "master_directive_invalid",
+            vec![
+                ("line", entry.line.to_string()),
+                ("text", display(&entry.text)),
+            ],
+        );
+    }
+
+    fn entry(&mut self, entry: Pending) -> Flow {
         if let Some(reason) = entry.error {
-            line_problem(problems, &entry, reason, Severity::Warning);
+            if entry.directive() {
+                self.directive_problem(&entry);
+                return Flow::Next;
+            }
+            if !entry.blank {
+                self.last_owner = None;
+            }
+            self.after_origin = false;
+            self.line_problem(&entry, reason, Severity::Warning);
             return Flow::Next;
         }
         let Some(first) = entry.tokens.first() else {
             return Flow::Next;
         };
         if !entry.blank && !first.quoted && first.raw.first() == Some(&b'$') {
-            self.directive(&entry, problems);
+            self.directive(&entry);
             return Flow::Next;
         }
+        let inherited = entry.blank && self.after_origin;
+        self.after_origin = false;
         match self.record(&entry) {
             Ok(source) => {
-                if self.sources.len() >= RECORDS_MAX {
-                    if !self.full {
-                        self.full = true;
-                        problems.push(
-                            BLOCKER,
-                            "zone_too_large",
-                            vec![("limit", RECORDS_MAX.to_string())],
-                        );
-                    }
+                if self.count >= RECORDS_MAX {
+                    self.planner.problems.push_zone(
+                        BLOCKER,
+                        "zone_too_large",
+                        vec![("limit", RECORDS_MAX.to_string())],
+                    );
                     return Flow::Stop;
                 }
-                self.sources.push(source);
+                self.count += 1;
+                if inherited {
+                    self.planner.problems.push(
+                        Severity::Info,
+                        "master_owner_after_origin",
+                        vec![
+                            ("line", entry.line.to_string()),
+                            ("name", display_name(&source.owner)),
+                        ],
+                    );
+                }
+                self.planner.source(&source);
             }
-            Err(reason) => line_problem(problems, &entry, reason, Severity::Warning),
+            Err(reason) => self.line_problem(&entry, reason, Severity::Warning),
         }
         Flow::Next
     }
 
-    fn directive(&mut self, entry: &Pending, problems: &mut Problems) {
+    fn directive(&mut self, entry: &Pending) {
         let line = ("line", entry.line.to_string());
         let (head, args) = match entry.tokens.split_first() {
             Some((head, args)) => (head.raw.to_ascii_uppercase(), args),
@@ -176,27 +224,32 @@ impl State {
         };
         let applied = match (head.as_slice(), args) {
             (b"$INCLUDE", _) => {
-                problems.push(BLOCKER, "master_include", vec![line]);
+                self.planner
+                    .problems
+                    .push(BLOCKER, "master_include", vec![line]);
                 return;
             }
             (b"$GENERATE", _) => {
-                problems.push(BLOCKER, "master_generate", vec![line]);
+                self.planner
+                    .problems
+                    .push(BLOCKER, "master_generate", vec![line]);
                 return;
             }
-            (b"$ORIGIN", [origin]) => name(origin, &self.origin)
-                .map(|origin| self.origin = Rc::new(origin))
-                .is_some(),
+            (b"$ORIGIN", [origin]) => match name(origin, &self.origin) {
+                Some(origin) => {
+                    self.origin = Rc::new(origin);
+                    self.after_origin = true;
+                    true
+                }
+                None => false,
+            },
             (b"$TTL", [value]) if !value.quoted => ttl(&value.raw)
                 .map(|value| self.default_ttl = Some(value))
                 .is_some(),
             _ => false,
         };
         if !applied {
-            problems.push(
-                BLOCKER,
-                "master_directive_invalid",
-                vec![line, ("text", display(&entry.text))],
-            );
+            self.directive_problem(entry);
         }
     }
 
@@ -205,10 +258,10 @@ impl State {
         let owner = if entry.blank {
             self.last_owner.clone().ok_or(Reason::Owner)?
         } else {
-            let token = tokens.next().ok_or(Reason::Owner)?;
-            name(token, &self.origin).ok_or(Reason::Owner)?
+            let parsed = tokens.next().and_then(|token| name(token, &self.origin));
+            self.last_owner.clone_from(&parsed);
+            parsed.ok_or(Reason::Owner)?
         };
-        self.last_owner = Some(owner.clone());
         let mut explicit = None;
         let mut class = false;
         let kind = loop {
@@ -390,15 +443,19 @@ pub(super) fn decode(raw: &[u8]) -> Option<Vec<(u8, bool)>> {
 }
 
 pub(super) fn name(token: &Token, origin: &Name) -> Option<Name> {
+    written(token, origin).map(|(name, _)| name)
+}
+
+pub(super) fn written(token: &Token, origin: &Name) -> Option<(Name, bool)> {
     if token.quoted || token.raw.is_empty() {
         return None;
     }
     if token.raw == b"@" {
-        return Some(origin.clone());
+        return Some((origin.clone(), false));
     }
     let bytes = decode(&token.raw)?;
     if bytes == [(b'.', false)] {
-        return Some(Name::default());
+        return Some((Name::default(), true));
     }
     let mut labels = Vec::new();
     let mut label = Vec::new();
@@ -422,7 +479,7 @@ pub(super) fn name(token: &Token, origin: &Name) -> Option<Name> {
     }
     let wire = labels.iter().map(|label| label.len() + 1).sum::<usize>() + 1;
     let fits = wire <= NAME_MAX && labels.iter().all(|label| label.len() <= LABEL_MAX);
-    fits.then_some(Name(labels))
+    fits.then_some((Name(labels), absolute))
 }
 
 pub(super) fn ttl(text: &[u8]) -> Option<u32> {

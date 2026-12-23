@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use super::master::{name, scan};
-use super::normalise::{Name, Problems, Source, Syntax, Token, display};
-use super::{RECORDS_MAX, Severity};
+use super::master::{scan, written};
+use super::normalise::{Name, Planner, Source, Syntax, Token, display};
+use super::{CONTENT_MAX, DISPLAY_MAX, RECORDS_MAX, Severity, TOKENS_MAX};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PdnsRow {
@@ -14,16 +14,16 @@ pub struct PdnsRow {
     pub disabled: bool,
 }
 
-pub(super) fn sources(rows: &[PdnsRow], problems: &mut Problems) -> Vec<Source> {
+pub(super) fn sources(rows: &[PdnsRow], planner: &mut Planner) {
     let root = Rc::new(Name::default());
-    let mut sources = Vec::new();
+    let mut count = 0;
     for row in rows {
         let kind = row.kind.trim().to_ascii_uppercase();
         if kind.is_empty() {
             continue;
         }
-        if sources.len() >= RECORDS_MAX {
-            problems.push(
+        if count >= RECORDS_MAX {
+            planner.problems.push_zone(
                 Severity::Blocker,
                 "zone_too_large",
                 vec![("limit", RECORDS_MAX.to_string())],
@@ -32,7 +32,7 @@ pub(super) fn sources(rows: &[PdnsRow], problems: &mut Problems) -> Vec<Source> 
         }
         let shown = display(row.name.as_bytes());
         if row.disabled {
-            problems.push(
+            planner.problems.push(
                 Severity::Info,
                 "record_disabled",
                 vec![
@@ -44,11 +44,16 @@ pub(super) fn sources(rows: &[PdnsRow], problems: &mut Problems) -> Vec<Source> 
             continue;
         }
         let owner = Token {
-            raw: row.name.trim_end_matches('.').as_bytes().to_vec(),
+            raw: row
+                .name
+                .strip_suffix('.')
+                .unwrap_or(&row.name)
+                .as_bytes()
+                .to_vec(),
             quoted: false,
         };
-        let Some(owner) = name(&owner, &root) else {
-            problems.push(
+        let Some((owner, false)) = written(&owner, &root) else {
+            planner.problems.push(
                 Severity::Warning,
                 "record_name_invalid",
                 vec![("name", shown), ("type", display(kind.as_bytes()))],
@@ -56,7 +61,8 @@ pub(super) fn sources(rows: &[PdnsRow], problems: &mut Problems) -> Vec<Source> 
             continue;
         };
         let (rdata, broken) = content(&kind, row);
-        sources.push(Source {
+        count += 1;
+        planner.source(&Source {
             line: None,
             owner,
             ttl: row.ttl,
@@ -67,24 +73,27 @@ pub(super) fn sources(rows: &[PdnsRow], problems: &mut Problems) -> Vec<Source> 
             broken,
         });
     }
-    sources
 }
 
 fn content(kind: &str, row: &PdnsRow) -> (Vec<Token>, bool) {
     let text = row.content.trim_matches(' ');
+    if text.len() > CONTENT_MAX {
+        let shown = &text.as_bytes()[..DISPLAY_MAX.min(text.len())];
+        return (vec![literal(shown)], true);
+    }
     if kind == "TXT" && !text.starts_with('"') {
         return (vec![literal(text.as_bytes())], false);
     }
     let mut tokens = Vec::new();
     let mut depth = 0;
-    if scan(
+    let refused = scan(
         text.as_bytes(),
         Syntax::Content,
         &mut depth,
         Some(&mut tokens),
     )
-    .is_some()
-    {
+    .is_some();
+    if refused || tokens.len() > TOKENS_MAX {
         return (vec![literal(text.as_bytes())], true);
     }
     let short = match kind {

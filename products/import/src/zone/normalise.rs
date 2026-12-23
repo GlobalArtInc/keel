@@ -11,6 +11,7 @@ use super::{
     DISPLAY_MAX, EXPIRE_MAX, EXPIRE_MIN, LABEL_MAX, MINIMUM_MAX, MINIMUM_MIN, OWNER_MAX,
     PROBLEMS_MAX, PlannedRecord, PlannedZone, Problem, REFRESH_MAX, REFRESH_MIN, RETRY_MAX,
     RETRY_MIN, RecordKind, Severity, Soa, TTL_DEFAULT, TTL_MAX, TTL_MIN, VALUE_MAX, ZONE_NAME_MIN,
+    ZONE_PROBLEMS,
 };
 
 const APEX: &str = "@";
@@ -18,6 +19,8 @@ const SOA: &str = "SOA";
 const CHARACTER_STRING: usize = 255;
 const CAA_TAG: usize = 15;
 const ELLIPSIS: &str = "...";
+const GENERIC: &[u8] = b"\\#";
+const SEVERITIES: usize = 3;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Name(pub(super) Vec<Vec<u8>>);
@@ -47,7 +50,8 @@ pub(super) struct Source {
 
 #[derive(Default)]
 pub(super) struct Problems {
-    list: Vec<Problem>,
+    sequence: usize,
+    kept: [Vec<(usize, Problem)>; SEVERITIES],
     suppressed: usize,
     worst: Option<Severity>,
 }
@@ -59,30 +63,76 @@ impl Problems {
         key: &'static str,
         params: Vec<(&'static str, String)>,
     ) {
-        if self.list.len() < PROBLEMS_MAX {
-            self.list.push(Problem {
-                severity,
-                key,
-                params: params
-                    .into_iter()
-                    .map(|(name, value)| (name, display(value.as_bytes())))
-                    .collect(),
-            });
-        } else {
-            self.suppressed += 1;
-            self.worst = self.worst.max(Some(severity));
-        }
+        self.keep(PROBLEMS_MAX - ZONE_PROBLEMS, severity, key, params);
     }
 
-    fn finish(mut self) -> Vec<Problem> {
+    pub(super) fn push_zone(
+        &mut self,
+        severity: Severity,
+        key: &'static str,
+        params: Vec<(&'static str, String)>,
+    ) {
+        self.keep(PROBLEMS_MAX, severity, key, params);
+    }
+
+    fn keep(
+        &mut self,
+        limit: usize,
+        severity: Severity,
+        key: &'static str,
+        params: Vec<(&'static str, String)>,
+    ) {
+        let kept: usize = self.kept.iter().map(Vec::len).sum();
+        if kept >= limit {
+            let lower = self.kept[..rank(severity)]
+                .iter_mut()
+                .find(|list| !list.is_empty())
+                .and_then(Vec::pop);
+            match lower {
+                Some((_, evicted)) => self.suppress(evicted.severity),
+                None => {
+                    self.suppress(severity);
+                    return;
+                }
+            }
+        }
+        let problem = Problem {
+            severity,
+            key,
+            params: params
+                .into_iter()
+                .map(|(name, value)| (name, display(value.as_bytes())))
+                .collect(),
+        };
+        self.kept[rank(severity)].push((self.sequence, problem));
+        self.sequence += 1;
+    }
+
+    fn suppress(&mut self, severity: Severity) {
+        self.suppressed += 1;
+        self.worst = self.worst.max(Some(severity));
+    }
+
+    fn finish(self) -> Vec<Problem> {
+        let mut kept: Vec<(usize, Problem)> = self.kept.into_iter().flatten().collect();
+        kept.sort_by_key(|(sequence, _)| *sequence);
+        let mut list: Vec<Problem> = kept.into_iter().map(|(_, problem)| problem).collect();
         if let Some(severity) = self.worst {
-            self.list.push(Problem {
+            list.push(Problem {
                 severity,
                 key: "problems_truncated",
                 params: BTreeMap::from([("count", self.suppressed.to_string())]),
             });
         }
-        self.list
+        list
+    }
+}
+
+const fn rank(severity: Severity) -> usize {
+    match severity {
+        Severity::Info => 0,
+        Severity::Warning => 1,
+        Severity::Blocker => 2,
     }
 }
 
@@ -122,9 +172,10 @@ pub(super) fn zone_name(text: &str) -> Option<ZoneName> {
     })
 }
 
-pub(super) fn refused(text: &str, mut problems: Problems) -> PlannedZone {
+pub(super) fn refused(text: &str) -> PlannedZone {
     let shown = display(text.as_bytes());
-    problems.push(
+    let mut problems = Problems::default();
+    problems.push_zone(
         Severity::Blocker,
         "zone_name_invalid",
         vec![("name", shown.clone())],
@@ -171,31 +222,29 @@ enum Refusal {
     NotPrintable,
 }
 
-struct Planner {
+pub(super) struct Planner {
     zone: ZoneName,
-    problems: Problems,
+    pub(super) problems: Problems,
     records: Vec<PlannedRecord>,
+    defaulted: Vec<usize>,
     soa: Option<SourceSoa>,
     nameservers: Vec<String>,
     largest_ttl: Option<u32>,
 }
 
-pub(super) fn plan(zone: ZoneName, sources: Vec<Source>, problems: Problems) -> PlannedZone {
-    let mut planner = Planner {
-        zone,
-        problems,
-        records: Vec::new(),
-        soa: None,
-        nameservers: Vec::new(),
-        largest_ttl: None,
-    };
-    for source in &sources {
-        planner.source(source);
-    }
-    planner.finish()
-}
-
 impl Planner {
+    pub(super) fn new(zone: ZoneName) -> Self {
+        Self {
+            zone,
+            problems: Problems::default(),
+            records: Vec::new(),
+            defaulted: Vec::new(),
+            soa: None,
+            nameservers: Vec::new(),
+            largest_ttl: None,
+        }
+    }
+
     fn push(
         &mut self,
         severity: Severity,
@@ -209,7 +258,7 @@ impl Planner {
         self.problems.push(severity, key, params);
     }
 
-    fn source(&mut self, source: &Source) {
+    pub(super) fn source(&mut self, source: &Source) {
         let kind = display(source.kind.as_bytes());
         let Some(labels) = ascii_labels(&source.owner) else {
             let params = vec![("name", display_name(&source.owner)), ("type", kind)];
@@ -267,7 +316,13 @@ impl Planner {
                 return;
             }
         };
-        let ttl = self.ttl(source, &relative, record_kind);
+        let ttl = match source.ttl {
+            Some(ttl) => self.ttl(source, &relative, record_kind, ttl),
+            None => {
+                self.defaulted.push(self.records.len());
+                TTL_DEFAULT
+            }
+        };
         self.records.push(PlannedRecord {
             name: relative,
             kind: record_kind,
@@ -311,30 +366,50 @@ impl Planner {
         }
     }
 
-    fn ttl(&mut self, source: &Source, name: &str, kind: RecordKind) -> u32 {
-        let identity = |name: &str| {
-            vec![
-                ("name", name.to_owned()),
-                ("type", kind.as_str().to_owned()),
-            ]
-        };
-        let Some(ttl) = source.ttl else {
-            let mut params = identity(name);
-            params.push(("ttl", TTL_DEFAULT.to_string()));
-            self.push(Severity::Info, "ttl_defaulted", source, params);
-            return TTL_DEFAULT;
-        };
+    fn ttl(&mut self, source: &Source, name: &str, kind: RecordKind, ttl: i64) -> u32 {
         let clamped = ttl.clamp(i64::from(TTL_MIN), i64::from(TTL_MAX));
         if clamped != ttl {
-            let mut params = identity(name);
-            params.push(("ttl", ttl.to_string()));
-            params.push(("clamped", clamped.to_string()));
+            let params = vec![
+                ("name", name.to_owned()),
+                ("type", kind.as_str().to_owned()),
+                ("ttl", ttl.to_string()),
+                ("clamped", clamped.to_string()),
+            ];
             self.push(Severity::Warning, "ttl_clamped", source, params);
         }
         u32::try_from(clamped).unwrap_or(TTL_DEFAULT)
     }
 
-    fn finish(mut self) -> PlannedZone {
+    fn defaults(&mut self) {
+        if self.defaulted.is_empty() {
+            return;
+        }
+        let minimum = self.soa.as_ref().map(|found| found.soa.minimum);
+        let (ttl, from) = match minimum {
+            Some(minimum) => (minimum.clamp(TTL_MIN, TTL_MAX), "soa_minimum"),
+            None => (TTL_DEFAULT, "default"),
+        };
+        if minimum.is_some() {
+            self.largest_ttl = self.largest_ttl.max(minimum);
+        }
+        for &index in &self.defaulted {
+            if let Some(record) = self.records.get_mut(index) {
+                record.ttl = ttl;
+            }
+        }
+        self.problems.push_zone(
+            Severity::Info,
+            "ttl_defaulted",
+            vec![
+                ("count", self.defaulted.len().to_string()),
+                ("ttl", ttl.to_string()),
+                ("from", from.to_owned()),
+            ],
+        );
+    }
+
+    pub(super) fn finish(mut self) -> PlannedZone {
+        self.defaults();
         self.records.sort_by(order);
         let records = self.unique();
         let records = self.without_conflicting_cnames(records);
@@ -342,7 +417,7 @@ impl Planner {
         self.nameservers.sort();
         self.nameservers.dedup();
         if !self.nameservers.is_empty() {
-            self.problems.push(
+            self.problems.push_zone(
                 Severity::Warning,
                 "apex_ns_replaced",
                 vec![("names", self.nameservers.join(", "))],
@@ -415,7 +490,7 @@ impl Planner {
     fn planned_soa(&mut self) -> Soa {
         let Some(found) = self.soa.as_ref() else {
             self.problems
-                .push(Severity::Warning, "soa_missing", Vec::new());
+                .push_zone(Severity::Warning, "soa_missing", Vec::new());
             return Soa::default();
         };
         let source = found.soa;
@@ -426,7 +501,8 @@ impl Planner {
         if let Some(serial) = found.serial {
             params.push(("serial", serial.to_string()));
         }
-        self.problems.push(Severity::Info, "soa_replaced", params);
+        self.problems
+            .push_zone(Severity::Info, "soa_replaced", params);
         Soa {
             refresh: self.clamp("refresh", source.refresh, REFRESH_MIN..=REFRESH_MAX),
             retry: self.clamp("retry", source.retry, RETRY_MIN..=RETRY_MAX),
@@ -438,7 +514,7 @@ impl Planner {
     fn clamp(&mut self, field: &'static str, value: u32, range: RangeInclusive<u32>) -> u32 {
         let clamped = value.clamp(*range.start(), *range.end());
         if clamped != value {
-            self.problems.push(
+            self.problems.push_zone(
                 Severity::Warning,
                 "soa_clamped",
                 vec![
@@ -474,7 +550,11 @@ fn same(left: &PlannedRecord, right: &PlannedRecord) -> bool {
 }
 
 fn convert(kind: RecordKind, source: &Source) -> Result<Data, Refusal> {
-    if source.broken {
+    let generic = source
+        .rdata
+        .first()
+        .is_some_and(|token| !token.quoted && token.raw == GENERIC);
+    if source.broken || generic {
         return Err(Refusal::Invalid);
     }
     let origin = source.origin.as_ref();
@@ -688,7 +768,7 @@ pub(super) fn display(bytes: &[u8]) -> String {
     out
 }
 
-fn display_name(name: &Name) -> String {
+pub(super) fn display_name(name: &Name) -> String {
     let mut bytes = Vec::new();
     for label in &name.0 {
         for &byte in label {

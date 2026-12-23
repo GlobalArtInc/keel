@@ -32,7 +32,10 @@ pub const FILE_MAX: usize = 16 * 1024 * 1024;
 pub const LINE_MAX: usize = 64 * 1024;
 pub const RECORDS_MAX: usize = 65_536;
 pub const NESTING_MAX: usize = 1;
+pub const TOKENS_MAX: usize = VALUE_MAX.div_ceil(3) + 4;
+pub const CONTENT_MAX: usize = 4 * VALUE_MAX;
 pub const PROBLEMS_MAX: usize = 1_000;
+pub const ZONE_PROBLEMS: usize = 16;
 pub const DISPLAY_MAX: usize = 4_096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -142,21 +145,22 @@ impl PlannedZone {
 }
 
 pub fn from_master(zone: &str, file: &[u8]) -> PlannedZone {
-    let mut problems = normalise::Problems::default();
     let Some(name) = normalise::zone_name(zone) else {
-        return normalise::refused(zone, problems);
+        return normalise::refused(zone);
     };
-    let sources = master::parse(&name.origin(), file, &mut problems);
-    normalise::plan(name, sources, problems)
+    let origin = name.origin();
+    let mut planner = normalise::Planner::new(name);
+    master::parse(&origin, file, &mut planner);
+    planner.finish()
 }
 
 pub fn from_pdns(zone: &str, rows: &[PdnsRow]) -> PlannedZone {
-    let mut problems = normalise::Problems::default();
     let Some(name) = normalise::zone_name(zone) else {
-        return normalise::refused(zone, problems);
+        return normalise::refused(zone);
     };
-    let sources = pdns::sources(rows, &mut problems);
-    normalise::plan(name, sources, problems)
+    let mut planner = normalise::Planner::new(name);
+    pdns::sources(rows, &mut planner);
+    planner.finish()
 }
 
 #[cfg(test)]
@@ -703,6 +707,326 @@ mod tests {
             found(&planned, "zone_too_large"),
             [(Severity::Blocker, params(&[("limit", "65536")]))]
         );
+    }
+
+    type Case<T> = (&'static str, T, Vec<String>, Vec<&'static str>);
+
+    const HEAD: &str = "$TTL 3600\n@ SOA ns1 hostmaster 1 7200 3600 1209600 300\n";
+
+    fn lines(zone: &PlannedZone) -> Vec<String> {
+        zone.records
+            .iter()
+            .map(|record| {
+                let numbers: String = [record.priority, record.weight, record.port]
+                    .iter()
+                    .flatten()
+                    .map(|number| format!("{number} "))
+                    .collect();
+                format!(
+                    "{} {} {} {numbers}{}",
+                    record.name,
+                    record.ttl,
+                    record.kind.as_str(),
+                    record.value
+                )
+            })
+            .collect()
+    }
+
+    fn keys(zone: &PlannedZone) -> Vec<String> {
+        zone.problems
+            .iter()
+            .filter(|problem| problem.key != "soa_replaced")
+            .map(|problem| {
+                let detail: Vec<&str> = match problem.key {
+                    "master_line_invalid" => vec!["reason"],
+                    "soa_clamped" => vec!["field", "clamped"],
+                    "ttl_defaulted" => vec!["from", "ttl"],
+                    _ => Vec::new(),
+                };
+                let mut key = problem.key.to_owned();
+                for name in detail {
+                    key.push(':');
+                    key.push_str(problem.params.get(name).map_or("", String::as_str));
+                }
+                key
+            })
+            .collect()
+    }
+
+    fn strings(length: usize) -> String {
+        let mut parts = Vec::new();
+        let mut left = length;
+        while left > 0 {
+            let part = left.min(255);
+            parts.push(format!("\"{}\"", "a".repeat(part)));
+            left -= part;
+        }
+        parts.join(" ")
+    }
+
+    #[test]
+    fn each_rule_of_the_master_file_plans_its_records_and_problems() {
+        let fits = "a".repeat(3_953);
+        let over = "a".repeat(3_954);
+        let cases: Vec<Case<String>> = vec![
+            (
+                "an empty owner inherits the previous one",
+                format!("{HEAD}www A 192.0.2.1\n TXT x\n"),
+                vec!["www 3600 A 192.0.2.1".into(), "www 3600 TXT \"x\"".into()],
+                vec![],
+            ),
+            (
+                "a failed line leaves the owner unknown until the next one",
+                format!(
+                    "{HEAD}www A 192.0.2.1\nbad..name A 192.0.2.2\n TXT x\nok A 192.0.2.3\nbad TXT \"open\n TXT y\n"
+                ),
+                vec!["ok 3600 A 192.0.2.3".into(), "www 3600 A 192.0.2.1".into()],
+                vec![
+                    "master_line_invalid:owner",
+                    "master_line_invalid:owner",
+                    "master_line_invalid:quote",
+                    "master_line_invalid:owner",
+                ],
+            ),
+            (
+                "comments end at the line",
+                format!("{HEAD}; a whole line\nwww A 192.0.2.1 ; trailing ( \"\n"),
+                vec!["www 3600 A 192.0.2.1".into()],
+                vec![],
+            ),
+            (
+                "lines may end with CR LF",
+                format!("{HEAD}www A 192.0.2.1\n").replace('\n', "\r\n"),
+                vec!["www 3600 A 192.0.2.1".into()],
+                vec![],
+            ),
+            (
+                "a byte order mark is skipped",
+                format!("\u{feff}{HEAD}www A 192.0.2.1\n"),
+                vec!["www 3600 A 192.0.2.1".into()],
+                vec![],
+            ),
+            (
+                "class and type are read in any case",
+                format!("{HEAD}www in a 192.0.2.1\nmail 600 in mx 10 www\n"),
+                vec![
+                    "mail 600 MX 10 www.example.org".into(),
+                    "www 3600 A 192.0.2.1".into(),
+                ],
+                vec![],
+            ),
+            (
+                "without $TTL the last stated TTL is inherited",
+                "@ 7200 SOA ns1 hostmaster 1 7200 3600 1209600 300\nwww A 192.0.2.1\nmail 300 A 192.0.2.2\nftp A 192.0.2.3\n".into(),
+                vec![
+                    "ftp 300 A 192.0.2.3".into(),
+                    "mail 300 A 192.0.2.2".into(),
+                    "www 7200 A 192.0.2.1".into(),
+                ],
+                vec![],
+            ),
+            (
+                "without any TTL the SOA minimum is the default",
+                "@ SOA ns1 hostmaster 1 7200 3600 1209600 300\nwww A 192.0.2.1\n".into(),
+                vec!["www 300 A 192.0.2.1".into()],
+                vec!["ttl_defaulted:soa_minimum:300"],
+            ),
+            (
+                "the SOA minimum as a default is clamped as other TTLs",
+                "@ SOA ns1 hostmaster 1 7200 3600 1209600 30\nwww A 192.0.2.1\n".into(),
+                vec!["www 60 A 192.0.2.1".into()],
+                vec!["ttl_defaulted:soa_minimum:60", "soa_clamped:minimum:60"],
+            ),
+            (
+                "without a TTL and a SOA the default is 3600",
+                "www A 192.0.2.1\n".into(),
+                vec!["www 3600 A 192.0.2.1".into()],
+                vec!["ttl_defaulted:default:3600", "soa_missing"],
+            ),
+            (
+                "a class other than IN is refused",
+                format!("{HEAD}www CH A 192.0.2.1\n"),
+                vec![],
+                vec!["master_line_invalid:class"],
+            ),
+            (
+                "a second SOA is ignored",
+                format!("{HEAD}@ SOA ns2 hostmaster 2 7200 3600 1209600 300\n"),
+                vec![],
+                vec!["soa_ignored"],
+            ),
+            (
+                "two CNAMEs at one name are both left out",
+                format!("{HEAD}www CNAME a.example.net.\nwww CNAME b.example.net.\n"),
+                vec![],
+                vec!["cname_beside_data", "cname_beside_data"],
+            ),
+            (
+                "retry is clamped",
+                "$TTL 3600\n@ SOA ns1 hostmaster 1 7200 10 1209600 300\n".into(),
+                vec![],
+                vec!["soa_clamped:retry:60"],
+            ),
+            (
+                "parentheses join several lines",
+                format!("{HEAD}www TXT ( \"a\"\n  \"b\" ; inside\n  )\nnext A 192.0.2.1\n"),
+                vec![
+                    "next 3600 A 192.0.2.1".into(),
+                    "www 3600 TXT \"a\" \"b\"".into(),
+                ],
+                vec![],
+            ),
+            (
+                "an empty owner right after $ORIGIN keeps the previous owner",
+                format!("{HEAD}www A 192.0.2.1\n$ORIGIN sub.example.org.\n TXT x\n"),
+                vec!["www 3600 A 192.0.2.1".into(), "www 3600 TXT \"x\"".into()],
+                vec!["master_owner_after_origin"],
+            ),
+            (
+                "a directive with a lexical error blocks the zone",
+                format!("{HEAD}$ORIGIN sub.example.org. )\n$TTL 300 )\nwww A 192.0.2.1\n"),
+                vec!["www 3600 A 192.0.2.1".into()],
+                vec!["master_directive_invalid", "master_directive_invalid"],
+            ),
+            (
+                "generic data in a TXT record is refused",
+                format!("{HEAD}www TXT \\# 4 03616263\n"),
+                vec![],
+                vec!["record_value_invalid"],
+            ),
+            (
+                "a target that is not a domain is refused",
+                format!("{HEAD}www CNAME _x.example.org.\n@ MX 0 .\n"),
+                vec![],
+                vec!["record_value_invalid", "record_value_invalid"],
+            ),
+            (
+                "an invalid CAA is refused",
+                format!("{HEAD}@ CAA 0 issue\n@ CAA 256 issue \"ca.example.net\"\n"),
+                vec![],
+                vec!["record_value_invalid", "record_value_invalid"],
+            ),
+            (
+                "a TXT is split into strings of 255 up to the value limit",
+                format!("{HEAD}a TXT {fits}\nb TXT {over}\n"),
+                vec![format!("a 3600 TXT {}", strings(3_953))],
+                vec!["record_value_invalid"],
+            ),
+            (
+                "an entry of more tokens than a value can need is refused",
+                format!("{HEAD}www TXT {}\n", "x ".repeat(TOKENS_MAX)),
+                vec![],
+                vec!["master_line_invalid:too_many_tokens"],
+            ),
+            (
+                "a file over its limit is refused before it is read",
+                format!("{HEAD}{}", " ".repeat(FILE_MAX)),
+                vec![],
+                vec!["zone_file_too_large", "soa_missing"],
+            ),
+        ];
+        for (rule, file, records, problems) in cases {
+            let planned = from_master("example.org", file.as_bytes());
+            assert_eq!(lines(&planned), records, "{rule}");
+            assert_eq!(keys(&planned), problems, "{rule}");
+        }
+    }
+
+    #[test]
+    fn each_rule_of_the_rows_plans_its_records_and_problems() {
+        let soa = row(
+            "example.org",
+            "SOA",
+            "ns1.example.org hostmaster.example.org 1 7200 3600 1209600 300",
+            None,
+        );
+        let cases: Vec<Case<Vec<PdnsRow>>> = vec![
+            (
+                "a TXT without quotes is one string",
+                vec![
+                    soa.clone(),
+                    row("example.org", "TXT", "v=spf1 mx -all", None),
+                ],
+                vec!["@ 3600 TXT \"v=spf1 mx -all\"".into()],
+                vec![],
+            ),
+            (
+                "a TXT over 255 bytes is split into strings",
+                vec![
+                    soa.clone(),
+                    row("example.org", "TXT", &"a".repeat(300), None),
+                ],
+                vec![format!("@ 3600 TXT {}", strings(300))],
+                vec![],
+            ),
+            (
+                "one trailing dot is stripped and a second is refused",
+                vec![
+                    soa.clone(),
+                    row("www.example.org.", "A", "192.0.2.1", None),
+                    row("ftp.example.org..", "A", "192.0.2.2", None),
+                ],
+                vec!["www 3600 A 192.0.2.1".into()],
+                vec!["record_name_invalid"],
+            ),
+            (
+                "content over its limit is refused before it is read",
+                vec![
+                    soa.clone(),
+                    row("example.org", "TXT", &"\"a\" ".repeat(CONTENT_MAX), None),
+                    row("example.org", "LUA", &"a".repeat(CONTENT_MAX + 1), None),
+                ],
+                vec![],
+                vec!["record_value_invalid", "record_type_unsupported"],
+            ),
+            (
+                "a row without a TTL takes the SOA minimum",
+                vec![
+                    soa.clone(),
+                    PdnsRow {
+                        ttl: None,
+                        ..row("www.example.org", "A", "192.0.2.1", None)
+                    },
+                ],
+                vec!["www 300 A 192.0.2.1".into()],
+                vec!["ttl_defaulted:soa_minimum:300"],
+            ),
+        ];
+        for (rule, rows, records, problems) in cases {
+            let planned = from_pdns("example.org", &rows);
+            assert_eq!(lines(&planned), records, "{rule}");
+            assert_eq!(keys(&planned), problems, "{rule}");
+        }
+    }
+
+    #[test]
+    fn the_problem_list_keeps_blockers_and_warnings_over_notices() {
+        let file = format!(
+            "{HEAD}a A 192.0.2.1\n{}{}$INCLUDE other.zone\n",
+            "$ORIGIN example.org.\n TXT x\n".repeat(1_200),
+            "b CH A 192.0.2.1\n".repeat(1_200),
+        );
+        let planned = from_master("example.org", file.as_bytes());
+        let count = |key: &str| {
+            planned
+                .problems
+                .iter()
+                .filter(|problem| problem.key == key)
+                .count()
+        };
+        assert_eq!(count("master_owner_after_origin"), 0);
+        assert_eq!(
+            count("master_line_invalid"),
+            PROBLEMS_MAX - ZONE_PROBLEMS - 1
+        );
+        assert_eq!(count("master_include"), 1);
+        assert_eq!(count("soa_replaced"), 1);
+        assert!(planned.blocked());
+        let last = planned.problems.last().expect("a summary");
+        assert_eq!(last.key, "problems_truncated");
+        assert_eq!(last.severity, Severity::Warning);
+        assert_eq!(last.params["count"], "2616");
     }
 
     #[test]
