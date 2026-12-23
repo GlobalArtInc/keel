@@ -136,11 +136,11 @@
       },
       {
         "key": "serial",
-        "type": "number"
+        "type": "text"
       },
       {
         "key": "loaded",
-        "type": "number"
+        "type": "text"
       },
       {
         "key": "error",
