@@ -114,7 +114,10 @@ keel-import/manifest.json      last member
 `manifest.json`: `format`, `version`, `reader` (version string), `createdAt`, `source` (`id` = the
 first 16 hex of sha256 of `/etc/machine-id` and the settings path, `flavour`, `panelVersion` when a
 file states it, `os`), `parts`, `schema` (the columns found per table), `members` (`name`, `size`,
-`sha256`), `skipped` (path and reason).
+`sha256`), `skipped` (path and reason). It lists every file; a directory carries no data and may be
+left out, and one that is listed ends in `/`. Text that is not UTF-8 in a database is replaced
+visibly and the row is listed in `skipped`. A file name that is not UTF-8 cannot be a member: the
+content of stage 2 lists such a file in `skipped` and does not carry it.
 
 ### Intake on the target
 
@@ -125,12 +128,18 @@ file states it, `os`), `parts`, `schema` (the columns found per table), `members
   never a path, opened with `O_NOFOLLOW`.
 - Parsing limits (refusal before reading further, `import.error.archive` naming the member): the
   archive ≤ 64 GiB; ≤ 200 000 members; a metadata member (`panel/`, `dns/`, `mail/`, `mysql/`,
-  `certs/`, `cron/`, `keel-import/`) ≤ 64 MiB and ≤ 512 MiB in sum; a zone file ≤ 16 MiB, a line ≤
-  64 KiB; only regular files and directories outside `content/`; inside `content/` also symlinks;
-  no hard link, device, fifo; no absolute name, `..`, NUL, name > 4096 bytes; every member's sha256
-  equals the manifest's; JSON read by `serde_json` from a size-capped reader into typed structs
-  (unknown columns ignored, missing optional columns `None`); strings ≤ 4096 bytes except zone and
-  certificate bytes.
+  `certs/`, `cron/`, `keel-import/`) ≤ 64 MiB and ≤ 256 MiB in sum; a zone file ≤ 16 MiB, a line ≤
+  64 KiB; a table ≤ 500 000 rows; an extension header ≤ 64 KiB; only regular files and directories
+  outside `content/`; inside `content/` also symlinks, and a database dump is a regular file; no hard
+  link, device, fifo; no absolute name, `..`, NUL, name > 4096 bytes; no member below a file or a
+  symlink; every member's sha256 equals the manifest's; JSON read by `serde_json` from a size-capped
+  reader into typed structs (unknown columns ignored, missing optional columns `None`); strings ≤ 4096
+  bytes and without U+0000, except zone and certificate bytes.
+- What the parsed archive keeps in memory (rows, members, index and manifest entries) is charged
+  against one budget of 256 MiB before it is kept, because a row of a few bytes of JSON becomes
+  hundreds of bytes of typed fields. The worst accepted archive peaks near 700 MiB while it is read.
+- An error names the member and a position, never a value of the source. A table without a column the
+  import needs does not refuse the archive: it is listed as unreadable and the plan shows a blocker.
 - The parsed snapshot (metadata only) is kept as typed rows in `import_object`; content stays in the
   archive until stage 2 stages it.
 
