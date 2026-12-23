@@ -8,6 +8,7 @@
     "level": "admin",
     "feature": "dns.secondary"
   },
+  "key": "id",
   "params": {
     "title": "SecondaryEdit",
     "type": "object",

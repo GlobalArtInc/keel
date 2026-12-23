@@ -272,8 +272,9 @@ the kernel:
 - compiles every condition and checks each field name against the schema;
 - validates every descriptor (enum membership, icons against the embedded icon set of
   `contracts/icons.json`, every function, action and permission it names is registered, `ui.read`
-  is a `get` and `x-keel.options` an `options` function) and checks that i18n keys exist at least
-  for `en`;
+  is a `get` and `x-keel.options` an `options` function, a function with `ui.read` names a key
+  among its parameters to call that `get` with, `settings.set`, which a view of its own opens,
+  being the one exception) and checks that i18n keys exist at least for `en`;
 - checks the task rules: a `result: task` function needs a module providing the `TaskRunner`, a
   function that can become a job — `result: task`, or a `batch_threshold` — carries no `secret`
   parameter, since a job stores its parameters, the one exception being a form with `ui.multi`

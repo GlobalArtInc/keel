@@ -128,6 +128,7 @@ pub(crate) mod testing {
         function::<Item, Nothing>(name)
             .kind(Kind::Form)
             .level(Level::User)
+            .key("id")
             .unowned()
             .ui(ui)
             .handler(|_: Call<Item>| async { Ok(Nothing {}) })

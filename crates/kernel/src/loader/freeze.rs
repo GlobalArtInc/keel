@@ -49,6 +49,7 @@ use crate::storage::SessionLocks;
 use crate::texts::Dictionaries;
 
 const PLATFORM: &str = "the platform";
+const READ_BY_ITS_VIEW: &str = "settings.set";
 
 pub struct Frozen {
     pub(super) graph: Graph,
@@ -262,6 +263,8 @@ pub enum FreezeProblem {
         function: String,
         missing: &'static str,
     },
+    #[error("function {function}: ui.read loads the form by {problem}")]
+    ReadKey { function: String, problem: String },
     #[error("{ICONS_FILE} embedded in the kernel is not a JSON array of icon names: {reason}")]
     IconSet { reason: String },
     #[error(
@@ -1436,6 +1439,7 @@ impl References<'_> {
         self.params(&descriptor.params);
         if let Some(ui) = &descriptor.ui {
             self.screen(ui);
+            self.read_key(descriptor, ui);
             self.multi(descriptor, ui);
             self.layout(descriptor.kind, ui);
         }
@@ -1507,6 +1511,30 @@ impl References<'_> {
                 missing: "ui.read",
             });
         }
+    }
+
+    fn read_key(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
+        if ui.read.is_none() || self.function == READ_BY_ITS_VIEW {
+            return;
+        }
+        let problem = match descriptor.key.as_deref() {
+            None => "a key, which the function does not name".to_owned(),
+            Some(key)
+                if descriptor
+                    .params
+                    .as_object()
+                    .and_then(|schema| schema.get("properties"))
+                    .and_then(Value::as_object)
+                    .is_some_and(|properties| properties.contains_key(key)) =>
+            {
+                return;
+            }
+            Some(key) => format!("the key {key}, which is not a parameter"),
+        };
+        self.problems.push(FreezeProblem::ReadKey {
+            function: self.function.to_owned(),
+            problem,
+        });
     }
 
     fn layout(&mut self, kind: Kind, ui: &ScreenUi) {
@@ -2973,6 +3001,7 @@ mod tests {
                 "function dangling.item.list: ui.empty.action names the action phantom, which the screen does not have",
                 "function dangling.item.list: ui.row_actions names the action ghost, which the screen does not have",
                 "function dangling.item.wrong: ui.read names dangling.item.list, which is a list function, not get",
+                "function dangling.item.wrong: ui.read loads the form by a key, which the function does not name",
                 "function dangling.report.sums: band totals column weight to names dangling.item.open, which is not registered",
                 "function dangling.report.sums: chart trend series names dangling.report.series, which is not registered",
                 "function dangling.report.sums: chart share series names dangling.item.list, which is a list function, not get",

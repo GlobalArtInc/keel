@@ -399,6 +399,7 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
         .kind(Kind::Form)
         .level(Level::Admin)
         .feature(FEATURE)
+        .key("id")
         .unowned()
         .ui(Form::new("dns.secondary.edit.title")
             .read(GET)

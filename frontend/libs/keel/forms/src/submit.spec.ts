@@ -26,12 +26,16 @@ import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import { throwError } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
+const DUMP = resolve(__dirname, '../../../../../contracts/dump');
 
 function load<T>(name: string): T {
   return JSON.parse(readFileSync(join(FIXTURES, name), 'utf8')) as T;
 }
 
 const EDIT = load<Descriptor>('descriptor-dns-zone-edit.json');
+const SECONDARY_EDIT = JSON.parse(
+  readFileSync(join(DUMP, 'admin/functions/dns.secondary.edit.json'), 'utf8'),
+) as Descriptor;
 const ENVELOPE_200 = load<Envelope>('envelope-200.json');
 const ENVELOPE_422 = load<Envelope>('envelope-422.json');
 const ZONE_ID = '01J9Q3W6B1R8N5X2K4T7M0V9Z3';
@@ -307,6 +311,22 @@ describe('submit', () => {
     expect(form.group.getRawValue()).toEqual({ ...zone, tsig_key: null, account: null });
     expect(form.page('transfer')?.visible()).toBe(true);
     expect(form.client).toBe(client);
+    form.destroy();
+  });
+
+  it('the edit form of a secondary server opens with the values dns.secondary.get answers', async () => {
+    const secondary = { id: ZONE_ID, nameserver: 'ns2.a.org', addresses: ['10.0.0.2'] };
+    const client = new KeelMockClient({
+      answers: {
+        'dns.secondary.get': { ok: true, data: secondary, meta: { requestId: 'req-get' } },
+      },
+    });
+    const form = await loadForm(SECONDARY_EDIT, { client, params: { id: ZONE_ID } });
+    expect(client.calls).toEqual([
+      { func: 'dns.secondary.get', params: { id: ZONE_ID }, options: {} },
+    ]);
+    expect(form.mode).toBe('edit');
+    expect(form.group.getRawValue()).toEqual(secondary);
     form.destroy();
   });
 
