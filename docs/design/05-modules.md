@@ -122,7 +122,8 @@ Between process start and the first served request the kernel runs these steps, 
    cannot weaken `access`; a field added by a patch must carry `store`), compiles condition
    expressions and verifies that every field name they mention exists, validates descriptors
    (every function, action and permission a descriptor or a menu node names is registered,
-   `ui.read` names a `get` and `x-keel.options` an `options` function, `x-keel` and `x-ui`
+   `ui.read` names a `get` and comes with a key among the parameters, `x-keel.options` names an
+   `options` function, `x-keel` and `x-ui`
    attributes are members of their enums) and checks that the i18n keys a descriptor or a menu
    node carries exist at least for `en`, that a menu node without a label of its own points at a
    function with a screen title, that every menu node's group is declared by an enabled bundle

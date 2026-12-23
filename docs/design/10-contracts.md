@@ -179,7 +179,7 @@ source string.
 | `kind`, `mode` | screen kind and `read \| write`; `mode` selects the dispatcher path (no transaction, no idempotency, no outbox for `read`) |
 | `access` | minimum `level`, required `permission`, licence `feature`; evaluated by the guards |
 | `idempotency` | `required` when the function declares `.idempotent(Idempotency::Required)`, absent otherwise; a call without an `Idempotency-Key` then answers `422` (see "Idempotency" below) |
-| `key` | the row key column; its presence makes the function owned, so `OwnedGuard` loads the row's account before the handler ([02-functions.md](02-functions.md)) |
+| `key` | the row key column; its presence makes the function owned, so `OwnedGuard` loads the row's account before the handler ([02-functions.md](02-functions.md)); a function with `ui.read` must name one of its `params` here, since the form loads its values by it: the kernel does not start with a module that breaks the rule and refuses a plugin that does |
 | `params`, `result` | JSON Schema; `keel://ListQuery` is the shared list query, and the result of a list is the page schema, titled `Page_<Row>` after the Rust row type, with `data`, `total` and `totals`; the example abbreviates its body |
 | `ui.title`, `ui.search` | title key and the columns full-text search runs over |
 | `ui.columns[]` | `key`, `type` (mapped onto `PhxColumn.type`), `sortable`, `primary`, `total` (footer aggregate), `map` (value → status tone), `filter` with either static `options` or a `remote` options function, `to` for `link` columns (target `screen` with `params`), `edit` for in-cell editing through another function, and `access` that projects the column away for callers below it |
