@@ -722,6 +722,14 @@ answering during the read, no `mgrctl` process. Import into the test installatio
 answers of all of them with `hack/import-compare.sh`, import again (`unchanged`), undo, compare the
 installation with what it was before. The archive is deleted after.
 
+Done on 2026-12-23 with bdcd9ee and 665adbd. The 14 zones and the user were created without a failure,
+and the answers of both servers were equal for all 227 names and types except one `PTR` record, which
+the plan lists as not carried over. The same archive again changed nothing; a changed one updated only
+its zone and left a record added by hand. The undo deleted 13 zones and kept the zone with that record
+and its owner; with the zone deleted by hand a second undo took the owner, and the installation was
+what it was before the import. One lost packet left a whole zone uncompared, so the script now asks up
+to three times.
+
 Design document: the coordinator turns this file into `docs/design/12-import.md` and plan steps
 (not code).
 
