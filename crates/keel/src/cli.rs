@@ -722,7 +722,7 @@ impl Runtime {
         }
         if let Some(fallback) = &restored.config_fallback {
             println!(
-                "configuration: {} is not writable by this user; the archive's tree is at {}: copy what belongs there as root",
+                "configuration: {} is not writable by this user; the archive's tree is at {}: copy what belongs there as root and restart keel-privileged.service",
                 config
                     .file
                     .parent()

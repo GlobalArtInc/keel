@@ -193,7 +193,7 @@ include, or by deleting the link.
 |---|---|
 | See the health of the host | the screen Health, or `runuser -u keel -- keel doctor` |
 | Take a backup | `runuser -u keel -- keel backup`; add `--with-secret-key` to include the data key, sealed under a passphrase from `KEEL_BACKUP_PASSPHRASE` |
-| Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, start it; the archive is checked against the binary first |
+| Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, copy `agent.yaml` from the tree the command names to `/etc/keel` as root, restart `keel-privileged.service`, start the service; the archive is checked against the binary first |
 | Update | the screen Updates, or `runuser -u keel -- keel update check` and `keel update apply --wait`; `keel update rollback` returns to the previous version |
 | Change what is enabled | `runuser -u keel -- keel product list`, `keel product enable <id>`, `keel product disable <id>` |
 | Install a license lease | `runuser -u keel -- keel license install <file>` |

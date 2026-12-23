@@ -132,6 +132,7 @@ restore() {
     say "the restore left the archive's $ETC tree at $fallback; copying root's files"
     if [ -f "$fallback/agent.yaml" ]; then
       install -m 0640 -o root -g keel "$fallback/agent.yaml" "$ETC/agent.yaml"
+      systemctl restart keel-privileged.service
     fi
     if [ -d "$fallback/templates" ]; then
       mkdir -p "$ETC/templates"
