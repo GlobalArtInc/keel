@@ -255,14 +255,11 @@ fn u32_at(packet: &[u8], at: usize) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use keel::sdk::tokio;
-    use proptest::prelude::*;
-    use proptest::test_runner::Config;
 
     use super::*;
 
     const ID: u16 = 0x5a17;
     const SERIAL: u32 = 2_026_122_301;
-    const CASES: u32 = 2_048;
 
     type Scripted = fn(u16, &[u8]) -> Vec<u8>;
 
@@ -413,31 +410,41 @@ mod tests {
         assert!(behind(Some(0), Some(HALF - 1)));
     }
 
-    proptest! {
-        #![proptest_config(Config { cases: CASES, failure_persistence: None, ..Config::default() })]
+    #[cfg(feature = "fuzz")]
+    mod fuzz {
+        use proptest::prelude::*;
+        use proptest::test_runner::Config;
 
-        #[test]
-        fn no_packet_makes_the_reader_panic_loop_or_read_past_it(
-            noise in proptest::collection::vec(any::<u8>(), 0..600),
-            cut in 0usize..200,
-            flips in proptest::collection::vec((0usize..200, any::<u8>()), 0..8),
-        ) {
-            let question = question();
-            judge(&noise, ID, &question);
-            let mut headed = answer(SERIAL);
-            headed.truncate(HEADER);
-            headed.extend_from_slice(&noise);
-            judge(&headed, ID, &question);
-            let full = answer(SERIAL);
-            let mut flipped = full.clone();
-            for (at, byte) in flips {
-                if let Some(slot) = flipped.get_mut(at % full.len()) {
-                    *slot = byte;
+        use super::*;
+
+        const CASES: u32 = 2_048;
+
+        proptest! {
+            #![proptest_config(Config { cases: CASES, failure_persistence: None, ..Config::default() })]
+
+            #[test]
+            fn no_packet_makes_the_reader_panic_loop_or_read_past_it(
+                noise in proptest::collection::vec(any::<u8>(), 0..600),
+                cut in 0usize..200,
+                flips in proptest::collection::vec((0usize..200, any::<u8>()), 0..8),
+            ) {
+                let question = question();
+                judge(&noise, ID, &question);
+                let mut headed = answer(SERIAL);
+                headed.truncate(HEADER);
+                headed.extend_from_slice(&noise);
+                judge(&headed, ID, &question);
+                let full = answer(SERIAL);
+                let mut flipped = full.clone();
+                for (at, byte) in flips {
+                    if let Some(slot) = flipped.get_mut(at % full.len()) {
+                        *slot = byte;
+                    }
                 }
+                judge(&flipped, ID, &question);
+                let cut = cut % full.len();
+                prop_assert_ne!(judge(&full[..cut], ID, &question), Judged::Answer(Some(SERIAL)));
             }
-            judge(&flipped, ID, &question);
-            let cut = cut % full.len();
-            prop_assert_ne!(judge(&full[..cut], ID, &question), Judged::Answer(Some(SERIAL)));
         }
     }
 }

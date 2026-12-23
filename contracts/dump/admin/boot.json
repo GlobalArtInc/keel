@@ -109,17 +109,26 @@
       "items": [
         {
           "path": "dns/zones",
-          "label": "dns.zone.list.title",
+          "label": "dns.zone.menu.zones",
           "func": "dns.zone.list",
           "kind": "list",
-          "icon": "globe"
-        },
-        {
-          "path": "dns/replicas",
-          "label": "dns.replica.list.title",
-          "func": "dns.replica.list",
-          "kind": "list",
-          "icon": "copy"
+          "icon": "globe",
+          "children": [
+            {
+              "path": "dns/zones/list",
+              "label": "dns.zone.list.title",
+              "func": "dns.zone.list",
+              "kind": "list",
+              "icon": "globe"
+            },
+            {
+              "path": "dns/zones/report",
+              "label": "dns.report.zones.title",
+              "func": "dns.report.zones",
+              "kind": "report",
+              "icon": "chart-line"
+            }
+          ]
         },
         {
           "path": "dns/templates",
@@ -129,25 +138,34 @@
           "icon": "layers"
         },
         {
-          "path": "dns/report",
-          "label": "dns.report.zones.title",
-          "func": "dns.report.zones",
-          "kind": "report",
-          "icon": "chart-line"
-        },
-        {
-          "path": "dns/secondaries",
-          "label": "dns.secondary.list.title",
+          "path": "dns/servers",
+          "label": "dns.secondary.menu.servers",
           "func": "dns.secondary.list",
           "kind": "list",
-          "icon": "server"
-        },
-        {
-          "path": "dns/primaries",
-          "label": "dns.primary.list.title",
-          "func": "dns.primary.list",
-          "kind": "list",
-          "icon": "download"
+          "icon": "server",
+          "children": [
+            {
+              "path": "dns/servers/secondaries",
+              "label": "dns.secondary.list.title",
+              "func": "dns.secondary.list",
+              "kind": "list",
+              "icon": "server"
+            },
+            {
+              "path": "dns/servers/primaries",
+              "label": "dns.primary.list.title",
+              "func": "dns.primary.list",
+              "kind": "list",
+              "icon": "download"
+            },
+            {
+              "path": "dns/servers/replicas",
+              "label": "dns.replica.list.title",
+              "func": "dns.replica.list",
+              "kind": "list",
+              "icon": "copy"
+            }
+          ]
         }
       ]
     },

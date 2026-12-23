@@ -1344,8 +1344,11 @@ A sync that succeeds after one that failed clears `error`, so an `error` without
 check's. The problems sit behind the feature like the rest: without it no source raises anything,
 and the next poll clears what is open.
 
-The menu group `dns` gains `dns/replicas` ("Secondary zones") after the zones, and
-`dns/secondaries` ("Secondary servers") and `dns/primaries` ("Primary servers") after the report.
+The menu group `dns` reads as two sections and the templates: the section `dns/zones` ("Zones")
+holds the tabs `dns/zones/list` and `dns/zones/report`, and the section `dns/servers` ("Name
+servers") holds the tabs `dns/servers/secondaries` ("Secondary servers"), `dns/servers/primaries`
+("Primary servers") and `dns/servers/replicas` ("Secondary zones"). A level that sees one tab of a
+section gets a plain item without the tab strip.
 
 **Threats.** A server that is not a registered secondary gets no zone: a transfer needs a key that
 only the link of a server row received, the pull needs that link, its scope and the row, and every

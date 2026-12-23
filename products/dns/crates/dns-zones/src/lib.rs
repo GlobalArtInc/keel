@@ -4,7 +4,7 @@ mod bind;
 mod changes;
 mod config;
 mod functions;
-#[cfg(test)]
+#[cfg(all(test, feature = "fuzz"))]
 mod fuzz;
 mod history;
 mod hooks;
@@ -122,30 +122,32 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission("dns.zone.read", &[Level::User, Level::Reseller])
         .permission("dns.zone.manage", &[Level::User, Level::Reseller])
         .menu(
-            MenuNode::new("dns/zones", "dns.zone.list")
+            MenuNode::new("dns/zones/list", "dns.zone.list")
                 .icon("globe")
                 .order(10),
         )
         .menu(
-            MenuNode::new("dns/replicas", replica::LIST)
-                .icon("copy")
-                .order(15),
-        )
-        .menu(
-            MenuNode::new("dns/report", report::REPORT)
+            MenuNode::new("dns/zones/report", report::REPORT)
                 .icon("chart-line")
-                .order(40),
+                .order(20),
         )
         .menu(
-            MenuNode::new("dns/secondaries", secondary::LIST)
+            MenuNode::new("dns/servers/secondaries", secondary::LIST)
                 .icon("server")
-                .order(50),
+                .order(10),
         )
         .menu(
-            MenuNode::new("dns/primaries", primary::LIST)
+            MenuNode::new("dns/servers/primaries", primary::LIST)
                 .icon("download")
-                .order(60),
+                .order(20),
         )
+        .menu(
+            MenuNode::new("dns/servers/replicas", replica::LIST)
+                .icon("copy")
+                .order(30),
+        )
+        .section(MenuSection::new("dns/zones", "dns.zone.menu.zones", "globe").order(10))
+        .section(MenuSection::new("dns/servers", "dns.secondary.menu.servers", "server").order(30))
         .within("dns.zone.create", hooks::enforce_limit)
         .contribute(ConfigSection::new::<DnsConfig>(SECTION))
         .contribute(

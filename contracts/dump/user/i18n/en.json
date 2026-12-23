@@ -1479,6 +1479,9 @@
         "list": {
           "title": "Secondary servers"
         },
+        "menu": {
+          "servers": "Name servers"
+        },
         "nameserver": "Name server",
         "pair_code": {
           "title": "Pairing code for a secondary server"
@@ -1558,6 +1561,9 @@
         },
         "log": {
           "title": "Zone history"
+        },
+        "menu": {
+          "zones": "Zones"
         },
         "minimum": "Negative caching TTL, seconds",
         "name": "Name",
