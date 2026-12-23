@@ -24,7 +24,7 @@ names of the source appear as they are: they are data, not names of products.
 | # | Decision | Rejected, one line each |
 |---|----------|-------------------------|
 | D1 | A **reader** run by root on the source writes **one tar archive** to a file or to stdout; the target checks and imports it. The recommended call writes nothing on the source: `ssh root@old 'python3 - --parts dns' < read-mgr5.py > old.tar` | target pulls over ssh: the unprivileged Keel process would hold a root credential to another machine · the vendor's HTTP API: same core and lock as the panel's own command, and it hides the hashes · AXFR plus a list of names: needs a change of the source's transfer ACL, gives neither owners nor mail, sites or slave zones |
-| D2 | The reader is **one Python 3 file, stdlib only, Python ≥ 3.6**, at most ~600 lines, which reads files and opens databases read-only and does nothing else. Only external programs: `mysql` and `mysqldump`, through an allowlist | POSIX shell: no sqlite reader without the `sqlite3` CLI, which a source rarely has · a static Rust binary: not readable by an administrator, and a sqlite engine would cost the `keel` binary ~1 MB of a 0.3 MB margin |
+| D2 | The reader is **one Python 3 file, stdlib only, Python ≥ 3.6**, at most 900 lines of 110 characters, plain enough for the administrator who runs it as root to audit, which reads files and opens databases read-only and does nothing else. Only external programs: `mysql` and `mysqldump`, through an allowlist | POSIX shell: no sqlite reader without the `sqlite3` CLI, which a source rarely has · a static Rust binary: not readable by an administrator, and a sqlite engine would cost the `keel` binary ~1 MB of a 0.3 MB margin |
 | D3 | The reader is **dumb**: it copies rows of allowlisted columns to JSON and zone files as raw bytes. **All interpretation happens on the target**, in Rust, under limits, fuzzed | interpreting on the source: two parsers in two languages, and the untrusted side would decide |
 | D4 | The archive is **untrusted input**. It is parsed by the unprivileged `keel` process in the new module `import`; file contents (stage 2) are extracted by a worker running **as the target uid** of the hosting user, never as root | parsing content in the agent as root |
 | D5 | Every object is created **through the functions of the module that owns it**, invoked as the importing administrator, so their validation, limits, audit and after-commit host work apply. Where a function cannot take what the import carries (no template, a foreign hash), the owning module adds an **internal** sibling (`.internal()`, reachable only through `invoke`) that shares the create code. `import` never writes another module's table | the import writing tables directly; a rehearsal through savepoints, which needs a dispatcher change and still would not see the host refusals that happen after commit |
@@ -51,7 +51,9 @@ names of the source appear as they are: they are data, not names of products.
      MySQL (when `etc/*.conf.d/db.conf` exists, or the version-6 config names `DBType mysql`): read
      `DBHost`, `DBUser`, `DBPassword`, `DBName` (key and value split by space or `=`), write a `0600`
      `--defaults-extra-file` into the private directory, run `mysql --batch` with
-     `SET SESSION TRANSACTION READ ONLY; START TRANSACTION WITH CONSISTENT SNAPSHOT` and
+     `/*!50605 SET SESSION TRANSACTION READ ONLY */; START TRANSACTION WITH CONSISTENT SNAPSHOT`
+     (5.5 lacks the read-only statement and is still found on old servers), `--local-infile=0`, the
+     character set `binary` (text arrives as the bytes the name server serves) and
      `MYSQL_HISTFILE=/dev/null`. Root's unix-socket login is tried when no password is configured.
   2. **Tables**: only the allowlist below, only the columns of the allowlist that exist; the actual
      column list goes into the manifest. Never read: `users.passwd`, `users.safepasswd`,
@@ -62,10 +64,14 @@ names of the source appear as they are: they are data, not names of products.
      `PdnsDBUser`, `PdnsDBPassword` and the default name space as the database): `domains(id, name,
      type, master)` and `records(domain_id, name, type, content, ttl, prio, disabled)` of the
      domains the settings list, plus the **count** of `cryptokeys` and `domainmetadata` rows per
-     domain, never their content. `gsqlite3`: as the settings sqlite. bind: `named.conf` from
+     domain, never their content. A named instance `gmysql:<name>` likewise; `launch=bind` reads the
+     file of `bind-config`; any other backend, or two supported ones, fails the part by name and
+     never falls through to another source. bind: `named.conf` from
      `/etc/bind/named.conf` or `/etc/named.conf`, `include` followed four deep under `/etc`, the
      `directory` option, `zone "N" { file "F"; masters {…}; }` by a small regex; each listed zone's
-     file copied raw, at most 16 MiB.
+     file copied raw, at most 16 MiB. A zone of the settings that no source holds is listed in
+     `skipped`; one declared in several views is taken from no view or from the view named
+     `external` or `public`, else listed: internal addresses must not become public.
   4. **Mail** (`--parts mail`): `/etc/dovecot/dovecot.passwd`, else `/etc/dovecot/dovecot-passwd`,
      fields 1 and 2 only (address, hash).
   5. Stage 2 parts: `ftp_users`; `mysql.user` (`User, Host, plugin, authentication_string`) for the
@@ -76,10 +82,13 @@ names of the source appear as they are: they are data, not names of products.
      --skip-lock-tables --routines --triggers --events --hex-blob --default-character-set=utf8mb4`
      per MySQL database.
 - Rules: every source file opened `O_RDONLY | O_NOATIME | O_NOFOLLOW` (root holds `CAP_FOWNER`),
-  directories walked by descriptor, no link followed, hard links and special files skipped and
-  listed; `subprocess` only through one function whose first argument must be `mysql` or
+  directories walked by descriptor, a symbolic link followed only when root owns it, hard links and
+  special files skipped and listed; `subprocess` only through one function whose first argument must be `mysql` or
   `mysqldump`; the private directory removed in `finally` and on `SIGINT`/`SIGTERM`; output created
-  with `O_EXCL` mode `0600`; stderr prints the counts, the skipped items and the archive's sha256.
+  with `O_EXCL` mode `0600` and removed on failure; stderr prints the counts, the skipped items and
+  the archive's sha256. Exit code 0: every requested part is in the archive; 3: a part failed, it is
+  absent from the archive and from `parts` and named in the last lines; anything else: no archive.
+- An archive the target would refuse (its limits below) is refused by the reader already.
   It never calls `mgrctl` or anything else of the panel, never writes under the panel's tree.
 - Allowlist (hosting flavour; the DNS flavour reads `users` and `domain` and lists its own table
   names into the manifest): `users(id,name,active,level,home,fullname,uid,gid,shell,parent?,
@@ -406,7 +415,7 @@ file, `-shm` included, before and after), `only_mysql_and_mysqldump_are_executed
 `a_wal_copy_changing_between_reads_is_retried`, `stdout_mode_writes_no_file`,
 `links_hard_links_and_special_files_are_skipped_and_listed`,
 `the_script_uses_nothing_newer_than_python_3_6` (an `ast` check: no walrus, no `dataclasses`, no
-`from __future__ import annotations`); ≤ 600 lines. Check: `hack/check-import-reader.sh`.
+`from __future__ import annotations`); ≤ 900 lines. Check: `hack/check-import-reader.sh`.
 
 **S1.3 Archive and snapshot parser.** coder-opus, high (untrusted input). Parallel with S1.2 (the
 format is §2). Touches `products/import/` (new crate: `Cargo.toml`, `src/archive.rs`,
