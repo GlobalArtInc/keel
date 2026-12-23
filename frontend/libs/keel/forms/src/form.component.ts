@@ -80,7 +80,7 @@ export const SAVE_KEY = 'keel.action.save';
             type="button"
             class="save"
             [loading]="form().pending()"
-            [disabled]="form().pending()"
+            [disabled]="form().pending() || form().uploading()"
             (click)="submit()"
           >
             {{ saveLabel() }}
@@ -147,7 +147,7 @@ export class KeelFormComponent {
 
   async submit(): Promise<void> {
     const form = this.form();
-    if (form.client === null || form.pending()) {
+    if (form.client === null || form.pending() || form.uploading()) {
       return;
     }
     const envelope = await form.submit();

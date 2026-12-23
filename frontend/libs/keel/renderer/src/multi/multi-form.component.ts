@@ -137,7 +137,7 @@ export function isGroupResult(data: unknown): data is GroupResult {
         type="button"
         class="save"
         [loading]="pending()"
-        [disabled]="pending() || masked().size === 0"
+        [disabled]="pending() || form.uploading() || masked().size === 0"
         (click)="submit()"
       >
         {{ saveLabel() }}
@@ -238,7 +238,7 @@ export class KeelMultiFormComponent {
 
   async submit(): Promise<void> {
     const mask = this.masked();
-    if (mask.size === 0 || this.pending()) {
+    if (mask.size === 0 || this.pending() || this.form.uploading()) {
       return;
     }
     clearFieldErrors(this.form);

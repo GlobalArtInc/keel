@@ -88,6 +88,10 @@ export class RemoteOptions {
     this.fetch(last === undefined ? null : last.value);
   }
 
+  refresh(): void {
+    this.fetch(null);
+  }
+
   replace(choices: readonly Choice[]): void {
     this.cancel();
     this.held.set([...choices]);

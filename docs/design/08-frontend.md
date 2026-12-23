@@ -209,6 +209,14 @@ components, with the schema deciding what the descriptor leaves open:
 - Remote options. A field with `x-keel.options` names a `kind: options` function. The form calls it
   with `{ search, scope, limit, cursor }` and receives `{ data: [{ value, label, hint?, icon?,
   group? }], more }`, which is exactly the remote mode of `phx-select`.
+- Upload beside the options. A `select` whose field also carries `x-keel.upload` shows a secondary
+  button "Upload a file" beside the select, below it on a narrow screen. The button opens the file
+  picker with the types of the upload function's file field, refuses a file above its `maxBytes`
+  with `keel.error.file_too_large` before sending it, and otherwise calls `KeelClient.upload` with
+  the file and its name in the other required field. While it runs the button is busy and the form
+  cannot be submitted (`pending`); on success the options are asked again and the select takes the
+  same-named property of the answer, on failure the message shows under the field and the former
+  value stays.
 - Recompute. A field marked `.recompute(<func>)` in `ui` triggers a call with `{ values, changed }`
   and applies the answer `{ values: patch, options: { field: [...] }, errors?: fields[] }`.
 - Server errors. A `422` carries `fields[]` entries `{ path, code, key, params }`; the form maps

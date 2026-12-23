@@ -127,6 +127,8 @@ pub struct KeelAttrs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileAttrs>,
 }
 
@@ -293,6 +295,23 @@ mod tests {
         let plain = json_schema!({ "type": "string" });
         assert_eq!(KeelAttrs::of(&plain).unwrap(), None);
         assert_eq!(UiAttrs::of(&plain).unwrap(), None);
+    }
+
+    #[test]
+    fn an_upload_attribute_names_a_function_beside_the_options_one() {
+        let field = json_schema!({
+            "type": "string",
+            "x-keel": { "options": "dns.key.options", "upload": "dns.key.upload" }
+        });
+        let keel = KeelAttrs::of(&field).unwrap().unwrap();
+        assert_eq!(keel.options.as_deref(), Some("dns.key.options"));
+        assert_eq!(keel.upload.as_deref(), Some("dns.key.upload"));
+        assert_eq!(
+            serde_json::to_value(&keel).unwrap(),
+            json!({ "options": "dns.key.options", "upload": "dns.key.upload" })
+        );
+        let wrong = json_schema!({ "x-keel": { "upload": 3 } });
+        assert!(KeelAttrs::of(&wrong).is_err());
     }
 
     #[test]

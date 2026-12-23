@@ -247,6 +247,68 @@ pub enum FreezeProblem {
     },
     #[error("function {function}: the upload carries no form block to render its fields")]
     UploadWithoutForm { function: String },
+    #[error(
+        "function {function}: field {field} names the upload function {upload} without {X_KEEL}.options"
+    )]
+    UploadWithoutOptions {
+        function: String,
+        field: String,
+        upload: String,
+    },
+    #[error(
+        "function {function}: field {field} names the upload function {upload} but is not a string field"
+    )]
+    UploadNotString {
+        function: String,
+        field: String,
+        upload: String,
+    },
+    #[error(
+        "function {function}: field {field} names the upload function {upload}, which has {found} file fields, not exactly one"
+    )]
+    UploadFileFields {
+        function: String,
+        field: String,
+        upload: String,
+        found: usize,
+    },
+    #[error(
+        "function {function}: field {field} names the upload function {upload}, which has no required field beside the file to carry its name"
+    )]
+    UploadNameMissing {
+        function: String,
+        field: String,
+        upload: String,
+    },
+    #[error(
+        "function {function}: field {field} names the upload function {upload}, which has {} required fields beside the file ({}), not one",
+        .names.len(),
+        .names.join(", ")
+    )]
+    UploadNameFields {
+        function: String,
+        field: String,
+        upload: String,
+        names: Vec<String>,
+    },
+    #[error(
+        "function {function}: field {field} names the upload function {upload}, whose required field {name} beside the file is not a string"
+    )]
+    UploadNameType {
+        function: String,
+        field: String,
+        upload: String,
+        name: String,
+    },
+    #[error(
+        "function {function}: field {field} names the upload function {upload}, whose result has no string property {name}"
+    )]
+    UploadResult {
+        function: String,
+        field: String,
+        upload: String,
+        name: String,
+    },
     #[error("function {function}: it requires an idempotency key, which {reason}")]
     IdempotencyRequired {
         function: String,
@@ -446,6 +508,42 @@ fn access(access: &Access) -> String {
         Some(permission) => format!("level {}, permission {permission}", access.level),
         None => format!("level {}", access.level),
     }
+}
+
+fn is_string(schema: &Value, defs: Option<&Value>, depth: usize) -> bool {
+    const DEPTH: usize = 8;
+    if depth > DEPTH {
+        return false;
+    }
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        return reference
+            .strip_prefix("#/$defs/")
+            .and_then(|name| defs.and_then(|defs| defs.get(name)))
+            .is_some_and(|target| is_string(target, defs, depth + 1));
+    }
+    match schema.get("type") {
+        Some(Value::String(kind)) => return kind == "string",
+        Some(Value::Array(kinds)) => {
+            return kinds
+                .iter()
+                .filter(|kind| kind.as_str() != Some("null"))
+                .all(|kind| kind.as_str() == Some("string"))
+                && kinds.iter().any(|kind| kind.as_str() == Some("string"));
+        }
+        _ => {}
+    }
+    ["anyOf", "oneOf", "allOf"].iter().any(|combinator| {
+        schema
+            .get(*combinator)
+            .and_then(Value::as_array)
+            .is_some_and(|branches| {
+                let mut live = branches
+                    .iter()
+                    .filter(|branch| branch.get("type").and_then(Value::as_str) != Some("null"))
+                    .peekable();
+                live.peek().is_some() && live.all(|branch| is_string(branch, defs, depth + 1))
+            })
+    })
 }
 
 fn is_plain_name(name: &str) -> bool {
@@ -1146,6 +1244,7 @@ impl Freezer {
             let mut checker = References {
                 function: function.name(),
                 known: &self.known,
+                functions: &self.functions,
                 permissions: &self.permissions,
                 icons: &self.icons,
                 problems: &mut problems,
@@ -1426,6 +1525,7 @@ impl LanguageSource for Languages {
 struct References<'a> {
     function: &'a str,
     known: &'a BTreeMap<String, Kind>,
+    functions: &'a BTreeMap<String, Function>,
     permissions: &'a BTreeMap<String, PermissionDef>,
     icons: &'a IconSet,
     problems: &'a mut Vec<FreezeProblem>,
@@ -1580,7 +1680,9 @@ impl References<'_> {
             .as_object()
             .and_then(|schema| schema.get("properties"))
             .and_then(Value::as_object);
+        let defs = params.as_object().and_then(|schema| schema.get("$defs"));
         for (field, schema) in properties.into_iter().flatten() {
+            let property = schema;
             let Ok(schema) = Schema::try_from(schema.clone()) else {
                 continue;
             };
@@ -1604,6 +1706,9 @@ impl References<'_> {
                             Some(Kind::Options),
                         );
                     }
+                    if let Some(upload) = &attrs.upload {
+                        self.upload(field, property, defs, &attrs, upload);
+                    }
                     file = attrs.file.is_some();
                 }
                 Ok(None) => {}
@@ -1618,6 +1723,129 @@ impl References<'_> {
                 }
                 Ok(_) => {}
                 Err(error) => self.attrs(field, X_UI, error),
+            }
+        }
+    }
+
+    fn upload(
+        &mut self,
+        field: &str,
+        property: &Value,
+        defs: Option<&Value>,
+        attrs: &KeelAttrs,
+        upload: &str,
+    ) {
+        let function = self.function.to_owned();
+        let field = field.to_owned();
+        let upload = upload.to_owned();
+        if attrs.options.is_none() {
+            self.problems.push(FreezeProblem::UploadWithoutOptions {
+                function: function.clone(),
+                field: field.clone(),
+                upload: upload.clone(),
+            });
+        }
+        if !is_string(property, defs, 0) {
+            self.problems.push(FreezeProblem::UploadNotString {
+                function: function.clone(),
+                field: field.clone(),
+                upload: upload.clone(),
+            });
+        }
+        self.function(
+            &format!("field {field} {X_KEEL}.upload"),
+            &upload,
+            Some(Kind::Upload),
+        );
+        let functions = self.functions;
+        let Some(target) = functions
+            .get(&upload)
+            .filter(|target| target.descriptor.kind == Kind::Upload)
+        else {
+            return;
+        };
+        let descriptor = &target.descriptor;
+        let properties = descriptor
+            .params
+            .as_object()
+            .and_then(|schema| schema.get("properties"))
+            .and_then(Value::as_object);
+        let defs = descriptor
+            .params
+            .as_object()
+            .and_then(|schema| schema.get("$defs"));
+        let required: BTreeSet<&str> = descriptor
+            .params
+            .as_object()
+            .and_then(|schema| schema.get("required"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut files = 0;
+        let mut others = Vec::new();
+        for (name, schema) in properties.into_iter().flatten() {
+            let is_file = Schema::try_from(schema.clone())
+                .ok()
+                .and_then(|schema| KeelAttrs::of(&schema).ok().flatten())
+                .is_some_and(|attrs| attrs.file.is_some());
+            if is_file {
+                files += 1;
+            } else if required.contains(name.as_str()) {
+                others.push((name, schema));
+            }
+        }
+        if files != 1 {
+            self.problems.push(FreezeProblem::UploadFileFields {
+                function,
+                field,
+                upload,
+                found: files,
+            });
+            return;
+        }
+        match others.as_slice() {
+            [] => self.problems.push(FreezeProblem::UploadNameMissing {
+                function,
+                field,
+                upload,
+            }),
+            [(name, schema)] => {
+                if !is_string(schema, defs, 0) {
+                    self.problems.push(FreezeProblem::UploadNameType {
+                        function,
+                        field,
+                        upload,
+                        name: (*name).clone(),
+                    });
+                    return;
+                }
+                let result = descriptor.result.as_value();
+                let answered = result
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .and_then(|properties| properties.get(name.as_str()))
+                    .is_some_and(|schema| is_string(schema, result.get("$defs"), 0));
+                if !answered {
+                    self.problems.push(FreezeProblem::UploadResult {
+                        function,
+                        field,
+                        upload,
+                        name: (*name).clone(),
+                    });
+                }
+            }
+            _ => {
+                let mut names: Vec<String> =
+                    others.iter().map(|(name, _)| (*name).clone()).collect();
+                names.sort();
+                self.problems.push(FreezeProblem::UploadNameFields {
+                    function,
+                    field,
+                    upload,
+                    names,
+                });
             }
         }
     }
@@ -1804,10 +2032,11 @@ mod tests {
     use keel_sdk::runtime::{CallHandle, Invoker, UiError};
     use keel_sdk::ui::{Band, Chart, Report};
     use keel_sdk::{DescriptorPatch, Registrar};
-    use keel_types::{ChartType, ColumnType};
+    use keel_types::{ChartType, ColumnType, Principal};
     use schemars::json_schema;
 
     use super::*;
+    use crate::http::Projection;
     use crate::loader::Composition;
     use crate::loader::testing::{Item, Nothing, form, get, module, options};
 
@@ -3211,6 +3440,393 @@ mod tests {
                 "function attributed.item.edit: field x_self chooses its check by x_self, which is not a parameter beside it",
                 "function attributed.item.edit: field x_stray chooses its check by missing, which is not a parameter beside it",
             ]
+        );
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Stored {
+        name: String,
+        size: i64,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Sized {
+        size: i64,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Counted {
+        name: i32,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Named {
+        name: String,
+        #[schemars(extend("x-keel" = json!({ "file": { "maxBytes": 1024, "types": ["text/plain"] } }), "x-ui" = json!({ "control": "file" })))]
+        file: String,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Twofold {
+        name: String,
+        #[schemars(extend("x-keel" = json!({ "file": { "maxBytes": 1024, "types": ["text/plain"] } }), "x-ui" = json!({ "control": "file" })))]
+        file: String,
+        #[schemars(extend("x-keel" = json!({ "file": { "maxBytes": 1024, "types": ["text/plain"] } }), "x-ui" = json!({ "control": "file" })))]
+        spare: String,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Fileless {
+        name: String,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Anonymous {
+        #[schemars(extend("x-keel" = json!({ "file": { "maxBytes": 1024, "types": ["text/plain"] } }), "x-ui" = json!({ "control": "file" })))]
+        file: String,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Crowded {
+        name: String,
+        label: String,
+        #[schemars(extend("x-keel" = json!({ "file": { "maxBytes": 1024, "types": ["text/plain"] } }), "x-ui" = json!({ "control": "file" })))]
+        file: String,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Numbered {
+        name: i32,
+        #[schemars(extend("x-keel" = json!({ "file": { "maxBytes": 1024, "types": ["text/plain"] } }), "x-ui" = json!({ "control": "file" })))]
+        file: String,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Uploading {
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "uploading.file.put" })))]
+        pick: Option<String>,
+        #[schemars(extend("x-keel" = json!({ "upload": "uploading.file.put" })))]
+        lone: String,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "uploading.file.put" })))]
+        number: i32,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "uploading.file.missing" })))]
+        ghost: String,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "base.item.options" })))]
+        misfiled: String,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "uploading.file.twofold" })))]
+        twofold: String,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "uploading.file.fileless" })))]
+        fileless: String,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "uploading.file.anonymous" })))]
+        anonymous: String,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "uploading.file.crowded" })))]
+        crowded: String,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "uploading.file.numbered" })))]
+        numbered: String,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "uploading.file.silent" })))]
+        silent: String,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "uploading.file.mistyped" })))]
+        mistyped: String,
+    }
+
+    fn uploader<P, R>(name: &str, title: &str, fields: &[&'static str]) -> FunctionDef
+    where
+        P: for<'de> Deserialize<'de> + JsonSchema + Send + 'static,
+        R: Serialize + JsonSchema + Send + 'static,
+    {
+        function::<P, R>(name)
+            .level(Level::Admin)
+            .unowned()
+            .ui(Form::new(title).page("main", fields.iter().copied()))
+            .upload(|_: Call<P>| async { unreachable!() })
+    }
+
+    fn uploading_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Uploading, Nothing>("uploading.item.edit")
+                .kind(Kind::Form)
+                .level(Level::User)
+                .unowned()
+                .handler(|_: Call<Uploading>| async { Ok(Nothing {}) }),
+        )
+        .function(uploader::<Named, Stored>(
+            "uploading.file.put",
+            "uploading.file.title",
+            &["name", "file"],
+        ))
+        .function(uploader::<Twofold, Stored>(
+            "uploading.file.twofold",
+            "uploading.file.title",
+            &["name", "file", "spare"],
+        ))
+        .function(uploader::<Fileless, Stored>(
+            "uploading.file.fileless",
+            "uploading.file.title",
+            &["name"],
+        ))
+        .function(uploader::<Anonymous, Stored>(
+            "uploading.file.anonymous",
+            "uploading.file.title",
+            &["file"],
+        ))
+        .function(uploader::<Crowded, Stored>(
+            "uploading.file.crowded",
+            "uploading.file.title",
+            &["name", "label", "file"],
+        ))
+        .function(uploader::<Numbered, Stored>(
+            "uploading.file.numbered",
+            "uploading.file.title",
+            &["name", "file"],
+        ))
+        .function(uploader::<Named, Sized>(
+            "uploading.file.silent",
+            "uploading.file.title",
+            &["name", "file"],
+        ))
+        .function(uploader::<Named, Counted>(
+            "uploading.file.mistyped",
+            "uploading.file.title",
+            &["name", "file"],
+        ));
+        Ok(())
+    }
+
+    module!(UPLOADING, "uploading", ["base"], uploading_init);
+
+    fn upload_problems(field: &str) -> Vec<String> {
+        let marker = format!(": field {field} ");
+        problems(&[&BASE, &UPLOADING], &[&BASE_BUNDLE])
+            .into_iter()
+            .filter(|problem| problem.contains(&marker))
+            .collect()
+    }
+
+    #[test]
+    fn an_upload_function_with_one_file_one_name_and_a_string_result_freezes_clean() {
+        assert_eq!(upload_problems("pick"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_upload_attribute_without_options_fails_freeze() {
+        assert_eq!(
+            upload_problems("lone"),
+            [
+                "function uploading.item.edit: field lone names the upload function uploading.file.put without x-keel.options"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_upload_attribute_on_a_field_that_is_not_a_string_fails_freeze() {
+        assert_eq!(
+            upload_problems("number"),
+            [
+                "function uploading.item.edit: field number names the upload function uploading.file.put but is not a string field"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_upload_function_that_is_not_registered_fails_freeze() {
+        assert_eq!(
+            upload_problems("ghost"),
+            [
+                "function uploading.item.edit: field ghost x-keel.upload names uploading.file.missing, which is not registered"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_upload_function_of_another_kind_fails_freeze() {
+        assert_eq!(
+            upload_problems("misfiled"),
+            [
+                "function uploading.item.edit: field misfiled x-keel.upload names base.item.options, which is a options function, not upload"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_upload_function_with_two_file_fields_or_none_fails_freeze() {
+        assert_eq!(
+            upload_problems("twofold"),
+            [
+                "function uploading.item.edit: field twofold names the upload function uploading.file.twofold, which has 2 file fields, not exactly one"
+            ]
+        );
+        assert_eq!(
+            upload_problems("fileless"),
+            [
+                "function uploading.item.edit: field fileless names the upload function uploading.file.fileless, which has 0 file fields, not exactly one"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_upload_function_without_a_required_field_beside_the_file_fails_freeze() {
+        assert_eq!(
+            upload_problems("anonymous"),
+            [
+                "function uploading.item.edit: field anonymous names the upload function uploading.file.anonymous, which has no required field beside the file to carry its name"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_upload_function_with_two_required_fields_beside_the_file_fails_freeze() {
+        assert_eq!(
+            upload_problems("crowded"),
+            [
+                "function uploading.item.edit: field crowded names the upload function uploading.file.crowded, which has 2 required fields beside the file (label, name), not one"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_upload_function_whose_other_required_field_is_not_a_string_fails_freeze() {
+        assert_eq!(
+            upload_problems("numbered"),
+            [
+                "function uploading.item.edit: field numbered names the upload function uploading.file.numbered, whose required field name beside the file is not a string"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_upload_result_without_a_string_property_of_the_name_field_fails_freeze() {
+        assert_eq!(
+            upload_problems("silent"),
+            [
+                "function uploading.item.edit: field silent names the upload function uploading.file.silent, whose result has no string property name"
+            ]
+        );
+        assert_eq!(
+            upload_problems("mistyped"),
+            [
+                "function uploading.item.edit: field mistyped names the upload function uploading.file.mistyped, whose result has no string property name"
+            ]
+        );
+    }
+
+    fn someone(level: Level) -> Principal {
+        Principal {
+            id: "01J9Q3W6B1R8N5X2K4T7M0V9A1".parse().unwrap(),
+            login: "alice".into(),
+            level,
+            account_id: keel_types::Id::ROOT_ACCOUNT,
+            role: "owner".into(),
+            actor: None,
+            scope: keel_types::Scope::Full,
+            via: keel_types::Via::Http,
+            external_id: None,
+            origin: None,
+            lang: "en".into(),
+            grants: BTreeMap::new(),
+        }
+    }
+
+    fn valid_upload_init(r: &mut Registrar) -> Result<()> {
+        #[derive(Deserialize, Serialize, JsonSchema)]
+        struct Picking {
+            #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "valid.file.put" })))]
+            pick: String,
+        }
+        r.function(
+            function::<Picking, Nothing>("valid.item.edit")
+                .kind(Kind::Form)
+                .level(Level::User)
+                .unowned()
+                .handler(|_: Call<Picking>| async { Ok(Nothing {}) }),
+        )
+        .function(uploader::<Named, Stored>(
+            "valid.file.put",
+            "valid.file.title",
+            &["name", "file"],
+        ))
+        .i18n(
+            "en",
+            r#"{ "valid": { "file": { "title": "Put", "file": "File" } } }"#,
+        );
+        Ok(())
+    }
+
+    module!(VALID, "valid", ["base"], valid_upload_init);
+
+    struct Lapsed;
+
+    impl keel_sdk::system::Features for Lapsed {
+        fn enabled(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn allows(&self, _: &str) -> bool {
+            true
+        }
+
+        fn degradation(&self, _: &str) -> Option<keel_sdk::system::Degradation> {
+            Some(keel_sdk::system::Degradation::ReadOnly)
+        }
+    }
+
+    fn lapsed_upload_init(r: &mut Registrar) -> Result<()> {
+        #[derive(Deserialize, Serialize, JsonSchema)]
+        struct Picking {
+            #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "lapsed.file.put" })))]
+            pick: String,
+        }
+        r.function(
+            function::<Picking, Nothing>("lapsed.item.edit")
+                .kind(Kind::Form)
+                .level(Level::User)
+                .unowned()
+                .handler(|_: Call<Picking>| async { Ok(Nothing {}) }),
+        )
+        .function(uploader::<Named, Stored>(
+            "lapsed.file.put",
+            "lapsed.file.title",
+            &["name", "file"],
+        ))
+        .i18n(
+            "en",
+            r#"{ "lapsed": { "file": { "title": "Put", "file": "File" } } }"#,
+        )
+        .provide::<dyn keel_sdk::system::Features>(Arc::new(Lapsed));
+        Ok(())
+    }
+
+    module!(LAPSED, "lapsed", ["base"], lapsed_upload_init);
+
+    #[test]
+    fn the_upload_attribute_is_dropped_while_the_licence_is_degraded() {
+        let frozen = freeze(&[&BASE, &LAPSED], &[&BASE_BUNDLE]).unwrap();
+        let registry = frozen.registry();
+        let function = registry.function("lapsed.item.edit").unwrap();
+        let principal = someone(Level::Admin);
+        let descriptor = Projection::new(registry, &principal).project(function);
+        assert_eq!(
+            descriptor.params.as_value()["properties"]["pick"]["x-keel"],
+            json!({ "options": "base.item.options" })
+        );
+    }
+
+    #[test]
+    fn a_caller_who_may_not_call_the_upload_function_gets_the_field_without_the_attribute() {
+        let frozen = freeze(&[&BASE, &VALID], &[&BASE_BUNDLE]).unwrap();
+        let registry = frozen.registry();
+        let function = registry.function("valid.item.edit").unwrap();
+        let attrs = |level: Level| {
+            let principal = someone(level);
+            let descriptor = Projection::new(registry, &principal).project(function);
+            descriptor.params.as_value()["properties"]["pick"]["x-keel"].clone()
+        };
+        assert_eq!(
+            attrs(Level::User),
+            json!({ "options": "base.item.options" })
+        );
+        assert_eq!(
+            attrs(Level::Admin),
+            json!({ "options": "base.item.options", "upload": "valid.file.put" })
         );
     }
 

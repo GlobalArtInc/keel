@@ -1,17 +1,21 @@
-import type { Choices } from '@globalart/keel/meta';
+import type { CallOptions, UploadFiles } from '@globalart/keel/client';
+import type { Choices, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
   ACCOUNT_ID,
   KEEL_BOOT,
+  KeelMockClient,
   descriptorOf,
   keelDump,
+  errorEnvelope,
   okEnvelope,
   withKeel,
   type CannedAnswer,
 } from '@globalart/keel/testing';
 import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
-import { expect, waitFor } from 'storybook/test';
+import { NEVER, type Observable } from 'rxjs';
+import { expect, userEvent, waitFor } from 'storybook/test';
 import { KeelFormComponent } from './form.component';
-import { buildForm } from './model';
+import { buildForm, type KeelForm } from './model';
 
 const ACCOUNTS: Choices = {
   data: [
@@ -23,6 +27,123 @@ const ACCOUNTS: Choices = {
 
 const CALLS: Record<string, CannedAnswer> = {
   'keel.account.options': okEnvelope(ACCOUNTS),
+};
+
+const CERTIFICATES: Choices = {
+  data: [
+    { value: 'site.pem', label: 'site.pem' },
+    { value: 'mail.pem', label: 'mail.pem' },
+    { value: 'new.pem', label: 'new.pem' },
+  ],
+  more: false,
+};
+
+const CERTIFICATE_UPLOAD: Descriptor = {
+  keel: 1,
+  name: 'demo.certificate.upload',
+  module: 'demo',
+  kind: 'upload',
+  mode: 'write',
+  access: { level: 'admin' },
+  params: {
+    type: 'object',
+    properties: {
+      name: { type: 'string' },
+      file: {
+        type: 'string',
+        'x-keel': { file: { maxBytes: 65536, types: ['application/x-pem-file', 'text/plain'] } },
+        'x-ui': { control: 'file' },
+      },
+    },
+    required: ['name', 'file'],
+  },
+  result: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+  ui: { title: 'demo.certificate.upload.title', pages: [{ id: 'main', fields: ['name', 'file'] }] },
+};
+
+const CERTIFICATE_FORM: Descriptor = {
+  keel: 1,
+  name: 'demo.certificate.use',
+  module: 'demo',
+  kind: 'form',
+  mode: 'write',
+  access: { level: 'admin' },
+  params: {
+    type: 'object',
+    properties: {
+      pick: {
+        type: 'string',
+        'x-keel': { options: 'demo.certificate.options', upload: 'demo.certificate.upload' },
+      },
+    },
+    required: ['pick'],
+  },
+  result: { type: 'object' },
+  ui: { title: 'demo.certificate.use.title', pages: [{ id: 'main', fields: ['pick'] }] },
+};
+
+const MIN_SELECT_WIDTH = 200;
+
+async function chooseCertificate(root: HTMLElement): Promise<void> {
+  await waitFor(() => expect(root.querySelector('.upload button[aria-disabled]')).toBeNull());
+  const input = root.querySelector<HTMLInputElement>('.upload__input');
+  if (input === null) {
+    throw new Error('no file input');
+  }
+  await userEvent.upload(input, new File(['pem'], 'new.pem', { type: 'text/plain' }));
+}
+
+function selectOf(root: HTMLElement): HTMLElement {
+  const select = root.querySelector<HTMLElement>('phx-select');
+  if (select === null) {
+    throw new Error('no select');
+  }
+  return select;
+}
+
+const CERTIFICATE_MESSAGES = {
+  demo: {
+    certificate: {
+      pick: 'Certificate',
+      use: { title: 'Use a certificate' },
+      upload: { title: 'Upload a certificate' },
+    },
+  },
+};
+
+class StalledUploads extends KeelMockClient {
+  override upload<T = unknown>(
+    func: string,
+    params: unknown,
+    files: UploadFiles,
+    options: CallOptions = {},
+  ): Observable<Envelope<T>> {
+    this.uploads.push({ func, params, files, options });
+    return NEVER;
+  }
+}
+
+const REFUSAL = errorEnvelope({
+  code: 'validation',
+  key: 'keel.error.validation',
+  fields: [{ path: 'file', key: 'keel.error.file_too_large', params: { limit: 65536 } }],
+});
+
+function certificateForm(
+  descriptor: Descriptor,
+  calls: Record<string, CannedAnswer> = CERTIFICATE_CALLS,
+  stalled = false,
+): KeelForm {
+  const fixtures = { descriptors: [CERTIFICATE_UPLOAD], answers: calls };
+  return buildForm(descriptor, {
+    values: { pick: 'site.pem' },
+    client: stalled ? new StalledUploads(fixtures) : new KeelMockClient(fixtures),
+  });
+}
+
+const CERTIFICATE_CALLS: Record<string, CannedAnswer> = {
+  'demo.certificate.options': okEnvelope(CERTIFICATES),
+  'demo.certificate.upload': okEnvelope({ name: 'new.pem' }),
 };
 
 const ROW_GAP = '28px';
@@ -120,5 +241,99 @@ export const DatetimeField: Story = {
   }),
   play: async ({ canvasElement }) => {
     await waitFor(() => expect(canvasElement.querySelector('phx-datetime-field')).not.toBeNull());
+  },
+};
+
+export const OrdinarySelect: Story = {
+  decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS, messages: CERTIFICATE_MESSAGES })],
+  render: () => ({
+    props: {
+      form: certificateForm({
+        ...CERTIFICATE_FORM,
+        params: {
+          type: 'object',
+          properties: {
+            pick: { type: 'string', 'x-keel': { options: 'demo.certificate.options' } },
+          },
+          required: ['pick'],
+        },
+      }),
+    },
+    template: '<keel-form [form]="form" />',
+  }),
+  play: async ({ canvasElement }) => {
+    await waitFor(() => expect(selectOf(canvasElement)).toBeTruthy());
+    await expect(canvasElement.querySelector('.upload')).toBeNull();
+    await expect(selectOf(canvasElement).getBoundingClientRect().width).toBeGreaterThan(
+      MIN_SELECT_WIDTH,
+    );
+  },
+};
+
+export const UploadBesideSelect: Story = {
+  decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS, messages: CERTIFICATE_MESSAGES })],
+  render: () => ({
+    props: { form: certificateForm(CERTIFICATE_FORM) },
+    template: '<keel-form [form]="form" />',
+  }),
+  play: async ({ canvasElement }) => {
+    await waitFor(() => {
+      const button = canvasElement.querySelector<HTMLButtonElement>('.upload button');
+      expect(button?.textContent?.trim()).toBe('Upload a file');
+      expect(button?.getAttribute('aria-disabled')).toBeNull();
+    });
+    await expect(selectOf(canvasElement).getBoundingClientRect().width).toBeGreaterThan(
+      MIN_SELECT_WIDTH,
+    );
+  },
+};
+
+export const UploadRunning: Story = {
+  decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS, messages: CERTIFICATE_MESSAGES })],
+  render: () => ({
+    props: { form: certificateForm(CERTIFICATE_FORM, CERTIFICATE_CALLS, true) },
+    template: '<keel-form [form]="form" />',
+  }),
+  play: async ({ canvasElement }) => {
+    await chooseCertificate(canvasElement);
+    await waitFor(() =>
+      expect(canvasElement.querySelector('.upload button')?.getAttribute('aria-busy')).toBe('true'),
+    );
+    await expect(canvasElement.querySelector('.upload__status')?.textContent).toContain(
+      'Uploading the file new.pem',
+    );
+  },
+};
+
+export const UploadRefused: Story = {
+  decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS, messages: CERTIFICATE_MESSAGES })],
+  render: () => ({
+    props: {
+      form: certificateForm(CERTIFICATE_FORM, {
+        ...CERTIFICATE_CALLS,
+        'demo.certificate.upload': REFUSAL,
+      }),
+    },
+    template: '<keel-form [form]="form" />',
+  }),
+  play: async ({ canvasElement }) => {
+    await chooseCertificate(canvasElement);
+    await waitFor(() => expect(canvasElement.textContent).toContain('The file is above 65536'));
+  },
+};
+
+export const UploadDone: Story = {
+  decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS, messages: CERTIFICATE_MESSAGES })],
+  render: () => ({
+    props: { form: certificateForm(CERTIFICATE_FORM) },
+    template: '<keel-form [form]="form" />',
+  }),
+  play: async ({ canvasElement }) => {
+    await chooseCertificate(canvasElement);
+    await waitFor(() =>
+      expect(canvasElement.querySelector('.upload__status')?.textContent).toContain(
+        'The file new.pem is uploaded',
+      ),
+    );
   },
 };

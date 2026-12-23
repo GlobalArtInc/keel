@@ -254,6 +254,11 @@
         "params": "Report parameters",
         "query": "Query"
       },
+      "form": {
+        "upload": "Upload a file",
+        "uploaded": "The file {name} is uploaded",
+        "uploading": "Uploading the file {name}"
+      },
       "id": "Id",
       "kind": "Kind",
       "lang": "Language",

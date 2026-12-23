@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -20,6 +21,7 @@ import { KeelI18n } from '@globalart/keel/client';
 import { lookup, type Choice, type FieldError } from '@globalart/keel/meta';
 import {
   PHX_LABELS,
+  PhxButtonComponent,
   PhxDateFieldComponent,
   PhxDatetimeFieldComponent,
   PhxFieldErrorComponent,
@@ -28,6 +30,7 @@ import {
   PhxFormRowComponent,
   PhxInputComponent,
   PhxKeyValueFieldComponent,
+  PhxLoaderComponent,
   PhxListFieldComponent,
   PhxNumberFieldComponent,
   PhxPasswordComponent,
@@ -75,6 +78,10 @@ const WIDE_COMPONENTS: readonly string[] = [
   'phx-file-field',
 ];
 
+export const UPLOAD_KEY = 'keel.form.upload';
+export const UPLOADING_KEY = 'keel.form.uploading';
+export const UPLOADED_KEY = 'keel.form.uploaded';
+
 const EMPTY_SUFFIX = '.empty';
 const UNLIMITED_KEY = 'phx.unlimited';
 
@@ -82,7 +89,10 @@ const UNLIMITED_KEY = 'phx.unlimited';
   selector: 'keel-field',
   imports: [
     ReactiveFormsModule,
+    NgTemplateOutlet,
     PhxFormRowComponent,
+    PhxLoaderComponent,
+    PhxButtonComponent,
     PhxFieldErrorComponent,
     PhxFieldHintComponent,
     PhxInputComponent,
@@ -128,20 +138,59 @@ const UNLIMITED_KEY = 'phx.unlimited';
           />
         }
         @case ('phx-select') {
-          <phx-select
-            [formControl]="control()"
-            [options]="choices()"
-            [remote]="remote() !== null"
-            [loading]="loading()"
-            [more]="more()"
-            (searchChange)="search($event)"
-            (loadMore)="loadMore()"
-            [placeholder]="placeholder()"
-            [required]="required()"
-            [hint]="hint()"
-            [error]="error()"
-            width="full"
-          />
+          @if (upload(); as upload) {
+            <div class="select-row">
+              <ng-container [ngTemplateOutlet]="selectControl" />
+              <div class="upload">
+                <input
+                  #picker
+                  class="upload__input"
+                  type="file"
+                  tabindex="-1"
+                  aria-hidden="true"
+                  [attr.accept]="upload.accept()"
+                  (change)="pick($event)"
+                />
+                <button
+                  phxButton
+                  type="button"
+                  [icon]="upload.busy() ? null : 'upload'"
+                  class="upload__button"
+                  [class.upload__button_held]="upload.busy() || !upload.ready()"
+                  [disabled]="disabled()"
+                  [attr.aria-disabled]="upload.busy() || !upload.ready() ? 'true' : null"
+                  [attr.aria-busy]="upload.busy() ? 'true' : null"
+                  (click)="open(picker)"
+                >
+                  {{ uploadLabel() }}
+                  @if (upload.busy()) {
+                    <phx-loader [size]="16" />
+                  }
+                </button>
+              </div>
+              <span class="upload__status" role="status" aria-live="polite">{{
+                uploadStatus()
+              }}</span>
+            </div>
+          } @else {
+            <ng-container [ngTemplateOutlet]="selectControl" />
+          }
+          <ng-template #selectControl>
+            <phx-select
+              [formControl]="control()"
+              [options]="choices()"
+              [remote]="remote() !== null"
+              [loading]="loading()"
+              [more]="more()"
+              (searchChange)="search($event)"
+              (loadMore)="loadMore()"
+              [placeholder]="placeholder()"
+              [required]="required()"
+              [hint]="hint()"
+              [error]="error()"
+              width="full"
+            />
+          </ng-template>
         }
         @case ('phx-toggle') {
           <phx-toggle [formControl]="control()" [required]="required()" [invalid]="invalid()" />
@@ -300,6 +349,44 @@ const UNLIMITED_KEY = 'phx.unlimited';
     :host {
       display: block;
     }
+    .select-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: start;
+      width: 100%;
+    }
+    .upload {
+      position: relative;
+    }
+    .upload__input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      border: 0;
+      opacity: 0;
+    }
+    .upload__button_held {
+      color: var(--phx-ink-disabled);
+      cursor: progress;
+    }
+    .upload__status {
+      grid-column: 1 / -1;
+      font: var(--phx-text-12);
+      color: var(--phx-ink-muted);
+    }
+    .upload__status:empty {
+      display: none;
+    }
+    @media (max-width: 640px) {
+      .select-row {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
     :host(.narrow) phx-form-row {
       max-width: var(--keel-form-control-max, 640px);
     }
@@ -360,7 +447,24 @@ export class KeelFieldComponent {
     };
   });
   protected readonly disabled = computed(() => this.state().disabled);
+  protected readonly upload = computed(() =>
+    this.mapping().component === 'phx-select' ? this.field().upload : null,
+  );
+  protected readonly uploadLabel = computed(() => this.i18n.t(UPLOAD_KEY));
+  protected readonly uploadStatus = computed(() => {
+    const notice = this.field().upload?.notice() ?? null;
+    if (notice === null) {
+      return '';
+    }
+    return this.i18n.t(notice.state === 'uploading' ? UPLOADING_KEY : UPLOADED_KEY, {
+      name: notice.name,
+    });
+  });
   protected readonly error = computed(() => {
+    const failure = this.field().upload?.failure() ?? null;
+    if (failure !== null) {
+      return this.i18n.t(failure.key, failure.params);
+    }
     const { shown, findings } = this.state();
     const finding = findings[0];
     if (!shown || finding === undefined) {
@@ -489,6 +593,22 @@ export class KeelFieldComponent {
 
   protected setDatetime(value: string | null): void {
     this.setValue(value === null ? null : utcInstant(value));
+  }
+
+  protected open(picker: HTMLInputElement): void {
+    const upload = this.field().upload;
+    if (upload !== null && upload.ready() && !upload.busy()) {
+      picker.click();
+    }
+  }
+
+  protected pick(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.item(0) ?? null;
+    input.value = '';
+    if (file !== null) {
+      this.field().upload?.choose(file);
+    }
   }
 
   protected search(query: string): void {

@@ -29,6 +29,8 @@ export { KEEL_WIDGETS, injectKeelWidgets, provideKeelWidgets, widgetOf } from '.
 export type { KeelWidget } from './widgets';
 export { OPTIONS_LIMIT, RemoteOptions, isIconName, optionsQuery, toSelectOption } from './options';
 export type { OptionsScope } from './options';
+export { FILE_TOO_LARGE_KEY, RemoteUpload, uploadShapeOf } from './upload';
+export type { UploadFailure, UploadNotice, UploadShape, UploadState } from './upload';
 export { RECOMPUTE_DEBOUNCE_MS, applyAnswer, bindRecompute, recomputeFields } from './recompute';
 export type { RecomputeAnswer, RecomputeRequest } from './recompute';
 export { applyCallError, applyFieldErrors, clearFieldErrors, fieldOf, rootOf } from './errors';
@@ -52,7 +54,7 @@ export { KeelFormComponent, SAVE_KEY } from './form.component';
 export { KeelFindingsComponent, VALIDATION_KEY, bannerEntryOf } from './findings.component';
 export type { BannerEntry } from './findings.component';
 export { KeelPageComponent } from './page.component';
-export { KeelFieldComponent } from './field.component';
+export { KeelFieldComponent, UPLOADED_KEY, UPLOADING_KEY, UPLOAD_KEY } from './field.component';
 export { KeelOnceComponent, ONCE_TITLE_KEY } from './once.component';
 
 export const KEEL_FORMS_VERSION = '0.5.1';

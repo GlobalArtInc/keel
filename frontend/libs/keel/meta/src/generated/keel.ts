@@ -468,6 +468,7 @@ export interface KeelAttrs {
   check?: Check | null;
   checkBy?: CheckBy | null;
   options?: string | null;
+  upload?: string | null;
   file?: FileAttrs | null;
 }
 export interface ListQuery {

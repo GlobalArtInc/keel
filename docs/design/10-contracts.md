@@ -542,6 +542,16 @@ block by the builder (`.field("ttl").recompute("dns.zone.recompute")`, `.multi([
 | `result: task` | any call whose screen says `result: task`, or a batch above `batch_threshold` | `TaskRef { task: { id } }` after the guards, strip, validation, idempotency and the `before` hooks ran; the job runs the same function with the enriched parameters under the caller's principal, and its `task.get` result carries `DownloadRef` when the job stored a file |
 | `download · upload · stream` | a `download` takes its parameters as a call does, at `GET` or `POST` on its raw route; an `upload` takes `multipart/form-data` on its raw route: a `params` part with the JSON of the other fields and one part per field whose control is `file`, checked against `x-keel.file { maxBytes, types }` while it is read (`keel.error.file_type`, `keel.error.file_too_large` on the field's path) and placed into the parameters as the text of a string field or as base64 for a field whose schema says `contentEncoding: base64`; SSE frames for `stream` | a `download` streams the body with `Content-Type`, `Content-Disposition` and `Cache-Control: no-store`, `{ filename, contentType }` being its result in the pipeline, or answers `TaskRef` when the handler became a job; an `upload` answers the form's envelope and carries a `Form` block like a `form`; the call route answers `422 keel.error.download_route` or `keel.error.upload_route` naming the raw route, a guest is refused on the raw route before dispatching, and every such call raises the audit event whatever its mode |
 
+A field with `x-keel.options` may add `x-keel.upload`, the name of a `kind: upload` function, so that
+the administrator can put a file on the server from the browser instead of only choosing one that is
+there. The freeze refuses the attribute beside no `options`, on a field that is not a string, naming
+a function that is not registered or not an upload, or naming an upload that does not have exactly
+one file field and exactly one other required field, a string, whose name is also a string property of
+the result; that property becomes the value of the select. The projection drops the attribute for a
+caller who may not call the upload function (level, permission or feature) and while the licence is
+degraded for the module of that function, as `degraded()` decides it for any write, since an upload
+is a write.
+
 `ui.result = task` opens the progress modal driven by `task.progress` events
 ([08-frontend.md](08-frontend.md)). `recompute` returns a patch, not the whole value set, so the
 client merges it over what the user has typed; `options` in its response refreshes the choices of

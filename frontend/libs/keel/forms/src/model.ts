@@ -29,6 +29,7 @@ import {
   type JsonObject,
 } from './schema';
 import { newIdempotencyKey, submitForm } from './submit';
+import { RemoteUpload } from './upload';
 import { fieldValidator, isEmptyValue } from './validators';
 import type { KeelWidget } from './widgets';
 
@@ -61,6 +62,7 @@ export interface FormField {
   readonly mapping: ControlMapping;
   readonly control: FormControl<unknown>;
   readonly options: RemoteOptions | null;
+  readonly upload: RemoteUpload | null;
   readonly choices: WritableSignal<readonly Choice[] | null>;
   readonly visible: Signal<boolean>;
   readonly required: Signal<boolean>;
@@ -95,6 +97,7 @@ export interface KeelForm {
   readonly client: KeelClient | null;
   readonly unmapped: WritableSignal<readonly FieldError[]>;
   readonly pending: Signal<boolean>;
+  readonly uploading: Signal<boolean>;
   field(name: string): FormField | undefined;
   page(id: string): FormPage | undefined;
   submit<T = unknown>(): Promise<Envelope<T> | null>;
@@ -173,7 +176,8 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
   revalidateChoices(fields);
   const visiblePages = computed(() => pages.filter((page) => page.visible()));
   const teardown = new Subscription();
-  const pending = signal(false);
+  const submitting = signal(false);
+  const uploading = computed(() => fields.some((field) => field.upload?.busy() ?? false));
   let idempotencyKey: string | null = null;
   const form: KeelForm = {
     descriptor,
@@ -191,15 +195,19 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
     widgets: options.widgets ?? [],
     client,
     unmapped: signal<readonly FieldError[]>([]),
-    pending: pending.asReadonly(),
+    pending: submitting.asReadonly(),
+    uploading,
     field: (name) => fields.find((field) => field.name === name),
     page: (id) => pages.find((page) => page.id === id),
     submit: async <T>() => {
       if (client === null) {
         throw new TypeError(`the form ${descriptor.name} was built without a client`);
       }
+      if (uploading()) {
+        return null;
+      }
       idempotencyKey ??= newIdempotencyKey();
-      pending.set(true);
+      submitting.set(true);
       try {
         const envelope = await submitForm<T>(form, client, idempotencyKey);
         if (envelope?.ok) {
@@ -207,13 +215,14 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
         }
         return envelope;
       } finally {
-        pending.set(false);
+        submitting.set(false);
       }
     },
     destroy: () => {
       teardown.unsubscribe();
       for (const field of fields) {
         field.options?.destroy();
+        field.upload?.destroy();
       }
     },
   };
@@ -275,6 +284,7 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
   if (options !== null && typeof control.value === 'string') {
     options.resolve(control.value);
   }
+  const mapping = mapControl(shape);
   return {
     name,
     labelKey,
@@ -286,9 +296,10 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
     keel: shape.keel,
     ui: shape.ui,
     conditions: own,
-    mapping: mapControl(shape),
+    mapping,
     control,
     options,
+    upload: remoteUploadOf(shape, mapping, control, options, site),
     choices: signal<readonly Choice[] | null>(null),
     visible: computed(() => pageVisible() && holds(own.show_if, site.context(), true)),
     required,
@@ -316,6 +327,23 @@ function remoteOptionsOf(shape: FieldSchema, site: Site): RemoteOptions | null {
     return null;
   }
   return new RemoteOptions(site.client, func, site.scope);
+}
+
+function remoteUploadOf(
+  shape: FieldSchema,
+  mapping: ControlMapping,
+  control: FormControl<unknown>,
+  options: RemoteOptions | null,
+  site: Site,
+): RemoteUpload | null {
+  const func = shape.keel.upload ?? null;
+  if (func === null || options === null || site.client === null) {
+    return null;
+  }
+  if (mapping.component !== 'phx-select') {
+    return null;
+  }
+  return new RemoteUpload(site.client, func, control, options);
 }
 
 function shapeOf(name: string, site: Site): FieldSchema {

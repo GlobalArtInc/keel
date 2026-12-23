@@ -69,6 +69,11 @@ impl<'a> Projection<'a> {
         let mut descriptor = function.descriptor().clone();
         if let Some(params) = descriptor.params.as_object_mut() {
             strip_schema(params, level, 0);
+            drop_uploads(
+                params,
+                &|name| self.callable(name) && !self.degraded(name),
+                0,
+            );
         }
         if let Some(result) = descriptor.result.as_object_mut() {
             strip_schema(result, level, 0);
@@ -207,6 +212,50 @@ fn strip_schema(schema: &mut Map<String, Value>, level: Level, depth: usize) {
     }
 }
 
+fn drop_uploads(schema: &mut Map<String, Value>, usable: &dyn Fn(&str) -> bool, depth: usize) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    if let Some(Value::Object(attrs)) = schema.get_mut(keel_types::descriptor::X_KEEL)
+        && attrs
+            .get("upload")
+            .and_then(Value::as_str)
+            .is_some_and(|name| !usable(name))
+    {
+        attrs.remove("upload");
+    }
+    for key in [
+        "properties",
+        "$defs",
+        "items",
+        "additionalProperties",
+        "not",
+        "anyOf",
+        "oneOf",
+        "allOf",
+        "prefixItems",
+    ] {
+        match schema.get_mut(key) {
+            Some(Value::Object(nested)) if matches!(key, "properties" | "$defs") => {
+                for member in nested.values_mut() {
+                    if let Value::Object(member) = member {
+                        drop_uploads(member, usable, depth + 1);
+                    }
+                }
+            }
+            Some(Value::Object(nested)) => drop_uploads(nested, usable, depth + 1),
+            Some(Value::Array(branches)) => {
+                for branch in branches {
+                    if let Value::Object(branch) = branch {
+                        drop_uploads(branch, usable, depth + 1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn above(property: &Value, level: Level) -> bool {
     property
         .get(keel_types::descriptor::X_KEEL)
@@ -321,6 +370,36 @@ mod tests {
         let item = &object["$defs"]["Item"];
         assert!(item["properties"].get("secret_note").is_none());
         assert_eq!(item["required"], json!(["ip"]));
+    }
+
+    #[test]
+    fn an_upload_attribute_leaves_every_nested_schema_whose_function_is_not_usable() {
+        let attrs = json!({ "options": "base.pick", "upload": "base.put" });
+        let field = json!({ "type": "string", "x-keel": attrs });
+        let mut schema = json!({
+            "type": "object",
+            "properties": {
+                "top": field,
+                "rows": { "type": "array", "items": { "$ref": "#/$defs/Row" } },
+                "maybe": { "anyOf": [ field, { "type": "null" } ] }
+            },
+            "$defs": { "Row": { "type": "object", "properties": { "pick": field } } }
+        });
+        let kept = schema.clone();
+        drop_uploads(schema.as_object_mut().unwrap(), &|_| true, 0);
+        assert_eq!(schema, kept);
+        drop_uploads(
+            schema.as_object_mut().unwrap(),
+            &|name| name != "base.put",
+            0,
+        );
+        let bare = json!({ "options": "base.pick" });
+        assert_eq!(schema["properties"]["top"]["x-keel"], bare);
+        assert_eq!(schema["properties"]["maybe"]["anyOf"][0]["x-keel"], bare);
+        assert_eq!(schema["$defs"]["Row"]["properties"]["pick"]["x-keel"], bare);
+        let mut items = json!({ "type": "array", "items": field });
+        drop_uploads(items.as_object_mut().unwrap(), &|_| false, 0);
+        assert_eq!(items["items"]["x-keel"], bare);
     }
 
     #[test]

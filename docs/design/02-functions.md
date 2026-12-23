@@ -73,7 +73,7 @@ the key convention and the bundle pipeline are in [08-frontend.md](08-frontend.m
 
    | Namespace | Contents                                          | Guarantee                                                                                  |
    |-----------|---------------------------------------------------|--------------------------------------------------------------------------------------------|
-   | `x-keel`  | `level`, `secret`, `once`, `check` presets, `options` function, `file { maxBytes, types }` on a field whose control is `file` | Protocol semantics. Part of `keel-types` and `PROTOCOL = 1`; the kernel is obliged to enforce it in the guard and strip stages. |
+   | `x-keel`  | `level`, `secret`, `once`, `check` presets, `options` function, `upload` function beside it, `file { maxBytes, types }` on a field whose control is `file` | Protocol semantics. Part of `keel-types` and `PROTOCOL = 1`; the kernel is obliged to enforce it in the guard and strip stages. |
    | `x-ui`    | `control`, `placeholder`, `help`, `order`, and similar presentation hints such as `generate` | Presentation only. A client that ignores it renders a plainer screen and nothing else breaks. |
 
    `level` says which principal level may see and send the field; `secret` says the value must
@@ -82,7 +82,8 @@ the key convention and the bundle pipeline are in [08-frontend.md](08-frontend.m
    in every stored copy — the record an `Idempotency-Key` replays from and the audit event —
    which is the shape of an API token or a recovery code, shown when it is made and never
    again; `check` names a validation preset the kernel applies on top of the schema; `options`
-   names a `kind: options` function that supplies the field's choices; `file` fixes the size and
+   names a `kind: options` function that supplies the field's choices and `upload` a `kind: upload`
+   function beside it that lets the administrator add one; `file` fixes the size and
    the media types of a part of an `upload`, which the kernel checks while reading the part
    ([10-contracts.md](10-contracts.md)). These attributes were
    deliberately placed outside `x-ui`: the two namespaces carry different guarantees, and
