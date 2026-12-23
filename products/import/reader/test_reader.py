@@ -1,6 +1,7 @@
 import ast
 import collections
 import contextlib
+import errno
 import hashlib
 import importlib.util
 import io
@@ -580,8 +581,11 @@ class ReaderTest(unittest.TestCase):
             self.assertIsNone(reader.choose_declaration(session, "a.example", [internal], ["internal", "lan"]))
             self.assertIs(reader.choose_declaration(session, "a.example", [internal, external], ["internal", "external"]),
                           external)
+            self.assertIsNone(reader.choose_declaration(session, "b.example", [{"view": None}] * 2, []))
         self.assertEqual(session.skipped, [{"path": "zone a.example", "reason": "declared in internal; with several "
-                                            "views only one declaration in no view, external or public is taken"}])
+                                            "views only one declaration in no view, external or public is taken"},
+                                           {"path": "zone b.example", "reason": "declared 2 times in no view; none is "
+                                            "taken"}])
 
     def test_a_local_connection_loosens_the_certificate_check_and_a_remote_one_does_not(self):
         reader = load_reader()
@@ -601,11 +605,121 @@ class ReaderTest(unittest.TestCase):
         files, manifest, result = self.archive(root, code=3)
         self.assertEqual(manifest["parts"], ["users", "dns"])
         self.assertFalse([name for name in files if name.startswith("mail/") or name == "panel/email.json"])
-        self.assertIn("mailboxes and neither /etc/dovecot/dovecot.passwd", self.skipped(manifest)["part mail"])
+        self.assertIn("2 mailboxes and /etc/dovecot/dovecot.passwd is missing", self.skipped(manifest)["part mail"])
         self.assertIn(b"INCOMPLETE: the part mail", result.stderr)
         files, manifest, _ = self.archive(self.fresh("dns5"))
         self.assertEqual(manifest["parts"], ["users", "dns", "mail"])
         self.assertFalse([entry for entry in manifest["skipped"] if "dovecot" in entry["path"]])
+
+    def test_a_bind_backend_of_the_packages_without_zones_is_ignored_beside_gmysql(self):
+        root = self.fresh("hosting-pdns")
+        append(os.path.join(root, "etc", "powerdns", "pdns.d", "bind.conf"),
+               "# See https://doc.powerdns.com/authoritative/backends/bind.html\nlaunch+=bind\n\n"
+               "# bind-config=\nbind-config=/etc/powerdns/named.conf\n"
+               "bind-supermaster-config=/var/lib/powerdns/supermaster.conf\n"
+               "bind-supermaster-destdir=/var/lib/powerdns/zones.slave.d\n")
+        named = os.path.join(root, "etc", "powerdns", "named.conf")
+        append(named, '# Debian default: supermaster created zones are written here:\n'
+                      'include "/var/lib/powerdns/supermaster.conf";\n\n'
+                      '# zone "example.net" {\n#   type slave;\n#   masters { 192.0.2.53; };\n# };\n')
+        os.makedirs(os.path.join(root, "var", "lib", "powerdns"))
+        append(os.path.join(root, "var", "lib", "powerdns", "supermaster.conf"), "")
+        files, manifest, result = self.archive(root)
+        self.assertIn(b"the bind backend of pdns.conf declares no zone and is not read", result.stderr)
+        self.assertIn("dns/pdns/records.json", files)
+        append(named, 'zone "example.com" { type master; file "/etc/powerdns/example.com.zone"; };\n')
+        files, manifest, _ = self.archive(root, code=3)
+        self.assertNotIn("dns", manifest["parts"])
+        self.assertIn("launches gmysql, bind; the reader reads exactly one backend", self.skipped(manifest)["part dns"])
+
+    def test_a_signal_after_the_archive_is_whole_keeps_it_and_says_so(self):
+        reader, out, fired = load_reader(), os.path.join(self.work, "whole.tar"), []
+        original = reader.say
+        def say(text):
+            if text.startswith("users:") and not fired:
+                fired.append(text)
+                raise reader.Interrupted(signal.SIGTERM)
+            original(text)
+        reader.say = say
+        code, error = self.in_process(reader, "--root", self.fresh("hosting-bind"), "--out", out)
+        self.assertEqual((code, len(fired)), (128 + signal.SIGTERM, 1), error)
+        self.assertIn("the archive is complete, only the report after it was interrupted", error)
+        names, _, manifest = unpack(read_quiet(out))
+        self.assertEqual((names[-1], manifest["parts"]), (MANIFEST, ["users", "dns"]))
+        self.assertEqual(self.private_dirs(), self.before)
+
+    def test_a_partial_out_file_somebody_replaced_is_left_alone(self):
+        root, marker = self.fresh("hosting-pdns"), os.path.join(self.work, "started")
+        slow = tempfile.mkdtemp(dir=self.work)
+        self.script(slow, "mysql", "#!/bin/sh\n: > %s\nexec /bin/sleep 60\n" % marker)
+        out = os.path.join(self.work, "swapped.tar")
+        child = self.start(root, slow, lambda: os.path.exists(marker), ["--out", out])
+        os.rename(out, out + ".partial")
+        append(out, "foreign")
+        child.send_signal(signal.SIGTERM)
+        error = child.communicate(timeout=30)[1]
+        self.assertEqual(child.returncode, 128 + signal.SIGTERM, error.decode())
+        self.assertIn(b"is no longer the partial archive; it is left alone", error)
+        self.assertEqual(read_quiet(out), b"foreign")
+        self.assertEqual(self.private_dirs(), self.before)
+
+    def test_a_failed_cleanup_turns_success_into_1(self):
+        reader = load_reader()
+        refused = OSError(errno.EBUSY, "Device or resource busy")
+        with mock.patch.object(reader.shutil, "rmtree", mock.Mock(side_effect=refused)):
+            code, error = self.in_process(reader, "--root", self.fresh("hosting-bind"), "--out",
+                                          os.path.join(self.work, "kept.tar"))
+        for left in self.private_dirs() - self.before:
+            shutil.rmtree(left)
+        self.assertEqual(code, 1, error)
+        self.assertIn("removing the private directory", error)
+        self.assertIn("Device or resource busy", error)
+
+    def test_a_silent_mysql_is_given_up_after_the_idle_timeout(self):
+        reader = load_reader()
+        reader.IDLE_TIMEOUT = 1
+        read, write = os.pipe()
+        with open(read, "rb", buffering=0) as stream:
+            started = time.time()
+            with self.assertRaisesRegex(reader.ReaderError, "mysql sent nothing for 1 seconds"):
+                reader.read_lines(stream, lambda line: None)
+            self.assertLess(time.time() - started, 5)
+        os.close(write)
+
+    def test_an_answer_line_over_the_limit_is_refused(self):
+        reader, taken = load_reader(), []
+        reader.ANSWER_LINE_LIMIT = 1000
+        for data, failure in ((b"a\n" + b"x" * 1000 + b"\n", None), (b"a\n" + b"x" * 1001, "a line longer than")):
+            read, write = os.pipe()
+            os.write(write, data)
+            os.close(write)
+            with open(read, "rb", buffering=0) as stream:
+                if failure is None:
+                    reader.read_lines(stream, taken.append)
+                else:
+                    with self.assertRaisesRegex(reader.ReaderError, failure):
+                        reader.read_lines(stream, taken.append)
+        self.assertEqual(taken, [b"a", b"x" * 1000, b"a"])
+
+    def test_a_chain_of_links_longer_than_the_limit_is_refused(self):
+        reader = load_reader()
+        for count, failure in ((reader.LINK_LIMIT, None), (reader.LINK_LIMIT + 1, "more than 8 symbolic links")):
+            root = tempfile.mkdtemp(dir=self.work)
+            os.makedirs(os.path.join(root, "etc"))
+            append(os.path.join(root, "etc", "target"), "found")
+            for number in range(count):
+                following = "link-%d" % (number + 1) if number + 1 < count else "target"
+                os.symlink(following, os.path.join(root, "etc", "link-%d" % number))
+            session = reader.Session(root)
+            session.root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                if failure is None:
+                    self.assertEqual(session.read_config("/etc/link-0", ("/etc",)), "found")
+                else:
+                    with self.assertRaisesRegex(reader.Skip, failure):
+                        session.read_config("/etc/link-0", ("/etc",))
+            finally:
+                os.close(session.root_fd)
 
     def test_the_backends_of_pdns_conf(self):
         reader = load_reader()
@@ -615,7 +729,6 @@ class ReaderTest(unittest.TestCase):
             ("launch=\ninclude-dir=/etc/powerdns/pdns.d\n", {"user": "powerdns", "database": "powerdns"}),
             ("launch=bind\nbind-config=/etc/powerdns/named.conf\n", "/etc/powerdns/named.conf"),
             ("launch=gsqlite3\ngsqlite3-database=/var/lib/pdns.db\n", "launches gsqlite3, which the reader"),
-            ("launch=gmysql,bind\n", "launches gmysql, bind; the reader reads exactly one backend"),
         )
         for text, expected in cases:
             root = tempfile.mkdtemp(dir=self.work)

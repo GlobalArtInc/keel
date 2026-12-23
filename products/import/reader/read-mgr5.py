@@ -4,28 +4,30 @@ Run it as root on the source; the archive goes to stdout or to --out FILE, messa
 
     ssh root@old 'python3 - --parts dns,mail' < read-mgr5.py > old.tar
 
-It reads the settings (the sqlite database in /usr/local/mgr5/etc, copied with its -wal file twice
-into a private 0700 directory under /dev/shm, or $TMPDIR when /dev/shm lacks the room, and opened
-only there; or the MySQL database of the panel's db.conf or of the DNS panel 6 configuration under
-/opt), of them only the columns of PANEL_TABLES; the zones the settings list, from the PowerDNS
-database pdns.conf launches (only a count of cryptokeys and domainmetadata) or from named.conf and
-each zone file as raw bytes; with --parts mail the address and hash of /etc/dovecot/dovecot.passwd.
+It reads the settings (the sqlite database in /usr/local/mgr5/etc, copied with its -wal file twice into a
+private 0700 directory under /dev/shm, or $TMPDIR when /dev/shm lacks the room, and opened only there; or
+the MySQL database of the panel's db.conf or of the DNS panel 6 configuration under /opt), of them only the
+columns of PANEL_TABLES; the zones the settings list, from the PowerDNS database pdns.conf launches (only a
+count of cryptokeys and domainmetadata; a bind backend beside it that declares no zone is ignored) or from
+named.conf and each zone file as raw bytes; with --parts mail the address and hash of
+/etc/dovecot/dovecot.passwd.
 
-It reads no password of the panel, a mailbox or a database, no DNSSEC key, no other column and no
-sqlite -shm file. It runs only mysql or mariadb from the PATH of CHILD_ENV, with the credentials in
-a 0600 option file and one read-only transaction. It never calls the panel and writes nothing below
-the panel's directory. Every file is opened by walking its path from the root by descriptor; a
-symbolic link is followed only when root owns it; hard links and special files are skipped. The
-private directory and a partial --out file are removed on exit, error and signal.
+It reads no password of the panel, a mailbox or a database, no DNSSEC key, no other column and no sqlite
+-shm file. It runs only mysql or mariadb from the PATH of CHILD_ENV, with the credentials in a 0600 option
+file and one read-only transaction. It never calls the panel and writes nothing below the panel's directory.
+Every file is opened by walking its path from the root by descriptor; a symbolic link is followed only when
+root owns it; hard links and special files are skipped. The private directory and a partial --out file are
+removed on exit, error and signal; a kill -9 leaves the private directory /dev/shm/keel-import-* or
+$TMPDIR/keel-import-* (0700, root) behind: delete it.
 
-Rules of this file: Python 3.6 and the standard library only; no comments, this text explains it;
-every refusal names its reason; whatever is left out is listed in the manifest's skipped; stderr
-shows nothing of the server's data but counts, ids, zone names and the archive's sha256.
+Rules of this file: Python 3.6 and the standard library only; no comments, this text explains it; every
+refusal names its reason; whatever is left out is listed in the manifest's skipped; stderr shows nothing of
+the server's data but counts, ids, zone names and the archive's sha256.
 
---root DIR reads a mounted copy of the source's /. Exit codes: 0 every requested part is in the
-archive; 3 a part failed, it is absent from the archive and from the manifest's parts, and the line
-before the sha256 says INCOMPLETE; 1 failed, there is no archive; 2 usage or a part not supported
-yet; 128 + N stopped by signal N, there is no archive.
+--root DIR reads a mounted copy of the source's /. Exit codes: 0 every requested part is in the archive; 3 a
+part failed, it is absent from the archive and from the manifest's parts, and the line before the sha256
+says INCOMPLETE; 1 failed, there is no archive; 2 usage or a part not supported yet; 128 + N stopped by
+signal N, there is no archive unless the message says it is complete.
 """
 
 import argparse, base64, binascii, collections, contextlib, errno, fnmatch, functools, hashlib, importlib
@@ -41,6 +43,7 @@ ZONE_LIMIT, LINE_LIMIT, FILE_LIMIT, SETTINGS_LIMIT = 16 * MIB, 64 * 1024, 64 * M
 MEMBER_LIMIT, METADATA_LIMIT, MEMBER_COUNT, TEXT_LIMIT, ROW_LIMIT = 64 * MIB, 256 * MIB, 200000, 4096, 500000
 BATCH_VALUES, BATCH_BYTES = 1000, 255 * 1024
 TRIES, PAUSE, IDLE_TIMEOUT, LINK_LIMIT, INCLUDE_DEPTH = 5, 1.0, 300, 8, 4
+ANSWER_LINE_LIMIT = 64 * MIB
 NOATIME = getattr(os, "O_NOATIME", 0)
 TRUSTED_UIDS = {0, os.geteuid()}
 PRIVATE_PREFIX = "keel-import-"
@@ -163,6 +166,13 @@ def open_quiet(name, flags, directory):
 
 def create_private(path):
     return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+
+def write_new(path, data):
+    fd = create_private(path)
+    try:
+        write_all(fd, data)
+    finally:
+        os.close(fd)
 
 def refuse_kind(info, limit):
     if stat.S_ISLNK(info.st_mode):
@@ -529,11 +539,7 @@ def write_defaults(path, options):
             lines.append("%s=%s" % (key, option_value(key, options[key])))
     if options.get("socket") or (options.get("host") or "localhost") in LOCAL_HOSTS:
         lines.append("loose-ssl-verify-server-cert=0")
-    fd = create_private(path)
-    try:
-        write_all(fd, ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape"))
-    finally:
-        os.close(fd)
+    write_new(path, ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape"))
 
 def find_client():
     for name in PROGRAMS:
@@ -553,7 +559,7 @@ def client_failure(name, code, answer):
     return text
 
 def read_lines(stream, take_line):
-    selector, pending = selectors.DefaultSelector(), b""
+    selector, pending = selectors.DefaultSelector(), bytearray()
     selector.register(stream, selectors.EVENT_READ)
     try:
         while True:
@@ -562,10 +568,14 @@ def read_lines(stream, take_line):
             chunk = os.read(stream.fileno(), 1 << 16)
             if not chunk:
                 break
-            lines = (pending + chunk).split(b"\n")
-            pending = lines.pop()
-            for line in lines:
-                take_line(line)
+            pending += chunk
+            if b"\n" in chunk:
+                lines = pending.split(b"\n")
+                pending = lines.pop()
+                for line in lines:
+                    take_line(bytes(line))
+            if len(pending) > ANSWER_LINE_LIMIT:
+                raise ReaderError("mysql sent a line longer than %d MiB" % (ANSWER_LINE_LIMIT // MIB))
     finally:
         selector.close()
     if pending:
@@ -576,11 +586,7 @@ def execute(session, program, arguments, script, take_line):
     if name not in PROGRAMS:
         raise ReaderError("refusing to run %s" % shown(name))
     script_path, errors_path = session.private_name("script"), session.private_name("errors")
-    fd = create_private(script_path)
-    try:
-        write_all(fd, script)
-    finally:
-        os.close(fd)
+    write_new(script_path, script)
     errors = create_private(errors_path)
     try:
         with open(script_path, "rb") as script_file:
@@ -770,6 +776,9 @@ def clean_row(session, member, columns, optional, row):
             label = "%s %s %s" % (member, key, value)
             if key == "id" or member in QUIET_MEMBERS:
                 quiet = label
+    kind = values[columns.index("type")] if "type" in columns else None
+    if isinstance(kind, str) and len(kind) < 200:
+        label = "%s type %s" % (label, kind)
     for note in notes:
         session.skip(label, note, quiet)
     return None if dropped is not None else values
@@ -790,8 +799,7 @@ class Part:
     def add_json(self, member, value):
         data = json_bytes(value)
         if len(data) > MEMBER_LIMIT:
-            raise ReaderError("%s would be %d bytes; the target accepts at most %d MiB per member"
-                              % (member, len(data), MEMBER_LIMIT // MIB))
+            raise ReaderError("%s would exceed the target's %d MiB a member" % (member, MEMBER_LIMIT // MIB))
         self.members.append((member, data))
     def add_table(self, table, member, value):
         self.schema[table], self.counts[table] = value["columns"], len(value["rows"])
@@ -820,15 +828,14 @@ def panel_part(name, panel):
 def listed_zones(session, panel):
     if "domain" not in panel or "name" not in panel["domain"][1]["columns"]:
         raise ReaderError("the settings hold no table domain with a column name")
-    table, zones, seen = panel["domain"][1], [], set()
+    table, zones = panel["domain"][1], []
     for row in table["rows"]:
         name = row[table["columns"].index("name")]
         if not isinstance(name, str) or not QUERYABLE.match(name) or not name.strip("."):
             session.skip("zone %s" % shown(name), "a zone name with a control character or a backslash")
-        elif name.lower().rstrip(".") not in seen:
-            seen.add(name.lower().rstrip("."))
+        else:
             zones.append(name.lower().rstrip("."))
-    return zones
+    return list(collections.OrderedDict.fromkeys(zones))
 
 def first_existing(session, paths):
     for path in paths:
@@ -839,6 +846,8 @@ def first_existing(session, paths):
 def pdns_keys(session, conf):
     keys = parse_keys(session.read_config(conf, ("/etc",)))
     include = keys.get("include-dir")
+    if include and not session.exists(include):
+        session.skip(include, "missing")
     for name in session.list_dir(include) if include else []:
         path = include.rstrip("/") + "/" + name
         if name.endswith(".conf"):
@@ -873,6 +882,9 @@ def dns_source(session, settings):
     if unsupported:
         listed = ", ".join(map(shown, unsupported))
         raise ReaderError("pdns.conf launches %s, which the reader does not read" % listed)
+    if "bind" in backends and len(backends) > 1 and not bind_declares_zones(session, keys):
+        say("dns: the bind backend of pdns.conf declares no zone and is not read")
+        backends = [name for name in backends if name != "bind"]
     if len(backends) != 1:
         raise ReaderError("pdns.conf launches %s; the reader reads exactly one backend"
                           % (", ".join(backends) or "no backend"))
@@ -883,6 +895,18 @@ def dns_source(session, settings):
     if named is None:
         raise ReaderError("the bind backend of pdns.conf names no bind-config and there is no named.conf")
     return "bind", named
+
+def bind_declares_zones(session, keys):
+    conf = keys.get("bind-config")
+    if not conf:
+        return False
+    try:
+        tree = statements(conf_tokens(session, conf, 0, {conf}))
+    except Missing:
+        return False
+    except Skip as reason:
+        raise ReaderError("the bind-config %s of pdns.conf cannot be read: %s" % (shown(conf), reason))
+    return bool(named_declarations(tree)[0])
 
 def read_pdns(session, part, database, zones):
     tables, columns, optional = database.tables(), {}, {}
@@ -1004,17 +1028,19 @@ def resolve_masters(entries, lists):
     return resolved, None
 
 def choose_declaration(session, name, found, views):
-    if not found:
-        session.skip("zone %s" % shown(name), "named.conf does not declare it")
-        return None
-    taken = found
-    if len(views) > 1:
-        taken = [zone for zone in found if zone["view"] is None or zone["view"].lower() in PUBLIC_VIEWS]
+    public = [zone for zone in found if zone["view"] is None or zone["view"].lower() in PUBLIC_VIEWS]
+    taken = public if len(views) > 1 else found
     if len(taken) == 1:
         return taken[0]
-    places = ", ".join(sorted(shown(zone["view"] or "no view") for zone in found))
-    reason = "declared in %s; with several views only one declaration in no view, external or public is taken"
-    session.skip("zone %s" % shown(name), reason % places)
+    places = sorted(shown(zone["view"] or "no view") for zone in found)
+    if not found:
+        reason = "named.conf does not declare it"
+    elif len(set(places)) == 1 and len(places) > 1:
+        reason = "declared %d times in %s; none is taken" % (len(places), places[0])
+    else:
+        reason = ("declared in %s; with several views only one declaration in no view, external or public "
+                  "is taken" % ", ".join(places))
+    session.skip("zone %s" % shown(name), reason)
     return None
 
 def copy_zone_file(session, part, zone, path):
@@ -1063,18 +1089,15 @@ def read_dns(session, part, settings, panel):
 
 def read_mail(session, part, settings, panel):
     mailboxes = len(panel["email"][1]["rows"]) if "email" in panel else 0
-    path = first_existing(session, DOVECOT)
-    if path is None and mailboxes == 0:
-        return
-    if path is None:
-        files = " nor ".join(DOVECOT)
-        raise ReaderError("the settings hold %d mailboxes and neither %s exists" % (mailboxes, files))
+    path = first_existing(session, DOVECOT) or DOVECOT[0]
     try:
         lines = session.read_data(path, FILE_LIMIT).split(b"\n")
     except Skip as reason:
         if mailboxes:
             raise ReaderError("the settings hold %d mailboxes and %s is %s" % (mailboxes, path, reason))
-        return session.skip(path, str(reason))
+        if not isinstance(reason, Missing):
+            session.skip(path, str(reason))
+        return
     entries = []
     for number, line in enumerate(lines, 1):
         fields, label = line.rstrip(b"\r").split(b":"), "%s line %d" % (path, number)
@@ -1108,11 +1131,9 @@ class Archive:
         metadata = sum(len(data) for member, data in part.members if not member.startswith("dns/bind/"))
         metadata += sum(len(data) for member, data in part.members if member == "dns/bind/index.json")
         if len(self.members) + len(part.members) + 1 > MEMBER_COUNT:
-            raise ReaderError("the archive would hold more than %d members, the target's limit"
-                              % MEMBER_COUNT)
+            raise ReaderError("the archive would exceed the target's %d members" % MEMBER_COUNT)
         if self.metadata + metadata > METADATA_LIMIT:
-            raise ReaderError("the metadata would exceed %d MiB, the target's limit"
-                              % (METADATA_LIMIT // MIB))
+            raise ReaderError("the metadata would exceed the target's %d MiB" % (METADATA_LIMIT // MIB))
         self.metadata += metadata
         for member, data in part.members:
             self.add(member, data)
@@ -1251,11 +1272,14 @@ def main(argv):
     except BrokenPipeError:
         say("error: the reader of the archive went away; %s" % lost)
     except Interrupted as interrupt:
+        if session.finished:
+            lost = "the archive is complete, only the report after it was interrupted"
         say("interrupted by signal %d; %s" % (interrupt.args[0], lost))
         code = 128 + interrupt.args[0]
     except (OSError, ValueError) as error:
         line = traceback.extract_tb(error.__traceback__)[-1][1]
-        say("error: %s at line %d; %s" % (type(error).__name__, line, lost))
+        reason = why(error) if isinstance(error, OSError) else type(error).__name__
+        say("error: %s at line %d; %s" % (reason, line, lost))
     finally:
         try:
             session.close()
