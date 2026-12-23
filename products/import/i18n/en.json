@@ -4,13 +4,14 @@
       "run": "Import"
     },
     "confirm": {
-      "run": "Create the planned objects of this source here? Nothing changes on the other panel"
+      "run": "Create and update the planned objects of this source here? Nothing changes on the other panel"
     },
     "dropped": {
       "rows": "{table}: {count} rows without a readable {column} were left out. Correct them in the other panel and read it again",
       "values": "{table}: {count} values of {column} could not be read and were left empty. Check them after the import"
     },
     "error": {
+      "applied_unreadable": "What an earlier run stored about this object cannot be read. Check the plan again",
       "archive_damaged": "The archive is damaged at {member} [{code}]",
       "archive_format": "The archive is not in the expected format at {member} [{code}]",
       "archive_json": "A table of the archive cannot be read at {member} [{code}]",
@@ -32,13 +33,14 @@
       "name": "The file name holds only letters, digits, dots, dashes and underscores, at most {max}",
       "no_plan": "The source has no archive that was read to the end",
       "not_file": "The file is not a regular file",
-      "not_planned": "The plan no longer creates this object. Check the plan again",
+      "not_planned": "The plan no longer imports this object. Check the plan again",
       "not_started": "The import module has not started",
-      "nothing_to_run": "The plan has nothing to create. Check the plan again",
+      "nothing_to_run": "The plan has nothing to import. Check the plan again",
       "parent_failed": "The owner {parent} was not imported. Correct it and run the import again",
       "parent_pending": "The owner {parent} is not imported yet. Import the owner first",
       "part": "The archive does not hold the part {part}",
       "records_refused": "No record was created ({count} refused): {reason}. Correct the records and run the import again",
+      "rename_login_exists": "The user already has the login {login} here, and the import does not change it. Change it here if needed",
       "rename_no_login": "The import creates no logins: there is nothing to rename",
       "rename_not_carried": "This user is not carried by the import: there is nothing to rename",
       "rename_skipped": "The user is skipped. Include it first",
@@ -61,6 +63,7 @@
       "source_row": "The source was not stored",
       "started": "The import module started twice",
       "stream": "The reading of the archive ended unexpectedly",
+      "target_gone": "The object {name} was deleted here after the plan was made. Run the import again to create it anew",
       "upload": "The uploaded file cannot be read"
     },
     "object": {
@@ -142,7 +145,8 @@
       "source": "Source",
       "user": {
         "administrator": "Administrator of the other panel. Its objects go to the main account",
-        "earlier": "Created by an earlier import; it is updated",
+        "changed": "Changed in the other panel after the import. Change it here if needed",
+        "earlier": "Created by an earlier import; the import takes it as it is here",
         "owns_nothing": "Owns nothing in the chosen parts",
         "reseller": "Reseller of the other panel; it becomes a reseller here",
         "suspended": "Suspended in the other panel; suspended here too, and its zones do not answer until you resume it"
@@ -154,7 +158,8 @@
         "nameservers_was": "The other panel holds the name servers {old}",
         "owner_refused": "The owner {owner} is skipped or blocked. Include the owner or skip this zone",
         "replica_exists": "A secondary zone of this name exists. Skip this zone or delete the secondary one",
-        "root_owner": "The owner is not carried; the zone goes to the main account"
+        "root_owner": "The owner is not carried; the zone goes to the main account",
+        "update": "Records to add: {added}, to delete: {removed}. What was changed here by hand stays"
       }
     },
     "progress": {
@@ -162,7 +167,11 @@
       "store": "Storing the objects"
     },
     "record": {
+      "kept": "Deleted in the other panel but changed here by hand, so it stays. Delete it here if needed",
       "refused": "Not created: {reason}"
+    },
+    "replica": {
+      "masters_kept": "The primary servers changed in the other panel, but here this secondary zone was moved to another primary by hand, so it stays as it is. Change it here if needed"
     },
     "run": {
       "action": {
@@ -280,6 +289,7 @@
       "masters_truncated": "The zone names {listed} primary servers; the first {kept} are carried. Check the list",
       "masters_unreadable": "Primary servers left out as unreadable: {count}. Check the list",
       "name_too_long": "The name is longer than {limit} bytes",
+      "owner_kept": "In the other panel the zone belongs to another owner than here. It stays where it is; move it to another account here if needed",
       "owner_unreadable": "The owner of the zone could not be read; the zone goes to the main account. Check the owner in the other panel",
       "problems_truncated": "More problems are not shown: {count}",
       "record_disabled": "The record is disabled in the other panel and is not carried",
@@ -293,6 +303,7 @@
       "signed": "The zone is signed and its keys are not carried. Remove the DS record at the registrar and wait its TTL before changing the name servers",
       "soa_clamped": "The SOA value {field} {value} becomes {clamped}",
       "soa_ignored": "An extra SOA at {name} is ignored",
+      "soa_kept": "The zone timers were changed here by hand, so the values of the other panel are not applied. Change them here if needed",
       "soa_missing": "The zone has no SOA; the defaults are used",
       "soa_replaced": "The SOA {primary} {hostmaster} is replaced by the one of this installation",
       "source_absent": "The archive holds no records for this zone",

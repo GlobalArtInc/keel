@@ -202,7 +202,10 @@ mod tests {
             .chain(crate::apply::KEYS.iter().map(|key| (*key).to_owned()))
             .chain(crate::run::KEYS.iter().map(|key| (*key).to_owned()))
             .chain(crate::runs::KEYS.iter().map(|key| (*key).to_owned()))
-            .chain([crate::store::ERROR_INTERRUPTED.to_owned()])
+            .chain([
+                crate::store::ERROR_INTERRUPTED.to_owned(),
+                crate::objects::ERROR_RENAME_LOGIN_EXISTS.to_owned(),
+            ])
             .collect();
         keys.sort();
         keys.dedup();

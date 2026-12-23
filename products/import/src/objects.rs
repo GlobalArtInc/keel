@@ -33,6 +33,7 @@ const ERROR_USERS_ONLY: &str = "import.error.rename_users_only";
 const ERROR_RENAME_SKIPPED: &str = "import.error.rename_skipped";
 const ERROR_RENAME_NOT_CARRIED: &str = "import.error.rename_not_carried";
 const ERROR_RENAME_NO_LOGIN: &str = "import.error.rename_no_login";
+pub(crate) const ERROR_RENAME_LOGIN_EXISTS: &str = "import.error.rename_login_exists";
 const NOT_FILTERABLE: &str = "keel.error.list.not_filterable";
 const FILTER_VALUE: &str = "keel.error.list.filter_value";
 const LIST_VALUE_OP: &str = "keel.error.list.list_value_op";
@@ -48,7 +49,7 @@ const CHOOSE_SKIP: &str =
     "UPDATE import_object SET choice = 'skip', updated_at = $2 WHERE id = ANY($1)";
 const CHOOSE_RENAME: &str = "UPDATE import_object SET choice = 'rename', target_name = $3, \
      updated_at = $2 WHERE id = ANY($1)";
-const OUTCOME: &str = "SELECT plan FROM import_object WHERE id = $1";
+const OUTCOME: &str = "SELECT plan, planned_name FROM import_object WHERE id = $1";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -685,6 +686,7 @@ pub(crate) fn rename() -> FunctionDef {
                 ))
                 .await?
                 .ok_or_else(|| KeelError::not_found("keel.error.not_found").field("id"))?;
+            let planned: Option<String> = outcome.try_get("", "planned_name")?;
             let outcome: Value = outcome.try_get("", "plan")?;
             let refused = outcome.as_array().into_iter().flatten().find(|problem| {
                 matches!(
@@ -704,6 +706,11 @@ pub(crate) fn rename() -> FunctionDef {
                     }
                 }
                 return Err(error);
+            }
+            if let Some(present) = planned.filter(|planned| *planned != params.login) {
+                return Err(KeelError::conflict(ERROR_RENAME_LOGIN_EXISTS)
+                    .field("login")
+                    .param("login", crate::intake::shown(&present)));
             }
             call.emit("import.object.chosen", &json!({ "ids": ids }))?;
             Ok(Chosen { chosen: 1 })

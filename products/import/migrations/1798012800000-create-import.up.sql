@@ -62,6 +62,7 @@ CREATE TABLE import_object (
     planned_name   TEXT,
     problems       JSONB NOT NULL DEFAULT '[]',
     plan           JSONB NOT NULL DEFAULT '[]',
+    run_problems   JSONB NOT NULL DEFAULT '[]',
     action         TEXT CHECK (action IN ('create', 'update', 'unchanged', 'blocked', 'not_carried', 'skipped', 'gone')),
     target_id      TEXT,
     applied_digest TEXT,
@@ -95,11 +96,11 @@ CREATE INDEX import_secret_run ON import_secret (run_id);
 CREATE INDEX import_secret_object ON import_secret (object_id);
 CREATE INDEX import_secret_created ON import_secret (created_at);
 
-CREATE FUNCTION import_effective(problems JSONB, plan JSONB, action TEXT) RETURNS JSONB
-LANGUAGE sql IMMUTABLE AS $$
+CREATE FUNCTION import_effective(problems JSONB, run_problems JSONB, plan JSONB, action TEXT)
+RETURNS JSONB LANGUAGE sql IMMUTABLE AS $$
     SELECT CASE
         WHEN action IN ('skipped', 'not_carried', 'gone') THEN plan
-        ELSE problems || plan
+        ELSE problems || run_problems || plan
     END
 $$;
 
@@ -133,7 +134,7 @@ FROM import_object o,
                  WHEN import_failed(o.state, o.action, o.error) THEN 'failed'
                  ELSE o.action
              END AS action) s,
-     LATERAL (SELECT jsonb_path_query_array(import_effective(o.problems, o.plan, o.action),
+     LATERAL (SELECT jsonb_path_query_array(import_effective(o.problems, o.run_problems, o.plan, o.action),
                                             '$[*] ? (!(exists(@.record)))') AS changes) c
 UNION ALL
 SELECT o.id || '.' || r.ordinal, o.source_id, o.id, o.position || chr(2) || lpad(r.ordinal::text, 9, '0'),
@@ -143,5 +144,5 @@ SELECT o.id || '.' || r.ordinal, o.source_id, o.id, o.position || chr(2) || lpad
        CASE WHEN o.action IN ('gone', 'skipped') THEN NULL ELSE r.problem->>'severity' END,
        CASE WHEN o.action IN ('gone', 'skipped') THEN '[]'::jsonb ELSE jsonb_build_array(r.problem) END
 FROM import_object o,
-     LATERAL jsonb_array_elements(o.problems) WITH ORDINALITY AS r(problem, ordinal)
+     LATERAL jsonb_array_elements(o.problems || o.run_problems) WITH ORDINALITY AS r(problem, ordinal)
 WHERE r.problem ? 'record';

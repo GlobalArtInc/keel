@@ -45,6 +45,7 @@ pub(crate) const USER_ADMINISTRATOR: &str = "import.plan.user.administrator";
 pub(crate) const USER_RESELLER: &str = "import.plan.user.reseller";
 pub(crate) const USER_OWNS_NOTHING: &str = "import.plan.user.owns_nothing";
 pub(crate) const USER_EARLIER: &str = "import.plan.user.earlier";
+pub(crate) const USER_CHANGED: &str = "import.plan.user.changed";
 pub(crate) const USER_SUSPENDED: &str = "import.plan.user.suspended";
 pub(crate) const PARENT_REFUSED: &str = "import.plan.parent_refused";
 pub(crate) const LOGIN_TAKEN: &str = "import.plan.login.taken";
@@ -62,17 +63,19 @@ pub(crate) const ZONE_ROOT_OWNER: &str = "import.plan.zone.root_owner";
 pub(crate) const ZONE_NAMESERVER_UNSET: &str = "import.plan.zone.nameserver_unset";
 pub(crate) const ZONE_NAMESERVERS: &str = "import.plan.zone.nameservers";
 pub(crate) const ZONE_NAMESERVERS_WAS: &str = "import.plan.zone.nameservers_was";
+pub(crate) const ZONE_UPDATE: &str = "import.plan.zone.update";
 pub(crate) const REPLICA_EXISTS: &str = "import.plan.replica.exists";
 pub(crate) const REPLICA_ZONE_EXISTS: &str = "import.plan.replica.zone_exists";
 pub(crate) const REPLICA_ROOT_OWNER: &str = "import.plan.replica.root_owner";
 pub(crate) const REPLICA_TRANSFER: &str = "import.plan.replica.transfer";
 
 #[cfg(test)]
-pub(crate) const KEYS: [&str; 25] = [
+pub(crate) const KEYS: [&str; 27] = [
     USER_ADMINISTRATOR,
     USER_RESELLER,
     USER_OWNS_NOTHING,
     USER_EARLIER,
+    USER_CHANGED,
     USER_SUSPENDED,
     PARENT_REFUSED,
     LOGIN_TAKEN,
@@ -90,6 +93,7 @@ pub(crate) const KEYS: [&str; 25] = [
     ZONE_NAMESERVER_UNSET,
     ZONE_NAMESERVERS,
     ZONE_NAMESERVERS_WAS,
+    ZONE_UPDATE,
     REPLICA_EXISTS,
     REPLICA_ZONE_EXISTS,
     REPLICA_ROOT_OWNER,
@@ -101,6 +105,7 @@ const OPTIONS: &str = "SELECT id, options FROM import_snapshot WHERE source_id =
      ORDER BY created_at DESC, id DESC LIMIT 1";
 const OBJECTS: &str = "SELECT id, kind, source_key, parent_key, name, choice, target_name, action, \
      planned_name, plan, target_id, state, (digest = applied_digest) AS same_digest, \
+     (applied IS NOT NULL) AS has_applied, \
      EXISTS (SELECT 1 FROM jsonb_array_elements(problems) p WHERE p->>'severity' = 'blocker') AS blocked, \
      CASE WHEN kind = 'user' THEN (payload->>'level')::bigint END AS level, \
      CASE WHEN kind = 'user' THEN (payload->>'active')::boolean END AS active, \
@@ -116,6 +121,7 @@ const WRITE: &str = "UPDATE import_object o SET action = u.action, planned_name 
      applied = CASE WHEN u.target = 'reset' THEN NULL ELSE o.applied END, \
      applied_digest = CASE WHEN u.target = 'reset' THEN NULL ELSE o.applied_digest END, \
      created_by_run = CASE WHEN u.target = 'reset' THEN NULL ELSE o.created_by_run END, \
+     run_problems = CASE WHEN u.target = 'reset' THEN '[]'::jsonb ELSE o.run_problems END, \
      error = CASE WHEN u.target = 'reset' AND o.state = 'applied' THEN NULL ELSE o.error END, \
      error_params = CASE WHEN u.target = 'reset' AND o.state = 'applied' THEN NULL \
         ELSE o.error_params END \
@@ -125,6 +131,9 @@ const TARGET_KEEP: &str = "keep";
 const TARGET_SET: &str = "set";
 const TARGET_RESET: &str = "reset";
 const STATE_APPLIED: &str = "applied";
+const STATE_FAILED: &str = "failed";
+const RECORDS: &str = "SELECT id, payload->'records' AS records, applied FROM import_object \
+     WHERE source_id = $1 AND id = ANY($2)";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
@@ -550,6 +559,7 @@ fn read_row(row: &keel::sdk::sea_orm::QueryResult) -> Result<Row> {
     let choice: String = row.try_get("", "choice")?;
     let action: Option<String> = row.try_get("", "action")?;
     let state: String = row.try_get("", "state")?;
+    let has_applied: bool = row.try_get("", "has_applied")?;
     let ascii: Option<String> = row.try_get("", "ascii")?;
     let nameservers: Option<Value> = row.try_get("", "nameservers")?;
     let nameservers = nameservers
@@ -570,7 +580,7 @@ fn read_row(row: &keel::sdk::sea_orm::QueryResult) -> Result<Row> {
         target_name: row.try_get("", "target_name")?,
         blocked: row.try_get("", "blocked")?,
         target: row.try_get("", "target_id")?,
-        applied_state: state == STATE_APPLIED,
+        applied_state: state == STATE_APPLIED || (state == STATE_FAILED && has_applied),
         same_digest: row
             .try_get::<Option<bool>>("", "same_digest")?
             .unwrap_or(false),
@@ -816,22 +826,19 @@ impl<'a> Planner<'a> {
         {
             self.taken.insert(login.to_lowercase());
         }
-        let changed_login = match (present, planned.as_deref()) {
-            (Some(present), Some(planned)) => {
-                self.options.logins != Logins::NoLogin && present != planned
-            }
-            _ => false,
-        };
+        let login_wanted = self.options.logins != Logins::NoLogin && present.is_none();
         let here = self.applied(row);
         let stale = row.applied_state && !here && state.users_listed;
         let recognised = earlier.and_then(|found| found.account.clone());
         let (action, target) = if here && row.applied_state {
-            let action = if row.same_digest && !changed_login {
-                UNCHANGED
+            if login_wanted {
+                (UPDATE, Target::Keep)
             } else {
-                UPDATE
-            };
-            (action, Target::Keep)
+                if !row.same_digest {
+                    problems.push(Stored::new(Severity::Info, USER_CHANGED));
+                }
+                (UNCHANGED, Target::Keep)
+            }
         } else if earlier.is_some() {
             problems.push(Stored::new(Severity::Info, USER_EARLIER));
             let target = match recognised {
@@ -845,7 +852,7 @@ impl<'a> Planner<'a> {
         } else {
             (CREATE, Target::Keep)
         };
-        if action == CREATE {
+        if action == CREATE || (action == UPDATE && login_wanted) {
             match self.options.logins {
                 Logins::NewPassword => problems.push(Stored::new(Severity::Info, PASSWORD_NEW)),
                 Logins::NoPassword => problems.push(Stored::new(Severity::Info, PASSWORD_NONE)),
@@ -861,10 +868,10 @@ impl<'a> Planner<'a> {
     }
 
     fn login(&self, row: &Row, own: Option<&str>, present: Option<&str>) -> Login {
-        let chosen = row.choice == Choice::Rename;
-        if !chosen && let Some(present) = present {
+        if let Some(present) = present {
             return Login::Free(present.to_owned());
         }
+        let chosen = row.choice == Choice::Rename;
         let wanted = if chosen {
             row.target_name.clone().unwrap_or_default()
         } else {
@@ -874,9 +881,6 @@ impl<'a> Planner<'a> {
             return Login::Refused(
                 Stored::new(Severity::Blocker, LOGIN_INVALID).param("limit", LOGIN_MAX),
             );
-        }
-        if present == Some(wanted.as_str()) {
-            return Login::Free(wanted);
         }
         let taken = |candidate: &str| {
             let lowered = candidate.to_lowercase();
@@ -1079,12 +1083,56 @@ struct Change<'a> {
     recognised: String,
 }
 
+async fn record_changes(
+    db: &Db,
+    source: &str,
+    ids: &[String],
+) -> Result<HashMap<String, (u64, u64)>> {
+    let mut found = HashMap::with_capacity(ids.len());
+    for chunk in ids.chunks(BATCH) {
+        let rows = db
+            .query_all(statement(
+                RECORDS,
+                vec![source.into(), chunk.to_vec().into()],
+            ))
+            .await?;
+        for row in rows {
+            let records: Option<Value> = row.try_get("", "records")?;
+            let applied: Option<Value> = row.try_get("", "applied")?;
+            let (Some(records), Some(applied)) = (records, applied) else {
+                continue;
+            };
+            found.insert(
+                row.try_get("", "id")?,
+                crate::apply::record_changes(records, applied)?,
+            );
+        }
+    }
+    Ok(found)
+}
+
 pub(crate) async fn refresh<P>(call: &Call<P>, source: &str, options: &Options) -> Result<Planned> {
     let tx = call.tx()?;
     let source_key = hold(tx, source).await?;
     let rows = load(tx, source).await?;
     let state = State::read(call, &source_key, &rows, options).await?;
-    let verdicts = Planner::new(&rows, options, &state, &source_key).run();
+    let mut verdicts = Planner::new(&rows, options, &state, &source_key).run();
+    let updating: Vec<String> = rows
+        .iter()
+        .zip(&verdicts)
+        .filter(|(row, verdict)| row.kind == Kind::Zone && verdict.action == UPDATE)
+        .map(|(row, _)| row.id.clone())
+        .collect();
+    let counted = record_changes(tx, source, &updating).await?;
+    for (row, verdict) in rows.iter().zip(verdicts.iter_mut()) {
+        if let Some((added, removed)) = counted.get(&row.id) {
+            verdict.problems.push(
+                Stored::new(Severity::Info, ZONE_UPDATE)
+                    .param("added", added)
+                    .param("removed", removed),
+            );
+        }
+    }
     let mut changed: Vec<Change> = Vec::new();
     let mut planned = Planned {
         objects: u64::try_from(rows.len()).unwrap_or(u64::MAX),

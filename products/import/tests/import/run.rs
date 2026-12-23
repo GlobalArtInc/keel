@@ -12,18 +12,18 @@ use crate::support::{Tar, add, boot_run, data, execute, put, rows, run_builder, 
 const WAIT: Duration = Duration::from_secs(30);
 const WAITERS: &str = "SELECT count(*) AS count FROM pg_stat_activity \
     WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%";
-const APPLYING: &str = "import_object WHERE id = $1 FOR UPDATE";
+pub(crate) const APPLYING: &str = "import_object WHERE id = $1 FOR UPDATE";
 const REPORTING: &str = "UPDATE \"task_job\"";
-const ORIGIN: &str = "import:mgr5:0123456789abcdef";
+pub(crate) const ORIGIN: &str = "import:mgr5:0123456789abcdef";
 
-async fn source_of(harness: &Harness) -> String {
+pub(crate) async fn source_of(harness: &Harness) -> String {
     rows(harness, "SELECT id FROM import_source").await[0]["id"]
         .as_str()
         .expect("a source")
         .to_owned()
 }
 
-async fn started(harness: &Harness) -> Id {
+pub(crate) async fn started(harness: &Harness) -> Id {
     let source = source_of(harness).await;
     let reply = harness
         .call(Who::Admin, "import.run", json!({ "source": source }))
@@ -35,7 +35,7 @@ async fn started(harness: &Harness) -> Id {
         .expect("a ulid")
 }
 
-async fn ended(harness: &Harness, task: Id) -> (TaskState, Value) {
+pub(crate) async fn ended(harness: &Harness, task: Id) -> (TaskState, Value) {
     let state = wait(harness, task).await;
     let detail = harness
         .call(Who::Admin, "task.get", json!({ "id": task }))
@@ -43,12 +43,12 @@ async fn ended(harness: &Harness, task: Id) -> (TaskState, Value) {
     (state, data(&detail).clone())
 }
 
-async fn ran(harness: &Harness) -> (TaskState, Value) {
+pub(crate) async fn ran(harness: &Harness) -> (TaskState, Value) {
     let task = started(harness).await;
     ended(harness, task).await
 }
 
-async fn object(harness: &Harness, kind: &str, name: &str) -> Value {
+pub(crate) async fn object(harness: &Harness, kind: &str, name: &str) -> Value {
     rows(
         harness,
         &format!(
@@ -62,13 +62,13 @@ async fn object(harness: &Harness, kind: &str, name: &str) -> Value {
     .unwrap_or_else(|| panic!("no {kind} {name}"))
 }
 
-async fn count(harness: &Harness, sql: &str) -> i64 {
+pub(crate) async fn count(harness: &Harness, sql: &str) -> i64 {
     rows(harness, sql).await[0]["count"]
         .as_i64()
         .expect("a count")
 }
 
-async fn held(harness: &Harness, name: &str) -> DatabaseTransaction {
+pub(crate) async fn held(harness: &Harness, name: &str) -> DatabaseTransaction {
     let gate = harness.db().begin().await.expect("a transaction");
     gate.execute_unprepared(&format!(
         "SELECT 1 FROM import_object WHERE name = '{name}' FOR UPDATE"
@@ -78,7 +78,7 @@ async fn held(harness: &Harness, name: &str) -> DatabaseTransaction {
     gate
 }
 
-async fn waiting(harness: &Harness, needle: &str) {
+pub(crate) async fn waiting(harness: &Harness, needle: &str) {
     let sql = format!("{WAITERS}{needle}%'");
     tokio::time::timeout(WAIT, async {
         while count(harness, &sql).await == 0 {
@@ -117,7 +117,7 @@ fn records_of(harness_rows: &[Value]) -> Vec<(String, String, String, i64, Optio
     found
 }
 
-async fn zone_records(
+pub(crate) async fn zone_records(
     harness: &Harness,
     zone: &str,
 ) -> Vec<(String, String, String, i64, Option<i64>)> {
@@ -133,7 +133,7 @@ async fn zone_records(
     )
 }
 
-fn record(
+pub(crate) fn record(
     name: &str,
     kind: &str,
     value: &str,
@@ -980,7 +980,7 @@ async fn a_run_is_read_with_its_counts_and_its_error() {
     harness.finish().await;
 }
 
-fn task_of(answer: &Value) -> Id {
+pub(crate) fn task_of(answer: &Value) -> Id {
     answer["task"]["id"]
         .as_str()
         .expect("a task")
@@ -1195,7 +1195,12 @@ async fn a_source_added_again_puts_its_new_zones_in_the_account_of_the_earlier_i
     again
         .records
         .push(json!([9, "new.example", "A", "192.0.2.77", 300, null, 0]));
-    planned(&harness, &again, json!(["dns", "users"])).await;
+    added(
+        &harness,
+        &again.archive(),
+        json!({ "name": "users.tar", "parts": ["dns", "users"] }),
+    )
+    .await;
     let alice = object(&harness, "user", "alice").await;
     assert_eq!(alice["action"], json!("update"), "{alice}");
     assert_eq!(alice["state"], json!("planned"), "{alice}");

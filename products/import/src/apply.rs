@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
 
 use keel::prelude::*;
@@ -7,6 +7,9 @@ use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, QueryResult, Statement, Val
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::{self, Map};
 use keel::types::{Check, ErrorCode};
+use sha2::{Digest as _, Sha256};
+
+use crate::drop::hex;
 
 use crate::functions::Logins;
 use crate::intake::{KIND_REPLICA, KIND_USER, KIND_ZONE, shown};
@@ -22,31 +25,52 @@ pub(crate) const ERROR_PARENT_PENDING: &str = "import.error.parent_pending";
 pub(crate) const ERROR_NOT_PLANNED: &str = "import.error.not_planned";
 pub(crate) const ERROR_RUN_CLOSED: &str = "import.error.run_closed";
 const ERROR_RECORDS_REFUSED: &str = "import.error.records_refused";
+pub(crate) const ERROR_TARGET_GONE: &str = "import.error.target_gone";
+const ERROR_APPLIED_UNREADABLE: &str = "import.error.applied_unreadable";
 pub(crate) const RECORD_REFUSED: &str = "import.record.refused";
+pub(crate) const RECORD_KEPT: &str = "import.record.kept";
 pub(crate) const ADDRESS_INVALID: &str = "import.user.address_invalid";
-const RUN_PROBLEMS: [&str; 2] = [RECORD_REFUSED, ADDRESS_INVALID];
+pub(crate) const SOA_KEPT: &str = "import.zone.soa_kept";
+pub(crate) const OWNER_KEPT: &str = "import.zone.owner_kept";
+pub(crate) const MASTERS_KEPT: &str = "import.replica.masters_kept";
 #[cfg(test)]
-pub(crate) const KEYS: [&str; 7] = [
+pub(crate) const KEYS: [&str; 13] = [
     ERROR_PARENT_FAILED,
     ERROR_PARENT_PENDING,
     ERROR_NOT_PLANNED,
     ERROR_RUN_CLOSED,
     ERROR_RECORDS_REFUSED,
+    ERROR_TARGET_GONE,
+    ERROR_APPLIED_UNREADABLE,
     RECORD_REFUSED,
+    RECORD_KEPT,
     ADDRESS_INVALID,
+    SOA_KEPT,
+    OWNER_KEPT,
+    MASTERS_KEPT,
 ];
 const EVENT_APPLIED: &str = "import.object.applied";
 const EVENT_FAILED: &str = "import.object.failed";
 const ACCOUNT_UPSERT: &str = "keel.account.upsert";
+const ACCOUNT_GET: &str = "keel.account.get";
 const ACCOUNT_SUSPEND: &str = "keel.account.suspend";
+const ACCOUNT_DELETING: &str = "deleting";
 const PRINCIPAL_UPSERT: &str = "keel.principal.upsert";
+const PRINCIPAL_LIST: &str = "keel.principal.list";
 const PASSWORD_SET: &str = "auth.password.set";
 const ADDRESS_SET: &str = "auth.address.set";
 const ZONE_ADOPT: &str = "dns.zone.adopt";
+const ZONE_GET: &str = "dns.zone.get";
+const ZONE_EDIT: &str = "dns.zone.edit";
 const RECORD_CREATE: &str = "dns.record.create";
+const RECORD_GET: &str = "dns.record.get";
+const RECORD_DELETE: &str = "dns.record.delete";
 const PRIMARY_LIST: &str = "dns.primary.list";
+const PRIMARY_GET: &str = "dns.primary.get";
 const PRIMARY_CREATE: &str = "dns.primary.create";
+const REPLICA_GET: &str = "dns.replica.get";
 const REPLICA_CREATE: &str = "dns.replica.create";
+const REPLICA_DELETE: &str = "dns.replica.delete";
 const SECRET_KIND: &str = "login";
 const ADDRESS_MIN: usize = 3;
 const ADDRESS_MAX: usize = 254;
@@ -58,14 +82,16 @@ const RELEASE: &str = "RELEASE SAVEPOINT import_record";
 const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT import_record";
 const RUN_ROW: &str = "SELECT source_id, state, kind, options FROM import_run WHERE id = $1";
 const OBJECT: &str = "SELECT id, source_id, kind, name, parent_key, planned_name, payload, action, \
-     state, problems FROM import_object WHERE id = $1 FOR UPDATE";
+     state, target_id, applied, run_id FROM import_object WHERE id = $1 FOR UPDATE";
 const PARENT: &str = "SELECT name, action, state, target_id FROM import_object \
      WHERE source_id = $1 AND kind = 'user' AND source_key = $2";
 const APPLIED: &str = "UPDATE import_object SET target_id = $2, applied = $3, \
-     applied_digest = digest, created_by_run = $4, run_id = $4, state = 'applied', error = NULL, \
-     error_params = NULL, problems = $5, updated_at = $6 WHERE id = $1";
+     applied_digest = digest, created_by_run = CASE WHEN $7::boolean THEN $4 ELSE created_by_run END, \
+     run_id = $4, state = 'applied', error = NULL, error_params = NULL, run_problems = $5, \
+     updated_at = $6 WHERE id = $1";
 const FAILED: &str = "UPDATE import_object SET state = 'failed', run_id = $2, error = $3, \
-     error_params = $4, updated_at = $5 WHERE id = $1 AND state <> 'applied'";
+     error_params = $4, updated_at = $5 WHERE id = $1 \
+     AND (state <> 'applied' OR (action = 'update' AND run_id IS DISTINCT FROM $2))";
 
 fn statement(sql: &str, values: Vec<SqlValue>) -> Statement {
     Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
@@ -162,7 +188,7 @@ pub(crate) struct ZoneApplied {
     records: Vec<AppliedRecord>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
 pub(crate) struct AppliedSoa {
     refresh: i64,
@@ -175,6 +201,7 @@ pub(crate) struct AppliedSoa {
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
 pub(crate) struct AppliedRecord {
     id: String,
+    source: String,
     name: String,
     #[serde(rename = "type")]
     kind: String,
@@ -188,7 +215,7 @@ pub(crate) struct AppliedRecord {
     port: Option<i64>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     crate = "keel::sdk::serde",
     rename_all = "camelCase",
@@ -224,10 +251,46 @@ struct ZoneAnswer {
     minimum: i64,
 }
 
+impl ZoneAnswer {
+    fn soa(&self) -> AppliedSoa {
+        AppliedSoa {
+            refresh: self.refresh,
+            retry: self.retry,
+            expire: self.expire,
+            minimum: self.minimum,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct ZoneHere {
+    id: String,
+    account_id: String,
+    refresh: i64,
+    retry: i64,
+    expire: i64,
+    minimum: i64,
+}
+
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
 struct RecordAnswer {
     id: String,
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    value: String,
+    ttl: i64,
+    priority: Option<i64>,
+    weight: Option<i64>,
+    port: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct RecordHere {
+    zone_id: String,
     name: String,
     #[serde(rename = "type")]
     kind: String,
@@ -244,6 +307,35 @@ struct PrimaryRow {
     id: String,
     peer: Option<String>,
     addresses: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct PrimaryHere {
+    addresses: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct ReplicaHere {
+    id: String,
+    primary: String,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct AccountHere {
+    id: String,
+    state: String,
+    origin: Option<String>,
+    external_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct PrincipalHere {
+    id: String,
+    external_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -282,6 +374,15 @@ struct SoaPayload {
     minimum: u32,
 }
 
+impl SoaPayload {
+    fn equals(&self, soa: &AppliedSoa) -> bool {
+        i64::from(self.refresh) == soa.refresh
+            && i64::from(self.retry) == soa.retry
+            && i64::from(self.expire) == soa.expire
+            && i64::from(self.minimum) == soa.minimum
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
 struct RecordPayload {
@@ -292,6 +393,21 @@ struct RecordPayload {
     priority: Option<u16>,
     weight: Option<u16>,
     port: Option<u16>,
+}
+
+impl RecordPayload {
+    fn source(&self) -> Result<String> {
+        let typed = (
+            &self.name,
+            &self.kind,
+            &self.value,
+            self.ttl,
+            self.priority,
+            self.weight,
+            self.port,
+        );
+        Ok(hex(&Sha256::digest(serde_json::to_vec(&typed)?)))
+    }
 }
 
 #[derive(Deserialize)]
@@ -318,7 +434,9 @@ struct ObjectRow {
     payload: Value,
     action: Option<String>,
     state: String,
-    problems: Value,
+    target: Option<String>,
+    applied: Option<Value>,
+    run: Option<String>,
 }
 
 impl ObjectRow {
@@ -333,8 +451,18 @@ impl ObjectRow {
             payload: row.try_get("", "payload")?,
             action: row.try_get("", "action")?,
             state: row.try_get("", "state")?,
-            problems: row.try_get("", "problems")?,
+            target: row.try_get("", "target_id")?,
+            applied: row.try_get("", "applied")?,
+            run: row.try_get("", "run_id")?,
         })
+    }
+
+    fn previous(&self) -> Result<Option<Applied>> {
+        self.applied
+            .clone()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| unreadable(&self.id).source(error))
     }
 }
 
@@ -350,6 +478,12 @@ struct Outcome {
     target: String,
     applied: Applied,
     problems: Vec<Stored>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Create,
+    Update,
 }
 
 pub(crate) fn reason_of(error: &KeelError) -> (String, Map<String, Value>) {
@@ -376,6 +510,14 @@ fn object_gone(object: &str) -> KeelError {
     KeelError::not_found("keel.error.not_found")
         .field("object")
         .param("object", object)
+}
+
+fn unreadable(object: &str) -> KeelError {
+    KeelError::internal(ERROR_APPLIED_UNREADABLE).param("object", object)
+}
+
+fn target_gone(object: &ObjectRow) -> KeelError {
+    KeelError::conflict(ERROR_TARGET_GONE).param("name", shown(&object.name))
 }
 
 async fn run_of(db: &Db, run: &str) -> Result<RunRow> {
@@ -410,6 +552,18 @@ async fn object_of(db: &Db, object: &str, source: &str) -> Result<ObjectRow> {
 
 async fn invoke<P, T: DeserializeOwned>(call: &Call<P>, func: &str, params: Value) -> Result<T> {
     Ok(serde_json::from_value(call.invoke(func, params).await?)?)
+}
+
+async fn lookup<P, T: DeserializeOwned>(
+    call: &Call<P>,
+    func: &str,
+    params: Value,
+) -> Result<Option<T>> {
+    match call.invoke(func, params).await {
+        Ok(answer) => Ok(Some(serde_json::from_value(answer)?)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 async fn owner(target: &Target<'_>) -> Result<Id> {
@@ -453,13 +607,87 @@ fn valid_address(address: &str) -> bool {
     (ADDRESS_MIN..=ADDRESS_MAX).contains(&address.chars().count()) && Check::Email.matches(address)
 }
 
+struct Login {
+    id: String,
+    created: bool,
+}
+
+async fn login(
+    target: &Target<'_>,
+    payload: &UserPayload,
+    level: &str,
+    account: Value,
+    account_created: bool,
+    problems: &mut Vec<Stored>,
+) -> Result<Login> {
+    let call = target.call;
+    let object = target.object;
+    let identity = plan::identity(target.source_key, &object.name);
+    let login = object
+        .planned_name
+        .clone()
+        .ok_or_else(|| KeelError::conflict(ERROR_NOT_PLANNED).param("action", "login"))?;
+    let upserted: Upserted = invoke(
+        call,
+        PRINCIPAL_UPSERT,
+        json!({
+            "origin": identity.origin,
+            "externalId": identity.external_id,
+            "login": login,
+            "level": level,
+            "account": account,
+        }),
+    )
+    .await?;
+    if target.options.logins == Logins::NewPassword && account_created && upserted.created {
+        let password =
+            secret::issue(call, target.run, &object.id, SECRET_KIND, &object.name).await?;
+        invoke::<_, Value>(
+            call,
+            PASSWORD_SET,
+            json!({ "principal": upserted.id, "password": password.expose() }),
+        )
+        .await?;
+    }
+    let address = payload
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|address| !address.is_empty());
+    if let Some(address) = address {
+        if valid_address(address) {
+            invoke::<_, Value>(
+                call,
+                ADDRESS_SET,
+                json!({ "principal": upserted.id, "value": address }),
+            )
+            .await?;
+        } else {
+            problems.push(
+                Stored::new(Severity::Warning, ADDRESS_INVALID).param("address", shown(address)),
+            );
+        }
+    }
+    Ok(Login {
+        id: upserted.id,
+        created: upserted.created,
+    })
+}
+
+fn level_of(payload: &UserPayload) -> &'static str {
+    if payload.level.unwrap_or_default() >= plan::RESELLER_LEVEL {
+        "reseller"
+    } else {
+        "user"
+    }
+}
+
 async fn user(target: &Target<'_>) -> Result<Outcome> {
     let call = target.call;
     let object = target.object;
     let payload: UserPayload = serde_json::from_value(object.payload.clone())?;
     let identity = plan::identity(target.source_key, &object.name);
-    let reseller = payload.level.unwrap_or_default() >= plan::RESELLER_LEVEL;
-    let kind = if reseller { "reseller" } else { "user" };
+    let kind = level_of(&payload);
     let parent = owner(target).await?;
     let account_params = json!({
         "origin": identity.origin,
@@ -472,54 +700,17 @@ async fn user(target: &Target<'_>) -> Result<Outcome> {
     let mut principal = None;
     let mut principal_created = false;
     if target.options.logins != Logins::NoLogin {
-        let login = object
-            .planned_name
-            .clone()
-            .ok_or_else(|| KeelError::conflict(ERROR_NOT_PLANNED).param("action", "login"))?;
-        let upserted: Upserted = invoke(
-            call,
-            PRINCIPAL_UPSERT,
-            json!({
-                "origin": identity.origin,
-                "externalId": identity.external_id,
-                "login": login,
-                "level": kind,
-                "account": account_params,
-            }),
+        let made = login(
+            target,
+            &payload,
+            kind,
+            account_params,
+            account.created,
+            &mut problems,
         )
         .await?;
-        if target.options.logins == Logins::NewPassword && account.created && upserted.created {
-            let password =
-                secret::issue(call, target.run, &object.id, SECRET_KIND, &object.name).await?;
-            invoke::<_, Value>(
-                call,
-                PASSWORD_SET,
-                json!({ "principal": upserted.id, "password": password.expose() }),
-            )
-            .await?;
-        }
-        let address = payload
-            .email
-            .as_deref()
-            .map(str::trim)
-            .filter(|address| !address.is_empty());
-        if let Some(address) = address {
-            if valid_address(address) {
-                invoke::<_, Value>(
-                    call,
-                    ADDRESS_SET,
-                    json!({ "principal": upserted.id, "value": address }),
-                )
-                .await?;
-            } else {
-                problems.push(
-                    Stored::new(Severity::Warning, ADDRESS_INVALID)
-                        .param("address", shown(address)),
-                );
-            }
-        }
-        principal_created = upserted.created;
-        principal = Some(upserted.id);
+        principal_created = made.created;
+        principal = Some(made.id);
     }
     if payload.active == Some(false) {
         invoke::<_, Value>(call, ACCOUNT_SUSPEND, json!({ "id": account.id })).await?;
@@ -530,6 +721,114 @@ async fn user(target: &Target<'_>) -> Result<Outcome> {
             v: Version,
             account: account.id,
             account_created: account.created,
+            principal,
+            principal_created,
+        }),
+        problems,
+    })
+}
+
+async fn principal_of(call: &Call<Pick>, origin: &str, external: &str) -> Result<Option<String>> {
+    let mut page = 1_u64;
+    loop {
+        let listed: Listed<PrincipalHere> = invoke(
+            call,
+            PRINCIPAL_LIST,
+            json!({
+                "page": page,
+                "pageSize": PAGE,
+                "filters": [{ "key": "origin", "value": origin }],
+            }),
+        )
+        .await?;
+        let found = listed
+            .data
+            .iter()
+            .find(|row| row.external_id.as_deref() == Some(external));
+        if let Some(row) = found {
+            return Ok(Some(row.id.clone()));
+        }
+        if listed.data.is_empty() || page.saturating_mul(PAGE) >= listed.total {
+            return Ok(None);
+        }
+        page += 1;
+    }
+}
+
+async fn user_update(target: &Target<'_>) -> Result<Outcome> {
+    let call = target.call;
+    let object = target.object;
+    let payload: UserPayload = serde_json::from_value(object.payload.clone())?;
+    let identity = plan::identity(target.source_key, &object.name);
+    let previous = match object.previous()? {
+        Some(Applied::User(previous)) => Some(previous),
+        None => None,
+        Some(_) => return Err(unreadable(&object.id)),
+    };
+    let known = previous
+        .as_ref()
+        .map(|previous| previous.account.clone())
+        .or_else(|| object.target.clone());
+    let (account, account_created) = match known {
+        Some(id) => {
+            let found: AccountHere = lookup(call, ACCOUNT_GET, json!({ "id": id }))
+                .await?
+                .ok_or_else(|| target_gone(object))?;
+            let ours = found.origin.as_deref() == Some(identity.origin.as_str())
+                && found.external_id.as_deref() == Some(identity.external_id.as_str());
+            if !ours || found.state == ACCOUNT_DELETING {
+                return Err(target_gone(object));
+            }
+            let created = previous
+                .as_ref()
+                .is_some_and(|previous| previous.account == found.id && previous.account_created);
+            (found.id, created)
+        }
+        None => {
+            let parent = owner(target).await?;
+            let made: Upserted = invoke(
+                call,
+                ACCOUNT_UPSERT,
+                json!({
+                    "origin": identity.origin,
+                    "externalId": identity.external_id,
+                    "kind": level_of(&payload),
+                    "parent": parent,
+                }),
+            )
+            .await?;
+            (made.id, made.created)
+        }
+    };
+    let mut problems = Vec::new();
+    let existing = principal_of(call, &identity.origin, &identity.external_id).await?;
+    let (principal, principal_created) = match existing {
+        Some(id) => {
+            let created = previous.as_ref().is_some_and(|previous| {
+                previous.principal.as_deref() == Some(id.as_str()) && previous.principal_created
+            });
+            (Some(id), created)
+        }
+        None if target.options.logins != Logins::NoLogin => {
+            let made = login(
+                target,
+                &payload,
+                level_of(&payload),
+                json!({ "origin": identity.origin, "externalId": identity.external_id }),
+                true,
+                &mut problems,
+            )
+            .await?;
+            (Some(made.id), made.created)
+        }
+        None => (None, false),
+    };
+    Ok(Outcome {
+        target: account.clone(),
+        applied: Applied::User(UserApplied {
+            v: Version,
+            account,
+            account_created,
             principal,
             principal_created,
         }),
@@ -555,6 +854,114 @@ fn refused_record(zone: &str, record: &RecordPayload, error: &KeelError) -> Stor
         .with_record(zone, &record.name, &record.kind, &record.value)
 }
 
+struct Created {
+    records: Vec<AppliedRecord>,
+    problems: Vec<Stored>,
+    first_refusal: Option<(String, Map<String, Value>)>,
+}
+
+async fn create_records(
+    call: &Call<Pick>,
+    zone: &str,
+    unicode: &str,
+    records: &[(&RecordPayload, String)],
+) -> Result<Created> {
+    let tx = call.tx()?;
+    let mut created = Created {
+        records: Vec::with_capacity(records.len()),
+        problems: Vec::new(),
+        first_refusal: None,
+    };
+    for (record, source) in records {
+        tx.execute_unprepared(SAVEPOINT).await?;
+        let answer = call
+            .invoke(
+                RECORD_CREATE,
+                json!({
+                    "zone": zone,
+                    "type": record.kind,
+                    "name": record.name,
+                    "value": record.value,
+                    "ttl": record.ttl,
+                    "priority": record.priority,
+                    "weight": record.weight,
+                    "port": record.port,
+                }),
+            )
+            .await;
+        match answer {
+            Ok(answer) => {
+                tx.execute_unprepared(RELEASE).await?;
+                let made: RecordAnswer = serde_json::from_value(answer)?;
+                created.records.push(AppliedRecord {
+                    id: made.id,
+                    source: source.clone(),
+                    name: made.name,
+                    kind: made.kind,
+                    value: made.value,
+                    ttl: made.ttl,
+                    priority: made.priority,
+                    weight: made.weight,
+                    port: made.port,
+                });
+            }
+            Err(error) if refusal(&error) => {
+                tx.execute_unprepared(ROLLBACK).await?;
+                tx.execute_unprepared(RELEASE).await?;
+                created
+                    .problems
+                    .push(refused_record(unicode, record, &error));
+                if created.first_refusal.is_none() {
+                    created.first_refusal = Some(reason_of(&error));
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(created)
+}
+
+fn sources(records: &[RecordPayload]) -> Result<Vec<String>> {
+    records.iter().map(RecordPayload::source).collect()
+}
+
+fn matched(left: &[&str], right: &[&str]) -> Vec<bool> {
+    let mut counts: HashMap<&str, usize> = HashMap::with_capacity(right.len());
+    for item in right {
+        *counts.entry(item).or_default() += 1;
+    }
+    left.iter()
+        .map(|item| match counts.get_mut(item) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                true
+            }
+            _ => false,
+        })
+        .collect()
+}
+
+pub(crate) fn record_changes(records: Value, applied: Value) -> Result<(u64, u64)> {
+    let records: Vec<RecordPayload> = serde_json::from_value(records)?;
+    let Applied::Zone(applied) = serde_json::from_value(applied)? else {
+        return Err(KeelError::internal(ERROR_APPLIED_UNREADABLE));
+    };
+    let wanted = sources(&records)?;
+    let wanted: Vec<&str> = wanted.iter().map(String::as_str).collect();
+    let held: Vec<&str> = applied
+        .records
+        .iter()
+        .map(|entry| entry.source.as_str())
+        .collect();
+    let unmatched = |found: Vec<bool>| {
+        u64::try_from(found.into_iter().filter(|kept| !kept).count()).unwrap_or(u64::MAX)
+    };
+    Ok((
+        unmatched(matched(&wanted, &held)),
+        unmatched(matched(&held, &wanted)),
+    ))
+}
+
 async fn zone(target: &Target<'_>) -> Result<Outcome> {
     let call = target.call;
     let payload: ZonePayload = serde_json::from_value(target.object.payload.clone())?;
@@ -572,55 +979,11 @@ async fn zone(target: &Target<'_>) -> Result<Outcome> {
         }),
     )
     .await?;
-    let tx = call.tx()?;
-    let mut records = Vec::with_capacity(payload.records.len());
-    let mut problems = Vec::new();
-    let mut first_refusal = None;
-    for record in &payload.records {
-        tx.execute_unprepared(SAVEPOINT).await?;
-        let created = call
-            .invoke(
-                RECORD_CREATE,
-                json!({
-                    "zone": zone.id,
-                    "type": record.kind,
-                    "name": record.name,
-                    "value": record.value,
-                    "ttl": record.ttl,
-                    "priority": record.priority,
-                    "weight": record.weight,
-                    "port": record.port,
-                }),
-            )
-            .await;
-        match created {
-            Ok(answer) => {
-                tx.execute_unprepared(RELEASE).await?;
-                let made: RecordAnswer = serde_json::from_value(answer)?;
-                records.push(AppliedRecord {
-                    id: made.id,
-                    name: made.name,
-                    kind: made.kind,
-                    value: made.value,
-                    ttl: made.ttl,
-                    priority: made.priority,
-                    weight: made.weight,
-                    port: made.port,
-                });
-            }
-            Err(error) if refusal(&error) => {
-                tx.execute_unprepared(ROLLBACK).await?;
-                tx.execute_unprepared(RELEASE).await?;
-                problems.push(refused_record(&payload.unicode, record, &error));
-                if first_refusal.is_none() {
-                    first_refusal = Some(reason_of(&error));
-                }
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    if let Some((reason, params)) = first_refusal
-        && records.is_empty()
+    let wanted = sources(&payload.records)?;
+    let records: Vec<(&RecordPayload, String)> = payload.records.iter().zip(wanted).collect();
+    let created = create_records(call, &zone.id, &payload.unicode, &records).await?;
+    if let Some((reason, params)) = created.first_refusal
+        && created.records.is_empty()
     {
         let mut error = KeelError::conflict(ERROR_RECORDS_REFUSED);
         for (name, value) in &params {
@@ -634,14 +997,124 @@ async fn zone(target: &Target<'_>) -> Result<Outcome> {
         target: zone.id.clone(),
         applied: Applied::Zone(ZoneApplied {
             v: Version,
+            soa: zone.soa(),
             zone: zone.id,
-            soa: AppliedSoa {
-                refresh: zone.refresh,
-                retry: zone.retry,
-                expire: zone.expire,
-                minimum: zone.minimum,
-            },
-            records,
+            records: created.records,
+        }),
+        problems: created.problems,
+    })
+}
+
+fn same_record(entry: &AppliedRecord, here: &RecordHere) -> bool {
+    entry.name == here.name
+        && entry.kind == here.kind
+        && entry.value == here.value
+        && entry.ttl == here.ttl
+        && entry.priority == here.priority
+        && entry.weight == here.weight
+        && entry.port == here.port
+}
+
+async fn zone_update(target: &Target<'_>) -> Result<Outcome> {
+    let call = target.call;
+    let object = target.object;
+    let payload: ZonePayload = serde_json::from_value(object.payload.clone())?;
+    let Some(Applied::Zone(previous)) = object.previous()? else {
+        return Err(unreadable(&object.id));
+    };
+    let zone: ZoneHere = lookup(call, ZONE_GET, json!({ "id": previous.zone }))
+        .await?
+        .ok_or_else(|| target_gone(object))?;
+    let wanted = sources(&payload.records)?;
+    let wanted_refs: Vec<&str> = wanted.iter().map(String::as_str).collect();
+    let held: Vec<&str> = previous
+        .records
+        .iter()
+        .map(|entry| entry.source.as_str())
+        .collect();
+    let still = matched(&held, &wanted_refs);
+    let known = matched(&wanted_refs, &held);
+    let mut problems = Vec::new();
+    let mut kept = Vec::with_capacity(previous.records.len());
+    let mut doomed = Vec::new();
+    for (entry, stays) in previous.records.into_iter().zip(still) {
+        if stays {
+            kept.push(entry);
+            continue;
+        }
+        let here: Option<RecordHere> = lookup(call, RECORD_GET, json!({ "id": entry.id })).await?;
+        match here {
+            Some(here) if here.zone_id == zone.id && same_record(&entry, &here) => {
+                doomed.push(entry.id);
+            }
+            Some(here) if here.zone_id == zone.id => {
+                problems.push(Stored::new(Severity::Warning, RECORD_KEPT).with_record(
+                    &payload.unicode,
+                    &entry.name,
+                    &entry.kind,
+                    &entry.value,
+                ))
+            }
+            _ => {}
+        }
+    }
+    if !doomed.is_empty() {
+        invoke::<_, Value>(call, RECORD_DELETE, json!({ "ids": doomed })).await?;
+    }
+    let fresh: Vec<(&RecordPayload, String)> = payload
+        .records
+        .iter()
+        .zip(wanted)
+        .zip(known)
+        .filter(|(_, known)| !known)
+        .map(|(pair, _)| pair)
+        .collect();
+    let created = create_records(call, &zone.id, &payload.unicode, &fresh).await?;
+    problems.extend(created.problems);
+    kept.extend(created.records);
+    let here_soa = AppliedSoa {
+        refresh: zone.refresh,
+        retry: zone.retry,
+        expire: zone.expire,
+        minimum: zone.minimum,
+    };
+    let soa = if payload.soa.equals(&previous.soa) {
+        previous.soa
+    } else if payload.soa.equals(&here_soa) {
+        here_soa
+    } else if here_soa == previous.soa {
+        let edited: ZoneAnswer = invoke(
+            call,
+            ZONE_EDIT,
+            json!({
+                "id": zone.id,
+                "refresh": payload.soa.refresh,
+                "retry": payload.soa.retry,
+                "expire": payload.soa.expire,
+                "minimum": payload.soa.minimum,
+            }),
+        )
+        .await?;
+        edited.soa()
+    } else {
+        problems.push(Stored::new(Severity::Warning, SOA_KEPT));
+        previous.soa
+    };
+    let moved = match owner(target).await {
+        Ok(account) => account.to_string() != zone.account_id,
+        Err(error) if matches!(error.key(), ERROR_PARENT_FAILED | ERROR_PARENT_PENDING) => true,
+        Err(error) => return Err(error),
+    };
+    if moved {
+        problems.push(Stored::new(Severity::Warning, OWNER_KEPT));
+    }
+    Ok(Outcome {
+        target: zone.id.clone(),
+        applied: Applied::Zone(ZoneApplied {
+            v: Version,
+            zone: zone.id,
+            soa,
+            records: kept,
         }),
         problems,
     })
@@ -681,12 +1154,13 @@ async fn shared_primary(call: &Call<Pick>, wanted: &BTreeSet<IpAddr>) -> Result<
     }
 }
 
-async fn replica(target: &Target<'_>) -> Result<Outcome> {
-    let call = target.call;
-    let payload: ReplicaPayload = serde_json::from_value(target.object.payload.clone())?;
-    let wanted = addresses(&payload.masters).filter(|wanted| !wanted.is_empty());
-    let shared = match &wanted {
-        Some(wanted) => shared_primary(call, wanted).await?,
+fn wanted_masters(payload: &ReplicaPayload) -> Option<BTreeSet<IpAddr>> {
+    addresses(&payload.masters).filter(|wanted| !wanted.is_empty())
+}
+
+async fn place_replica(call: &Call<Pick>, payload: &ReplicaPayload) -> Result<ReplicaApplied> {
+    let shared = match wanted_masters(payload) {
+        Some(wanted) => shared_primary(call, &wanted).await?,
         None => None,
     };
     let (primary, primary_created) = match shared {
@@ -707,35 +1181,77 @@ async fn replica(target: &Target<'_>) -> Result<Outcome> {
         json!({ "primary": primary, "name": payload.name }),
     )
     .await?;
+    Ok(ReplicaApplied {
+        v: Version,
+        replica: made.id,
+        primary,
+        primary_created,
+    })
+}
+
+async fn replica(target: &Target<'_>) -> Result<Outcome> {
+    let payload: ReplicaPayload = serde_json::from_value(target.object.payload.clone())?;
+    let placed = place_replica(target.call, &payload).await?;
     Ok(Outcome {
-        target: made.id.clone(),
-        applied: Applied::Replica(ReplicaApplied {
-            v: Version,
-            replica: made.id,
-            primary,
-            primary_created,
-        }),
+        target: placed.replica.clone(),
+        applied: Applied::Replica(placed),
         problems: Vec::new(),
     })
 }
 
-fn merged(existing: &Value, added: Vec<Stored>) -> Result<Value> {
-    let mut kept: Vec<Value> = existing
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|problem| {
-            !problem
-                .get("key")
-                .and_then(Value::as_str)
-                .is_some_and(|key| RUN_PROBLEMS.contains(&key))
-        })
-        .cloned()
-        .collect();
-    for problem in added {
-        kept.push(serde_json::to_value(problem)?);
+async fn masters_of(call: &Call<Pick>, primary: &str) -> Result<Option<BTreeSet<IpAddr>>> {
+    let found: Option<PrimaryHere> = lookup(call, PRIMARY_GET, json!({ "id": primary })).await?;
+    Ok(found.and_then(|found| addresses(&found.addresses)))
+}
+
+async fn replica_update(target: &Target<'_>) -> Result<Outcome> {
+    let call = target.call;
+    let object = target.object;
+    let payload: ReplicaPayload = serde_json::from_value(object.payload.clone())?;
+    let Some(Applied::Replica(previous)) = object.previous()? else {
+        return Err(unreadable(&object.id));
+    };
+    let here: ReplicaHere = lookup(call, REPLICA_GET, json!({ "id": previous.replica }))
+        .await?
+        .ok_or_else(|| target_gone(object))?;
+    let wanted = wanted_masters(&payload);
+    let unchanged = wanted.is_some() && masters_of(call, &previous.primary).await? == wanted;
+    if unchanged {
+        return Ok(Outcome {
+            target: here.id,
+            applied: Applied::Replica(previous),
+            problems: Vec::new(),
+        });
     }
-    Ok(Value::Array(kept))
+    if here.primary != previous.primary {
+        return Ok(Outcome {
+            target: here.id,
+            applied: Applied::Replica(previous),
+            problems: vec![Stored::new(Severity::Warning, MASTERS_KEPT)],
+        });
+    }
+    invoke::<_, Value>(call, REPLICA_DELETE, json!({ "ids": [here.id] })).await?;
+    let placed = place_replica(call, &payload).await?;
+    Ok(Outcome {
+        target: placed.replica.clone(),
+        applied: Applied::Replica(placed),
+        problems: Vec::new(),
+    })
+}
+
+fn step_of(object: &ObjectRow, run: &str) -> Result<Step> {
+    let mine = object.run.as_deref() == Some(run);
+    match (object.action.as_deref(), object.state.as_str()) {
+        (Some(plan::CREATE), state) if state != "applied" => Ok(Step::Create),
+        (Some(plan::UPDATE), "applied") if mine => Err(not_planned(object)),
+        (Some(plan::UPDATE), _) => Ok(Step::Update),
+        _ => Err(not_planned(object)),
+    }
+}
+
+fn not_planned(object: &ObjectRow) -> KeelError {
+    KeelError::conflict(ERROR_NOT_PLANNED)
+        .param("action", object.action.clone().unwrap_or_default())
 }
 
 pub(crate) fn apply() -> FunctionDef {
@@ -756,10 +1272,7 @@ pub(crate) fn apply() -> FunctionDef {
                     .param("state", run.state));
             }
             let object = object_of(tx, &params.object, &run.source).await?;
-            if object.action.as_deref() != Some(plan::CREATE) || object.state == "applied" {
-                return Err(KeelError::conflict(ERROR_NOT_PLANNED)
-                    .param("action", object.action.clone().unwrap_or_default()));
-            }
+            let step = step_of(&object, &params.run)?;
             let target = Target {
                 call: &call,
                 run: &params.run,
@@ -767,17 +1280,20 @@ pub(crate) fn apply() -> FunctionDef {
                 options: &run.options,
                 object: &object,
             };
-            let outcome = match object.kind.as_str() {
-                KIND_USER => user(&target).await?,
-                KIND_ZONE => zone(&target).await?,
-                KIND_REPLICA => replica(&target).await?,
-                other => {
+            let outcome = match (object.kind.as_str(), step) {
+                (KIND_USER, Step::Create) => user(&target).await?,
+                (KIND_USER, Step::Update) => user_update(&target).await?,
+                (KIND_ZONE, Step::Create) => zone(&target).await?,
+                (KIND_ZONE, Step::Update) => zone_update(&target).await?,
+                (KIND_REPLICA, Step::Create) => replica(&target).await?,
+                (KIND_REPLICA, Step::Update) => replica_update(&target).await?,
+                (other, _) => {
                     return Err(
                         KeelError::internal("import.error.kind").param("kind", shown(other))
                     );
                 }
             };
-            let problems = merged(&object.problems, outcome.problems)?;
+            let problems = serde_json::to_value(&outcome.problems)?;
             let now: DateTime<Utc> = call.require::<dyn Clock>()?.now();
             tx.execute(statement(
                 APPLIED,
@@ -788,6 +1304,7 @@ pub(crate) fn apply() -> FunctionDef {
                     params.run.clone().into(),
                     problems.into(),
                     now.into(),
+                    (step == Step::Create).into(),
                 ],
             ))
             .await?;
@@ -848,7 +1365,7 @@ mod tests {
         let written = [
             json!({ "v": 1, "account": "a", "accountCreated": true, "principal": null, "principalCreated": false }),
             json!({ "v": 1, "zone": "z", "soa": { "refresh": 1, "retry": 2, "expire": 3, "minimum": 4 },
-                    "records": [{ "id": "r", "name": "@", "type": "MX", "value": "mail.example.org", "ttl": 300, "priority": 10 }] }),
+                    "records": [{ "id": "r", "source": "s", "name": "@", "type": "MX", "value": "mail.example.org", "ttl": 300, "priority": 10 }] }),
             json!({ "v": 1, "replica": "s", "primary": "p", "primaryCreated": true }),
         ];
         for value in written {
@@ -865,6 +1382,33 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    #[test]
+    fn equal_records_are_counted_and_not_merged_into_one() {
+        let record = |value: &str| {
+            json!({ "name": "@", "kind": "A", "value": value, "ttl": 300,
+                    "priority": null, "weight": null, "port": null })
+        };
+        let payload: Vec<RecordPayload> = serde_json::from_value(json!([
+            record("192.0.2.1"),
+            record("192.0.2.1"),
+            record("192.0.2.2")
+        ]))
+        .expect("records");
+        let held = sources(&payload).expect("sums");
+        assert_eq!(held[0], held[1]);
+        assert_ne!(held[0], held[2]);
+        let entry = |source: &str| json!({ "id": source, "source": source, "name": "@", "type": "A", "value": "x", "ttl": 300 });
+        let applied = json!({ "v": 1, "zone": "z",
+            "soa": { "refresh": 1, "retry": 2, "expire": 3, "minimum": 4 },
+            "records": [entry(&held[0]), entry("gone")] });
+        let records = json!([
+            record("192.0.2.1"),
+            record("192.0.2.1"),
+            record("192.0.2.2")
+        ]);
+        assert_eq!(record_changes(records, applied).expect("counts"), (2, 1));
     }
 
     #[test]

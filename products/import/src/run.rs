@@ -52,14 +52,14 @@ const INTERRUPT: &str = "UPDATE import_run SET state = 'interrupted', error = $2
      finished_at = $3 WHERE id = $1 AND state = 'running'";
 const REOPEN: &str = "UPDATE import_run SET state = 'running', error = NULL, error_params = NULL, \
      finished_at = NULL WHERE id = $1 AND state = 'cancelled'";
-const PLANNED: &str =
-    "SELECT count(*) AS planned FROM import_object WHERE source_id = $1 AND action = 'create'";
+const PLANNED: &str = "SELECT count(*) AS planned FROM import_object WHERE source_id = $1 \
+     AND action IN ('create', 'update')";
 const INSERT: &str = "INSERT INTO import_run \
      (id, source_id, snapshot_id, task_id, started_by, kind, options, counts, state, started_at) \
      VALUES ($1, $2, $3, $4, $5, 'import', $6, $7, 'running', $8)";
-const ITEMS: &str = "SELECT id, kind, source_key, parent_key, name, state, \
+const ITEMS: &str = "SELECT id, kind, source_key, parent_key, name, state, action, \
      (run_id IS NOT DISTINCT FROM $2) AS mine FROM import_object \
-     WHERE source_id = $1 AND (action = 'create' OR run_id = $2) ORDER BY position, id";
+     WHERE source_id = $1 AND (action IN ('create', 'update') OR run_id = $2) ORDER BY position, id";
 const USERS: &str = "SELECT source_key, parent_key, name FROM import_object \
      WHERE source_id = $1 AND kind = 'user'";
 const RUN_SOURCE: &str = "SELECT source_id FROM import_run WHERE id = $1";
@@ -448,6 +448,7 @@ struct Item {
     parent: Option<String>,
     name: String,
     state: String,
+    action: Option<String>,
     mine: bool,
 }
 
@@ -460,12 +461,21 @@ impl Item {
             parent: row.try_get("", "parent_key")?,
             name: row.try_get("", "name")?,
             state: row.try_get("", "state")?,
+            action: row.try_get("", "action")?,
             mine: row.try_get("", "mine")?,
         })
     }
 
     fn settled(&self) -> bool {
         self.mine && (self.state == APPLIED || self.state == FAILED)
+    }
+
+    fn updates(&self) -> bool {
+        self.action.as_deref() == Some(plan::UPDATE)
+    }
+
+    fn done(&self) -> &'static str {
+        if self.updates() { "updated" } else { "applied" }
     }
 
     fn label(&self) -> &'static str {
@@ -658,7 +668,7 @@ impl Runner<'_> {
                 });
             }
             let failed_parent = match item.kind.as_str() {
-                KIND_USER | KIND_ZONE => item
+                KIND_USER | KIND_ZONE if !item.updates() => item
                     .parent
                     .as_deref()
                     .filter(|parent| failed.contains(*parent)),
@@ -685,7 +695,12 @@ impl Runner<'_> {
             match outcome {
                 Ok(_) => {
                     self.task
-                        .log(&format!("applied {} {}", item.label(), shown(&item.name)))
+                        .log(&format!(
+                            "{} {} {}",
+                            item.done(),
+                            item.label(),
+                            shown(&item.name)
+                        ))
                         .await?;
                 }
                 Err(error) => {

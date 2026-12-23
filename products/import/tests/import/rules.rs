@@ -306,7 +306,7 @@ async fn a_suspended_user_is_warned_that_its_zones_stop_answering() {
 }
 
 #[tokio::test]
-async fn an_applied_user_whose_payload_changed_is_planned_update() {
+async fn an_applied_user_changed_at_the_source_stays_as_it_is_with_a_notice() {
     let harness = boot_dns(NAMESERVER).await;
     let present = principal_row(&harness, "bobby").await;
     planned(&harness, &full(), json!(["dns", "users"])).await;
@@ -314,7 +314,13 @@ async fn an_applied_user_whose_payload_changed_is_planned_update() {
     refreshed(&harness).await;
     let bob = row(&plan(&harness).await, "bob").clone();
     assert_eq!(bob["planned_name"], json!("bobby"));
-    assert_eq!(bob["action"], json!("update"));
+    assert_eq!(bob["action"], json!("applied"));
+    assert_eq!(stored_action(&harness, "bob").await, json!("unchanged"));
+    assert_eq!(severity_of(&bob, "import.plan.user.changed"), "info");
+    assert!(!has(
+        row(&plan(&harness).await, "alice"),
+        "import.plan.user.changed"
+    ));
     harness.finish().await;
 }
 
@@ -337,7 +343,7 @@ async fn without_logins_another_login_here_does_not_keep_an_applied_user_updated
 }
 
 #[tokio::test]
-async fn an_applied_user_keeps_the_login_it_has_here_unless_another_is_chosen() {
+async fn an_applied_user_keeps_the_login_it_has_here_and_a_rename_is_refused() {
     let harness = boot_dns(NAMESERVER).await;
     let present = principal_row(&harness, "bobby").await;
     let found = planned(&harness, &full(), json!(["dns", "users"])).await;
@@ -352,7 +358,7 @@ async fn an_applied_user_keeps_the_login_it_has_here_unless_another_is_chosen() 
     assert!(!has(bob, "import.plan.login.taken"));
     let id = id_of(&found_again, "bob");
 
-    data(
+    let (key, params, _) = refusal(
         &harness
             .call(
                 Who::Admin,
@@ -361,22 +367,17 @@ async fn an_applied_user_keeps_the_login_it_has_here_unless_another_is_chosen() 
             )
             .await,
     );
-    let bob = row(&plan(&harness).await, "bob").clone();
-    assert_eq!(bob["planned_name"], json!("robert"));
-    assert_eq!(bob["action"], json!("update"));
-
-    data(
-        &harness
-            .call(
-                Who::Admin,
-                "import.object.rename",
-                json!({ "id": id, "login": "bobby" }),
-            )
-            .await,
-    );
+    assert_eq!(key, "import.error.rename_login_exists");
+    assert_eq!(params["login"], json!("bobby"));
     let bob = row(&plan(&harness).await, "bob").clone();
     assert_eq!(bob["planned_name"], json!("bobby"));
     assert_eq!(stored_action(&harness, "bob").await, json!("unchanged"));
+    let choice = rows(
+        &harness,
+        "SELECT choice FROM import_object WHERE kind = 'user' AND name = 'bob'",
+    )
+    .await;
+    assert_eq!(choice, [json!({ "choice": "import" })]);
     harness.finish().await;
 }
 
@@ -407,10 +408,10 @@ async fn a_user_of_an_earlier_import_is_updated_and_keeps_its_login() {
 #[tokio::test]
 async fn principals_that_differ_only_by_case_are_all_known() {
     let harness = boot_dns(NAMESERVER).await;
-    let gil = principal_row(&harness, "Gil").await;
+    principal_row(&harness, "Gil").await;
     principal_row(&harness, "GIL").await;
     principal_row(&harness, "Hal").await;
-    let hal = principal_row(&harness, "HAL").await;
+    principal_row(&harness, "HAL").await;
     let found = added(
         &harness,
         &users_only(
@@ -424,17 +425,15 @@ async fn principals_that_differ_only_by_case_are_all_known() {
         json!({ "parts": ["users"] }),
     )
     .await;
-    apply(&harness, "gil", &gil, "digest").await;
-    apply(&harness, "hal", &hal, "digest").await;
-    refreshed(&harness).await;
-    let found_again = plan(&harness).await;
-    assert_ne!(found, found_again);
-    for (name, wanted) in [("gil", "GIL"), ("hal", "Hal")] {
+    for (name, login) in [("gil", "gil-1"), ("hal", "hal-1")] {
+        assert_eq!(row(&found, name)["planned_name"], json!(login), "{name}");
+    }
+    for (name, wanted) in [("gil", "GIL"), ("hal", "Hal"), ("gil", "gIl")] {
         let reply = harness
             .call(
                 Who::Admin,
                 "import.object.rename",
-                json!({ "id": id_of(&found_again, name), "login": wanted }),
+                json!({ "id": id_of(&found, name), "login": wanted }),
             )
             .await;
         let (key, _, _) = refusal(&reply);
