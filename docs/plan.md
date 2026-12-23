@@ -9453,12 +9453,12 @@ named for M7 at the end.
   KeelDNS in different networks, are paired: a new zone answered from the secondary after 11 seconds,
   a changed record after 2, and a deleted zone was gone after 46.
 - [x] The stable release: `keel-v0.5.1` is tagged and `stable/manifest.json` names it. The archive, the
-      signatures and `install.sh` were checked from the public side, and three installations took it
-      from 0.5.0-rc.1 through `keel update apply`.
-- [ ] The publisher account may only add objects to the release repository, and the repository refuses
-      a second write to a path. The release run of 0.5.1 therefore ended red at `install.sh`, which was
-      unchanged, and neither the next release nor the weekly refresh can replace a channel head. The
-      heads of 0.5.0-rc.1 and 0.5.1 expire in January 2027.
+  signatures and `install.sh` were checked from the public side, and three installations took it
+  from 0.5.0-rc.1 through `keel update apply`.
+- [x] The publisher account may replace objects of the release repository, and the repository accepts a
+  second write to a path. Both were refused before, so the release run of 0.5.1 ended red at the
+  unchanged `install.sh`; `refresh-channel.yml` has since signed both heads again. A leaked publisher
+  password can now replace `install.sh`, which carries no signature of its own.
 - [ ] `hack/install-vm.sh prepare` takes the workspace version for a stable one and looks for
   `stable/manifest.json`, so it cannot rehearse the installation of a candidate.
 - [ ] `dns` has no way to say that the primary is hidden: its own `dns.nameserver` stands in the `NS`
