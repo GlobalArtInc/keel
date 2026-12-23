@@ -544,6 +544,61 @@ async fn every_zone_lists_the_secondary_in_ns_and_lets_its_key_transfer() {
 }
 
 #[tokio::test]
+async fn the_nameservers_function_answers_the_ns_set_of_a_rendered_zone_and_stays_internal() {
+    let primary = Primary::start().await;
+    let mut caller = primary.harness.principal(Who::Admin).clone();
+    caller.via = keel::types::Via::Internal;
+    let asked = async || {
+        let reply = primary
+            .harness
+            .call_as_principal(&caller, "dns.zone.nameservers", json!({}))
+            .await;
+        data(&reply)["nameservers"].clone()
+    };
+    assert_eq!(asked().await, json!([NAMESERVER]));
+
+    let remote = primary.pair().await;
+    primary.register(&remote, SECONDARY, ADDRESS).await;
+    primary.zone(Who::A1, "listed.example").await;
+    eventually("the zone file naming the secondary", async || {
+        primary.nameservers("listed.example").len() == 2
+    })
+    .await;
+    let rendered: Vec<String> = primary
+        .nameservers("listed.example")
+        .iter()
+        .map(|line| {
+            line.trim_start_matches("@ IN NS ")
+                .trim_end_matches('.')
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(asked().await, json!(rendered));
+    assert_eq!(rendered, [NAMESERVER, SECONDARY]);
+
+    let answer = primary
+        .http
+        .post(Who::Admin, "/api/v1/call/dns.zone.nameservers", &json!({}))
+        .await;
+    assert_eq!(answer.status, 403, "{}", answer.body);
+    assert_eq!(
+        answer.json()["error"]["key"],
+        json!("keel.error.internal_only")
+    );
+    let index = primary.http.get(Who::Admin, "/api/v1/functions").await;
+    assert!(!index.body.contains("dns.zone.nameservers"));
+    let direct = primary
+        .harness
+        .call(Who::Admin, "dns.zone.nameservers", json!({}))
+        .await;
+    assert_eq!(
+        direct.error().map(|error| error.key.as_str()),
+        Some("keel.error.internal_only")
+    );
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
 async fn the_index_lists_every_active_server_and_no_one_without_a_server() {
     let primary = Primary::start().await;
     primary.zone(Who::A1, "listed.example").await;

@@ -113,7 +113,13 @@
     "columns": [
       {
         "key": "label",
-        "type": "text",
+        "type": "link",
+        "to": {
+          "screen": "import.object.list",
+          "params": {
+            "source_id": "$id"
+          }
+        },
         "sortable": true,
         "primary": true
       },
@@ -171,9 +177,19 @@
           "items": "label",
           "input": "count"
         }
+      },
+      {
+        "id": "plan",
+        "role": "child",
+        "screen": "import.object.list",
+        "icon": "list",
+        "params": {
+          "source_id": "$id"
+        }
       }
     ],
     "row_actions": [
+      "plan",
       "delete"
     ],
     "empty": {

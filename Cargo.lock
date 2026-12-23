@@ -2566,6 +2566,7 @@ dependencies = [
  "base64 0.22.1",
  "idna",
  "keel",
+ "keel-dns",
  "keel-import",
  "keel-system",
  "keel-testkit",

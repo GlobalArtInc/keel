@@ -24,7 +24,8 @@ tar = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+keel-dns = { workspace = true }
 keel-import = { workspace = true, features = ["fuzz"] }
-keel-system = { workspace = true, features = ["audit", "tasks"] }
+keel-system = { workspace = true, features = ["audit", "tasks", "cron", "notify", "stats"] }
 keel-testkit = { workspace = true }
 tempfile = { workspace = true }

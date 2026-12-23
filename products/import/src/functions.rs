@@ -12,6 +12,8 @@ use keel::sdk::task::CANCELLED_KEY;
 use crate::drop::{self, DropDir};
 use crate::entity::{snapshot, source};
 use crate::intake::{self, Counts, Head, Next, Part, Receiver};
+use crate::objects;
+use crate::plan;
 use crate::store::{self, Opening, Target};
 
 pub(crate) const UPLOAD: &str = "import.source.upload";
@@ -529,6 +531,21 @@ async fn store_objects(
         counts.users, counts.zones, counts.replicas, counts.records
     ))
     .await?;
+    let params = call.params();
+    let planned = plan::refresh(
+        call,
+        &opened.source,
+        &plan::Options {
+            parts: params.parts.clone(),
+            logins: params.logins,
+        },
+    )
+    .await?;
+    task.log(&format!(
+        "planned {} object(s): {} written, {} blocked",
+        planned.objects, planned.written, planned.blocked
+    ))
+    .await?;
     task.progress(2, Some(2), Some(PROGRESS_STORE)).await?;
     call.emit("import.source.added", &json!({ "id": opened.source }))?;
     store::ready(tx, &opened.snapshot, serde_json::to_value(&counts)?).await?;
@@ -628,7 +645,12 @@ pub(crate) fn list() -> FunctionDef {
         .key("id")
         .ui(List::new("import.source.list.title")
             .search(["label", "sourceKey"])
-            .column(Column::new("label", ColumnType::Text).sortable().primary())
+            .column(
+                Column::new("label", ColumnType::Link)
+                    .to(objects::LIST, [(objects::PARENT, "$id")])
+                    .sortable()
+                    .primary(),
+            )
             .column(Column::new("flavour", ColumnType::Text).filter_options(["hosting", "dns"]))
             .column(Column::new("readAt", ColumnType::Datetime))
             .column(Column::new("objects", ColumnType::Number))
@@ -651,7 +673,13 @@ pub(crate) fn list() -> FunctionDef {
                         input: Some(ConfirmInput::Count),
                     }),
             )
-            .row_actions(["delete"])
+            .action(
+                Action::new("plan", ActionRole::Child)
+                    .screen(objects::LIST)
+                    .params([(objects::PARENT, "$id")])
+                    .icon("list"),
+            )
+            .row_actions(["plan", "delete"])
             .empty("import.source.empty", Some("add"))
             .invalidate_on(["import.source.*"]))
         .default_sort("label", SortDir::Asc)

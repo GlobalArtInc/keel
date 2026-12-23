@@ -63,6 +63,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let started = Arc::clone(&bind);
     let reapplied = Arc::clone(&bind);
     let created = Arc::clone(&bind);
+    let named = Arc::clone(&bind);
     let edited = Arc::clone(&bind);
     let rotated = Arc::clone(&bind);
     let deleted = Arc::clone(&bind);
@@ -90,6 +91,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::dnssec())
         .function(functions::create())
         .function(functions::adopt())
+        .function(functions::nameservers(named))
         .function(functions::edit())
         .function(functions::delete())
         .function(report::zones())

@@ -1,0 +1,107 @@
+{
+  "keel": 1,
+  "name": "import.object.get",
+  "module": "import",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ImportObjectDetail",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "objectId": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "records": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "plannedName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "action": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "severity": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "changes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ImportChange"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "objectId",
+      "kind",
+      "name",
+      "changes"
+    ],
+    "$defs": {
+      "ImportChange": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "text"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "import.object.get.title"
+  }
+}

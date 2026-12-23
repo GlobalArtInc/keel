@@ -233,7 +233,7 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   with warning. A blocker on every zone while `dns.nameserver` is still `localhost`.
 - **Serial.** Not carried: Keel starts its own serial. Info shows the source's. Only Keel
   secondaries transfer from Keel, so no secondary compares the two.
-- **NS.** Apex NS records are dropped; Keel renders `dns.nameserver` and its secondaries. The plan
+- **NS.** Apex NS records are dropped; Keel renders `dns.nameserver` and its secondaries; the plan reads that list through the internal `dns.zone.nameservers`, which answers with the list the zone file gets. The plan
   shows per zone "source NS → Keel NS" as warning "change the delegation at the registrar". NS below
   the apex (delegations) and their glue are kept. When a source NS name lies inside an imported zone,
   info "set dns.nameserver to this name and point its A record here to keep the names".
@@ -282,9 +282,9 @@ Tables (one additive migration per stage):
 - `import_object`: `id`, `source_id`, `snapshot_id` (the last snapshot that held the row), `kind`,
   `source_key` (`zone:example.org`, `user:alice`, …; over 512 bytes a prefix and the sha256 of the
   whole, with blocker `import.zone.name_too_long` or `import.user.name_too_long`),
-  `parent_key`, `payload` jsonb (normalised parameters, no secret), `sealed` (hashes, sealed),
-  `digest`, `choice` (`import`, `skip`, `rename`), `target_name`, `problems` jsonb (`[{severity, key,
-  params}]`), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `gone`),
+  `parent_key`, `name` (the Unicode name the plan lists), `records` (zones: the count), `payload` jsonb (normalised parameters, no secret), `sealed` (hashes, sealed),
+  `digest`, `choice` (`import`, `skip`, `rename`), `target_name`, `planned_name` (the name or login the object becomes), `problems` jsonb (`[{severity, key,
+  params}]`; a record the zone normaliser does not carry adds `record: {name, type, value}`, the value cut at 1 KiB), `plan` jsonb (the problems of the plan, same shape), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `skipped`, `gone`),
   `target_id`, `applied_digest`, `created_by_run`, `run_id` (the last run that touched the row),
   `state` (`planned`, `applied`, `failed`, `undone`), `error`, `error_params` jsonb, `updated_at`.
   Unique `(source_id, kind, source_key)`. A second archive of the same source updates the rows it
@@ -321,9 +321,10 @@ Functions (all `Level::Admin`, `.unowned()`, i18n `import.*` in en and ru):
 | `import.source.check` | action, read | format, manifest, flavour, counts; nothing written (the wizard's validate step, as `note.import.check`) |
 | `import.source.add` | wizard → task | parses the archive, upserts the source, writes the snapshot and the objects, computes the plan; the source and a `checking` snapshot are written through the internal `import.snapshot.open` in their own transaction, the objects, `gone`, the flavour of the source and `ready` (last) in the task's transaction under a savepoint; a failure or a cancel rolls back to the savepoint, which releases the locks, and marks the snapshot `failed` through the internal `import.snapshot.fail`, which emits `import.source.failed` |
 | `import.source.list`, `.get`, `.delete` | list, get, action | sources with columns source, kind, read at, objects, blockers, warnings, last run; delete (role delete, `{ids}`, destructive confirmation by label, "Delete the source and its archive") removes rows of `import` and the file, never imported objects |
-| `import.plan.refresh` | action → task | recomputes actions and problems against the current state |
+| `import.plan.refresh` | action → task, class `import` | recomputes actions and problems against the current state, in one transaction under the lock of the source row; `import.source.add` calls the same code before `ready`. Reads `keel.account.list`, `keel.principal.list`, `dns.zone.list`, `dns.replica.list` page by page and `dns.zone.nameservers` through the hidden `Caller`; the view `import_plan` joins the stored rows and shows one row per record that is not carried (`<object id>.<ordinal>`) |
 | `import.object.list` | list, child of a source (scope `source_id`), filters kind/action/severity, export | the plan and, after a run, the report |
-| `import.object.choose` | form | `choice` and `target_name` for one or a group of rows |
+| `import.object.get` | get | one row with all its changes |
+| `import.object.choose`, `.rename` | action, form | `choice` of a group of rows (`import`, `skip`), and the login of one user (`rename`); both refresh the plan in the same transaction |
 | `import.run` | action → task, resumable, class `import` | applies the plan in order; one object = one call of the internal `import.apply` through the hidden `Caller` (own transaction, as `dns.primary.sync` calls `dns.primary.apply`); checkpoint after each object |
 | `import.apply` | internal write | one object: invokes the owning module's functions; records `target_id`, `applied_digest`, state, problems |
 | `import.run.list`, `.get` | list, get | runs with counts |

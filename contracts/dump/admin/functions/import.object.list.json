@@ -1,0 +1,290 @@
+{
+  "keel": 1,
+  "name": "import.object.list",
+  "module": "import",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ImportObject",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ImportObject"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ImportObject": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "objectId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "records": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "plannedName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "severity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "objectId",
+          "kind",
+          "name",
+          "changes"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "import.object.list.title",
+    "search": [
+      "name"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "import.object.get",
+          "params": {
+            "id": "$id"
+          }
+        },
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "kind",
+        "type": "status",
+        "map": {
+          "record": "neutral",
+          "replica": "neutral",
+          "user": "neutral",
+          "zone": "neutral"
+        },
+        "filter": {
+          "options": [
+            "zone",
+            "replica",
+            "user",
+            "record"
+          ]
+        }
+      },
+      {
+        "key": "records",
+        "type": "number"
+      },
+      {
+        "key": "plannedName",
+        "type": "text"
+      },
+      {
+        "key": "action",
+        "type": "status",
+        "map": {
+          "blocked": "danger",
+          "create": "success",
+          "gone": "neutral",
+          "not_carried": "neutral",
+          "skipped": "warning",
+          "unchanged": "neutral",
+          "update": "info"
+        },
+        "filter": {
+          "options": [
+            "create",
+            "update",
+            "unchanged",
+            "blocked",
+            "not_carried",
+            "skipped",
+            "gone"
+          ]
+        }
+      },
+      {
+        "key": "changes",
+        "type": "text"
+      },
+      {
+        "key": "severity",
+        "type": "status",
+        "map": {
+          "blocker": "danger",
+          "info": "info",
+          "warning": "warning"
+        },
+        "filter": {
+          "options": [
+            "blocker",
+            "warning",
+            "info"
+          ]
+        }
+      }
+    ],
+    "actions": [
+      {
+        "id": "refresh",
+        "role": "button",
+        "screen": "import.plan.refresh",
+        "icon": "refresh-cw",
+        "params": {
+          "source": "$screen.params.source_id"
+        }
+      },
+      {
+        "id": "skip",
+        "role": "group",
+        "function": "import.object.choose",
+        "icon": "ban",
+        "params": {
+          "choice": "skip"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "eq": [
+                "kind",
+                "record"
+              ]
+            },
+            {
+              "eq": [
+                "action",
+                "gone"
+              ]
+            },
+            {
+              "eq": [
+                "action",
+                "skipped"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "include",
+        "role": "group",
+        "function": "import.object.choose",
+        "icon": "check",
+        "params": {
+          "choice": "import"
+        },
+        "hidden_if": {
+          "ne": [
+            "action",
+            "skipped"
+          ]
+        }
+      },
+      {
+        "id": "rename",
+        "role": "edit",
+        "screen": "import.object.rename",
+        "icon": "pencil",
+        "hidden_if": {
+          "or": [
+            {
+              "ne": [
+                "kind",
+                "user"
+              ]
+            },
+            {
+              "eq": [
+                "action",
+                "gone"
+              ]
+            },
+            {
+              "eq": [
+                "action",
+                "skipped"
+              ]
+            },
+            {
+              "eq": [
+                "action",
+                "not_carried"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "row_actions": [
+      "skip",
+      "include",
+      "rename"
+    ],
+    "empty": {
+      "title": "import.object.empty"
+    },
+    "invalidate_on": [
+      "import.object.*",
+      "import.plan.*",
+      "import.source.*"
+    ]
+  }
+}

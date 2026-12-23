@@ -10,6 +10,7 @@ use keel::sdk::system::AccountSource;
 use keel::types::ErrorCode;
 
 use crate::api::{Expansion, RecordSeed, ZoneTemplates};
+use crate::bind::BindProvider;
 use crate::changes::{bump, first_serial};
 use crate::history::LOG;
 use crate::provider::DnsProvider;
@@ -30,6 +31,7 @@ const TEMPLATE_STORED: &str = "dns.account.error.template";
 const CLAIM: &str = "dns.zone.claim";
 const CHECK: &str = "dns.zone.check";
 const ADOPT: &str = "dns.zone.adopt";
+const NAMESERVERS: &str = "dns.zone.nameservers";
 const NAME_MAX: u32 = 253;
 const MAX_OPTIONS: u32 = 100;
 const OWNERS: &str = "SELECT DISTINCT z.account_id FROM (SELECT name, account_id FROM dns_zone \
@@ -465,6 +467,36 @@ pub(crate) fn create() -> FunctionDef {
             };
             apply_after_commit(&call, &row)?;
             Ok(row)
+        })
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct NoParams {}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Nameservers {
+    nameservers: Vec<String>,
+}
+
+pub(crate) fn nameservers(bind: Arc<BindProvider>) -> FunctionDef {
+    function::<NoParams, Nameservers>(NAMESERVERS)
+        .kind(Kind::Get)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .internal()
+        .handler(move |call: Call<NoParams>| {
+            let bind = Arc::clone(&bind);
+            async move {
+                let transfers = bind.transfers(call.db()).await?;
+                Ok(Nameservers {
+                    nameservers: transfers.nameservers().to_vec(),
+                })
+            }
         })
 }
 

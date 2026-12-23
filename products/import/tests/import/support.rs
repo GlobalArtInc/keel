@@ -6,7 +6,7 @@ use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait
 use keel::sdk::serde_json;
 use keel::types::TaskState;
 use keel_system::tasks::api::Drain;
-use keel_testkit::{Harness, Reply, Who, tokio};
+use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 use sha2::{Digest as _, Sha256};
 use tar::{EntryType, Header};
 
@@ -20,6 +20,55 @@ pub(crate) async fn boot() -> Harness {
         .module(&keel_system::tasks::MODULE)
         .boot()
         .await
+}
+
+pub(crate) const NAMESERVER: &str = "ns1.example.net";
+
+static WITHOUT_SECONDARY: ProductManifest = ProductManifest {
+    id: "dns",
+    name: "product.dns.brand",
+    version: env!("CARGO_PKG_VERSION"),
+    api: keel::types::DESCRIPTOR_VERSION,
+    brand: Brand {
+        logo: "product.dns.logo",
+        hue: 264,
+        chroma: 0.18,
+    },
+    modules: keel_dns::MANIFEST.modules,
+    bridges: &[],
+    menu: keel_dns::MANIFEST.menu,
+    levels: LevelLabels {
+        labels: &[],
+        disabled: &[],
+    },
+    account_kinds: &["user"],
+    editions: &[Edition {
+        id: "lite",
+        features: &["dns.zones"],
+    }],
+    i18n: keel_dns::MANIFEST.i18n,
+    assets: keel_dns::MANIFEST.assets,
+};
+
+fn dns_builder(manifest: &'static ProductManifest, nameserver: &str) -> Builder {
+    Harness::new()
+        .product(manifest)
+        .module(&keel_system::tasks::MODULE)
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::notify::MODULE)
+        .module(&keel_system::stats::MODULE)
+        .section(
+            "dns",
+            json!({ "nameserver": nameserver, "hostmaster": "hostmaster.example.net" }),
+        )
+}
+
+pub(crate) async fn boot_dns(nameserver: &str) -> Harness {
+    dns_builder(&keel_dns::MANIFEST, nameserver).boot().await
+}
+
+pub(crate) async fn boot_without_secondary() -> Harness {
+    dns_builder(&WITHOUT_SECONDARY, NAMESERVER).boot().await
 }
 
 pub(crate) async fn boot_audited() -> Harness {
@@ -161,6 +210,7 @@ pub(crate) fn table(columns: &[&str], rows: Value) -> Vec<u8> {
 }
 
 pub(crate) struct Source {
+    pub(crate) flavour: &'static str,
     pub(crate) users: Vec<Value>,
     pub(crate) domains: Vec<Value>,
     pub(crate) pdns_domains: Vec<Value>,
@@ -173,6 +223,7 @@ pub(crate) struct Source {
 impl Source {
     pub(crate) fn hosting() -> Self {
         Self {
+            flavour: "hosting",
             users: vec![
                 json!([
                     1,
@@ -257,6 +308,7 @@ impl Source {
 
     pub(crate) fn archive(&self) -> Vec<u8> {
         let mut tar = Tar {
+            flavour: self.flavour,
             without: self.without.clone(),
             ..Tar::default()
         };
@@ -312,6 +364,7 @@ impl Source {
 
 #[derive(Default)]
 pub(crate) struct Tar {
+    pub(crate) flavour: &'static str,
     bytes: Vec<u8>,
     members: Vec<Value>,
     without: Vec<&'static str>,
@@ -349,7 +402,7 @@ impl Tar {
             "version": 1,
             "reader": "1.0.0",
             "createdAt": "2026-12-23T10:00:00Z",
-            "source": { "id": SOURCE, "flavour": "hosting", "os": "debian 12" },
+            "source": { "id": SOURCE, "flavour": if self.flavour.is_empty() { "hosting" } else { self.flavour }, "os": "debian 12" },
             "parts": parts,
             "schema": {},
             "members": self.members,

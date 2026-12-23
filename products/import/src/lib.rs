@@ -6,6 +6,8 @@ mod functions;
 mod fuzz;
 mod gate;
 mod intake;
+mod objects;
+mod plan;
 mod problem;
 pub mod snapshot;
 mod store;
@@ -46,6 +48,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::delete(Arc::clone(&shared)))
         .function(functions::open())
         .function(functions::fail())
+        .function(objects::refresh())
+        .function(objects::list())
+        .function(objects::get())
+        .function(objects::choose())
+        .function(objects::rename())
         .menu(
             MenuNode::new(MENU_PATH, functions::LIST)
                 .icon(MENU_ICON)

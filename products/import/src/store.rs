@@ -27,23 +27,26 @@ const GONE: &str = "UPDATE import_object SET action = 'gone', updated_at = $3 \
      WHERE source_id = $1 AND kind = ANY($4) AND snapshot_id IS DISTINCT FROM $2 \
      AND action IS DISTINCT FROM 'gone'";
 const UPSERT_HEAD: &str = "INSERT INTO import_object \
-     (id, source_id, snapshot_id, kind, source_key, parent_key, payload, digest, problems, updated_at) \
+     (id, source_id, snapshot_id, kind, source_key, parent_key, name, records, payload, digest, problems, updated_at) \
      VALUES ";
 const UPSERT_TAIL: &str = " ON CONFLICT (source_id, kind, source_key) DO UPDATE SET \
-     snapshot_id = EXCLUDED.snapshot_id, problems = EXCLUDED.problems, action = NULL, \
-     updated_at = EXCLUDED.updated_at";
+     snapshot_id = EXCLUDED.snapshot_id, name = EXCLUDED.name, problems = EXCLUDED.problems, \
+     action = NULL, updated_at = EXCLUDED.updated_at";
 const TAKE_PARENT: &str = ", parent_key = EXCLUDED.parent_key";
-const TAKE_PAYLOAD: &str = ", payload = EXCLUDED.payload, digest = EXCLUDED.digest";
-const SLOTS: usize = 10;
+const TAKE_PAYLOAD: &str = ", records = EXCLUDED.records, payload = EXCLUDED.payload, \
+     digest = EXCLUDED.digest";
+const SLOTS: usize = 12;
 const SUMMARY: &str = "SELECT s.id, \
      (SELECT n.read_at FROM import_snapshot n WHERE n.source_id = s.id AND n.state = 'ready' \
         ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS read_at, \
      (SELECT count(*) FROM import_object o WHERE o.source_id = s.id \
         AND o.action IS DISTINCT FROM 'gone') AS objects, \
-     (SELECT count(*) FROM import_object o, jsonb_array_elements(o.problems) p \
+     (SELECT count(*) FROM import_object o, \
+        jsonb_array_elements(import_effective(o.problems, o.plan, o.action)) p \
         WHERE o.source_id = s.id AND o.action IS DISTINCT FROM 'gone' \
         AND p->>'severity' = 'blocker') AS blockers, \
-     (SELECT count(*) FROM import_object o, jsonb_array_elements(o.problems) p \
+     (SELECT count(*) FROM import_object o, \
+        jsonb_array_elements(import_effective(o.problems, o.plan, o.action)) p \
         WHERE o.source_id = s.id AND o.action IS DISTINCT FROM 'gone' \
         AND p->>'severity' = 'warning') AS warnings, \
      r.started_at AS last_run, r.state AS last_run_state \
@@ -151,7 +154,7 @@ async fn upsert_some(
         let base = index * SLOTS;
         let slot = |at: usize| format!("${}", base + at);
         sql.push_str(&format!(
-            "({}, {}, {}, {}, {}, {}, {}::jsonb, {}, {}::jsonb, {})",
+            "({}, {}, {}, {}, {}, {}, {}, {}, {}::jsonb, {}, {}::jsonb, {})",
             slot(1),
             slot(2),
             slot(3),
@@ -161,7 +164,9 @@ async fn upsert_some(
             slot(7),
             slot(8),
             slot(9),
-            slot(10)
+            slot(10),
+            slot(11),
+            slot(12)
         ));
         values.extend([
             Id::generate().to_string().into(),
@@ -170,6 +175,8 @@ async fn upsert_some(
             object.kind.into(),
             object.source_key.into(),
             object.parent_key.into(),
+            object.name.into(),
+            object.records.into(),
             object.payload.into(),
             object.digest.into(),
             object.problems.into(),

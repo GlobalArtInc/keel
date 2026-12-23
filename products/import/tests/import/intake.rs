@@ -82,7 +82,7 @@ async fn an_archive_becomes_a_source_a_ready_snapshot_and_one_row_per_object() {
     let zone = by_key(&objects, "zone:example.org");
     assert_eq!(zone["kind"], json!("zone"));
     assert_eq!(zone["parent_key"], json!("user:alice"));
-    assert_eq!(zone["action"], Value::Null);
+    assert_eq!(zone["action"], json!("not_carried"));
     assert_eq!(zone["choice"], json!("import"));
     assert_eq!(zone["state"], json!("planned"));
     assert_eq!(zone["digest"].as_str().map(str::len), Some(64));
@@ -210,7 +210,7 @@ async fn a_second_archive_updates_rows_keeps_the_choices_and_marks_the_gone() {
     assert_eq!(zone["target_id"], json!("target"));
     assert_eq!(zone["applied_digest"], json!("applied"));
     assert_eq!(zone["state"], json!("applied"));
-    assert_eq!(zone["action"], Value::Null);
+    assert_eq!(zone["action"], json!("not_carried"));
     assert_eq!(by_key(&after, "zone:example.net")["action"], json!("gone"));
     assert_eq!(by_key(&after, "user:bob")["action"], json!("gone"));
     assert_eq!(
@@ -371,7 +371,7 @@ async fn a_table_the_archive_does_not_hold_overwrites_nothing_and_marks_nothing_
     assert_eq!(state, TaskState::Done, "{detail}");
     assert_eq!(detail["result"]["gone"], json!(0));
     let after = rows(&harness, OBJECTS).await;
-    assert_eq!(by_key(&after, "user:bob")["action"], Value::Null);
+    assert_eq!(by_key(&after, "user:bob")["action"], json!("not_carried"));
     let zone = by_key(&after, "zone:example.org");
     let earlier = by_key(&before, "zone:example.org");
     assert_eq!(zone["parent_key"], json!("user:alice"));

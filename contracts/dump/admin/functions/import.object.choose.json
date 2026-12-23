@@ -1,0 +1,55 @@
+{
+  "keel": 1,
+  "name": "import.object.choose",
+  "module": "import",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "key": "ids",
+  "params": {
+    "title": "Choose",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "maxItems": 100
+      },
+      "choice": {
+        "$ref": "#/$defs/ImportChoice"
+      }
+    },
+    "required": [
+      "ids",
+      "choice"
+    ],
+    "$defs": {
+      "ImportChoice": {
+        "type": "string",
+        "enum": [
+          "import",
+          "skip"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "ImportChosen",
+    "type": "object",
+    "properties": {
+      "chosen": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "chosen"
+    ]
+  }
+}

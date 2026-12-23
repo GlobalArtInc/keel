@@ -59,3 +59,31 @@ pub(crate) mod snapshot {
 
     impl ActiveModelBehavior for ActiveModel {}
 }
+
+pub(crate) mod plan {
+    use keel::sdk::sea_orm;
+    use keel::sdk::sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "import_plan")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: String,
+        pub source_id: String,
+        pub object_id: String,
+        pub position: String,
+        pub kind: String,
+        pub name: String,
+        pub planned_name: Option<String>,
+        pub records: Option<i32>,
+        pub choice: Option<String>,
+        pub action: Option<String>,
+        pub severity: Option<String>,
+        pub changes: Json,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}

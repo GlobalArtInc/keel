@@ -1,0 +1,60 @@
+{
+  "keel": 1,
+  "name": "import.plan.refresh",
+  "module": "import",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Refresh",
+    "type": "object",
+    "properties": {
+      "source": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "source"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "ImportPlanned",
+    "type": "object",
+    "properties": {
+      "objects": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "written": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "blocked": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "objects",
+      "written",
+      "blocked"
+    ]
+  },
+  "ui": {
+    "title": "import.plan.refresh.title",
+    "result": "task"
+  }
+}

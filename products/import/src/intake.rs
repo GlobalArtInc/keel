@@ -86,6 +86,8 @@ pub(crate) struct Object {
     pub(crate) kind: &'static str,
     pub(crate) source_key: String,
     pub(crate) parent_key: Option<String>,
+    pub(crate) name: String,
+    pub(crate) records: Option<i32>,
     pub(crate) payload: String,
     pub(crate) digest: String,
     pub(crate) problems: String,
@@ -379,6 +381,8 @@ struct Index<'a> {
     bind: Vec<(u128, u32)>,
     keys: Vec<(u128, u32)>,
     claimed: Vec<bool>,
+    signed_ids: Vec<i64>,
+    signed_names: Vec<u128>,
 }
 
 impl<'a> Index<'a> {
@@ -431,6 +435,25 @@ impl<'a> Index<'a> {
                 .map(|(at, zone)| (hashes.of(KIND_ZONE, &ascii_of(&zone.zone)), index_of(at)))
                 .collect(),
         );
+        let mut signed_ids: Vec<i64> = parsed
+            .pdns
+            .signed
+            .iter()
+            .flatten()
+            .filter(|row| row.cryptokeys.is_some_and(|count| count > 0))
+            .map(|row| row.domain_id)
+            .collect();
+        signed_ids.sort_unstable();
+        signed_ids.dedup();
+        let mut signed_names: Vec<u128> = parsed
+            .panel
+            .dnssec
+            .iter()
+            .flatten()
+            .map(|domain| hashes.of(KIND_ZONE, &ascii_of(&domain.name)))
+            .collect();
+        signed_names.sort_unstable();
+        signed_names.dedup();
         let mut index = Self {
             hashes,
             users,
@@ -441,6 +464,8 @@ impl<'a> Index<'a> {
             bind,
             keys: Vec::new(),
             claimed: Vec::new(),
+            signed_ids,
+            signed_names,
         };
         index.count_keys(parsed);
         index
@@ -471,6 +496,15 @@ impl<'a> Index<'a> {
         counted.shrink_to_fit();
         self.claimed = vec![false; counted.len()];
         self.keys = counted;
+    }
+
+    fn signed(&self, parsed: &Snapshot, ascii: &str) -> bool {
+        self.signed_names
+            .binary_search(&self.hashes.of(KIND_ZONE, ascii))
+            .is_ok()
+            || self
+                .pdns(parsed, ascii)
+                .is_some_and(|domain| self.signed_ids.binary_search(&domain.id).is_ok())
     }
 
     fn listed(&self, kind: &str, name: &str) -> u32 {
@@ -724,6 +758,8 @@ fn users(
         out.push(Object {
             kind: KIND_USER,
             source_key: key.text,
+            name: user.name.clone(),
+            records: None,
             digest: digest_of(parent.as_deref(), &payload)?,
             parent_key: parent,
             payload: serde_json::to_string(&payload)?,
@@ -899,6 +935,8 @@ fn replica(
     Ok(Some(Object {
         kind: KIND_REPLICA,
         source_key: key.text,
+        name: unicode.clone(),
+        records: None,
         payload: serde_json::to_string(&ReplicaPayload {
             name: &name,
             unicode: &unicode,
@@ -939,6 +977,9 @@ fn master(
         problems.push(
             Stored::new(Severity::Blocker, problem::ZONE_NAME_TOO_LONG).param("limit", KEY_MAX),
         );
+    }
+    if index.signed(parsed, ascii) {
+        problems.push(Stored::new(Severity::Warning, problem::ZONE_SIGNED));
     }
     counts.records += count_of(zone.records.len());
     let mut records: Vec<&PlannedRecord> = zone.records.iter().collect();
@@ -988,6 +1029,8 @@ fn master(
     Ok(Some(Object {
         kind: KIND_ZONE,
         source_key: key.text,
+        name: zone.unicode.clone(),
+        records: Some(i32::try_from(zone.records.len()).unwrap_or(i32::MAX)),
         parent_key: listing.owner,
         payload,
         digest,
