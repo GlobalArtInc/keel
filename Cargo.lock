@@ -2420,8 +2420,11 @@ version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "keel",
+ "keel-client",
  "keel-host",
  "keel-system",
+ "minijinja",
+ "proptest",
  "rand 0.10.2",
  "sha2 0.11.0",
 ]

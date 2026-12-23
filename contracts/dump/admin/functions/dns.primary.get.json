@@ -1,0 +1,118 @@
+{
+  "keel": 1,
+  "name": "dns.primary.get",
+  "module": "dns",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "feature": "dns.secondary"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "Primary",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "peer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "url": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "addresses": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "keyName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "keyAlgorithm": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "replicas": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "held": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "syncedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "failedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "label",
+      "addresses",
+      "replicas",
+      "held",
+      "createdAt",
+      "updatedAt"
+    ]
+  }
+}

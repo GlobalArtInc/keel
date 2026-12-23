@@ -1084,7 +1084,7 @@ with the algorithm `hmac-sha256`, both fixed by the id and never stored or sent 
 | `dns.secondary.list`, `dns.secondary.get` | admin | the servers with their link's address, `seenAt` and `behind`; never the secret |
 | `dns.secondary.pair_code { ttl }` | admin | the code above |
 | `dns.secondary.peers { search }` | admin | the links a server can be created for, above |
-| `dns.secondary.create { peer, nameserver, addresses }` | admin | refuses a link that is gone or does not offer `dns` (`dns.secondary.error.peer` on `peer`), a link with a server (`dns.secondary.error.exists`), a nameserver failing the `domain` check or equal to `dns.nameserver` or to another server's (`dns.secondary.error.nameserver`); empty `addresses` are what the nameserver resolves to at creation, and a name resolving to nothing is refused (`dns.secondary.error.unresolved`) |
+| `dns.secondary.create { peer, nameserver, addresses }` | admin | refuses a link that is gone or does not offer `dns` (`dns.secondary.error.peer` on `peer`), a link with a server (`dns.secondary.error.exists`), a nameserver failing the `domain` check or equal to `dns.nameserver` or to another server's (`dns.secondary.error.nameserver`); empty `addresses` are what the nameserver resolves to at creation, and a name resolving to nothing is refused (`dns.secondary.error.unresolved`); an address that is unspecified, loopback, multicast, broadcast or repeated, or a ninth one, is refused on its own index (`dns.secondary.error.address`), and a name that resolves only to such addresses is unresolved |
 | `dns.secondary.edit { id, nameserver, addresses }` | admin | the same checks |
 | `dns.secondary.rotate { id }` | admin | a new secret under the same name |
 | `dns.secondary.delete { ids }` | admin | `removing` in one transaction; the key leaves bind after commit |
@@ -1187,27 +1187,32 @@ installations that copy each other copy only their own. The server row is the gr
 scope of the link's level does not bound the list. `digest` is the SHA-256 over the key name, the
 SHA-256 of the secret and the sorted lines, and when the caller sends the digest it holds the answer
 is `{ digest }` alone; `secret` is a `once` field. More than 10 000 zones answer
-`409 dns.secondary.error.too_many`, which keeps the answer under the 1 MiB `keel-client` reads.
+`409 dns.secondary.error.too_many`, which keeps the answer under the 8 MiB `keel-client` reads
+before it parses (10 000 names of 253 characters come to less than 3 MiB).
 The pull makes one write, the bookkeeping of its own row: `seen_at` and `behind`, the names the
 secondary reports behind (at most 100), in one statement on its connection outside any transaction,
 with no event and no audit record, since a heartbeat once a minute is not a change of the
 configuration.
 
-**On the secondary.** `dns_primary(id, label, peer_id, addresses, key_name, key_enc, digest,
-synced_at, failed_at, error, created_at, updated_at)` is a server this installation copies from. A
+**On the secondary.** `dns_primary(id, label, peer_id, addresses, key_name, key_algorithm, key_enc,
+digest, synced_at, failed_at, error, created_at, updated_at)` is a server this installation copies from. A
 linked primary has `peer_id`, unique, and takes its key from the pull; a manual primary, a primary
 server that is not Keel, has no `peer_id` and the key an administrator entered, or none. `addresses`
-are where bind transfers from, one to eight IP addresses: for a linked primary, when left empty,
+are where bind transfers from, one to eight IP addresses under the address rule of a secondary
+(`dns.primary.error.address`): for a linked primary, when left empty,
 what the host of the link's address resolves to at creation, and a separate address when that host
 is a reverse proxy or the two servers talk over a private network.
 `dns_replica(id, primary_id, name, serial, loaded, behind_since, state, error, created_at,
 updated_at)` is one zone served as secondary, `name` unique, `serial` the primary's as last pulled,
 `loaded` what the local bind serves, `state` among `pending`, `active`, `held` and `error`; it goes
 with its primary. A replica belongs to the operator: it has no account, its lists are the
-administrators', and the rules of zones count it as a zone of the root account, so `dns.zone.create`,
+administrators', and the rules of zones count a replica that is not held as a zone of the root
+account, so `dns.zone.create`,
 `dns.zone.check` and `dns.zone.claim` refuse a name equal to a replica (`dns.zone.error.exists`) and,
 below administrator level, a name inside one (`dns.zone.error.inside_foreign_zone`); the creation of
-a zone and the sync both take a transaction lock on the name, so neither races the other. A replica
+a zone, the creation of a replica and the sync take a transaction lock on the name, a
+`pg_advisory_xact_lock` on one of 1024 buckets of the name's hash so that an answer of 10 000 names
+stays inside the lock table, so none races another. A replica
 has no records, no template and no edit, and the `dns.zones` limit does not count it.
 
 | Function | Access | Does |
@@ -1217,7 +1222,7 @@ has no records, no template and no edit, and the `dns.zones` limit does not coun
 | `dns.primary.edit { id, label, addresses, key }` | admin | the same checks; `key` for a manual primary alone |
 | `dns.primary.delete { ids }`, `dns.primary.sync { id }` | admin | remove with the replicas; sync now |
 | `dns.replica.list`, `dns.replica.get` | admin | name, primary, `serial`, `loaded`, state, error |
-| `dns.replica.create { primary, name }`, `dns.replica.delete { ids }` | admin | for a manual primary alone (`409 dns.replica.error.linked`) |
+| `dns.replica.create { primary, name }`, `dns.replica.delete { ids }` | admin | for a manual primary alone (`409 dns.replica.error.linked`); a name equal to or inside a zone or a served replica of another primary is refused on `name` (`dns.replica.error.taken`, `dns.replica.error.inside`) rather than held |
 
 **The sync.** The job `dns.primary.sync`, every minute, calls the pull of every linked primary with
 its digest and the names behind, outside any transaction, through `PeerLinks::link` and
@@ -1248,9 +1253,14 @@ zone "a.org" {
 };
 ```
 
-One file per primary makes a first sync of a thousand zones one check and one reload. A check that
+The run renders the file of every primary with a replica that is not held before the index, so a
+restored row never leaves the index naming a missing file; the index includes a file once one of its
+replicas has passed a check while included, a new file being tried with an index naming it first;
+the index stops naming a file before the file of a primary that is gone or has no such replica is
+removed. One file per primary makes a first sync of a thousand zones one check and one reload. A check that
 fails rolls the file back, so the replicas served stay served, and the lines of the check about the
-file reach the primary's `error`. The file bind keeps a replica in is named after the replica's id
+file or its replicas, never the lines of a zone that loaded, reach the primary's `error` and turn its
+pending replicas to `error`; a refusal naming none of them stops the run. The file bind keeps a replica in is named after the replica's id
 under `dns.replica_dir`, `/var/cache/bind` by default, where named may write on Debian; a zone that
 comes back from another primary therefore never inherits an older copy with a higher serial. Keel
 never reads or removes that file, and the copy of a removed replica stays behind.

@@ -334,6 +334,37 @@ async fn a_failure_naming_no_zone_holds_it_pending_and_stops_the_run() {
 }
 
 #[tokio::test]
+async fn a_check_that_loaded_the_zone_and_failed_on_another_holds_it_pending() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let kept = create(&harness, Who::A1, "kept.example").await;
+    state_becomes(&harness, &kept, "active").await;
+    let kept_serial = serial(&harness, &kept).await;
+    let history = logged(&harness, &kept).await;
+    execute(&harness, "UPDATE dns_zone SET transfer_digest = NULL").await;
+    harness.clock().advance(Duration::seconds(1));
+    site.fail_checks(true);
+
+    assert_eq!(job_ends(&harness, TICK).await, Outcome::Failed);
+    assert_eq!(
+        row(&harness, &kept).await,
+        format!("{} pending false -", kept_serial + 1)
+    );
+    assert_eq!(logged(&harness, &kept).await, history);
+    run_poll(&harness).await;
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT subject FROM notify_problem WHERE key = '{FAILED}'")
+        )
+        .await,
+        Vec::<String>::new()
+    );
+    site.fail_checks(false);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_fresh_pending_zone_waits_and_an_old_one_is_applied_without_a_new_serial() {
     let site = Site::new();
     let harness = dns(&site).await;

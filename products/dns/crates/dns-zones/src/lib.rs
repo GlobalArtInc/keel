@@ -4,17 +4,22 @@ mod bind;
 mod changes;
 mod config;
 mod functions;
+#[cfg(test)]
+mod fuzz;
 mod history;
 mod hooks;
 mod lifecycle;
+mod primary;
 mod problems;
 mod provider;
+mod replica;
 mod report;
 mod secondary;
 mod service;
 mod stats;
 mod svc;
 mod switch;
+mod sync;
 mod transfer;
 mod tsig;
 mod widget;
@@ -22,7 +27,7 @@ mod zone;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
-use keel::sdk::system::{AccountSource, PeerLinks, SecretCipher};
+use keel::sdk::system::{AccountSource, Features, PeerLinks, SecretCipher};
 use keel_host::api::HostExecutor;
 
 use api::{ZoneRecords, Zones};
@@ -60,6 +65,14 @@ fn init(r: &mut Registrar) -> Result<()> {
     let edited = Arc::clone(&bind);
     let rotated = Arc::clone(&bind);
     let deleted = Arc::clone(&bind);
+    let synced = Arc::clone(&bind);
+    let primary_created = Arc::clone(&bind);
+    let primary_edited = Arc::clone(&bind);
+    let primary_deleted = Arc::clone(&bind);
+    let primary_synced = Arc::clone(&bind);
+    let primary_applied = Arc::clone(&bind);
+    let replica_created = Arc::clone(&bind);
+    let replica_deleted = Arc::clone(&bind);
     let changes = ZoneChanges::new(Arc::clone(&bind));
     r.require::<dyn HostExecutor>()
         .require::<dyn AccountSource>()
@@ -86,8 +99,23 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(secondary::delete(deleted))
         .function(secondary::pull())
         .function(secondary::peers())
+        .function(primary::list())
+        .function(primary::get())
+        .function(primary::create(primary_created))
+        .function(primary::edit(primary_edited))
+        .function(primary::delete(primary_deleted))
+        .function(primary::sync(primary_synced))
+        .function(primary::peers())
+        .function(primary::options())
+        .function(primary::apply(primary_applied))
+        .function(replica::list())
+        .function(replica::get())
+        .function(replica::create(replica_created))
+        .function(replica::delete(replica_deleted))
         .before(secondary::CREATE, secondary::resolve)
         .before(secondary::EDIT, secondary::resolve)
+        .before(primary::CREATE, primary::resolve)
+        .before(primary::EDIT, primary::resolve)
         .stream(history::log(), history::tail)
         .permission("dns.zone.read", &[Level::User, Level::Reseller])
         .permission("dns.zone.manage", &[Level::User, Level::Reseller])
@@ -95,6 +123,11 @@ fn init(r: &mut Registrar) -> Result<()> {
             MenuNode::new("dns/zones", "dns.zone.list")
                 .icon("globe")
                 .order(10),
+        )
+        .menu(
+            MenuNode::new("dns/replicas", replica::LIST)
+                .icon("copy")
+                .order(15),
         )
         .menu(
             MenuNode::new("dns/report", report::REPORT)
@@ -105,6 +138,11 @@ fn init(r: &mut Registrar) -> Result<()> {
             MenuNode::new("dns/secondaries", secondary::LIST)
                 .icon("server")
                 .order(50),
+        )
+        .menu(
+            MenuNode::new("dns/primaries", primary::LIST)
+                .icon("download")
+                .order(60),
         )
         .within("dns.zone.create", hooks::enforce_limit)
         .contribute(ConfigSection::new::<DnsConfig>(SECTION))
@@ -120,6 +158,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(svc::kind())
         .contribute(problems::source())
         .contribute(transfer::tick(reapplied))
+        .contribute(sync::job(synced))
         .contribute(ConfigTemplate::new(bind::ZONE_TEMPLATE, bind::ZONE_TEXT).validate(bind::CHECK))
         .contribute(
             ConfigTemplate::new(bind::INCLUDE_TEMPLATE, bind::INCLUDE_TEXT).validate(bind::CHECK),
@@ -128,6 +167,9 @@ fn init(r: &mut Registrar) -> Result<()> {
             ConfigTemplate::new(bind::INDEX_TEMPLATE, bind::INDEX_TEXT).validate(bind::CHECK),
         )
         .contribute(ConfigTemplate::new(bind::KEY_TEMPLATE, bind::KEY_TEXT).validate(bind::CHECK))
+        .contribute(
+            ConfigTemplate::new(bind::PRIMARY_TEMPLATE, bind::PRIMARY_TEXT).validate(bind::CHECK),
+        )
         .contribute(BackupSource::new(BACKUP, |dir: BackupDir| async move {
             bind::copy_zone_files(&dir).await
         }))
@@ -140,6 +182,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 records: ctx.require::<dyn ZoneRecords>().ok(),
                 cipher: ctx.require::<dyn SecretCipher>()?,
                 links: ctx.require::<dyn PeerLinks>().ok(),
+                features: ctx.require::<dyn Features>().ok(),
             });
             Ok(())
         });

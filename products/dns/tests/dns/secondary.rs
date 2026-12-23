@@ -10,9 +10,11 @@ use keel::types::ErrorCode;
 use keel_testkit::license::Issuer;
 use keel_testkit::{Answer, Builder, Harness, Reply, TestHttp, Who, tokio};
 
+use keel_system::cron::api::Outcome;
+
 use crate::support::{
-    LIST as SECONDARIES, NAMESERVER, Site, create, data, dns, eventually, peered, rows, run_job,
-    serving_as, state_becomes,
+    LIST as SECONDARIES, NAMESERVER, Site, create, data, dns, eventually, job_ends, peered, rows,
+    run_job, serving_as, state_becomes,
 };
 
 const TICK: &str = "dns.secondary.tick";
@@ -33,20 +35,21 @@ const ADDRESS: &str = "198.51.100.7";
 const MOVED: &str = "203.0.113.70";
 const ALGORITHM: &str = "hmac-sha256";
 
-struct Primary {
-    site: Site,
-    harness: Harness,
-    http: TestHttp,
+pub(crate) struct Primary {
+    pub(crate) site: Site,
+    pub(crate) harness: Harness,
+    pub(crate) http: TestHttp,
 }
 
-struct Remote {
-    harness: Harness,
-    link: String,
-    token: String,
+pub(crate) struct Remote {
+    pub(crate) harness: Harness,
+    pub(crate) link: String,
+    pub(crate) token: String,
+    pub(crate) own: String,
 }
 
 impl Primary {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         Self::boot(|builder| builder).await
     }
 
@@ -62,15 +65,18 @@ impl Primary {
     }
 
     async fn pair(&self) -> Remote {
-        let issued = self.harness.call(Who::Admin, PAIR_CODE, json!({})).await;
-        let code = data(&issued)["code"].as_str().expect("a code").to_owned();
-        let harness = peered(
+        self.pair_with(peered(
             Harness::new()
                 .module(&keel_system::cron::MODULE)
                 .module(&keel_system::notify::MODULE),
-        )
-        .boot()
-        .await;
+        ))
+        .await
+    }
+
+    pub(crate) async fn pair_with(&self, remote: Builder) -> Remote {
+        let issued = self.harness.call(Who::Admin, PAIR_CODE, json!({})).await;
+        let code = data(&issued)["code"].as_str().expect("a code").to_owned();
+        let harness = remote.boot().await;
         let before = rows(&self.harness, "SELECT id FROM peer_product").await;
         let created = harness
             .call(
@@ -105,10 +111,16 @@ impl Primary {
             harness,
             link,
             token,
+            own: remote_link,
         }
     }
 
-    async fn register(&self, remote: &Remote, nameserver: &str, address: &str) -> String {
+    pub(crate) async fn register(
+        &self,
+        remote: &Remote,
+        nameserver: &str,
+        address: &str,
+    ) -> String {
         let created = self
             .harness
             .call(
@@ -139,7 +151,7 @@ impl Primary {
             .await
     }
 
-    async fn execute(&self, sql: &str) {
+    pub(crate) async fn execute(&self, sql: &str) {
         self.harness
             .db()
             .execute(Statement::from_string(DbBackend::Postgres, sql))
@@ -147,7 +159,7 @@ impl Primary {
             .expect("the statement runs");
     }
 
-    async fn zone(&self, who: Who, name: &str) -> String {
+    pub(crate) async fn zone(&self, who: Who, name: &str) -> String {
         let id = create(&self.harness, who, name).await;
         state_becomes(&self.harness, &id, "active").await;
         id
@@ -170,7 +182,7 @@ impl Primary {
         fs::read_to_string(self.site.key_file(key)).unwrap_or_default()
     }
 
-    async fn finish(self, remotes: Vec<Remote>) {
+    pub(crate) async fn finish(self, remotes: Vec<Remote>) {
         self.http.stop().await.expect("the server stops");
         for remote in remotes {
             remote.harness.finish().await;
@@ -189,7 +201,7 @@ fn refused(answer: &Answer, status: u16, key: &str) {
     assert_eq!(answer.json()["error"]["key"], json!(key), "{}", answer.body);
 }
 
-fn field_error(reply: &Reply, code: ErrorCode, path: &str, key: &str) {
+pub(crate) fn field_error(reply: &Reply, code: ErrorCode, path: &str, key: &str) {
     let error = reply.error().unwrap_or_else(|| panic!("{reply:?}"));
     assert_eq!(error.code, code, "{reply:?}");
     let field = error
@@ -231,12 +243,12 @@ async fn serial(harness: &Harness, id: &str) -> String {
     .remove(0)
 }
 
-async fn secret_of(primary: &Primary, remote: &Remote) -> String {
+pub(crate) async fn secret_of(primary: &Primary, remote: &Remote) -> String {
     let pull = pulled(&primary.pull(remote, json!({})).await);
     pull["key"]["secret"].as_str().expect("a secret").to_owned()
 }
 
-async fn carried(harness: &Harness, text: &str) -> Vec<String> {
+pub(crate) async fn carried(harness: &Harness, text: &str) -> Vec<String> {
     let tables = rows(
         harness,
         "SELECT table_name FROM information_schema.tables \
@@ -1257,5 +1269,152 @@ async fn an_installation_without_secondaries_renders_no_key() {
     run_job(&harness, TICK).await;
     assert!(!site.index().contains("keel-dns-key-"));
     assert!(site.read("getent.calls").is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_nameserver_edit_gives_every_zone_a_new_ns_line_and_serial() {
+    let primary = Primary::start().await;
+    let remote = primary.pair().await;
+    let zone = primary.zone(Who::A1, "renamed.example").await;
+    let id = primary.register(&remote, SECONDARY, ADDRESS).await;
+    run_job(&primary.harness, TICK).await;
+    let before = serial(&primary.harness, &zone).await;
+
+    let edited = primary
+        .harness
+        .call(
+            Who::Admin,
+            EDIT,
+            json!({ "id": id, "nameserver": "NS3.example.net", "addresses": [ADDRESS] }),
+        )
+        .await;
+    assert_eq!(data(&edited)["nameserver"], json!("ns3.example.net"));
+    run_job(&primary.harness, TICK).await;
+    assert_ne!(serial(&primary.harness, &zone).await, before);
+    assert_eq!(
+        primary.nameservers("renamed.example"),
+        [
+            format!("@ IN NS {NAMESERVER}."),
+            "@ IN NS ns3.example.net.".to_owned()
+        ]
+    );
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn an_edit_refuses_a_nameserver_of_another_server_and_finds_no_server_being_removed() {
+    let primary = Primary::start().await;
+    let first = primary.pair().await;
+    let second = primary.pair().await;
+    let one = primary.register(&first, SECONDARY, ADDRESS).await;
+    let other = primary.register(&second, "ns3.example.net", MOVED).await;
+    let edit = |id: &str, nameserver: &str| json!({ "id": id, "nameserver": nameserver, "addresses": [MOVED] });
+
+    let taken = primary
+        .harness
+        .call(Who::Admin, EDIT, edit(&other, SECONDARY))
+        .await;
+    field_error(
+        &taken,
+        ErrorCode::Validation,
+        "nameserver",
+        "dns.secondary.error.nameserver",
+    );
+    primary
+        .execute(&format!(
+            "UPDATE dns_secondary SET state = 'removing' WHERE id = '{one}'"
+        ))
+        .await;
+    let removing = primary
+        .harness
+        .call(Who::Admin, EDIT, edit(&one, "ns4.example.net"))
+        .await;
+    assert_eq!(removing.status(), 404, "{removing:?}");
+    let freed = primary
+        .harness
+        .call(Who::Admin, EDIT, edit(&other, SECONDARY))
+        .await;
+    assert_eq!(data(&freed)["nameserver"], json!(SECONDARY));
+    primary.finish(vec![first, second]).await;
+}
+
+#[tokio::test]
+async fn a_refused_key_file_reaches_the_run_with_its_secret_masked() {
+    let primary = Primary::start().await;
+    let remote = primary.pair().await;
+    let id = primary.register(&remote, SECONDARY, ADDRESS).await;
+    let key = key_of(&id);
+    run_job(&primary.harness, TICK).await;
+    let held = primary.key_line(&key);
+    assert!(!held.is_empty());
+
+    primary.site.leak_keys(true);
+    data(
+        &primary
+            .harness
+            .call(Who::Admin, ROTATE, json!({ "id": id }))
+            .await,
+    );
+    let secret = secret_of(&primary, &remote).await;
+    assert_eq!(job_ends(&primary.harness, TICK).await, Outcome::Failed);
+    let stored = rows(
+        &primary.harness,
+        &format!(
+            "SELECT error FROM cron_run WHERE job = '{TICK}' AND outcome = 'failed' \
+             ORDER BY started_at DESC LIMIT 1"
+        ),
+    )
+    .await;
+    assert!(
+        stored[0].contains(&key) && stored[0].contains("***"),
+        "{stored:?}"
+    );
+    assert!(!stored[0].contains(&secret), "{stored:?}");
+    assert_eq!(primary.key_line(&key), held);
+    assert_eq!(
+        carried(&primary.harness, &secret).await,
+        Vec::<String>::new()
+    );
+    primary.site.leak_keys(false);
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn without_the_peers_module_no_server_and_no_primary_is_removed() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let cipher = harness
+        .registry()
+        .services()
+        .get::<dyn SecretCipher>()
+        .expect("the kernel seals with the data key");
+    let sealed = cipher.seal(&[7u8; 32]).expect("sealed");
+    let server = "01JQ4Z0000000000000000000S";
+    let source = "01JQ4Z0000000000000000000P";
+    for sql in [
+        format!(
+            "INSERT INTO dns_secondary (id, peer_id, nameserver, addresses, key_enc, state, created_at, updated_at) \
+             VALUES ('{server}', '01JQ4Z00000000000000000001', '{SECONDARY}', ARRAY['{ADDRESS}'], '{sealed}', 'active', now(), now())"
+        ),
+        format!(
+            "INSERT INTO dns_primary (id, label, peer_id, addresses, created_at, updated_at) \
+             VALUES ('{source}', 'edge', '01JQ4Z00000000000000000002', ARRAY['192.0.2.10'], now(), now())"
+        ),
+    ] {
+        harness
+            .db()
+            .execute(Statement::from_string(DbBackend::Postgres, sql))
+            .await
+            .expect("the row is planted");
+    }
+
+    run_job(&harness, TICK).await;
+    run_job(&harness, "dns.primary.sync").await;
+    assert_eq!(
+        rows(&harness, "SELECT state FROM dns_secondary").await,
+        ["active"]
+    );
+    assert_eq!(rows(&harness, "SELECT id FROM dns_primary").await, [source]);
     harness.finish().await;
 }

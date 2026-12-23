@@ -1,0 +1,563 @@
+use std::collections::HashSet;
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::futures::{StreamExt, stream};
+use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
+use keel::sdk::system::{Caller, CallerOptions, PeerLink};
+use keel::sdk::{serde_json, tokio};
+use keel::types::ErrorCode;
+use keel_client::{Client, Credential, Error};
+use keel_system::cron::api::{CronJob, JobRun, JobRunExt, owner};
+
+use crate::bind::BindProvider;
+use crate::primary::{self, APPLY, ApplyKey, ApplyZone, Change, PrimaryApply};
+use crate::replica;
+use crate::secondary::FEATURE;
+use crate::transfer::{EVERY_MINUTE, KeyName};
+use crate::tsig::{ALGORITHM, LINKED, TsigSecret};
+
+pub(crate) const JOB: &str = "dns.primary.sync";
+
+const PULL: &str = "dns.secondary.pull";
+const UNKNOWN: &str = "dns.secondary.error.unknown";
+const ERROR_ANSWER: &str = "dns.primary.error.answer";
+const ERROR_UNREACHABLE: &str = "dns.primary.error.unreachable";
+const ERROR_REFUSED: &str = "dns.primary.error.refused";
+const ERROR_CLIENT: &str = "dns.primary.error.client";
+const NOT_FOUND: &str = "keel.error.not_found";
+const TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const PARALLEL: usize = 4;
+const MAX_ZONES: usize = 10_000;
+const DIGEST_LEN: usize = 64;
+const SERIAL_MAX: i64 = u32::MAX as i64;
+const VALUE_CAP: usize = 256;
+const KEY_CAP: usize = 100;
+const TIMED_OUT: &str = "the primary did not answer in time";
+const NO_ADDRESS: &str = "the link has no address";
+const STAMP_SYNCED: &str = "UPDATE dns_primary SET synced_at = $2, failed_at = NULL WHERE id = $1";
+const STAMP_FAILED: &str = "UPDATE dns_primary SET failed_at = $2, error = $3 WHERE id = $1";
+
+pub(crate) struct Full {
+    pub(crate) key: KeyName,
+    pub(crate) secret: TsigSecret,
+    pub(crate) zones: Vec<(String, Option<i64>)>,
+}
+
+pub(crate) struct Answer {
+    pub(crate) digest: String,
+    pub(crate) full: Option<Full>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Wire {
+    digest: Option<String>,
+    #[serde(default)]
+    key: Option<ApplyKey>,
+    #[serde(default)]
+    zones: Option<Vec<ApplyZone>>,
+}
+
+pub(crate) enum Fetched {
+    Answer(Answer),
+    Revoked,
+    Failed(KeelError),
+}
+
+pub(crate) struct Applier {
+    caller: Arc<dyn Caller>,
+    principal: Principal,
+    request_id: String,
+}
+
+impl Applier {
+    pub(crate) fn new(caller: Arc<dyn Caller>, principal: Principal, request_id: &str) -> Self {
+        Self {
+            caller,
+            principal,
+            request_id: request_id.to_owned(),
+        }
+    }
+
+    async fn apply(&self, params: &PrimaryApply) -> Result<()> {
+        self.caller
+            .call(
+                self.principal.clone(),
+                APPLY,
+                serde_json::to_value(params)?,
+                CallerOptions {
+                    request_id: Some(self.request_id.clone()),
+                    task: None,
+                },
+            )
+            .await
+            .map(drop)
+    }
+}
+
+pub(crate) fn job(bind: Arc<BindProvider>) -> CronJob {
+    CronJob::new(JOB, EVERY_MINUTE, move |run| {
+        let bind = Arc::clone(&bind);
+        async move { run_sync(&bind, &run).await }
+    })
+}
+
+async fn run_sync(bind: &BindProvider, run: &JobRun) -> Result<()> {
+    let db = run.db();
+    let now = run.scheduled_at();
+    let request = run.request_id();
+    let applier = Applier::new(run.caller(), owner(), &request);
+    let mut failed = None;
+    if let Some(links) = bind.links()? {
+        let live: HashSet<String> = links
+            .listed(&db)
+            .await?
+            .into_iter()
+            .map(|link| link.id.to_string())
+            .collect();
+        let (kept, gone): (Vec<primary::row::Model>, Vec<primary::row::Model>) =
+            primary::linked(&db)
+                .await?
+                .into_iter()
+                .partition(|row| row.peer_id.as_ref().is_some_and(|peer| live.contains(peer)));
+        for row in gone {
+            if let Err(error) = applier.apply(&change(&row, Change::Unlinked)?).await {
+                failed.get_or_insert(error);
+            }
+        }
+        if bind.allows(FEATURE)? {
+            let mut fetched: Vec<(usize, primary::row::Model, Fetched)> =
+                stream::iter(kept.into_iter().enumerate())
+                    .map(|(order, row)| {
+                        let db = &db;
+                        async move {
+                            let fetched = match linked_of(&row) {
+                                Ok(peer) => match links.link(peer, db).await {
+                                    Ok(Some(link)) => fetch(&link, row.digest.as_deref()).await,
+                                    Ok(None) => Fetched::Failed(unreachable("", NO_ADDRESS)),
+                                    Err(error) => Fetched::Failed(error),
+                                },
+                                Err(error) => Fetched::Failed(error),
+                            };
+                            (order, row, fetched)
+                        }
+                    })
+                    .buffer_unordered(PARALLEL)
+                    .collect()
+                    .await;
+            fetched.sort_by_key(|(order, _, _)| *order);
+            for (_, row, fetched) in fetched {
+                if let Err(error) = settle(&db, &applier, &row, fetched, now).await {
+                    failed.get_or_insert(error);
+                }
+            }
+        }
+    }
+    bind.settle_replicas(&db, &request, now, &[]).await?;
+    failed.map_or(Ok(()), Err)
+}
+
+pub(crate) async fn fetch(link: &PeerLink, digest: Option<&str>) -> Fetched {
+    let client = match client_of(link) {
+        Ok(client) => client,
+        Err(error) => return Fetched::Failed(error),
+    };
+    let mut params = json!({ "behind": [] });
+    if let Some(digest) = digest {
+        params["digest"] = json!(digest);
+    }
+    let called = tokio::time::timeout(TIMEOUT, client.call::<Wire>(PULL, params).send()).await;
+    match called {
+        Err(_) => Fetched::Failed(unreachable(client.base(), TIMED_OUT)),
+        Ok(Err(Error::Refused(refusal))) if refusal.key() == UNKNOWN => Fetched::Revoked,
+        Ok(Err(error)) => Fetched::Failed(mapped(client.base(), error)),
+        Ok(Ok(answer)) => {
+            let wire = answer.data;
+            match accept(
+                wire.digest.as_deref(),
+                wire.key.as_ref(),
+                wire.zones.as_deref(),
+                digest,
+            ) {
+                Ok(answer) => Fetched::Answer(answer),
+                Err(error) => Fetched::Failed(error),
+            }
+        }
+    }
+}
+
+pub(crate) async fn settle(
+    db: &Db,
+    applier: &Applier,
+    row: &primary::row::Model,
+    fetched: Fetched,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let outcome = match fetched {
+        Fetched::Answer(Answer {
+            digest,
+            full: Some(full),
+        }) => applier.apply(&pulled(row, digest, full)?).await,
+        Fetched::Answer(Answer { full: None, .. }) => {
+            if primary::releasable(db, &row.id).await? {
+                applier.apply(&change(row, Change::Judged)?).await
+            } else {
+                Ok(())
+            }
+        }
+        Fetched::Revoked => {
+            applier.apply(&change(row, Change::Revoked)?).await?;
+            Err(KeelError::with_key(ErrorCode::Peer, UNKNOWN))
+        }
+        Fetched::Failed(error) => Err(error),
+    };
+    match outcome {
+        Ok(()) => stamp(db, STAMP_SYNCED, &row.id, now, None).await,
+        Err(error) if error.code() == ErrorCode::NotFound && error.key() == NOT_FOUND => Ok(()),
+        Err(error) => {
+            stamp(db, STAMP_FAILED, &row.id, now, Some(error.key())).await?;
+            Err(error)
+        }
+    }
+}
+
+pub(crate) fn accept(
+    digest: Option<&str>,
+    key: Option<&ApplyKey>,
+    zones: Option<&[ApplyZone]>,
+    sent: Option<&str>,
+) -> Result<Answer> {
+    let digest = match digest {
+        Some(digest) if is_digest(digest) => digest.to_owned(),
+        other => return Err(refused("digest", other.unwrap_or_default())),
+    };
+    let (key, zones) = match (key, zones) {
+        (None, None) if sent == Some(digest.as_str()) => {
+            return Ok(Answer { digest, full: None });
+        }
+        (None, None) => return Err(refused("digest", &digest)),
+        (None, Some(_)) => return Err(refused("key", "")),
+        (Some(_), None) => return Err(refused("zones", "")),
+        (Some(key), Some(zones)) => (key, zones),
+    };
+    let name: KeyName = key
+        .name
+        .parse()
+        .map_err(|_| refused("key.name", &key.name))?;
+    if key.algorithm != ALGORITHM {
+        return Err(refused("key.algorithm", &key.algorithm));
+    }
+    let secret = TsigSecret::decode(&key.secret, &LINKED)
+        .ok_or_else(|| KeelError::peer(ERROR_ANSWER).param("field", "key.secret"))?;
+    if zones.len() > MAX_ZONES {
+        return Err(refused("zones", &zones.len().to_string()));
+    }
+    let mut seen = HashSet::with_capacity(zones.len());
+    let mut kept = Vec::with_capacity(zones.len());
+    for (index, zone) in zones.iter().enumerate() {
+        if !replica::is_name(&zone.name) || !seen.insert(zone.name.as_str()) {
+            return Err(refused(&format!("zones[{index}].name"), &zone.name));
+        }
+        if let Some(serial) = zone.serial
+            && !(0..=SERIAL_MAX).contains(&serial)
+        {
+            return Err(refused(
+                &format!("zones[{index}].serial"),
+                &serial.to_string(),
+            ));
+        }
+        kept.push((zone.name.clone(), zone.serial));
+    }
+    kept.sort();
+    Ok(Answer {
+        digest,
+        full: Some(Full {
+            key: name,
+            secret,
+            zones: kept,
+        }),
+    })
+}
+
+fn pulled(row: &primary::row::Model, digest: String, full: Full) -> Result<PrimaryApply> {
+    Ok(PrimaryApply {
+        digest: Some(digest),
+        key: Some(ApplyKey {
+            name: full.key.as_str().to_owned(),
+            algorithm: ALGORITHM.to_owned(),
+            secret: full.secret.text(),
+        }),
+        zones: Some(
+            full.zones
+                .into_iter()
+                .map(|(name, serial)| ApplyZone { name, serial })
+                .collect(),
+        ),
+        ..change(row, Change::Pulled)?
+    })
+}
+
+fn change(row: &primary::row::Model, change: Change) -> Result<PrimaryApply> {
+    Ok(PrimaryApply {
+        id: row.id.parse().map_err(|_| primary::stored(&row.id))?,
+        change,
+        digest: None,
+        key: None,
+        zones: None,
+    })
+}
+
+fn linked_of(row: &primary::row::Model) -> Result<Id> {
+    row.peer_id
+        .as_deref()
+        .and_then(|peer| peer.parse().ok())
+        .ok_or_else(|| primary::stored(&row.id))
+}
+
+fn client_of(link: &PeerLink) -> Result<Client> {
+    let credential = Credential::peer(link.token.expose()).map_err(invalid)?;
+    Client::builder(&link.url)
+        .credential(credential)
+        .timeout(TIMEOUT)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .attempts(1)
+        .build()
+        .map_err(invalid)
+}
+
+fn mapped(base: &str, error: Error) -> KeelError {
+    match error {
+        Error::Refused(refusal) => KeelError::peer(ERROR_REFUSED)
+            .param("url", base)
+            .param("status", refusal.status)
+            .param("key", plain_key(refusal.key())),
+        Error::Transport { reason, .. } => unreachable(base, &reason),
+        Error::Answer { status, reason, .. } => KeelError::peer(ERROR_ANSWER)
+            .param("url", base)
+            .param("status", status)
+            .param("reason", cap(&reason, VALUE_CAP)),
+        other => invalid(other),
+    }
+}
+
+async fn stamp(
+    db: &Db,
+    sql: &str,
+    id: &str,
+    now: DateTime<Utc>,
+    error: Option<&str>,
+) -> Result<()> {
+    let mut values: Vec<keel::sdk::sea_orm::Value> = vec![id.into(), now.into()];
+    if let Some(error) = error {
+        values.push(error.into());
+    }
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        sql,
+        values,
+    ))
+    .await?;
+    Ok(())
+}
+
+fn refused(field: &str, value: &str) -> KeelError {
+    KeelError::peer(ERROR_ANSWER)
+        .param("field", field)
+        .param("value", cap(value, VALUE_CAP))
+}
+
+fn unreachable(base: &str, reason: &str) -> KeelError {
+    KeelError::peer(ERROR_UNREACHABLE)
+        .param("url", base)
+        .param("reason", cap(reason, VALUE_CAP))
+}
+
+fn invalid(error: Error) -> KeelError {
+    KeelError::internal(ERROR_CLIENT).param("reason", cap(&error.to_string(), VALUE_CAP))
+}
+
+fn is_digest(text: &str) -> bool {
+    text.len() == DIGEST_LEN
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn plain_key(key: &str) -> String {
+    let plain = key.len() <= KEY_CAP
+        && key.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        });
+    if plain {
+        key.to_owned()
+    } else {
+        ERROR_REFUSED.to_owned()
+    }
+}
+
+fn cap(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    let mut end = limit;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
+    use super::*;
+
+    const DIGEST: &str = "9f2c000000000000000000000000000000000000000000000000000000000000";
+
+    fn key(secret: &str) -> ApplyKey {
+        ApplyKey {
+            name: "keel-01j9q3w6b1r8n5x2k4t7m0v9z3".to_owned(),
+            algorithm: ALGORITHM.to_owned(),
+            secret: secret.to_owned(),
+        }
+    }
+
+    fn refusal(answer: Result<Answer>) -> KeelError {
+        match answer {
+            Ok(_) => panic!("the answer was taken"),
+            Err(error) => error,
+        }
+    }
+
+    fn zone(name: &str, serial: Option<i64>) -> ApplyZone {
+        ApplyZone {
+            name: name.to_owned(),
+            serial,
+        }
+    }
+
+    #[test]
+    fn an_answer_is_taken_whole_or_refused_naming_the_value_but_never_the_secret() {
+        let secret = STANDARD.encode([7u8; 32]);
+        let zones = [zone("b.org", Some(2_026_122_201)), zone("a.org", None)];
+        let Ok(Answer {
+            full: Some(full), ..
+        }) = accept(Some(DIGEST), Some(&key(&secret)), Some(&zones), None)
+        else {
+            panic!("a valid answer is taken whole");
+        };
+        assert_eq!(
+            full.zones,
+            [
+                ("a.org".to_owned(), None),
+                ("b.org".to_owned(), Some(2_026_122_201))
+            ]
+        );
+        assert!(matches!(
+            accept(Some(DIGEST), None, None, Some(DIGEST)),
+            Ok(Answer { full: None, .. })
+        ));
+        let field = |error: KeelError| {
+            assert_eq!(error.key(), ERROR_ANSWER);
+            error.params()["field"].as_str().map(str::to_owned)
+        };
+        assert_eq!(
+            field(refusal(accept(Some(DIGEST), None, None, None))).as_deref(),
+            Some("digest")
+        );
+        assert_eq!(
+            field(refusal(accept(
+                Some("9F2C"),
+                Some(&key(&secret)),
+                Some(&zones),
+                None
+            )))
+            .as_deref(),
+            Some("digest")
+        );
+        for bad in [
+            vec![zone("a.org", None), zone("a.org", None)],
+            vec![zone("A.org", None)],
+            vec![zone("a.org.", None)],
+            vec![zone("a org", None)],
+        ] {
+            let error = refusal(accept(Some(DIGEST), Some(&key(&secret)), Some(&bad), None));
+            assert!(field(error).is_some_and(|path| path.ends_with(".name")));
+        }
+        let serial = [zone("a.org", Some(SERIAL_MAX + 1))];
+        assert_eq!(
+            field(refusal(accept(
+                Some(DIGEST),
+                Some(&key(&secret)),
+                Some(&serial),
+                None
+            )))
+            .as_deref(),
+            Some("zones[0].serial")
+        );
+        let many: Vec<ApplyZone> = (0..=MAX_ZONES)
+            .map(|index| zone(&format!("z{index}.org"), None))
+            .collect();
+        assert_eq!(
+            field(refusal(accept(
+                Some(DIGEST),
+                Some(&key(&secret)),
+                Some(&many),
+                None
+            )))
+            .as_deref(),
+            Some("zones")
+        );
+        let mut other = key(&secret);
+        other.algorithm = "hmac-md5".to_owned();
+        assert_eq!(
+            field(refusal(accept(
+                Some(DIGEST),
+                Some(&other),
+                Some(&zones),
+                None
+            )))
+            .as_deref(),
+            Some("key.algorithm")
+        );
+        let mut named = key(&secret);
+        named.name = "keel-01J9Q3W6B1R8N5X2K4T7M0V9Z3".to_owned();
+        assert_eq!(
+            field(refusal(accept(
+                Some(DIGEST),
+                Some(&named),
+                Some(&zones),
+                None
+            )))
+            .as_deref(),
+            Some("key.name")
+        );
+        for wrong in [
+            STANDARD.encode([7u8; 31]),
+            format!("{secret} "),
+            "!!".repeat(22),
+        ] {
+            let error = refusal(accept(Some(DIGEST), Some(&key(&wrong)), Some(&zones), None));
+            assert!(!error.to_string().contains(&wrong), "{error}");
+            assert_eq!(field(error).as_deref(), Some("key.secret"));
+        }
+    }
+
+    #[test]
+    fn a_refusal_relays_a_plain_key_alone() {
+        assert_eq!(
+            plain_key("dns.secondary.error.link"),
+            "dns.secondary.error.link"
+        );
+        for odd in ["", "Dns.error", "a..b", "a b", "x".repeat(101).as_str()] {
+            assert_eq!(plain_key(odd), ERROR_REFUSED, "{odd:?}");
+        }
+    }
+}

@@ -1,0 +1,740 @@
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+use keel::prelude::*;
+use keel::types::ErrorCode;
+use keel_system::cron::api::Outcome;
+use keel_testkit::{Harness, Reply, Who, tokio};
+
+use crate::secondary::{Primary, Remote, carried, field_error, secret_of};
+use crate::support::{
+    Site, composed, create, data, eventually, job_ends, peered, rows, run_job, serving_as,
+    state_becomes,
+};
+
+const SYNC: &str = "dns.primary.sync";
+const CREATE: &str = "dns.primary.create";
+const EDIT: &str = "dns.primary.edit";
+const GET: &str = "dns.primary.get";
+const DELETE: &str = "dns.primary.delete";
+const REPLICA_CREATE: &str = "dns.replica.create";
+const REPLICA_DELETE: &str = "dns.replica.delete";
+const SECONDARY: &str = "ns2.example.net";
+const NOTIFIED: &str = "198.51.100.7";
+const TRANSFER: &str = "192.0.2.10";
+const MANUAL: &str = "192.0.2.53";
+const SECRET: &str = "BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2";
+const SHORT: &str = "c2hvcnQ=";
+
+struct Copy {
+    primary: Primary,
+    remote: Remote,
+    site: Site,
+    source: String,
+    server: String,
+}
+
+impl Copy {
+    async fn start() -> Self {
+        let primary = Primary::start().await;
+        let site = Site::new();
+        let remote = primary
+            .pair_with(peered(serving_as(&site, SECONDARY)))
+            .await;
+        let server = primary.register(&remote, SECONDARY, NOTIFIED).await;
+        let created = remote
+            .harness
+            .call(
+                Who::Admin,
+                CREATE,
+                json!({ "peer": remote.own, "addresses": [TRANSFER] }),
+            )
+            .await;
+        let source = data(&created)["id"].as_str().expect("an id").to_owned();
+        Self {
+            primary,
+            remote,
+            site,
+            source,
+            server,
+        }
+    }
+
+    fn secondary(&self) -> &Harness {
+        &self.remote.harness
+    }
+
+    async fn sync(&self) {
+        run_job(self.secondary(), SYNC).await;
+    }
+
+    async fn replicas(&self) -> Vec<String> {
+        replicas(self.secondary()).await
+    }
+
+    fn file(&self) -> String {
+        file_of(&self.site, &self.source)
+    }
+
+    fn key(&self) -> String {
+        format!("keel-{}", self.server.to_ascii_lowercase())
+    }
+
+    async fn secret(&self) -> String {
+        secret_of(&self.primary, &self.remote).await
+    }
+
+    async fn expected(&self, names: &[&str]) -> String {
+        let key = self.key();
+        let secret = self.secret().await;
+        let mut text =
+            format!("key \"{key}\" {{ algorithm hmac-sha256; secret \"{secret}\"; }};\n");
+        for name in names {
+            let id = replica_id(self.secondary(), name).await;
+            text.push_str(&statement(name, &id, &[TRANSFER], Some(&key)));
+        }
+        text
+    }
+
+    async fn primary_row(&self, column: &str) -> String {
+        primary_column(self.secondary(), &self.source, column).await
+    }
+
+    async fn finish(self) {
+        self.primary.finish(vec![self.remote]).await;
+    }
+}
+
+async fn primary_column(harness: &Harness, source: &str, column: &str) -> String {
+    rows(
+        harness,
+        &format!("SELECT coalesce({column}::text, '') FROM dns_primary WHERE id = '{source}'"),
+    )
+    .await
+    .remove(0)
+}
+
+fn path_of(site: &Site, source: &str) -> std::path::PathBuf {
+    site.path("named").join(format!(
+        "keel-dns-primary-{}.conf",
+        source.to_ascii_lowercase()
+    ))
+}
+
+fn file_of(site: &Site, source: &str) -> String {
+    fs::read_to_string(path_of(site, source)).unwrap_or_default()
+}
+
+fn include_of(site: &Site, source: &str) -> String {
+    format!("include \"{}\";", path_of(site, source).display())
+}
+
+fn statement(name: &str, id: &str, addresses: &[&str], key: Option<&str>) -> String {
+    let signed = key.map(|key| format!(" key \"{key}\"")).unwrap_or_default();
+    let primaries: String = addresses
+        .iter()
+        .map(|address| format!("{address}{signed}; "))
+        .collect();
+    let notify = key
+        .map(|key| format!("    allow-notify {{ key \"{key}\"; }};\n"))
+        .unwrap_or_default();
+    format!(
+        "zone \"{name}\" {{\n    type secondary;\n    file \"/var/cache/bind/keel-dns-{}.db\";\n    primaries {{ {primaries}}};\n{notify}    allow-transfer {{ none; }};\n    notify no;\n}};\n",
+        id.to_ascii_lowercase()
+    )
+}
+
+async fn replicas(harness: &Harness) -> Vec<String> {
+    rows(
+        harness,
+        "SELECT name || ' ' || state || coalesce(' ' || error, '') FROM dns_replica \
+         ORDER BY name, created_at",
+    )
+    .await
+}
+
+async fn replica_id(harness: &Harness, name: &str) -> String {
+    rows(
+        harness,
+        &format!("SELECT id FROM dns_replica WHERE name = '{name}' AND state <> 'held'"),
+    )
+    .await
+    .remove(0)
+}
+
+async fn manual(harness: &Harness, label: &str) -> String {
+    let created = harness
+        .call(
+            Who::Admin,
+            CREATE,
+            json!({ "label": label, "addresses": [MANUAL] }),
+        )
+        .await;
+    data(&created)["id"].as_str().expect("an id").to_owned()
+}
+
+async fn replica_by_hand(harness: &Harness, primary: &str, name: &str) -> String {
+    let created = harness
+        .call(
+            Who::Admin,
+            REPLICA_CREATE,
+            json!({ "primary": primary, "name": name }),
+        )
+        .await;
+    let id = data(&created)["id"].as_str().expect("an id").to_owned();
+    let sql = format!("SELECT state FROM dns_replica WHERE id = '{id}'");
+    eventually("the replica served", async || {
+        rows(harness, &sql).await == ["active"]
+    })
+    .await;
+    id
+}
+
+fn refused(reply: &Reply, code: ErrorCode, key: &str) {
+    let error = reply.error().unwrap_or_else(|| panic!("{reply:?}"));
+    assert_eq!(error.code, code, "{reply:?}");
+    assert_eq!(error.key, key, "{reply:?}");
+}
+
+async fn events(harness: &Harness) -> Vec<String> {
+    rows(
+        harness,
+        "SELECT type FROM keel_outbox WHERE type LIKE 'dns.replica.%' ORDER BY seq",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_linked_primary_copies_the_zones_its_pull_lists() {
+    let copy = Copy::start().await;
+    let first = copy.primary.zone(Who::A1, "a.org").await;
+    let second = copy.primary.zone(Who::A2, "b.org").await;
+    copy.sync().await;
+
+    assert_eq!(copy.replicas().await, ["a.org active", "b.org active"]);
+    let serials = rows(
+        copy.secondary(),
+        "SELECT serial::text FROM dns_replica ORDER BY name",
+    )
+    .await;
+    let mut pulled = Vec::new();
+    for zone in [&first, &second] {
+        pulled.extend(
+            rows(
+                &copy.primary.harness,
+                &format!("SELECT serial::text FROM dns_zone WHERE id = '{zone}'"),
+            )
+            .await,
+        );
+    }
+    assert_eq!(serials, pulled);
+    assert_eq!(copy.file(), copy.expected(&["a.org", "b.org"]).await);
+    let meta = fs::metadata(path_of(&copy.site, &copy.source)).expect("the file");
+    assert_eq!(meta.permissions().mode() & 0o777, 0o640);
+    let owner = fs::metadata(copy.site.path("owner")).expect("the test user");
+    assert_eq!(meta.gid(), owner.gid());
+    let index = copy.site.index();
+    let lines: Vec<&str> = index.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| *line == include_of(&copy.site, &copy.source))
+        .unwrap_or_else(|| panic!("{index}"));
+    assert!(
+        lines[at - 1].starts_with("primaries \"keel-secondaries\""),
+        "{index}"
+    );
+
+    let secret = copy.secret().await;
+    let shown = copy
+        .secondary()
+        .call(Who::Admin, GET, json!({ "id": copy.source }))
+        .await;
+    let shown = data(&shown);
+    assert_eq!(shown["keyName"], json!(copy.key()));
+    assert_eq!(shown["replicas"], json!(2));
+    assert!(shown["syncedAt"].is_string() && shown["error"].is_null());
+    assert!(!shown.to_string().contains(&secret));
+    assert_eq!(
+        events(copy.secondary()).await,
+        ["dns.replica.created", "dns.replica.created"]
+    );
+    eventually("the audit of the apply", async || {
+        rows(
+            copy.secondary(),
+            "SELECT count(*)::text FROM audit_call WHERE function = 'dns.primary.apply'",
+        )
+        .await
+            != ["0"]
+    })
+    .await;
+    assert_eq!(
+        carried(copy.secondary(), &secret).await,
+        Vec::<String>::new()
+    );
+
+    let digest = copy.primary_row("digest").await;
+    copy.sync().await;
+    assert_eq!(copy.primary_row("digest").await, digest);
+    assert_eq!(events(copy.secondary()).await.len(), 2);
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn an_answer_with_one_invalid_value_changes_nothing() {
+    let copy = Copy::start().await;
+    let kept = copy.primary.zone(Who::A1, "kept.org").await;
+    copy.sync().await;
+    let file = copy.file();
+    let digest = copy.primary_row("digest").await;
+
+    copy.primary.zone(Who::A1, "new.org").await;
+    copy.primary
+        .execute(&format!(
+            "UPDATE dns_zone SET name = 'Upper.org' WHERE id = '{kept}'"
+        ))
+        .await;
+    assert_eq!(job_ends(copy.secondary(), SYNC).await, Outcome::Failed);
+    assert_eq!(copy.replicas().await, ["kept.org active"]);
+    assert_eq!(copy.file(), file);
+    assert_eq!(copy.primary_row("digest").await, digest);
+    assert_eq!(copy.primary_row("error").await, "dns.primary.error.answer");
+    assert_ne!(copy.primary_row("failed_at").await, "");
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn a_replica_named_like_a_local_zone_is_held_and_served_once_the_zone_is_gone() {
+    let copy = Copy::start().await;
+    copy.primary.zone(Who::A1, "shared.org").await;
+    let local = create(copy.secondary(), Who::A2, "shared.org").await;
+    state_becomes(copy.secondary(), &local, "active").await;
+    copy.sync().await;
+
+    assert_eq!(
+        copy.replicas().await,
+        ["shared.org held dns.replica.error.taken"]
+    );
+    assert_eq!(copy.file(), "");
+    assert!(
+        !copy
+            .site
+            .index()
+            .contains(&include_of(&copy.site, &copy.source))
+    );
+
+    let deleted = copy
+        .secondary()
+        .call(Who::A2, "dns.zone.delete", json!({ "ids": [local] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    copy.sync().await;
+    assert_eq!(copy.replicas().await, ["shared.org active"]);
+    assert_eq!(copy.file(), copy.expected(&["shared.org"]).await);
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn a_replica_inside_a_zone_of_another_source_is_held() {
+    let copy = Copy::start().await;
+    copy.primary.zone(Who::A1, "www.local.org").await;
+    copy.primary.zone(Who::A1, "x.manual.org").await;
+    copy.primary.zone(Who::A1, "free.org").await;
+    let local = create(copy.secondary(), Who::A2, "local.org").await;
+    state_becomes(copy.secondary(), &local, "active").await;
+    let other = manual(copy.secondary(), "legacy").await;
+    replica_by_hand(copy.secondary(), &other, "manual.org").await;
+    copy.sync().await;
+
+    assert_eq!(
+        copy.replicas().await,
+        [
+            "free.org active",
+            "manual.org active",
+            "www.local.org held dns.replica.error.inside",
+            "x.manual.org held dns.replica.error.inside"
+        ]
+    );
+    assert_eq!(copy.file(), copy.expected(&["free.org"]).await);
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn of_two_primaries_naming_one_zone_the_first_keeps_it() {
+    let copy = Copy::start().await;
+    copy.primary.zone(Who::A1, "both.org").await;
+    let first = manual(copy.secondary(), "legacy").await;
+    let hand = replica_by_hand(copy.secondary(), &first, "both.org").await;
+    copy.sync().await;
+
+    assert_eq!(
+        copy.replicas().await,
+        ["both.org active", "both.org held dns.replica.error.taken"]
+    );
+    assert_eq!(replica_id(copy.secondary(), "both.org").await, hand);
+    assert_eq!(copy.file(), "");
+    let taken = copy
+        .secondary()
+        .call(
+            Who::Admin,
+            REPLICA_CREATE,
+            json!({ "primary": manual(copy.secondary(), "later").await, "name": "both.org" }),
+        )
+        .await;
+    field_error(
+        &taken,
+        ErrorCode::Validation,
+        "name",
+        "dns.replica.error.taken",
+    );
+
+    let deleted = copy
+        .secondary()
+        .call(Who::Admin, DELETE, json!({ "ids": [first] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    eventually("the file of the first primary removed", async || {
+        !path_of(&copy.site, &first).exists()
+    })
+    .await;
+    copy.sync().await;
+    assert_eq!(copy.replicas().await, ["both.org active"]);
+    assert_eq!(copy.file(), copy.expected(&["both.org"]).await);
+    assert!(!copy.site.index().contains(&include_of(&copy.site, &first)));
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn a_customer_cannot_create_a_zone_named_like_or_inside_a_replica() {
+    let copy = Copy::start().await;
+    copy.primary.zone(Who::A1, "copied.org").await;
+    copy.sync().await;
+    assert_eq!(copy.replicas().await, ["copied.org active"]);
+    let secondary = copy.secondary();
+
+    for func in ["dns.zone.check", "dns.zone.create"] {
+        let same = secondary
+            .call(Who::A1, func, json!({ "name": "Copied.org" }))
+            .await;
+        let error = same.error().unwrap_or_else(|| panic!("{func}: {same:?}"));
+        assert_eq!(
+            error.fields[0].key.as_deref(),
+            Some("dns.zone.error.exists"),
+            "{func}: {same:?}"
+        );
+        let inside = secondary
+            .call(Who::A1, func, json!({ "name": "www.copied.org" }))
+            .await;
+        let error = inside
+            .error()
+            .unwrap_or_else(|| panic!("{func}: {inside:?}"));
+        assert_eq!(
+            error.fields[0].key.as_deref(),
+            Some("dns.zone.error.inside_foreign_zone"),
+            "{func}: {inside:?}"
+        );
+    }
+    for (name, foreign) in [("copied.org", true), ("free.org", false)] {
+        let claimed = secondary
+            .call(Who::A1, "dns.zone.claim", json!({ "name": name }))
+            .await;
+        assert_eq!(data(&claimed)["foreign"], json!(foreign), "{name}");
+    }
+    let a1 = secondary.fixtures().accounts.a1;
+    let handed = secondary
+        .call(
+            Who::Admin,
+            "dns.zone.create",
+            json!({ "name": "www.copied.org", "account": a1 }),
+        )
+        .await;
+    assert_eq!(data(&handed)["accountId"], json!(a1.to_string()));
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn a_zone_gone_from_the_pull_loses_its_replica() {
+    let copy = Copy::start().await;
+    copy.primary.zone(Who::A1, "stays.org").await;
+    let gone = copy.primary.zone(Who::A1, "gone.org").await;
+    copy.sync().await;
+    assert_eq!(
+        copy.replicas().await,
+        ["gone.org active", "stays.org active"]
+    );
+
+    let deleted = copy
+        .primary
+        .harness
+        .call(Who::A1, "dns.zone.delete", json!({ "ids": [gone] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    copy.sync().await;
+    assert_eq!(copy.replicas().await, ["stays.org active"]);
+    assert_eq!(copy.file(), copy.expected(&["stays.org"]).await);
+    assert_eq!(
+        events(copy.secondary()).await,
+        [
+            "dns.replica.created",
+            "dns.replica.created",
+            "dns.replica.deleted"
+        ]
+    );
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn a_primary_that_removed_the_secondary_takes_its_replicas_with_it() {
+    let copy = Copy::start().await;
+    copy.primary.zone(Who::A1, "revoked.org").await;
+    copy.sync().await;
+    assert_eq!(copy.replicas().await, ["revoked.org active"]);
+
+    let deleted = copy
+        .primary
+        .harness
+        .call(
+            Who::Admin,
+            "dns.secondary.delete",
+            json!({ "ids": [copy.server] }),
+        )
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    assert_eq!(job_ends(copy.secondary(), SYNC).await, Outcome::Failed);
+    assert_eq!(copy.replicas().await, Vec::<String>::new());
+    assert!(!path_of(&copy.site, &copy.source).exists());
+    assert!(
+        !copy
+            .site
+            .index()
+            .contains(&include_of(&copy.site, &copy.source))
+    );
+    assert_eq!(copy.primary_row("key_name").await, "");
+    assert_eq!(copy.primary_row("digest").await, "");
+    assert_eq!(
+        copy.primary_row("error").await,
+        "dns.secondary.error.unknown"
+    );
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn a_link_deleted_on_the_secondary_removes_its_primary() {
+    let copy = Copy::start().await;
+    copy.primary.zone(Who::A1, "unlinked.org").await;
+    copy.sync().await;
+    assert_eq!(copy.replicas().await, ["unlinked.org active"]);
+
+    let deleted = copy
+        .secondary()
+        .call(Who::Admin, "peer.delete", json!({ "id": copy.remote.own }))
+        .await;
+    data(&deleted);
+    copy.sync().await;
+    assert_eq!(
+        rows(copy.secondary(), "SELECT count(*)::text FROM dns_primary").await,
+        ["0"]
+    );
+    assert_eq!(copy.replicas().await, Vec::<String>::new());
+    eventually("the file removed", async || {
+        !path_of(&copy.site, &copy.source).exists()
+    })
+    .await;
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn an_unreachable_primary_keeps_its_replicas_served() {
+    let copy = Copy::start().await;
+    copy.primary.zone(Who::A1, "steady.org").await;
+    copy.sync().await;
+    let file = copy.expected(&["steady.org"]).await;
+    assert_eq!(copy.file(), file);
+    let synced = copy.primary_row("synced_at").await;
+
+    let Copy {
+        primary,
+        remote,
+        site,
+        source,
+        ..
+    } = copy;
+    primary.http.stop().await.expect("the primary stops");
+    let secondary = &remote.harness;
+    assert_eq!(job_ends(secondary, SYNC).await, Outcome::Failed);
+    assert_eq!(replicas(secondary).await, ["steady.org active"]);
+    assert_eq!(file_of(&site, &source), file);
+    let column = async |name: &str| primary_column(secondary, &source, name).await;
+    assert_eq!(column("error").await, "dns.primary.error.unreachable");
+    assert_ne!(column("failed_at").await, "");
+    assert_eq!(column("synced_at").await, synced);
+    remote.harness.finish().await;
+    primary.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_replica_file_refused_by_the_check_keeps_the_previous_one() {
+    let copy = Copy::start().await;
+    copy.primary.zone(Who::A1, "kept.example").await;
+    copy.sync().await;
+    let file = copy.file();
+    assert_eq!(file, copy.expected(&["kept.example"]).await);
+
+    copy.primary.zone(Who::A1, "broken.example").await;
+    copy.site.fail_checks(true);
+    copy.sync().await;
+    let line = "zone broken.example/IN: the zone of the test is broken";
+    assert_eq!(
+        copy.replicas().await,
+        [
+            format!("broken.example error {line}"),
+            "kept.example active".to_owned()
+        ]
+    );
+    assert_eq!(copy.file(), file);
+    assert_eq!(copy.primary_row("error").await, line);
+
+    copy.site.fail_checks(false);
+    copy.sync().await;
+    assert_eq!(
+        copy.replicas().await,
+        ["broken.example active", "kept.example active"]
+    );
+    assert_eq!(
+        copy.file(),
+        copy.expected(&["broken.example", "kept.example"]).await
+    );
+    assert_eq!(copy.primary_row("error").await, "");
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn a_manual_primary_serves_the_replicas_an_administrator_adds() {
+    let site = Site::new();
+    let harness = peered(composed(&site)).boot().await;
+    let attempt = |algorithm: &str, secret: &str| {
+        json!({
+            "label": "legacy",
+            "addresses": [MANUAL, "2001:db8::53"],
+            "key": { "name": "Transfer.Example.NET", "algorithm": algorithm, "secret": secret },
+        })
+    };
+    let short = harness
+        .call(Who::Admin, CREATE, attempt("hmac-sha512", SHORT))
+        .await;
+    field_error(
+        &short,
+        ErrorCode::Validation,
+        "key.secret",
+        "dns.primary.error.secret",
+    );
+    assert!(!format!("{short:?}").contains(SHORT), "{short:?}");
+    let md5 = harness
+        .call(Who::Admin, CREATE, attempt("hmac-md5", SECRET))
+        .await;
+    field_error(
+        &md5,
+        ErrorCode::Validation,
+        "key.algorithm",
+        "dns.primary.error.algorithm",
+    );
+    let created = harness
+        .call(Who::Admin, CREATE, attempt("hmac-sha512", SECRET))
+        .await;
+    let shown = data(&created);
+    assert_eq!(shown["keyName"], json!("transfer.example.net"));
+    assert_eq!(shown["keyAlgorithm"], json!("hmac-sha512"));
+    assert!(!shown.to_string().contains(SECRET));
+    let source = shown["id"].as_str().expect("an id").to_owned();
+
+    let replica = replica_by_hand(&harness, &source, "Legacy.Example").await;
+    assert_eq!(replicas(&harness).await, ["legacy.example active"]);
+    let key = "transfer.example.net";
+    assert_eq!(
+        file_of(&site, &source),
+        format!("key \"{key}\" {{ algorithm hmac-sha512; secret \"{SECRET}\"; }};\n")
+            + &statement(
+                "legacy.example",
+                &replica,
+                &[MANUAL, "2001:db8::53"],
+                Some(key)
+            )
+    );
+    assert!(site.index().contains(&include_of(&site, &source)));
+    eventually("the audit of the creation", async || {
+        rows(
+            &harness,
+            "SELECT count(*)::text FROM audit_call WHERE function = 'dns.primary.create'",
+        )
+        .await
+            != ["0"]
+    })
+    .await;
+    assert_eq!(carried(&harness, SECRET).await, Vec::<String>::new());
+    assert_eq!(carried(&harness, SHORT).await, Vec::<String>::new());
+
+    let deleted = harness
+        .call(Who::Admin, REPLICA_DELETE, json!({ "ids": [replica] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    eventually("the file removed after the index", async || {
+        !path_of(&site, &source).exists()
+    })
+    .await;
+    assert!(!site.index().contains(&include_of(&site, &source)));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_linked_primary_refuses_a_replica_by_hand() {
+    let copy = Copy::start().await;
+    copy.primary.zone(Who::A1, "pulled.org").await;
+    copy.sync().await;
+    let secondary = copy.secondary();
+    let pulled = replica_id(secondary, "pulled.org").await;
+
+    let added = secondary
+        .call(
+            Who::Admin,
+            REPLICA_CREATE,
+            json!({ "primary": copy.source, "name": "hand.org" }),
+        )
+        .await;
+    refused(&added, ErrorCode::Conflict, "dns.replica.error.linked");
+    let removed = secondary
+        .call(Who::Admin, REPLICA_DELETE, json!({ "ids": [pulled] }))
+        .await;
+    refused(&removed, ErrorCode::Conflict, "dns.replica.error.linked");
+    let keyed = secondary
+        .call(
+            Who::Admin,
+            EDIT,
+            json!({
+                "id": copy.source,
+                "label": "edge",
+                "addresses": [TRANSFER],
+                "key": { "name": "transfer.example.net", "algorithm": "hmac-sha256", "secret": SECRET },
+            }),
+        )
+        .await;
+    field_error(
+        &keyed,
+        ErrorCode::Validation,
+        "key",
+        "dns.primary.error.linked",
+    );
+    let twice = secondary
+        .call(
+            Who::Admin,
+            CREATE,
+            json!({ "peer": copy.remote.own, "addresses": [TRANSFER] }),
+        )
+        .await;
+    field_error(
+        &twice,
+        ErrorCode::Validation,
+        "peer",
+        "dns.primary.error.exists",
+    );
+    assert_eq!(copy.replicas().await, ["pulled.org active"]);
+    copy.finish().await;
+}

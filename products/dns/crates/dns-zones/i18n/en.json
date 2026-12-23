@@ -5,6 +5,91 @@
         "template": "The stored default template {template} of the account {account} is not an identifier"
       }
     },
+    "primary": {
+      "action": {
+        "create": "New server",
+        "delete": "Delete",
+        "edit": "Edit",
+        "sync": "Sync now"
+      },
+      "addresses": "Transfer addresses",
+      "column": {
+        "addresses": "Addresses",
+        "createdAt": "Added",
+        "error": "Error",
+        "label": "Name",
+        "replicas": "Zones",
+        "syncedAt": "Synced",
+        "url": "Link"
+      },
+      "create": {
+        "title": "New primary server"
+      },
+      "edit": {
+        "title": "Primary server"
+      },
+      "empty": "No primary servers yet",
+      "error": {
+        "address": "The address {address} cannot be transferred from: it is unspecified, loopback, multicast, broadcast or repeated",
+        "addresses": "A primary server without a link needs one to eight addresses to transfer from",
+        "algorithm": "The algorithm {algorithm} is neither hmac-sha256 nor hmac-sha512",
+        "answer": "The primary server answered outside the contract at {field}",
+        "client": "The call to the primary server could not be prepared: {reason}",
+        "exists": "The link {peer} already has a primary server",
+        "key_name": "The key name {name} is not a domain name or another primary server uses it",
+        "label": "The name is empty, longer than 100 characters or holds a control character",
+        "linked": "A primary server with a link takes its key from the link",
+        "peer": "The link {peer} is gone or does not offer dns",
+        "refused": "The primary server refused the sync with {key}",
+        "secret": "The secret is not base64 of 16 to 64 bytes",
+        "stored": "The stored primary server {id} is not well formed",
+        "unreachable": "The primary server {url} could not be reached: {reason}",
+        "unresolved": "The name {name} resolves to no address a transfer can come from"
+      },
+      "label": "Name",
+      "list": {
+        "title": "Primary servers"
+      },
+      "peer": "Link"
+    },
+    "replica": {
+      "action": {
+        "create": "New zone",
+        "delete": "Delete"
+      },
+      "column": {
+        "error": "Error",
+        "label": "Primary server",
+        "loaded": "Loaded serial",
+        "name": "Zone",
+        "serial": "Serial",
+        "state": "State",
+        "updatedAt": "Updated"
+      },
+      "create": {
+        "title": "New secondary zone"
+      },
+      "empty": "No secondary zones yet",
+      "error": {
+        "exists": "The primary server already serves the zone {name}",
+        "inside": "The zone lies inside a zone of another source",
+        "linked": "The zones of a primary server with a link come from its link alone",
+        "name": "The name {name} is not a domain name in lower case",
+        "stored": "The stored secondary zone {id} is not well formed",
+        "taken": "A zone or a secondary zone of another primary server has this name"
+      },
+      "list": {
+        "title": "Secondary zones"
+      },
+      "name": "Zone name",
+      "primary": "Primary server",
+      "state": {
+        "active": "Active",
+        "error": "Error",
+        "held": "Waiting: the name is taken",
+        "pending": "Pending"
+      }
+    },
     "report": {
       "account": "Account",
       "band": {

@@ -1,0 +1,201 @@
+{
+  "keel": 1,
+  "name": "dns.primary.create",
+  "module": "dns",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "feature": "dns.secondary"
+  },
+  "params": {
+    "title": "PrimaryCreate",
+    "type": "object",
+    "properties": {
+      "peer": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "options": "dns.primary.peers"
+        },
+        "x-ui": {
+          "control": "select"
+        }
+      },
+      "label": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "addresses": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 8,
+        "default": [],
+        "x-keel": {
+          "check": "ip"
+        },
+        "x-ui": {
+          "control": "tags"
+        }
+      },
+      "key": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PrimaryKey"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "PrimaryKey": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 253
+          },
+          "algorithm": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "secret": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "x-keel": {
+              "secret": true
+            }
+          }
+        },
+        "required": [
+          "name",
+          "algorithm",
+          "secret"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "Primary",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "peer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "url": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "addresses": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "keyName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "keyAlgorithm": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "replicas": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "held": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "syncedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "failedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "label",
+      "addresses",
+      "replicas",
+      "held",
+      "createdAt",
+      "updatedAt"
+    ]
+  },
+  "ui": {
+    "title": "dns.primary.create.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "peer",
+          "label",
+          "addresses"
+        ]
+      }
+    ]
+  }
+}

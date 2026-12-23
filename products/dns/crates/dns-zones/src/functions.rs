@@ -13,7 +13,7 @@ use crate::api::{Expansion, RecordSeed, ZoneTemplates};
 use crate::changes::{bump, first_serial};
 use crate::history::LOG;
 use crate::provider::DnsProvider;
-use crate::{EXISTS, LIMIT, account, switch, zone};
+use crate::{EXISTS, LIMIT, account, replica, switch, zone};
 
 const READ: &str = "dns.zone.read";
 const MANAGE: &str = "dns.zone.manage";
@@ -31,14 +31,21 @@ const CLAIM: &str = "dns.zone.claim";
 const CHECK: &str = "dns.zone.check";
 const NAME_MAX: u32 = 253;
 const MAX_OPTIONS: u32 = 100;
-const OWNERS: &str = "SELECT DISTINCT account_id FROM dns_zone WHERE name = ANY($1)";
-const OUTSIDE_TREE: &str = "SELECT 1 FROM dns_zone z WHERE z.name = ANY($1) AND z.account_id <> $2 \
+const OWNERS: &str = "SELECT DISTINCT z.account_id FROM (SELECT name, account_id FROM dns_zone \
+    UNION ALL SELECT name, $2::text FROM dns_replica WHERE state <> 'held') z WHERE z.name = ANY($1)";
+const OUTSIDE_TREE: &str = "SELECT 1 FROM (SELECT name, account_id FROM dns_zone \
+    UNION ALL SELECT name, $3::text FROM dns_replica WHERE state <> 'held') z \
+    WHERE z.name = ANY($1) AND z.account_id <> $2 \
     AND NOT EXISTS (SELECT 1 FROM keel_account me JOIN keel_account up ON me.path LIKE up.path || '%' \
     WHERE me.id = $2 AND up.id = z.account_id) LIMIT 1";
-const NOT_HANDED_OUT: &str = "SELECT 1 FROM dns_zone z WHERE z.name = ANY($1) AND z.account_id <> $2 \
+const NOT_HANDED_OUT: &str = "SELECT 1 FROM (SELECT name, account_id FROM dns_zone \
+    UNION ALL SELECT name, $3::text FROM dns_replica WHERE state <> 'held') z \
+    WHERE z.name = ANY($1) AND z.account_id <> $2 \
     AND NOT EXISTS (SELECT 1 FROM keel_account me JOIN keel_account up ON me.path LIKE up.path || '%' \
     WHERE me.id = $2 AND up.id = z.account_id AND up.path <> '/') LIMIT 1";
-const COVERING: &str = "SELECT 1 FROM dns_zone z WHERE z.name = ANY($1) AND (z.account_id = $2 \
+const COVERING: &str = "SELECT 1 FROM (SELECT name, account_id FROM dns_zone \
+    UNION ALL SELECT name, $4::text FROM dns_replica WHERE state <> 'held') z \
+    WHERE z.name = ANY($1) AND (z.account_id = $2 \
     OR (z.name <> $3 AND EXISTS (SELECT 1 FROM keel_account me JOIN keel_account up \
     ON me.path LIKE up.path || '%' WHERE me.id = $2 AND up.id = z.account_id AND up.id <> me.id \
     AND up.path <> '/'))) LIMIT 1";
@@ -257,7 +264,7 @@ pub(crate) fn claim() -> FunctionDef {
                 .query_all(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     OWNERS,
-                    [enclosing.clone().into()],
+                    [enclosing.clone().into(), root().into()],
                 ))
                 .await?;
             let mut foreign = false;
@@ -274,6 +281,7 @@ pub(crate) fn claim() -> FunctionDef {
                         enclosing.clone().into(),
                         account.clone().into(),
                         name.into(),
+                        root().into(),
                     ],
                 ))
                 .await?
@@ -283,7 +291,7 @@ pub(crate) fn claim() -> FunctionDef {
                 .query_one(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     OUTSIDE_TREE,
-                    [enclosing.into(), account.into()],
+                    [enclosing.into(), account.into(), root().into()],
                 ))
                 .await?
                 .is_some();
@@ -416,6 +424,7 @@ pub(crate) fn create() -> FunctionDef {
             let tx = call.tx()?;
             let account = call.resolve_account(params.account).await?;
             let name = params.name.to_ascii_lowercase();
+            replica::lock_names(tx, std::slice::from_ref(&name)).await?;
             refuse_taken(tx, &name).await?;
             refuse_inside_foreign(&call, tx, &name, account).await?;
             let template = match params.template {
@@ -611,12 +620,12 @@ async fn refuse_taken<C: ConnectionTrait>(db: &C, name: &str) -> Result<()> {
         .filter(zone::Column::Name.eq(name))
         .one(db)
         .await?;
-    match taken {
-        Some(_) => Err(KeelError::conflict(EXISTS)
+    if taken.is_some() || replica::serves(db, name).await? {
+        return Err(KeelError::conflict(EXISTS)
             .field("name")
-            .param("name", name)),
-        None => Ok(()),
+            .param("name", name));
     }
+    Ok(())
 }
 
 fn parents(name: &str) -> Vec<String> {
@@ -638,7 +647,11 @@ async fn refuse_inside_foreign<P, C: ConnectionTrait>(
         .query_one(Statement::from_sql_and_values(
             DbBackend::Postgres,
             NOT_HANDED_OUT,
-            [parents(name).into(), account.to_string().into()],
+            [
+                parents(name).into(),
+                account.to_string().into(),
+                root().into(),
+            ],
         ))
         .await?;
     match foreign {
@@ -654,6 +667,10 @@ async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<zone::Model> {
         .one(db)
         .await?
         .ok_or_else(not_found)
+}
+
+fn root() -> String {
+    Id::ROOT_ACCOUNT.to_string()
 }
 
 fn not_found() -> KeelError {

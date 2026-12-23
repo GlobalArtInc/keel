@@ -45,8 +45,10 @@ impl Site {
         site.stub(
             "named-checkconf",
             &format!(
-                "echo \"$@\" >> {calls}\nif [ -f {flag} ]; then echo \"zone kept.example/IN: loaded serial 1\"; echo \"zone broken.example/IN: the zone of the test is broken\" >&2; exit 1; fi\nexit 0",
+                "echo \"$@\" >> {calls}\nif [ -f {leak} ]; then cat {named}/keel-dns-key-*.conf >&2; exit 1; fi\nif [ -f {flag} ]; then echo \"zone kept.example/IN: loaded serial 1\"; echo \"zone broken.example/IN: the zone of the test is broken\" >&2; exit 1; fi\nexit 0",
                 calls = site.path("named-checkconf.calls").display(),
+                leak = site.path("leak").display(),
+                named = site.path("named").display(),
                 flag = site.path("broken").display(),
             ),
         );
@@ -145,6 +147,15 @@ impl Site {
 
     pub(crate) fn read(&self, name: &str) -> String {
         fs::read_to_string(self.path(name)).unwrap_or_default()
+    }
+
+    pub(crate) fn leak_keys(&self, leak: bool) {
+        let flag = self.path("leak");
+        if leak {
+            fs::write(flag, "").expect("the flag");
+        } else {
+            fs::remove_file(flag).expect("the flag is removed");
+        }
     }
 
     pub(crate) fn fail_checks(&self, broken: bool) {

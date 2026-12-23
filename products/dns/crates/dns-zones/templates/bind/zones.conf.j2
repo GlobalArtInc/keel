@@ -3,6 +3,9 @@ include "{{ key.file }}";
 {% endfor -%}
 acl "{{ list }}" { {% for key in keys %}key "{{ key.name }}"; {% else %}none; {% endfor %}};
 primaries "{{ list }}" { {% for target in notify %}{{ target.address }} key "{{ target.key }}"; {% endfor %}};
+{% for primary in primaries -%}
+include "{{ primary }}";
+{% endfor -%}
 {% for include in includes -%}
 include "{{ include }}";
 {% endfor -%}

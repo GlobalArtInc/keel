@@ -2,6 +2,7 @@ mod backup;
 mod editions;
 mod history;
 mod records;
+mod replicas;
 mod report;
 mod secondary;
 mod stats;

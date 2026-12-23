@@ -11,7 +11,12 @@ repository.workspace = true
 [dependencies]
 base64 = { workspace = true }
 keel = { workspace = true }
+keel-client = { workspace = true }
 keel-host = { workspace = true }
 keel-system = { workspace = true, features = ["cron", "notify"] }
 rand = { workspace = true }
 sha2 = { workspace = true }
+
+[dev-dependencies]
+minijinja = { workspace = true }
+proptest = { workspace = true }

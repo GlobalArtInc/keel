@@ -115,6 +115,13 @@
           "icon": "globe"
         },
         {
+          "path": "dns/replicas",
+          "label": "dns.replica.list.title",
+          "func": "dns.replica.list",
+          "kind": "list",
+          "icon": "copy"
+        },
+        {
           "path": "dns/templates",
           "label": "dns.template.list.title",
           "func": "dns.template.list",
@@ -134,6 +141,13 @@
           "func": "dns.secondary.list",
           "kind": "list",
           "icon": "server"
+        },
+        {
+          "path": "dns/primaries",
+          "label": "dns.primary.list.title",
+          "func": "dns.primary.list",
+          "kind": "list",
+          "icon": "download"
         }
       ]
     },

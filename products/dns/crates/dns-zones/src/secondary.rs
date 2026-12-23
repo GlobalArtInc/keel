@@ -39,8 +39,8 @@ const MAX_BEHIND: usize = 100;
 const MAX_OPTIONS: u32 = 100;
 const TTL_MIN: u32 = 60;
 const TTL_MAX: u32 = 86_400;
-const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
-const NOTIFY_PORT: u16 = 53;
+pub(crate) const RESOLVE_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const NOTIFY_PORT: u16 = 53;
 const ERROR_PEER: &str = "dns.secondary.error.peer";
 const ERROR_EXISTS: &str = "dns.secondary.error.exists";
 const ERROR_NAMESERVER: &str = "dns.secondary.error.nameserver";
@@ -551,41 +551,48 @@ pub(crate) fn peers() -> FunctionDef {
         .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
-            let query = call.params();
-            let limit = query.limit.clamp(1, MAX_OPTIONS) as usize;
-            let Ok(links) = call.require::<dyn PeerLinks>() else {
-                return Ok(Choices::default());
-            };
             let taken: HashSet<String> = row::Entity::find()
                 .all(call.db())
                 .await?
                 .into_iter()
                 .map(|row| row.peer_id)
                 .collect();
-            let search = query.search.to_lowercase();
-            let mut free: Vec<Choice> = links
-                .listed(call.db())
-                .await?
-                .into_iter()
-                .filter(|link| link.products.iter().any(|product| product == PRODUCT))
-                .map(|link| {
-                    let label = link.url.unwrap_or_else(|| link.instance.to_string());
-                    Choice::new(link.id.to_string(), label)
-                })
-                .filter(|choice| !taken.contains(&choice.value))
-                .filter(|choice| {
-                    query
-                        .cursor
-                        .as_deref()
-                        .is_none_or(|cursor| choice.value.as_str() > cursor)
-                })
-                .filter(|choice| choice.label.to_lowercase().contains(&search))
-                .collect();
-            free.sort_by(|one, other| one.value.cmp(&other.value));
-            let more = free.len() > limit;
-            free.truncate(limit);
-            Ok(Choices { data: free, more })
+            free_links(&call, &taken).await
         })
+}
+
+pub(crate) async fn free_links(
+    call: &Call<OptionsQuery>,
+    taken: &HashSet<String>,
+) -> Result<Choices> {
+    let query = call.params();
+    let limit = query.limit.clamp(1, MAX_OPTIONS) as usize;
+    let Ok(links) = call.require::<dyn PeerLinks>() else {
+        return Ok(Choices::default());
+    };
+    let search = query.search.to_lowercase();
+    let mut free: Vec<Choice> = links
+        .listed(call.db())
+        .await?
+        .into_iter()
+        .filter(|link| link.products.iter().any(|product| product == PRODUCT))
+        .map(|link| {
+            let label = link.url.unwrap_or_else(|| link.instance.to_string());
+            Choice::new(link.id.to_string(), label)
+        })
+        .filter(|choice| !taken.contains(&choice.value))
+        .filter(|choice| {
+            query
+                .cursor
+                .as_deref()
+                .is_none_or(|cursor| choice.value.as_str() > cursor)
+        })
+        .filter(|choice| choice.label.to_lowercase().contains(&search))
+        .collect();
+    free.sort_by(|one, other| one.value.cmp(&other.value));
+    let more = free.len() > limit;
+    free.truncate(limit);
+    Ok(Choices { data: free, more })
 }
 
 pub(crate) async fn resolve(call: Call<Value>) -> Result<Before> {
@@ -640,6 +647,9 @@ pub(crate) async fn drop_unlinked(
     links: Option<&dyn PeerLinks>,
     now: DateTime<Utc>,
 ) -> Result<()> {
+    let Some(links) = links else {
+        return Ok(());
+    };
     let active = row::Entity::find()
         .filter(row::Column::State.eq(ACTIVE))
         .all(db)
@@ -647,15 +657,12 @@ pub(crate) async fn drop_unlinked(
     if active.is_empty() {
         return Ok(());
     }
-    let live: HashSet<String> = match links {
-        Some(links) => links
-            .listed(db)
-            .await?
-            .into_iter()
-            .map(|link| link.id.to_string())
-            .collect(),
-        None => HashSet::new(),
-    };
+    let live: HashSet<String> = links
+        .listed(db)
+        .await?
+        .into_iter()
+        .map(|link| link.id.to_string())
+        .collect();
     for row in active.iter().filter(|row| !live.contains(&row.peer_id)) {
         revoke(db, &row.id, now).await?;
     }
@@ -817,7 +824,7 @@ fn addresses(nameserver: &str, given: &[String]) -> Result<Vec<String>> {
     Ok(kept.iter().map(ToString::to_string).collect())
 }
 
-fn usable(address: IpAddr) -> bool {
+pub(crate) fn usable(address: IpAddr) -> bool {
     let address = address.to_canonical();
     let broadcast = matches!(address, IpAddr::V4(v4) if v4.is_broadcast());
     !(address.is_unspecified() || address.is_loopback() || address.is_multicast() || broadcast)

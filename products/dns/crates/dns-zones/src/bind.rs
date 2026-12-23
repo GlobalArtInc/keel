@@ -9,27 +9,30 @@ use keel::sdk::sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Statement,
 };
-use keel::sdk::system::{PeerLinks, SecretCipher};
+use keel::sdk::system::{Features, PeerLinks, SecretCipher};
 use keel::sdk::tokio;
 use keel::sdk::tokio::sync::Mutex;
 use keel_host::api::{Dest, Host, HostExecutor, Origin};
 
 use crate::api::{RecordLine, ZoneRecords};
 use crate::config::DnsConfig;
+use crate::primary::{self, Source};
 use crate::provider::DnsProvider;
 use crate::secondary::{self, Server};
 use crate::transfer::Transfers;
 use crate::tsig::{ALGORITHM, TsigSecret};
-use crate::{PRODUCT, history, zone};
+use crate::{PRODUCT, history, replica, zone};
 
 pub(crate) const ZONE_TEMPLATE: &str = "bind/zone.j2";
 pub(crate) const INCLUDE_TEMPLATE: &str = "bind/zone.conf.j2";
 pub(crate) const INDEX_TEMPLATE: &str = "bind/zones.conf.j2";
 pub(crate) const KEY_TEMPLATE: &str = "bind/key.conf.j2";
+pub(crate) const PRIMARY_TEMPLATE: &str = "bind/replicas.conf.j2";
 pub(crate) const ZONE_TEXT: &str = include_str!("../templates/bind/zone.j2");
 pub(crate) const INCLUDE_TEXT: &str = include_str!("../templates/bind/zone.conf.j2");
 pub(crate) const INDEX_TEXT: &str = include_str!("../templates/bind/zones.conf.j2");
 pub(crate) const KEY_TEXT: &str = include_str!("../templates/bind/key.conf.j2");
+pub(crate) const PRIMARY_TEXT: &str = include_str!("../templates/bind/replicas.conf.j2");
 pub(crate) const CHECK: &str = "named.check";
 const SECONDARIES: &str = "keel-secondaries";
 
@@ -45,6 +48,15 @@ const NOT_STARTED: &str = "dns.zone.error.not_started";
 const BACKUP_FAILED: &str = "dns.zone.error.backup";
 const HOLD: &str = "UPDATE dns_zone SET updated_at = $3 \
      WHERE id = $1 AND serial = $2 AND state = 'pending'";
+const LOADED: &str = "/IN: loaded serial ";
+const SERVED: &str = "UPDATE dns_replica SET state = 'active', error = NULL, updated_at = $2 \
+     WHERE id = ANY($1) AND state IN ('pending', 'error')";
+const REFUSED: &str = "UPDATE dns_replica r SET state = 'error', error = f.error, updated_at = $3 \
+     FROM unnest($1::text[], $2::text[]) AS f(id, error) \
+     WHERE r.id = f.id AND r.state IN ('pending', 'error')";
+const BLAMED: &str = "UPDATE dns_primary SET error = $2 WHERE id = $1";
+const CLEARED: &str = "UPDATE dns_primary SET error = NULL \
+     WHERE error IS NOT NULL AND failed_at IS NULL AND NOT (id = ANY($1))";
 
 struct Attached {
     host: Arc<dyn HostExecutor>,
@@ -52,6 +64,7 @@ struct Attached {
     records: Option<Arc<dyn ZoneRecords>>,
     cipher: Arc<dyn SecretCipher>,
     links: Option<Arc<dyn PeerLinks>>,
+    features: Option<Arc<dyn Features>>,
 }
 
 pub(crate) struct Seams {
@@ -60,6 +73,7 @@ pub(crate) struct Seams {
     pub(crate) records: Option<Arc<dyn ZoneRecords>>,
     pub(crate) cipher: Arc<dyn SecretCipher>,
     pub(crate) links: Option<Arc<dyn PeerLinks>>,
+    pub(crate) features: Option<Arc<dyn Features>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +111,7 @@ impl BindProvider {
             records: seams.records,
             cipher: seams.cipher,
             links: seams.links,
+            features: seams.features,
         });
     }
 
@@ -108,6 +123,62 @@ impl BindProvider {
 
     pub(crate) fn links(&self) -> Result<Option<&dyn PeerLinks>> {
         Ok(self.attached()?.links.as_deref())
+    }
+
+    pub(crate) fn allows(&self, feature: &str) -> Result<bool> {
+        Ok(self
+            .attached()?
+            .features
+            .as_ref()
+            .is_some_and(|features| features.allows(feature)))
+    }
+
+    pub(crate) async fn settle_replicas(
+        &self,
+        db: &Db,
+        request_id: &str,
+        at: DateTime<Utc>,
+        removed: &[String],
+    ) -> Result<()> {
+        self.replicas_as(db, Origin::installation(PRODUCT, request_id), at, removed)
+            .await
+    }
+
+    pub(crate) async fn settle_replicas_after(
+        &self,
+        ctx: &AfterContext,
+        at: DateTime<Utc>,
+        removed: &[String],
+    ) -> Result<()> {
+        self.replicas_as(ctx.db()?, origin(ctx), at, removed).await
+    }
+
+    pub(crate) async fn settle_replicas_for(
+        &self,
+        db: &Db,
+        principal: &Principal,
+        request_id: &str,
+        at: DateTime<Utc>,
+        removed: &[String],
+    ) -> Result<()> {
+        let origin = Origin::new(PRODUCT, principal, request_id);
+        self.replicas_as(db, origin, at, removed).await
+    }
+
+    async fn replicas_as(
+        &self,
+        db: &Db,
+        origin: Origin,
+        at: DateTime<Utc>,
+        removed: &[String],
+    ) -> Result<()> {
+        let _turn = self.turn.lock().await;
+        let attached = self.attached()?;
+        let host = attached.host.on(origin);
+        let sources = primary::sources(db, attached.cipher.as_ref()).await?;
+        replicas(attached, &host, db, &sources, at, removed)
+            .await
+            .map_err(|error| masked(&sources, error))
     }
 
     pub(crate) async fn transfers(&self, db: &Db) -> Result<Transfers> {
@@ -298,7 +369,7 @@ async fn settle(attached: &Attached, host: &Host<'_>, db: &Db, servers: &[Server
     for server in &active {
         key_file(attached, host, server).await?;
     }
-    index(host, &attached.config, db, None, &active).await?;
+    index(host, &attached.config, db, None, &active, &[]).await?;
     for server in removing {
         host.fs()
             .remove(&Dest::new(NAMED_ROOT, &server.key.file()), false)
@@ -380,7 +451,7 @@ async fn publish(
         .reload(SERVICE)
         .apply()
         .await?;
-    index(host, config, db, Some(&zone.id), active).await
+    index(host, config, db, Some(&zone.id), active, &[]).await
 }
 
 async fn index(
@@ -389,7 +460,13 @@ async fn index(
     db: &Db,
     current: Option<&str>,
     active: &[&Server],
+    also: &[&str],
 ) -> Result<()> {
+    let primaries: Vec<String> = primary::included(db, also)
+        .await?
+        .iter()
+        .map(|id| config.include_path(&primary::file_of(id)))
+        .collect();
     let includes: Vec<String> = served_names(db, current, false)
         .await?
         .iter()
@@ -417,6 +494,7 @@ async fn index(
             "list": SECONDARIES,
             "keys": keys,
             "notify": notify,
+            "primaries": primaries,
             "includes": includes,
         }))
         .dest(NAMED_ROOT, INDEX)
@@ -483,19 +561,173 @@ async fn hold(db: &Db, zone: &zone::Model, at: DateTime<Utc>) -> Result<()> {
 }
 
 fn named(error: &KeelError, zone: &zone::Model) -> Option<String> {
-    let marks = [zone.name.clone(), zone.file(), zone.include()];
+    lines_about(error, &[zone.name.clone(), zone.file(), zone.include()])
+}
+
+fn lines_about(error: &KeelError, marks: &[String]) -> Option<String> {
     let lines = error
         .params()
         .get("detail")
         .and_then(Value::as_str)
         .map(|text| {
             text.lines()
+                .filter(|line| !line.contains(LOADED))
                 .filter(|line| marks.iter().any(|mark| mentions(line, mark)))
                 .collect::<Vec<_>>()
                 .join("\n")
         })
         .unwrap_or_default();
     (!lines.is_empty()).then_some(lines)
+}
+
+async fn replicas(
+    attached: &Attached,
+    host: &Host<'_>,
+    db: &Db,
+    sources: &[Source],
+    at: DateTime<Utc>,
+    removed: &[String],
+) -> Result<()> {
+    let mut blamed = Vec::new();
+    let mut trials = Vec::new();
+    let mut emptied = Vec::new();
+    for source in sources {
+        if source.zones.is_empty() {
+            emptied.push(source.id.clone());
+            continue;
+        }
+        match primary_file(attached, host, source).await {
+            Ok(()) if source.served => served(db, source, at).await?,
+            Ok(()) => trials.push(source),
+            Err(error) => blamed.push(refuse(db, source, masked(sources, error), at).await?),
+        }
+    }
+    let servers = secondary::servers(db).await?;
+    settle(attached, host, db, &servers).await?;
+    let active: Vec<&Server> = servers.iter().filter(|server| server.active).collect();
+    for id in removed.iter().chain(&emptied) {
+        remove_primary(host, id).await?;
+    }
+    for source in trials {
+        match index(host, &attached.config, db, None, &active, &[&source.id]).await {
+            Ok(()) => served(db, source, at).await?,
+            Err(error) => blamed.push(refuse(db, source, masked(sources, error), at).await?),
+        }
+    }
+    index(host, &attached.config, db, None, &active, &[]).await?;
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        CLEARED,
+        [blamed.into()],
+    ))
+    .await?;
+    Ok(())
+}
+
+pub(crate) fn primary_vars(config: &DnsConfig, source: &Source) -> Value {
+    let key = source.key.as_ref().map(|key| {
+        json!({
+            "name": key.name,
+            "algorithm": key.algorithm.as_str(),
+            "secret": key.secret.text(),
+        })
+    });
+    let addresses: Vec<String> = source.addresses.iter().map(ToString::to_string).collect();
+    let zones: Vec<Value> = source
+        .zones
+        .iter()
+        .map(|zone| {
+            json!({
+                "name": zone.name,
+                "file": config.replica_path(&replica::file_of(&zone.id)),
+            })
+        })
+        .collect();
+    json!({ "key": key, "addresses": addresses, "zones": zones })
+}
+
+async fn primary_file(attached: &Attached, host: &Host<'_>, source: &Source) -> Result<()> {
+    host.template(PRIMARY_TEMPLATE)
+        .vars(&primary_vars(&attached.config, source))
+        .dest(NAMED_ROOT, &source.file())
+        .mode(KEY_MODE)
+        .owner(KEY_OWNER)
+        .group(KEY_GROUP)
+        .validate(CHECK)
+        .reload(SERVICE)
+        .apply()
+        .await
+        .map(drop)
+}
+
+fn masked(sources: &[Source], error: KeelError) -> KeelError {
+    sources
+        .iter()
+        .filter_map(|source| source.key.as_ref())
+        .fold(error, |error, key| key.secret.redact(error))
+}
+
+fn blame(error: &KeelError, source: &Source) -> Option<String> {
+    let mut marks = vec![source.file()];
+    marks.extend(source.zones.iter().map(|zone| zone.name.clone()));
+    lines_about(error, &marks)
+}
+
+async fn remove_primary(host: &Host<'_>, id: &str) -> Result<()> {
+    host.fs()
+        .remove(&Dest::new(NAMED_ROOT, &primary::file_of(id)), false)
+        .await
+        .map(drop)
+}
+
+async fn served(db: &Db, source: &Source, at: DateTime<Utc>) -> Result<()> {
+    let ids: Vec<String> = source.zones.iter().map(|zone| zone.id.clone()).collect();
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        SERVED,
+        [ids.into(), at.into()],
+    ))
+    .await?;
+    Ok(())
+}
+
+async fn refuse(db: &Db, source: &Source, error: KeelError, at: DateTime<Utc>) -> Result<String> {
+    let Some(detail) = blame(&error, source) else {
+        return Err(error);
+    };
+    refused(db, source, &error, &detail, at).await?;
+    Ok(source.id.clone())
+}
+
+async fn refused(
+    db: &Db,
+    source: &Source,
+    error: &KeelError,
+    detail: &str,
+    at: DateTime<Utc>,
+) -> Result<()> {
+    let (ids, errors): (Vec<String>, Vec<String>) = source
+        .zones
+        .iter()
+        .map(|zone| {
+            let text = lines_about(error, std::slice::from_ref(&zone.name))
+                .unwrap_or_else(|| error.key().to_owned());
+            (zone.id.clone(), text)
+        })
+        .unzip();
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        REFUSED,
+        [ids.into(), errors.into(), at.into()],
+    ))
+    .await?;
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        BLAMED,
+        [source.id.as_str().into(), detail.into()],
+    ))
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -555,6 +787,7 @@ mod tests {
             "/var/lib/keel/zones/keel-dns-a.org.zone:5: unknown RR type 'FOO'",
             "zone a.org/IN: loading from master file keel-dns-a.org.zone failed",
             "_default/a.org./IN: bad zone",
+            "zone a.org/IN: loaded serial 2026092400",
         ]
         .join("\n");
         let error = KeelError::internal("keel.host.error.check").param("detail", output);

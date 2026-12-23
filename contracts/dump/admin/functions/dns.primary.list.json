@@ -1,0 +1,220 @@
+{
+  "keel": 1,
+  "name": "dns.primary.list",
+  "module": "dns",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "feature": "dns.secondary"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_Primary",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Primary"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "Primary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "peer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "keyName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keyAlgorithm": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replicas": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "held": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "syncedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "addresses",
+          "replicas",
+          "held",
+          "createdAt",
+          "updatedAt"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "dns.primary.list.title",
+    "search": [
+      "label"
+    ],
+    "columns": [
+      {
+        "key": "label",
+        "type": "link",
+        "to": {
+          "screen": "dns.primary.edit",
+          "params": {
+            "id": "$id"
+          }
+        },
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "url",
+        "type": "text"
+      },
+      {
+        "key": "addresses",
+        "type": "text"
+      },
+      {
+        "key": "replicas",
+        "type": "number"
+      },
+      {
+        "key": "syncedAt",
+        "type": "datetime"
+      },
+      {
+        "key": "error",
+        "type": "text"
+      },
+      {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "dns.primary.create",
+        "icon": "plus"
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "dns.primary.edit",
+        "default": true
+      },
+      {
+        "id": "sync",
+        "role": "button",
+        "function": "dns.primary.sync",
+        "icon": "refresh-cw",
+        "params": {
+          "id": "$id"
+        }
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "dns.primary.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "label",
+          "input": "count"
+        }
+      }
+    ],
+    "row_actions": [
+      "edit",
+      "sync",
+      "delete"
+    ],
+    "empty": {
+      "title": "dns.primary.empty",
+      "action": "create"
+    },
+    "invalidate_on": [
+      "dns.replica.*"
+    ]
+  }
+}

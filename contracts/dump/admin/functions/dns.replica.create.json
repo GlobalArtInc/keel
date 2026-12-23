@@ -1,0 +1,118 @@
+{
+  "keel": 1,
+  "name": "dns.replica.create",
+  "module": "dns",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "feature": "dns.secondary"
+  },
+  "params": {
+    "title": "ReplicaCreate",
+    "type": "object",
+    "properties": {
+      "primary": {
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "options": "dns.primary.options"
+        },
+        "x-ui": {
+          "control": "select"
+        }
+      },
+      "name": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 253,
+        "x-keel": {
+          "check": "domain"
+        }
+      }
+    },
+    "required": [
+      "primary",
+      "name"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "Replica",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "primary": {
+        "type": "string"
+      },
+      "label": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "name": {
+        "type": "string"
+      },
+      "serial": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64"
+      },
+      "loaded": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64"
+      },
+      "state": {
+        "type": "string"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "primary",
+      "name",
+      "state",
+      "createdAt",
+      "updatedAt"
+    ]
+  },
+  "ui": {
+    "title": "dns.replica.create.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "primary",
+          "name"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{% if key -%}
+key "{{ key.name }}" { algorithm {{ key.algorithm }}; secret "{{ key.secret }}"; };
+{% endif -%}
+{% for zone in zones -%}
+zone "{{ zone.name }}" {
+    type secondary;
+    file "{{ zone.file }}";
+    primaries { {% for address in addresses %}{{ address }}{% if key %} key "{{ key.name }}"{% endif %}; {% endfor %}};
+{%- if key %}
+    allow-notify { key "{{ key.name }}"; };
+{%- endif %}
+    allow-transfer { none; };
+    notify no;
+};
+{% endfor -%}

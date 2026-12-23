@@ -1,0 +1,1282 @@
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
+
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::sea_query::Expr;
+use keel::sdk::sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
+    QueryOrder, Set, Statement,
+};
+use keel::sdk::serde::Deserializer;
+use keel::sdk::system::{Caller, PeerLinks, SecretCipher};
+use keel::sdk::tokio;
+use keel_client::http::Uri;
+
+use crate::bind::BindProvider;
+use crate::secondary::{self, FEATURE};
+use crate::sync::{self, Answer, Applier};
+use crate::transfer::KeyName;
+use crate::tsig::{Algorithm, LINKED, MANUAL, TsigSecret};
+use crate::{PRODUCT, replica};
+
+pub(crate) const LIST: &str = "dns.primary.list";
+pub(crate) const CREATE: &str = "dns.primary.create";
+pub(crate) const EDIT: &str = "dns.primary.edit";
+pub(crate) const APPLY: &str = "dns.primary.apply";
+const GET: &str = "dns.primary.get";
+const DELETE: &str = "dns.primary.delete";
+const SYNC: &str = "dns.primary.sync";
+const PEERS: &str = "dns.primary.peers";
+const OPTIONS: &str = "dns.primary.options";
+const FILE_PREFIX: &str = "keel-dns-primary-";
+const FILE_SUFFIX: &str = ".conf";
+const MAX_ADDRESSES: usize = 8;
+const MAX_LABEL: usize = 100;
+const MAX_OPTIONS: u32 = 100;
+const ERROR_PEER: &str = "dns.primary.error.peer";
+const ERROR_EXISTS: &str = "dns.primary.error.exists";
+const ERROR_LABEL: &str = "dns.primary.error.label";
+const ERROR_ADDRESS: &str = "dns.primary.error.address";
+const ERROR_ADDRESSES: &str = "dns.primary.error.addresses";
+const ERROR_UNRESOLVED: &str = "dns.primary.error.unresolved";
+const ERROR_LINKED: &str = "dns.primary.error.linked";
+const ERROR_KEY_NAME: &str = "dns.primary.error.key_name";
+const ERROR_ALGORITHM: &str = "dns.primary.error.algorithm";
+const ERROR_SECRET: &str = "dns.primary.error.secret";
+const ERROR_STORED: &str = "dns.primary.error.stored";
+const SERIALISE: &str = "LOCK TABLE dns_primary IN SHARE ROW EXCLUSIVE MODE";
+const LOCKED: &str = "SELECT id FROM dns_primary WHERE id = $1 FOR UPDATE";
+const COUNTS: &str = "SELECT primary_id, count(*) FILTER (WHERE state <> 'held')::bigint AS served, \
+     count(*) FILTER (WHERE state = 'held')::bigint AS held FROM dns_replica GROUP BY primary_id";
+const SOURCES: &str = "SELECT p.id, EXISTS (SELECT 1 FROM dns_replica r \
+     WHERE r.primary_id = p.id AND r.state = 'active') AS served FROM dns_primary p \
+     ORDER BY p.created_at, p.id";
+const INSERT_REPLICA_CHUNK: usize = 500;
+
+pub(crate) mod row {
+    use keel::sdk::sea_orm;
+    use keel::sdk::sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "dns_primary")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: String,
+        pub label: String,
+        pub peer_id: Option<String>,
+        pub addresses: Vec<String>,
+        pub key_name: Option<String>,
+        pub key_algorithm: Option<String>,
+        pub key_enc: Option<String>,
+        pub digest: Option<String>,
+        pub synced_at: Option<DateTimeUtc>,
+        pub failed_at: Option<DateTimeUtc>,
+        pub error: Option<String>,
+        pub created_at: DateTimeUtc,
+        pub updated_at: DateTimeUtc,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+pub(crate) struct SourceKey {
+    pub(crate) name: String,
+    pub(crate) algorithm: Algorithm,
+    pub(crate) secret: TsigSecret,
+}
+
+pub(crate) struct SourceZone {
+    pub(crate) id: String,
+    pub(crate) name: String,
+}
+
+pub(crate) struct Source {
+    pub(crate) id: String,
+    pub(crate) served: bool,
+    pub(crate) key: Option<SourceKey>,
+    pub(crate) addresses: Vec<IpAddr>,
+    pub(crate) zones: Vec<SourceZone>,
+}
+
+impl Source {
+    pub(crate) fn file(&self) -> String {
+        file_of(&self.id)
+    }
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "Primary",
+    rename_all = "camelCase"
+)]
+pub(crate) struct Primary {
+    id: String,
+    label: String,
+    peer: Option<String>,
+    url: Option<String>,
+    addresses: Vec<String>,
+    key_name: Option<String>,
+    key_algorithm: Option<String>,
+    replicas: i64,
+    held: i64,
+    synced_at: Option<DateTime<Utc>>,
+    failed_at: Option<DateTime<Utc>>,
+    error: Option<String>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Pick {
+    id: Id,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Batch {
+    #[schemars(length(min = 1))]
+    ids: Vec<Id>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Deleted {
+    deleted: u64,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "PrimaryKey")]
+struct KeyInput {
+    #[schemars(length(min = 3, max = 253))]
+    name: String,
+    #[schemars(length(min = 1, max = 32))]
+    algorithm: String,
+    #[schemars(length(min = 1, max = 128), extend("x-keel" = json!({ "secret": true })))]
+    secret: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct PrimaryCreate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "options": PEERS }), "x-ui" = json!({ "control": "select" })))]
+    peer: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = MAX_LABEL))]
+    label: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        length(max = MAX_ADDRESSES),
+        extend("x-keel" = json!({ "check": "ip" }), "x-ui" = json!({ "control": "tags" }))
+    )]
+    addresses: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<KeyInput>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct PrimaryEdit {
+    id: Id,
+    #[schemars(length(min = 1, max = MAX_LABEL))]
+    label: String,
+    #[serde(default)]
+    #[schemars(
+        length(max = MAX_ADDRESSES),
+        extend("x-keel" = json!({ "check": "ip" }), "x-ui" = json!({ "control": "tags" }))
+    )]
+    addresses: Vec<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<KeyInput>")]
+    key: Option<Option<KeyInput>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "snake_case")]
+pub(crate) enum Change {
+    Pulled,
+    Judged,
+    Revoked,
+    Unlinked,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "PrimaryApplyKey")]
+pub(crate) struct ApplyKey {
+    pub(crate) name: String,
+    pub(crate) algorithm: String,
+    #[schemars(extend("x-keel" = json!({ "secret": true })))]
+    pub(crate) secret: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "PrimaryApplyZone")]
+pub(crate) struct ApplyZone {
+    pub(crate) name: String,
+    pub(crate) serial: Option<i64>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+pub(crate) struct PrimaryApply {
+    pub(crate) id: Id,
+    pub(crate) change: Change,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) key: Option<ApplyKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) zones: Option<Vec<ApplyZone>>,
+}
+
+fn present<'de, D>(deserializer: D) -> std::result::Result<Option<Option<KeyInput>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<KeyInput>::deserialize(deserializer).map(Some)
+}
+
+struct Listing;
+
+#[async_trait]
+impl ListSource for Listing {
+    type Row = Primary;
+
+    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Primary>> {
+        let page = fetch_page(row::Entity::find(), call, spec).await?;
+        let shown = Shown::read(call, call.db()).await?;
+        Ok(Page {
+            data: page.data.into_iter().map(|row| shown.of(row)).collect(),
+            total: page.total,
+            totals: page.totals,
+        })
+    }
+}
+
+struct Shown {
+    urls: HashMap<String, Option<String>>,
+    counts: HashMap<String, (i64, i64)>,
+}
+
+impl Shown {
+    async fn read<P>(call: &Call<P>, db: &Db) -> Result<Self> {
+        let urls = match call.require::<dyn PeerLinks>() {
+            Ok(links) => links
+                .listed(db)
+                .await?
+                .into_iter()
+                .map(|link| (link.id.to_string(), link.url))
+                .collect(),
+            Err(_) => HashMap::new(),
+        };
+        let mut counts = HashMap::new();
+        for found in db
+            .query_all(Statement::from_string(DbBackend::Postgres, COUNTS))
+            .await?
+        {
+            let id: String = found.try_get("", "primary_id")?;
+            let served: i64 = found.try_get("", "served")?;
+            let held: i64 = found.try_get("", "held")?;
+            counts.insert(id, (served, held));
+        }
+        Ok(Self { urls, counts })
+    }
+
+    fn of(&self, row: row::Model) -> Primary {
+        let (replicas, held) = self.counts.get(&row.id).copied().unwrap_or_default();
+        Primary {
+            url: row
+                .peer_id
+                .as_ref()
+                .and_then(|peer| self.urls.get(peer).cloned().flatten()),
+            id: row.id,
+            label: row.label,
+            peer: row.peer_id,
+            addresses: row.addresses,
+            key_name: row.key_name,
+            key_algorithm: row.key_algorithm,
+            replicas,
+            held,
+            synced_at: row.synced_at,
+            failed_at: row.failed_at,
+            error: row.error,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+pub(crate) fn list() -> FunctionDef {
+    function::<ListQuery, Page<Primary>>(LIST)
+        .kind(Kind::List)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .ui(List::new("dns.primary.list.title")
+            .search(["label"])
+            .column(
+                Column::new("label", ColumnType::Link)
+                    .to(EDIT, [("id", "$id")])
+                    .sortable()
+                    .primary(),
+            )
+            .column(Column::new("url", ColumnType::Text))
+            .column(Column::new("addresses", ColumnType::Text))
+            .column(Column::new("replicas", ColumnType::Number))
+            .column(Column::new("syncedAt", ColumnType::Datetime))
+            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
+            .action(
+                Action::new("create", ActionRole::New)
+                    .screen(CREATE)
+                    .icon("plus"),
+            )
+            .action(Action::new("edit", ActionRole::Edit).screen(EDIT).default())
+            .action(
+                Action::new("sync", ActionRole::Button)
+                    .function(SYNC)
+                    .params([("id", "$id")])
+                    .icon("refresh-cw"),
+            )
+            .action(
+                Action::new("delete", ActionRole::Delete)
+                    .function(DELETE)
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        items: Some("label".to_owned()),
+                        input: Some(ConfirmInput::Count),
+                    }),
+            )
+            .row_actions(["edit", "sync", "delete"])
+            .empty("dns.primary.empty", Some("create"))
+            .invalidate_on(["dns.replica.*"]))
+        .default_sort("createdAt", SortDir::Asc)
+        .source(Listing)
+}
+
+pub(crate) fn get() -> FunctionDef {
+    function::<Pick, Primary>(GET)
+        .kind(Kind::Get)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .handler(|call: Call<Pick>| async move {
+            let row = row::Entity::find_by_id(call.params().id.to_string())
+                .one(call.db())
+                .await?
+                .ok_or_else(not_found)?;
+            Ok(Shown::read(&call, call.db()).await?.of(row))
+        })
+}
+
+pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
+    function::<PrimaryCreate, Primary>(CREATE)
+        .kind(Kind::Form)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .ui(Form::new("dns.primary.create.title").page("main", ["peer", "label", "addresses"]))
+        .handler(move |call: Call<PrimaryCreate>| {
+            let bind = Arc::clone(&bind);
+            async move {
+                let params = call.params();
+                let tx = call.tx()?;
+                serialise(tx).await?;
+                let cipher = call.require::<dyn SecretCipher>()?;
+                let (peer, label, key) = match params.peer {
+                    Some(peer) => {
+                        if params.key.is_some() {
+                            return Err(KeelError::validation(ERROR_LINKED).field("key"));
+                        }
+                        let link = offered(&call, tx, peer).await?;
+                        let peer = peer.to_string();
+                        let taken = row::Entity::find()
+                            .filter(row::Column::PeerId.eq(peer.as_str()))
+                            .one(tx)
+                            .await?;
+                        if taken.is_some() {
+                            return Err(KeelError::validation(ERROR_EXISTS)
+                                .field("peer")
+                                .param("peer", peer));
+                        }
+                        let fallback = link.url.unwrap_or_else(|| link.instance.to_string());
+                        let label = label(params.label.as_deref().unwrap_or(&fallback))?;
+                        (Some(peer), label, None)
+                    }
+                    None => {
+                        let label = label(params.label.as_deref().unwrap_or_default())?;
+                        let key = match &params.key {
+                            Some(key) => Some(manual_key(tx, key, None, cipher.as_ref()).await?),
+                            None => None,
+                        };
+                        (None, label, key)
+                    }
+                };
+                let addresses = addresses(&params.addresses)?;
+                let now = call.require::<dyn Clock>()?.now();
+                let (key_name, key_algorithm, key_enc) = match key {
+                    Some((name, algorithm, sealed)) => (
+                        Some(name),
+                        Some(algorithm.as_str().to_owned()),
+                        Some(sealed),
+                    ),
+                    None => (None, None, None),
+                };
+                let row = row::ActiveModel {
+                    id: Set(Id::generate().to_string()),
+                    label: Set(label),
+                    peer_id: Set(peer),
+                    addresses: Set(addresses),
+                    key_name: Set(key_name),
+                    key_algorithm: Set(key_algorithm),
+                    key_enc: Set(key_enc),
+                    digest: Set(None),
+                    synced_at: Set(None),
+                    failed_at: Set(None),
+                    error: Set(None),
+                    created_at: Set(now),
+                    updated_at: Set(now),
+                }
+                .insert(tx)
+                .await?;
+                call.after_commit(move |ctx| async move {
+                    bind.settle_replicas_after(&ctx, now, &[]).await
+                });
+                Ok(Shown::read(&call, tx).await?.of(row))
+            }
+        })
+}
+
+pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
+    function::<PrimaryEdit, Primary>(EDIT)
+        .kind(Kind::Form)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .ui(Form::new("dns.primary.edit.title")
+            .read(GET)
+            .page("main", ["label", "addresses"]))
+        .handler(move |call: Call<PrimaryEdit>| {
+            let bind = Arc::clone(&bind);
+            async move {
+                let params = call.params();
+                let tx = call.tx()?;
+                serialise(tx).await?;
+                let id = params.id.to_string();
+                let current = locked(tx, &id).await?.ok_or_else(not_found)?;
+                let label = label(&params.label)?;
+                let addresses = addresses(&params.addresses)?;
+                let now = call.require::<dyn Clock>()?.now();
+                let mut row: row::ActiveModel = current.clone().into();
+                match (&current.peer_id, &params.key) {
+                    (Some(_), Some(_)) => {
+                        return Err(KeelError::validation(ERROR_LINKED).field("key"));
+                    }
+                    (None, Some(Some(key))) => {
+                        let cipher = call.require::<dyn SecretCipher>()?;
+                        let (name, algorithm, sealed) =
+                            manual_key(tx, key, Some(&id), cipher.as_ref()).await?;
+                        row.key_name = Set(Some(name));
+                        row.key_algorithm = Set(Some(algorithm.as_str().to_owned()));
+                        row.key_enc = Set(Some(sealed));
+                    }
+                    (None, Some(None)) => {
+                        row.key_name = Set(None);
+                        row.key_algorithm = Set(None);
+                        row.key_enc = Set(None);
+                    }
+                    (_, None) => {}
+                }
+                row.label = Set(label);
+                row.addresses = Set(addresses);
+                row.updated_at = Set(now);
+                let row = row.update(tx).await?;
+                call.after_commit(move |ctx| async move {
+                    bind.settle_replicas_after(&ctx, now, &[]).await
+                });
+                Ok(Shown::read(&call, tx).await?.of(row))
+            }
+        })
+}
+
+pub(crate) fn delete(bind: Arc<BindProvider>) -> FunctionDef {
+    function::<Batch, Deleted>(DELETE)
+        .kind(Kind::Action)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .key("ids")
+        .unowned()
+        .handler(move |call: Call<Batch>| {
+            let bind = Arc::clone(&bind);
+            async move {
+                let tx = call.tx()?;
+                let mut removed = Vec::new();
+                for id in &call.params().ids {
+                    let id = id.to_string();
+                    if locked(tx, &id).await?.is_some() {
+                        forget(&call, tx, &id).await?;
+                        removed.push(id);
+                    }
+                }
+                let deleted = removed.len() as u64;
+                if deleted > 0 {
+                    let now = call.require::<dyn Clock>()?.now();
+                    call.after_commit(move |ctx| async move {
+                        bind.settle_replicas_after(&ctx, now, &removed).await
+                    });
+                }
+                Ok(Deleted { deleted })
+            }
+        })
+}
+
+pub(crate) fn sync(bind: Arc<BindProvider>) -> FunctionDef {
+    function::<Pick, Primary>(SYNC)
+        .kind(Kind::Action)
+        .mode(Mode::Read)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .key("id")
+        .unowned()
+        .handler(move |call: Call<Pick>| {
+            let bind = Arc::clone(&bind);
+            async move {
+                let id = call.params().id.to_string();
+                let current = row::Entity::find_by_id(id.as_str())
+                    .one(call.db())
+                    .await?
+                    .ok_or_else(not_found)?;
+                let now = call.require::<dyn Clock>()?.now();
+                let synced = match &current.peer_id {
+                    Some(peer) => {
+                        let applier = Applier::new(
+                            call.require::<dyn Caller>()?,
+                            call.principal().clone(),
+                            call.request_id(),
+                        );
+                        let link = match call.require::<dyn PeerLinks>() {
+                            Ok(links) => links.link(peer_id(peer)?, call.db()).await?,
+                            Err(_) => None,
+                        };
+                        let link = link.ok_or_else(|| {
+                            KeelError::conflict(ERROR_PEER).param("peer", peer.as_str())
+                        })?;
+                        let fetched = sync::fetch(&link, current.digest.as_deref()).await;
+                        sync::settle(call.db(), &applier, &current, fetched, now).await
+                    }
+                    None => Ok(()),
+                };
+                bind.settle_replicas_for(call.db(), call.principal(), call.request_id(), now, &[])
+                    .await?;
+                synced?;
+                let row = row::Entity::find_by_id(id.as_str())
+                    .one(call.db())
+                    .await?
+                    .ok_or_else(not_found)?;
+                Ok(Shown::read(&call, call.db()).await?.of(row))
+            }
+        })
+}
+
+pub(crate) fn peers() -> FunctionDef {
+    function::<OptionsQuery, Choices>(PEERS)
+        .kind(Kind::Options)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .handler(|call: Call<OptionsQuery>| async move {
+            let taken: HashSet<String> = row::Entity::find()
+                .all(call.db())
+                .await?
+                .into_iter()
+                .filter_map(|row| row.peer_id)
+                .collect();
+            secondary::free_links(&call, &taken).await
+        })
+}
+
+pub(crate) fn options() -> FunctionDef {
+    function::<OptionsQuery, Choices>(OPTIONS)
+        .kind(Kind::Options)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .handler(|call: Call<OptionsQuery>| async move {
+            let query = call.params();
+            let limit = query.limit.clamp(1, MAX_OPTIONS) as usize;
+            let search = query.search.to_lowercase();
+            let mut manual: Vec<Choice> = row::Entity::find()
+                .filter(row::Column::PeerId.is_null())
+                .order_by_asc(row::Column::Id)
+                .all(call.db())
+                .await?
+                .into_iter()
+                .map(|row| Choice::new(row.id, row.label))
+                .filter(|choice| {
+                    query
+                        .cursor
+                        .as_deref()
+                        .is_none_or(|cursor| choice.value.as_str() > cursor)
+                })
+                .filter(|choice| choice.label.to_lowercase().contains(&search))
+                .collect();
+            let more = manual.len() > limit;
+            manual.truncate(limit);
+            Ok(Choices { data: manual, more })
+        })
+}
+
+pub(crate) fn apply(bind: Arc<BindProvider>) -> FunctionDef {
+    function::<PrimaryApply, Primary>(APPLY)
+        .kind(Kind::Action)
+        .level(Level::Admin)
+        .key("id")
+        .unowned()
+        .internal()
+        .handler(move |call: Call<PrimaryApply>| {
+            let bind = Arc::clone(&bind);
+            async move {
+                let params = call.params();
+                let tx = call.tx()?;
+                let id = params.id.to_string();
+                let current = locked(tx, &id).await?.ok_or_else(not_found)?;
+                let now = call.require::<dyn Clock>()?.now();
+                let mut removed = Vec::new();
+                let changed = match params.change {
+                    Change::Unlinked => {
+                        let peer = current.peer_id.as_deref().ok_or_else(not_linked)?;
+                        let live = match call.require::<dyn PeerLinks>() {
+                            Ok(links) => links
+                                .listed(tx)
+                                .await?
+                                .iter()
+                                .any(|link| link.id.to_string() == peer),
+                            Err(_) => true,
+                        };
+                        if !live {
+                            forget(&call, tx, &id).await?;
+                            removed.push(id.clone());
+                        }
+                        !live
+                    }
+                    Change::Revoked => {
+                        current.peer_id.as_deref().ok_or_else(not_linked)?;
+                        drop_replicas(&call, tx, &id).await?;
+                        row::Entity::update_many()
+                            .col_expr(row::Column::KeyName, Expr::value(Option::<String>::None))
+                            .col_expr(
+                                row::Column::KeyAlgorithm,
+                                Expr::value(Option::<String>::None),
+                            )
+                            .col_expr(row::Column::KeyEnc, Expr::value(Option::<String>::None))
+                            .col_expr(row::Column::Digest, Expr::value(Option::<String>::None))
+                            .col_expr(row::Column::UpdatedAt, Expr::value(now))
+                            .filter(row::Column::Id.eq(id.as_str()))
+                            .exec(tx)
+                            .await?;
+                        true
+                    }
+                    Change::Judged => rejudge(&call, tx, &id, now).await?,
+                    Change::Pulled => {
+                        current.peer_id.as_deref().ok_or_else(not_linked)?;
+                        let answer = sync::accept(
+                            params.digest.as_deref(),
+                            params.key.as_ref(),
+                            params.zones.as_deref(),
+                            None,
+                        )?;
+                        pulled(&call, tx, &current, answer, now).await?;
+                        true
+                    }
+                };
+                if changed {
+                    call.after_commit(move |ctx| async move {
+                        bind.settle_replicas_after(&ctx, now, &removed).await
+                    });
+                }
+                let row = row::Entity::find_by_id(id.as_str()).one(tx).await?;
+                let shown = Shown::read(&call, tx).await?;
+                Ok(shown.of(row.unwrap_or(current)))
+            }
+        })
+}
+
+pub(crate) async fn resolve(call: Call<Value>) -> Result<Before> {
+    let params = call.params();
+    let given = params
+        .get("addresses")
+        .and_then(Value::as_array)
+        .is_some_and(|addresses| !addresses.is_empty());
+    if given {
+        return Ok(Before::Proceed);
+    }
+    let peer = match params.get("peer").and_then(Value::as_str) {
+        Some(peer) => Some(peer.to_owned()),
+        None => match params.get("id").and_then(Value::as_str) {
+            Some(id) => row::Entity::find_by_id(id)
+                .one(call.db())
+                .await?
+                .and_then(|row| row.peer_id),
+            None => None,
+        },
+    };
+    let Some(peer) = peer else {
+        return Ok(Before::Proceed);
+    };
+    let Ok(links) = call.require::<dyn PeerLinks>() else {
+        return Ok(Before::Proceed);
+    };
+    let url = links
+        .listed(call.db())
+        .await?
+        .into_iter()
+        .find(|link| link.id.to_string() == peer)
+        .and_then(|link| link.url);
+    let Some(url) = url else {
+        return Ok(Before::Proceed);
+    };
+    let host = host_of(&url).ok_or_else(|| unresolved(&url))?;
+    let found: Vec<IpAddr> = match host.parse::<IpAddr>() {
+        Ok(address) => vec![address.to_canonical()],
+        Err(_) => {
+            let looked = tokio::time::timeout(
+                secondary::RESOLVE_TIMEOUT,
+                tokio::net::lookup_host((host.as_str(), secondary::NOTIFY_PORT)),
+            )
+            .await;
+            match looked {
+                Ok(Ok(found)) => found.map(|socket| socket.ip().to_canonical()).collect(),
+                Ok(Err(error)) => {
+                    return Err(unresolved(&host).param("reason", error.to_string()));
+                }
+                Err(_) => return Err(unresolved(&host).param("reason", "timeout")),
+            }
+        }
+    };
+    let mut kept: Vec<IpAddr> = Vec::new();
+    for address in found {
+        if secondary::usable(address) && !kept.contains(&address) && kept.len() < MAX_ADDRESSES {
+            kept.push(address);
+        }
+    }
+    if kept.is_empty() {
+        return Err(unresolved(&host));
+    }
+    let kept: Vec<String> = kept.iter().map(ToString::to_string).collect();
+    Ok(Before::Enrich(json!({ "addresses": kept })))
+}
+
+pub(crate) async fn labels(db: &Db) -> Result<HashMap<String, String>> {
+    Ok(row::Entity::find()
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row.label))
+        .collect())
+}
+
+pub(crate) async fn locked<C: ConnectionTrait>(db: &C, id: &str) -> Result<Option<row::Model>> {
+    let found = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            LOCKED,
+            [id.into()],
+        ))
+        .await?;
+    if found.is_none() {
+        return Ok(None);
+    }
+    Ok(row::Entity::find_by_id(id).one(db).await?)
+}
+
+pub(crate) async fn linked_among<C: ConnectionTrait>(
+    db: &C,
+    ids: &[String],
+) -> Result<HashSet<String>> {
+    Ok(row::Entity::find()
+        .filter(row::Column::Id.is_in(ids.to_vec()))
+        .filter(row::Column::PeerId.is_not_null())
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect())
+}
+
+pub(crate) async fn linked(db: &Db) -> Result<Vec<row::Model>> {
+    Ok(row::Entity::find()
+        .filter(row::Column::PeerId.is_not_null())
+        .order_by_asc(row::Column::CreatedAt)
+        .order_by_asc(row::Column::Id)
+        .all(db)
+        .await?)
+}
+
+pub(crate) async fn releasable(db: &Db, id: &str) -> Result<bool> {
+    let held = replica::row::Entity::find()
+        .filter(replica::row::Column::PrimaryId.eq(id))
+        .filter(replica::row::Column::State.eq(replica::HELD))
+        .all(db)
+        .await?;
+    let claims: Vec<replica::Claim<'_>> = held.iter().map(claim_of).collect();
+    let verdicts = replica::judge(db, id, &claims).await?;
+    Ok(verdicts
+        .iter()
+        .zip(&held)
+        .any(|(verdict, row)| verdict.error() != row.error))
+}
+
+pub(crate) async fn sources(db: &Db, cipher: &dyn SecretCipher) -> Result<Vec<Source>> {
+    let rows: HashMap<String, row::Model> = row::Entity::find()
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|row| (row.id.clone(), row))
+        .collect();
+    let mut zones: HashMap<String, Vec<SourceZone>> = HashMap::new();
+    for found in replica::row::Entity::find()
+        .filter(replica::row::Column::State.ne(replica::HELD))
+        .order_by_asc(replica::row::Column::Name)
+        .all(db)
+        .await?
+    {
+        if !replica::is_name(&found.name) || found.id.parse::<Id>().is_err() {
+            return Err(replica::stored(&found.id));
+        }
+        zones.entry(found.primary_id).or_default().push(SourceZone {
+            id: found.id,
+            name: found.name,
+        });
+    }
+    let mut sources = Vec::with_capacity(rows.len());
+    for listed in db
+        .query_all(Statement::from_string(DbBackend::Postgres, SOURCES))
+        .await?
+    {
+        let id: String = listed.try_get("", "id")?;
+        let served: bool = listed.try_get("", "served")?;
+        let Some(row) = rows.get(&id) else {
+            continue;
+        };
+        sources.push(Source {
+            served,
+            key: stored_key(row, cipher)?,
+            addresses: stored_addresses(row)?,
+            zones: zones.remove(&id).unwrap_or_default(),
+            id,
+        });
+    }
+    Ok(sources)
+}
+
+pub(crate) async fn included(db: &Db, also: &[&str]) -> Result<Vec<String>> {
+    let mut included = Vec::new();
+    for listed in db
+        .query_all(Statement::from_string(DbBackend::Postgres, SOURCES))
+        .await?
+    {
+        let id: String = listed.try_get("", "id")?;
+        let served: bool = listed.try_get("", "served")?;
+        if id.parse::<Id>().is_err() {
+            return Err(stored(&id));
+        }
+        if served || also.contains(&id.as_str()) {
+            included.push(id);
+        }
+    }
+    Ok(included)
+}
+
+pub(crate) fn file_of(id: &str) -> String {
+    format!("{FILE_PREFIX}{}{FILE_SUFFIX}", id.to_ascii_lowercase())
+}
+
+pub(crate) fn stored(id: &str) -> KeelError {
+    KeelError::internal(ERROR_STORED).param("id", id)
+}
+
+async fn pulled(
+    call: &Call<PrimaryApply>,
+    tx: &Db,
+    current: &row::Model,
+    answer: Answer,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let Some(full) = answer.full else {
+        return Ok(());
+    };
+    let cipher = call.require::<dyn SecretCipher>()?;
+    let sealed = full.secret.seal(cipher.as_ref())?;
+    row::Entity::update_many()
+        .col_expr(row::Column::KeyName, Expr::value(full.key.as_str()))
+        .col_expr(
+            row::Column::KeyAlgorithm,
+            Expr::value(Algorithm::HmacSha256.as_str()),
+        )
+        .col_expr(row::Column::KeyEnc, Expr::value(sealed))
+        .col_expr(row::Column::Digest, Expr::value(answer.digest))
+        .col_expr(row::Column::UpdatedAt, Expr::value(now))
+        .filter(row::Column::Id.eq(current.id.as_str()))
+        .exec(tx)
+        .await?;
+    let existing: HashMap<String, replica::row::Model> = replica::row::Entity::find()
+        .filter(replica::row::Column::PrimaryId.eq(current.id.as_str()))
+        .all(tx)
+        .await?
+        .into_iter()
+        .map(|row| (row.name.clone(), row))
+        .collect();
+    let listed: HashMap<&str, Option<i64>> = full
+        .zones
+        .iter()
+        .map(|(name, serial)| (name.as_str(), *serial))
+        .collect();
+    let gone: Vec<&replica::row::Model> = existing
+        .values()
+        .filter(|row| !listed.contains_key(row.name.as_str()))
+        .collect();
+    if !gone.is_empty() {
+        replica::row::Entity::delete_many()
+            .filter(replica::row::Column::Id.is_in(gone.iter().map(|row| row.id.clone())))
+            .exec(tx)
+            .await?;
+        for row in &gone {
+            replica::announce(call, replica::DELETED, row)?;
+        }
+    }
+    for (name, serial) in &full.zones {
+        if let Some(row) = existing.get(name)
+            && row.serial != *serial
+        {
+            replica::row::Entity::update_many()
+                .col_expr(replica::row::Column::Serial, Expr::value(*serial))
+                .col_expr(replica::row::Column::UpdatedAt, Expr::value(now))
+                .filter(replica::row::Column::Id.eq(row.id.as_str()))
+                .exec(tx)
+                .await?;
+            let mut updated = row.clone();
+            updated.serial = *serial;
+            replica::announce(call, replica::UPDATED, &updated)?;
+        }
+    }
+    let fresh: Vec<(String, String, Option<i64>)> = full
+        .zones
+        .iter()
+        .filter(|(name, _)| !existing.contains_key(name))
+        .map(|(name, serial)| (Id::generate().to_string(), name.clone(), *serial))
+        .collect();
+    let names: Vec<String> = fresh.iter().map(|(_, name, _)| name.clone()).collect();
+    replica::lock_names(tx, &names).await?;
+    let claims: Vec<replica::Claim<'_>> = fresh
+        .iter()
+        .map(|(id, name, _)| replica::Claim {
+            name,
+            created_at: now,
+            id,
+        })
+        .collect();
+    let verdicts = replica::judge(tx, &current.id, &claims).await?;
+    let models: Vec<replica::row::Model> = fresh
+        .iter()
+        .zip(verdicts)
+        .map(|((id, name, serial), verdict)| replica::row::Model {
+            id: id.clone(),
+            primary_id: current.id.clone(),
+            name: name.clone(),
+            serial: *serial,
+            loaded: None,
+            behind_since: None,
+            state: verdict.state().to_owned(),
+            error: verdict.error(),
+            created_at: now,
+            updated_at: now,
+        })
+        .collect();
+    for chunk in models.chunks(INSERT_REPLICA_CHUNK) {
+        replica::row::Entity::insert_many(
+            chunk.iter().cloned().map(replica::row::ActiveModel::from),
+        )
+        .exec(tx)
+        .await?;
+    }
+    for model in &models {
+        replica::announce(call, replica::CREATED, model)?;
+    }
+    rejudge(call, tx, &current.id, now).await?;
+    Ok(())
+}
+
+async fn rejudge(
+    call: &Call<PrimaryApply>,
+    tx: &Db,
+    primary: &str,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let held = replica::row::Entity::find()
+        .filter(replica::row::Column::PrimaryId.eq(primary))
+        .filter(replica::row::Column::State.eq(replica::HELD))
+        .order_by_asc(replica::row::Column::CreatedAt)
+        .order_by_asc(replica::row::Column::Id)
+        .all(tx)
+        .await?;
+    if held.is_empty() {
+        return Ok(false);
+    }
+    let names: Vec<String> = held.iter().map(|row| row.name.clone()).collect();
+    replica::lock_names(tx, &names).await?;
+    let claims: Vec<replica::Claim<'_>> = held.iter().map(claim_of).collect();
+    let verdicts = replica::judge(tx, primary, &claims).await?;
+    let mut changed = false;
+    for (row, verdict) in held.iter().zip(verdicts) {
+        let error = verdict.error();
+        if verdict.state() == row.state && error == row.error {
+            continue;
+        }
+        replica::row::Entity::update_many()
+            .col_expr(replica::row::Column::State, Expr::value(verdict.state()))
+            .col_expr(replica::row::Column::Error, Expr::value(error.clone()))
+            .col_expr(replica::row::Column::UpdatedAt, Expr::value(now))
+            .filter(replica::row::Column::Id.eq(row.id.as_str()))
+            .filter(replica::row::Column::State.eq(replica::HELD))
+            .exec(tx)
+            .await?;
+        let mut updated = row.clone();
+        verdict.state().clone_into(&mut updated.state);
+        updated.error = error;
+        replica::announce(call, replica::UPDATED, &updated)?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+async fn forget<P>(call: &Call<P>, tx: &Db, id: &str) -> Result<()> {
+    drop_replicas(call, tx, id).await?;
+    row::Entity::delete_by_id(id).exec(tx).await?;
+    Ok(())
+}
+
+async fn drop_replicas<P>(call: &Call<P>, tx: &Db, id: &str) -> Result<()> {
+    let replicas = replica::row::Entity::find()
+        .filter(replica::row::Column::PrimaryId.eq(id))
+        .order_by_asc(replica::row::Column::Name)
+        .all(tx)
+        .await?;
+    replica::row::Entity::delete_many()
+        .filter(replica::row::Column::PrimaryId.eq(id))
+        .exec(tx)
+        .await?;
+    for row in &replicas {
+        replica::announce(call, replica::DELETED, row)?;
+    }
+    Ok(())
+}
+
+fn claim_of(row: &replica::row::Model) -> replica::Claim<'_> {
+    replica::Claim {
+        name: &row.name,
+        created_at: row.created_at,
+        id: &row.id,
+    }
+}
+
+async fn manual_key(
+    tx: &Db,
+    key: &KeyInput,
+    except: Option<&str>,
+    cipher: &dyn SecretCipher,
+) -> Result<(String, Algorithm, String)> {
+    let name = key.name.to_ascii_lowercase();
+    let mut taken = row::Entity::find().filter(row::Column::KeyName.eq(name.as_str()));
+    if let Some(id) = except {
+        taken = taken.filter(row::Column::Id.ne(id));
+    }
+    if !replica::is_name(&name) || taken.one(tx).await?.is_some() {
+        return Err(KeelError::validation(ERROR_KEY_NAME)
+            .field("key.name")
+            .param("name", name));
+    }
+    let algorithm = Algorithm::parse(&key.algorithm).ok_or_else(|| {
+        KeelError::validation(ERROR_ALGORITHM)
+            .field("key.algorithm")
+            .param("algorithm", key.algorithm.as_str())
+    })?;
+    let secret = TsigSecret::decode(&key.secret, &MANUAL)
+        .ok_or_else(|| KeelError::validation(ERROR_SECRET).field("key.secret"))?;
+    Ok((name, algorithm, secret.seal(cipher)?))
+}
+
+async fn offered<P>(call: &Call<P>, db: &Db, peer: Id) -> Result<keel::sdk::system::ListedLink> {
+    let refused = || {
+        KeelError::validation(ERROR_PEER)
+            .field("peer")
+            .param("peer", peer.to_string())
+    };
+    let links = call.require::<dyn PeerLinks>().map_err(|_| refused())?;
+    links
+        .listed(db)
+        .await?
+        .into_iter()
+        .find(|link| link.id == peer && link.products.iter().any(|product| product == PRODUCT))
+        .ok_or_else(refused)
+}
+
+async fn serialise<C: ConnectionTrait>(tx: &C) -> Result<()> {
+    tx.execute(Statement::from_string(DbBackend::Postgres, SERIALISE))
+        .await?;
+    Ok(())
+}
+
+fn label(given: &str) -> Result<String> {
+    let label: String = given.trim().chars().take(MAX_LABEL).collect();
+    if label.is_empty() || label.chars().any(char::is_control) {
+        return Err(KeelError::validation(ERROR_LABEL).field("label"));
+    }
+    Ok(label)
+}
+
+pub(crate) fn addresses(given: &[String]) -> Result<Vec<String>> {
+    if given.is_empty() {
+        return Err(KeelError::validation(ERROR_ADDRESSES).field("addresses"));
+    }
+    let mut kept: Vec<IpAddr> = Vec::with_capacity(given.len());
+    for (index, text) in given.iter().enumerate() {
+        let refused = || {
+            KeelError::validation(ERROR_ADDRESS)
+                .field(format!("addresses[{index}]"))
+                .param("address", text.as_str())
+        };
+        let address = text
+            .parse::<IpAddr>()
+            .map_err(|_| refused())?
+            .to_canonical();
+        if index >= MAX_ADDRESSES || !secondary::usable(address) || kept.contains(&address) {
+            return Err(refused());
+        }
+        kept.push(address);
+    }
+    Ok(kept.iter().map(ToString::to_string).collect())
+}
+
+fn stored_key(row: &row::Model, cipher: &dyn SecretCipher) -> Result<Option<SourceKey>> {
+    let (Some(name), Some(algorithm), Some(sealed)) =
+        (&row.key_name, &row.key_algorithm, &row.key_enc)
+    else {
+        return Ok(None);
+    };
+    let algorithm = Algorithm::parse(algorithm).ok_or_else(|| stored(&row.id))?;
+    let (named, size) = if row.peer_id.is_some() {
+        (
+            name.parse::<KeyName>().is_ok() && algorithm == Algorithm::HmacSha256,
+            LINKED,
+        )
+    } else {
+        (replica::is_name(name), MANUAL)
+    };
+    if !named {
+        return Err(stored(&row.id));
+    }
+    let secret = TsigSecret::open_within(cipher, sealed, &size, || stored(&row.id))?;
+    Ok(Some(SourceKey {
+        name: name.clone(),
+        algorithm,
+        secret,
+    }))
+}
+
+fn stored_addresses(row: &row::Model) -> Result<Vec<IpAddr>> {
+    let mut addresses = Vec::with_capacity(row.addresses.len());
+    for text in &row.addresses {
+        let address: IpAddr = text.parse().map_err(|_| stored(&row.id))?;
+        if !secondary::usable(address) || addresses.contains(&address) {
+            return Err(stored(&row.id));
+        }
+        addresses.push(address);
+    }
+    if addresses.is_empty() || addresses.len() > MAX_ADDRESSES || row.id.parse::<Id>().is_err() {
+        return Err(stored(&row.id));
+    }
+    Ok(addresses)
+}
+
+fn host_of(url: &str) -> Option<String> {
+    let uri: Uri = url.parse().ok()?;
+    let host = uri.host()?;
+    let host = host
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host);
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+fn peer_id(peer: &str) -> Result<Id> {
+    peer.parse()
+        .map_err(|_| KeelError::internal(ERROR_STORED).param("peer", peer))
+}
+
+fn unresolved(name: &str) -> KeelError {
+    KeelError::validation(ERROR_UNRESOLVED)
+        .field("addresses")
+        .param("name", name)
+}
+
+fn not_linked() -> KeelError {
+    KeelError::conflict(ERROR_PEER)
+}
+
+fn not_found() -> KeelError {
+    KeelError::not_found("keel.error.not_found")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_label_is_trimmed_and_bounded_and_an_address_is_parsed_once() {
+        assert_eq!(label("  edge  ").expect("a label"), "edge");
+        assert_eq!(label(&"x".repeat(150)).expect("a label").len(), 100);
+        assert_eq!(label("").expect_err("empty").key(), ERROR_LABEL);
+        assert_eq!(label("a\nb").expect_err("control").key(), ERROR_LABEL);
+        assert_eq!(
+            addresses(&["::ffff:203.0.113.5".to_owned(), "2001:DB8::5".to_owned()])
+                .expect("usable"),
+            ["203.0.113.5", "2001:db8::5"]
+        );
+        assert_eq!(addresses(&[]).expect_err("none").key(), ERROR_ADDRESSES);
+        let local = addresses(&["127.0.0.1".to_owned()]).expect_err("loopback");
+        assert_eq!(local.field_path(), Some("addresses[0]"));
+        assert_eq!(
+            host_of("https://[2001:DB8::5]:8443/keel").as_deref(),
+            Some("2001:db8::5")
+        );
+        assert_eq!(
+            host_of("https://Panel.Example:8443").as_deref(),
+            Some("panel.example")
+        );
+        assert_eq!(
+            file_of("01J9Q3W6B1R8N5X2K4T7M0V9Z3"),
+            "keel-dns-primary-01j9q3w6b1r8n5x2k4t7m0v9z3.conf"
+        );
+    }
+}
