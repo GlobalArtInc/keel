@@ -148,13 +148,15 @@ systemctl restart keel
 
 In the console, in this order:
 
-1. On the primary, open DNS, Secondary servers and press Pairing code. The code shows once.
+1. On the primary, open DNS, Name servers, Secondary servers and press Pairing code. The code
+   shows once.
 2. On the secondary, open System, Settings, Peers, press "Pair with an installation" and enter the
    address of the primary and the code.
 3. On the primary, press New server on Secondary servers, choose the Link of the secondary, enter
    its Name server and, unless the name resolves from the primary, its Notify addresses.
-4. On the secondary, open DNS, Primary servers, press New server and choose the Link. Transfer
-   addresses stay empty when the address of the link is the one the primary's bind answers on.
+4. On the secondary, open DNS, Name servers, Primary servers, press New server and choose the Link.
+   Transfer addresses stay empty when the address of the link is the one the primary's bind answers
+   on.
 
 The same by command, on the primary and the secondary as the user `keel`:
 
@@ -166,10 +168,10 @@ runuser -u keel -- keel ctl dns.secondary.create peer=<link on the primary> name
 runuser -u keel -- keel ctl dns.primary.create peer=<link on the secondary>
 ```
 
-The secondary copies the list of zones every minute, so the zones appear in DNS, Secondary zones
-within about a minute and `dig @<secondary> <zone> SOA +norecurse` answers with the flag `aa` and
-the serial of the primary. At your registrar, set the name servers of each domain to the primary's
-name and the secondary's, with glue records when the names lie inside the domain.
+The secondary copies the list of zones every minute, so the zones appear in DNS, Name servers,
+Secondary zones within about a minute and `dig @<secondary> <zone> SOA +norecurse` answers with the
+flag `aa` and the serial of the primary. At your registrar, set the name servers of each domain to
+the primary's name and the secondary's, with glue records when the names lie inside the domain.
 
 To see whether it keeps up: on the primary, Secondary servers shows Last pull and Behind for each
 server, and the problem `dns.secondary.unseen` or `dns.secondary.behind` is raised after ten or
