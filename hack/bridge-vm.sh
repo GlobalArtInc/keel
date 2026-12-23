@@ -138,7 +138,7 @@ refused_with() {
     return 1
   fi
   say "  keel ctl $1 answered: $out"
-  grep -qF "\"$key\"" <<<"$out" && { [ -z "$path" ] || grep -qF "\"path\":\"$path\"" <<<"$out"; }
+  grep -qF "\"$key\"" <<<"$out" && { [ -z "$path" ] || grep -qE "\"path\": ?\"$path\"" <<<"$out"; }
 }
 
 eventually() {
