@@ -22,6 +22,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         &keel_hosting_ftp::MODULE,
         &keel_hosting_backup::MODULE,
         &keel_hosting_services::MODULE,
+        &keel_import::MODULE,
     ],
     bridges: &[Bridge {
         to: "dns",
@@ -96,7 +97,8 @@ mod tests {
                 "hosting_mail",
                 "hosting_ftp",
                 "hosting_backup",
-                "hosting_service"
+                "hosting_service",
+                "import"
             ]
         );
         assert_eq!(MANIFEST.bridges.len(), 1);

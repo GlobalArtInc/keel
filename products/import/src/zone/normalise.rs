@@ -143,6 +143,10 @@ pub(super) struct ZoneName {
 }
 
 impl ZoneName {
+    pub(super) fn into_names(self) -> (String, String) {
+        (self.ascii, self.unicode)
+    }
+
     pub(super) fn origin(&self) -> Name {
         Name(
             self.labels

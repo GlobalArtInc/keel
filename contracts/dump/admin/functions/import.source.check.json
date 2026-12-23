@@ -1,0 +1,163 @@
+{
+  "keel": 1,
+  "name": "import.source.check",
+  "module": "import",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "SourceCheck",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "parts": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "$ref": "#/$defs/ImportPart"
+        },
+        "default": null
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "$defs": {
+      "ImportPart": {
+        "type": "string",
+        "enum": [
+          "dns",
+          "users"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "Checked",
+    "type": "object",
+    "properties": {
+      "source": {
+        "type": "string"
+      },
+      "label": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "flavour": {
+        "type": "string"
+      },
+      "readAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "parts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ImportPart"
+        }
+      },
+      "counts": {
+        "$ref": "#/$defs/ImportCounts"
+      }
+    },
+    "required": [
+      "source",
+      "flavour",
+      "parts",
+      "counts"
+    ],
+    "$defs": {
+      "ImportPart": {
+        "type": "string",
+        "enum": [
+          "dns",
+          "users"
+        ]
+      },
+      "ImportCounts": {
+        "type": "object",
+        "properties": {
+          "users": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "zones": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "replicas": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "records": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "members": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "unread": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "unreadable": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ImportUnreadable"
+            }
+          }
+        },
+        "required": [
+          "users",
+          "zones",
+          "replicas",
+          "records",
+          "members",
+          "skipped",
+          "unread",
+          "unreadable"
+        ]
+      },
+      "ImportUnreadable": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string"
+          },
+          "column": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "column"
+        ]
+      }
+    }
+  }
+}

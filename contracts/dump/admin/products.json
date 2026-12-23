@@ -22,7 +22,8 @@
       "host",
       "dns",
       "dns_record",
-      "dns_template"
+      "dns_template",
+      "import"
     ]
   },
   {
@@ -41,7 +42,8 @@
       "hosting_mail",
       "hosting_ftp",
       "hosting_backup",
-      "hosting_service"
+      "hosting_service",
+      "import"
     ]
   }
 ]

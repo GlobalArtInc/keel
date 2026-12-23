@@ -7,6 +7,8 @@ mod fuzz;
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+
 pub use pdns::PdnsRow;
 
 pub const TTL_MIN: u32 = 60;
@@ -38,7 +40,8 @@ pub const PROBLEMS_MAX: usize = 1_000;
 pub const ZONE_PROBLEMS: usize = 16;
 pub const DISPLAY_MAX: usize = 4_096;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Severity {
     Info,
     Warning,
@@ -52,7 +55,8 @@ pub struct Problem {
     pub params: BTreeMap<&'static str, String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
 pub enum RecordKind {
     A,
     Aaaa,
@@ -94,7 +98,7 @@ impl RecordKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PlannedRecord {
     pub name: String,
     pub kind: RecordKind,
@@ -105,7 +109,7 @@ pub struct PlannedRecord {
     pub port: Option<u16>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Soa {
     pub refresh: u32,
     pub retry: u32,
@@ -144,6 +148,10 @@ impl PlannedZone {
     }
 }
 
+pub fn names(zone: &str) -> Option<(String, String)> {
+    normalise::zone_name(zone).map(normalise::ZoneName::into_names)
+}
+
 pub fn from_master(zone: &str, file: &[u8]) -> PlannedZone {
     let Some(name) = normalise::zone_name(zone) else {
         return normalise::refused(zone);
@@ -155,6 +163,13 @@ pub fn from_master(zone: &str, file: &[u8]) -> PlannedZone {
 }
 
 pub fn from_pdns(zone: &str, rows: &[PdnsRow]) -> PlannedZone {
+    from_pdns_rows(zone, rows)
+}
+
+pub fn from_pdns_rows<R: std::borrow::Borrow<PdnsRow>>(
+    zone: &str,
+    rows: impl IntoIterator<Item = R>,
+) -> PlannedZone {
     let Some(name) = normalise::zone_name(zone) else {
         return normalise::refused(zone);
     };

@@ -134,8 +134,13 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   (`install -o keel -m 0600 old.tar /var/lib/keel/import/`), or uploads it through
   `import.source.upload` (`upload`, at most 64 MiB, enough for any DNS archive).
 - `import.source.add { name }` names a file of the drop directory, `^[A-Za-z0-9._-]{1,100}$`,
-  never a path, opened with `O_NOFOLLOW`.
-- Parsing limits (refusal before reading further, `import.error.archive` naming the member): the
+  never a path, opened relative to the directory with `O_NOFOLLOW` (the directory itself is opened
+  with `O_NOFOLLOW` too; `<data_dir>` may be a link). An upload lands as `.upload-<id>` (`0600`) and
+  is linked to its name only when complete, never over an existing file; staged files older than an
+  hour are removed when the directory is opened for the next upload. Delete removes a file only when
+  no other source names it, its size and sha256 are those of a snapshot of the source, and the name
+  still points at the file it hashed.
+- Parsing limits (refusal before reading further, naming the member): the
   archive ≤ 64 GiB; ≤ 200 000 members; a metadata member (`panel/`, `dns/`, `mail/`, `mysql/`,
   `certs/`, `cron/`, `keel-import/`) ≤ 64 MiB and ≤ 256 MiB in sum; a zone file ≤ 16 MiB, a line ≤
   64 KiB; a table ≤ 500 000 rows; an extension header ≤ 64 KiB; only regular files and directories
@@ -147,8 +152,19 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
 - What the parsed archive keeps in memory (rows, members, index and manifest entries) is charged
   against one budget of 256 MiB before it is kept, because a row of a few bytes of JSON becomes
   hundreds of bytes of typed fields. The worst accepted archive peaks near 700 MiB while it is read.
-- An error names the member and a position, never a value of the source. A table without a column the
-  import needs does not refuse the archive: it is listed as unreadable and the plan shows a blocker.
+- An error names the member and a position, never a value of the source. A refusal is one of six
+  keys, `import.error.archive_damaged`, `_too_large`, `_manifest` (the archive does not match its own
+  list), `_unsafe` (names, kinds, links, duplicates), `_format` (format, version, source id) and
+  `_json`, with the parameters `member` (the archive's file name when no member is at fault) and
+  `code`, a token for a report shown in brackets. A table without a column the import needs does not
+  refuse the archive: it is listed as unreadable and the plan shows a blocker.
+- One archive is parsed at a time in the process, off the async executor. The blocking thread that
+  parsed keeps the permit while it streams the objects: a head (source id, flavour, file facts), then
+  batches of at most 200 objects or 4 MiB of payload, then the counts, over a channel of one; it stops
+  when the receiver is gone. Payloads travel as serialised text. `import.source.check` walks the same
+  stream and keeps the counts. On generated archives (one zone of 500 000
+  records, 20 000 zones, 500 000 empty zones, 500 000 users, 500 000 users with 500 000 zones) intake
+  adds at most 70 MiB to the parsed snapshot and 41 MiB to the parser's peak.
 - The parsed snapshot (metadata only) is kept as typed rows in `import_object`; content stays in the
   archive until stage 2 stages it.
 
@@ -233,6 +249,8 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   TTL, parentheses, quoted strings with escapes, `;` comments); `$INCLUDE` and `$GENERATE` are
   blockers. TTL outside 60…604800 clamped with warning. TXT with bytes outside printable ASCII:
   warning, not carried. A CNAME beside other data at one name: warning, the CNAME not carried.
+- **Roles.** A zone is primary when its kind reads `master` or `primary`, secondary when it reads
+  `slave` or `secondary`, in any case.
 - **Unsupported types.** Anything but A, AAAA, CNAME, MX, TXT, NS, SRV, CAA (PTR, DS, TLSA, SSHFP,
   NAPTR, DNAME, LOC, HINFO, SPF, ALIAS, LUA, DNSSEC types…): warning per record, not carried, with
   name, type and value in the report.
@@ -255,17 +273,42 @@ Tables (one additive migration per stage):
 
 - `import_source`: `id`, `source_key` (the manifest's source id, unique), `flavour`, `label`,
   `created_at`.
-- `import_snapshot`: `id`, `source_id`, `file`, `sha256`, `size`, `read_at` (manifest), `parts`,
-  `state` (`checking`, `ready`, `failed`), `error`, `counts` jsonb, `created_at`. The newest ready
-  snapshot of a source is its current one.
-- `import_object`: `id`, `source_id`, `kind`, `source_key` (`zone:example.org`, `user:alice`, …),
+- `import_snapshot`: `id`, `source_id`, `file`, `sha256`, `size`, `read_at` (manifest), `parts`
+  (only the parts the module knows: `dns`, `users`), `options` jsonb (the wizard's choices: parts and logins), `state` (`checking`, `ready`, `failed`),
+  `error` (an i18n key), `error_params` jsonb, `counts` jsonb, `created_at`. The newest ready
+  snapshot of a source is its current one; a `checking` row left by a crash is never current, and
+  the next add of the source marks it `failed` with `import.error.interrupted`. A failed add of a
+  source that has no ready snapshot removes the source.
+- `import_object`: `id`, `source_id`, `snapshot_id` (the last snapshot that held the row), `kind`,
+  `source_key` (`zone:example.org`, `user:alice`, …; over 512 bytes a prefix and the sha256 of the
+  whole, with blocker `import.zone.name_too_long` or `import.user.name_too_long`),
   `parent_key`, `payload` jsonb (normalised parameters, no secret), `sealed` (hashes, sealed),
   `digest`, `choice` (`import`, `skip`, `rename`), `target_name`, `problems` jsonb (`[{severity, key,
   params}]`), `action` (`create`, `update`, `unchanged`, `blocked`, `not_carried`, `gone`),
-  `target_id`, `applied_digest`, `created_by_run`, `state` (`planned`, `applied`, `failed`,
-  `undone`), `error`, `updated_at`. Unique `(source_id, kind, source_key)`.
-- `import_run`: `id`, `source_id`, `snapshot_id`, `task_id`, `kind` (`import`, `undo`), `options`
-  jsonb, `counts` jsonb, `state`, `started_at`, `finished_at`.
+  `target_id`, `applied_digest`, `created_by_run`, `run_id` (the last run that touched the row),
+  `state` (`planned`, `applied`, `failed`, `undone`), `error`, `error_params` jsonb, `updated_at`.
+  Unique `(source_id, kind, source_key)`. A second archive of the same source updates the rows it
+  holds (payload, digest, problems, `snapshot_id`; `action` back to empty until the plan), keeps
+  `choice`, `target_name`, `target_id` and what a run recorded, and marks `gone` the rows of a kind
+  whose table the archive read and whose `snapshot_id` is another one. A table that is absent or
+  unreadable overwrites nothing: without `panel/users` the `parent_key` of an existing row stays;
+  a zone whose records the archive does not carry (`dns/pdns/records` unread, no zone file) keeps its
+  payload and digest and gets blocker `import.zone.records_unread` or `import.zone.source_absent`.
+  The digest is the sha256 of the typed object with a fixed field order and its parent key; it leaves
+  the serial out and sorts name servers and masters. Problems stored at intake besides those of the
+  zone normaliser: `import.user.parent_cycle` (warning, the parent dropped),
+  `import.user.duplicate` and `import.zone.duplicate` (warning on the first of several entries with
+  one key, which wins; `count` names the others), `import.zone.both_roles` (blocker) on a
+  secondary zone also listed as primary, `import.zone.masters_missing` (blocker). Two users whose
+  names differ only by case are two rows; the plan decides, since the logins of Keel are compared
+  without case.
+- Indexes besides the unique ones: `import_snapshot (source_id, created_at)`, `import_run
+  (source_id, started_at)`, `import_run (snapshot_id)`, `import_object (snapshot_id)`,
+  `import_object (run_id)`, `import_object (created_by_run)`, `import_secret (run_id)`,
+  `import_secret (object_id)`, `import_secret (created_at)`.
+- `import_run`: `id`, `source_id`, `snapshot_id`, `task_id`, `kind` (`import`, `undo`), `undoes`
+  (the run an undo reverses), `options` jsonb, `counts` jsonb, `state`, `error`, `error_params` jsonb,
+  `started_at`, `finished_at`.
 - `import_secret` as §4.
 
 Functions (all `Level::Admin`, `.unowned()`, i18n `import.*` in en and ru):
@@ -276,8 +319,8 @@ Functions (all `Level::Admin`, `.unowned()`, i18n `import.*` in en and ru):
 | `import.source.upload` | upload | a file into the drop directory |
 | `import.file.options` | options | files of the drop directory |
 | `import.source.check` | action, read | format, manifest, flavour, counts; nothing written (the wizard's validate step, as `note.import.check`) |
-| `import.source.add` | wizard → task | parses the archive, upserts the source, writes the snapshot and the objects, computes the plan |
-| `import.source.list`, `.get`, `.delete` | list, get, action | sources; delete removes rows of `import` and the file, never imported objects |
+| `import.source.add` | wizard → task | parses the archive, upserts the source, writes the snapshot and the objects, computes the plan; the source and a `checking` snapshot are written through the internal `import.snapshot.open` in their own transaction, the objects, `gone`, the flavour of the source and `ready` (last) in the task's transaction under a savepoint; a failure or a cancel rolls back to the savepoint, which releases the locks, and marks the snapshot `failed` through the internal `import.snapshot.fail`, which emits `import.source.failed` |
+| `import.source.list`, `.get`, `.delete` | list, get, action | sources with columns source, kind, read at, objects, blockers, warnings, last run; delete (role delete, `{ids}`, destructive confirmation by label, "Delete the source and its archive") removes rows of `import` and the file, never imported objects |
 | `import.plan.refresh` | action → task | recomputes actions and problems against the current state |
 | `import.object.list` | list, child of a source (scope `source_id`), filters kind/action/severity, export | the plan and, after a run, the report |
 | `import.object.choose` | form | `choice` and `target_name` for one or a group of rows |

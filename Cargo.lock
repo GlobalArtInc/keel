@@ -2371,6 +2371,7 @@ dependencies = [
  "keel-dns-templates",
  "keel-dns-zones",
  "keel-host",
+ "keel-import",
  "keel-system",
  "keel-testkit",
  "tar",
@@ -2562,14 +2563,19 @@ dependencies = [
 name = "keel-import"
 version = "0.5.1"
 dependencies = [
+ "base64 0.22.1",
  "idna",
  "keel",
  "keel-import",
+ "keel-system",
+ "keel-testkit",
  "proptest",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.0",
  "tar",
+ "tempfile",
  "thiserror",
 ]
 
@@ -2634,6 +2640,7 @@ dependencies = [
  "keel-hosting-ssl",
  "keel-hosting-users",
  "keel-hosting-web",
+ "keel-import",
  "keel-kernel",
  "keel-system",
  "keel-testkit",

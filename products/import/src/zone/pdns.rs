@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::rc::Rc;
 
 use super::master::{scan, written};
@@ -14,10 +15,14 @@ pub struct PdnsRow {
     pub disabled: bool,
 }
 
-pub(super) fn sources(rows: &[PdnsRow], planner: &mut Planner) {
+pub(super) fn sources<R: Borrow<PdnsRow>>(
+    rows: impl IntoIterator<Item = R>,
+    planner: &mut Planner,
+) {
     let root = Rc::new(Name::default());
     let mut count = 0;
     for row in rows {
+        let row = row.borrow();
         let kind = row.kind.trim().to_ascii_uppercase();
         if kind.is_empty() {
             continue;

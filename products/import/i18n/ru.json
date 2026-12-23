@@ -1,0 +1,118 @@
+{
+  "import": {
+    "error": {
+      "archive_damaged": "Архив повреждён: {member} [{code}]",
+      "archive_format": "Архив в неожиданном формате: {member} [{code}]",
+      "archive_json": "Таблица архива не читается: {member} [{code}]",
+      "archive_manifest": "Архив не совпадает со своим списком: {member} [{code}]",
+      "archive_too_large": "Архив превышает предел: {member} [{code}]",
+      "archive_unsafe": "В архиве небезопасная запись: {member} [{code}]",
+      "cancelled": "Чтение отменено",
+      "changed": "Файл изменился во время чтения",
+      "directory": "Каталог переноса нельзя использовать [{code}]",
+      "exists": "Файл с таким именем уже есть",
+      "flavour": "Архив другой панели неизвестного вида",
+      "gate": "Архив не удалось прочитать",
+      "inline": "Архив добавляется задачей",
+      "interrupted": "Чтение прервалось до конца",
+      "io": "Ошибка чтения или записи в каталоге переноса [{code}]",
+      "links": "У файла больше одной жёсткой ссылки",
+      "missing": "В каталоге переноса нет такого файла",
+      "name": "Имя файла: только латинские буквы, цифры, точки, дефисы и подчёркивания, не больше {max}",
+      "not_file": "Это не обычный файл",
+      "not_started": "Модуль переноса не запущен",
+      "part": "В архиве нет части {part}",
+      "snapshot_state": "Чтение этого архива уже завершено",
+      "source_row": "Источник не сохранён",
+      "started": "Модуль переноса запущен дважды",
+      "stream": "Чтение архива неожиданно оборвалось",
+      "upload": "Загруженный файл не читается"
+    },
+    "progress": {
+      "read": "Чтение архива",
+      "store": "Сохранение объектов"
+    },
+    "source": {
+      "action": {
+        "add": "Добавить архив",
+        "delete": "Удалить источник и архив",
+        "upload": "Загрузить архив"
+      },
+      "add": {
+        "title": "Добавить архив"
+      },
+      "archive": "Архив",
+      "column": {
+        "blockers": "Блокеры",
+        "flavour": "Вид",
+        "label": "Источник",
+        "lastRun": "Последний запуск",
+        "objects": "Объекты",
+        "readAt": "Прочитан",
+        "warnings": "Предупреждения"
+      },
+      "empty": "Архивов другой панели пока нет",
+      "flavour": {
+        "dns": "DNS",
+        "hosting": "Хостинг"
+      },
+      "list": {
+        "title": "Перенос"
+      },
+      "logins": "Входы",
+      "logins.new_password": "Новый пароль",
+      "logins.no_login": "Не создавать входы",
+      "logins.no_password": "Без пароля",
+      "name": "Файл архива",
+      "page": {
+        "file": "Архив",
+        "main": "Архив",
+        "options": "Параметры"
+      },
+      "parts": "Части",
+      "parts.dns": "DNS",
+      "parts.users": "Пользователи",
+      "upload": {
+        "title": "Загрузить архив"
+      }
+    },
+    "user": {
+      "duplicate": "Пользователь указан больше одного раза; других записей: {count}",
+      "name_too_long": "Имя длиннее {limit} байт",
+      "parent_cycle": "Владельцы пользователя образуют цикл; владелец не переносится"
+    },
+    "zone": {
+      "apex_ns_replaced": "Серверы имён зоны заменяются серверами этой установки: {names}",
+      "both_roles": "Зона указана и как основная, и как вторичная. Оставьте в другой панели одну из них и прочитайте архив снова.",
+      "cname_beside_data": "CNAME {name} → {value} не переносится: у имени есть другие записи",
+      "duplicate": "Зона указана больше одного раза; других записей: {count}",
+      "kind_unknown": "Тип зоны неизвестен",
+      "master_directive_invalid": "Строка {line}: директива не читается: {text}",
+      "master_generate": "Строка {line}: $GENERATE не поддерживается",
+      "master_include": "Строка {line}: $INCLUDE не поддерживается",
+      "master_line_invalid": "Строка {line} не читается [{reason}]: {text}",
+      "master_owner_after_origin": "Строка {line}: запись получает имя {name} после $ORIGIN",
+      "masters_missing": "У вторичной зоны не указан первичный сервер",
+      "name_too_long": "Имя длиннее {limit} байт",
+      "problems_truncated": "Ещё проблем, которые не показаны: {count}",
+      "record_disabled": "Отключённая запись {name} {type} {value} не переносится",
+      "record_duplicate": "Запись {name} {type} {value} указана дважды; остаётся одна",
+      "record_name_invalid": "Имя {name} записи {type} недопустимо",
+      "record_outside_zone": "Запись {type} {name} вне зоны",
+      "record_type_unsupported": "Тип записи {type} у {name} не поддерживается",
+      "record_value_invalid": "Значение записи {type} {name} недопустимо: {value}",
+      "records_unread": "Записи зоны не удалось прочитать из архива",
+      "soa_clamped": "Значение SOA {field} {value} становится {clamped}",
+      "soa_ignored": "Лишняя запись SOA у {name} пропущена",
+      "soa_missing": "У зоны нет SOA; берутся значения по умолчанию",
+      "soa_replaced": "SOA {primary} {hostmaster} заменяется записью этой установки",
+      "source_absent": "В архиве нет записей этой зоны",
+      "ttl_clamped": "TTL {ttl} у {name} {type} становится {clamped}",
+      "ttl_defaulted": "Записей без TTL: {count}; им задаётся {ttl} [{from}]",
+      "txt_not_printable": "В записи TXT {name} есть непечатаемые символы",
+      "zone_file_too_large": "Файл зоны больше {limit} байт",
+      "zone_name_invalid": "Имя зоны {name} недопустимо",
+      "zone_too_large": "В зоне больше {limit} записей"
+    }
+  }
+}

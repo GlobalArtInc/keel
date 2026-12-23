@@ -1,0 +1,189 @@
+{
+  "keel": 1,
+  "name": "import.source.add",
+  "module": "import",
+  "kind": "wizard",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "SourceAdd",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "x-keel": {
+          "options": "import.file.options"
+        },
+        "x-ui": {
+          "control": "select"
+        }
+      },
+      "parts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ImportPart"
+        },
+        "minItems": 1,
+        "maxItems": 2,
+        "default": [
+          "dns"
+        ],
+        "uniqueItems": true
+      },
+      "logins": {
+        "$ref": "#/$defs/ImportLogins",
+        "default": "new_password"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "$defs": {
+      "ImportPart": {
+        "type": "string",
+        "enum": [
+          "dns",
+          "users"
+        ]
+      },
+      "ImportLogins": {
+        "type": "string",
+        "enum": [
+          "new_password",
+          "no_password",
+          "no_login"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "Added",
+    "type": "object",
+    "properties": {
+      "source": {
+        "type": "string"
+      },
+      "snapshot": {
+        "type": "string"
+      },
+      "objects": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "gone": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "counts": {
+        "$ref": "#/$defs/ImportCounts"
+      }
+    },
+    "required": [
+      "source",
+      "snapshot",
+      "objects",
+      "gone",
+      "counts"
+    ],
+    "$defs": {
+      "ImportCounts": {
+        "type": "object",
+        "properties": {
+          "users": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "zones": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "replicas": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "records": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "members": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "unread": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "unreadable": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ImportUnreadable"
+            }
+          }
+        },
+        "required": [
+          "users",
+          "zones",
+          "replicas",
+          "records",
+          "members",
+          "skipped",
+          "unread",
+          "unreadable"
+        ]
+      },
+      "ImportUnreadable": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string"
+          },
+          "column": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "column"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "import.source.add.title",
+    "pages": [
+      {
+        "id": "file",
+        "fields": [
+          "name"
+        ],
+        "validate": "import.source.check"
+      },
+      {
+        "id": "options",
+        "fields": [
+          "parts",
+          "logins"
+        ],
+        "validate": "import.source.check"
+      }
+    ],
+    "result": "task"
+  }
+}

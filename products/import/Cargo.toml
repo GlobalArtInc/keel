@@ -12,9 +12,11 @@ repository.workspace = true
 fuzz = ["dep:proptest"]
 
 [dependencies]
+base64 = { workspace = true }
 idna = { workspace = true }
 keel = { workspace = true }
 proptest = { workspace = true, optional = true }
+rustix = { workspace = true, features = ["process"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -23,3 +25,6 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 keel-import = { workspace = true, features = ["fuzz"] }
+keel-system = { workspace = true, features = ["audit", "tasks"] }
+keel-testkit = { workspace = true }
+tempfile = { workspace = true }

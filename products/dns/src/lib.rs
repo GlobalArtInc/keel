@@ -17,6 +17,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         &keel_dns_zones::MODULE,
         &keel_dns_records::MODULE,
         &keel_dns_templates::MODULE,
+        &keel_import::MODULE,
     ],
     bridges: &[],
     menu: &[MenuGroup {
@@ -60,12 +61,12 @@ mod tests {
     const PLATFORM_FILL: &str = "#315fcf";
 
     #[test]
-    fn the_bundle_names_host_the_zones_records_and_templates_modules_one_group_and_the_lite_edition()
+    fn the_bundle_names_host_the_zones_records_templates_and_import_modules_one_group_and_the_lite_edition()
      {
         assert_eq!(MANIFEST.id, "dns");
         assert_eq!(
             MANIFEST.module_ids().collect::<Vec<_>>(),
-            ["host", "dns", "dns_record", "dns_template"]
+            ["host", "dns", "dns_record", "dns_template", "import"]
         );
         assert_eq!(MANIFEST.menu.len(), 1);
         assert_eq!(MANIFEST.menu[0].id, "dns");

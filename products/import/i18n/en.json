@@ -1,0 +1,118 @@
+{
+  "import": {
+    "error": {
+      "archive_damaged": "The archive is damaged at {member} [{code}]",
+      "archive_format": "The archive is not in the expected format at {member} [{code}]",
+      "archive_json": "A table of the archive cannot be read at {member} [{code}]",
+      "archive_manifest": "The archive does not match its own list at {member} [{code}]",
+      "archive_too_large": "The archive is over a limit at {member} [{code}]",
+      "archive_unsafe": "The archive holds an unsafe entry at {member} [{code}]",
+      "cancelled": "The reading was cancelled",
+      "changed": "The file changed while it was read",
+      "directory": "The import directory cannot be used [{code}]",
+      "exists": "A file of this name already exists",
+      "flavour": "The archive comes from an unknown kind of panel",
+      "gate": "The archive could not be read",
+      "inline": "Adding an archive runs as a task",
+      "interrupted": "The reading stopped before it ended",
+      "io": "The import directory cannot be read or written [{code}]",
+      "links": "The file has more than one link",
+      "missing": "The import directory holds no such file",
+      "name": "The file name holds only letters, digits, dots, dashes and underscores, at most {max}",
+      "not_file": "The file is not a regular file",
+      "not_started": "The import module has not started",
+      "part": "The archive does not hold the part {part}",
+      "snapshot_state": "The reading of this archive is already closed",
+      "source_row": "The source was not stored",
+      "started": "The import module started twice",
+      "stream": "The reading of the archive ended unexpectedly",
+      "upload": "The uploaded file cannot be read"
+    },
+    "progress": {
+      "read": "Reading the archive",
+      "store": "Storing the objects"
+    },
+    "source": {
+      "action": {
+        "add": "Add archive",
+        "delete": "Delete the source and its archive",
+        "upload": "Upload archive"
+      },
+      "add": {
+        "title": "Add archive"
+      },
+      "archive": "Archive",
+      "column": {
+        "blockers": "Blockers",
+        "flavour": "Kind",
+        "label": "Source",
+        "lastRun": "Last run",
+        "objects": "Objects",
+        "readAt": "Read at",
+        "warnings": "Warnings"
+      },
+      "empty": "No archives of another panel yet",
+      "flavour": {
+        "dns": "DNS",
+        "hosting": "Hosting"
+      },
+      "list": {
+        "title": "Import"
+      },
+      "logins": "Logins",
+      "logins.new_password": "New password",
+      "logins.no_login": "Do not create logins",
+      "logins.no_password": "No password",
+      "name": "Archive file",
+      "page": {
+        "file": "Archive",
+        "main": "Archive",
+        "options": "Options"
+      },
+      "parts": "Parts",
+      "parts.dns": "DNS",
+      "parts.users": "Users",
+      "upload": {
+        "title": "Upload archive"
+      }
+    },
+    "user": {
+      "duplicate": "The user is listed more than once; other entries: {count}",
+      "name_too_long": "The name is longer than {limit} bytes",
+      "parent_cycle": "The owners of this user form a cycle; the owner is not carried"
+    },
+    "zone": {
+      "apex_ns_replaced": "The name servers of the zone are replaced by those of this installation: {names}",
+      "both_roles": "The zone is listed both as primary and as secondary. Keep one of them in the other panel and read it again.",
+      "cname_beside_data": "The CNAME {name} → {value} is dropped: the name has other records",
+      "duplicate": "The zone is listed more than once; other entries: {count}",
+      "kind_unknown": "The kind of the zone is unknown",
+      "master_directive_invalid": "Line {line}: the directive cannot be read: {text}",
+      "master_generate": "Line {line}: $GENERATE is not supported",
+      "master_include": "Line {line}: $INCLUDE is not supported",
+      "master_line_invalid": "Line {line} cannot be read [{reason}]: {text}",
+      "master_owner_after_origin": "Line {line}: the record takes the name {name} after $ORIGIN",
+      "masters_missing": "The secondary zone names no primary server",
+      "name_too_long": "The name is longer than {limit} bytes",
+      "problems_truncated": "More problems are not shown: {count}",
+      "record_disabled": "The disabled record {name} {type} {value} is not carried",
+      "record_duplicate": "The record {name} {type} {value} is listed twice; one is kept",
+      "record_name_invalid": "The name {name} of a {type} record is not valid",
+      "record_outside_zone": "The {type} record {name} lies outside the zone",
+      "record_type_unsupported": "The record type {type} of {name} is not supported",
+      "record_value_invalid": "The value of the {type} record {name} is not valid: {value}",
+      "records_unread": "The records of the zone could not be read from the archive",
+      "soa_clamped": "The SOA value {field} {value} becomes {clamped}",
+      "soa_ignored": "An extra SOA at {name} is ignored",
+      "soa_missing": "The zone has no SOA; the defaults are used",
+      "soa_replaced": "The SOA {primary} {hostmaster} is replaced by the one of this installation",
+      "source_absent": "The archive holds no records for this zone",
+      "ttl_clamped": "The TTL {ttl} of {name} {type} becomes {clamped}",
+      "ttl_defaulted": "Records without a TTL: {count}; they get {ttl} [{from}]",
+      "txt_not_printable": "The TXT record {name} holds characters that cannot be shown",
+      "zone_file_too_large": "The zone file is over {limit} bytes",
+      "zone_name_invalid": "The zone name {name} is not valid",
+      "zone_too_large": "The zone has more than {limit} records"
+    }
+  }
+}

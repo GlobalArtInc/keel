@@ -14,6 +14,7 @@ keel-dns-records = { workspace = true }
 keel-dns-templates = { workspace = true }
 keel-dns-zones = { workspace = true }
 keel-host = { workspace = true }
+keel-import = { workspace = true }
 
 [dev-dependencies]
 keel-dns-records = { workspace = true, features = ["fuzz"] }

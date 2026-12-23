@@ -1,0 +1,187 @@
+{
+  "keel": 1,
+  "name": "import.source.list",
+  "module": "import",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ImportSource",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ImportSource"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ImportSource": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "flavour": {
+            "type": "string"
+          },
+          "sourceKey": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "readAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "objects": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "blockers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "warnings": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastRun": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastRunState": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "flavour",
+          "sourceKey",
+          "createdAt",
+          "objects",
+          "blockers",
+          "warnings"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "import.source.list.title",
+    "search": [
+      "label",
+      "sourceKey"
+    ],
+    "columns": [
+      {
+        "key": "label",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "flavour",
+        "type": "text",
+        "filter": {
+          "options": [
+            "hosting",
+            "dns"
+          ]
+        }
+      },
+      {
+        "key": "readAt",
+        "type": "datetime"
+      },
+      {
+        "key": "objects",
+        "type": "number"
+      },
+      {
+        "key": "blockers",
+        "type": "number"
+      },
+      {
+        "key": "warnings",
+        "type": "number"
+      },
+      {
+        "key": "lastRun",
+        "type": "datetime"
+      }
+    ],
+    "actions": [
+      {
+        "id": "add",
+        "role": "new",
+        "screen": "import.source.add",
+        "icon": "plus"
+      },
+      {
+        "id": "upload",
+        "role": "upload",
+        "screen": "import.source.upload",
+        "icon": "upload"
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "import.source.delete",
+        "icon": "trash",
+        "confirm": {
+          "destructive": true,
+          "items": "label",
+          "input": "count"
+        }
+      }
+    ],
+    "row_actions": [
+      "delete"
+    ],
+    "empty": {
+      "title": "import.source.empty",
+      "action": "add"
+    },
+    "invalidate_on": [
+      "import.source.*"
+    ]
+  }
+}

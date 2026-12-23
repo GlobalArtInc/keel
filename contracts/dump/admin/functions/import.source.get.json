@@ -1,0 +1,175 @@
+{
+  "keel": 1,
+  "name": "import.source.get",
+  "module": "import",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "ImportSourceDetail",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "flavour": {
+        "type": "string"
+      },
+      "sourceKey": {
+        "type": "string"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "readAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "objects": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "blockers": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "warnings": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "lastRun": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "lastRunState": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "current": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ImportSnapshot"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "latest": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ImportSnapshot"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "label",
+      "flavour",
+      "sourceKey",
+      "createdAt",
+      "objects",
+      "blockers",
+      "warnings"
+    ],
+    "$defs": {
+      "ImportSnapshot": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "readAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "options": true,
+          "state": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorParams": true,
+          "counts": true,
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "file",
+          "sha256",
+          "size",
+          "parts",
+          "options",
+          "state",
+          "counts",
+          "createdAt"
+        ]
+      }
+    }
+  }
+}

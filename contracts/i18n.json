@@ -20,7 +20,8 @@
         "crates/system/i18n/svc": ["svc"],
         "crates/system/i18n/tasks": ["task"],
         "crates/system/i18n/update": ["update"],
-        "crates/system/i18n/webhooks": ["webhook"]
+        "crates/system/i18n/webhooks": ["webhook"],
+        "products/import/i18n": ["import"]
       }
     },
     {

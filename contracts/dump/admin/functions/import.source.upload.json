@@ -1,0 +1,77 @@
+{
+  "keel": 1,
+  "name": "import.source.upload",
+  "module": "import",
+  "kind": "upload",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "SourceUpload",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "pattern": "^[A-Za-z0-9._-]{1,100}$"
+      },
+      "archive": {
+        "type": "string",
+        "contentEncoding": "base64",
+        "x-keel": {
+          "secret": true,
+          "file": {
+            "maxBytes": 67108864,
+            "types": [
+              "application/x-tar",
+              "application/octet-stream"
+            ]
+          }
+        },
+        "x-ui": {
+          "control": "file"
+        }
+      }
+    },
+    "required": [
+      "name",
+      "archive"
+    ]
+  },
+  "result": {
+    "title": "Uploaded",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "size": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "sha256": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "size",
+      "sha256"
+    ]
+  },
+  "ui": {
+    "title": "import.source.upload.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "name",
+          "archive"
+        ]
+      }
+    ]
+  }
+}
