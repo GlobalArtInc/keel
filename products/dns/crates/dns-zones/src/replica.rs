@@ -199,22 +199,7 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("loaded", ColumnType::Text))
             .column(Column::new("error", ColumnType::Text))
             .column(Column::new("updatedAt", ColumnType::Datetime).sortable())
-            .action(
-                Action::new("create", ActionRole::New)
-                    .screen(CREATE)
-                    .icon("plus"),
-            )
-            .action(
-                Action::new("delete", ActionRole::Delete)
-                    .function(DELETE)
-                    .confirm_with(ConfirmDetails {
-                        destructive: true,
-                        items: Some("name".to_owned()),
-                        input: Some(ConfirmInput::Count),
-                    }),
-            )
-            .row_actions(["delete"])
-            .empty("dns.replica.empty", Some("create"))
+            .empty("dns.replica.empty", None)
             .invalidate_on(["dns.replica.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Listing)

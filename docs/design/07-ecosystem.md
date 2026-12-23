@@ -1232,7 +1232,7 @@ has no records, no template and no edit, and the `dns.zones` limit does not coun
 | `dns.primary.sync { id }` | admin | sync now: a read that calls the primary outside any transaction and writes through `dns.primary.apply`, so it refuses a read-only token itself before the call (`403 keel.error.token_read_only`) |
 | `dns.primary.peers` | admin | the options of `peer` in the creation: the active links offering `dns` without a primary |
 | `dns.primary.options` | admin | the options of `primary` in the creation of a replica: the manual primaries by label |
-| `dns.replica.list`, `dns.replica.get` | admin | name, primary, `serial`, `loaded`, state, error |
+| `dns.replica.list`, `dns.replica.get` | admin | name, primary, `serial`, `loaded`, state, error; the list has no actions, because the zones of a linked primary come by themselves, and a replica of a manual primary is created and deleted through the API or the CLI |
 | `dns.replica.create { primary, name }`, `dns.replica.delete { ids }` | admin | for a manual primary alone (`409 dns.replica.error.linked`); a name equal to or inside a zone or a served replica of another primary is refused on `name` (`dns.replica.error.taken`, `dns.replica.error.inside`) rather than held |
 
 **The sync.** The job `dns.primary.sync`, every minute, calls the pull of every linked primary with

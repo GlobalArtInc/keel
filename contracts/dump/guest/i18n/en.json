@@ -1378,10 +1378,6 @@
         "peer": "Link"
       },
       "replica": {
-        "action": {
-          "create": "New zone",
-          "delete": "Delete"
-        },
         "behind": "Zones of the primary server {label} behind for 15 minutes or longer: {count} ({names}); check that named runs here and can transfer from the primary",
         "column": {
           "error": "Error",

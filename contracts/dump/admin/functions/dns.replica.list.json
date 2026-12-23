@@ -152,30 +152,8 @@
         "sortable": true
       }
     ],
-    "actions": [
-      {
-        "id": "create",
-        "role": "new",
-        "screen": "dns.replica.create",
-        "icon": "plus"
-      },
-      {
-        "id": "delete",
-        "role": "delete",
-        "function": "dns.replica.delete",
-        "confirm": {
-          "destructive": true,
-          "items": "name",
-          "input": "count"
-        }
-      }
-    ],
-    "row_actions": [
-      "delete"
-    ],
     "empty": {
-      "title": "dns.replica.empty",
-      "action": "create"
+      "title": "dns.replica.empty"
     },
     "invalidate_on": [
       "dns.replica.*"

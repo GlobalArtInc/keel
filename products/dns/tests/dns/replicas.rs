@@ -1211,3 +1211,19 @@ async fn the_error_of_a_primary_reads_in_the_language_of_the_caller() {
     );
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn the_list_of_secondary_zones_offers_no_actions() {
+    let site = Site::new();
+    let harness = crate::support::dns(&site).await;
+    let http = harness.http().await;
+    let list = http
+        .get(Who::Admin, "/api/v1/functions/dns.replica.list")
+        .await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    let ui = &list.json()["ui"];
+    assert_eq!(ui["empty"]["title"], json!("dns.replica.empty"));
+    assert!(ui.get("actions").is_none(), "{ui}");
+    assert!(ui.get("row_actions").is_none(), "{ui}");
+    harness.finish().await;
+}
