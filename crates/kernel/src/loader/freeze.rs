@@ -2958,6 +2958,14 @@ mod tests {
                 .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
         )
         .function(
+            function::<Nothing, Nothing>("dangling.item.stray")
+                .kind(Kind::Form)
+                .key("id")
+                .unowned()
+                .ui(Form::new("dangling.item.wrong.title").read("dangling.item.list"))
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .function(
             function::<Nothing, Nothing>("dangling.item.wrong")
                 .kind(Kind::Form)
                 .ui(Form::new("dangling.item.wrong.title").read("dangling.item.list"))
@@ -3000,6 +3008,8 @@ mod tests {
                 "function dangling.item.list: column weight access.permission names the permission dangling.item.write, which no module registers",
                 "function dangling.item.list: ui.empty.action names the action phantom, which the screen does not have",
                 "function dangling.item.list: ui.row_actions names the action ghost, which the screen does not have",
+                "function dangling.item.stray: ui.read names dangling.item.list, which is a list function, not get",
+                "function dangling.item.stray: ui.read loads the form by the key id, which is not a parameter",
                 "function dangling.item.wrong: ui.read names dangling.item.list, which is a list function, not get",
                 "function dangling.item.wrong: ui.read loads the form by a key, which the function does not name",
                 "function dangling.report.sums: band totals column weight to names dangling.item.open, which is not registered",
