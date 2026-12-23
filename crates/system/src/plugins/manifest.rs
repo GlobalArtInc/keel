@@ -7,7 +7,7 @@ use keel_sdk::serde_json::{self, Map, Value};
 use keel_sdk::system::Landscape;
 use keel_sdk::types::ui::ScreenUi;
 use keel_sdk::types::{Access, Idempotency, Kind, Level, Mode, PROTOCOL, WidgetKind};
-use semver::{Version, VersionReq};
+use semver::{Prerelease, Version, VersionReq};
 
 use crate::cron::api::schedule_fault;
 
@@ -368,7 +368,14 @@ fn requirements(manifest: &Manifest, landscape: &Landscape, faults: &mut Vec<Str
 
 fn fits(range: &str, version: &str) -> Result<bool, String> {
     let range = VersionReq::parse(range).map_err(|error| error.to_string())?;
-    let version = Version::parse(version).map_err(|error| error.to_string())?;
+    let mut version = Version::parse(version).map_err(|error| error.to_string())?;
+    if range
+        .comparators
+        .iter()
+        .all(|comparator| comparator.pre.is_empty())
+    {
+        version.pre = Prerelease::EMPTY;
+    }
     Ok(range.matches(&version))
 }
 
@@ -663,6 +670,15 @@ mod tests {
         assert!(closed("auth.login"));
         assert!(!closed("keeling.thing.do"));
         assert!(!closed("dns.zone.delete"));
+    }
+
+    #[test]
+    fn a_pre_release_of_the_installation_counts_as_its_release_unless_the_range_names_one() {
+        assert_eq!(fits(">=0.4", "0.5.0-rc.1"), Ok(true));
+        assert_eq!(fits(">=0.5", "0.5.0-rc.1"), Ok(true));
+        assert_eq!(fits("<0.5.0", "0.5.0-rc.1"), Ok(false));
+        assert_eq!(fits(">=0.5.0-rc.2", "0.5.0-rc.1"), Ok(false));
+        assert_eq!(fits(">=0.5.0-rc.2", "0.5.0-rc.2"), Ok(true));
     }
 
     #[test]

@@ -633,7 +633,7 @@ manifest is `keel-plugin.json`.
 
 ```json
 { "protocol": 1, "id": "acme", "version": "1.2.0",
-  "requires": { "keel": ">=0.6 <1", "modules": { "dns": ">=1" } },
+  "requires": { "keel": ">=0.6, <1", "modules": { "dns": ">=1" } },
   "run": { "mode": "daemon", "cmd": ["./bin/acme", "--serve"], "restart": "always" },
   "level": "user", "storage": "kv",
   "rights": { "observe": ["keel.account.*", "auth.login"], "hook": ["dns.zone.delete"], "patch": ["dns.zone.edit"] },
@@ -651,7 +651,7 @@ manifest is `keel-plugin.json`.
 |-------|---------|
 | `protocol` | the plugin protocol version; N and N-1 are accepted |
 | `id`, `version` | plugin identity; `id` is a module id (lowercase ASCII letters, digits and underscores), equals the name of the plugin's directory under `/var/lib/keel/plugins`, is neither `keel` nor `auth` nor reaches into their namespaces or a composed module's (`keel_x`, `dns_zone`), and prefixes every function, setting, cron job, problem source and dictionary key the plugin registers; the storage namespace and the plugin's principal `plugin-<id>` are bound to it; `version` is a semantic version |
-| `requires` | semver ranges on the platform and on the modules the plugin depends on |
+| `requires` | semver ranges on the platform and on the modules the plugin depends on; a pre-release of the installation, such as a release candidate, counts as its release unless the range itself names a pre-release |
 | `run` | how the process is started: `mode` (`daemon` or `exec`), `cmd`, `restart`; `cmd` is the program and its arguments, the program a relative path inside the plugin directory (`./serve`, `bin/serve`), so a plugin written for an interpreter ships a launcher script that runs it, and an absolute path, a parent, or a word that resolves to no regular file inside the plugin directory (a bare `python3`) refuses the plugin at start; `restart` is `always`, `on-failure` (unless the process exited with 0) or `never`, `always` by default, and only a `daemon` takes it; the process runs under its own uid `kp_<id>` with timeouts and a circuit breaker |
 | `level` | the level of the plugin's principal, one of `service`, `user` and `admin`; it is granted when an admin enables the plugin, and a manifest asking for another level is refused until the plugin is enabled again; a hook may not act on a function above it |
 | `storage` | `kv` requests `plugin.kv.*` storage, namespaced by plugin and bound to a subject |
