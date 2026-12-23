@@ -96,7 +96,19 @@ version=$(sed -nE 's/^version = "(.*)"$/\1/p' Cargo.toml | head -n 1)
 check "Cargo.toml names the workspace version" test -n "$version"
 core=${version%%-*}
 patch=${core##*.}
-beta="${core%.*}.$((patch + 1))-beta.1"
+if [ "$version" = "$core" ]; then
+  version_channel=stable
+  other_channel=beta
+  other_version="${core%.*}.$((patch + 1))-beta.1"
+  stable_version=$version
+  beta_version=$other_version
+else
+  version_channel=beta
+  other_channel=stable
+  other_version=$core
+  stable_version=$other_version
+  beta_version=$version
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 out=$tmp/channel
@@ -208,35 +220,35 @@ sha256_hex() {
   python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
 }
 
-dry_run_stable() {
-  dry_run --tag "keel-v$version" > "$tmp/stable.log"
+dry_run_version() {
+  dry_run --tag "keel-v$version" > "$tmp/version.log"
 }
 
-check "the dry run of keel-v$version writes the stable channel" dry_run_stable
-check "the dry run of keel-v$beta writes the beta channel" dry_run --tag "keel-v$beta"
+check "the dry run of keel-v$version writes the $version_channel channel" dry_run_version
+check "the dry run of keel-v$other_version writes the $other_channel channel" dry_run --tag "keel-v$other_version"
 archive="keel-$version-x86_64-linux-musl.tar.zst"
-beta_archive="keel-$beta-x86_64-linux-musl.tar.zst"
+other_archive="keel-$other_version-x86_64-linux-musl.tar.zst"
 expected=$(printf '%s\n' \
   "beta/manifest.json" \
   "install.sh" \
   "stable/manifest.json" \
-  "versions/$beta/$beta_archive" \
-  "versions/$beta/$beta_archive.sha256" \
-  "versions/$beta/manifest.json" \
+  "versions/$other_version/$other_archive" \
+  "versions/$other_version/$other_archive.sha256" \
+  "versions/$other_version/manifest.json" \
   "versions/$version/$archive" \
   "versions/$version/$archive.sha256" \
   "versions/$version/manifest.json" | sort)
 check "the two dry runs leave the layout of the design plus install.sh at the root and nothing else" test "$(cd "$out" && find . -type f | sed 's|^\./||' | sort)" = "$expected"
-check "stable/manifest.json carries the manifest of $version and an expires_at" same_but_expiry "$out/stable/manifest.json" "$out/versions/$version/manifest.json"
-check "beta/manifest.json carries the manifest of $beta and an expires_at" same_but_expiry "$out/beta/manifest.json" "$out/versions/$beta/manifest.json"
-check "versions/$version/manifest.json carries no expires_at" test -z "$(expiry_of "$out/versions/$version/manifest.json")"
-check "versions/$beta/manifest.json carries no expires_at" test -z "$(expiry_of "$out/versions/$beta/manifest.json")"
+check "stable/manifest.json carries the manifest of $stable_version and an expires_at" same_but_expiry "$out/stable/manifest.json" "$out/versions/$stable_version/manifest.json"
+check "beta/manifest.json carries the manifest of $beta_version and an expires_at" same_but_expiry "$out/beta/manifest.json" "$out/versions/$beta_version/manifest.json"
+check "versions/$stable_version/manifest.json carries no expires_at" test -z "$(expiry_of "$out/versions/$stable_version/manifest.json")"
+check "versions/$beta_version/manifest.json carries no expires_at" test -z "$(expiry_of "$out/versions/$beta_version/manifest.json")"
 published=$(date +%s)
 for head in stable beta; do
   check "$head/manifest.json expires thirty days after it was published" within "$(expiry_of "$out/$head/manifest.json")" "$((published + 29 * 86400))" "$((published + 31 * 86400))"
 done
-for object in "versions/$version/$archive" "versions/$version/$archive.sha256" "versions/$version/manifest.json" "stable/manifest.json" "install.sh"; do
-  check "the dry run names the PUT of $object" grep -qF "a publish would PUT https://astrum.globalart.hu/repository/keel-releases/keel/$object" "$tmp/stable.log"
+for object in "versions/$version/$archive" "versions/$version/$archive.sha256" "versions/$version/manifest.json" "$version_channel/manifest.json" "install.sh"; do
+  check "the dry run names the PUT of $object" grep -qF "a publish would PUT https://astrum.globalart.hu/repository/keel-releases/keel/$object" "$tmp/version.log"
 done
 published_key=$(sed -nE "s/^RELEASE_KEY='(.*)'$/\1/p" "$out/install.sh")
 check "the published install.sh carries the committed release key" test "$published_key" = "$(head -n 1 crates/release/keys/release.pub)"
@@ -273,7 +285,7 @@ check "the refreshed head differs from the head it came from" bash -c '! cmp -s 
 check "the refreshed head expires later than the head it came from" test "$(expiry_of "$refreshed")" -gt "$(expiry_of "$tmp/head-before.json")"
 check "the refreshed head expires ninety days after the refresh" within "$(expiry_of "$refreshed")" "$(($(date +%s) + 89 * 86400))" "$(($(date +%s) + 91 * 86400))"
 check "the refreshed head differs from its source in the expires_at number alone, byte for byte" cmp -s <(without_expiry "$refreshed") <(without_expiry "$tmp/head-before.json")
-check "the refreshed head still carries the manifest of $version" same_but_expiry "$refreshed" "$out/versions/$version/manifest.json"
+check "the refreshed head still carries the manifest of $stable_version" same_but_expiry "$refreshed" "$out/versions/$stable_version/manifest.json"
 check "the refresh writes the head and nothing else" test "$(cd "$refresh_dir" && find . -type f | sed 's|^\./||' | sort)" = "stable/manifest.json"
 check "the dry run names the PUT of the refreshed head" grep -qF "a publish would PUT https://astrum.globalart.hu/repository/keel-releases/keel/stable/manifest.json" "$tmp/refresh.log"
 mkdir -p "$tmp/tampered/stable"
@@ -324,7 +336,7 @@ cp "$keel" "$tree/opt/versions/$version/keel"
 ln -s "$tree/opt/versions/$version/keel" "$tree/opt/bin/current"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/stub/calls"\n' "$tree" > "$tree/stub/systemctl"
 chmod +x "$tree/stub/systemctl"
-printf '{"version":"%s","channel":"beta","requested_by":"check-release"}\n' "$beta" > "$tree/update.request"
+printf '{"version":"%s","channel":"%s","requested_by":"check-release"}\n' "$other_version" "$other_channel" > "$tree/update.request"
 install_from_request() {
   if [ -n "$rehearsal_pub" ]; then
     "$keel" privileged update --from-request --request "$tree/update.request" --channel-url "$out" \
@@ -334,9 +346,9 @@ install_from_request() {
       --opt "$tree/opt" --unit-dir "$tree/units" --systemctl "$tree/stub/systemctl"
   fi
 }
-check "the root runner installs the dry run's beta release over $version" install_from_request
-check "bin/current points at the installed beta" test "$(readlink "$tree/opt/bin/current")" = "$tree/opt/versions/$beta/keel"
-check "the installed version carries its signed manifest" cmp -s "$tree/opt/versions/$beta/manifest.json" "$out/versions/$beta/manifest.json"
+check "the root runner installs the dry run's $other_channel release $other_version over $version" install_from_request
+check "bin/current points at the installed $other_channel release" test "$(readlink "$tree/opt/bin/current")" = "$tree/opt/versions/$other_version/keel"
+check "the installed version carries its signed manifest" cmp -s "$tree/opt/versions/$other_version/manifest.json" "$out/versions/$other_version/manifest.json"
 check "the unit files were refreshed from the release" test "$(ls "$tree/units" | sort | tr '\n' ' ')" = "keel-privileged.service keel-update.path keel-update.service keel.service "
 check "systemctl was told to reload and restart the two units" test "$(cat "$tree/stub/calls")" = "$(printf 'daemon-reload\nrestart keel-privileged.service\nrestart keel.service')"
 
