@@ -244,8 +244,8 @@ pub fn login(state: Arc<State>, lockout: Arc<Lockout>) -> FunctionDef {
                         challenge: Some(challenge.into_inner()),
                     });
                 }
-                lockout.succeeded(&params.login, client.ip);
                 let principal = open_session(&call, principal, client, now, None).await?;
+                lockout.succeeded(&params.login, client.ip);
                 Ok(LoggedIn::authenticated(principal))
             }
         })

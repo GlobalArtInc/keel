@@ -27,6 +27,12 @@ macro_rules! doomed {
     };
 }
 
+const HOLD_PASSWORDS: &str = concat!(
+    "SELECT principal_id FROM auth_password WHERE principal_id IN ",
+    members!(),
+    " ORDER BY principal_id FOR UPDATE"
+);
+
 const UNPOINT: &str = concat!(
     doomed!(),
     "UPDATE auth_session SET su_id_hash = NULL",
@@ -131,6 +137,12 @@ pub(super) async fn close_sessions(call: Call<Id>) -> Result<()> {
 pub(super) async fn forget(call: Call<Id>) -> Result<()> {
     let account = call.params().to_string();
     let tx = call.tx()?;
+    tx.query_all(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        HOLD_PASSWORDS,
+        [account.as_str().into()],
+    ))
+    .await?;
     run(tx, UNPOINT, &account).await?;
     let mut removed = 0;
     for sql in [SESSIONS, TOKENS, LOGIN_KEYS, GRANTS]

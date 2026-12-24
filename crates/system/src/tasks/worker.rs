@@ -5,7 +5,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel_sdk::serde_json;
-use keel_sdk::system::{AdvisoryLock, Caller, CallerOptions};
+use keel_sdk::system::{AdvisoryLock, Caller, CallerOptions, account_in_service};
 use keel_sdk::task::CANCELLED_KEY;
 use keel_sdk::types::{ErrorCode, TaskState};
 use keel_sdk::{Context, TaskHandle};
@@ -19,13 +19,17 @@ use super::sink::JobSink;
 pub const POLL: Duration = Duration::from_secs(1);
 pub const STOP_GRACE: Duration = Duration::from_secs(20);
 pub const CALLER_UNAVAILABLE: &str = "keel.error.caller_unavailable";
-const IN_SERVICE: &str = concat!(
-    "(\"task_job\".\"started_at\" IS NOT NULL OR EXISTS (SELECT 1 FROM keel_account own ",
-    "WHERE own.id = CASE WHEN (\"task_job\".\"principal_json\" -> 'actor' ->> 'via') IN ('su', 'socket') ",
-    "THEN (\"task_job\".\"principal_json\" -> 'actor' ->> 'accountId') ELSE \"task_job\".\"account_id\" END ",
-    "AND NOT EXISTS (SELECT 1 FROM keel_account up ",
-    "WHERE up.id = ANY(string_to_array(btrim(own.path, '/'), '/') || own.id) AND up.state <> 'active')))"
+pub(super) const ACTING: &str = concat!(
+    "(CASE WHEN (\"task_job\".\"principal_json\" -> 'actor' ->> 'via') IN ('su', 'socket') ",
+    "THEN (\"task_job\".\"principal_json\" -> 'actor' ->> 'accountId') ELSE \"task_job\".\"account_id\" END)"
 );
+
+pub(super) fn in_service() -> String {
+    format!(
+        "(\"task_job\".\"started_at\" IS NOT NULL OR {})",
+        account_in_service(ACTING)
+    )
+}
 
 pub(super) struct Worker {
     shared: Arc<Shared>,
@@ -83,7 +87,7 @@ impl Worker {
             .collect();
         let queued = job::Entity::find()
             .filter(job::Column::State.eq(TaskState::Queued.as_str()))
-            .filter(Expr::cust(IN_SERVICE))
+            .filter(Expr::cust(in_service()))
             .order_by_asc(job::Column::CreatedAt)
             .order_by_asc(job::Column::Id)
             .all(&self.shared.db)
@@ -95,16 +99,7 @@ impl Worker {
             let Ok(id) = row.id.parse::<Id>() else {
                 continue;
             };
-            let Some(row) = self
-                .shared
-                .transition(
-                    id,
-                    &[TaskState::Queued],
-                    TaskState::Running,
-                    Outcome::Started,
-                )
-                .await?
-            else {
+            let Some(row) = self.shared.claim(id).await? else {
                 continue;
             };
             busy.insert(row.class.clone());

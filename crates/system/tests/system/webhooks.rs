@@ -654,6 +654,32 @@ async fn a_subscriber_of_an_account_out_of_service_receives_nothing_and_nothing_
 }
 
 #[tokio::test]
+async fn a_subscriber_of_an_active_account_under_a_missing_ancestor_receives_nothing() {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    let account = harness.fixtures().accounts.a1;
+    subscribe(&harness, Who::A1, "a1", &listener.url("a1"), &[MASK_NOTES]).await;
+    subscribe(&harness, Who::A2, "a2", &listener.url("a2"), &[MASK_NOTES]).await;
+    let moved = harness
+        .database()
+        .rows(&format!(
+            "UPDATE keel_account SET path = replace(path, '/{account}/', '/01J8A0000000000000000000ZZ/{account}/') \
+             WHERE id = '{account}' AND state = 'active' RETURNING id"
+        ))
+        .await;
+    assert_eq!(moved, [account.to_string()]);
+    save(&harness, Who::A1).await;
+    save(&harness, Who::A2).await;
+    wait_until("the event of a2 arrives", || async {
+        !listener.received("a2").is_empty()
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    assert!(listener.received("a1").is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn an_event_outside_the_masks_or_outside_the_subscribers_scope_creates_no_delivery() {
     let harness = boot().await;
     let listener = Listener::start().await;

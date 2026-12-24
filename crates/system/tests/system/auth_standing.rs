@@ -2,6 +2,7 @@ use keel_sdk::chrono::Duration;
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel_sdk::serde_json;
+use keel_system::auth::api::Lockout;
 use keel_system::auth::{
     ACCOUNT_INACTIVE, MODULE, REASON_PASSWORD, REASON_SUSPENDED, TOTP_STEP_SECONDS,
     decode_totp_secret, totp_code, totp_step,
@@ -330,6 +331,47 @@ async fn a_suspended_account_refuses_every_way_in_after_the_right_secret_and_a_w
 }
 
 #[tokio::test]
+async fn a_suspended_account_with_a_second_factor_gets_its_challenge_is_refused_at_the_code_and_keeps_its_failures()
+ {
+    let (harness, http) = boot().await;
+    let lockout = harness
+        .registry()
+        .services()
+        .get::<Lockout>()
+        .expect("the auth module provides its lockout");
+    let secret = enrolled(&harness, Who::A2).await;
+    switch(
+        &harness,
+        "keel.account.suspend",
+        harness.fixtures().accounts.a1,
+    )
+    .await;
+    switch(
+        &harness,
+        "keel.account.suspend",
+        harness.fixtures().accounts.a2,
+    )
+    .await;
+    refused(
+        &login(&http, "a1", "not-the-password").await,
+        401,
+        "auth.error.credentials",
+    );
+    assert_eq!(lockout.len(), 1);
+    refused(&login(&http, "a1", PASSWORD).await, 403, ACCOUNT_INACTIVE);
+    assert_eq!(lockout.len(), 1);
+
+    let challenge = challenge_of(&http, Who::A2).await;
+    let late = verify(&harness, &http, &secret, &challenge).await;
+    refused(&late, 403, ACCOUNT_INACTIVE);
+    assert_eq!(
+        rows(&harness, "SELECT count(*)::text FROM auth_session").await,
+        ["0"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_suspension_stops_live_sessions_and_tokens_and_a_resume_restores_tokens_but_not_sessions()
 {
     let (harness, http) = boot().await;
@@ -406,7 +448,8 @@ async fn suspending_a_reseller_closes_the_sessions_below_it_and_keeps_a_delegati
 }
 
 #[tokio::test]
-async fn an_account_out_of_service_with_an_empty_or_damaged_path_still_refuses_its_principal() {
+async fn an_account_out_of_service_with_an_empty_or_damaged_path_or_an_active_one_under_a_missing_ancestor_refuses_its_principal()
+ {
     let (harness, http) = boot().await;
     let account = harness.fixtures().accounts.a1;
     let session = signed_in(&http, Who::A1).await;
@@ -429,6 +472,18 @@ async fn an_account_out_of_service_with_an_empty_or_damaged_path_still_refuses_i
         assert_eq!(with_token(&http, &token).await, 401, "{broken:?}");
         refused(&login(&http, "a1", PASSWORD).await, 403, ACCOUNT_INACTIVE);
     }
+    rows(
+        &harness,
+        &format!(
+            "UPDATE keel_account SET state = 'active', \
+             path = replace('{path}', '/{account}/', '/01J8A0000000000000000000ZZ/{account}/') \
+             WHERE id = '{account}' RETURNING id"
+        ),
+    )
+    .await;
+    assert_eq!(as_whom(&http, &session).await, None);
+    assert_eq!(with_token(&http, &token).await, 401);
+    refused(&login(&http, "a1", PASSWORD).await, 403, ACCOUNT_INACTIVE);
     rows(
         &harness,
         &format!(

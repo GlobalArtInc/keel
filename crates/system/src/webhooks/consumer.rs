@@ -9,7 +9,7 @@ use keel_sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Set, Statement,
     TryInsertResult, Value as DbValue,
 };
-use keel_sdk::system::peer_sees;
+use keel_sdk::system::{account_in_service, peer_sees};
 use keel_sdk::types::Event;
 
 use super::entity::{cursor, delivery, subscription};
@@ -26,11 +26,6 @@ pub const STATE_DELIVERED: &str = "delivered";
 pub const STATE_FAILED: &str = "failed";
 pub const STATE_DEAD: &str = "dead";
 pub const STATES: [&str; 4] = [STATE_PENDING, STATE_DELIVERED, STATE_FAILED, STATE_DEAD];
-const IN_SERVICE: &str = "SELECT EXISTS (SELECT 1 FROM keel_account own WHERE own.id = $1 \
-     AND NOT EXISTS (SELECT 1 FROM keel_account up \
-     WHERE up.id = ANY(string_to_array(btrim(own.path, '/'), '/') || own.id) \
-     AND up.state <> 'active')) AS stands";
-
 pub async fn cursor(db: &Db) -> Result<u64> {
     Ok(cursor::Entity::find_by_id(CURSOR.to_owned())
         .one(db)
@@ -56,7 +51,7 @@ async fn in_service(db: &Db, account: Id) -> Result<bool> {
     let row = db
         .query_one(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            IN_SERVICE,
+            format!("SELECT {} AS stands", account_in_service("$1")),
             [DbValue::from(account.to_string())],
         ))
         .await?

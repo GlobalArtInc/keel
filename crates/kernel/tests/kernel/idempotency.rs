@@ -214,6 +214,10 @@ impl TaskRunner for Runner {
         Ok(())
     }
 
+    async fn cancel_queued(&self, _: &Db, _: Id, _: Id) -> Result<u64> {
+        Ok(0)
+    }
+
     async fn state(&self, _: Id) -> Result<TaskState> {
         Ok(TaskState::Queued)
     }

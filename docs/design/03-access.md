@@ -294,6 +294,8 @@ open clients to refetch.
 | `origin`      | Which neighbour created the account (`NULL` for local ones).                   |
 | `external_id` | The account's id in that neighbour. `(origin, external_id)` is unique.         |
 | `created_at`, `updated_at` | `timestamptz`.                                                    |
+| `suspended_at` | `timestamptz`, the latest suspension of the account; `resume` keeps it and   |
+|               | `NULL` means never suspended.                                                  |
 
 The materialized path is what makes reseller scoping cheap: "everything under account A" is a
 single `LIKE 'A.path%'` predicate, added to a query by the kernel. The depth of the chain is not
@@ -322,6 +324,7 @@ CREATE TABLE keel_account (
     origin      TEXT,
     created_at  TIMESTAMPTZ NOT NULL,
     updated_at  TIMESTAMPTZ NOT NULL,
+    suspended_at TIMESTAMPTZ,
     UNIQUE (origin, external_id)
 );
 ```
@@ -608,9 +611,11 @@ succession cannot leave a module in the state of the earlier one; a failing hand
 the walk goes on.
 
 An account is out of service while it or any of its ancestors by `path` is `suspended` or
-`deleting`; suspension does not cascade to the rows of the subtree, the state of the chain is read
-when it matters, and the chain always takes the account's own row as well, so an empty or damaged
-`path` still answers for the account itself. The `auth` module refuses every way of opening a
+`deleting`, or while an id of its `path` names no account; suspension does not cascade to the rows
+of the subtree, the state of the chain is read when it matters, and the chain always takes the
+account's own row as well, so an empty or damaged `path` still answers for the account itself.
+The rule is one SQL fragment of `keel_sdk::system`, `account_in_service`, that `auth`, the task
+worker and the webhook consumer embed in their own statements. The `auth` module refuses every way of opening a
 session for a principal of such an account, `auth.login`, `auth.totp.verify` (also when the
 account was suspended between the password and the code), `auth.key.redeem`, and also
 `auth.password.reset.confirm`, with `403 auth.error.account_inactive`, only after the password,
@@ -648,12 +653,19 @@ suspended account, or about it from its own, runs as usual, while a job the cust
 itself or through a peer, waits for `resume` and nothing in the queue changes meanwhile. A job that
 already started finishes, also after a restart: recovery queues a resumable job again with its
 `started_at`, and a queued job with a `started_at` is taken whatever the state of the account, so
-an operation is never left half done. Deleting a suspended account is not held by its waiting jobs,
-since `task_job` holds no key to the account; they stay queued and never run once the account is
-gone. A webhook subscription whose principal belongs to an account out of service receives no
-event: the consumer skips it while it reads the outbox and moves its cursor on, so after `resume`
-the subscription receives the events from then on and those of the suspension are not sent later.
-Deliveries queued before the suspension are still sent.
+an operation is never left half done; the worker starts in the ready hook, once the caller is
+filled, so it never puts such a job back for want of a caller. The claim of a job repeats the
+condition in its own conditional update, so a suspension between the read of the queue and the
+claim holds the job back. Deleting a suspended account is not held by its waiting jobs, since
+`task_job` holds no key to the account: the transaction that removes the account row also cancels
+the queued jobs of the account and those whose acting account it is, except the deletion job
+itself, through `TaskRunner::cancel_queued`. A webhook subscription whose principal belongs to an
+account out of service receives no event: the consumer reads the state of the chain when it reads
+an event from the outbox, not the state at the time of the event, skips the subscription while the
+account is out of service and moves its cursor on. A running consumer therefore sends none of the
+events of the suspension, but one that reads them only after `resume`, because it was stopped or
+lagged behind, sends them, since `keel_account` keeps the moment of the last suspension and not of
+the resume. Deliveries queued before the suspension are still sent.
 
 `keel.account.delete` is an action whose result is a task:
 
@@ -662,8 +674,9 @@ Deliveries queued before the suspension are still sent.
 2. the task walks the modules in reverse `requires` order, dependents first, calling `on_delete`
    with progress per module, a checkpoint `{ done: [module] }` and the log line `deleted
    <module>` after each; a resumed job skips the modules the checkpoint names;
-3. only then does it remove the account's limits, its principals and the `keel_account` row in
-   the job's own transaction and emit `keel.account.deleted`; a foreign key that still holds the
+3. only then does it cancel the queued jobs of the account, remove the account's limits, its
+   principals and the `keel_account` row in the job's own transaction and emit
+   `keel.account.deleted`; a foreign key that still holds the
    row answers `keel.account.error.rows_remain` with the constraint's detail.
 
 A failing handler fails the task with its own error and the module as a parameter and leaves the

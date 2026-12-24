@@ -5,7 +5,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::sea_query::Expr;
+use keel_sdk::sea_orm::sea_query::{Condition, Expr, SimpleExpr};
 use keel_sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
@@ -17,7 +17,7 @@ use tokio::sync::Notify;
 use super::entity::{job, step};
 use super::log;
 use super::sink::JobSink;
-use super::worker::{STOP_GRACE, quiesce};
+use super::worker::{ACTING, STOP_GRACE, in_service, quiesce};
 
 pub const FRAME_KIND: &str = "task.progress";
 pub const ERROR_INTERRUPTED: &str = "task.error.interrupted";
@@ -223,12 +223,37 @@ impl Shared {
         to: TaskState,
         outcome: Outcome,
     ) -> Result<Option<job::Model>> {
+        self.transition_if(id, from, to, outcome, None).await
+    }
+
+    pub async fn claim(&self, id: Id) -> Result<Option<job::Model>> {
+        self.transition_if(
+            id,
+            &[TaskState::Queued],
+            TaskState::Running,
+            Outcome::Started,
+            Some(Expr::cust(in_service())),
+        )
+        .await
+    }
+
+    async fn transition_if(
+        &self,
+        id: Id,
+        from: &[TaskState],
+        to: TaskState,
+        outcome: Outcome,
+        condition: Option<SimpleExpr>,
+    ) -> Result<Option<job::Model>> {
         let from: Vec<&str> = from.iter().map(|state| state.as_str()).collect();
         let now = self.now();
         let mut update = job::Entity::update_many()
             .filter(job::Column::Id.eq(id.to_string()))
             .filter(job::Column::State.is_in(from))
             .col_expr(job::Column::State, Expr::value(to.as_str()));
+        if let Some(condition) = condition {
+            update = update.filter(condition);
+        }
         update = match outcome {
             Outcome::Started => update.col_expr(job::Column::StartedAt, Expr::value(Some(now))),
             Outcome::Requeued => update
@@ -438,6 +463,27 @@ impl TaskRunner for Runner {
                 .param("id", row.id)
                 .param("state", state.as_str())),
         }
+    }
+
+    async fn cancel_queued(&self, db: &Db, account: Id, except: Id) -> Result<u64> {
+        let shared = self.shared()?;
+        let account = account.to_string();
+        let cancelled = job::Entity::update_many()
+            .col_expr(
+                job::Column::State,
+                Expr::value(TaskState::Cancelled.as_str()),
+            )
+            .col_expr(job::Column::FinishedAt, Expr::value(Some(shared.now())))
+            .filter(job::Column::State.eq(TaskState::Queued.as_str()))
+            .filter(job::Column::Id.ne(except.to_string()))
+            .filter(
+                Condition::any()
+                    .add(job::Column::AccountId.eq(account.as_str()))
+                    .add(Expr::expr(Expr::cust(ACTING)).eq(account.as_str())),
+            )
+            .exec(db)
+            .await?;
+        Ok(cancelled.rows_affected)
     }
 
     async fn state(&self, id: Id) -> Result<TaskState> {

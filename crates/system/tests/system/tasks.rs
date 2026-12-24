@@ -127,6 +127,23 @@ static PROBE: ModuleDef = ModuleDef {
     init,
 };
 
+static LATE: ModuleDef = ModuleDef {
+    id: "late",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &["task"],
+    migrations: None,
+    init: late,
+};
+
+fn late(r: &mut Registrar) -> Result<()> {
+    r.start(|_| async {
+        tokio::time::sleep(Duration::from_millis(1800)).await;
+        Ok(())
+    });
+    Ok(())
+}
+
 fn init(r: &mut Registrar) -> Result<()> {
     r.function(
         function::<Nothing, Counted>("probe.count")
@@ -1273,7 +1290,26 @@ async fn a_job_the_customer_queued_waits_for_resume_while_an_administrator_s_run
     assert_eq!(wait_final(&harness, task).await, TaskState::Done);
     let sentinel = spawn_as(&harness, harness.principal(Who::Admin).clone()).await;
     assert_eq!(wait_final(&harness, sentinel).await, TaskState::Done);
-    assert_eq!(column(&harness, stranded, "state").await, "queued");
+    assert_eq!(column(&harness, stranded, "state").await, "cancelled");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_job_of_an_active_account_under_a_missing_ancestor_waits() {
+    let harness = boot().await;
+    let account = harness.fixtures().accounts.a1;
+    let moved = harness
+        .database()
+        .rows(&format!(
+            "UPDATE keel_account SET path = replace(path, '/{account}/', '/01J8A0000000000000000000ZZ/{account}/') \
+             WHERE id = '{account}' AND state = 'active' RETURNING id"
+        ))
+        .await;
+    assert_eq!(moved, [account.to_string()]);
+    let waiting = spawn_as(&harness, harness.principal(Who::A1).clone()).await;
+    let sentinel = spawn_as(&harness, harness.principal(Who::Admin).clone()).await;
+    assert_eq!(wait_final(&harness, sentinel).await, TaskState::Done);
+    assert_eq!(column(&harness, waiting, "state").await, "queued");
     harness.finish().await;
 }
 
@@ -1309,6 +1345,7 @@ async fn a_job_that_began_before_a_suspension_finishes_after_a_restart() {
     let second = Harness::new()
         .module(&MODULE)
         .module(&PROBE)
+        .module(&LATE)
         .data_dir(dir.path())
         .database(database)
         .boot()

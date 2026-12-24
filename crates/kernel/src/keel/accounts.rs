@@ -9,7 +9,7 @@ use keel_sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, SqlErr, Statement,
 };
-use keel_sdk::system::PermissionCatalogue;
+use keel_sdk::system::{PermissionCatalogue, TaskRunner};
 use keel_sdk::types::AccountState;
 use keel_sdk::{TaskHandle, escape_like};
 
@@ -648,6 +648,10 @@ async fn erase(call: &Call<Pick>, task: &TaskHandle) -> Result<Deletion> {
             .param("state", current.state)
             .param("expected", deleting));
     }
+    let cancelled = call
+        .require::<dyn TaskRunner>()?
+        .cancel_queued(tx, id, task.id())
+        .await?;
     let members = principal::Entity::find()
         .filter(principal::Column::AccountId.eq(current.id.as_str()))
         .order_by_asc(principal::Column::Id)
@@ -666,6 +670,12 @@ async fn erase(call: &Call<Pick>, task: &TaskHandle) -> Result<Deletion> {
         principals::emit_deleted(call, member)?;
     }
     emit(call, DELETED, id, "deleted")?;
+    if cancelled > 0 {
+        task.log(&format!(
+            "cancelled {cancelled} queued job(s) of the account"
+        ))
+        .await?;
+    }
     task.log("deleted the account row").await?;
     task.progress(total, Some(total), None).await?;
     Ok(Deletion::Deleted(Deleted { id, modules }))

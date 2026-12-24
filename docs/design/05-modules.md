@@ -145,7 +145,8 @@ Between process start and the first served request the kernel runs these steps, 
    already started and fails the boot.
 8. `ready(ctx)`: once every module has started and the runtime has filled the caller and the
    outbox, the ready hooks run in the order of the starts. They spawn the background loops that
-   read the state of other modules, such as the cron leader and the consumers of the outbox,
+   read the state of other modules, such as the cron leader, the task worker and the consumers of
+   the outbox,
    while whatever other modules wait for stays in the start hook; a ready hook that fails stops
    every started module and fails the boot. `keel backup` runs no ready hook. Then transports
    open; until then HTTP answers `keel.error.unavailable`.
@@ -418,10 +419,11 @@ newest, latest }`, the only reader of `keel_outbox` ([04-storage.md](04-storage.
 own id with its `instance_id`, answers a repeat as nothing new and refuses an event of this
 installation and an id the outbox holds for another one. `PrincipalSource` also answers
 `at_or_above(level)` and `of_account(account)`, the recipient lookups of `notify`. A module provides
-the others: `TaskRunner { spawn, enqueue, wake, progress, log, checkpoint, cancel, state }` from
-`tasks`, behind which the dispatcher turns a call into a job, `enqueue(db, spec)` inserting the job
-through the caller's transaction and `wake(id)` publishing its state and waking the worker once that
-transaction committed ([02-functions.md](02-functions.md)); `PeerReach { reaches, customer, admits,
+the others: `TaskRunner { spawn, enqueue, wake, progress, log, checkpoint, cancel, cancel_queued, state }`
+from `tasks`, behind which the dispatcher turns a call into a job, `enqueue(db, spec)` inserting the
+job through the caller's transaction and `wake(id)` publishing its state and waking the worker once
+that transaction committed, and `cancel_queued(db, account, except)` cancelling, in the
+transaction that deletes an account, its queued jobs but the deleting one ([02-functions.md](02-functions.md)); `PeerReach { reaches, customer, admits,
 holds }` and `PeerLinks { offering, listed, link }` from `peers`, through which `auth`, `svc`,
 `webhooks`, `dns-peer` and `dns-zones` learn whether a principal reaches through a link, which
 customer an external id names for it, whether a link's principal may see a record of an origin,
@@ -678,8 +680,11 @@ function attribute ([06-host.md](06-host.md)).
   the stored one, and the reset confirms its token again under that lock; a sign-in checks the
   password against the row read without a lock, then reads it `FOR SHARE` and refuses as for a
   wrong password if the hash changed meanwhile, so a sign-in racing a change either sees the new
-  password or opens a session the change then revokes. Every path takes the password row first
-  and then the chain of accounts from the root down. A principal of an account out of
+  password or opens a session the change then revokes. Every path takes the password row first,
+  before the sessions, tokens, links and challenges of the principal and before the chain of
+  accounts from the root down; this holds for the retirement of a link's credentials and for the
+  `on_delete` of an account, which takes the password rows of all its principals, ordered by id,
+  before anything else, after the kernel read the account row `FOR SHARE` for the handler. A principal of an account out of
   service, itself or an ancestor `suspended` or `deleting`, signs in by no path and its sessions and
   tokens are refused on every request ([03-access.md](03-access.md)). A principal
   at or above `owner` is never mailed a link and `confirm` refuses one, so a mailbox is never
@@ -802,9 +807,10 @@ function attribute ([06-host.md](06-host.md)).
   the hidden `TaskRunner`, behind which the dispatcher turns a call into a job, and requires the
   kernel's `Caller`, `AdvisoryLock` and `LiveEvents`. The worker is single per installation on
   the session lock `keeltask`, runs jobs of distinct classes concurrently and jobs of one class in
-  creation order, and claims a queued row with a conditional update. Jobs found running when a
-  worker takes the lock are requeued with their checkpoint when resumable and marked
-  `interrupted` otherwise; `stop` drains, no queued job starts, a running job sees
+  creation order, and claims a queued row with a conditional update that repeats the standing of
+  the account ([03-access.md](03-access.md)); it starts in the ready hook, once the caller is
+  filled. Jobs found running when a worker takes the lock are requeued with their checkpoint when
+  resumable and marked `interrupted` otherwise; `stop` drains, no queued job starts, a running job sees
   `is_cancelled()` at its next checkpoint and what still runs after the grace is `interrupted`,
   so the next start resumes it. Cancellation is cooperative: `task.cancel` flags a running job
   and ends a queued one at once.

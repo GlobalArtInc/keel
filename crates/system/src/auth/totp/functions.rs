@@ -208,8 +208,8 @@ pub fn verify(attempts: Arc<Attempts>, lockout: Arc<Lockout>) -> FunctionDef {
                 if !challenge::consume(tx, &challenge_hash, now).await? {
                     return Err(challenge_refused());
                 }
-                lockout.succeeded(&principal.login, client.ip);
                 let principal = open_session(&call, principal, client, now, None).await?;
+                lockout.succeeded(&principal.login, client.ip);
                 Ok(LoggedIn::authenticated(principal))
             }
         })

@@ -8,6 +8,7 @@ use keel_sdk::types::Via;
 use keel_sdk::{Call, Clock, Db, Id, KeelError, Result};
 
 use super::entity::{login_challenge, login_key, mail_token, password, session, token};
+use super::password::hold as hold_password;
 use super::session::REASON_REVOKED;
 use super::token::resolve as live_token;
 
@@ -74,6 +75,7 @@ pub async fn lineage<P>(call: &Call<P>) -> Result<Option<Id>> {
 }
 
 pub async fn credentials(db: &Db, principal: Id, now: DateTime<Utc>) -> Result<()> {
+    hold_password(db, principal).await?;
     lock(db, RETIRE, principal).await?;
     let id = principal.to_string();
     token::Entity::update_many()

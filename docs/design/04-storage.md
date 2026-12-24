@@ -252,7 +252,8 @@ prefix.
 ### keel_account
 
 `id TEXT`, `kind TEXT`, `parent_id TEXT`, `path TEXT`, `state TEXT`, `origin TEXT`,
-`external_id TEXT`, `created_at timestamptz`, `updated_at timestamptz`.
+`external_id TEXT`, `created_at timestamptz`, `updated_at timestamptz`,
+`suspended_at timestamptz` (the latest suspension, kept by `resume`, `NULL` if never suspended).
 
 `path` is the materialized path of the account in the tree, so the scope of a reseller is one
 `LIKE` on the prefix. The root account with `kind = system` and `path = /` is created by a kernel

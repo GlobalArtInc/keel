@@ -44,6 +44,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let runner = Arc::new(runner::Runner::new());
     let provided: Arc<dyn TaskRunner> = runner.clone();
     let started = runner.clone();
+    let readied = runner.clone();
     let stopped = runner.clone();
     r.provide::<dyn TaskRunner>(provided)
         .provide::<api::Drain>(Arc::new(api::Drain::new(runner)))
@@ -66,15 +67,18 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../../i18n/tasks/en.json"))
         .i18n("ru", include_str!("../../i18n/tasks/ru.json"))
         .start(move |ctx| async move {
-            let shared = started.start(
+            started.start(
                 ctx.db(),
                 ctx.require::<dyn Clock>()?,
                 ctx.require::<dyn LiveEvents>()?,
                 ctx.require::<dyn ParamMasker>()?,
                 ctx.data_dir(),
             );
+            Ok(())
+        })
+        .ready(move |ctx| async move {
             let worker = worker::Worker::new(
-                shared,
+                readied.shared()?.clone(),
                 ctx.clone(),
                 ctx.require::<dyn Caller>()?,
                 ctx.require::<dyn AdvisoryLock>()?,

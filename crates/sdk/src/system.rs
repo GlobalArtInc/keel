@@ -221,6 +221,28 @@ pub trait AccountSource: Send + Sync {
     }
 }
 
+pub fn account_chain(account: &'static str) -> String {
+    format!("(string_to_array(btrim({account}.path, '/'), '/') || {account}.id)")
+}
+
+pub fn account_in_service(account_id: &'static str) -> String {
+    in_service(account_id, "")
+}
+
+pub fn account_in_service_since(account_id: &'static str, since: &'static str) -> String {
+    in_service(account_id, &format!(" OR up.suspended_at >= {since}"))
+}
+
+fn in_service(account_id: &str, since: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM keel_account own WHERE own.id = {account_id} \
+         AND NOT EXISTS (SELECT 1 FROM unnest({chain}) AS link(id) \
+         LEFT JOIN keel_account up ON up.id = link.id \
+         WHERE up.id IS NULL OR up.state <> 'active'{since}))",
+        chain = account_chain("own"),
+    )
+}
+
 #[async_trait]
 pub trait LimitSource: Send + Sync {
     async fn effective(&self, key: &str, account: Id, db: &Db) -> Result<Option<u64>>;
@@ -381,6 +403,7 @@ pub trait TaskRunner: Send + Sync {
     async fn log(&self, id: Id, line: &str) -> Result<()>;
     async fn checkpoint(&self, id: Id, state: Value) -> Result<()>;
     async fn cancel(&self, id: Id) -> Result<()>;
+    async fn cancel_queued(&self, db: &Db, account: Id, except: Id) -> Result<u64>;
     async fn state(&self, id: Id) -> Result<TaskState>;
     async fn quiesce(&self, except: Id) -> Result<Vec<Id>>;
     fn resume(&self) -> Result<()>;
