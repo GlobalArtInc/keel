@@ -8,10 +8,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use self::address::LOCALHOST;
-use self::journal::{Block, DATABASE, END, Journal, NOT_OURS, ROW, TAKEN, USER, account};
+use self::journal::{Block, DATABASE, END, Journal, MISSING, NOT_OURS, ROW, TAKEN, USER, account};
 use super::{Call, Dest, seal};
 use crate::process;
-use crate::protocol::{ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_POLICY, Failure};
+use crate::protocol::{ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_POLICY, Failure};
 
 mod address;
 mod journal;
@@ -26,9 +26,10 @@ const HOST: &str = LOCALHOST;
 const NAME_LIMIT: usize = 64;
 const PASSWORD_LIMIT: usize = 256;
 const REDACTED: &str = "***";
+const REDACTED_LENGTH: usize = 4;
+const WITHHELD: &str = "the client failed; its message is withheld, since a password this short cannot be masked in it";
 const ECHO: &str = "--------------";
-const SESSION: &str =
-    "SET SESSION sql_mode = (SELECT REPLACE(@@SESSION.sql_mode, 'NO_BACKSLASH_ESCAPES', ''));";
+const SESSION: &str = "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION';";
 const RESERVED: [&str; 9] = [
     "mysql",
     "information_schema",
@@ -341,9 +342,9 @@ impl<'a> Scope<'a> {
             );
         }
         let hosts = self.hosts_of(name)?;
-        let mut block = self.on_hosts(name, &hosts);
+        let mut block = self.on_live_hosts(name, &hosts);
         block.then(format!(
-            "ALTER USER {};",
+            "ALTER USER IF EXISTS {};",
             hosts
                 .iter()
                 .map(|host| format!("{} IDENTIFIED BY {secret}", account(name, host)))
@@ -363,9 +364,9 @@ impl<'a> Scope<'a> {
             );
         }
         let hosts = self.hosts_of(name)?;
-        let mut block = self.on_hosts(name, &hosts);
+        let mut block = self.on_live_hosts(name, &hosts);
         block.then(format!(
-            "ALTER USER {} ACCOUNT {state};",
+            "ALTER USER IF EXISTS {} ACCOUNT {state};",
             accounts(name, &hosts)
         ));
         self.apply(&block, None)
@@ -563,6 +564,18 @@ impl<'a> Scope<'a> {
             &self.journal.hosts_changed(name, hosts),
             NOT_OURS,
             &format!("the addresses of the login {name} changed while the agent read them"),
+        );
+        block
+    }
+
+    fn on_live_hosts(&self, name: &str, hosts: &[String]) -> Block {
+        let mut block = self.on_hosts(name, hosts);
+        block.refuse(
+            &Journal::login_absent(name, hosts),
+            MISSING,
+            &format!(
+                "the login {name} has no account on the server at any address the journal holds"
+            ),
         );
         block
     }
@@ -829,12 +842,17 @@ fn redact(failure: Failure, secret: Option<&str>) -> Failure {
         }
     }
     let mut detail = lines.join("\n");
-    if let Some(secret) = secret {
+    let masked = secret.filter(|secret| secret.chars().count() >= REDACTED_LENGTH);
+    if let Some(secret) = masked {
         detail = detail
             .replace(&literal(secret), REDACTED)
             .replace(secret, REDACTED);
     }
-    for (state, key) in [(NOT_OURS, ERROR_POLICY), (TAKEN, ERROR_EXISTS)] {
+    for (state, key) in [
+        (NOT_OURS, ERROR_POLICY),
+        (TAKEN, ERROR_EXISTS),
+        (MISSING, ERROR_NOT_FOUND),
+    ] {
         let marker = format!("({state}) at line ");
         if let Some(message) = detail
             .lines()
@@ -845,6 +863,9 @@ fn redact(failure: Failure, secret: Option<&str>) -> Failure {
         {
             return Failure::new(key, message);
         }
+    }
+    if secret.is_some() && masked.is_none() {
+        return Failure::new(&failure.key, WITHHELD);
     }
     Failure::new(&failure.key, detail)
 }
@@ -941,6 +962,28 @@ mod tests {
         );
         let kept = redact(Failure::new("host.error.exec_failed", "near 'x'"), None);
         assert_eq!(kept.detail, "near 'x'");
+        let short = redact(
+            Failure::new(
+                "host.error.exec_failed",
+                "ERROR 1396 (HY000) at line 3: Operation ALTER USER failed for 'abc'@'localhost'",
+            ),
+            Some("abc"),
+        );
+        assert_eq!(
+            (short.key.as_str(), short.detail.as_str()),
+            ("host.error.exec_failed", WITHHELD)
+        );
+        let ours = redact(
+            Failure::new(
+                ERROR_EXEC_FAILED,
+                "ERROR 1644 (KA001) at line 9: the login a is not one the agent made",
+            ),
+            Some("a"),
+        );
+        assert_eq!(
+            (ours.key.as_str(), ours.detail.as_str()),
+            (ERROR_POLICY, "the login a is not one the agent made")
+        );
     }
 
     pub(super) const BARE: &str = "policy:\n  uid_range: { from: 100000, to: 100009 }\n  products:\n    panel: { user_prefix: hp_, names: bare }\n    demo: { user_prefix: kd_ }\n";
@@ -1123,6 +1166,17 @@ mod tests {
             (taken.key.as_str(), taken.detail.as_str()),
             (ERROR_EXISTS, "the database shop exists")
         );
+        let missing = redact(
+            Failure::new(
+                ERROR_EXEC_FAILED,
+                "ERROR 1644 (KA003) at line 7: the login a has no account",
+            ),
+            None,
+        );
+        assert_eq!(
+            (missing.key.as_str(), missing.detail.as_str()),
+            (ERROR_NOT_FOUND, "the login a has no account")
+        );
         let other = redact(
             Failure::new(
                 ERROR_EXEC_FAILED,
@@ -1195,6 +1249,12 @@ mod tests {
                 let sent = calls.last().unwrap();
                 assert!(sent.contains("INSERT INTO `keel_agent`.`seeded` (`product`, `prefix`) VALUES ('panel', 'hp_');"), "{sent}");
                 assert!(sent.contains("LIKE 'hp\\\\__%'"), "{sent}");
+                assert!(
+                    sent.contains(
+                        "AND (CAST(JSON_VALUE(`Priv`, '$.access') AS UNSIGNED) | 1024) = 1024;"
+                    ),
+                    "{sent}"
+                );
                 assert_eq!(
                     block_of(sent),
                     format!("BEGIN NOT ATOMIC\n{line}\n{journal}\n")
@@ -1340,8 +1400,9 @@ mod tests {
             assert_eq!(calls.len(), 4);
             assert!(calls[0].contains("SELECT 'keel-row' AS `k`, HEX(`host`) AS `h` FROM `keel_agent`.`owned` WHERE `kind` = 'user' AND `name` = 'alice' AND `product` = 'panel'"));
             let password = block_of(&calls[1]);
-            assert!(password.find("<> 2 OR").unwrap() < password.find("ALTER USER").unwrap());
-            assert!(password.contains("ALTER USER 'alice'@'10.0.0.7' IDENTIFIED BY 'it\\'s', 'alice'@'localhost' IDENTIFIED BY 'it\\'s';"));
+            let action = password.find("ALTER USER IF EXISTS 'alice'@'10.0.0.7' IDENTIFIED BY 'it\\'s', 'alice'@'localhost' IDENTIFIED BY 'it\\'s';").unwrap();
+            assert!(password.find("<> 2 OR").unwrap() < action);
+            assert!(password.find("NOT EXISTS (SELECT 1 FROM `mysql`.`global_priv` WHERE `User` = 'alice' AND `Host` IN ('10.0.0.7', 'localhost')) THEN SIGNAL SQLSTATE 'KA003'").unwrap() < action);
             let set = block_of(&calls[3]);
             let first = [
                 "`host` IN ('10.0.0.7', 'localhost')",
@@ -1352,7 +1413,29 @@ mod tests {
             .map(|check| set.find(check).unwrap())
             .max()
             .unwrap();
-            assert!(first < set.find("EXECUTE IMMEDIATE CONCAT('CREATE USER ', QUOTE('alice'), '@', QUOTE('%')").unwrap());
+            let copy = set
+                .find("EXECUTE IMMEDIATE CONCAT('CREATE USER ', QUOTE('alice'), '@', QUOTE('%')")
+                .unwrap();
+            assert!(first < copy);
+            for (check, setting) in [
+                (
+                    "IFNULL(JSON_VALUE(v_priv, '$.ssl_type'), 0) = 1",
+                    "REQUIRE SSL",
+                ),
+                (
+                    "IFNULL(JSON_VALUE(v_priv, '$.x509_subject'), '') <> ''",
+                    "REQUIRE SUBJECT",
+                ),
+                (
+                    "IFNULL(JSON_VALUE(v_priv, '$.max_statement_time'), 0) <> 0",
+                    "MAX_STATEMENT_TIME",
+                ),
+            ] {
+                let refusal = format!(
+                    "IF {check} THEN SIGNAL SQLSTATE 'KA001' SET MESSAGE_TEXT = 'the login alice has {setting}, which the agent does not copy to a new address'; END IF;"
+                );
+                assert!(set.find(&refusal).unwrap() < copy, "{refusal}");
+            }
             assert!(!set.contains("QUOTE('localhost'), ' IDENTIFIED VIA"));
             assert!(set.contains("REVOKE GRANT OPTION ON `shop`.* FROM 'alice'@'%';"));
             assert!(set.contains("GRANT SELECT, SHOW VIEW, INSERT, UPDATE, DELETE, LOCK TABLES, CREATE TEMPORARY TABLES, EXECUTE ON `shop`.* TO 'alice'@'localhost';"));

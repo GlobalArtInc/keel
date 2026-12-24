@@ -87,6 +87,7 @@ pub(crate) struct Context {
     operations: BTreeMap<String, Operation>,
     serial: Mutex<()>,
     processes: Arc<plugin::Processes>,
+    gauge: system::Gauge,
 }
 
 struct Call<'a> {
@@ -144,6 +145,7 @@ impl Context {
             operations: BTreeMap::new(),
             serial: Mutex::new(()),
             processes: Arc::default(),
+            gauge: system::Gauge::default(),
         }
     }
 
@@ -196,7 +198,11 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         return plugin::account(context, parse(&request.args)?);
     }
     if request.op == OP_SYSTEM_INFO {
-        return system::info(&context.policy, parse::<Empty>(&request.args).map(drop)?);
+        return system::info(
+            &context.policy,
+            &context.gauge,
+            parse::<Empty>(&request.args).map(drop)?,
+        );
     }
     let (Some(product), Some(naming)) = (
         context.policy.product(&request.product),

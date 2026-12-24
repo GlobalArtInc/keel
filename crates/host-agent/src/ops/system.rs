@@ -1,5 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -21,6 +24,8 @@ const KIB: u64 = 1024;
 const COUNTED_TICKS: usize = 8;
 const IDLE: usize = 3;
 const IOWAIT: usize = 4;
+const DISK_WAIT: Duration = Duration::from_secs(2);
+const DISK_THREAD: &str = "keel-disks";
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 struct Usage {
@@ -41,14 +46,98 @@ struct Ticks {
     total: u64,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct Disk {
     mount: String,
     total: u64,
     used: u64,
 }
 
-pub(super) fn info(policy: &Policy, (): ()) -> Result<Value, Failure> {
+#[derive(Default)]
+pub(super) struct Gauge {
+    shared: Arc<Shared>,
+}
+
+#[derive(Default)]
+struct Shared {
+    state: Mutex<Measured>,
+    finished: Condvar,
+}
+
+#[derive(Default)]
+struct Measured {
+    busy: bool,
+    finished: u64,
+    last: Option<Vec<Disk>>,
+}
+
+struct Finish {
+    shared: Arc<Shared>,
+    disks: Option<Vec<Disk>>,
+}
+
+impl Drop for Finish {
+    fn drop(&mut self) {
+        let mut state = self.shared.lock();
+        state.busy = false;
+        state.finished = state.finished.wrapping_add(1);
+        if let Some(disks) = self.disks.take() {
+            state.last = Some(disks);
+        }
+        self.shared.finished.notify_all();
+    }
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Measured> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Gauge {
+    fn disks(
+        &self,
+        measure: impl FnOnce() -> Vec<Disk> + Send + 'static,
+        wait: Duration,
+    ) -> Vec<Disk> {
+        let mut state = self.shared.lock();
+        let seen = state.finished;
+        if !state.busy {
+            let worker = Arc::clone(&self.shared);
+            let spawned = thread::Builder::new()
+                .name(DISK_THREAD.to_owned())
+                .spawn(move || {
+                    let mut finish = Finish {
+                        shared: worker,
+                        disks: None,
+                    };
+                    finish.disks = Some(measure());
+                });
+            match spawned {
+                Ok(_) => state.busy = true,
+                Err(error) => {
+                    tracing::warn!(%error, "the thread that measures the disks did not start");
+                    return state.last.clone().unwrap_or_default();
+                }
+            }
+        }
+        let (state, timeout) = self
+            .shared
+            .finished
+            .wait_timeout_while(state, wait, |state| state.finished == seen)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if timeout.timed_out() {
+            tracing::warn!(
+                "the disks did not answer in time; the system information carries the last measure"
+            );
+        }
+        state.last.clone().unwrap_or_default()
+    }
+}
+
+pub(super) fn info(policy: &Policy, gauge: &Gauge, (): ()) -> Result<Value, Failure> {
     let cpuinfo = read(CPUINFO);
     let meminfo = read(MEMINFO);
     Ok(json!({
@@ -58,7 +147,7 @@ pub(super) fn info(policy: &Policy, (): ()) -> Result<Value, Failure> {
         },
         "memory": meminfo.as_deref().and_then(memory),
         "swap": meminfo.as_deref().and_then(swap),
-        "disks": disks(policy),
+        "disks": gauge.disks(measure(policy), DISK_WAIT),
         "load": read(LOADAVG).as_deref().and_then(load),
         "uptime": read(UPTIME).as_deref().and_then(uptime),
         "processes": processes(),
@@ -240,9 +329,12 @@ fn count_processes(names: impl Iterator<Item = String>) -> Option<u64> {
     u64::try_from(count).ok().filter(|count| *count > 0)
 }
 
-fn disks(policy: &Policy) -> Vec<Disk> {
-    let paths = std::iter::once(Path::new(ROOT)).chain(policy.roots());
-    distinct(paths.filter_map(disk))
+fn measure(policy: &Policy) -> impl FnOnce() -> Vec<Disk> + Send + 'static {
+    let paths: Vec<PathBuf> = std::iter::once(Path::new(ROOT))
+        .chain(policy.roots())
+        .map(Path::to_path_buf)
+        .collect();
+    move || distinct(paths.iter().filter_map(|path| disk(path)))
 }
 
 fn distinct<D: PartialEq>(found: impl Iterator<Item = (D, Disk)>) -> Vec<Disk> {
@@ -271,17 +363,23 @@ fn disk(path: &Path) -> Option<(rustix::fs::Dev, Disk)> {
         }
     };
     let mount = mount_point(&canonical, stat.st_dev);
+    let (total, used) = space(vfs.f_blocks, vfs.f_bfree, vfs.f_bavail, vfs.f_frsize);
     Some((
         stat.st_dev,
         Disk {
             mount: mount.to_string_lossy().into_owned(),
-            total: vfs.f_blocks.saturating_mul(vfs.f_frsize),
-            used: vfs
-                .f_blocks
-                .saturating_sub(vfs.f_bfree)
-                .saturating_mul(vfs.f_frsize),
+            total,
+            used,
         },
     ))
+}
+
+fn space(blocks: u64, free: u64, available: u64, unit: u64) -> (u64, u64) {
+    let used = blocks.saturating_sub(free);
+    (
+        used.saturating_add(available).saturating_mul(unit),
+        used.saturating_mul(unit),
+    )
 }
 
 fn mount_point(canonical: &Path, device: rustix::fs::Dev) -> PathBuf {
@@ -482,6 +580,83 @@ mod tests {
             .into_iter(),
         );
         assert_eq!(disks, [disk("/"), disk("/srv")]);
+    }
+
+    #[test]
+    fn a_disk_counts_as_used_what_is_not_free_and_as_its_size_what_a_user_can_reach() {
+        assert_eq!(space(1000, 300, 250, 4096), (950 * 4096, 700 * 4096));
+        assert_eq!(space(1000, 1000, 1000, 512), (1000 * 512, 0));
+        assert_eq!(space(10, 20, 0, 512), (0, 0));
+        assert_eq!(space(u64::MAX, 0, 1, 4096), (u64::MAX, u64::MAX));
+    }
+
+    #[test]
+    fn a_hung_disk_holds_one_thread_and_the_answer_carries_the_last_measure() {
+        fn disk(mount: &str) -> Disk {
+            Disk {
+                mount: mount.to_owned(),
+                total: 100,
+                used: 40,
+            }
+        }
+        let short = Duration::from_millis(50);
+        let gauge = Gauge::default();
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (release, hold) = std::sync::mpsc::channel::<()>();
+        let counted = Arc::clone(&started);
+        assert!(
+            gauge
+                .disks(
+                    move || {
+                        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        hold.recv().ok();
+                        vec![disk("/slow")]
+                    },
+                    short,
+                )
+                .is_empty()
+        );
+        let counted = Arc::clone(&started);
+        assert!(
+            gauge
+                .disks(
+                    move || {
+                        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        vec![disk("/never")]
+                    },
+                    short,
+                )
+                .is_empty()
+        );
+        assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 1);
+        release.send(()).unwrap();
+        assert_eq!(
+            gauge.disks(|| vec![disk("/slow")], Duration::from_secs(10)),
+            [disk("/slow")]
+        );
+        let (_kept, hung) = std::sync::mpsc::channel::<()>();
+        assert_eq!(
+            gauge.disks(
+                move || {
+                    hung.recv().ok();
+                    Vec::new()
+                },
+                short,
+            ),
+            [disk("/slow")]
+        );
+        let counted = Arc::clone(&started);
+        assert_eq!(
+            gauge.disks(
+                move || {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Vec::new()
+                },
+                short,
+            ),
+            [disk("/slow")]
+        );
+        assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]

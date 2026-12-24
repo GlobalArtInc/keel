@@ -535,8 +535,7 @@ fn exec_with_a_dest_writes_the_output_into_a_root_as_a_file_of_the_kernel() {
 
 #[test]
 fn mariadb_exec_runs_a_fixed_statement_with_quoted_names_and_dumps_into_a_root() {
-    const SESSION: &str =
-        "SET SESSION sql_mode = (SELECT REPLACE(@@SESSION.sql_mode, 'NO_BACKSLASH_ESCAPES', ''));";
+    const SESSION: &str = "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION';";
     let mut site = Site::start("mariadb");
     for args in [
         json!({ "statement": "database.create", "database": "kd_site_wp" }),

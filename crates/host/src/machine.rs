@@ -17,6 +17,7 @@ const ROOT: &str = "/";
 const INTERVAL: Duration = Duration::from_secs(60);
 const FRESH: TimeDelta = TimeDelta::seconds(30);
 const STALE: TimeDelta = TimeDelta::seconds(150);
+const RETRY: TimeDelta = TimeDelta::seconds(30);
 const ERROR_NOT_STARTED: &str = "host.error.not_started";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -45,20 +46,14 @@ struct State {
     last: Option<Sampled>,
     attempts: u64,
     failure: Option<KeelError>,
+    failed_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Clone, Copy)]
-enum Want {
-    Any,
-    Since(DateTime<Utc>),
-}
-
-impl Want {
-    fn met_by(self, sampled: &Sampled) -> bool {
-        match self {
-            Want::Any => true,
-            Want::Since(at) => sampled.at >= at,
-        }
+impl State {
+    fn resting(&self, now: DateTime<Utc>) -> Option<&KeelError> {
+        self.failure
+            .as_ref()
+            .filter(|_| self.failed_at.is_some_and(|at| now - at < RETRY))
     }
 }
 
@@ -104,7 +99,27 @@ impl Machine {
     }
 
     pub(crate) async fn snapshot(&self) -> Result<Snapshot> {
-        let sampled = self.sampled(Want::Any).await?;
+        let now = self.now()?;
+        let kept = {
+            let state = self.lock();
+            let resting = state.resting(now);
+            match (&state.last, resting) {
+                (Some(last), _) if now - last.at <= STALE => Some(last.clone()),
+                (Some(last), Some(_)) => Some(last.clone()),
+                (None, Some(failure)) => return Err(copied(failure)),
+                _ => None,
+            }
+        };
+        let sampled = match kept {
+            Some(sampled) => sampled,
+            None => match self.sampled(now - STALE).await {
+                Ok(sampled) => sampled,
+                Err(error) => {
+                    let last = self.lock().last.clone();
+                    last.ok_or(error)?
+                }
+            },
+        };
         let now = self.now()?;
         let failed = self.lock().failure.is_some();
         Ok(Snapshot {
@@ -116,13 +131,13 @@ impl Machine {
 
     async fn fresh(&self) -> Result<Sampled> {
         let since = self.now()? - FRESH;
-        self.sampled(Want::Since(since)).await
+        self.sampled(since).await
     }
 
-    async fn sampled(&self, want: Want) -> Result<Sampled> {
+    async fn sampled(&self, since: DateTime<Utc>) -> Result<Sampled> {
         let seen = {
             let state = self.lock();
-            if let Some(last) = state.last.as_ref().filter(|last| want.met_by(last)) {
+            if let Some(last) = state.last.as_ref().filter(|last| last.at >= since) {
                 return Ok(last.clone());
             }
             state.attempts
@@ -130,7 +145,7 @@ impl Machine {
         let _turn = self.turn.lock().await;
         {
             let state = self.lock();
-            if let Some(last) = state.last.as_ref().filter(|last| want.met_by(last)) {
+            if let Some(last) = state.last.as_ref().filter(|last| last.at >= since) {
                 return Ok(last.clone());
             }
             if state.attempts != seen
@@ -158,10 +173,12 @@ impl Machine {
                 let sampled = Sampled { at, info, cpu_busy };
                 state.last = Some(sampled.clone());
                 state.failure = None;
+                state.failed_at = None;
                 Ok(sampled)
             }
             Err(error) => {
                 state.failure = Some(copied(&error));
+                state.failed_at = Some(at);
                 Err(error)
             }
         }
@@ -489,9 +506,88 @@ mod tests {
         );
         clock.advance(150);
         assert!(!machine.snapshot().await.unwrap().stale);
+        assert_eq!(agent.calls(), 3);
+    }
+
+    #[tokio::test]
+    async fn an_aged_snapshot_is_renewed_on_a_read_and_a_silent_agent_is_asked_every_30_seconds() {
+        let agent = Arc::new(Agent::answering(vec![
+            Err(unreachable()),
+            Ok(info(1, 2)),
+            Err(unreachable()),
+            Ok(info(2, 4)),
+        ]));
+        let (machine, clock) = machine(agent.clone());
+        for _ in 0..2 {
+            let refused = machine.snapshot().await.unwrap_err();
+            assert_eq!(refused.key(), "host.error.unreachable");
+            clock.advance(29);
+        }
+        assert_eq!(agent.calls(), 1);
         clock.advance(1);
+        let first = machine.snapshot().await.unwrap();
+        assert_eq!(first.at, noon() + TimeDelta::seconds(59));
+        clock.advance(151);
+        let kept = machine.snapshot().await.unwrap();
+        assert_eq!((kept.at, kept.stale), (first.at, true));
+        assert_eq!(agent.calls(), 3);
+        clock.advance(29);
         assert!(machine.snapshot().await.unwrap().stale);
         assert_eq!(agent.calls(), 3);
+        clock.advance(1);
+        let renewed = machine.snapshot().await.unwrap();
+        assert_eq!(
+            (renewed.at, renewed.stale),
+            (first.at + TimeDelta::seconds(181), false)
+        );
+        assert_eq!(agent.calls(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_leading_read_leaves_the_waiting_ones_an_answer_and_the_next_read_working()
+    {
+        let gate = Arc::new(Notify::new());
+        let agent = Arc::new(Agent {
+            gate: Some(gate.clone()),
+            ..Agent::answering(vec![Ok(info(1, 2)), Ok(info(2, 4))])
+        });
+        let (machine, clock) = machine(agent.clone());
+        let leader = tokio::spawn({
+            let machine = machine.clone();
+            async move { machine.snapshot().await }
+        });
+        while agent.calls() == 0 {
+            tokio::task::yield_now().await;
+        }
+        let waiter = tokio::spawn({
+            let machine = machine.clone();
+            async move { machine.snapshot().await }
+        });
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        leader.abort();
+        assert!(leader.await.unwrap_err().is_cancelled());
+        while agent.calls() < 2 {
+            tokio::task::yield_now().await;
+        }
+        gate.notify_one();
+        let answered = waiter.await.unwrap().unwrap();
+        assert_eq!((answered.at, answered.stale), (noon(), false));
+        clock.advance(151);
+        let next = tokio::spawn({
+            let machine = machine.clone();
+            async move { machine.snapshot().await }
+        });
+        while agent.calls() < 3 {
+            tokio::task::yield_now().await;
+        }
+        gate.notify_one();
+        let renewed = next.await.unwrap().unwrap();
+        assert_eq!(
+            (renewed.at, renewed.stale),
+            (noon() + TimeDelta::seconds(151), false)
+        );
     }
 
     #[tokio::test]

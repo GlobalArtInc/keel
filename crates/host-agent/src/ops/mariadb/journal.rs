@@ -6,6 +6,7 @@ pub(super) const ROW: &str = "keel-row";
 pub(super) const END: &str = "keel-end";
 pub(super) const NOT_OURS: &str = "KA001";
 pub(super) const TAKEN: &str = "KA002";
+pub(super) const MISSING: &str = "KA003";
 const OWNED: &str = "`keel_agent`.`owned`";
 const SEEDED: &str = "`keel_agent`.`seeded`";
 const DELIMITER: &str = "//";
@@ -27,6 +28,20 @@ const ACCOUNT_TABLES: [&str; 7] = [
 ];
 const DATABASE_TABLES: [&str; 3] = ["tables_priv", "columns_priv", "procs_priv"];
 const COPIED_PLUGINS: &str = "('mysql_native_password', 'ed25519')";
+const GRANT_OPTION: u64 = 1024;
+const SSL_TYPES: [(u8, &str); 2] = [(1, "REQUIRE SSL"), (2, "REQUIRE X509")];
+const SSL_DETAILS: [(&str, &str); 3] = [
+    ("ssl_cipher", "REQUIRE CIPHER"),
+    ("x509_issuer", "REQUIRE ISSUER"),
+    ("x509_subject", "REQUIRE SUBJECT"),
+];
+const LIMITS: [(&str, &str); 5] = [
+    ("max_questions", "MAX_QUERIES_PER_HOUR"),
+    ("max_updates", "MAX_UPDATES_PER_HOUR"),
+    ("max_connections", "MAX_CONNECTIONS_PER_HOUR"),
+    ("max_user_connections", "MAX_USER_CONNECTIONS"),
+    ("max_statement_time", "MAX_STATEMENT_TIME"),
+];
 const SIZE_SECONDS: u32 = 10;
 
 #[derive(Default)]
@@ -118,7 +133,7 @@ impl<'a> Journal<'a> {
                 "INSERT IGNORE INTO {OWNED} (`kind`, `name`, `host`, `product`) SELECT '{DATABASE}', `SCHEMA_NAME`, '', {product} FROM `information_schema`.`SCHEMATA` WHERE BINARY `SCHEMA_NAME` LIKE {pattern} AND BINARY `SCHEMA_NAME` REGEXP {NAME_PATTERN} AND LOWER(`SCHEMA_NAME`) NOT IN {reserved};"
             ));
             block.then(format!(
-                "INSERT IGNORE INTO {OWNED} (`kind`, `name`, `host`, `product`) SELECT '{USER}', `User`, `Host`, {product} FROM `mysql`.`global_priv` WHERE `Host` = 'localhost' AND BINARY `User` LIKE {pattern} AND BINARY `User` REGEXP {NAME_PATTERN} AND LOWER(`User`) NOT IN {reserved};"
+                "INSERT IGNORE INTO {OWNED} (`kind`, `name`, `host`, `product`) SELECT '{USER}', `User`, `Host`, {product} FROM `mysql`.`global_priv` WHERE `Host` = 'localhost' AND BINARY `User` LIKE {pattern} AND BINARY `User` REGEXP {NAME_PATTERN} AND LOWER(`User`) NOT IN {reserved} AND (CAST(JSON_VALUE(`Priv`, '$.access') AS UNSIGNED) | {GRANT_OPTION}) = {GRANT_OPTION};"
             ));
         }
         block.then(format!(
@@ -201,6 +216,14 @@ impl<'a> Journal<'a> {
             .join(" OR ")
     }
 
+    pub(super) fn login_absent(name: &str, hosts: &[String]) -> String {
+        format!(
+            "NOT EXISTS (SELECT 1 FROM `mysql`.`global_priv` WHERE `User` = {} AND `Host` IN {})",
+            literal(name),
+            list(hosts)
+        )
+    }
+
     pub(super) fn foreign_login(&self, name: &str) -> String {
         let product = literal(self.product);
         let name = literal(name);
@@ -247,11 +270,12 @@ impl<'a> Journal<'a> {
             "DECLARE v_auth TEXT DEFAULT NULL;",
             "DECLARE v_locked TEXT DEFAULT NULL;",
             "DECLARE v_or INT DEFAULT 0;",
+            "DECLARE v_priv LONGTEXT DEFAULT NULL;",
         ] {
             block.declare(line);
         }
         block.then(format!(
-            "SELECT JSON_VALUE(`Priv`, '$.plugin'), JSON_VALUE(`Priv`, '$.authentication_string'), JSON_VALUE(`Priv`, '$.account_locked'), JSON_EXISTS(`Priv`, '$.auth_or') INTO v_plugin, v_auth, v_locked, v_or FROM `mysql`.`global_priv` WHERE `User` = {} AND `Host` IN {} ORDER BY `Host` LIMIT 1;",
+            "SELECT JSON_VALUE(`Priv`, '$.plugin'), JSON_VALUE(`Priv`, '$.authentication_string'), JSON_VALUE(`Priv`, '$.account_locked'), JSON_EXISTS(`Priv`, '$.auth_or'), `Priv` INTO v_plugin, v_auth, v_locked, v_or, v_priv FROM `mysql`.`global_priv` WHERE `User` = {} AND `Host` IN {} ORDER BY `Host` LIMIT 1;",
             literal(name),
             list(from)
         ));
@@ -267,6 +291,33 @@ impl<'a> Journal<'a> {
                 "the login {name} signs in by a method the agent does not copy to a new address"
             ),
         );
+        let ssl_type = "IFNULL(JSON_VALUE(v_priv, '$.ssl_type'), 0)";
+        let mut kept = SSL_TYPES
+            .iter()
+            .map(|(value, setting)| (format!("{ssl_type} = {value}"), *setting))
+            .collect::<Vec<_>>();
+        kept.extend(SSL_DETAILS.iter().map(|(key, setting)| {
+            (
+                format!("IFNULL(JSON_VALUE(v_priv, '$.{key}'), '') <> ''"),
+                *setting,
+            )
+        }));
+        kept.push((format!("{ssl_type} <> 0"), "REQUIRE"));
+        kept.extend(LIMITS.iter().map(|(key, setting)| {
+            (
+                format!("IFNULL(JSON_VALUE(v_priv, '$.{key}'), 0) <> 0"),
+                *setting,
+            )
+        }));
+        for (condition, setting) in kept {
+            block.refuse(
+                &condition,
+                NOT_OURS,
+                &format!(
+                    "the login {name} has {setting}, which the agent does not copy to a new address"
+                ),
+            );
+        }
     }
 
     pub(super) fn create_copy(name: &str, host: &str) -> String {

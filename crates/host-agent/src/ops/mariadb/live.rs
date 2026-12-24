@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{Call, Statement, exec};
 use crate::policy::Policy;
-use crate::protocol::{ERROR_EXISTS, ERROR_POLICY, Failure};
+use crate::protocol::{ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_POLICY, Failure};
 
 const CLIENT_DIR: &str = "KEEL_TEST_MARIADB";
 const ALICE: &str = "s3cr'et\\//x";
@@ -88,8 +88,8 @@ fn refused(answer: Result<Value, Failure>, key: &str, what: &str) {
 #[ignore = "needs a MariaDB client wrapper in KEEL_TEST_MARIADB"]
 fn a_live_mariadb_keeps_the_journal_and_refuses_what_the_agent_did_not_make() {
     let live = Live::new();
-    live.root("DROP DATABASE IF EXISTS keel_agent; DROP DATABASE IF EXISTS my_shop; DROP DATABASE IF EXISTS admin_db; DROP DATABASE IF EXISTS hp_old_db; DROP DATABASE IF EXISTS hp_late; DROP DATABASE IF EXISTS hp_s1; DROP DATABASE IF EXISTS shared_db; DROP USER IF EXISTS 'alice'@'localhost', 'alice'@'%', 'alice'@'10.0.0.0/255.255.255.0', 'alice'@'192.168.0.1', 'admin'@'localhost', 'hp_old_app'@'localhost', 'hp_s1_app'@'localhost';");
-    live.root("CREATE DATABASE hp_old_db; CREATE USER 'hp_old_app'@'localhost' IDENTIFIED BY 'old'; CREATE DATABASE admin_db; CREATE TABLE admin_db.t (a INT); CREATE USER 'admin'@'localhost' IDENTIFIED BY 'adm'; GRANT ALL ON admin_db.* TO 'admin'@'localhost';");
+    live.root("DROP DATABASE IF EXISTS keel_agent; DROP DATABASE IF EXISTS my_shop; DROP DATABASE IF EXISTS admin_db; DROP DATABASE IF EXISTS hp_old_db; DROP DATABASE IF EXISTS hp_late; DROP DATABASE IF EXISTS hp_s1; DROP DATABASE IF EXISTS shared_db; DROP USER IF EXISTS 'alice'@'localhost', 'alice'@'%', 'alice'@'10.0.0.0/255.255.255.0', 'alice'@'192.168.0.1', 'admin'@'localhost', 'hp_old_app'@'localhost', 'hp_su_app'@'localhost', 'hp_s1_app'@'localhost';");
+    live.root("CREATE DATABASE hp_old_db; CREATE USER 'hp_old_app'@'localhost' IDENTIFIED BY 'old'; GRANT USAGE ON *.* TO 'hp_old_app'@'localhost' WITH GRANT OPTION; CREATE USER 'hp_su_app'@'localhost' IDENTIFIED BY 'su'; GRANT RELOAD ON *.* TO 'hp_su_app'@'localhost'; CREATE DATABASE admin_db; CREATE TABLE admin_db.t (a INT); CREATE USER 'admin'@'localhost' IDENTIFIED BY 'adm'; GRANT ALL ON admin_db.* TO 'admin'@'localhost';");
     let bare = live.policy(", names: bare");
     let strict = live.policy("");
 
@@ -212,6 +212,27 @@ fn a_live_mariadb_keeps_the_journal_and_refuses_what_the_agent_did_not_make() {
     live.run(&bare, json!({ "statement": "user.lock", "user": "alice" }))
         .unwrap();
     assert!(live.alice(ALICE, "SELECT 1").is_err());
+    for (setting, refused) in [
+        ("REQUIRE SSL", "REQUIRE SSL"),
+        (
+            "REQUIRE NONE WITH MAX_USER_CONNECTIONS 5",
+            "MAX_USER_CONNECTIONS",
+        ),
+    ] {
+        live.root(&format!("ALTER USER 'alice'@'localhost' {setting};"));
+        let failure = set(true, false, false, &["localhost", "%"]).unwrap_err();
+        assert_eq!(
+            (failure.key.as_str(), failure.detail.as_str()),
+            (
+                ERROR_POLICY,
+                format!(
+                    "the login alice has {refused}, which the agent does not copy to a new address"
+                )
+                .as_str()
+            )
+        );
+    }
+    live.root("ALTER USER 'alice'@'localhost' WITH MAX_USER_CONNECTIONS 0;");
     set(true, false, false, &["localhost", "%"]).unwrap();
     assert_eq!(live.root("SELECT COUNT(DISTINCT JSON_VALUE(Priv, '$.authentication_string')), SUM(JSON_VALUE(Priv, '$.account_locked') IN ('1', 'true')) FROM mysql.global_priv WHERE User = 'alice'"), "1\t2");
     live.run(
@@ -318,8 +339,24 @@ fn a_live_mariadb_keeps_the_journal_and_refuses_what_the_agent_did_not_make() {
         json!({ "statement": "user.lock", "user": "hp_old_app" }),
     )
     .unwrap();
+    live.root("CREATE TABLE my_shop.t (a VARCHAR(8)); INSERT INTO my_shop.t VALUES ('x\\\\y'); SET GLOBAL sql_mode = 'ORACLE,NO_BACKSLASH_ESCAPES';");
+    set(true, false, false, &["localhost"]).unwrap();
+    set(true, true, false, &["localhost", "%"]).unwrap();
+    live.run(
+        &bare,
+        json!({ "statement": "user.password", "user": "alice", "password": ALICE }),
+    )
+    .unwrap();
+    assert_eq!(
+        live.alice(ALICE, "SELECT a FROM my_shop.t").unwrap(),
+        "x\\y"
+    );
     let dumped = live.run(&bare, json!({ "statement": "dump", "database": "my_shop", "dest": { "root": "dumps", "name": "keel-panel-1.sql" } })).unwrap();
     assert!(dumped["bytes"].as_u64().unwrap() > 0);
+    live.root("DROP TABLE my_shop.t;");
+    live.run(&bare, json!({ "statement": "import", "database": "my_shop", "source": { "root": "dumps", "name": "keel-panel-1.sql" } })).unwrap();
+    live.root("SET GLOBAL sql_mode = DEFAULT;");
+    assert_eq!(live.root("SELECT a FROM my_shop.t"), "x\\y");
 
     set(true, true, true, &["localhost", "%"]).unwrap();
     live.run(
@@ -333,6 +370,28 @@ fn a_live_mariadb_keeps_the_journal_and_refuses_what_the_agent_did_not_make() {
         json!({ "statement": "database.create", "database": "my_shop" }),
     )
     .unwrap();
+    live.root("DROP USER 'alice'@'%';");
+    live.run(&bare, json!({ "statement": "user.lock", "user": "alice" }))
+        .unwrap();
+    assert!(live.alice(ALICE, "SELECT 1").is_err());
+    live.run(
+        &bare,
+        json!({ "statement": "user.unlock", "user": "alice" }),
+    )
+    .unwrap();
+    assert_eq!(
+        live.alice(ALICE, "SELECT CURRENT_USER()").unwrap(),
+        "alice@localhost"
+    );
+    live.root("DROP USER 'alice'@'localhost';");
+    refused(
+        live.run(
+            &bare,
+            json!({ "statement": "user.password", "user": "alice", "password": "x" }),
+        ),
+        ERROR_NOT_FOUND,
+        "a password of a login with no account left",
+    );
     live.run(&bare, json!({ "statement": "user.drop", "user": "alice" }))
         .unwrap();
     assert_eq!(live.root("SELECT COUNT(*) FROM mysql.global_priv WHERE User = 'alice'; SELECT COUNT(*) FROM keel_agent.owned WHERE name = 'alice'"), "0\n0");
@@ -383,5 +442,5 @@ fn a_live_mariadb_keeps_the_journal_and_refuses_what_the_agent_did_not_make() {
         "0"
     );
 
-    live.root("DROP DATABASE keel_agent; DROP DATABASE my_shop; DROP DATABASE admin_db; DROP DATABASE hp_old_db; DROP DATABASE hp_late; DROP DATABASE shared_db; DROP USER 'admin'@'localhost', 'hp_old_app'@'localhost';");
+    live.root("DROP DATABASE keel_agent; DROP DATABASE my_shop; DROP DATABASE admin_db; DROP DATABASE hp_old_db; DROP DATABASE hp_late; DROP DATABASE shared_db; DROP USER 'admin'@'localhost', 'hp_old_app'@'localhost', 'hp_su_app'@'localhost';");
 }

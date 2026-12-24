@@ -163,12 +163,15 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   busy share of the processor ticks between two answers of `host.system.info`, `host.memory.used`
   and `host.disk.used` for the device of `/`. The series and the function share one snapshot: a
   sample older than 30 seconds asks the agent again, and concurrent callers wait for one call and
-  share its answer or its failure. `host.system.get` answers `{ at, stale, system }` from that
-  snapshot and asks the agent only while there is none; `stale` is true when the last call failed or
+  share its answer or its failure, and a caller that is cancelled while it waits for the agent leaves
+  the call to the next one in line. `host.system.get` answers `{ at, stale, system }` from that
+  snapshot and asks the agent again when there is none or it is older than 150 seconds; when that
+  call fails it answers the snapshot it has, or the failure while it has none, and after a failed
+  call it does not ask the agent again for 30 seconds. `stale` is true when the last call failed or
   the snapshot is older than 150 seconds. The first sample of the processor after a start gives no
   point, nor does one whose counters went back (a reboot); a source the agent answered `null` gives
   none either, and a failed call fails the collector. The module does not require `stats`: without
-  it the series are not sampled and the snapshot is taken once. The rest of the `host.*` functions
+  it the series are not sampled and the snapshot is taken by `host.system.get` alone. The rest of the `host.*` functions
   and streams it exposes for host-level screens (services, files, logs) is not fixed by this
   revision. File manager and terminal screens are product views built on raw routes, as described in
   [02-functions.md](02-functions.md) and [08-frontend.md](08-frontend.md). Long operations run as
@@ -216,12 +219,16 @@ and a policy that constrains it. There is no "run this command" operation with f
 | `host.pkg.*` | packages: install, remove, get, refresh | `apt-get` with a fixed argument vector and `APT::Cmd::Pattern-Only=true`, each name taken as that package and never as a pattern or a trailing `+` or `-` action, and only a package of `packages.allow`; `changes` lists every requested package whose installed version moved, read from `dpkg-query` before and after |
 | `host.cron.*` | scheduled jobs on the host | drop-ins in `/etc/cron.d` under the product's `drop_in_prefix`, mode `0644`, written through a temporary file and a rename; a job runs an entry of `exec_allow`, never a command, as `keel` or as one of the product's own users, never as root; five fields or a nickname |
 | `host.quota.*` | disk quotas | `setquota` and `repquota`; `host.error.unavailable` on a host without them |
-| `host.system.info` | what the host is and how loaded it is, without arguments: `cpu` (`model` from `model name` of `/proc/cpuinfo`, `null` on arm64, which names none, and `cores`, the `processor` entries), `memory` and `swap` in bytes (`{ total, used }`, `used` being `MemTotal − MemAvailable` and `SwapTotal − SwapFree`), `disks`, one `{ mount, total, used }` per device (`st_dev`) among `/` and the `file_roots`, the first met kept, sized by `statvfs` (`used` is blocks less free blocks), `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `processes` (the numeric entries of `/proc`), `node`, `kernel` (`/proc/sys/kernel/hostname` and `osrelease`), `os` (`PRETTY_NAME` of `/etc/os-release`, then `/usr/lib/os-release`), `arch` of the build and `ticks`, the `{ busy, total }` counters of the `cpu` line of `/proc/stat` (`total` the first eight states, the guests already inside `user` and `nice`; `busy` less `idle` and `iowait`), from which a caller takes the share between two answers | reads `/proc`, `/etc/os-release` and the roots of the loaded policy, runs no program and changes nothing; every source is parsed on its own and one that cannot be read or understood answers `null` (a host without `/proc` answers the disks and `arch`), never a failure; the one operation besides `host.plugin.*` taken before the section of the product, so the `host` module sends it under the product `host`, which has no section |
+| `host.system.info` | what the host is and how loaded it is, without arguments: `cpu` (`model` from `model name` of `/proc/cpuinfo`, `null` on arm64, which names none, and `cores`, the `processor` entries), `memory` and `swap` in bytes (`{ total, used }`, `used` being `MemTotal − MemAvailable` and `SwapTotal − SwapFree`), `disks`, one `{ mount, total, used }` per device (`st_dev`) among `/` and the `file_roots`, the first met kept, sized by `statvfs` as `df` sizes it (`used` is blocks less free blocks, `total`
+is `used` and the blocks available to an unprivileged user), measured in one thread of its own,
+which the answer waits for at most 2 seconds: while a measure has not returned, as on a hung network
+mount, no other starts, and the answer carries the last measure that returned, or no disks before
+the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `processes` (the numeric entries of `/proc`), `node`, `kernel` (`/proc/sys/kernel/hostname` and `osrelease`), `os` (`PRETTY_NAME` of `/etc/os-release`, then `/usr/lib/os-release`), `arch` of the build and `ticks`, the `{ busy, total }` counters of the `cpu` line of `/proc/stat` (`total` the first eight states, the guests already inside `user` and `nice`; `busy` less `idle` and `iowait`), from which a caller takes the share between two answers | reads `/proc`, `/etc/os-release` and the roots of the loaded policy, runs no program and changes nothing; every source is parsed on its own and one that cannot be read or understood answers `null` (a host without `/proc` answers the disks and `arch`), never a failure; the one operation besides `host.plugin.*` taken before the section of the product, so the `host` module sends it under the product `host`, which has no section |
 | `host.policy.get` | how the section of the calling product names its accounts: `names` (`strict` or `bare`), `user_prefix` (`null` without one), `uid_range` (`{ from, to }` or `null`) and `home_roots` | reads the loaded policy, changes nothing |
 | `host.exec` | run an external binary | only entries of `exec_allow`: a name runs without arguments, `name: [binary, arguments…]` with exactly that vector; with a `dest` the output goes into a fresh file of a root, created with `O_EXCL` and `O_NOFOLLOW`, owned by the calling uid with mode `0600` |
 | `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits |
 | `host.plugin.*` | the process of a plugin: `account`, `spawn` and `stop`, built-in operations under the `plugins` section of the policy, sent by the kernel with the product `plugin` and the installation as actor | `account` creates `kp_<id>` (the `user_prefix` of `plugins` and the plugin id) through the code of `host.user.create`, uid and gid inside `uid_range`, home `/nonexistent`, shell `nologin`, and answers the existing account when it is there; `spawn` takes the plugin id and the run command, at most 64 arguments of at most 4096 bytes without a NUL, resolves its first word as a relative path canonicalised inside `<root>/<id>` to a regular file (an absolute path, a parent or a link leaving the directory answering `host.error.policy`), and starts `keel agent-exec --uid <uid> --policy <file> -- <program> <arguments>` from the tool `keel`, with a cleared environment, `/` as its working directory and a process group of its own; one end of a socket pair is the process's stdin and stdout, the other travels back with the answer `{ pid }` as `SCM_RIGHTS`, and when that answer cannot be sent the agent stops the process at once; its stderr is read by the agent (see "Audit"); at most 16 running and 16 ended processes are kept per plugin; `stop` sends `SIGKILL` to the process group of one pid or of every process of the plugin and answers how many were running and, for one pid, the exit code; a stop without a pid also runs `kill -s KILL -- -1` from the tool `kill` as the account through `agent-exec`, so a process that left its group ends too, and answers `host.error.exec_failed` with the output when that run exits non-zero for any reason other than `No such process` (nothing was left to kill); when the leader of a group ends, the agent kills what is left of the group while the ended leader still holds the pid (`waitid` with `WNOWAIT` and `WNOHANG` on Linux, checked again on every `SIGCHLD` and once a second, so a running process holds no thread) and reaps it afterwards, so the signal never reaches a group that reuses the pid; stopping the agent kills every plugin process |
-| `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `database.list`, `user.create`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `user.list`, `grant`, `revoke`, `privileges.set`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, or by the rules of "MariaDB names and the journal" under `names: bare`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'host'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script drops `NO_BACKSLASH_ESCAPES`, sent on stdin and redacted from a failure, which also drops the statement the client echoes; the client always runs with `--sandbox` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed; the agent keeps the journal `keel_agent.owned` of what it made in both modes and, under `names: bare`, acts only on what the journal names |
+| `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `database.list`, `user.create`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `user.list`, `grant`, `revoke`, `privileges.set`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, or by the rules of "MariaDB names and the journal" under `names: bare`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'host'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script sets the session `sql_mode` to `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`, whatever the server's global mode, sent on stdin and redacted from a failure, which also drops the statement the client echoes: a password of 4 characters or more is masked in the client's text, and for a shorter one the client's text is withheld whole; the client always runs with `--sandbox` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed; the agent keeps the journal `keel_agent.owned` of what it made in both modes and, under `names: bare`, acts only on what the journal names |
 
 ### Resource identifiers instead of paths
 
@@ -462,7 +469,8 @@ neither sees the journal nor writes it.
 
 The journal is seeded once per product. While `keel_agent.seeded` has no row for the product, the
 script inserts in one transaction the databases and the accounts `'<name>'@'localhost'` whose names
-pass the strict rule under that product's `user_prefix`, then the row; a failure inside rolls the
+pass the strict rule under that product's `user_prefix` and which hold no global privilege beyond
+`USAGE` and `GRANT OPTION` (the `access` bits of `mysql.global_priv`), then the row; a failure inside rolls the
 whole transaction back, so the journal is untouched or complete, and the row makes every later
 script skip the seed. A database an administrator makes later under the prefix stays out of the
 journal. The mark lives with the data: a server restored from a copy without `keel_agent` is seeded
@@ -497,7 +505,8 @@ address the journal does not hold for the product. A name the journal does not h
 
 The check and the action are one compound statement, `BEGIN NOT ATOMIC ... END`, in one run of the
 client: a failed check raises `SQLSTATE 'KA001'` (`host.error.policy`) or `'KA002'`
-(`host.error.exists`), which ends the statement before anything changes, even under `--force`, and
+(`host.error.exists`) or `'KA003'` (`host.error.not_found`), which ends the statement before
+anything changes, even under `--force`, and
 the answer carries the reason without the script the client echoes on a failure. A statement over
 every address of a login reads the addresses first, and its block checks that the journal still
 holds exactly those before it acts. `dump` and `import` check in one run and start `mariadb-dump`
@@ -508,7 +517,8 @@ leaves at worst an object without a row or a row without an object, never a row 
 agent did not make. `database.drop` first revokes what the logins of the product's journal hold on
 the database, then drops it; grants other accounts hold on it stay, and a later create of that name is
 refused until the administrator removes them. Every script that reads or writes the journal sets
-`NO_AUTO_CREATE_USER`, so none of its `GRANT` statements makes an account.
+`NO_AUTO_CREATE_USER`, so none of its `GRANT` statements makes an account; the fixed session mode of
+every script carries it as well.
 
 `privileges.set { user, database, read, write, change, hosts }` describes the end state of a login on
 one database: `read` grants `SELECT` and `SHOW VIEW`; `write` grants `INSERT`, `UPDATE`, `DELETE`,
@@ -519,11 +529,14 @@ privilege on that database away, `GRANT OPTION` given by hand included, then gra
 cleared flag removes its privileges and no flag leaves none. `hosts` is the address set of the
 login, 1 to 32 addresses each named once: an address it did not have gets an account with the
 password hash, the method and the lock of an existing address, copied inside the server for
-`mysql_native_password` and `ed25519` (another method or a chain of methods is refused), and an
-address left out loses its account. A new address holds privileges only on the database of the
+`mysql_native_password` and `ed25519` (another method or a chain of methods is refused, and so is an
+account with a `REQUIRE` clause or a resource limit, the refusal naming the setting, since the copy
+would lose it), and an address left out loses its account. A new address holds privileges only on the database of the
 call; the panel sets the others for each of its databases. `user.create` takes `hosts` as well,
 `localhost` without it, and `user.password`, `user.lock`, `user.unlock` and `user.drop` act on
-every address of the journal.
+every address of the journal. The first three alter with `IF EXISTS`, so an address whose account
+is gone from the server does not stop the others, and answer `host.error.not_found` when no address
+of the journal has an account left.
 
 An address is `localhost`, `%`, an IPv4 or IPv6 address in the canonical form MariaDB prints for a
 client, an IPv4 network as `address/netmask` with a contiguous mask and no host bits, or a
