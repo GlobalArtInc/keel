@@ -246,11 +246,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   }
 
   openFunc(entry: MenuEntry): Promise<boolean> {
-    const funcs = [entry.func, ...entry.tabs.map((tab) => tab.func)];
-    const open = this.tabs.tabs().find((tab) => {
-      const func = funcOf(tab);
-      return !tab.parent && func !== null && funcs.includes(func);
-    });
+    const open = this.tabs.tabs().find((tab) => !tab.parent && funcOf(tab) === entry.func);
     return this.router.navigateByUrl(open === undefined ? entry.url : (urlOf(open) ?? entry.url));
   }
 

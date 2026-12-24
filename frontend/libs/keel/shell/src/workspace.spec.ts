@@ -372,12 +372,11 @@ describe('the open pages workspace', () => {
     expect(keel.listState(id, 'dns.zone.edit')).toBeNull();
   });
 
-  it('a click on a section in the menu returns to its open tab on the screen that tab shows', async () => {
+  it('a click on a section in the menu opens its first tab while its open tab stays the only one', async () => {
     payload.set(bootAs(ADMIN, [], SECTIONED));
     const keel = workspace();
     await go('/f/dns.zone.list');
     await go('/f/dns.zone.edit');
-    await go('/f/dns.record.list');
     const [section] = menuEntries(
       SECTIONED.flatMap((group) => group.items),
       (key) => key,
@@ -389,7 +388,24 @@ describe('the open pages workspace', () => {
     await settle();
     expect(ids()).toEqual(['/dns/zones']);
     expect(tabs().activeId()).toBe('/dns/zones');
-    expect(url()).toBe('/f/dns.record.list');
+    expect(url()).toBe('/f/dns.zone.list');
+  });
+
+  it('a click on a section in the menu keeps the address of its first tab when that tab is open', async () => {
+    payload.set(bootAs(ADMIN, [], SECTIONED));
+    const keel = workspace();
+    await go('/f/dns.zone.list?selected=z9');
+    const [section] = menuEntries(
+      SECTIONED.flatMap((group) => group.items),
+      (key) => key,
+    );
+    if (section === undefined) {
+      throw new Error('no section entry');
+    }
+    await keel.openFunc(section);
+    await settle();
+    expect(ids()).toEqual(['/dns/zones']);
+    expect(url()).toBe('/f/dns.zone.list?selected=z9');
   });
 
   it('leaving a child closes it and returns to the tab that opened it at its stored url, which is stored with the tab', async () => {

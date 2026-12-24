@@ -516,12 +516,13 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   the strip is hidden and the page header detaches from it (`workspace.visible()` is false); the
   navigation goes through the menu. Only the list renderer is refreshed by the strip's refresh
   button for now; `tree`, `report` and `object` follow later.
-- A menu section is one sidebar item, active while the open function is its own or one of its
-  tabs'; opened from the sidebar it leads back to the section's open workspace tab, or to its first
-  tab when none is open; its badge is the count of open problems summed over its tabs. Over the
-  screen of a section with two or more tabs the shell draws a strip of tabs, `phx-tab-group` used
-  as navigation with empty tabs, each tab keeping its natural width: the strip scrolls sideways
-  inside the screen and brings the selected tab into view; with one tab there is no strip.
+- A menu section is one sidebar item, active while the open function is its own or one of its tabs';
+  opened from the sidebar it always opens the section's first tab; if that tab is already open, it
+  keeps the same address and selected row; its badge is the count of open problems summed over its
+  tabs. Over the screen of a section with two or more tabs the shell draws a strip of tabs,
+  `phx-tab-group` used as navigation with empty tabs, each tab keeping its natural width: the strip
+  scrolls sideways inside the screen and brings the selected tab into view; with one tab there is no
+  strip.
 - The sidebar is compact (`density="compact"`, 200 px wide, the rail 56 px, rows of 32 px, item
   text of 14 px). The header is one row of 56 px: the name or the logo on the left, the search and
   the pin on the right as 32 px buttons; a long name is cut with an ellipsis and its full text is
