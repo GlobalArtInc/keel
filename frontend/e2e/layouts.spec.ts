@@ -85,6 +85,12 @@ keelTest.describe('layouts', () => {
         await page.goBack();
         await expect(page).toHaveURL(new RegExp(`${ZONES.replace(/\./g, '\\.')}$`));
         await expect(zones.locator('a.link', { hasText: name })).toBeVisible();
+        await expect(zones.locator('phx-page-header button.leading')).toHaveCount(0);
+
+        await zones.locator('a.link', { hasText: name }).click();
+        await expect(records.locator('a.link', { hasText: record })).toBeVisible();
+        await records.locator('phx-page-header button.leading').click();
+        await expect(zones.locator('a.link', { hasText: name })).toBeVisible();
       },
     );
   }

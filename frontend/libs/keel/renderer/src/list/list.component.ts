@@ -48,6 +48,7 @@ import {
   PhxListTableComponent,
   PhxModalService,
   PhxPageHeaderComponent,
+  type PhxPageHeaderLeading,
   type PhxPageHeaderMenuItem,
   PhxSearchbarComponent,
   PhxSortButtonComponent,
@@ -203,8 +204,10 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     } @else {
       <phx-page-header
         [title]="heading()"
+        [leading]="leading()"
         [menuItems]="menuItems()"
         [attached]="depth === 0 && (workspace?.visible() ?? false)"
+        (leadingClick)="goBack()"
         (menuSelect)="runMenu($event)"
       >
         <div phxToolbar class="header-tools">
@@ -456,6 +459,9 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
       outline: var(--phx-focus-ring);
       border-radius: var(--phx-radius-tiny);
     }
+    :host ::ng-deep phx-list-table-placeholder .text {
+      white-space: pre-line;
+    }
     :host ::ng-deep [data-fixed] .cell_check > *,
     :host ::ng-deep [data-fixed] .card__check > *,
     :host ::ng-deep [data-fixed] .kebab {
@@ -563,9 +569,12 @@ export class KeelListComponent {
     return descriptor.ui ? this.i18n.t(descriptor.ui.title) : descriptor.name;
   });
   readonly heading = computed(() => this.fetch().heading() ?? this.title());
+  readonly leading = computed<PhxPageHeaderLeading>(() =>
+    this.root && this.workspace !== null && this.workspace.canLeave() ? 'back' : null,
+  );
   readonly noteLines = computed(() => this.fetch().notes());
   readonly emptyNotes = computed(() => this.fetch().total() === 0 && this.noteLines().length > 0);
-  readonly emptyText = computed(() => (this.emptyNotes() ? this.noteLines().join(' ') : null));
+  readonly emptyText = computed(() => (this.emptyNotes() ? this.noteLines().join('\n') : null));
   readonly scope = computed(() => scopeOf(this.params()));
   readonly search = computed(() => searchOf(this.params()));
   readonly tableSearch = linkedSignal(() => this.search());
@@ -1200,6 +1209,10 @@ export class KeelListComponent {
     if (isObject(row)) {
       this.open(this.linkTarget(key, row), row, value);
     }
+  }
+
+  protected goBack(): void {
+    this.navigation.leave();
   }
 
   protected onRowClick(event: PhxRowEvent<Row>): void {

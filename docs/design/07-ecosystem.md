@@ -1354,10 +1354,14 @@ asked, `serial` a `u32`, `total` at most 1 000 000, `data` at most `pageSize` ro
 `type` matching `^[A-Z][A-Z0-9]{0,9}$`, `ttl` a `u32`; anything else refuses the page with
 `502 dns.replica.error.records` naming the field and never its value. The rows are shown as text
 only, and the `panel` of this answer is not read: the name changes through the sync alone. A manual
-primary answers an empty page; so does an answer without `records`, which is an older Keel; a link
-that is gone answers `409 dns.primary.error.peer`, and a primary that refuses or does not answer the
-error of the sync, `dns.primary.error.refused` with the key it sent or `dns.primary.error.unreachable`
-with the reason, never the token. The texts of the page, where the zone comes from, the serial on the
+primary answers an empty page; so does an answer without `records`, which is an older Keel, and so
+does a primary that refuses, does not answer or sends records out of contract: the page is empty and
+its `notes` give the reason of the sync, `dns.primary.error.refused` with the key it sent or
+`dns.primary.error.unreachable` with the reason, never the token. A link that is gone still answers
+`409 dns.primary.error.peer`. The rows are shaped for the screen on the receiving side, the pull
+keeps its format: a row is `{ host, type, value, ttl }`, `host` is the name of the zone where the
+primary says `@`, and the final dot of the value of `NS`, `CNAME`, `MX`, `SRV` and `PTR` records and of
+the two names of an `SOA` goes, a lone `.` staying. The texts of the page, where the zone comes from, the serial on the
 primary and here, the last change and why no row shows, are written by `notes` and `heading` of
 `replica.rs` and reach the screen with `Page.notes` and `Page.heading`.
 
@@ -1488,15 +1492,18 @@ node; the received zones are rows of the Zones list.
 
 **The Zones and records screens.** The list is full width, without a detail panel. The name of an own
 zone links to `dns.record.list` with the scope `zone_id` and `nameservers = "1"`; the name of a
-received zone is plain text until its records page exists, and a received row is fixed: no checkbox,
+received zone links to `dns.replica.records` with its `id`, and a received row is fixed: no checkbox,
 no row actions. `dns.zone.list` carries the same layout, so a deep link looks like the menu screen,
 with `suspended` and `error` columns left in. The records page answers a `heading` ("DNS records:
 {zone}") whenever its scope names a zone the caller may see, and its `type` column is a tag with one
 hue per type (A 1, CNAME 2, NS 3, MX 4, SOA 5, TXT 6, SRV 7, CAA 8, AAAA 9, one constant of the
 `dns` crate). With `nameservers = "1"`, on the first page and without a search or a filter, it
 puts one fixed row first for every name of `Zones::nameservers()`: `type` `NS`, the name of the zone,
-the `minimum` of the zone as TTL, id `ns:<i>`, `fixed` true and the origin "from Settings"; the total
-counts them. A call without that scope returns the stored records alone, with `fixed` false on each,
+the `minimum` of the zone as TTL, id `ns:<i>`, `fixed` true and the origin "from Settings". The
+fixed rows and the stored records are one list: the total is their sum, a page holds at most
+`pageSize` rows of it whatever the page, and no record is lost or shown twice. Under that scope the
+name `@` of a record shows as the name of the zone; the record keeps `@` in the API and in its form.
+The Zones list orders its columns name, account, state, source, serial and update. A call without that scope returns the stored records alone, with `fixed` false on each,
 so the API keeps its rows. The caller's reach over the zone is checked through the module trait
 `ZoneHeads`, so a zone of another account gives neither a heading nor an `NS` row. An empty Zones
 list of an administrator with a linked primary says in `notes` when the link was last checked, or that

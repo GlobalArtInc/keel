@@ -373,6 +373,45 @@ describe('the list renderer', () => {
     expect(header.classList.contains('attached')).toBe(false);
   });
 
+  it('a root list opened from another screen shows the back arrow and the arrow leaves to the parent', async () => {
+    let left = 0;
+    const host = {
+      ...workspaceOf(signal(true)),
+      canLeave: () => true,
+      leaveChild: () => {
+        left += 1;
+        return true;
+      },
+    };
+    const fixture = await render(client(), LIST, undefined, [
+      { provide: KEEL_SCREEN_DEPTH, useValue: 0 },
+      { provide: KEEL_WORKSPACE, useValue: host },
+    ]);
+    const header: HTMLElement = fixture.nativeElement.querySelector('phx-page-header');
+    const arrow = header.querySelector<HTMLButtonElement>('button.leading');
+    expect(arrow).not.toBeNull();
+    arrow?.click();
+    expect(left).toBe(1);
+  });
+
+  it('a root list that opens no parent has no back arrow', async () => {
+    const fixture = await render(client(), LIST, undefined, [
+      { provide: KEEL_SCREEN_DEPTH, useValue: 0 },
+      { provide: KEEL_WORKSPACE, useValue: workspaceOf(signal(true)) },
+    ]);
+    const header: HTMLElement = fixture.nativeElement.querySelector('phx-page-header');
+    expect(header.querySelector('button.leading')).toBeNull();
+  });
+
+  it('a list nested under a screen has no back arrow even when its tab has a parent', async () => {
+    const fixture = await render(client(), LIST, undefined, [
+      { provide: KEEL_SCREEN_DEPTH, useValue: 1 },
+      { provide: KEEL_WORKSPACE, useValue: { ...workspaceOf(signal(true)), canLeave: () => true } },
+    ]);
+    const header: HTMLElement = fixture.nativeElement.querySelector('phx-page-header');
+    expect(header.querySelector('button.leading')).toBeNull();
+  });
+
   it('a root list takes the search, sort, filters and page of its tab from the first fetch on', async () => {
     const mock = longList();
     const fixture = await render(

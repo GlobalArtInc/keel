@@ -55,6 +55,43 @@ async fn asked(primary: &Primary, remote: &crate::secondary::Remote, records: Va
     primary.pull(remote, json!({ "records": records })).await
 }
 
+fn plain(kind: &str, value: &str) -> String {
+    let bare = |name: &str| name.trim_end_matches('.').to_owned();
+    match kind {
+        "NS" | "CNAME" | "MX" | "SRV" | "PTR" => bare(value),
+        "SOA" => {
+            let mut parts = value.splitn(3, ' ');
+            let (mname, rname, numbers) = (
+                parts.next().expect("an mname"),
+                parts.next().expect("an rname"),
+                parts.next().expect("five numbers"),
+            );
+            format!("{} {} {numbers}", bare(mname), bare(rname))
+        }
+        _ => value.to_owned(),
+    }
+}
+
+fn as_shown(row: &Value, zone: &str) -> Value {
+    let name = row["name"].as_str().expect("a name");
+    let kind = row["type"].as_str().expect("a type");
+    json!({
+        "host": if name == "@" { zone } else { name },
+        "type": kind,
+        "value": plain(kind, row["value"].as_str().expect("a value")),
+        "ttl": row["ttl"],
+    })
+}
+
+fn notes_of(reply: &Reply) -> Vec<String> {
+    data(reply)["notes"]
+        .as_array()
+        .expect("notes")
+        .iter()
+        .map(|note| note.as_str().expect("a note").to_owned())
+        .collect()
+}
+
 fn as_rendered(row: &Value) -> String {
     let value = row["value"].as_str().expect("a value");
     match row["type"].as_str().expect("a type") {
@@ -286,7 +323,34 @@ async fn a_received_zone_shows_the_records_of_its_primary_page_by_page() {
         assert_eq!(data(&one)["total"], whole["total"]);
         paged.extend(data(&one)["data"].as_array().expect("rows").iter().cloned());
     }
-    assert_eq!(paged, whole["data"].as_array().expect("rows").clone());
+    let expected: Vec<Value> = whole["data"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| as_shown(row, "shown.example"))
+        .collect();
+    assert_eq!(paged, expected);
+    assert_eq!(paged[0]["host"], json!("shown.example"));
+    assert_eq!(paged[0]["type"], json!("SOA"));
+    assert!(
+        paged
+            .iter()
+            .filter(|row| ["SOA", "NS"].contains(&row["type"].as_str().expect("a type")))
+            .all(
+                |row| !row["value"].as_str().expect("a value").contains(". ")
+                    && !row["value"].as_str().expect("a value").ends_with('.')
+            )
+    );
+    let first = shown(json!({ "pageSize": 3, "scope": { "id": replica } })).await;
+    assert_eq!(data(&first)["heading"], json!("DNS records: shown.example"));
+    let notes = notes_of(&first);
+    assert!(notes[0].starts_with("This zone comes from "), "{notes:?}");
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.starts_with("Serial on the primary: ")),
+        "{notes:?}"
+    );
 
     let filtered = shown(json!({
         "scope": { "id": replica },
@@ -328,9 +392,14 @@ async fn a_received_zone_shows_the_records_of_its_primary_page_by_page() {
         .await;
     assert_eq!(data(&deleted)["deleted"], json!(1));
     let refused = shown(json!({ "scope": { "id": replica } })).await;
-    let error = error_of(&refused);
-    assert_eq!(error.key, "dns.primary.error.refused", "{refused:?}");
-    assert_eq!(error.params["key"], "dns.secondary.error.zone");
+    assert!(refused.error().is_none(), "{refused:?}");
+    assert_eq!(data(&refused)["data"], json!([]));
+    assert_eq!(data(&refused)["total"], json!(0));
+    let notes = notes_of(&refused);
+    assert!(
+        notes.iter().any(|note| note.contains("did not answer")),
+        "{notes:?}"
+    );
     copy.finish().await;
 }
 
@@ -480,7 +549,7 @@ async fn an_older_primary_is_reported_and_its_bookkeeping_kept() {
 }
 
 #[tokio::test]
-async fn a_primary_that_cannot_be_reached_fails_the_page_with_the_reason_and_no_secret() {
+async fn an_unreachable_primary_leaves_an_empty_page_with_the_reason_in_notes_and_no_secret() {
     let copy = Copy::start().await;
     copy.primary.zone(Who::A1, "far.example").await;
     copy.sync().await;
@@ -504,14 +573,16 @@ async fn a_primary_that_cannot_be_reached_fails_the_page_with_the_reason_and_no_
     let failed = secondary
         .call(Who::Admin, RECORDS, json!({ "scope": { "id": replica } }))
         .await;
-    let error = error_of(&failed);
-    assert_eq!(error.key, "dns.primary.error.unreachable", "{failed:?}");
-    assert_eq!(error.params["url"], format!("http://127.0.0.1:{port}"));
+    assert!(failed.error().is_none(), "{failed:?}");
+    assert_eq!(data(&failed)["data"], json!([]));
+    let notes = notes_of(&failed);
+    let reason = notes
+        .iter()
+        .find(|note| note.contains("did not answer"))
+        .unwrap_or_else(|| panic!("{notes:?}"));
     assert!(
-        error.params["reason"]
-            .as_str()
-            .is_some_and(|reason| !reason.is_empty()),
-        "{failed:?}"
+        reason.contains(&format!("http://127.0.0.1:{port}")),
+        "{reason}"
     );
     assert!(!format!("{failed:?}").contains(&copy.remote.token));
     copy.finish().await;
@@ -528,6 +599,12 @@ async fn a_manual_primary_shows_no_records_and_says_why() {
         .await;
     assert_eq!(data(&shown)["data"], json!([]), "{shown:?}");
     assert_eq!(data(&shown)["total"], json!(0));
+    assert!(
+        notes_of(&shown)
+            .iter()
+            .any(|note| note == "legacy is not a Keel server, so its records are not shown here."),
+        "{shown:?}"
+    );
     harness.finish().await;
 }
 

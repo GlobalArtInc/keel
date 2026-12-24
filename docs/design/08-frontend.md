@@ -372,10 +372,15 @@ unchecked while a fixed row is on the page.
 The list takes two more things from the page it fetched, through `listFetch`: `heading`, which
 replaces the title of the descriptor in the page header, and `notes`, plain text lines (never
 HTML) shown as an information block (`phx-banner`, `info`) between the header and the table; when
-the page has no row, the notes go under the title of the empty state instead and the block stays
-away. Both are absent from a page that does not carry them, and then nothing changes. The `stat`
+the page has no row, the notes go under the title of the empty state instead, one line each
+(`white-space: pre-line` on the text of the placeholder of the table), and the block stays away. Both are absent from a page that does not carry them, and then nothing changes. The `stat`
 widget of the home screen prints the `note` of a `StatValue` under its number when it is not
 empty.
+
+A root list whose workspace tab has a parent, because another screen opened it, shows the back
+arrow (`leading="back"` of `phx-page-header`) before its title, and the arrow leaves the tab the way
+the cross of a form does: `KeelNavigation.leave()` closes the tab and returns to the opener. A list
+that no screen opened, one nested in a screen and one without a workspace show none.
 
 The object renderer shows a `get` from its result schema on `phx-prop-list`: the properties in
 schema order, nested objects flattened to dotted paths, a date-time in the principal's language

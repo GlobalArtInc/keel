@@ -324,7 +324,8 @@ async fn an_empty_zone_list_of_a_linked_secondary_says_when_it_last_checked() {
 }
 
 #[tokio::test]
-async fn the_browse_screen_is_full_width_with_plain_received_names_and_admin_buttons() {
+async fn the_browse_screen_is_full_width_with_received_names_linked_to_their_records_and_admin_buttons()
+ {
     let site = Site::new();
     let harness = dns(&site).await;
 
@@ -346,7 +347,31 @@ async fn the_browse_screen_is_full_width_with_plain_received_names_and_admin_but
         name["to"],
         json!({ "screen": "dns.record.list", "params": { "zone_id": "$id", "nameservers": "1" } })
     );
-    assert_eq!(name["links"], json!([{ "when": { "truthy": "received" } }]));
+    assert_eq!(
+        name["links"],
+        json!([{
+            "when": { "truthy": "received" },
+            "screen": "dns.replica.records",
+            "params": { "id": "$id" }
+        }])
+    );
+    let keys: Vec<&str> = ui["columns"]
+        .as_array()
+        .expect("columns")
+        .iter()
+        .map(|column| column["key"].as_str().expect("a key"))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "name",
+            "accountId",
+            "state",
+            "source",
+            "serial",
+            "updatedAt"
+        ]
+    );
     let buttons = |ui: &Value| -> Vec<(String, String)> {
         ui["actions"]
             .as_array()

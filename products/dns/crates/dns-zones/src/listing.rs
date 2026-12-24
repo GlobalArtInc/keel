@@ -281,11 +281,16 @@ pub(crate) fn zone_list(title: &str, browse: bool) -> List {
         [(RECORDS_ZONE, "$id"), (RECORDS_WITH_NAMESERVERS, "1")],
     );
     if browse {
-        name = name.plain_if("received");
+        name = name.to_if("received", replica::RECORDS, [("id", "$id")]);
     }
     let mut list = List::new(title)
         .search(["name"])
         .column(name.sortable().primary())
+        .column(
+            Column::new("accountId", ColumnType::Text)
+                .level(Level::Reseller)
+                .filter_remote("keel.account.options"),
+        )
         .column(state_column(browse));
     if browse {
         list = list.column(Column::new("source", ColumnType::Text));
@@ -295,11 +300,6 @@ pub(crate) fn zone_list(title: &str, browse: bool) -> List {
             .column(Column::new("error", ColumnType::Text));
     }
     list = list
-        .column(
-            Column::new("accountId", ColumnType::Text)
-                .level(Level::Reseller)
-                .filter_remote("keel.account.options"),
-        )
         .column(Column::new("serial", ColumnType::Text))
         .column(Column::new("updatedAt", ColumnType::Datetime).sortable())
         .action(

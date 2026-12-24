@@ -4,7 +4,7 @@ use std::str::FromStr;
 use keel::prelude::*;
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, Order, PaginatorTrait,
-    QueryFilter, QueryOrder, Set,
+    QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use keel::sdk::system::Texts;
 use keel_dns_zones::api::{TYPE_HUES, ZoneHeads, ZoneRef, Zones};
@@ -26,7 +26,7 @@ const NAMESERVERS_SCOPE: &str = "nameservers";
 const NAMESERVERS_ON: &str = "1";
 const HEADING: &str = "dns.record.list.heading";
 const ORIGIN_SETTINGS: &str = "dns.record.origin_settings";
-const FIRST_PAGE: u32 = 1;
+const APEX: &str = "@";
 const OWNER: &str = r"^(@|\*|(\*\.)?[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*)$";
 
 fn ttl() -> u32 {
@@ -168,9 +168,32 @@ impl ListSource for Records {
             select = select.order_by(column, order);
         }
         select = select.order_by_asc(record::Column::Id);
-        let page = fetch_page(select, call, spec).await?;
-        let mut rows: Vec<RecordEntry> = page
-            .data
+        let wanted =
+            params.scope.get(NAMESERVERS_SCOPE).and_then(Value::as_str) == Some(NAMESERVERS_ON);
+        let plain = params.search.is_empty() && params.filters.is_empty();
+        let mut names = Vec::new();
+        if zone.is_some() && wanted && plain {
+            names = call.require::<dyn Zones>()?.nameservers(call.db()).await?;
+        }
+        let (records, records_total, totals, first) = if names.is_empty() {
+            let page = fetch_page(select, call, spec).await?;
+            (page.data, page.total, page.totals, 0)
+        } else {
+            let fixed = names.len() as u64;
+            let size = u64::from(params.page_size);
+            let start = u64::from(params.page).saturating_sub(1) * size;
+            let end = start + size;
+            let offset = start.saturating_sub(fixed);
+            let limit = end.saturating_sub(fixed).saturating_sub(offset);
+            let counted = select.clone().count(call.db()).await?;
+            let data = if limit == 0 {
+                Vec::new()
+            } else {
+                select.offset(offset).limit(limit).all(call.db()).await?
+            };
+            (data, counted, None, start)
+        };
+        let mut rows: Vec<RecordEntry> = records
             .into_iter()
             .map(|record| RecordEntry {
                 record,
@@ -178,7 +201,7 @@ impl ListSource for Records {
                 origin: None,
             })
             .collect();
-        let mut total = page.total;
+        let mut total = records_total;
         let mut heading = None;
         if let Some((id, head)) = zone {
             let texts = call.require::<dyn Texts>()?;
@@ -189,16 +212,23 @@ impl ListSource for Records {
                 HEADING,
                 json!({ "zone": head.name }),
             ));
-            let wanted =
-                params.scope.get(NAMESERVERS_SCOPE).and_then(Value::as_str) == Some(NAMESERVERS_ON);
-            let untouched = params.search.is_empty() && params.filters.is_empty();
-            if wanted && untouched && params.page == FIRST_PAGE {
+            if wanted {
+                for row in &mut rows {
+                    if row.record.name == APEX {
+                        row.record.name.clone_from(&head.name);
+                    }
+                }
+            }
+            if !names.is_empty() {
                 let origin = says(texts.as_ref(), lang, ORIGIN_SETTINGS, json!({}));
-                let names = call.require::<dyn Zones>()?.nameservers(call.db()).await?;
-                total += names.len() as u64;
-                let mut fixed: Vec<RecordEntry> = names
+                let fixed = names.len() as u64;
+                total += fixed;
+                let size = u64::from(params.page_size);
+                let in_page = first.min(fixed)..(first + size).min(fixed);
+                let mut shown: Vec<RecordEntry> = names
                     .into_iter()
                     .enumerate()
+                    .filter(|(index, _)| in_page.contains(&(*index as u64)))
                     .map(|(index, value)| RecordEntry {
                         record: record::Model {
                             id: format!("ns:{index}"),
@@ -218,14 +248,14 @@ impl ListSource for Records {
                         origin: Some(origin.clone()),
                     })
                     .collect();
-                fixed.append(&mut rows);
-                rows = fixed;
+                shown.append(&mut rows);
+                rows = shown;
             }
         }
         Ok(Page {
             data: rows,
             total,
-            totals: page.totals,
+            totals,
             heading,
             notes: Vec::new(),
         })

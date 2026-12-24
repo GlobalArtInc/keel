@@ -5,7 +5,9 @@ use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel::types::ErrorCode;
 use keel_testkit::{Harness, Reply, Who, tokio};
 
-use crate::support::{Site, create, data, dns, eventually, rows, state_becomes, zone_file_has};
+use crate::support::{
+    Site, composed, create, data, dns, eventually, rows, state_becomes, zone_file_has,
+};
 
 const LIMIT: &str = "dns.record.max";
 
@@ -639,6 +641,125 @@ async fn ns_rows_come_only_with_the_nameservers_scope_on_page_one_and_are_fixed(
     assert_eq!(data(&denied)["data"], json!([]));
     assert_eq!(data(&denied)["total"], json!(0));
     assert!(data(&denied).get("heading").is_none());
+    harness.finish().await;
+}
+
+fn record_ids(reply: &Reply) -> Vec<String> {
+    data(reply)["data"]
+        .as_array()
+        .expect("a page")
+        .iter()
+        .map(|row| row["id"].as_str().expect("an id").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_name_servers_and_the_records_make_one_list_paged_without_gaps_or_repeats() {
+    let site = Site::new();
+    let harness = composed(&site)
+        .module(&keel_system::settings::MODULE)
+        .boot()
+        .await;
+    let set = harness
+        .call(
+            Who::Admin,
+            "settings.set",
+            json!({ "key": "dns.nameservers", "value": ["ns1.example.net", "ns2.example.net"] }),
+        )
+        .await;
+    data(&set);
+    const SIZE: usize = 5;
+    for (zone_name, count) in [
+        ("exact.example", SIZE),
+        ("short.example", SIZE - 1),
+        ("long.example", 2 * SIZE),
+    ] {
+        let zone = create(&harness, Who::A1, zone_name).await;
+        for number in 0..count {
+            record(
+                &harness,
+                Who::A1,
+                json!({ "zone": zone, "type": "A", "name": format!("r{number:02}"), "value": "192.0.2.7" }),
+            )
+            .await;
+        }
+        let stored = record_ids(
+            &harness
+                .call(
+                    Who::A1,
+                    "dns.record.list",
+                    json!({ "scope": { "zone_id": zone }, "pageSize": 100 }),
+                )
+                .await,
+        );
+        assert_eq!(stored.len(), count);
+        let expected: Vec<String> = ["ns:0".to_owned(), "ns:1".to_owned()]
+            .into_iter()
+            .chain(stored)
+            .collect();
+        let pages = expected.len().div_ceil(SIZE);
+        let mut seen = Vec::new();
+        for number in 1..=pages + 1 {
+            let page = harness
+                .call(
+                    Who::A1,
+                    "dns.record.list",
+                    json!({
+                        "scope": { "zone_id": zone, "nameservers": "1" },
+                        "page": number,
+                        "pageSize": SIZE
+                    }),
+                )
+                .await;
+            assert_eq!(
+                data(&page)["total"],
+                json!(count + 2),
+                "{zone_name} page {number}"
+            );
+            let ids = record_ids(&page);
+            assert!(ids.len() <= SIZE, "{zone_name} page {number}: {ids:?}");
+            assert_eq!(ids.is_empty(), number > pages, "{zone_name} page {number}");
+            seen.extend(ids);
+        }
+        assert_eq!(seen, expected, "{zone_name}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_apex_shows_the_zone_name_beside_the_name_servers_and_stays_at_in_the_api() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let zone = create(&harness, Who::A1, "apex.example").await;
+    let apex = record(
+        &harness,
+        Who::A1,
+        json!({ "zone": zone, "type": "A", "name": "@", "value": "192.0.2.7" }),
+    )
+    .await;
+    let id = apex["id"].as_str().expect("an id").to_owned();
+    let names = async |scope: Value| {
+        let page = harness
+            .call(Who::A1, "dns.record.list", json!({ "scope": scope }))
+            .await;
+        data(&page)["data"]
+            .as_array()
+            .expect("a page")
+            .iter()
+            .filter(|row| row["fixed"] == json!(false))
+            .map(|row| row["name"].as_str().expect("a name").to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        names(json!({ "zone_id": zone, "nameservers": "1" })).await,
+        ["apex.example"]
+    );
+    assert_eq!(names(json!({ "zone_id": zone })).await, ["@"]);
+    let opened = harness
+        .call(Who::A1, "dns.record.get", json!({ "id": id }))
+        .await;
+    assert_eq!(data(&opened)["name"], json!("@"));
     harness.finish().await;
 }
 

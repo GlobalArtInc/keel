@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::chrono_tz::Tz;
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, Set, Statement,
@@ -10,6 +11,7 @@ use keel::sdk::system::{PeerLink, PeerLinks, Texts};
 use keel::sdk::{serde_json, tokio};
 use keel::types::Check;
 
+use crate::api::TYPE_HUES;
 use crate::bind::BindProvider;
 use crate::secondary::{FEATURE, MAX_RECORDS, PullRecords, PulledRecords};
 use crate::{primary, sync};
@@ -21,6 +23,7 @@ const DELETE: &str = "dns.replica.delete";
 pub(crate) const RECORDS: &str = "dns.replica.records";
 const RECORDS_TITLE: &str = "dns.replica.records.title";
 const SCOPE: &str = "id";
+const APEX: &str = "@";
 const PRIMARIES: &str = "dns.primary.options";
 pub(crate) const SUBJECT: &str = "dns.replica";
 pub(crate) const CREATED: &str = "dns.replica.created";
@@ -169,7 +172,7 @@ struct ReplicaCreate {
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ReplicaRecord")]
 pub(crate) struct ReplicaRecord {
-    name: String,
+    host: String,
     #[serde(rename = "type")]
     kind: String,
     value: String,
@@ -193,7 +196,6 @@ struct Answered {
 }
 
 pub(crate) struct Taken {
-    #[cfg_attr(not(test), expect(dead_code))]
     serial: i64,
     page: Page<ReplicaRecord>,
 }
@@ -229,7 +231,15 @@ impl ListSource for Received {
             page_size: query.page_size.min(MAX_RECORDS),
         };
         let outcome = outcome(call, &source, &asked).await?;
-        answered(outcome)
+        let texts = call.require::<dyn Texts>()?;
+        Ok(answered(
+            outcome,
+            &row,
+            &primary::shown_name(&source),
+            texts.as_ref(),
+            &call.principal().lang,
+            call.tz(),
+        ))
     }
 }
 
@@ -312,8 +322,8 @@ pub(crate) fn records() -> FunctionDef {
         .feature(FEATURE)
         .unowned()
         .ui(List::new(RECORDS_TITLE)
-            .column(Column::new("name", ColumnType::Text).primary())
-            .column(Column::new("type", ColumnType::Text))
+            .column(Column::new("host", ColumnType::Text).primary())
+            .column(Column::new("type", ColumnType::Tag).hues(TYPE_HUES))
             .column(Column::new("value", ColumnType::Text))
             .column(Column::new("ttl", ColumnType::Number)))
         .source(Received)
@@ -423,9 +433,9 @@ fn taken(records: Value, asked: &PullRecords) -> Result<Taken> {
         }
         let ttl = u32::try_from(record.ttl).map_err(|_| refused("ttl"))?;
         data.push(ReplicaRecord {
-            name: record.name,
+            host: shown_host(&record.name, &asked.zone),
+            value: shown_value(&record.kind, &record.value),
             kind: record.kind,
-            value: record.value,
             ttl,
         });
     }
@@ -435,11 +445,56 @@ fn taken(records: Value, asked: &PullRecords) -> Result<Taken> {
     })
 }
 
-fn answered(outcome: Outcome) -> Result<Page<ReplicaRecord>> {
-    match outcome {
-        Outcome::Shown(taken) => Ok(taken.page),
-        Outcome::Manual | Outcome::Old => Ok(Page::new(Vec::new(), 0)),
-        Outcome::Failed(error) => Err(error),
+fn answered(
+    outcome: Outcome,
+    row: &row::Model,
+    panel: &str,
+    texts: &dyn Texts,
+    lang: &str,
+    tz: Tz,
+) -> Page<ReplicaRecord> {
+    let heading = page::heading(texts, lang, &row.name);
+    let notes = page::notes(texts, lang, tz, &page::facts(row, panel, &outcome));
+    let shown = match outcome {
+        Outcome::Shown(taken) => taken.page,
+        Outcome::Manual | Outcome::Old | Outcome::Failed(_) => Page::new(Vec::new(), 0),
+    };
+    shown.heading(heading).notes(notes)
+}
+
+fn shown_host(name: &str, zone: &str) -> String {
+    if name == APEX {
+        zone.to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+fn without_dot(name: &str) -> &str {
+    match name.strip_suffix('.') {
+        Some(stripped) if !stripped.is_empty() => stripped,
+        _ => name,
+    }
+}
+
+fn shown_value(kind: &str, value: &str) -> String {
+    match kind {
+        "NS" | "CNAME" | "MX" | "SRV" | "PTR" => match value.rsplit_once(' ') {
+            Some((head, target)) => format!("{head} {}", without_dot(target)),
+            None => without_dot(value).to_owned(),
+        },
+        "SOA" => {
+            let mut parts = value.splitn(3, ' ');
+            let mname = parts.next().unwrap_or_default();
+            let Some(rname) = parts.next() else {
+                return value.to_owned();
+            };
+            let numbers = parts.next().unwrap_or_default();
+            format!("{} {} {numbers}", without_dot(mname), without_dot(rname))
+                .trim_end()
+                .to_owned()
+        }
+        _ => value.to_owned(),
     }
 }
 
@@ -459,8 +514,6 @@ fn out_of_contract(field: &str) -> KeelError {
 }
 
 mod page {
-    #![cfg_attr(not(test), expect(dead_code))]
-
     use keel::prelude::*;
     use keel::sdk::chrono::{DateTime, Utc};
     use keel::sdk::chrono_tz::Tz;
@@ -1099,6 +1152,35 @@ mod tests {
             heading(&texts, "en", "webhooks.live"),
             "DNS records: webhooks.live"
         );
+    }
+
+    #[test]
+    fn the_rows_of_a_received_zone_show_the_zone_for_the_apex_and_names_without_the_final_dot() {
+        assert_eq!(shown_host("@", "webhooks.live"), "webhooks.live");
+        assert_eq!(shown_host("www", "webhooks.live"), "www");
+        for (kind, value, shown) in [
+            ("NS", "ns1.example.net.", "ns1.example.net"),
+            ("CNAME", "docs.example.org.", "docs.example.org"),
+            ("MX", "10 mail.example.org.", "10 mail.example.org"),
+            (
+                "SRV",
+                "10 5 5060 sip.example.org.",
+                "10 5 5060 sip.example.org",
+            ),
+            ("PTR", "host.example.org.", "host.example.org"),
+            ("SRV", "0 0 0 .", "0 0 0 ."),
+            ("CNAME", ".", "."),
+            ("A", "192.0.2.1", "192.0.2.1"),
+            ("TXT", "\"v=spf1 -all.\"", "\"v=spf1 -all.\""),
+            (
+                "SOA",
+                "ns1.example.net. tech.example.net. 2026122401 7200 3600 604800 3600",
+                "ns1.example.net tech.example.net 2026122401 7200 3600 604800 3600",
+            ),
+            ("SOA", ". . 1 2 3 4 5", ". . 1 2 3 4 5"),
+        ] {
+            assert_eq!(shown_value(kind, value), shown, "{kind} {value}");
+        }
     }
 
     #[test]
