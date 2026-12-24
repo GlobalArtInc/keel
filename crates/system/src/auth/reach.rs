@@ -1,0 +1,306 @@
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
+
+use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+use keel_sdk::system::{PasswordMoment, PermissionCatalogue, Reach, ReachCaller, SignInReach};
+
+use super::entity::{password, principal};
+use super::su;
+
+pub(super) const PRINCIPAL_READ: &str = "keel.principal.read";
+pub(super) const PASSWORD_SET: &str = "auth.password.set";
+pub(super) const PASSWORD_MANAGE: &str = "auth.password.manage";
+pub(super) const PASSWORD_OF_ANOTHER: Level = Level::Reseller;
+const READ_LEVEL: Level = Level::User;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Standing {
+    Unseen,
+    NotBelow(Level),
+    Below(Id),
+}
+
+pub(super) enum Standings {
+    Unread(KeelError),
+    Seen(BTreeMap<Id, Standing>),
+}
+
+pub(super) async fn standings(
+    db: &Db,
+    caller: &Principal,
+    scope: &AccountScope,
+    permissions: &dyn PermissionCatalogue,
+    ids: &[Id],
+) -> Result<Standings> {
+    if let Some(refusal) = read_refusal(caller, permissions) {
+        return Ok(Standings::Unread(refusal));
+    }
+    let mut seen: BTreeMap<Id, Standing> = ids.iter().map(|id| (*id, Standing::Unseen)).collect();
+    if seen.is_empty() {
+        return Ok(Standings::Seen(seen));
+    }
+    let rows = scope
+        .apply(principal::Entity::find())
+        .filter(principal::Column::Id.is_in(seen.keys().map(ToString::to_string)))
+        .all(db)
+        .await?;
+    for row in rows {
+        let id: Id = row.id.parse().map_err(|_| {
+            KeelError::internal("keel.principal.error.id_unknown").param("id", row.id.as_str())
+        })?;
+        let level: Level = row
+            .level
+            .parse()
+            .map_err(|_| KeelError::internal("keel.principal.error.level_unknown"))?;
+        let standing = if level >= caller.level {
+            Standing::NotBelow(level)
+        } else {
+            let account: Id = row.account_id.parse().map_err(|_| {
+                KeelError::internal("keel.principal.error.account_unknown")
+                    .param("id", row.id.as_str())
+                    .param("account", row.account_id.as_str())
+            })?;
+            Standing::Below(account)
+        };
+        seen.insert(id, standing);
+    }
+    Ok(Standings::Seen(seen))
+}
+
+fn read_refusal(caller: &Principal, permissions: &dyn PermissionCatalogue) -> Option<KeelError> {
+    if caller.level == Level::Guest {
+        return Some(KeelError::unauthenticated("keel.error.unauthenticated"));
+    }
+    if caller.level < READ_LEVEL {
+        return Some(KeelError::forbidden("keel.error.level").param("level", READ_LEVEL.as_str()));
+    }
+    if !permissions.holds(caller, PRINCIPAL_READ) {
+        return Some(
+            KeelError::forbidden("keel.error.permission").param("permission", PRINCIPAL_READ),
+        );
+    }
+    None
+}
+
+pub(super) fn refusal(standing: Option<Standing>, caller: &Principal) -> Result<Id> {
+    match standing {
+        Some(Standing::Below(account)) => Ok(account),
+        Some(Standing::NotBelow(level)) => Err(KeelError::forbidden("auth.error.not_below")
+            .param("level", level.as_str())
+            .param("caller", caller.level.as_str())),
+        Some(Standing::Unseen) | None => Err(KeelError::not_found("keel.error.not_found")),
+    }
+}
+
+fn admitted(caller: &Principal, function: &str) -> bool {
+    caller.scope.admits(function) && caller.scope.admits_write()
+}
+
+fn may_set_password(caller: &Principal, permissions: &dyn PermissionCatalogue) -> bool {
+    caller.level >= PASSWORD_OF_ANOTHER
+        && permissions.holds(caller, PASSWORD_MANAGE)
+        && admitted(caller, PASSWORD_SET)
+}
+
+fn may_enter(caller: ReachCaller<'_>, permissions: &dyn PermissionCatalogue) -> bool {
+    let principal = caller.principal();
+    principal.level >= su::LEVEL
+        && principal.actor.is_none()
+        && caller.session()
+        && permissions.holds(principal, su::PERMISSION)
+        && admitted(principal, su::FUNCTION)
+}
+
+#[derive(Default)]
+pub(super) struct Reaches {
+    permissions: OnceLock<Arc<dyn PermissionCatalogue>>,
+}
+
+impl Reaches {
+    pub(super) fn attach(&self, permissions: Arc<dyn PermissionCatalogue>) {
+        let _ = self.permissions.set(permissions);
+    }
+
+    fn permissions(&self) -> Result<&dyn PermissionCatalogue> {
+        self.permissions
+            .get()
+            .map(AsRef::as_ref)
+            .ok_or_else(|| KeelError::internal("auth.error.not_started"))
+    }
+
+    async fn below(&self, caller: ReachCaller<'_>, ids: &[Id], db: &Db) -> Result<Vec<Id>> {
+        let seen = match standings(
+            db,
+            caller.principal(),
+            caller.scope(),
+            self.permissions()?,
+            ids,
+        )
+        .await?
+        {
+            Standings::Unread(_) => return Ok(Vec::new()),
+            Standings::Seen(seen) => seen,
+        };
+        Ok(seen
+            .into_iter()
+            .filter(|(_, standing)| matches!(standing, Standing::Below(_)))
+            .map(|(id, _)| id)
+            .collect())
+    }
+}
+
+#[async_trait]
+impl SignInReach for Reaches {
+    async fn reach(
+        &self,
+        caller: ReachCaller<'_>,
+        principals: &[Id],
+        db: &Db,
+    ) -> Result<BTreeMap<Id, Reach>> {
+        let mut answered: BTreeMap<Id, Reach> = principals
+            .iter()
+            .map(|id| (*id, Reach::default()))
+            .collect();
+        let permissions = self.permissions()?;
+        let password = may_set_password(caller.principal(), permissions);
+        let enter = may_enter(caller, permissions);
+        if answered.is_empty() || !(password || enter) {
+            return Ok(answered);
+        }
+        for id in self.below(caller, principals, db).await? {
+            answered.insert(id, Reach { password, enter });
+        }
+        Ok(answered)
+    }
+
+    async fn password_set_at(
+        &self,
+        caller: ReachCaller<'_>,
+        principal: Id,
+        db: &Db,
+    ) -> Result<Option<PasswordMoment>> {
+        if caller.principal().level < PASSWORD_OF_ANOTHER {
+            return Ok(None);
+        }
+        if self.below(caller, &[principal], db).await?.is_empty() {
+            return Ok(None);
+        }
+        let set_at = password::Entity::find_by_id(principal.to_string())
+            .select_only()
+            .column(password::Column::UpdatedAt)
+            .into_tuple::<keel_sdk::chrono::DateTime<keel_sdk::chrono::Utc>>()
+            .one(db)
+            .await?;
+        Ok(Some(
+            set_at.map_or(PasswordMoment::Never, PasswordMoment::Set),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use keel_sdk::types::{Scope, Via};
+
+    use super::*;
+
+    struct Defaults;
+
+    impl PermissionCatalogue for Defaults {
+        fn registered(&self, _: &str) -> bool {
+            true
+        }
+
+        fn holds(&self, principal: &Principal, key: &str) -> bool {
+            principal.level >= Level::Admin || principal.grants.get(key).copied().unwrap_or(true)
+        }
+    }
+
+    fn caller(level: Level, scope: Scope) -> Principal {
+        Principal {
+            id: Id::generate(),
+            login: "caller".into(),
+            level,
+            account_id: Id::generate(),
+            role: "owner".into(),
+            actor: None,
+            scope,
+            via: Via::Http,
+            external_id: None,
+            origin: None,
+            lang: "en".into(),
+            grants: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_password_of_another_needs_the_reseller_level_the_permission_and_a_writing_scope() {
+        assert!(may_set_password(
+            &caller(Level::Reseller, Scope::Full),
+            &Defaults
+        ));
+        assert!(may_set_password(
+            &caller(Level::Admin, Scope::Full),
+            &Defaults
+        ));
+        assert!(!may_set_password(
+            &caller(Level::User, Scope::Full),
+            &Defaults
+        ));
+        assert!(!may_set_password(
+            &caller(Level::Reseller, Scope::ReadOnly),
+            &Defaults
+        ));
+        assert!(!may_set_password(
+            &caller(
+                Level::Reseller,
+                Scope::Functions(vec!["hosting.*".to_owned()])
+            ),
+            &Defaults
+        ));
+        let mut refused = caller(Level::Reseller, Scope::Full);
+        refused.grants.insert(PASSWORD_MANAGE.to_owned(), false);
+        assert!(!may_set_password(&refused, &Defaults));
+    }
+
+    #[test]
+    fn reading_principals_is_refused_as_the_dispatcher_refuses_it() {
+        assert_eq!(
+            read_refusal(&caller(Level::Guest, Scope::Full), &Defaults)
+                .map(|error| error.key().to_owned()),
+            Some("keel.error.unauthenticated".to_owned())
+        );
+        assert_eq!(
+            read_refusal(&caller(Level::Service, Scope::Full), &Defaults)
+                .map(|error| error.key().to_owned()),
+            Some("keel.error.level".to_owned())
+        );
+        let mut unread = caller(Level::Reseller, Scope::Full);
+        unread.grants.insert(PRINCIPAL_READ.to_owned(), false);
+        assert_eq!(
+            read_refusal(&unread, &Defaults).map(|error| error.key().to_owned()),
+            Some("keel.error.permission".to_owned())
+        );
+        assert!(read_refusal(&caller(Level::User, Scope::Full), &Defaults).is_none());
+    }
+
+    #[test]
+    fn a_standing_turns_into_the_answer_of_the_function() {
+        let me = caller(Level::Reseller, Scope::Full);
+        let account = Id::generate();
+        assert_eq!(
+            refusal(Some(Standing::Below(account)), &me).ok(),
+            Some(account)
+        );
+        let above = refusal(Some(Standing::NotBelow(Level::Reseller)), &me).unwrap_err();
+        assert_eq!(above.key(), "auth.error.not_below");
+        for unseen in [Some(Standing::Unseen), None] {
+            assert_eq!(
+                refusal(unseen, &me).unwrap_err().key(),
+                "keel.error.not_found"
+            );
+        }
+    }
+}

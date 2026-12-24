@@ -43,8 +43,12 @@ struct UserEdit {
     owner: Option<bool>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
     owner_login: Option<String>,
-    #[schemars(length(min = 1, max = 64), extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.signIn" })))]
+    #[schemars(length(min = 1, max = 64), extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.signIn", "helpFrom": "loginHint" })))]
     login: Option<String>,
+    #[schemars(length(max = 4096))]
+    home: Option<String>,
+    #[schemars(length(max = 200), extend("x-keel" = json!({ "level": "reseller" })))]
+    password_set: Option<String>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller", "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "placeholder": "hosting.user.placeholder.newPassword", "help": "hosting.user.hint.newPassword", "helpFrom": "newPasswordHint" })))]
     password: Option<Secret>,
     #[serde(default, deserialize_with = "present")]
@@ -127,6 +131,10 @@ struct Values {
     owner: bool,
     #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
     login: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    login_hint: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    password_set: Option<String>,
     #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     email: Option<String>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
@@ -155,13 +163,18 @@ pub(crate) fn edit(offered: Arc<Offered>) -> FunctionDef {
         .owned::<user::Entity>()
         .ui(Form::new("hosting.user.edit.title")
             .read(VALUES)
-            .page("main", ["fullName", "email", "comment"])
-            .page("password", ["owner", "login", "password"])
+            .page("main", ["login", "fullName", "email", "home", "comment"])
+            .page("password", ["owner", "passwordSet", "password"])
             .note("hosting.user.hint.passwordChange")
             .field("owner")
             .show_if("owner || !empty(ownerLogin)")
             .field("login")
             .readonly_if("owner")
+            .field("home")
+            .readonly_if("$mode == 'edit'")
+            .field("passwordSet")
+            .readonly_if("$mode == 'edit'")
+            .show_if("!empty(passwordSet)")
             .page("limits", LIMIT_FIELDS.map(|(field, _)| field))
             .note("hosting.user.hint.limits")
             .page("access", ["shell", "certificates", "apiTokens"]))
@@ -357,10 +370,15 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
         .await?
         .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
     let account = account_of(&row)?;
+    let naming = call.require::<dyn HostNaming>()?.naming().await;
     let mut values = Values {
         id: row.id.clone(),
         name: row.name.clone(),
-        home: row.home.clone(),
+        home: Some(
+            row.home
+                .clone()
+                .unwrap_or_else(|| hint::home_path(&naming, &row.name)),
+        ),
         shell: row.shell,
         state: row.state.clone(),
         full_name: row.full_name.clone(),
@@ -368,6 +386,8 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
         sign_in: row.principal_id.is_some(),
         owner: false,
         login: None,
+        login_hint: None,
+        password_set: None,
         email: None,
         certificates: None,
         api_tokens: None,
@@ -394,6 +414,8 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
         Some(principal) => {
             values.owner = true;
             values.login = Some(principal.login.clone());
+            values.login_hint = Some(hint::login_fixed(call)?);
+            values.password_set = hint::password_set(call, principal.id).await?;
             values.certificates = Some(holds(call, principal, CERTIFICATES.1)?);
             values.api_tokens = Some(holds(call, principal, API_TOKENS.1)?);
             if call.principal().level >= Level::Admin {
@@ -409,7 +431,6 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
             }
         }
         None => {
-            let naming = call.require::<dyn HostNaming>()?.naming().await;
             let bare = row
                 .name
                 .strip_prefix(naming.prefix.as_str())

@@ -211,6 +211,19 @@ Rules for `su`:
   expired child is ignored, so the parent answers as itself again. A target outside the caller's
   scope answers `not_found`, one at or above the caller's level `auth.error.not_below`, and a
   caller already delegated `auth.error.su_nested`.
+- "Below the caller" is one rule of `auth` for every function that names another principal
+  (`auth.su`, `auth.password.set`, the grants, second factor, reset, login key and address
+  functions): the caller holds `keel.principal.read` at level `user` or above, the target lies in
+  the caller's `AccountScope` and its stored level is strictly below the caller's, which leaves out
+the caller itself unless a peer token raised its level above its stored one. It
+  reads the principals in one statement however many ids it is given. Modules ask the same rule
+  through `SignInReach` of `keel_sdk::system`, which `auth` provides: for a caller and the ids of
+  a page it answers per id whether `auth.password.set` would go through (also level `reseller` or
+  above, `auth.password.manage`, a scope that admits the function and writes) and whether
+  `auth.su` would (also `auth.su` held, no actor, a session rather than a token); an id out of
+  reach answers as an unknown one, both false. `password_set_at` gives the moment of the stored
+  password of one principal in reach, to a caller of level `reseller` or above. The answer only
+  decides what a screen offers; the functions refuse by themselves.
 - The audit record contains both sides: the effective principal and the actor.
 - A guest has no principal, so `audit_call.principal_id` is `NULL` and `principal_login` is
   `guest`, except for `auth.login`: its row carries the text of `params.login` cut to 64

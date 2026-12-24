@@ -6,6 +6,8 @@ use super::functions::{Nothing, below_caller, session_client};
 use super::session;
 
 pub const PERMISSION: &str = "auth.su";
+pub const FUNCTION: &str = "auth.su";
+pub const LEVEL: Level = Level::Reseller;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
@@ -26,9 +28,9 @@ fn not_delegated() -> KeelError {
 }
 
 pub fn su() -> FunctionDef {
-    function::<Su, Delegation>("auth.su")
+    function::<Su, Delegation>(FUNCTION)
         .kind(Kind::Action)
-        .access(Level::Reseller, PERMISSION)
+        .access(LEVEL, PERMISSION)
         .unowned()
         .exempt_from_read_only()
         .handler(|call: Call<Su>| async move {

@@ -74,6 +74,7 @@
         "create": "New user",
         "delete": "Delete",
         "edit": "Edit",
+        "enter": "Sign in as the user",
         "password": "Change password",
         "repair": "Retry",
         "resume": "Resume",
@@ -158,6 +159,7 @@
         "limits": "∞ removes the limit",
         "login": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to 32",
         "loginBare": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to {max}. Home: {home}, sites go to {home}/<domain>",
+        "loginFixed": "The login cannot be changed",
         "loginStrict": "Signs in to the panel; the system user is {user}, lowercase letters, digits, _ and -, up to {max}. Home: {home}, sites go to {home}/<domain>",
         "mailLink": "Sends a link to set the password to the email above",
         "mailLinkValid": "Sends a link valid for {minutes} minutes to the email above",
@@ -167,10 +169,13 @@
         "ownerLogin": "Signs in with the login {login}, which the account already has",
         "password": "Generated; copy it now, the panel shows it only once",
         "passwordChange": "Saving a new password signs the user out of every session. API tokens keep working. FTP, SFTP and database passwords are separate.",
+        "passwordNever": "Never set",
+        "passwordSet": "Set on {month} {day}, {year}",
         "shell": "Allow SSH sign-in with bash; otherwise the system user has nologin",
         "signIn": "Signs in to the panel; the login cannot be changed once it is set",
         "unconfirmed": "Not confirmed"
       },
+      "home": "Home",
       "list": {
         "title": "Users"
       },
@@ -178,6 +183,20 @@
       "mailboxes": "Mailboxes",
       "mailDomains": "Mail domains",
       "mailLink": "Mail a link to set the password instead",
+      "month": {
+        "apr": "Apr",
+        "aug": "Aug",
+        "dec": "Dec",
+        "feb": "Feb",
+        "jan": "Jan",
+        "jul": "Jul",
+        "jun": "Jun",
+        "mar": "Mar",
+        "may": "May",
+        "nov": "Nov",
+        "oct": "Oct",
+        "sep": "Sep"
+      },
       "name": "Name; a host with the strict names puts hp_ before it",
       "owner": "Existing login",
       "page": {
@@ -187,9 +206,13 @@
         "owner": "Owner",
         "password": "Password"
       },
-      "shell": "Shell access",
-      "shortcut": {
-        "create": "New user"
+      "parent": "Parent account",
+      "password": "Password",
+      "passwordSet": "Password",
+      "placeholder": {
+        "email": "For password reset links",
+        "fullName": "Shown in lists",
+        "newPassword": "Leave empty to keep the password"
       },
       "state": {
         "active": "Active",

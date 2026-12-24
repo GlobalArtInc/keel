@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::system::{CallExt, Client, PrincipalSource, SessionChange};
+use keel_sdk::system::{CallExt, Client, PermissionCatalogue, PrincipalSource, SessionChange};
 use keel_sdk::types::{ErrorCode, MetaPrincipal, Via};
 
 use super::api::{LOCAL_METHOD, LoginMethod};
 use super::limits::Lockout;
 use super::mail::{self, Purpose};
 use super::password::{self, Passwords, check_policy, credentials};
+use super::reach::{self, PASSWORD_MANAGE, PASSWORD_SET, Standings};
 use super::{State, policy, session, standing, totp};
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -100,9 +101,9 @@ pub struct Unlocked {
 }
 
 pub fn password_set(passwords: Arc<Passwords>) -> FunctionDef {
-    function::<PasswordSet, PasswordChanged>("auth.password.set")
+    function::<PasswordSet, PasswordChanged>(PASSWORD_SET)
         .kind(Kind::Form)
-        .access(Level::User, "auth.password.manage")
+        .access(Level::User, PASSWORD_MANAGE)
         .unowned()
         .ui(Form::new("auth.password.set.title").page("main", ["principal", "current", "password"]))
         .handler(move |call: Call<PasswordSet>| {
@@ -177,27 +178,22 @@ pub(super) async fn below_caller<P>(call: &Call<P>, target: Id) -> Result<Id> {
 }
 
 pub(super) async fn below_caller_with_account<P>(call: &Call<P>, target: Id) -> Result<(Id, Id)> {
-    let row = call
-        .invoke("keel.principal.get", json!({ "id": target }))
-        .await?;
-    let level: Level = row["level"]
-        .as_str()
-        .and_then(|level| level.parse().ok())
-        .ok_or_else(|| KeelError::internal("keel.principal.error.level_unknown"))?;
-    if level >= call.principal().level {
-        return Err(KeelError::forbidden("auth.error.not_below")
-            .param("level", level.as_str())
-            .param("caller", call.principal().level.as_str()));
+    let permissions = call.require::<dyn PermissionCatalogue>()?;
+    let caller = call.principal();
+    match reach::standings(
+        call.db(),
+        caller,
+        call.account_scope(),
+        permissions.as_ref(),
+        &[target],
+    )
+    .await?
+    {
+        Standings::Unread(refusal) => Err(refusal),
+        Standings::Seen(seen) => {
+            reach::refusal(seen.get(&target).copied(), caller).map(|account| (target, account))
+        }
     }
-    let account: Id = row["accountId"]
-        .as_str()
-        .and_then(|account| account.parse().ok())
-        .ok_or_else(|| {
-            KeelError::internal("keel.principal.error.account_unknown")
-                .param("id", target.to_string())
-                .param("account", row["accountId"].to_string())
-        })?;
-    Ok((target, account))
 }
 
 pub fn login(state: Arc<State>, lockout: Arc<Lockout>) -> FunctionDef {

@@ -345,3 +345,29 @@ pub mod mail_token {
 
     impl ActiveModelBehavior for ActiveModel {}
 }
+
+pub mod principal {
+    use keel_sdk::Owned;
+    use keel_sdk::sea_orm;
+    use keel_sdk::sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "keel_principal")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: String,
+        pub account_id: String,
+        pub level: String,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+
+    impl Owned for Entity {
+        fn account_column() -> Self::Column {
+            Column::AccountId
+        }
+    }
+}

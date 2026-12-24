@@ -146,7 +146,7 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
                     .screen(PASSWORD)
                     .params([("id", "$id")])
                     .icon("key")
-                    .hidden_if("signIn == 'none'"),
+                    .hidden_if("!canSetPassword"),
             )
             .action(
                 Action::new("suspend", ActionRole::Button)

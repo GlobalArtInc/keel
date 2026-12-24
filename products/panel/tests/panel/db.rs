@@ -744,6 +744,13 @@ async fn two_deletions_of_one_database_at_once_send_one_drop() {
         + data(&second)["deleted"].as_u64().expect("a count");
     assert_eq!(total, 1);
 
+    let drops = || {
+        statements(&site)
+            .into_iter()
+            .filter(|line| line == "DROP DATABASE IF EXISTS `hp_alice_wp`;")
+            .count()
+    };
+    eventually("the drop of hp_alice_wp is sent", async || drops() > 0).await;
     let after = created(
         &harness,
         Who::A1,
@@ -752,11 +759,7 @@ async fn two_deletions_of_one_database_at_once_send_one_drop() {
     )
     .await;
     state_of(&harness, "hosting_database", &after, "active").await;
-    let drops = statements(&site)
-        .into_iter()
-        .filter(|line| line == "DROP DATABASE IF EXISTS `hp_alice_wp`;")
-        .count();
-    assert_eq!(drops, 1, "{:#?}", site.calls());
+    assert_eq!(drops(), 1, "{:#?}", site.calls());
     harness.finish().await;
 }
 

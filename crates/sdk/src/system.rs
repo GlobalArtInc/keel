@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::watch;
 
+use crate::access::AccountScope;
 use crate::call::Call;
 use crate::context::Context;
 use crate::db::Db;
@@ -312,6 +313,66 @@ pub struct Address {
 #[async_trait]
 pub trait AddressSource: Send + Sync {
     async fn email(&self, principal: Id, db: &Db) -> Result<Option<Address>>;
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ReachCaller<'a> {
+    principal: &'a Principal,
+    scope: &'a AccountScope,
+    session: bool,
+}
+
+impl<'a> ReachCaller<'a> {
+    pub fn of<P>(call: &'a Call<P>) -> Self {
+        Self {
+            principal: call.principal(),
+            scope: call.account_scope(),
+            session: call
+                .client_slot()
+                .is_some_and(|client| client.session.is_some()),
+        }
+    }
+
+    pub fn principal(&self) -> &'a Principal {
+        self.principal
+    }
+
+    pub fn scope(&self) -> &'a AccountScope {
+        self.scope
+    }
+
+    pub fn session(&self) -> bool {
+        self.session
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reach {
+    pub password: bool,
+    pub enter: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasswordMoment {
+    Never,
+    Set(DateTime<Utc>),
+}
+
+#[async_trait]
+pub trait SignInReach: Send + Sync {
+    async fn reach(
+        &self,
+        caller: ReachCaller<'_>,
+        principals: &[Id],
+        db: &Db,
+    ) -> Result<BTreeMap<Id, Reach>>;
+
+    async fn password_set_at(
+        &self,
+        caller: ReachCaller<'_>,
+        principal: Id,
+        db: &Db,
+    ) -> Result<Option<PasswordMoment>>;
 }
 
 pub trait CallExt {

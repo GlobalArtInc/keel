@@ -12,6 +12,7 @@ mod limits;
 mod mail;
 mod password;
 mod policy;
+mod reach;
 mod reset;
 mod retire;
 mod session;
@@ -26,7 +27,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::schemars::{json_schema, schema_for};
 use keel_sdk::system::{
     AddressSource, Authenticator, Caller, PasswordStore, PermissionCatalogue, PermissionSource,
-    PrincipalSource, SecondFactorSource, SecretCipher, Texts,
+    PrincipalSource, SecondFactorSource, SecretCipher, SignInReach,
 };
 
 use api::{Lockout, LoginMethod, RateLimit};
@@ -135,6 +136,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let lockout = Arc::new(Lockout::new());
     let ip_rules = Arc::new(IpRules::default());
     let reset_limit = Arc::new(ResetLimit::default());
+    let reaches = Arc::new(reach::Reaches::default());
     r.require::<dyn SecretCipher>()
         .require::<dyn SettingsSource>()
         .require::<dyn PermissionCatalogue>()
@@ -144,6 +146,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .provide::<dyn AddressSource>(Arc::new(address::Addresses))
         .provide::<dyn PasswordStore>(passwords.clone())
         .provide::<dyn PermissionSource>(Arc::new(Grants))
+        .provide::<dyn SignInReach>(reaches.clone())
         .provide::<RateLimit>(rate_limit.clone())
         .provide::<Lockout>(lockout.clone())
         .contribute(
@@ -191,7 +194,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(address::functions::get())
         .function(address::functions::set(passwords.clone()))
         .function(address::functions::verify())
-        .permission("auth.password.manage", &[Level::User, Level::Reseller])
+        .permission(reach::PASSWORD_MANAGE, &[Level::User, Level::Reseller])
         .permission(TOKEN_READ, &[Level::User, Level::Reseller])
         .permission(TOKEN_MANAGE, &[Level::User, Level::Reseller])
         .permission(TOTP_MANAGE, &[Level::User, Level::Reseller])
@@ -241,6 +244,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         let settings = ctx.require::<dyn SettingsSource>()?;
         passwords.attach(principals.clone(), settings.clone(), clock.clone());
         authenticator.attach(clock, principals, settings);
+        reaches.attach(ctx.require::<dyn PermissionCatalogue>()?);
         let methods: Vec<Arc<dyn LoginMethod>> = ctx
             .contributions::<Arc<dyn LoginMethod>>()
             .cloned()
@@ -486,6 +490,7 @@ mod tests {
                 .get::<dyn PermissionSource>()
                 .is_some()
         );
+        assert!(registrations.provides.get::<dyn SignInReach>().is_some());
         assert_eq!(
             registrations.requires,
             [

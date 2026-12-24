@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+use keel::sdk::system::{Reach, ReachCaller, SignInReach};
 
 use crate::api::{FIGURE_DATABASES, FIGURE_SITES, FIGURES, HostNaming, HostingUserFigure};
 use crate::host::EXISTS;
@@ -38,6 +39,8 @@ pub(crate) struct UserRow {
     problem: Option<String>,
     sign_in: String,
     principal_id: Option<String>,
+    can_set_password: bool,
+    can_enter: bool,
     own_account: bool,
     site_count: Option<u64>,
     database_count: Option<u64>,
@@ -46,6 +49,7 @@ pub(crate) struct UserRow {
 }
 
 const NOT_AN_ID: &str = "hosting.user.error.id";
+const NOT_A_PRINCIPAL: &str = "hosting.user.error.principal_id";
 const UNKNOWN_FIGURE: &str = "hosting.user.error.figure";
 
 #[derive(Default)]
@@ -124,6 +128,7 @@ impl ListSource for Rows {
             })
             .collect::<Result<Vec<_>>>()?;
         let figures = self.0.of(call.db(), &ids).await?;
+        let reach = reach_of(call, &page.data).await?;
         let caller = call.principal().account_id.to_string();
         let root = Id::ROOT_ACCOUNT.to_string();
         let masked = masks(call).await?;
@@ -148,9 +153,17 @@ impl ListSource for Rows {
                     };
                     let sites = figure(FIGURE_SITES);
                     let databases = figure(FIGURE_DATABASES);
+                    let reached = row
+                        .principal_id
+                        .as_deref()
+                        .and_then(|principal| principal.parse::<Id>().ok())
+                        .and_then(|principal| reach.get(&principal).copied())
+                        .unwrap_or_default();
                     let mut line = UserRow::of(shown(row, masked), own_account);
                     line.site_count = sites;
                     line.database_count = databases;
+                    line.can_set_password = reached.password;
+                    line.can_enter = reached.enter;
                     line
                 })
                 .collect(),
@@ -173,6 +186,8 @@ impl UserRow {
             }
             .to_owned(),
             own_account,
+            can_set_password: false,
+            can_enter: false,
             site_count: None,
             database_count: None,
             id: row.id,
@@ -190,6 +205,27 @@ impl UserRow {
             updated_at: row.updated_at,
         }
     }
+}
+
+pub(crate) async fn reach_of<P>(
+    call: &Call<P>,
+    rows: &[user::Model],
+) -> Result<BTreeMap<Id, Reach>> {
+    let principals = rows
+        .iter()
+        .filter_map(|row| row.principal_id.as_deref())
+        .map(|principal| {
+            principal
+                .parse::<Id>()
+                .map_err(|_| KeelError::internal(NOT_A_PRINCIPAL).param("principal", principal))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if principals.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    call.require::<dyn SignInReach>()?
+        .reach(ReachCaller::of(call), &principals, call.db())
+        .await
 }
 
 pub(crate) async fn masks<P>(call: &Call<P>) -> Result<bool> {
@@ -268,6 +304,123 @@ mod tests {
                 .expect("none")
                 .is_empty()
         );
+    }
+
+    struct Reached(Arc<AtomicUsize>, std::sync::Mutex<Vec<Id>>);
+
+    #[async_trait]
+    impl SignInReach for Reached {
+        async fn reach(
+            &self,
+            _: ReachCaller<'_>,
+            principals: &[Id],
+            _: &Db,
+        ) -> Result<BTreeMap<Id, Reach>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            self.1
+                .lock()
+                .expect("the asked ids")
+                .extend_from_slice(principals);
+            Ok(principals
+                .iter()
+                .map(|id| {
+                    (
+                        *id,
+                        Reach {
+                            password: true,
+                            enter: false,
+                        },
+                    )
+                })
+                .collect())
+        }
+
+        async fn password_set_at(
+            &self,
+            _: ReachCaller<'_>,
+            _: Id,
+            _: &Db,
+        ) -> Result<Option<keel::sdk::system::PasswordMoment>> {
+            Ok(None)
+        }
+    }
+
+    fn linked(principal: Option<Id>) -> user::Model {
+        user::Model {
+            id: Id::generate().to_string(),
+            account_id: Id::generate().to_string(),
+            name: "test".to_owned(),
+            uid: None,
+            home: None,
+            shell: false,
+            state: user::STATE_ACTIVE.to_owned(),
+            error: None,
+            on_host: Some(true),
+            principal_id: principal.map(|id| id.to_string()),
+            full_name: None,
+            comment: None,
+            created_at: keel::sdk::chrono::DateTime::UNIX_EPOCH,
+            updated_at: keel::sdk::chrono::DateTime::UNIX_EPOCH,
+        }
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_page_asks_the_reach_once_for_the_rows_with_a_sign_in_and_an_empty_one_not_at_all() {
+        use keel::sdk::runtime::{CallBuilder, Services};
+        use keel::types::{Scope, Via};
+
+        let caller = Principal {
+            id: Id::generate(),
+            login: "admin".to_owned(),
+            level: Level::Admin,
+            account_id: Id::ROOT_ACCOUNT,
+            role: "owner".to_owned(),
+            actor: None,
+            scope: Scope::Full,
+            via: Via::Http,
+            external_id: None,
+            origin: None,
+            lang: "en".to_owned(),
+            grants: BTreeMap::new(),
+        };
+        let asked = Arc::new(AtomicUsize::new(0));
+        let reach = Arc::new(Reached(
+            Arc::clone(&asked),
+            std::sync::Mutex::new(Vec::new()),
+        ));
+        let mut services = Services::new();
+        services.provide::<dyn SignInReach>(reach.clone());
+        let handle = CallBuilder::new(caller.clone(), "req-1")
+            .services(Arc::new(services))
+            .read(DatabaseConnection::Disconnected);
+        let call = handle.call(json!({}));
+        let (first, second) = (Id::generate(), Id::generate());
+        let page = [linked(Some(first)), linked(None), linked(Some(second))];
+        let answered = reach_of(&call, &page).await.expect("the reach of the page");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(*reach.1.lock().expect("the asked ids"), [first, second]);
+        assert_eq!(answered.len(), 2);
+        let bare = CallBuilder::new(caller, "req-2").read(DatabaseConnection::Disconnected);
+        let without = bare.call(json!({}));
+        assert!(
+            reach_of(&without, &[linked(None)])
+                .await
+                .expect("a page without a sign-in asks nobody")
+                .is_empty()
+        );
+        assert_eq!(
+            reach_of(&without, &page).await.unwrap_err().key(),
+            "keel.error.service_missing"
+        );
+        let broken = user::Model {
+            principal_id: Some("not an id".to_owned()),
+            ..linked(None)
+        };
+        assert_eq!(
+            reach_of(&call, &[broken]).await.unwrap_err().key(),
+            NOT_A_PRINCIPAL
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 
     #[test]
