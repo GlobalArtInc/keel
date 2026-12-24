@@ -252,3 +252,49 @@ async fn opening_and_saving_the_form_unchanged_reapplies_no_zone() {
     assert_eq!(stamp(&primary.harness, &id).await, applied);
     primary.finish(vec![remote]).await;
 }
+
+#[tokio::test]
+async fn an_address_or_soa_name_left_out_is_kept_and_an_empty_one_resets() {
+    let site = Site::new();
+    let harness = booted(&site).await;
+    let stored = async || {
+        rows(
+            &harness,
+            "SELECT key || '=' || value::text FROM settings_value \
+             WHERE key IN ('dns.hostmaster', 'dns.soa_name') ORDER BY key",
+        )
+        .await
+    };
+    let save = async |params: Value| {
+        let reply = harness.call(Who::Admin, EDIT, params).await;
+        data(&reply);
+    };
+    save(json!({
+        "nameservers": ["ns1.globalart.dev"],
+        "hostmaster": "tech@globalart.dev",
+        "soaName": "hidden.globalart.dev",
+    }))
+    .await;
+    let set = [
+        "dns.hostmaster=\"tech@globalart.dev\"".to_owned(),
+        "dns.soa_name=\"hidden.globalart.dev\"".to_owned(),
+    ];
+    assert_eq!(stored().await, set);
+    save(json!({ "nameservers": ["ns2.globalart.dev"] })).await;
+    assert_eq!(stored().await, set);
+    save(json!({ "nameservers": ["ns2.globalart.dev"], "hostmaster": "", "soaName": "" })).await;
+    assert_eq!(stored().await, ["dns.hostmaster=\"\"", "dns.soa_name=\"\""]);
+    let missing = harness
+        .call(
+            Who::Admin,
+            EDIT,
+            json!({ "hostmaster": "tech@globalart.dev" }),
+        )
+        .await;
+    assert_eq!(
+        missing.error().map(|error| error.code),
+        Some(ErrorCode::Validation),
+        "{missing:?}"
+    );
+    harness.finish().await;
+}

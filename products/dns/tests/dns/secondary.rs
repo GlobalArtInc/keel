@@ -1397,7 +1397,7 @@ async fn a_secondary_created_without_a_name_resolves_the_link_host_and_adds_no_n
         &nowhere,
         ErrorCode::Validation,
         "addresses",
-        "dns.secondary.error.unresolved",
+        "dns.secondary.error.no_address",
     );
     run_job(&primary.harness, TICK).await;
     assert_eq!(
@@ -1433,6 +1433,62 @@ async fn a_secondary_created_without_a_name_resolves_the_link_host_and_adds_no_n
         ]
     );
     primary.finish(vec![remote, bare]).await;
+}
+
+#[tokio::test]
+async fn an_edit_without_addresses_resolves_the_stored_name_and_a_loopback_link_is_refused() {
+    let primary = Primary::start().await;
+    let remote = primary.pair().await;
+    let other = primary.pair().await;
+    let set_url = async |link: &str, url: &str| {
+        primary
+            .execute(&format!(
+                "UPDATE peer_product SET url = '{url}' WHERE id = '{link}'"
+            ))
+            .await;
+    };
+    let id = primary.register(&remote, "nowhere.invalid", ADDRESS).await;
+    set_url(&remote.link, "https://198.51.100.9:8443").await;
+    let edited = primary
+        .harness
+        .call(Who::Admin, EDIT, json!({ "id": id, "addresses": [] }))
+        .await;
+    field_error(
+        &edited,
+        ErrorCode::Validation,
+        "nameserver",
+        "dns.secondary.error.unresolved",
+    );
+    let error = edited.error().expect("an error");
+    let named: Vec<&Value> = error
+        .fields
+        .iter()
+        .filter_map(|field| field.params.get("name"))
+        .chain(error.params.get("name"))
+        .collect();
+    assert_eq!(named, [&json!("nowhere.invalid")], "{error:?}");
+    for url in [
+        "https://127.0.0.1:8443",
+        "https://[::1]:8443",
+        "https://localhost:8443",
+    ] {
+        set_url(&other.link, url).await;
+        let refused = primary
+            .harness
+            .call(Who::Admin, CREATE, json!({ "peer": other.link }))
+            .await;
+        field_error(
+            &refused,
+            ErrorCode::Validation,
+            "addresses",
+            "dns.secondary.error.unresolved",
+        );
+    }
+    assert_eq!(
+        rows(&primary.harness, "SELECT count(*)::text FROM dns_secondary").await,
+        ["1"]
+    );
+    primary.finish(vec![remote, other]).await;
 }
 
 #[tokio::test]

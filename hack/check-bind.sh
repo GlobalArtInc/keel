@@ -8,7 +8,8 @@ PYTHON=${KEEL_CHECK_BIND_PYTHON:-python3}
 if [ $# -ne 0 ]; then
   echo "usage: hack/check-bind.sh" >&2
   echo "  renders the five bind templates of dns-zones for 0, 1 and 2 secondary servers and 0, 1 and 2" >&2
-  echo "  primary servers and runs named-checkconf -z over every combination" >&2
+  echo "  primary servers, and once more with the name servers, the SOA name and an escaped RNAME of the" >&2
+  echo "  DNS settings, and runs named-checkconf -z over every case" >&2
   exit 2
 fi
 
@@ -104,13 +105,26 @@ def write(path, text):
         handle.write(text)
 
 
-def render_case(servers, primaries):
-    root = os.path.join(work, "s%dp%d" % (len(servers), len(primaries)))
+SETTINGS = {
+    "nameservers": ["ns1.globalart.dev", "ns2.globalart.dev"],
+    "nameserver": "hidden.example.org",
+    "hostmaster": r"first\.last.globalart.dev",
+}
+
+
+def render_case(servers, primaries, settings=None):
+    root = os.path.join(work, "s%dp%d%s" % (len(servers), len(primaries), "n" if settings else ""))
     zones_dir = os.path.join(root, "zones")
     include_dir = os.path.join(root, "keel")
     cache_dir = os.path.join(root, "cache")
     os.makedirs(cache_dir, exist_ok=True)
     nameservers = [NAMESERVER] + [server["nameserver"] for server in servers]
+    nameserver = NAMESERVER
+    hostmaster = HOSTMASTER
+    if settings:
+        nameservers = settings["nameservers"]
+        nameserver = settings["nameserver"]
+        hostmaster = settings["hostmaster"]
     keys = []
     for server in servers:
         name = "keel-" + server["id"]
@@ -152,9 +166,9 @@ def render_case(servers, primaries):
                 retry=3600,
                 expire=604800,
                 minimum=3600,
-                nameserver=NAMESERVER,
+                nameserver=nameserver,
                 nameservers=nameservers,
-                hostmaster=HOSTMASTER,
+                hostmaster=hostmaster,
                 records=records,
             ),
         )
@@ -188,13 +202,14 @@ def render_case(servers, primaries):
 for servers in range(3):
     for primaries in range(3):
         render_case(SERVERS[:servers], PRIMARIES[:primaries])
+render_case(SERVERS[:1], PRIMARIES[:0], SETTINGS)
 PY
 
 cases=("$work"/s*p*)
-[ "${#cases[@]}" -eq 9 ] || { echo "check-bind.sh: rendered ${#cases[@]} cases, expected 9" >&2; exit 1; }
+[ "${#cases[@]}" -eq 10 ] || { echo "check-bind.sh: rendered ${#cases[@]} cases, expected 10" >&2; exit 1; }
 failures=0
 for dir in "${cases[@]}"; do
-  name=$(basename "$dir" | sed -E 's/^s([0-9])p([0-9])$/\1 secondary and \2 primary servers/')
+  name=$(basename "$dir" | sed -E 's/^s([0-9])p([0-9])$/\1 secondary and \2 primary servers/; s/^s([0-9])p([0-9])n$/\1 secondary and \2 primary servers under the DNS settings/')
   if out=$(named-checkconf -z "$dir/named.conf" 2>&1); then
     echo "ok: named-checkconf -z accepts $name"
   else

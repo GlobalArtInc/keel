@@ -46,6 +46,7 @@ const ERROR_PEER: &str = "dns.secondary.error.peer";
 const ERROR_EXISTS: &str = "dns.secondary.error.exists";
 const ERROR_NAMESERVER: &str = "dns.secondary.error.nameserver";
 const ERROR_UNRESOLVED: &str = "dns.secondary.error.unresolved";
+const ERROR_NO_ADDRESS: &str = "dns.secondary.error.no_address";
 const ERROR_ADDRESS: &str = "dns.secondary.error.address";
 const ERROR_LINK: &str = "dns.secondary.error.link";
 const ERROR_UNKNOWN: &str = "dns.secondary.error.unknown";
@@ -265,7 +266,6 @@ pub(crate) fn list() -> FunctionDef {
         .feature(FEATURE)
         .unowned()
         .ui(List::new("dns.secondary.list.title")
-            .search(["nameserver"])
             .column(
                 Column::new("panel", ColumnType::Link)
                     .to(EDIT, [("id", "$id")])
@@ -379,7 +379,7 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
                     Some(name) => nameserver(tx, &config, name, None).await?,
                     None => String::new(),
                 };
-                let addresses = addresses_of(&nameserver, &peer, &params.addresses)?;
+                let addresses = addresses_of(&nameserver, &params.addresses)?;
                 let cipher = call.require::<dyn SecretCipher>()?;
                 let sealed = TsigSecret::generate()?.seal(cipher.as_ref())?;
                 let now = call.require::<dyn Clock>()?.now();
@@ -430,7 +430,7 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
                     Some(name) => nameserver(tx, &config, name, Some(&id)).await?,
                     None => current.nameserver.clone(),
                 };
-                let addresses = addresses_of(&nameserver, &current.peer_id, &params.addresses)?;
+                let addresses = addresses_of(&nameserver, &params.addresses)?;
                 let now = call.require::<dyn Clock>()?.now();
                 let mut row: row::ActiveModel = current.into();
                 row.nameserver = Set(nameserver);
@@ -633,10 +633,13 @@ pub(crate) async fn resolve(call: Call<Value>) -> Result<Before> {
     let peer = match params.get("peer").and_then(Value::as_str) {
         Some(peer) => Some(peer.to_owned()),
         None => match params.get("id").and_then(Value::as_str) {
-            Some(id) => row::Entity::find_by_id(id)
-                .one(call.db())
-                .await?
-                .map(|row| row.peer_id),
+            Some(id) => match row::Entity::find_by_id(id).one(call.db()).await? {
+                Some(row) if !row.nameserver.is_empty() => {
+                    let kept = looked_up(&row.nameserver, unresolved(&row.nameserver)).await?;
+                    return Ok(Before::Enrich(json!({ "addresses": kept })));
+                }
+                found => found.map(|row| row.peer_id),
+            },
             None => None,
         },
     };
@@ -655,7 +658,7 @@ pub(crate) async fn resolve(call: Call<Value>) -> Result<Before> {
         return Ok(Before::Proceed);
     };
     let Some(host) = link.url.as_deref().and_then(host_of) else {
-        return Err(unresolved_link(&peer));
+        return Err(no_address());
     };
     let kept = match host.parse::<IpAddr>() {
         Ok(address) if usable(address) => vec![address.to_canonical().to_string()],
@@ -901,9 +904,9 @@ async fn nameserver<C: ConnectionTrait>(
     Ok(name)
 }
 
-fn addresses_of(nameserver: &str, peer: &str, given: &[String]) -> Result<Vec<String>> {
+fn addresses_of(nameserver: &str, given: &[String]) -> Result<Vec<String>> {
     if given.is_empty() && nameserver.is_empty() {
-        return Err(unresolved_link(peer));
+        return Err(no_address());
     }
     addresses(nameserver, given)
 }
@@ -993,6 +996,10 @@ fn unresolved(name: &str) -> KeelError {
     KeelError::validation(ERROR_UNRESOLVED)
         .field("nameserver")
         .param("name", name)
+}
+
+fn no_address() -> KeelError {
+    KeelError::validation(ERROR_NO_ADDRESS).field("addresses")
 }
 
 fn unresolved_link(name: &str) -> KeelError {

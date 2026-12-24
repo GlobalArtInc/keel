@@ -83,14 +83,13 @@ struct Query {}
     rename_all = "camelCase"
 )]
 struct SettingsEdit {
-    #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "control": "tags", "help": "dns.settings.nameservers_help" })))]
     nameservers: Vec<String>,
-    #[serde(default)]
-    hostmaster: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hostmaster: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-ui" = json!({ "help": "dns.settings.soaName_help" })))]
-    soa_name: String,
+    soa_name: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -178,15 +177,17 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
             async move {
                 let params = call.params();
                 let nameservers = names(&params.nameservers)?;
-                let hostmaster = hostmaster(&params.hostmaster)?;
-                let soa_name = soa_name(&params.soa_name)?;
+                let hostmaster = params.hostmaster.as_deref().map(hostmaster).transpose()?;
+                let soa_name = params.soa_name.as_deref().map(soa_name).transpose()?;
                 for (key, value) in [
-                    (NAMESERVERS, json!(nameservers)),
-                    (HOSTMASTER, json!(hostmaster)),
-                    (SOA_NAME, json!(soa_name)),
+                    (NAMESERVERS, Some(json!(nameservers))),
+                    (HOSTMASTER, hostmaster.map(Value::from)),
+                    (SOA_NAME, soa_name.map(Value::from)),
                 ] {
-                    call.invoke(SET, json!({ "key": key, "value": value }))
-                        .await?;
+                    if let Some(value) = value {
+                        call.invoke(SET, json!({ "key": key, "value": value }))
+                            .await?;
+                    }
                 }
                 shown(&call, &bind, call.tx()?).await
             }

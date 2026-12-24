@@ -1085,8 +1085,8 @@ with the algorithm `hmac-sha256`, both fixed by the id and never stored or sent 
 | `dns.secondary.list`, `dns.secondary.get` | admin | the servers with their link's address, their `panel` (the host of the link's address, else the nameserver, else the link's instance id), `seenAt` and `behind`; never the secret. The screen shows `panel`, `addresses`, `state`, `seenAt` and `createdAt`, the default sort |
 | `dns.secondary.pair_code { ttl }` | admin | the code above |
 | `dns.secondary.peers { search }` | admin | the links a server can be created for, above |
-| `dns.secondary.create { peer, nameserver?, addresses }` | admin | refuses a link that is gone or does not offer `dns` (`dns.secondary.error.peer` on `peer`), a link with a server (`dns.secondary.error.exists`), a nameserver failing the `domain` check or equal to `dns.nameserver` or to another server's (`dns.secondary.error.nameserver`); without a nameserver the row stores `''` and the uniqueness check is skipped; empty `addresses` are what the nameserver resolves to at creation, or without a nameserver what the host of the link's address (the secondary's `auth.shell_url`) resolves to, and a name resolving to nothing usable, or a link without an address, is refused (`dns.secondary.error.unresolved`, on `nameserver` or on `addresses`); an address that is unspecified, loopback, multicast, broadcast or repeated, or a ninth one, is refused on its own index (`dns.secondary.error.address`), and a name that resolves only to such addresses is unresolved |
-| `dns.secondary.edit { id, nameserver?, addresses }` | admin | the same checks; without `nameserver` the stored one, a name or `''`, is kept. The forms show `peer` and `addresses` only |
+| `dns.secondary.create { peer, nameserver?, addresses }` | admin | refuses a link that is gone or does not offer `dns` (`dns.secondary.error.peer` on `peer`), a link with a server (`dns.secondary.error.exists`), a nameserver failing the `domain` check or equal to `dns.nameserver` or to another server's (`dns.secondary.error.nameserver`); without a nameserver the row stores `''` and the uniqueness check is skipped; empty `addresses` are what the nameserver resolves to at creation, or without a nameserver what the host of the link's address (the secondary's `auth.shell_url`) resolves to, and a name or a host resolving to nothing usable is refused (`dns.secondary.error.unresolved`, on `nameserver` or on `addresses`), a link without an address with `dns.secondary.error.no_address` on `addresses`; an address that is unspecified, loopback, multicast, broadcast or repeated, or a ninth one, is refused on its own index (`dns.secondary.error.address`), and a name that resolves only to such addresses is unresolved |
+| `dns.secondary.edit { id, nameserver?, addresses }` | admin | the same checks; without `nameserver` the stored one, a name or `''`, is kept, and empty `addresses` are what the stored name resolves to, or the host of the link for a server without a name. The forms show `peer` and `addresses` only |
 | `dns.secondary.rotate { id }` | admin | a new secret under the same name |
 | `dns.secondary.delete { ids }` | admin | `removing` in one transaction; the key leaves bind after commit |
 | `dns.secondary.pull { digest, behind }` | `service`, a link alone | the read the secondary syncs from, below |
@@ -1136,8 +1136,9 @@ cannot put itself into `NS`. The e-mail becomes `RNAME` with every dot of the lo
 `-` and dots reaches `bind/zone.j2` from the form. The schema of every setting repeats the check for
 `settings.set`, and the render checks every stored name again and skips one that fails; a list left
 empty by that counts as empty. The form requires one to eight names
-(`dns.settings.error.nameservers` on `nameservers[i]`), an address or nothing
-(`dns.settings.error.hostmaster`) and a name or nothing (`dns.settings.error.soa_name`); returning to
+(`dns.settings.error.nameservers` on `nameservers[i]`); `hostmaster` and `soaName` are optional, a
+field left out keeping what is stored and an empty one resetting it, and otherwise an address
+(`dns.settings.error.hostmaster`) and a name (`dns.settings.error.soa_name`); returning to
 the configuration is `settings.set dns.nameservers []`. `dns.settings.get` answers the values in
 effect rather than the stored ones, what the zones carry: the list in `NS`
 without `localhost` and anything the form refuses, the configured `RNAME` turned back into an e-mail

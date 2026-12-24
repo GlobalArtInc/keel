@@ -148,6 +148,7 @@
         "exists": "The link {peer} already has a secondary server",
         "link": "Only a paired installation calls this function, as itself",
         "nameserver": "The name {name} is not a domain name, or another server or this installation already serves under it",
+        "no_address": "The other panel did not give its address; enter the addresses of its name server",
         "peer": "The link {peer} is gone or does not offer dns",
         "stored": "The stored secondary server {id} is not well formed",
         "too_many": "More than {limit} zones cannot be listed to a secondary server",
