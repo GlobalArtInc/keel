@@ -124,7 +124,7 @@ export const BOOT_ONE: Boot = {
     {
       id: 'demo',
       name: 'product.demo.brand',
-      edition: 'full',
+      edition: null,
       brand: { name: 'product.demo.brand', logo: '/brand/demo/logo.svg', hue: 264, chroma: 0.18 },
     },
   ],
@@ -140,7 +140,7 @@ export const BOOT_ONE: Boot = {
     totp: false,
   },
   features: [],
-  license: { state: 'none', expiresAt: null, graceEndsAt: null },
+  license: null,
   menu: [
     {
       id: 'demo',
@@ -404,14 +404,6 @@ export const BOOT_ONE: Boot = {
               kind: 'list',
               icon: 'package',
               order: 10,
-            },
-            {
-              path: 'system/install/license',
-              label: 'license.get.title',
-              func: 'license.get',
-              kind: 'get',
-              icon: 'key-round',
-              order: 20,
             },
             {
               path: 'system/install/updates',

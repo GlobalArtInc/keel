@@ -19,7 +19,7 @@ keel-import = { workspace = true }
 [dev-dependencies]
 keel-dns-records = { workspace = true, features = ["fuzz"] }
 keel-dns-zones = { workspace = true, features = ["fuzz"] }
-keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "webhooks", "license", "stats", "peers", "svc"] }
+keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "webhooks", "stats", "peers", "svc"] }
 keel-testkit = { workspace = true }
 tar = { workspace = true }
 tempfile = { workspace = true }

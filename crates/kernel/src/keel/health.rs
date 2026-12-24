@@ -1,7 +1,6 @@
 use futures::StreamExt;
 use keel_sdk::FunctionBuilder;
 use keel_sdk::prelude::*;
-use keel_sdk::system::Features;
 use keel_sdk::types::{FilterOp, FilterValue};
 
 use crate::doctor::{Database, Handle, Status};
@@ -91,10 +90,7 @@ pub(super) fn doctor_run() -> FunctionDef {
                 .db()
                 .connection()
                 .ok_or_else(|| KeelError::unavailable(ERROR_READ))?;
-            let features = call.require::<dyn Features>().ok();
-            let report = doctor
-                .run_with(&Database::Connected(db), features.as_deref())
-                .await;
+            let report = doctor.run(&Database::Connected(db)).await;
             let rows: Vec<CheckRow> = report
                 .checks
                 .into_iter()

@@ -2,12 +2,11 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use keel::prelude::*;
-use keel::sdk::chrono::{DateTime, Days, Duration, Utc};
+use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel::sdk::serde_json;
-use keel::sdk::system::{Degradation, Features, SecretCipher};
+use keel::sdk::system::SecretCipher;
 use keel::types::{ErrorCode, Via};
-use keel_testkit::license::Issuer;
 use keel_testkit::{Answer, Builder, Harness, Reply, TestHttp, Who, tokio};
 
 use keel_system::cron::api::Outcome;
@@ -32,7 +31,6 @@ const ADOPT: &str = "dns.secondary.adopt";
 const UNADDRESSED: &str = "dns.secondary.unaddressed";
 const LINK_URL: &str = "https://198.51.100.9:8443";
 const LINK_ADDRESS: &str = "198.51.100.9";
-const FEATURE: &str = "dns.secondary";
 const PEER_CREATE: &str = "peer.create";
 const PEER_DELETE: &str = "peer.delete";
 const SECONDARY: &str = "ns2.example.net";
@@ -1251,85 +1249,6 @@ async fn a_restore_older_than_a_secondary_keeps_the_list_and_applies_every_zone(
 }
 
 #[tokio::test]
-async fn a_revoked_link_loses_its_key_without_the_license_feature() {
-    let issuer = Issuer::generate().expect("a throwaway license key");
-    let primary = Primary::boot(|builder| {
-        builder
-            .module(&keel_system::license::MODULE)
-            .license_key(issuer.key())
-    })
-    .await;
-    let remote = primary.pair().await;
-    primary.zone(Who::A1, "unlicensed.example").await;
-    let id = primary.register(&remote, SECONDARY, ADDRESS).await;
-    let key = key_of(&id);
-    run_job(&primary.harness, TICK).await;
-    unlicensed(&primary.harness, &issuer).await;
-    run_job(&primary.harness, TICK).await;
-    assert!(primary.site.key_file(&key).exists());
-    primary.harness.clock().advance(Duration::minutes(11));
-    run_poll(&primary.harness).await;
-    assert_eq!(
-        rows(
-            &primary.harness,
-            "SELECT count(*)::text FROM notify_problem \
-             WHERE key LIKE 'dns.secondary.%' AND cleared_at IS NULL"
-        )
-        .await,
-        ["0"]
-    );
-
-    data(
-        &primary
-            .harness
-            .call(Who::Admin, PEER_DELETE, json!({ "id": remote.link }))
-            .await,
-    );
-    run_job(&primary.harness, TICK).await;
-    assert!(!primary.site.key_file(&key).exists());
-    assert_eq!(
-        primary.site.index(),
-        primary.site.index_of(&[], &["unlicensed.example"])
-    );
-    assert_eq!(
-        rows(&primary.harness, "SELECT count(*)::text FROM dns_secondary").await,
-        ["0"]
-    );
-    primary.finish(vec![remote]).await;
-}
-
-pub(crate) async fn unlicensed(harness: &Harness, issuer: &Issuer) {
-    let now = harness.clock().now();
-    let lease = issuer
-        .sign(&json!({
-            "instance_id": harness.instance(),
-            "issued_at": now,
-            "expires_at": now + Days::new(365),
-            "grace_days": 30,
-            "products": [],
-        }))
-        .expect("the lease is signed");
-    data(
-        &harness
-            .call(
-                Who::Admin,
-                keel_system::license::INSTALL,
-                json!({ "lease": lease }),
-            )
-            .await,
-    );
-    let features = harness
-        .registry()
-        .services()
-        .get::<dyn Features>()
-        .expect("a feature set");
-    eventually("the lease without secondary servers", async || {
-        !features.allows(FEATURE)
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn the_peer_options_list_the_links_offering_dns_without_a_server() {
     let primary = Primary::start().await;
     let taken = primary.pair().await;
@@ -2085,31 +2004,6 @@ async fn expired_unused_invites_are_pruned_after_a_day() {
 }
 
 #[tokio::test]
-async fn without_the_feature_nothing_is_adopted() {
-    let issuer = Issuer::generate().expect("a throwaway license key");
-    let primary = Primary::boot(|builder| {
-        builder
-            .module(&keel_system::license::MODULE)
-            .license_key(issuer.key())
-    })
-    .await;
-    let remote = primary.invited().await;
-    primary.point(&remote, LINK_URL).await;
-    unlicensed(&primary.harness, &issuer).await;
-    run_job(&primary.harness, TICK).await;
-    assert_eq!(count(&primary.harness, "dns_secondary").await, "0");
-    assert_eq!(
-        count(
-            &primary.harness,
-            "dns_secondary_invite WHERE used_by IS NULL"
-        )
-        .await,
-        "1"
-    );
-    primary.finish(vec![remote]).await;
-}
-
-#[tokio::test]
 async fn a_deleted_server_comes_back_by_its_connection() {
     let primary = Primary::start().await;
     let remote = primary.invited().await;
@@ -2236,66 +2130,4 @@ async fn the_tick_tries_sixteen_links_and_those_without_an_error_first() {
         [errored]
     );
     primary.finish(vec![remote]).await;
-}
-
-#[tokio::test]
-async fn a_read_only_license_adopts_nothing_and_keeps_the_invite() {
-    let issuer = Issuer::generate().expect("a throwaway license key");
-    let primary = Primary::boot(|builder| {
-        builder
-            .module(&keel_system::license::MODULE)
-            .license_key(issuer.key())
-    })
-    .await;
-    expiring(&primary.harness, &issuer).await;
-    let remote = primary.invited().await;
-    primary.point(&remote, LINK_URL).await;
-    read_only(&primary.harness).await;
-    run_job(&primary.harness, TICK).await;
-    assert_eq!(count(&primary.harness, "dns_secondary").await, "0");
-    assert_eq!(
-        count(
-            &primary.harness,
-            "dns_secondary_invite WHERE used_by IS NULL"
-        )
-        .await,
-        "1"
-    );
-    primary.finish(vec![remote]).await;
-}
-
-pub(crate) async fn expiring(harness: &Harness, issuer: &Issuer) {
-    let now = harness.clock().now();
-    let lease = issuer
-        .sign(&json!({
-            "instance_id": harness.instance(),
-            "issued_at": now,
-            "expires_at": now + Days::new(1),
-            "grace_days": 1,
-            "products": [{ "id": "dns", "edition": "lite" }],
-        }))
-        .expect("the lease is signed");
-    data(
-        &harness
-            .call(
-                Who::Admin,
-                keel_system::license::INSTALL,
-                json!({ "lease": lease }),
-            )
-            .await,
-    );
-}
-
-pub(crate) async fn read_only(harness: &Harness) {
-    harness.clock().advance(Duration::days(3));
-    let features = harness
-        .registry()
-        .services()
-        .get::<dyn Features>()
-        .expect("a feature set");
-    eventually("the lease turns read-only", async || {
-        features.degradation("dns") == Some(Degradation::ReadOnly)
-    })
-    .await;
-    assert!(features.allows(FEATURE));
 }

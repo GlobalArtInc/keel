@@ -120,8 +120,8 @@ done
 echo "keel-conformance graph checked"
 
 dev=$(cargo tree -p keel-dev -e normal,build --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep '^keel' | sort -u | tr '\n' ' ')
-if [ "$dev" != "keel-release keel-types " ]; then
-  echo "keel-dev depends on workspace crates other than keel-release and keel-types: $dev" >&2
+if [ "$dev" != "keel-types " ]; then
+  echo "keel-dev depends on workspace crates other than keel-types: $dev" >&2
   fail=1
 fi
 for forbidden in keel-kernel keel-sdk keel-system keel-testkit keel; do
@@ -131,8 +131,8 @@ for forbidden in keel-kernel keel-sdk keel-system keel-testkit keel; do
   fi
 done
 tests=$(cargo tree -p keel-dev -e normal,build,dev --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep '^keel' | sort -u | tr '\n' ' ')
-if [ "$tests" != "keel-release keel-sdk keel-system keel-testkit keel-types " ]; then
-  echo "the tests of keel-dev depend on workspace crates other than keel-release, keel-sdk, keel-system, keel-testkit and keel-types: $tests" >&2
+if [ "$tests" != "keel-types " ]; then
+  echo "the tests of keel-dev depend on workspace crates other than keel-types: $tests" >&2
   fail=1
 fi
 if cargo tree -p keel-dev -e normal,build,dev --prefix none | awk '{print $1}' | grep -qx keel; then

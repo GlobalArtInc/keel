@@ -514,24 +514,12 @@ reload them; a failed unit raises `hosting.service.down`. `hack/panel-vm.sh file
 
 ## Licenses
 
-The installation runs without a lease: every bundle the binary carries may be enabled at its
-default edition, and nothing degrades. A lease is issued by the vendor for the installation's
-instance id, which `keel ctl license.get` shows, and installed over the control socket; it
-lists the products and the edition of each:
-
-```
-runuser -u keel -- keel ctl license.get
-runuser -u keel -- keel license install /root/keel.lease
-```
-
-Once a lease is installed, `keel product enable` refuses a product it does not list, and the
-functions of an edition it does not grant are hidden and answer `402`. After `expires_at` the
-installation keeps working for the lease's grace days and raises `license.expiring`; after the
-grace it turns read-only, raising `license.expired`: reads, logins, `su` and `license.install`
-keep working, writes answer `402` until a new lease is installed. A product a new lease no longer
-lists turns read-only on its own and raises `license.product_unlisted`; its data is never
-deleted. The clock of the lease only moves forward, so setting the system clock back does not
-revive an expired lease.
+Keel has no editions and no license keys: every bundle the binary carries may be enabled, and
+every installation has every function. `keel license install <file>` stays through 0.7 as a
+hidden command that prints a warning to stderr and exits 0 without touching the control socket, so
+an installation script written for a keyed installation keeps working; it is removed in 0.8. An
+installation that held a lease before the update keeps the stored lease in `keel_kv` unread, and
+rolling back to an older version brings it back into force.
 
 ## Updates
 
@@ -629,7 +617,7 @@ is installed over plain http as well.
 per check with `ok`, `warn` or `fail`, exit 1 when a check fails: the data, configuration and
 install directories with their owners and modes, `secret.key`, the TLS pair and its expiry, the
 units with their users through `systemctl`, the database (server version, socket, role rights),
-the migration ledgers against the binary, the host agent, the license (not required until M5),
+the migration ledgers against the binary, the host agent,
 free space, that every enabled product is carried by the binary, the orphaned modules and the
 accounts left in `deleting`. The same checks are the screen "Health" under the system group
 (`keel.doctor.run`), with the design's paths; the CLI takes `--opt`, `--unit-dir`, `--systemctl`
@@ -782,9 +770,7 @@ runuser -u keel -- keel product enable <id>
 systemctl start keel
 ```
 
-Once a lease is installed, `enable` over the socket refuses a product the lease does not list;
-the direct write on a stopped service has no gate, and a product enabled that way turns read-only
-at the next start. `keel product disable dns` on an installation where `panel` uses `dns` for its
+`keel product disable dns` on an installation where `panel` uses `dns` for its
 sites is refused unless `--switch-remote` is given, after which the DNS operations of the sites
 answer `unavailable` until a peer is paired. Enabling `panel` this way installs none of its
 daemons: install the packages and prepare the roots and configuration as "Running KeelPanel"
@@ -841,9 +827,8 @@ records.
   address of `--listen` for a generated one.
 - ACME for the listener's certificate, the certificate button of the settings and the problem of
   a certificate about to expire; until then the pair is the generated one or the operator's.
-- The edition ceiling of account limits, the license check of `keel doctor`, which still reports
-  that no lease is required, and `keel product features`, which lists every feature of every
-  edition without reading the lease.
+- The edition ceiling of account limits and `keel product features`, which lists every feature
+  of every edition.
 - Backup targets other than the local directory, for the installation backup and the site
   archives alike: the S3 target and the crate `keel-storage`.
 - The findings of the M5 security review recorded without a fix: an FTP directory the hosting

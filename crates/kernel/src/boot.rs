@@ -4,8 +4,8 @@ use keel_sdk::system::{
 };
 use keel_sdk::{DashboardWidget, Db, KeelError, ProductManifest};
 use keel_types::{
-    Boot, BootBrand, BootLicense, BootPrincipal, BootProblems, BootProduct, BootWidget,
-    DashboardLayout, Level, Principal,
+    Boot, BootBrand, BootPrincipal, BootProblems, BootProduct, BootWidget, DashboardLayout, Level,
+    Principal,
 };
 use sea_orm::DatabaseConnection;
 
@@ -77,19 +77,13 @@ pub(crate) fn product_brand(manifest: &ProductManifest) -> BootBrand {
 }
 
 pub(crate) fn products(registry: &Registry) -> Vec<BootProduct> {
-    let features = registry.services().get::<dyn Features>();
     registry
         .products()
         .iter()
         .map(|manifest| BootProduct {
             id: manifest.id.to_owned(),
             name: manifest.name.to_owned(),
-            edition: match &features {
-                Some(features) => features.edition(manifest),
-                None => manifest
-                    .default_edition()
-                    .map(|edition| edition.id.to_owned()),
-            },
+            edition: None,
             brand: product_brand(manifest),
         })
         .collect()
@@ -101,13 +95,6 @@ pub(crate) fn features(registry: &Registry) -> Vec<String> {
         .get::<dyn Features>()
         .map(|features| features.enabled())
         .unwrap_or_default()
-}
-
-pub(crate) fn license(registry: &Registry) -> Option<BootLicense> {
-    registry
-        .services()
-        .get::<dyn Features>()
-        .and_then(|features| features.license())
 }
 
 pub(crate) fn views(registry: &Registry, principal: &Principal) -> Vec<String> {
@@ -254,7 +241,7 @@ pub(crate) async fn payload(
         brand,
         principal: self::principal(principal, totp, tz)?,
         features: features(registry),
-        license: license(registry),
+        license: None,
         menu: menu::project(registry, principal),
         dashboard: dashboard(registry, principal, &layout),
         views: views(registry, principal),

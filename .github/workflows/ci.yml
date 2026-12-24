@@ -317,7 +317,6 @@ jobs:
           - cron
           - notify
           - webhooks
-          - license
           - update
           - backup
           - stats

@@ -86,19 +86,13 @@ The binary exposes the following subcommands:
 | `support-bundle` | `keel`       | collects a redacted diagnostic archive                               |
 
 `product` is a client of `keel.product.*` over the control socket while the service runs (the
-call checks the lease and requests a restart), and a direct write of `keel_kv.products` under the
+call requests a restart), and a direct write of `keel_kv.products` under the
 `keelinst` lock while it is stopped; the enabled set is read once at boot. The direct path came
-first, in M0; the socket path and the restart came with the operator plane of M4, and the lease
-check with the `license` module of M5 ([05-modules.md](05-modules.md)): `keel.product.enable`
-refuses a product an installed lease does not list, while the direct write has no gate and a
-product enabled that way is degraded as unlisted at the next start. `keel license install
-<file>` sends a lease over the socket to `license.install`, which stores it in `keel_kv`; no
-lease file lives under `/etc/keel`. Leases are issued by hand with `keel-dev license issue --key
-<file> --instance <id> --product <id>:<edition> … --days <n> --grace <n> --out <file>`, whose
-`expires_at` is the moment of issuing truncated to the second plus `--days` calendar days, from a
-pair `keel-dev license keygen --out <dir>` writes as `license.key` (mode `0600`, never
-overwritten) and `license.pub`; the production pair is the operator's and its private half stays
-out of the repository. The restart is a
+first, in M0; the socket path and the restart came with the operator plane of M4. Any bundle the
+binary carries may be enabled: there are no editions and no license keys. `keel license install
+<file>`, which used to send a lease over the socket, stays through 0.7 as a hidden command that
+prints a warning to stderr and exits 0 without touching the socket, so deployment automation
+written for a keyed installation keeps working; it leaves in 0.8. The restart is a
 distinguished exit status: the switch queues the internal task `keel.restart`, which drains the
 task queue, takes the pre-change dump into `backups/pre-restart-<version>-<instant>/` and then
 makes the kernel exit with status `75`; `keel.service` carries `RestartForceExitStatus=75` and
@@ -501,9 +495,7 @@ https://dl.globalart.hu/keel/
 `versions/<ver>/` is the manifest the version was released with, kept so that a rollback and an
 audit can read what was promised at the time; it never expires. Reading is anonymous for this
 repository only: the manifest is signed and the archive is verified against the hash in it, and
-what an installation may run is decided by its license, not by who can download the archive.
-Should downloads ever need to be restricted, the license server of M5 hands out tokens for the
-same URL.
+what an installation may run does not depend on who can download the archive.
 
 The channel is read over `https://` and over nothing else. `install.sh --channel-url`, the key
 `update.channel_url` of `config.yaml` and `keel privileged update --channel-url` refuse an
@@ -747,22 +739,21 @@ restore runs at the next restart.
 - `/healthz` reports liveness. `/readyz` reports readiness: the database is reachable, migrations
   are applied, and the process is not draining.
 - The `notify` module keeps a problem registry with idempotent raise and clear for disk space,
-  TLS, license, migrations, the outbox and cluster nodes; open problems are counted in `/boot`
+  TLS, migrations, the outbox and cluster nodes; open problems are counted in `/boot`
   and shown on the dashboard ([05-modules.md](05-modules.md)).
 
 ## Diagnostics and support
 
 `doctor` checks the installation end to end: directory permissions, units, TLS, the database
-(version, socket, role rights), migrations, the host agent, the license and free space; that every
-enabled product is carried by the binary and listed by the lease; and the orphaned modules and
+(version, socket, role rights), migrations, the host agent and free space; that every
+enabled product is carried by the binary; and the orphaned modules and
 the accounts left in `deleting`, if any. It prints one line per check with `ok`, `warn` or
 `fail` and exits 1 when a check fails. The checks are the functions `keel.doctor.run` and
 `keel.logs.tail` of the kernel's own module `keel`, behind the screen "Health" of the system
 group, since the registrar admits a function only under its module's prefix; every
 operating-system parameter of a check is a flag of the CLI (`--opt`, `--unit-dir`,
 `--systemctl`, `--agent-socket`) with the defaults of this document, and the function never
-lets a caller name a binary. The license check still reports that no lease is required, as in M4:
-reading the state of the `license` module into `doctor` was left out of M5.
+lets a caller name a binary.
 
 `support-bundle` collects the configuration with secrets redacted, logs, the migration ledger, the
 tail of the audit log, open problems and metrics, into
@@ -783,5 +774,3 @@ decided:
   the operating system) or shipped privately under `/opt/keel/pg` (one version everywhere, but
   its own upgrade path and responsibility for the data).
 - The default listen port of the installation.
-- The license server: the first releases run on long offline leases issued by hand; when the
-  server is written as a Keel product remains open.

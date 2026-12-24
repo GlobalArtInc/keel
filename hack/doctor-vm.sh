@@ -74,7 +74,7 @@ else
   failures=$((failures + 1))
 fi
 cat "$OUT/doctor.out"
-check "doctor prints fourteen lines and none fails" test "$(grep -cE '^(ok|warn|fail) ' "$OUT/doctor.out")" = "14" -a "$(grep -c '^fail ' "$OUT/doctor.out")" = "0"
+check "doctor prints thirteen lines and none fails" test "$(grep -cE '^(ok|warn|fail) ' "$OUT/doctor.out")" = "13" -a "$(grep -c '^fail ' "$OUT/doctor.out")" = "0"
 check "the units are installed, enabled and active" grep -qE '^ok +units .*are enabled and active' "$OUT/doctor.out"
 check "the data directory is owned by keel" grep -qE "^ok +data_dir +$LIB is owned by keel" "$OUT/doctor.out"
 check "bin/current points at the running version" grep -qE '^ok +install_dir ' "$OUT/doctor.out"

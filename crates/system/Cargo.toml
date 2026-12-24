@@ -15,7 +15,6 @@ default = [
   "cron",
   "notify",
   "webhooks",
-  "license",
   "update",
   "backup",
   "stats",
@@ -26,7 +25,6 @@ default = [
 audit = ["dep:tokio", "dep:tracing"]
 backup = ["tasks", "dep:tokio", "dep:tracing"]
 cron = ["dep:croner", "dep:tokio", "dep:tracing"]
-license = ["notify", "dep:tracing"]
 peers = [
   "auth",
   "notify",

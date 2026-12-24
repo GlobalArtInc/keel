@@ -69,7 +69,7 @@ A subsystem belongs to the kernel only if both conditions hold:
 
 By this test the kernel keeps the function dispatcher, descriptors, principal and account, storage
 with migrations, the outbox, the message catalogue, the manifest and the transports. Everything
-else (authentication, tasks, notifications, license, updates, plugins, peer products) is a
+else (authentication, tasks, notifications, updates, plugins, peer products) is a
 system module written against the same public SDK as product modules. System modules are
 described in [05-modules.md](05-modules.md); the dispatcher and descriptors in
 [02-functions.md](02-functions.md); accounts and principals in [03-access.md](03-access.md);
@@ -94,10 +94,9 @@ fn main() -> keel::ExitCode {
         .module(&keel_system::auth::MODULE).module(&keel_system::settings::MODULE)
         .module(&keel_system::audit::MODULE).module(&keel_system::tasks::MODULE)
         .module(&keel_system::cron::MODULE).module(&keel_system::notify::MODULE)
-        .module(&keel_system::license::MODULE).module(&keel_system::update::MODULE)
-        .module(&keel_system::backup::MODULE).module(&keel_system::webhooks::MODULE)
-        .module(&keel_system::peers::MODULE).module(&keel_system::svc::MODULE)
-        .module(&keel_system::stats::MODULE)
+        .module(&keel_system::update::MODULE).module(&keel_system::backup::MODULE)
+        .module(&keel_system::webhooks::MODULE).module(&keel_system::peers::MODULE)
+        .module(&keel_system::svc::MODULE).module(&keel_system::stats::MODULE)
         .product(&keel_dns::MANIFEST).product(&keel_panel::MANIFEST)
         .frontend(keel::embed_frontend!("../../frontend/dist/shell"))
         .run()
@@ -117,8 +116,9 @@ enabled is recorded in the installation's database: `install.sh --product panel`
 clean host, `keel product enable panel` on an existing installation, and `keel product disable`
 stops loading the product's modules and leaves their tables in place as orphaned. A module that
 no bundle names belongs to the platform and is always loaded; a module named by a bundle is
-loaded only while that bundle is enabled, and once when two enabled bundles name it. The enabled
-set is gated by the license lease, which lists products and their editions.
+loaded only while that bundle is enabled, and once when two enabled bundles name it. Any bundle
+the binary carries may be enabled; there are no editions and no license keys, and every
+installation has every function.
 
 The first bundles are `demo` (dogfood, no host access, compiled in only in development and CI),
 KeelDNS (`dns`) and KeelPanel (`panel`); KeelBill (`bill`), KeelVM (`vm`) and KeelIP (`ip`) come
@@ -150,9 +150,8 @@ built above the kernel and is described in [07-ecosystem.md](07-ecosystem.md).
 
 ### Out of scope
 
-Not part of this project: container delivery, Windows, a plugin marketplace, the license server
-itself, and billing as a product. The license server and billing will be built on this same
-kernel later.
+Not part of this project: container delivery, Windows, a plugin marketplace and billing as a
+product. Billing will be built on this same kernel later.
 
 ### Naming rule
 
@@ -175,7 +174,7 @@ The kernel imports neither `keel-system` nor `keel-host`.
 
 | Layer | Crates / packages | Explicitly excluded |
 |-------|-------------------|---------------------|
-| L1 Kernel | `keel-types`, `keel-kernel` | passwords and sessions, tasks, notifications, license, updates, plugins, any OS operation, minijinja, gRPC, Kafka, knowledge of a "node", a "service" or a "tariff" |
+| L1 Kernel | `keel-types`, `keel-kernel` | passwords and sessions, tasks, notifications, updates, plugins, any OS operation, minijinja, gRPC, Kafka, knowledge of a "node", a "service" or a "tariff" |
 | L2 SDK | `keel-sdk` (plus the hidden `keel_sdk::system` for system modules), `keel-testkit`, which a module's tests see as part of the SDK although it links `keel-kernel` to boot the module in process | implementations: the SDK knows nothing about axum, the Postgres pool or cookies |
 | L3 System modules | `keel-system`: one crate, one cargo feature per module; depends only on `keel-sdk` | OS operations (`update` talks to the root unit, not to `keel-host`) |
 | L4 Libraries | `keel-host`, `keel-host-agent`, `keel-storage`, `keel-client` | knowledge of nginx or bind as such; templates are brought by the product |

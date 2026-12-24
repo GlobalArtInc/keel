@@ -23,7 +23,7 @@ Two things are explicitly outside this layer:
   does not contain it;
 - runtime loading of UI plugins. A plugin registers its functions, menu entries and dictionaries
   through the same registrar as a compiled module (see [05-modules.md](05-modules.md)), so the
-  frontend, like the CLI, audit and license, does not distinguish a module from a plugin: plugin
+  frontend, like the CLI and audit, does not distinguish a module from a plugin: plugin
   screens are rendered from descriptors by the generic renderers, and no code is ever loaded from a
   plugin into the browser.
 
@@ -594,7 +594,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   version. Without the principal in the key, `su` in the same browser would show another
   principal's menu.
 - Screens of the system modules ship in the shell: settings, accounts, permissions, tasks,
-  scheduler, notifications, problems, channels, webhooks, audit, logs, license, updates, backups,
+  scheduler, notifications, problems, channels, webhooks, audit, logs, updates, backups,
   plugins, peers,
   products (enabling and disabling bundles, from the `keel.product.*` descriptors), brand and
   support. Every installation has them, without writing any UI: every screen of a system module
@@ -605,8 +605,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `system/settings/general` and `system/settings/brand` of `settings`, `monitor/logs/audit` of
   `audit`, `monitor/tasks/queue` of `tasks`, `monitor/tasks/cron` of `cron`, `monitor/problems`
   and `system/settings/channels` of `notify`, `system/settings/webhooks` of `webhooks`,
-  `system/settings/peers` of `peers`, `system/backups` of `backup`, `system/install/license`,
-  `system/install/updates` and `system/install/plugins` of `license`, `update` and `plugins`. The
+  `system/settings/peers` of `peers`, `system/backups` of `backup`, `system/install/updates` and
+  `system/install/plugins` of `update` and `plugins`. The
   five sections `access/users`, `monitor/tasks`, `monitor/logs`, `system/settings` and
   `system/install` are declared by the kernel. The shell adds a
   screen of its own only where a descriptor cannot say it, and registers it through

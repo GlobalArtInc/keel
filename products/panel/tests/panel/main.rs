@@ -5,7 +5,6 @@ mod db;
 mod dns_peer;
 mod files;
 mod ftp;
-mod license;
 mod mail;
 mod menu;
 mod open_neighbour;

@@ -1,7 +1,6 @@
 mod certificate;
 mod database;
 mod files;
-mod license;
 mod units;
 
 use std::fmt;
@@ -10,8 +9,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use keel_sdk::system::Features;
-use keel_sdk::{KeelError, ProductManifest};
+use keel_sdk::KeelError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::net::UnixStream;
@@ -39,12 +37,11 @@ pub(crate) const UNITS: &str = "units";
 pub(crate) const DATABASE: &str = "database";
 pub(crate) const MIGRATIONS: &str = "migrations";
 pub(crate) const AGENT: &str = "agent";
-pub(crate) const LICENSE: &str = "license";
 pub(crate) const SPACE: &str = "space";
 pub(crate) const PRODUCTS: &str = "products";
 pub(crate) const ORPHANS: &str = "orphans";
 pub(crate) const ACCOUNTS: &str = "accounts";
-pub const CHECKS: [&str; 14] = [
+pub const CHECKS: [&str; 13] = [
     DATA_DIR,
     CONFIG_DIR,
     INSTALL_DIR,
@@ -54,7 +51,6 @@ pub const CHECKS: [&str; 14] = [
     DATABASE,
     MIGRATIONS,
     AGENT,
-    LICENSE,
     SPACE,
     PRODUCTS,
     ORPHANS,
@@ -230,7 +226,6 @@ pub struct Doctor {
     config_file: PathBuf,
     tls: Tls,
     carried: Vec<String>,
-    enabled: Vec<&'static ProductManifest>,
     ledgers: Vec<Ledger>,
     host_in_use: bool,
     layout: Layout,
@@ -281,7 +276,6 @@ impl Doctor {
                 .iter()
                 .map(|bundle| bundle.id.to_owned())
                 .collect(),
-            enabled: graph.products().to_vec(),
             ledgers: ledgers_of(graph),
             host_in_use: graph.ids().contains(&HOST_MODULE),
             layout,
@@ -294,14 +288,6 @@ impl Doctor {
     }
 
     pub async fn run(&self, database: &Database<'_>) -> Report {
-        self.run_with(database, None).await
-    }
-
-    pub async fn run_with(
-        &self,
-        database: &Database<'_>,
-        features: Option<&dyn Features>,
-    ) -> Report {
         let now = self.clock.now();
         let checks = vec![
             files::data_dir(&self.data_dir),
@@ -313,7 +299,6 @@ impl Doctor {
             database::server(database).await,
             database::migrations(database, &self.ledgers).await,
             self.agent().await,
-            license::check(&self.enabled, features),
             files::space(&self.data_dir, &self.layout.opt),
             database::products(database, &self.carried).await,
             database::orphans(database).await,
@@ -432,7 +417,7 @@ mod tests {
             at,
             version: "0.1.0".into(),
             checks: vec![
-                Check::ok(LICENSE, "no license key installed"),
+                Check::ok(DATA_DIR, "the data directory is writable"),
                 Check::warn(ORPHANS, "note is orphaned"),
             ],
         };
@@ -446,7 +431,7 @@ mod tests {
         assert!(report.check(UNITS).is_none());
         let text = report.render();
         assert!(
-            text.starts_with("ok    license      no license key"),
+            text.starts_with("ok    data_dir     the data directory"),
             "{text}"
         );
         assert!(
@@ -474,7 +459,7 @@ mod tests {
         assert_eq!(format!("{handle:?}"), "Handle { attached: false }");
         let error = handle.doctor().unwrap_err();
         assert_eq!(error.key(), ERROR_NOT_STARTED);
-        assert_eq!(CHECKS.len(), 14);
+        assert_eq!(CHECKS.len(), 13);
         let unique: std::collections::BTreeSet<&str> = CHECKS.iter().copied().collect();
         assert_eq!(unique.len(), CHECKS.len());
     }

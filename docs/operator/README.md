@@ -151,8 +151,7 @@ systemctl restart keel
 ```
 
 - the names of both servers in DNS, Zones, Settings on the primary, such as `ns1.example.net` and
-  `ns2.example.net`, each resolving to its server, and the license feature `dns.secondary`. Without
-  the feature the screens and calls below are refused; servers registered earlier keep transferring.
+  `ns2.example.net`, each resolving to its server.
 
 In the console:
 
@@ -269,7 +268,6 @@ changed since; a zone or an account that was changed stays, and the report says 
 | Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, copy `agent.yaml` from the tree the command names to `/etc/keel` as root, restart `keel-privileged.service`, start the service; the archive is checked against the binary first |
 | Update | the screen Updates, or `runuser -u keel -- keel update check` and `keel update apply --wait`; `keel update rollback` returns to the previous version |
 | Change what is enabled | `runuser -u keel -- keel product list`, `keel product enable <id>`, `keel product disable <id>` |
-| Install a license lease | `runuser -u keel -- keel license install <file>` |
 | Collect what support needs | `runuser -u keel -- keel support-bundle`; secrets are redacted |
 | Reset a password | `runuser -u keel -- keel ctl auth.password.set principal=<id> password=<new>` |
 
@@ -302,7 +300,6 @@ keel doctor --help
 keel backup --help
 keel restore --help
 keel update --help
-keel license --help
 keel support-bundle --help
 keel ctl --help
 ```

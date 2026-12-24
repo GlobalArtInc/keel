@@ -41,7 +41,7 @@ product's lib crate as `pub static MANIFEST`:
 
 | Field           | Meaning |
 |-----------------|---------|
-| `id`            | Product id, `[a-z][a-z0-9_]*`: groups modules, prefixes the product's files and OS users, names the product in the lease, in `/boot` and in the handshake. |
+| `id`            | Product id, `[a-z][a-z0-9_]*`: groups modules, prefixes the product's files and OS users, names the product in `/boot` and in the handshake. |
 | `name`          | The i18n key of the product's name, `product.<id>.brand`, shown in `/boot` and by `keel product list`. |
 | `version`       | `env!("CARGO_PKG_VERSION")` of the bundle crate: the workspace version, shown by `keel product list` and `keel.product.list`. |
 | `api`           | The descriptor version the bundle is written against; must equal `keel_types::DESCRIPTOR_VERSION`, else the start fails naming the product. |
@@ -51,22 +51,22 @@ product's lib crate as `pub static MANIFEST`:
 | `bridges`       | `Bridge { to, local, remote }`: the pair of modules through which this product reaches product `to`; `local` is loaded when `to` is enabled on the same installation, `remote` otherwise. The sides are `&ModuleDef`s rather than ids, so a side cannot name a module the binary lacks, and they stay out of `modules`; the loader attributes the chosen side to the bridging bundle. The first bridge is the `panel` bundle's bridge to `dns`, since M5. |
 | `menu`          | Menu groups (`id`, `label`, `icon`, `order`) under which the modules' `MenuNode`s are placed; group ids are unique across enabled bundles and differ from the platform groups `access`, `monitor` and `system`. |
 | `levels`        | `LevelLabels { labels, disabled }`: level labels and disabled levels ([03-access.md](03-access.md)). |
-| `editions`      | Edition ids with their feature sets; the first is the default edition used while no lease is present, and the lease names the edition of each product. |
+| `editions`      | Edition ids with their feature sets. Retired: no lease selects an edition any more and every installation has the features of every edition; the field leaves in 0.8. |
 | `account_kinds` | The account kinds the product creates ([03-access.md](03-access.md)): identifiers, never `system`. |
 | `i18n`          | The bundle's own dictionaries, `(lang, json)` pairs: brand name, menu group labels, level labels. |
 
 Which bundles are enabled is recorded in `keel_kv` under `products`
 ([04-storage.md](04-storage.md)). `keel product enable <id>` and `keel product disable <id>`
 change it — through `keel.product.enable` and `keel.product.disable`, `admin`-level `.unowned()`
-functions of the `keel` module that check the lease and end with a restart request, or directly
+functions of the `keel` module that end with a restart request, or directly
 against the database while the service is stopped — and the change takes effect at the next
 start. The functions take `{ id }`, refuse an id the binary does not carry as a `validation`
 error on `id`, and answer `{ id, state, changed, restart }` with `restart` true whenever the
 stored set changed. Since M4 the subcommand calls them over the socket while the service runs,
 and a change queues the restart: the kernel drains, takes the pre-change dump and exits with the
 status the unit restarts on ([09-operations.md](09-operations.md)); the screen's two actions
-carry confirmations of their own that name the restart. The lease check waits for M5; until then
-every bundle the binary carries may be enabled. `keel.product.list` answers a page of
+carry confirmations of their own that name the restart. Every bundle the binary carries may be
+enabled. `keel.product.list` answers a page of
 `{ id, name, version, state, enabledAt, enabledBy }` over every bundle the binary carries,
 disabled ones included, with row actions `enable` and `disable`; the compiled-in bundles are a
 kernel-private service, not part of the SDK.
@@ -97,9 +97,8 @@ changes ([01-overview.md](01-overview.md)).
 Between process start and the first served request the kernel runs these steps, in this order:
 
 1. Enabled set: after the kernel's own migrations, the runtime reads `keel_kv.products` and hands
-   the ids to the loader with `Composition::enabled`; the loader checks every enabled product
-   against the lease (a product the lease does not list is a boot error naming it, unless
-   `license: None`), refuses an enabled id no bundle carries, chooses the side of every bridge
+   the ids to the loader with `Composition::enabled`; the loader refuses an enabled id no bundle
+   carries, chooses the side of every bridge
    and fixes the loaded module set; every later step runs over that set only, and modules of
    disabled bundles are never initialised.
 2. Validation: `sdk == keel_sdk::VERSION` for every module, the format and uniqueness of `id`,
@@ -531,10 +530,9 @@ composition enables and none of the others. The groups:
   `keel.principal.list`.
 - `features` checks that the listing names no feature the boot leaves out, and the `402` of a
   function withheld by the default edition of a bundle the composition enables, from a table of
-  the suite (`dns.zone.dnssec.get` behind `dns.dnssec` for `dns` on `lite`, `note.withheld` behind
-  `demo.withheld` for `demo` on `full`); a product of the table that runs on that edition must leave
-  the feature out of the boot, and only a lease on another edition or a composition without the
-  `license` module takes the row out.
+  the suite (`note.withheld` behind `demo.withheld` for `demo` on `full`). The table applies only
+  while `/boot.license` reports a state, which no installation does any more, so the group keeps
+  the listing check alone until 0.8 removes it.
 - `fields` is the check that a field shown by the descriptor is accepted, at the level of members,
   since the server evaluates no `show_if`: every field the admin's descriptor carries and the
   user's lacks is refused for the user with `403 forbidden_field` naming exactly those paths, and a
@@ -597,7 +595,6 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 | `tasks`, `cron` | Long-running operations and periodic jobs | M3 |
 | `notify` | In-app notifications, problem registry, delivery channels | M3 |
 | `webhooks` | Outgoing subscriptions to events | M3 |
-| `license` | Editions, features, limits, offline verification | M5 |
 | `update` | Channel check, update as a task, rollback, the pre-update dump | M4 |
 | `backup` | Backup as a task, the list of archives, restore at the next start | M4 |
 | `plugins` | Extensions without a rebuild, in any language | M7 |
@@ -819,7 +816,7 @@ function attribute ([06-host.md](06-host.md)).
 ### notify
 
 - `notify_problem` with idempotent `raise` and `clear` over the open `(key, subject)` pair;
-  sources include disk, TLS, license, migrations, the outbox and nodes. Every row and every event
+  sources include disk, TLS, migrations, the outbox and nodes. Every row and every event
   is written by the dispatcher: `notify.problem.raise`, `notify.problem.clear` and
   `notify.message.create` are internal functions the registry runs through the hidden `Caller`,
   wrapped by `Problems` and `Notifier` of `notify::api`, so the row and its event
@@ -904,63 +901,6 @@ function attribute ([06-host.md](06-host.md)).
   refuse it with `409 webhook.error.peer`, and it goes with its deliveries at `peer.delete`. The
   module requires `AccountSource` and takes `PeerReach` at start when `peers` provides it.
 
-### license
-
-- The lease is an Ed25519-signed JSON document, `{ instance_id, issued_at, expires_at,
-  grace_days, products: [{ id, edition }] }`, sealed in the envelope `keel-release` signs
-  releases with and verified against the license key compiled into the binary
-  (`crates/release/keys/license.pub`, a second pair beside the release key). `license.install`
-  (admin, and `keel license install <file>` over the socket) verifies it, binds it to the
-  installation's `instance_id` and stores the signed text in `keel_kv` under `license_lease`; a
-  refused lease is a field error on `lease`: `license.error.signature` for any envelope or
-  signature failure, `license.error.lease` for a payload that is not a lease,
-  `license.error.instance` for another installation and `license.error.older` for a lease issued
-  before the installed one, so an older signed lease never brings back an edition or an expiry
-  the vendor replaced. Unknown payload fields are ignored so a later issuer may add some. The
-  in-memory lease is reloaded from `keel_kv` after the commit of an install; a stored lease that
-  stops verifying, as after a key rotation, is logged and ignored. `license.get` answers the
-  state, `instanceId`, the listed products with their editions, the issue and expiry times and
-  the end of the grace.
-- The states are `none`, `valid`, `grace` and `read_only`: a lease is valid until `expires_at`,
-  in grace for `grace_days` after it, raising the problem `license.expiring`, and read-only
-  after the grace, raising `license.expired` (critical) instead. The time is the later of the
-  wall clock and the largest instant the installation has seen, kept in `keel_kv` under
-  `license_clock`, advanced at every start, by the cron job `license.clock` every ten minutes
-  (an upsert that only moves forward) and on every reading, so a clock moved backwards never
-  revives an expired lease; a clock set forward by mistake keeps its instant, and installing a
-  new lease is the remedy. An offline lease cannot tell a clock set back before the first start.
-- The features of the installation are those of the editions the lease lists; the features of an
-  edition are the ones the bundle declares for it, `/boot.features` is their union and
-  `/boot.products[].edition` the licensed edition. A listed edition the bundle does not declare,
-  and a product the lease does not list, grant nothing. The guard on `access.feature`: a function
-  whose feature the installation lacks is hidden from the menu and answers `402`.
-- Read-only is a dispatcher guard beside the feature guard: an entered call of a function whose
-  mode is not read answers `keel.error.license` (`402`) with the function and the state, and the
-  descriptor projection asks the same guard, so an action it refuses keeps its place with
-  `disabled: keel.error.license` and an inline edit is dropped. Reads keep working, and so do the
-  functions marked `exempt_from_read_only` on the builder: the steps of a login (`auth.login`,
-  `auth.totp.verify`, `auth.key.redeem`), `auth.logout`, `auth.su`, `auth.su.exit` and
-  `license.install`. The guard runs for the entered call only and not for internal principals,
-  so cron jobs and other housekeeping keep running.
-- `keel.product.enable` refuses a product the lease does not list with `license` before it writes
-  anything. An enabled product that a later lease no longer lists degrades like an expired lease
-  for its modules, whatever the marks of its functions, and raises
-  `license.product_unlisted` with the product as the subject; a module turns read-only as
-  unlisted when every enabled product that carries it is unlisted, and the rest of the
-  installation is unaffected. The offline `keel product enable` on a stopped service has no gate;
-  a product enabled that way is degraded as unlisted at the next start.
-- Without a lease nothing degrades and every compiled-in product may be enabled at its default
-  edition, the first the bundle declares, which keeps the installer and the scripts working
-  without the production key; the gate applies once a lease is installed. `license: None`, a
-  composition without the module, switches the mechanism off and keeps every feature of every
-  edition of the enabled products, which is how the test fixtures and internal builds run.
-- The module requires `cron` and `notify` for its clock job and its problem source.
-- Leases are issued by hand with `keel-dev license issue` ([09-operations.md](09-operations.md));
-  when the license server is written as a product on Keel and where its signing key is kept are
-  open questions in [11-decisions.md](11-decisions.md). The edition ceiling for account limits
-  is per product and would come from here ([03-access.md](03-access.md)); no edition carries one
-  yet.
-
 ### update and backup
 
 - The kernel writes `update.request`; the root unit can do exactly one thing, install signed
@@ -998,8 +938,8 @@ function attribute ([06-host.md](06-host.md)).
 
 ### plugins
 
-- A plugin manifest is registered through the same `Registrar`, so the frontend, the CLI, audit
-  and license do not distinguish a module from a plugin.
+- A plugin manifest is registered through the same `Registrar`, so the frontend, the CLI and audit
+  do not distinguish a module from a plugin.
 - Three rights: `observe` (after-only, any events, asynchronously from the outbox), `hook`
   (`before` with veto, not above the plugin's own level, never on `keel.*` or `auth.*`) and
   `patch`. A hook on `auth.*` is rejected at start.
@@ -1178,7 +1118,7 @@ fn main() -> keel::ExitCode {
     let runtime = keel::Runtime::new()
         .module(&keel_system::auth::MODULE).module(&keel_system::settings::MODULE).module(&keel_system::audit::MODULE)
         .module(&keel_system::tasks::MODULE).module(&keel_system::cron::MODULE).module(&keel_system::notify::MODULE)
-        .module(&keel_system::webhooks::MODULE).module(&keel_system::license::MODULE).module(&keel_system::update::MODULE)
+        .module(&keel_system::webhooks::MODULE).module(&keel_system::update::MODULE)
         .module(&keel_system::backup::MODULE).module(&keel_system::plugins::MODULE).module(&keel_system::peers::MODULE)
         .module(&keel_system::svc::MODULE).module(&keel_system::stats::MODULE)
         .product(&keel_dns::MANIFEST).product(&keel_panel::MANIFEST);

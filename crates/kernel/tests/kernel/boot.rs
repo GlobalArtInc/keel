@@ -472,7 +472,7 @@ async fn boot_over_the_socket_as_the_owner_carries_the_enabled_product_its_brand
     assert_eq!(boot.products.len(), 1);
     assert_eq!(boot.products[0].id, "probe");
     assert_eq!(boot.products[0].name, "product.probe.brand");
-    assert_eq!(boot.products[0].edition.as_deref(), Some("lite"));
+    assert_eq!(boot.products[0].edition, None);
     assert_eq!(boot.products[0].brand.name, "product.probe.brand");
     assert_eq!(
         boot.products[0].brand.logo.as_deref(),

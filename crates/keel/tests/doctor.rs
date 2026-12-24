@@ -335,7 +335,7 @@ async fn doctor_is_green_on_a_fresh_site_and_names_a_missing_unit_a_bad_mode_and
     }
     assert!(!report.failed());
     let rendered = report.render();
-    assert!(rendered.contains("14 ok, 0 warn, 0 fail"), "{rendered}");
+    assert!(rendered.contains("13 ok, 0 warn, 0 fail"), "{rendered}");
     assert!(
         rendered.contains("probe enabled and carried by the binary"),
         "{rendered}"

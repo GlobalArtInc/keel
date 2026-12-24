@@ -6,13 +6,9 @@ use keel::sdk::chrono::Duration;
 use keel::sdk::serde_json;
 use keel::types::{ErrorCode, Scope, Via};
 use keel_system::cron::api::Outcome;
-use keel_testkit::license::Issuer;
 use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 
-use crate::secondary::{
-    Primary, Remote, carried, count, expiring, field_error, plain, problems, read_only, secret_of,
-    unlicensed,
-};
+use crate::secondary::{Primary, Remote, carried, count, field_error, plain, problems, secret_of};
 use crate::support::{
     Site, composed, create, data, eventually, job_ends, peered, rows, run_job, serving_as,
     state_becomes,
@@ -612,16 +608,7 @@ async fn a_primary_that_removed_the_secondary_keeps_its_replicas_until_the_prima
 
 #[tokio::test]
 async fn a_refusal_of_the_primary_other_than_an_unknown_server_keeps_the_replicas() {
-    let issuer = Issuer::generate().expect("a throwaway license key");
-    let copy = Copy::boot(
-        |builder| {
-            builder
-                .module(&keel_system::license::MODULE)
-                .license_key(issuer.key())
-        },
-        |builder| builder,
-    )
-    .await;
+    let copy = Copy::start().await;
     copy.primary.zone(Who::A1, "kept.org").await;
     copy.sync().await;
     let served = copy.file();
@@ -647,45 +634,6 @@ async fn a_refusal_of_the_primary_other_than_an_unknown_server_keeps_the_replica
     grant(&granted).await;
     copy.sync().await;
     assert_eq!(copy.primary_row("error").await, "");
-
-    unlicensed(&copy.primary.harness, &issuer).await;
-    assert_eq!(job_ends(copy.secondary(), SYNC).await, Outcome::Failed);
-    assert_eq!(copy.replicas().await, ["kept.org active"]);
-    assert_eq!(copy.file(), served);
-    assert_eq!(copy.primary_row("error").await, "dns.primary.error.refused");
-    copy.finish().await;
-}
-
-#[tokio::test]
-async fn without_the_feature_the_secondary_keeps_serving_and_does_not_call_the_primary() {
-    let issuer = Issuer::generate().expect("a throwaway license key");
-    let copy = Copy::boot(
-        |builder| builder,
-        |builder| {
-            builder
-                .module(&keel_system::license::MODULE)
-                .license_key(issuer.key())
-        },
-    )
-    .await;
-    copy.primary.zone(Who::A1, "kept.org").await;
-    copy.sync().await;
-    let served = copy.file();
-    let seen = "SELECT seen_at::text FROM dns_secondary";
-    let before = rows(&copy.primary.harness, seen).await;
-
-    unlicensed(copy.secondary(), &issuer).await;
-    copy.primary.harness.clock().advance(Duration::minutes(1));
-    copy.primary.zone(Who::A1, "later.org").await;
-    copy.sync().await;
-    assert_eq!(copy.replicas().await, ["kept.org active"]);
-    assert_eq!(copy.file(), served);
-    assert!(
-        copy.site
-            .index()
-            .contains(&include_of(&copy.site, &copy.source))
-    );
-    assert_eq!(rows(&copy.primary.harness, seen).await, before);
     copy.finish().await;
 }
 
@@ -1489,14 +1437,8 @@ async fn unknown_after_a_sync_still_raises_at_once() {
 }
 
 #[tokio::test]
-async fn the_add_of_a_primary_refuses_a_read_only_token_and_a_degraded_license() {
-    let issuer = Issuer::generate().expect("a throwaway license key");
-    let join = Join::boot(|builder| {
-        builder
-            .module(&keel_system::license::MODULE)
-            .license_key(issuer.key())
-    })
-    .await;
+async fn the_add_of_a_primary_refuses_a_read_only_token() {
+    let join = Join::start().await;
     let code = join.primary.invite().await;
     let url = join.primary.http.url("");
     let params = json!({ "url": url, "code": code, "addresses": [TRANSFER] });
@@ -1520,19 +1462,5 @@ async fn the_add_of_a_primary_refuses_a_read_only_token_and_a_degraded_license()
     refused(&read, ErrorCode::Forbidden, "keel.error.token_read_only");
     untouched().await;
 
-    expiring(&join.secondary, &issuer).await;
-    read_only(&join.secondary).await;
-    let stale = join.secondary.call(Who::Admin, ADD, params.clone()).await;
-    refused(&stale, ErrorCode::License, "keel.error.license");
-    assert_eq!(
-        stale.error().expect("an error").params["state"],
-        json!("read_only")
-    );
-    untouched().await;
-
-    unlicensed(&join.secondary, &issuer).await;
-    let unlisted = join.secondary.call(Who::Admin, ADD, params).await;
-    refused(&unlisted, ErrorCode::License, "keel.error.license");
-    untouched().await;
     join.finish().await;
 }

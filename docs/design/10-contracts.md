@@ -626,7 +626,7 @@ fn main() -> keel::ExitCode {
     keel::Runtime::new()
         .module(&keel_system::auth::MODULE).module(&keel_system::settings::MODULE).module(&keel_system::audit::MODULE)
         .module(&keel_system::tasks::MODULE).module(&keel_system::cron::MODULE).module(&keel_system::notify::MODULE)
-        .module(&keel_system::license::MODULE).module(&keel_system::update::MODULE).module(&keel_system::backup::MODULE)
+        .module(&keel_system::update::MODULE).module(&keel_system::backup::MODULE)
         .module(&keel_system::peers::MODULE)
         .product(&keel_dns::MANIFEST).product(&keel_panel::MANIFEST)
         .frontend(keel::embed_frontend!("../../frontend/dist/shell"))

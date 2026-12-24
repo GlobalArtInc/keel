@@ -7,7 +7,7 @@
     {
       "id": "demo",
       "name": "product.demo.brand",
-      "edition": "full",
+      "edition": null,
       "brand": {
         "name": "product.demo.brand",
         "logo": "/brand/demo/logo.svg",
@@ -18,7 +18,7 @@
     {
       "id": "dns",
       "name": "product.dns.brand",
-      "edition": "lite",
+      "edition": null,
       "brand": {
         "name": "product.dns.brand",
         "logo": "/brand/dns/logo.svg",
@@ -29,7 +29,7 @@
     {
       "id": "panel",
       "name": "product.panel.brand",
-      "edition": "lite",
+      "edition": null,
       "brand": {
         "name": "product.panel.brand",
         "logo": "/brand/panel/logo.svg",
@@ -56,6 +56,7 @@
   "features": [
     "dns.zones",
     "dns.secondary",
+    "dns.dnssec",
     "panel.users",
     "panel.web",
     "panel.databases",
@@ -63,11 +64,7 @@
     "panel.ftp",
     "panel.backup"
   ],
-  "license": {
-    "state": "none",
-    "expiresAt": null,
-    "graceEndsAt": null
-  },
+  "license": null,
   "menu": [
     {
       "id": "demo",

@@ -269,7 +269,7 @@ Scope:
 
 - CI and Build on GitHub-hosted runners, green on `main`.
 - The release channel on Astrum instead of the deleted Nexus host, a head manifest that expires,
-  the production license key pair, and a signed release candidate on the beta channel before the
+  the production license key pair (cancelled 2026-12-24, there are no license keys), and a signed release candidate on the beta channel before the
   stable tag.
 - What the M4 and M5 security reviews left without a fix and a customer of a hosted installation
   can reach: unbounded processes and packages in the host agent, the unpacker's entry count, the
@@ -7562,6 +7562,10 @@ the beta of `peers`. Findings are handled as in step 5.
 
 ### 7. The production license key and the size of the binary
 
+**Cancelled on 2026-12-24** as far as it concerns the license key and the lease: Keel has no
+editions and no license keys (decision 13 of [design/11-decisions.md](design/11-decisions.md)).
+The size measurement stands.
+
 **Goal.** Operator-run. The production key pair is generated offline with
 `keel-dev license keygen`, the private half never leaves the owner's keeping, and the public half
 replaces `crates/release/keys/license.pub` in a commit of its own; a lease for the instance of
@@ -9047,10 +9051,10 @@ security review left without a fix, are listed last, unticked.
       `crates/system/src/license/fuzz.rs`;
       `an_issued_lease_verifies_with_the_matching_key_and_installs` in
       `crates/dev/tests/license.rs` runs the built `keel-dev license keygen` and `issue`.
-- [ ] The production license key pair is generated offline with `keel-dev license keygen`, its
+- [ ] ~~The production license key pair is generated offline with `keel-dev license keygen`, its
       public half is the `crates/release/keys/license.pub` the release compiles in, and a lease
       issued with `keel-dev license issue` for the instance of `keel-demo` is installed there with
-      `keel license install` — operator-run.
+      `keel license install` — operator-run.~~ Cancelled on 2026-12-24: there are no license keys.
 - [x] The cap of the release binary is set at the start of M5: the cap file hack/size-cap holds
       42000000 bytes, and `hack/check-size-test.sh` proves that `hack/check-size.sh` passes a file of
       exactly the cap and refuses one byte more and a cap file without a number.
@@ -9444,9 +9448,10 @@ named for M7 at the end.
   `contracts/i18n.json`. A new key reaches CI only after a release holding it is published in the
   translation service; until then the step reports the difference. The dictionaries of the repository
   are also checked in CI by `keel-dev i18n missing`.
-- [ ] The production license key pair exists and its public half is compiled in
+- [ ] ~~The production license key pair exists and its public half is compiled in
   (`crates/release/keys/license.pub`); the private half is in `~/.config/keel/license-prod/` on the
-  owner's machine and is to be kept offline. A lease for `keel-demo` is not issued.
+  owner's machine and is to be kept offline. A lease for `keel-demo` is not issued.~~ Cancelled on
+  2026-12-24: there are no license keys.
 - [x] The release candidate: `keel-v0.5.0-rc.1` is tagged and published to the `beta` channel on
   2026-12-23. `install.sh --channel beta` installed it on three machines, `keel-demo` among them with
   `--product dns,panel`, and `keel doctor` ends with 14 ok on each. Two of them, a KeelPanel and a

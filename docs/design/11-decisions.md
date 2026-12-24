@@ -20,7 +20,7 @@ outcome column uses four values:
 
 | # | Decision | Alternatives considered | Outcome | Accepted amendments |
 |---|----------|-------------------------|---------|---------------------|
-| 1 | Kernel boundary drawn by the SDK; auth, tasks, license and the rest are system modules ([01-overview.md](01-overview.md), [05-modules.md](05-modules.md)) | a thick kernel of about twenty subsystems | kept | hidden `keel_sdk::system` for the hooks only system modules need; a cargo feature per system module and a CI matrix "each module alone, and without each in turn" |
+| 1 | Kernel boundary drawn by the SDK; auth, tasks and the rest are system modules ([01-overview.md](01-overview.md), [05-modules.md](05-modules.md)) | a thick kernel of about twenty subsystems | kept | hidden `keel_sdk::system` for the hooks only system modules need; a cargo feature per system module and a CI matrix "each module alone, and without each in turn" |
 | 2 | Explicit composition builder in `main.rs`, no `inventory` ([05-modules.md](05-modules.md)) | self-registration plus cargo features (revision 1) | kept | module order comes from the `requires` graph, not from the order of `.module()` calls; `ModuleDef` is a plain struct with static slices; the builder lists modules and product bundles and the enabled set is read at boot (decision 11) |
 | 3 | Ownership through the account; a principal is a member of an account with a role ([03-access.md](03-access.md)) | a tree of users with `owner_id` | kept | 1:N at M0, but session and envelope carry the account explicitly so that `keel_membership` can be added additively later; a root system account |
 | 4 | Schema + field attributes + a separate `ui` block; conditions in a shared AST ([02-functions.md](02-functions.md)) | everything in `x-ui` (revision 1) · a separate `ScreenDef` · a derive macro from day one | kept with amendments | `level`, `secret`, `check` and `options` moved out of `x-ui` into `x-keel`, since they are part of the protocol and executed by the kernel; `once` joined them in M1 for a value answered to the call that produced it and masked in every stored copy; no proc-macros of our own, a derive for `ui` is deferred until a need is shown |
@@ -32,6 +32,7 @@ outcome column uses four values:
 | 10 | Wire contract in `keel-types`, `keel-conformance`, CLI through the local socket, guarded raw routes, meta-version without principal ([10-contracts.md](10-contracts.md)) | internal types without fixtures · in-process CLI · `/call` only | revised | three parts kept; the metadata cache was wrong (see the review notes below) |
 | 11 | One installation of Keel per host: the binary `keel` carries the kernel, the system modules and the module sets of every first-party product; a product is a bundle enabled on the installation; one process, one database, one privileged agent, one set of directories and units, one account tree, one session, one update, one release train ([01-overview.md](01-overview.md), [05-modules.md](05-modules.md), [09-operations.md](09-operations.md)) | one static binary per product with its own user, directories, database, units and agent, cooperating through `peers` even on one host (the earlier formulation of this design) · one binary per product sharing one database · a container per product | chosen by the owner | product ids stay for module grouping, brand, menu groups, license features, drop-in and OS user prefixes; products are installed independently, on a clean server only, never in a container; `keel product disable` leaves tables orphaned; product module crates may live in their own repositories and are pulled into the `keel` build, no extraction by tag; product ids carry no semver; peers only between installations on different hosts; amends decisions 2, 5 and 9 |
 | 12 | The release channel is `https://dl.globalart.hu/keel/`: a raw repository of the in-house Astrum repository behind a host name compiled into the binary, anonymous to read, published by the tag workflow through the Astrum REST API ([09-operations.md](09-operations.md)) | GitHub Releases of the private repository (no anonymous download, blocked by egress proxies of some networks) · an OCI registry with artifacts (a registry client on every host for a `curl`) · an object store fronted directly (chosen as the fallback the host name allows later) | chosen by the owner | the host name is the contract with installations, the storage behind it is not; the signing key starts as a CI secret and moves offline before the product is sold; downloads may be gated by license-server tokens later on the same URL |
+| 13 | No editions and no license keys: every installation has every function of every bundle it carries; the `license` module, the lease, `keel-dev license` and the license key are removed, and `keel license install` stays through 0.7 as a hidden command that warns and exits 0 (2026-12-24) | editions kept with an operator-issued lease · a lease that never expires · a license server | chosen by the owner | the dispatcher guards of level, permission, scope and internal are unchanged, account limits are not a license, and release signing keeps its own key ring; rows of the retired module in `keel_kv` stay for a rollback and a migration removes the module record and clears its open problems; the editions, the access feature and the read-only degradation leave the code in the slices that follow |
 
 ### Review notes
 
@@ -72,7 +73,7 @@ one installation per host: the composition lists every module and every bundle, 
 bundles are read from `keel_kv` at boot, only their modules are migrated and initialised, and a
 product reaches another product on the same installation through a bridge (`dns-local`) rather
 than a peer (`dns-peer`). Products are still installed independently — a clean host may carry
-KeelPanel alone — and licensed independently on one lease. The price is that every product shares
+KeelPanel alone. The price is that every product shares
 one process, one release train and one account tree; all three are recorded under risks below.
 
 ## Gaps closed during review
@@ -226,16 +227,8 @@ open questions. See [03-access.md](03-access.md).
 
 ### License gating of enabled products
 
-A lease that stops listing a product decides the fate of its data, and before M5 the only gate on
-`keel product enable` was convention.
-
-Mitigation, as built in M5: never delete on a lease change — the product's modules degrade to
-read-only, whatever the marks of their functions, and `license.product_unlisted` is raised with
-the product as its subject; `keel.product.enable` refuses a product the installed lease does not
-list; orphaned semantics on disable. Without a lease nothing degrades and every compiled-in
-product may be enabled at its default edition, so the installer works before the operator has a
-lease; the offline switch on a stopped service has no gate and is caught as unlisted at the next
-start. See [05-modules.md](05-modules.md).
+Closed by decision 13: there is no lease, so nothing gates `keel product enable` and nothing
+degrades. See [05-modules.md](05-modules.md).
 
 ### One policy file for every product
 
@@ -293,9 +286,9 @@ marked "proposed", it is the one the design currently assumes; it is not decided
 - Postgres on the host. Install from the distribution's packages (proposed: one dependency,
   upgraded with the OS) or ship a private build under `/opt/keel/pg` (the same version everywhere,
   but then Keel owns its updates and its data). See [04-storage.md](04-storage.md).
-- License server. The first releases run on long offline leases issued by hand. When is the server
-  written as a product on Keel? The release signing key starts as a CI secret and moves offline
-  before the product is sold ([09-operations.md](09-operations.md), the release channel).
+- The release signing key starts as a CI secret and moves offline before the product is sold
+  ([09-operations.md](09-operations.md), the release channel). The license server that used to sit
+  beside it is closed by decision 13.
 - Per-account product entitlement. Whether a customer account must be entitled to products
   individually (a KeelDNS-only customer on a host that also runs KeelPanel), or a shared
   installation is always every product for every account, restricted by permission keys only.

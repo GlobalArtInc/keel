@@ -297,7 +297,6 @@ async fn a_start_with_every_system_module_but_plugins_logs_no_error_through_two_
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::notify::MODULE)
         .module(&keel_system::webhooks::MODULE)
-        .module(&keel_system::license::MODULE)
         .module(&keel_system::update::MODULE)
         .module(&keel_system::backup::MODULE)
         .module(&keel_system::peers::MODULE)

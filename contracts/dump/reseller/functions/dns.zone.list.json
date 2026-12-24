@@ -223,6 +223,15 @@
         }
       },
       {
+        "id": "dnssec",
+        "role": "child",
+        "screen": "dns.zone.dnssec.get",
+        "icon": "shield-check",
+        "params": {
+          "id": "$id"
+        }
+      },
+      {
         "id": "log",
         "role": "child",
         "screen": "dns.zone.log",
@@ -234,6 +243,7 @@
     ],
     "row_actions": [
       "edit",
+      "dnssec",
       "log",
       "delete"
     ],

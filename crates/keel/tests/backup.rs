@@ -379,6 +379,35 @@ fn entries_of(archive: &Path) -> (BTreeSet<String>, BackupManifest) {
     (names, manifest.expect("a manifest"))
 }
 
+fn with_edition(archive: &Path, out: &Path, edition: &str) {
+    let decoder = zstd::Decoder::new(std::fs::File::open(archive).expect("the archive opens"))
+        .expect("a zstd stream");
+    let mut source = tar::Archive::new(decoder);
+    let encoder = zstd::Encoder::new(std::fs::File::create(out).expect("the copy is created"), 3)
+        .expect("a zstd encoder");
+    let mut copy = tar::Builder::new(encoder);
+    for entry in source.entries().expect("entries") {
+        let mut entry = entry.expect("an entry");
+        let mut header = entry.header().clone();
+        let path = entry.path().expect("a path").into_owned();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).expect("the entry reads");
+        if path == Path::new("manifest.json") {
+            let mut manifest: Value = serde_json::from_slice(&bytes).expect("the manifest parses");
+            manifest["products"][0]["edition"] = json!(edition);
+            bytes = serde_json::to_vec(&manifest).expect("the manifest is written");
+            header.set_size(bytes.len() as u64);
+        }
+        header.set_cksum();
+        copy.append_data(&mut header, &path, bytes.as_slice())
+            .expect("the entry is copied");
+    }
+    copy.into_inner()
+        .expect("the tar ends")
+        .finish()
+        .expect("the stream ends");
+}
+
 async fn boot_of(running: &Running) -> Value {
     let (status, body) = get(running, "/api/v1/boot").await;
     assert_eq!(status, 200, "{body}");
@@ -455,14 +484,14 @@ async fn a_backup_restored_into_a_fresh_database_and_data_dir_answers_the_same_b
                 product.edition.as_deref()
             ))
             .collect::<Vec<_>>(),
-        [("probe", "0.2.0", Some("lite"))]
+        [("probe", "0.2.0", None)]
     );
     let modules: Vec<(&str, u32)> = manifest
         .modules
         .iter()
         .map(|module| (module.id.as_str(), module.applied))
         .collect();
-    assert!(modules.contains(&("keel", 3)), "{modules:?}");
+    assert!(modules.contains(&("keel", 4)), "{modules:?}");
     assert!(modules.contains(&("probe", 1)), "{modules:?}");
     assert!(
         modules
@@ -802,6 +831,57 @@ async fn restore_refuses_an_archive_naming_a_bundle_the_binary_does_not_carry() 
         .await
         .expect("the source still starts");
     running.stop().await.expect("the source stops");
+    target.finish().await;
+    source.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archive_of_an_older_binary_naming_an_edition_is_restored() {
+    let source = site().await;
+    let runtime = source.runtime();
+    assert_eq!(
+        source
+            .cli(runtime.clone(), &["product", "enable", "probe"])
+            .await,
+        ExitCode::SUCCESS
+    );
+    let running = runtime
+        .start(&source.config)
+        .await
+        .expect("the source starts");
+    running.stop().await.expect("the source stops");
+    let archive = source.archive("probe.tar.zst");
+    assert_eq!(
+        source
+            .cli(
+                runtime.clone(),
+                &["backup", "--out", archive.to_str().expect("utf-8")]
+            )
+            .await,
+        ExitCode::SUCCESS
+    );
+    let older = source.archive("older.tar.zst");
+    with_edition(&archive, &older, "pro");
+    let (_, manifest) = entries_of(&older);
+    assert_eq!(manifest.products[0].edition.as_deref(), Some("pro"));
+
+    let target = site().await;
+    assert_eq!(
+        target
+            .cli(
+                runtime.clone(),
+                &["restore", older.to_str().expect("utf-8")]
+            )
+            .await,
+        ExitCode::SUCCESS
+    );
+    assert!(target.config.data_dir.join("restore.note").exists());
+    let restored = runtime
+        .start(&target.config)
+        .await
+        .expect("the target starts");
+    assert_eq!(restored.products(), ["probe"]);
+    restored.stop().await.expect("the target stops");
     target.finish().await;
     source.finish().await;
 }

@@ -13,20 +13,12 @@ pub struct Withheld {
     pub feature: &'static str,
 }
 
-pub const WITHHELD: [Withheld; 2] = [
-    Withheld {
-        product: "demo",
-        edition: "full",
-        function: "note.withheld",
-        feature: "demo.withheld",
-    },
-    Withheld {
-        product: "dns",
-        edition: "lite",
-        function: "dns.zone.dnssec.get",
-        feature: "dns.dnssec",
-    },
-];
+pub const WITHHELD: [Withheld; 1] = [Withheld {
+    product: "demo",
+    edition: "full",
+    function: "note.withheld",
+    feature: "demo.withheld",
+}];
 
 pub async fn run(suite: &mut Suite) -> Result<(), Aborted> {
     let outcome = suite.login().await;
@@ -206,35 +198,30 @@ mod tests {
     #[test]
     fn a_withheld_function_applies_to_an_enabled_product_on_the_edition_that_withholds_it() {
         let unleased = Some(LicenseState::None);
-        let lite = [on("dns", "lite")];
+        let full = [on("demo", "full")];
         assert_eq!(
-            names(&lite, &["dns.zones"], unleased).unwrap(),
-            ["dns.zone.dnssec.get"]
+            names(&full, &["demo.notes"], unleased).unwrap(),
+            ["note.withheld"]
         );
-        let both = [on("dns", "lite"), on("panel", "lite")];
+        let both = [on("demo", "full"), on("panel", "lite")];
         assert_eq!(
-            names(&both, &["dns.zones", "panel.web"], unleased).unwrap(),
-            ["dns.zone.dnssec.get"]
+            names(&both, &["demo.notes", "panel.web"], unleased).unwrap(),
+            ["note.withheld"]
         );
         assert!(
             names(&[on("panel", "lite")], &["panel.web"], unleased)
                 .unwrap()
                 .is_empty()
         );
-        let all = [on("demo", "full"), on("dns", "lite")];
-        assert_eq!(
-            names(&all, &["dns.zones"], unleased).unwrap(),
-            ["note.withheld", "dns.zone.dnssec.get"]
-        );
         for state in [LicenseState::Valid, LicenseState::Grace] {
             assert_eq!(
-                names(&lite, &["dns.zones"], Some(state)).unwrap(),
-                ["dns.zone.dnssec.get"]
+                names(&full, &["demo.notes"], Some(state)).unwrap(),
+                ["note.withheld"]
             );
             assert!(
                 names(
-                    &[on("dns", "pro")],
-                    &["dns.zones", "dns.dnssec"],
+                    &[on("demo", "lite")],
+                    &["demo.notes", "demo.withheld"],
                     Some(state)
                 )
                 .unwrap()
@@ -245,13 +232,13 @@ mod tests {
 
     #[test]
     fn an_edition_that_grants_what_it_withholds_fails_instead_of_dropping_the_check() {
-        let lite = [on("dns", "lite")];
-        let granted = ["dns.zones", "dns.dnssec"];
-        let refused = names(&lite, &granted, Some(LicenseState::None)).unwrap_err();
-        assert!(refused.0.contains("grants dns.dnssec"), "{refused}");
-        assert!(names(&lite, &granted, Some(LicenseState::Valid)).is_err());
-        let moved = names(&[on("dns", "pro")], &granted, Some(LicenseState::None)).unwrap_err();
+        let full = [on("demo", "full")];
+        let granted = ["demo.notes", "demo.withheld"];
+        let refused = names(&full, &granted, Some(LicenseState::None)).unwrap_err();
+        assert!(refused.0.contains("grants demo.withheld"), "{refused}");
+        assert!(names(&full, &granted, Some(LicenseState::Valid)).is_err());
+        let moved = names(&[on("demo", "lite")], &granted, Some(LicenseState::None)).unwrap_err();
         assert!(moved.0.contains("no lease"), "{moved}");
-        assert!(names(&lite, &granted, None).unwrap().is_empty());
+        assert!(names(&full, &granted, None).unwrap().is_empty());
     }
 }

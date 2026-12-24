@@ -1,6 +1,6 @@
 mod backup;
 mod browse;
-mod editions;
+mod dnssec;
 mod health;
 mod history;
 mod named;

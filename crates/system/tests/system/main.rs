@@ -40,10 +40,6 @@ mod backup_alone;
 mod cron;
 #[cfg(feature = "cron")]
 mod cron_alone;
-#[cfg(feature = "license")]
-mod license;
-#[cfg(all(feature = "license", feature = "auth"))]
-mod license_time;
 #[cfg(any(
     all(feature = "auth", feature = "audit"),
     feature = "cron",
@@ -59,7 +55,6 @@ mod menu;
     feature = "cron",
     feature = "notify",
     feature = "webhooks",
-    feature = "license",
     feature = "update",
     feature = "backup",
     feature = "peers",

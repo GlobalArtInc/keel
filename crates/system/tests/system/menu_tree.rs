@@ -1,8 +1,7 @@
 use keel_sdk::prelude::*;
 use keel_system::{
-    audit, auth, backup, cron, license, notify, peers, plugins, settings, tasks, update, webhooks,
+    audit, auth, backup, cron, notify, peers, plugins, settings, tasks, update, webhooks,
 };
-use keel_testkit::license::Issuer;
 use keel_testkit::{Harness, Who, tokio};
 
 type Item = (String, Vec<String>);
@@ -58,7 +57,6 @@ fn expected(groups: Spec<'_>) -> Tree {
 #[tokio::test]
 async fn the_platform_menu_is_three_groups_of_sections_cut_by_level_and_a_section_without_tabs_is_dropped()
  {
-    let issuer = Issuer::generate().expect("a throwaway license key");
     let harness = Harness::new()
         .module(&auth::MODULE)
         .module(&settings::MODULE)
@@ -67,12 +65,10 @@ async fn the_platform_menu_is_three_groups_of_sections_cut_by_level_and_a_sectio
         .module(&cron::MODULE)
         .module(&notify::MODULE)
         .module(&webhooks::MODULE)
-        .module(&license::MODULE)
         .module(&update::MODULE)
         .module(&backup::MODULE)
         .module(&peers::MODULE)
         .module(&plugins::MODULE)
-        .license_key(issuer.key())
         .boot()
         .await;
     let http = harness.http().await;
@@ -135,7 +131,6 @@ async fn the_platform_menu_is_three_groups_of_sections_cut_by_level_and_a_sectio
                         "system/install",
                         &[
                             "system/install/products",
-                            "system/install/license",
                             "system/install/updates",
                             "system/install/plugins",
                         ]

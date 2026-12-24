@@ -2344,12 +2344,7 @@ name = "keel-dev"
 version = "0.7.0-rc.4"
 dependencies = [
  "axum",
- "chrono",
  "clap",
- "keel-release",
- "keel-sdk",
- "keel-system",
- "keel-testkit",
  "keel-types",
  "reqwest",
  "rustls",

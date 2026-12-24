@@ -159,14 +159,6 @@ export const SYSTEM_SCREENS: readonly SystemScreen[] = [
   {
     group: 'system',
     section: 'Installation',
-    tab: 'License',
-    title: 'License',
-    func: 'license.get',
-    view: 'object',
-  },
-  {
-    group: 'system',
-    section: 'Installation',
     tab: 'Updates',
     title: 'Updates',
     func: 'update.check',
