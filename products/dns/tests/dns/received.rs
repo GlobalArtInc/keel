@@ -228,8 +228,25 @@ async fn the_pull_refuses_records_of_a_zone_not_listed() {
     let primary = Primary::start().await;
     let remote = primary.pair().await;
     let stranger = primary.pair().await;
-    primary.register(&remote, SECONDARY, ADDRESS).await;
+    let server = primary.register(&remote, SECONDARY, ADDRESS).await;
     primary.zone(Who::A1, "kept.example").await;
+    let published = primary.zone(Who::A1, "published.example").await;
+    primary
+        .execute(&format!(
+            "UPDATE dns_zone SET served = false, transfer_serial = serial, state = 'pending' \
+             WHERE id = '{published}'"
+        ))
+        .await;
+    let unserved = page(
+        &asked(
+            &primary,
+            &remote,
+            json!({ "zone": "published.example", "page": 1, "pageSize": 1 }),
+        )
+        .await,
+    );
+    assert_eq!(unserved["serial"], Value::Null, "{unserved}");
+    assert_eq!(unserved["data"][0]["type"], "SOA", "{unserved}");
     let held = primary.zone(Who::A1, "held.example").await;
     let gone = primary.zone(Who::A2, "gone.example").await;
     primary
@@ -293,6 +310,18 @@ async fn the_pull_refuses_records_of_a_zone_not_listed() {
         let answer = asked(&primary, &remote, records.clone()).await;
         assert_eq!(answer.status, 422, "{records}: {}", answer.body);
     }
+    primary
+        .execute(&format!(
+            "UPDATE dns_secondary SET state = 'removing' WHERE id = '{server}'"
+        ))
+        .await;
+    let removing = asked(
+        &primary,
+        &remote,
+        json!({ "zone": "kept.example", "page": 1, "pageSize": 25 }),
+    )
+    .await;
+    refused(&removing, 404, "dns.secondary.error.unknown");
     primary.finish(vec![remote, stranger]).await;
 }
 
@@ -404,6 +433,29 @@ async fn a_received_zone_shows_the_records_of_its_primary_page_by_page() {
 }
 
 async fn older(listener: &TcpListener, primary: &Primary) -> (Value, Value) {
+    relay(
+        listener,
+        primary,
+        |params| {
+            if let Some(params) = params.as_object_mut() {
+                params.remove("records");
+            }
+        },
+        |answered| {
+            if let Some(answered) = answered.as_object_mut() {
+                answered.remove("panel");
+            }
+        },
+    )
+    .await
+}
+
+async fn relay(
+    listener: &TcpListener,
+    primary: &Primary,
+    ask: impl FnOnce(&mut Value),
+    tell: impl FnOnce(&mut Value),
+) -> (Value, Value) {
     let (mut socket, _) = timeout(STUB_PATIENCE, listener.accept())
         .await
         .expect("the secondary calls the primary")
@@ -443,9 +495,7 @@ async fn older(listener: &TcpListener, primary: &Primary) -> (Value, Value) {
     }
     let sent: Value = serde_json::from_slice(&taken[end..end + length]).expect("a JSON body");
     let mut forwarded = sent.clone();
-    forwarded
-        .as_object_mut()
-        .map(|params| params.remove("records"));
+    ask(&mut forwarded);
     let bearer = header("authorization").expect("a credential");
     let answer = primary
         .http
@@ -460,9 +510,7 @@ async fn older(listener: &TcpListener, primary: &Primary) -> (Value, Value) {
         )
         .await;
     let mut body = answer.json();
-    body["data"]
-        .as_object_mut()
-        .map(|answered| answered.remove("panel"));
+    tell(&mut body["data"]);
     let text = body.to_string();
     let reply = format!(
         "HTTP/1.1 {} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
@@ -673,4 +721,118 @@ async fn the_panel_of_the_primary_replaces_the_label_once_sent() {
     assert_eq!(copy.primary_row("panel").await, "");
     assert_eq!(sources().await, [json!(label), json!(label)]);
     copy.finish().await;
+}
+
+async fn relayed_to(copy: &Copy) -> TcpListener {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    execute(
+        copy.secondary(),
+        &format!(
+            "UPDATE peer_product SET url = 'http://127.0.0.1:{port}' WHERE id = '{}'",
+            copy.remote.own
+        ),
+    )
+    .await;
+    listener
+}
+
+#[tokio::test]
+async fn a_panel_out_of_the_rule_is_taken_as_none_and_the_zones_still_apply() {
+    let copy = Copy::start().await;
+    copy.primary.zone(Who::A1, "first.example").await;
+    copy.sync().await;
+    copy.primary.zone(Who::A1, "fresh.example").await;
+    let listener = relayed_to(&copy).await;
+
+    tokio::join!(
+        copy.sync(),
+        relay(
+            &listener,
+            &copy.primary,
+            |_| {},
+            |answered| answered["panel"] = json!("Keel-Panel.Example.net"),
+        ),
+    );
+    assert_eq!(
+        copy.replicas().await,
+        ["first.example active", "fresh.example active"]
+    );
+    assert_eq!(copy.primary_row("panel").await, "");
+    assert_eq!(copy.primary_row("error").await, "");
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn a_records_answer_out_of_contract_shows_no_row_and_names_the_reason() {
+    let copy = Copy::start().await;
+    filled(&copy.primary, "shown.example").await;
+    copy.sync().await;
+    let replica = rows(copy.secondary(), "SELECT id FROM dns_replica")
+        .await
+        .remove(0);
+    let listener = relayed_to(&copy).await;
+
+    let (shown, _) = tokio::join!(
+        copy.secondary()
+            .call(Who::Admin, RECORDS, json!({ "scope": { "id": replica } })),
+        relay(
+            &listener,
+            &copy.primary,
+            |_| {},
+            |answered| answered["records"]["data"][0]["value"] = json!("192.0.2.1\u{7}"),
+        ),
+    );
+    let count = shown
+        .data()
+        .and_then(|page| page["data"].as_array())
+        .map_or(0, Vec::len);
+    assert_eq!(count, 0, "{shown:?}");
+    let said = format!("{shown:?}");
+    assert!(
+        said.contains("dns.replica.error.records")
+            || said.contains("The primary sent records out of contract."),
+        "{said}"
+    );
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn the_panel_is_the_host_of_the_shell_url_or_none() {
+    let primary = Primary::boot(|builder| builder.module(&keel_system::settings::MODULE)).await;
+    let remote = primary.pair().await;
+    primary.register(&remote, SECONDARY, ADDRESS).await;
+    primary.zone(Who::A1, "named.example").await;
+    for (shell, panel) in [
+        (format!("https://{PANEL}/"), json!(PANEL)),
+        ("https://Keel-Panel.Example.NET/".to_owned(), json!(PANEL)),
+        (format!("https://{PANEL}:8443/"), json!(PANEL)),
+        (format!("https://admin:hunter2@{PANEL}/"), json!(PANEL)),
+        ("https://[::1]:8443/".to_owned(), json!("::1")),
+        (format!("https://{PANEL}./"), Value::Null),
+        ("https://панель.example/".to_owned(), Value::Null),
+        ("https://localhost/".to_owned(), Value::Null),
+        (String::new(), Value::Null),
+    ] {
+        let set = primary
+            .harness
+            .call(
+                Who::Admin,
+                "settings.set",
+                json!({ "key": "auth.shell_url", "value": shell }),
+            )
+            .await;
+        data(&set);
+        let answer = asked(
+            &primary,
+            &remote,
+            json!({ "zone": "named.example", "page": 1, "pageSize": 1 }),
+        )
+        .await;
+        let answered = pulled(&answer);
+        assert_eq!(answered["panel"], panel, "{shell}: {answered}");
+        assert_eq!(answered["records"]["zone"], "named.example", "{shell}");
+        assert!(!answer.body.contains("hunter2"), "{shell}: {}", answer.body);
+    }
+    primary.finish(vec![remote]).await;
 }

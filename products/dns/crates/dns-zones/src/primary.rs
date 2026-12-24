@@ -864,7 +864,7 @@ pub(crate) fn shown_name(row: &row::Model) -> String {
 }
 
 async fn named(tx: &Db, current: &row::Model, panel: Option<&str>) -> Result<()> {
-    let panel = sync::panel_of(panel)?;
+    let panel = sync::panel_of(panel);
     if current.panel == panel {
         return Ok(());
     }

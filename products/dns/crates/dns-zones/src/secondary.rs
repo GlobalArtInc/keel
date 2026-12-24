@@ -252,7 +252,7 @@ struct Pulled {
 #[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct PulledRecords {
     pub(crate) zone: String,
-    pub(crate) serial: i64,
+    pub(crate) serial: Option<i64>,
     pub(crate) total: u64,
     pub(crate) data: Vec<PulledRecord>,
 }
@@ -660,9 +660,10 @@ async fn records_of(
     let lines = bind.zone_lines(db, &zone).await?;
     let rendered = rendered(&zone, &transfers, lines);
     let total = rendered.len() as u64;
+    let serial = (zone.state == zone::STATE_ACTIVE).then_some(zone.serial);
     Ok(PulledRecords {
         zone: zone.name,
-        serial: zone.serial,
+        serial,
         total,
         data: rendered.into_iter().skip(skip).take(size).collect(),
     })

@@ -300,11 +300,9 @@ pub(crate) async fn fetch(link: &PeerLink, digest: Option<&str>, behind: &[Strin
                 wire.zones.as_deref(),
                 digest,
             )
-            .and_then(|accepted| {
-                Ok(Answer {
-                    panel: panel_of(wire.panel.as_deref())?,
-                    ..accepted
-                })
+            .map(|accepted| Answer {
+                panel: panel_of(wire.panel.as_deref()),
+                ..accepted
             });
             match accepted {
                 Ok(answer) => Fetched::Answer(answer),
@@ -416,12 +414,10 @@ pub(crate) fn accept(
     })
 }
 
-pub(crate) fn panel_of(panel: Option<&str>) -> Result<Option<String>> {
-    match panel {
-        None => Ok(None),
-        Some(panel) if secondary::is_panel(panel) => Ok(Some(panel.to_owned())),
-        Some(panel) => Err(refused("panel", panel)),
-    }
+pub(crate) fn panel_of(panel: Option<&str>) -> Option<String> {
+    panel
+        .filter(|panel| secondary::is_panel(panel))
+        .map(str::to_owned)
 }
 
 fn pulled(
@@ -742,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn a_panel_is_a_lower_case_host_or_an_address_and_anything_else_refuses_the_answer() {
+    fn a_panel_is_a_lower_case_host_or_an_address_and_anything_else_is_dropped() {
         for kept in [
             "keel-panel.globalart.hu",
             "203.0.113.5",
@@ -755,10 +751,10 @@ mod tests {
                 "d".repeat(61)
             ),
         ] {
-            assert_eq!(panel_of(Some(kept)).expect(kept).as_deref(), Some(kept));
+            assert_eq!(panel_of(Some(kept)).as_deref(), Some(kept));
         }
-        assert_eq!(panel_of(None).expect("no panel"), None);
-        for refused in [
+        assert_eq!(panel_of(None), None);
+        for dropped in [
             "Keel-Panel.globalart.hu",
             "localhost",
             "https://keel-panel.globalart.hu",
@@ -775,9 +771,7 @@ mod tests {
                 "d".repeat(62)
             ),
         ] {
-            let error = panel_of(Some(refused)).expect_err(refused);
-            assert_eq!(error.key(), ERROR_ANSWER);
-            assert_eq!(error.params()["field"], json!("panel"));
+            assert_eq!(panel_of(Some(dropped)), None, "{dropped}");
         }
     }
 

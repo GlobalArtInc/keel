@@ -1244,8 +1244,9 @@ lower case, a domain or an IP literal of at most 253 characters, and no `panel` 
 unset or holds no such host. It is a name to show and nothing else: no one follows it.
 
 With `records { zone, page, pageSize }` the pull reads one page of the records of one zone and does
-nothing else: no stamp, no digest, no key, no list, and no write of any kind, so a page asked from a
-screen leaves the bookkeeping of the sync as it was.
+nothing else: no stamp, no digest, no key and no list; no table of `dns` changes, and the link's
+`last_seen_at` is updated as on any call of a link, so a page asked from a screen leaves the
+bookkeeping of the sync as it was.
 
 ```
 → { "records": { "zone": "a.org", "serial": 2026122401, "total": 8,
@@ -1260,7 +1261,8 @@ screen leaves the bookkeeping of the sync as it was.
 MNAME and RNAME of the name server settings and the five numbers of the zone, the `NS` of
 `Transfers::nameservers()`, both at the apex `@` with the zone's `minimum` as TTL, then the records
 as the zone file writes them, ordered by name, type, creation and id, so pages neither lose nor
-repeat a row; `total` counts all of them and a page past the end is empty. `page` is 1 or more and
+repeat a row; `total` counts all of them and a page past the end is empty. `serial` is the one of the
+list, the zone's while it is `active` and `null` otherwise. `page` is 1 or more and
 `pageSize` 1 to 200 (`422`). The zone is found as the list names it: a primary zone, served or
 published once, not suspended, by its name exactly as sent; any other name, a zone deleted,
 suspended, still unpublished, of another case or not a domain at all, answers the same
@@ -1271,7 +1273,8 @@ already receives the key that transfers every listed zone, so the page reveals n
 **On the secondary.** `dns_primary(id, label, peer_id, addresses, key_name, key_algorithm, key_enc,
 digest, synced_at, failed_at, error, error_params, created_at, updated_at, panel)` is a server this
 installation copies from. `panel` is the name the primary sent, written by `dns.primary.apply` when
-it differs and cleared when an answer comes without one; the shown name of a primary, in the source
+it differs and cleared when an answer comes without one; a `panel` that fails the rule above is
+taken as none and does not refuse the answer, so its key and zones still apply. The shown name of a primary, in the source
 of the list of zones, in the explanations of a received zone and in problems, is `panel`, else
 `label`, so an older primary and a manual one show their `label`. A
 linked primary has `peer_id`, unique, and takes its key from the pull; a manual primary, a primary
@@ -1349,8 +1352,8 @@ with the 10 s and the one attempt of the sync, its answer cut at 4 MiB before it
 of a 255-character name and a 4096-character value at four bytes a character come to 3.5 MB). It sends the primary's
 current `digest` and the same `behind` the sync would, with `records { zone, page, pageSize }` of
 the list's own page. The answer is untrusted and taken whole or not at all: `zone` must be the one
-asked, `serial` a `u32`, `total` at most 1 000 000, `data` at most `pageSize` rows and no more than
-`total`, every `name` at most 255 and `value` at most 4096 characters with no control character,
+asked, `serial` a `u32` or `null`, `total` at most 1 000 000, `data` at most `pageSize` rows and no more than
+`total`, every `name` at most 255 and `value` at most 4096 characters of printable ASCII,
 `type` matching `^[A-Z][A-Z0-9]{0,9}$`, `ttl` a `u32`; anything else refuses the page with
 `502 dns.replica.error.records` naming the field and never its value. The rows are shown as text
 only, and the `panel` of this answer is not read: the name changes through the sync alone. A manual

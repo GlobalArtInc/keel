@@ -196,7 +196,7 @@ struct Answered {
 }
 
 pub(crate) struct Taken {
-    serial: i64,
+    serial: Option<i64>,
     page: Page<ReplicaRecord>,
 }
 
@@ -409,7 +409,10 @@ fn taken(records: Value, asked: &PullRecords) -> Result<Taken> {
     if records.zone != asked.zone {
         return Err(out_of_contract("records.zone"));
     }
-    if !(0..=SERIAL_MAX).contains(&records.serial) {
+    if records
+        .serial
+        .is_some_and(|serial| !(0..=SERIAL_MAX).contains(&serial))
+    {
         return Err(out_of_contract("records.serial"));
     }
     if records.total > TOTAL_MAX {
@@ -499,7 +502,7 @@ fn shown_value(kind: &str, value: &str) -> String {
 }
 
 fn is_text(text: &str, limit: usize) -> bool {
-    text.chars().count() <= limit && !text.chars().any(char::is_control)
+    text.len() <= limit && text.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
 }
 
 fn is_type(kind: &str) -> bool {
@@ -555,7 +558,7 @@ mod page {
         outcome: &'a Outcome,
     ) -> Facts<'a> {
         let (seen, primary) = match outcome {
-            Outcome::Shown(taken) => (Seen::Shown, Some(taken.serial)),
+            Outcome::Shown(taken) => (Seen::Shown, taken.serial),
             Outcome::Manual => (Seen::Manual, row.serial),
             Outcome::Old => (Seen::Old, row.serial),
             Outcome::Failed(error) => (Seen::Failed(error), row.serial),
@@ -968,7 +971,7 @@ mod tests {
         );
         let fits = answer(json!([widest, record("www", "A", "192.0.2.1", json!(300))]));
         let taken = taken(fits, &asked()).expect("a page at every limit");
-        assert_eq!(taken.serial, 2_026_122_401);
+        assert_eq!(taken.serial, Some(2_026_122_401));
         assert_eq!(taken.page.total, 4);
         assert_eq!(taken.page.data.len(), 2);
         assert_eq!(taken.page.data[1].ttl, 300);
@@ -976,6 +979,10 @@ mod tests {
         edge["serial"] = json!(u32::MAX);
         edge["total"] = json!(TOTAL_MAX);
         assert!(super::taken(edge, &asked()).is_ok());
+        let mut pending = answer(json!([]));
+        pending["serial"] = Value::Null;
+        let pending = super::taken(pending, &asked()).expect("a page of a pending zone");
+        assert_eq!(pending.serial, None);
 
         let one = |name: &str, kind: &str, value: &str, ttl: Value| {
             answer(json!([record(name, kind, value, ttl)]))
@@ -1022,6 +1029,30 @@ mod tests {
             (
                 one("w\u{7}w", "A", "192.0.2.1", json!(1)),
                 "records.data[0].name",
+            ),
+            (
+                one("w\u{202e}w", "A", "192.0.2.1", json!(1)),
+                "records.data[0].name",
+            ),
+            (
+                one("w\u{2028}w", "A", "192.0.2.1", json!(1)),
+                "records.data[0].name",
+            ),
+            (
+                one("\u{feff}www", "A", "192.0.2.1", json!(1)),
+                "records.data[0].name",
+            ),
+            (
+                one("www", "TXT", "\"a\u{202e}b\"", json!(1)),
+                "records.data[0].value",
+            ),
+            (
+                one("www", "TXT", "\"a\u{2028}b\"", json!(1)),
+                "records.data[0].value",
+            ),
+            (
+                one("www", "TXT", "\u{feff}\"ab\"", json!(1)),
+                "records.data[0].value",
             ),
             (
                 one("www", "a", "192.0.2.1", json!(1)),
@@ -1090,7 +1121,7 @@ mod tests {
             "This zone comes from {panel}. Change its records there: they arrive here by themselves."
         );
         let changed = "Last change: 2026-12-24 03:16".to_owned();
-        let shown = |serial: i64| {
+        let shown = |serial: Option<i64>| {
             Outcome::Shown(Taken {
                 serial,
                 page: Page::new(Vec::new(), 0),
@@ -1102,7 +1133,7 @@ mod tests {
 
         let current = row(Some(2_026_122_400), Some(2_026_122_401));
         assert_eq!(
-            said(&current, &shown(2_026_122_401)),
+            said(&current, &shown(Some(2_026_122_401))),
             [
                 from.clone(),
                 "Serial on the primary: 2026122401".to_owned(),
@@ -1110,13 +1141,21 @@ mod tests {
                 changed.clone(),
             ]
         );
+        assert_eq!(
+            said(&current, &shown(None)),
+            [
+                from.clone(),
+                "Serial here: 2026122401, up to date".to_owned(),
+                changed.clone(),
+            ]
+        );
         let behind = row(Some(2_026_122_402), Some(2_026_122_401));
         assert_eq!(
-            said(&behind, &shown(2_026_122_402))[2],
+            said(&behind, &shown(Some(2_026_122_402)))[2],
             "Serial here: 2026122401, behind"
         );
         assert_eq!(
-            said(&row(Some(7), None), &shown(7))[2],
+            said(&row(Some(7), None), &shown(Some(7)))[2],
             "Serial here: not loaded"
         );
         assert_eq!(
