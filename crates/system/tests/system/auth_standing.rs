@@ -1,11 +1,12 @@
 use keel_sdk::chrono::Duration;
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel_sdk::serde_json;
 use keel_system::auth::{
     ACCOUNT_INACTIVE, MODULE, REASON_PASSWORD, REASON_SUSPENDED, TOTP_STEP_SECONDS,
     decode_totp_secret, totp_code, totp_step,
 };
-use keel_testkit::{Answer, Harness, TestHttp, Who, tokio};
+use keel_testkit::{Answer, EVENTS_PATH, Harness, HttpOptions, TestHttp, Who, tokio};
 
 const PASSWORD: &str = "correct-horse";
 const RENEWED: &str = "battery-staple-renewed";
@@ -342,11 +343,247 @@ async fn a_suspension_stops_live_sessions_and_tokens_and_a_resume_restores_token
         rows(&harness, "SELECT reason FROM auth_session").await,
         [REASON_SUSPENDED]
     );
+    rows(
+        &harness,
+        "UPDATE auth_session SET revoked_at = NULL, reason = NULL RETURNING id_hash",
+    )
+    .await;
     switch(&harness, "keel.account.resume", account).await;
     assert_eq!(with_token(&http, &token).await, 200);
-    assert_eq!(as_whom(&http, &session).await, None);
+    assert_eq!(
+        as_whom(&http, &session).await,
+        None,
+        "a session of the same instant as the suspension stays out without its cleanup"
+    );
+    harness.clock().advance(Duration::microseconds(1));
     let again = signed_in(&http, Who::A1).await;
     assert_eq!(as_whom(&http, &again).await.as_deref(), Some("a1"));
+    assert_eq!(
+        rows(
+            &harness,
+            &format!(
+                "SELECT (suspended_at IS NOT NULL)::text FROM keel_account WHERE id = '{account}'"
+            )
+        )
+        .await,
+        ["true"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn suspending_a_reseller_closes_the_sessions_below_it_and_keeps_a_delegation_from_outside() {
+    let (harness, http) = boot().await;
+    let accounts = harness.fixtures().accounts.clone();
+    let a1 = harness.principal(Who::A1).id;
+    let reseller = signed_in(&http, Who::Reseller).await;
+    let below = signed_in(&http, Who::A1).await;
+    let aside = signed_in(&http, Who::A2).await;
+    let admin = signed_in(&http, Who::Admin).await;
+    let entered = call(&http, &admin, "auth.su", json!({ "principal": a1 })).await;
+    assert_eq!(entered.status, 200, "{}", entered.body);
+    switch(&harness, "keel.account.suspend", accounts.reseller).await;
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT p.login || ' ' || s.kind || ' ' || coalesce(s.reason, 'live') FROM auth_session s \
+             JOIN keel_principal p ON p.id = s.principal_id ORDER BY p.login, s.kind"
+        )
+        .await,
+        [
+            "a1 session account_suspended",
+            "a1 su live",
+            "a2 session account_suspended",
+            "admin session live",
+            "reseller session account_suspended",
+        ]
+    );
+    for cookie in [&reseller, &below, &aside] {
+        assert_eq!(as_whom(&http, cookie).await, None);
+    }
+    assert_eq!(as_whom(&http, &admin).await.as_deref(), Some("a1"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_account_out_of_service_with_an_empty_or_damaged_path_still_refuses_its_principal() {
+    let (harness, http) = boot().await;
+    let account = harness.fixtures().accounts.a1;
+    let session = signed_in(&http, Who::A1).await;
+    let token = token_of(&harness, Who::A1).await;
+    let path = rows(
+        &harness,
+        &format!("SELECT path FROM keel_account WHERE id = '{account}'"),
+    )
+    .await
+    .remove(0);
+    for broken in ["", "/", "/01J8A0000000000000000000ZZ/"] {
+        rows(
+            &harness,
+            &format!(
+                "UPDATE keel_account SET state = 'suspended', path = '{broken}' WHERE id = '{account}' RETURNING id"
+            ),
+        )
+        .await;
+        assert_eq!(as_whom(&http, &session).await, None, "{broken:?}");
+        assert_eq!(with_token(&http, &token).await, 401, "{broken:?}");
+        refused(&login(&http, "a1", PASSWORD).await, 403, ACCOUNT_INACTIVE);
+    }
+    rows(
+        &harness,
+        &format!(
+            "UPDATE keel_account SET state = 'active', path = '{path}' WHERE id = '{account}' RETURNING id"
+        ),
+    )
+    .await;
+    assert_eq!(as_whom(&http, &session).await.as_deref(), Some("a1"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_event_stream_opened_before_a_suspension_closes_at_the_next_keep_alive() {
+    let harness = Harness::new().module(&MODULE).boot().await;
+    set_password(&harness, Who::A1, PASSWORD).await;
+    let http = harness
+        .http_with(HttpOptions {
+            sse_keep_alive: std::time::Duration::from_millis(200),
+            ..HttpOptions::default()
+        })
+        .await;
+    let cookie = signed_in(&http, Who::A1).await;
+    let mut stream = http
+        .stream(EVENTS_PATH, &[("cookie", cookie.as_str())])
+        .await;
+    assert_eq!(stream.status(), 200);
+    stream.next().await;
+    let beat = stream.next().await;
+    assert!(beat.comments.iter().any(|c| c == "keep-alive"), "{beat:?}");
+    switch(
+        &harness,
+        "keel.account.suspend",
+        harness.fixtures().accounts.a1,
+    )
+    .await;
+    assert!(
+        stream
+            .closes_within(std::time::Duration::from_secs(5))
+            .await,
+        "the stream of a suspended account closes"
+    );
+    drop(stream);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_principal_changing_its_own_password_keeps_the_delegated_child_of_the_current_session_and_may_use_a_token()
+ {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).id;
+    let other = signed_in(&http, Who::A1).await;
+    let token = token_of(&harness, Who::A1).await;
+    let delegating = signed_in(&http, Who::Reseller).await;
+    let entered = call(&http, &delegating, "auth.su", json!({ "principal": a1 })).await;
+    assert_eq!(entered.status, 200, "{}", entered.body);
+    let changed = call(
+        &http,
+        &delegating,
+        "auth.password.set",
+        json!({ "current": PASSWORD, "password": RENEWED }),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    assert_eq!(as_whom(&http, &delegating).await.as_deref(), Some("a1"));
+    assert_eq!(as_whom(&http, &other).await, None);
+
+    let authorization = format!("Bearer {token}");
+    let by_token = http
+        .request(
+            "POST",
+            "/api/v1/call/auth.password.set",
+            &[("authorization", authorization.as_str()), JSON],
+            Some(&json!({ "current": RENEWED, "password": PASSWORD }).to_string()),
+        )
+        .await;
+    assert_eq!(by_token.status, 200, "{}", by_token.body);
+    assert_eq!(with_token(&http, &token).await, 200);
+    assert_eq!(
+        as_whom(&http, &delegating).await.as_deref(),
+        Some("reseller")
+    );
+    assert_eq!(login(&http, "a1", PASSWORD).await.status, 200);
+    harness.finish().await;
+}
+
+async fn lock_waits(harness: &Harness) -> usize {
+    rows(
+        harness,
+        "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    )
+    .await[0]
+        .parse()
+        .expect("a count")
+}
+
+async fn until_waiting(harness: &Harness) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    while lock_waits(harness).await == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no call waited on a lock"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+async fn replaced_under_a_lock(harness: &Harness, who: Who) -> Db {
+    let held = Db::from_transaction(harness.db().begin().await.expect("a transaction"));
+    let (target, source) = (harness.principal(who).id, harness.principal(Who::A2).id);
+    held.execute_unprepared(&format!(
+        "UPDATE auth_password SET hash = (SELECT hash FROM auth_password WHERE principal_id = '{source}') \
+         WHERE principal_id = '{target}'"
+    ))
+    .await
+    .expect("the hash is replaced");
+    held
+}
+
+async fn commit(held: Db) {
+    held.into_transaction()
+        .expect("the test alone holds the transaction")
+        .expect("a transaction")
+        .commit()
+        .await
+        .expect("the change commits");
+}
+
+#[tokio::test]
+async fn a_sign_in_or_a_change_that_checked_a_hash_replaced_before_its_lock_is_refused_as_a_wrong_password()
+ {
+    let (harness, http) = boot().await;
+    let session = signed_in(&http, Who::A1).await;
+    let held = replaced_under_a_lock(&harness, Who::Reseller).await;
+    let (late, ()) = tokio::join!(login(&http, "reseller", PASSWORD), async {
+        until_waiting(&harness).await;
+        commit(held).await;
+    });
+    refused(&late, 401, "auth.error.credentials");
+
+    let held = replaced_under_a_lock(&harness, Who::A1).await;
+    let (late, ()) = tokio::join!(
+        call(
+            &http,
+            &session,
+            "auth.password.set",
+            json!({ "current": PASSWORD, "password": RENEWED }),
+        ),
+        async {
+            until_waiting(&harness).await;
+            commit(held).await;
+        }
+    );
+    refused(&late, 401, "auth.error.credentials");
+    assert_eq!(as_whom(&http, &session).await.as_deref(), Some("a1"));
     harness.finish().await;
 }
 

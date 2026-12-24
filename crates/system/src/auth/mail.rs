@@ -81,6 +81,24 @@ pub async fn issue(
     Ok(token)
 }
 
+pub async fn pending(
+    db: &Db,
+    purpose: Purpose,
+    token: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<mail_token::Model>> {
+    if !token.starts_with(purpose.prefix()) {
+        return Ok(None);
+    }
+    Ok(mail_token::Entity::find()
+        .filter(mail_token::Column::TokenHash.eq(hash(token)))
+        .filter(mail_token::Column::Purpose.eq(purpose.as_str()))
+        .filter(mail_token::Column::UsedAt.is_null())
+        .filter(mail_token::Column::ExpiresAt.gt(now))
+        .one(db)
+        .await?)
+}
+
 pub async fn redeem(
     db: &Db,
     purpose: Purpose,

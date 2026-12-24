@@ -87,7 +87,7 @@ pub fn confirm(passwords: Arc<Passwords>) -> FunctionDef {
                 let params = call.params();
                 let now = call.require::<dyn Clock>()?.now();
                 let tx = call.tx()?;
-                let found = mail::redeem(tx, Purpose::Reset, params.token.expose(), now)
+                let found = mail::pending(tx, Purpose::Reset, params.token.expose(), now)
                     .await?
                     .ok_or_else(token_refused)?;
                 let principal = mail::principal_of(&found)?;
@@ -99,9 +99,12 @@ pub fn confirm(passwords: Arc<Passwords>) -> FunctionDef {
                     .map(|principal| principal.login)
                     .ok_or_else(token_refused)?;
                 check_policy(&params.password, &login, policy::min_length(&call).await?)?;
-                standing::admit(tx, principal).await?;
-                password::hold(tx, principal).await?;
                 let hash = passwords.hash(&params.password).await?;
+                password::hold(tx, principal).await?;
+                standing::admit(tx, principal).await?;
+                mail::redeem(tx, Purpose::Reset, params.token.expose(), now)
+                    .await?
+                    .ok_or_else(token_refused)?;
                 password::store(tx, principal, hash, now).await?;
                 retire_password(tx, principal, now, REASON_RESET, None).await?;
                 Ok(ResetDone { login })

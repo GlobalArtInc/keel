@@ -349,15 +349,18 @@ token opens no session under a manually created user, and two identity peers can
 other's customers.
 
 The call runs as the customer: its level, its stored grants, its language and time zone, the
-`OwnedGuard`, account scoping and field stripping behave exactly as if the customer had called, and
-the customer's account state is not checked, as for a session. The customer principal also carries
-the peer scope, so the token's function masks apply on top as an intersection checked at entry like
-every token scope, and the token's level is a ceiling: a customer above it answers `403
-keel.error.token_level`. The actor is the principal of the link exactly as the peer token
-authenticated it, its login `peer-<link id>`, the token's level and `via: peer`, and the customer
-carries the same `via`; in the envelope `meta.principal.actor` reads `{ id, login, level, via:
-"peer" }`, the shape of the actor of `su`, with no `kind` member and the id of the link's principal
-rather than the peer's instance id:
+`OwnedGuard`, account scoping and field stripping behave exactly as if the customer had called. A
+customer whose account is out of service, the account itself or an ancestor `suspended` or
+`deleting`, is refused once it is found and reached, with `401 keel.error.unauthenticated`, the
+answer a session of that account gets ([03-access.md](03-access.md)); the peer's own principal is
+not a customer, so a call without the header still suspends, resumes and deletes the customer's
+account. The customer principal also carries the peer scope, so the token's function masks apply
+on top as an intersection checked at entry like every token scope, and the token's level is a
+ceiling: a customer above it answers `403 keel.error.token_level`. The actor is the principal of
+the link exactly as the peer token authenticated it, its login `peer-<link id>`, the token's level
+and `via: peer`, and the customer carries the same `via`; in the envelope `meta.principal.actor`
+reads `{ id, login, level, via: "peer" }`, the shape of the actor of `su`, with no `kind` member
+and the id of the link's principal rather than the peer's instance id:
 
 ```
 Authorization: Bearer kpt_…

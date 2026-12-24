@@ -117,16 +117,20 @@ pub fn password_set(passwords: Arc<Passwords>) -> FunctionDef {
                     None => (call.principal().id, call.principal().login.clone()),
                 };
                 check_policy(&params.password, &login, policy::min_length(&call).await?)?;
-                let tx = call.tx()?;
-                password::hold(tx, target).await?;
-                let keep = match params.principal {
+                let verified = match params.principal {
                     Some(_) => None,
-                    None => {
-                        verify_current(&call, &passwords).await?;
-                        call.client().and_then(|client| client.session.clone())
-                    }
+                    None => Some(verify_current(&call, &passwords).await?),
                 };
                 let hash = passwords.hash(&params.password).await?;
+                let tx = call.tx()?;
+                let held = password::hold(tx, target).await?;
+                if verified.is_some_and(|verified| held != Some(verified)) {
+                    return Err(credentials());
+                }
+                let keep = match params.principal {
+                    Some(_) => None,
+                    None => call.client().and_then(|client| client.session.clone()),
+                };
                 let now = call.require::<dyn Clock>()?.now();
                 password::store(tx, target, hash, now).await?;
                 retire_password(tx, target, now, session::REASON_PASSWORD, keep.as_deref()).await?;
@@ -148,14 +152,13 @@ pub(super) async fn retire_password(
     Ok(())
 }
 
-async fn verify_current(call: &Call<PasswordSet>, passwords: &Passwords) -> Result<()> {
+async fn verify_current(call: &Call<PasswordSet>, passwords: &Passwords) -> Result<String> {
     let Some(current) = &call.params().current else {
         return Err(KeelError::validation("auth.error.current_required").field("current"));
     };
     passwords
-        .verify(&call.principal().login, current, call.db())
-        .await?;
-    Ok(())
+        .current(call.principal().id, current, call.db())
+        .await
 }
 
 async fn login_of<P>(call: &Call<P>, id: Id) -> Result<String> {
@@ -232,7 +235,6 @@ pub fn login(state: Arc<State>, lockout: Arc<Lockout>) -> FunctionDef {
                     }
                 };
                 let principal = login_principal(&call, id, credentials).await?;
-                standing::admit(call.tx()?, principal.id).await?;
                 if totp::confirmed(call.db(), principal.id).await?.is_some() {
                     let challenge =
                         totp::challenge::create(call.tx()?, principal.id, client, now).await?;

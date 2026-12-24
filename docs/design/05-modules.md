@@ -665,9 +665,14 @@ function attribute ([06-host.md](06-host.md)).
   session the target holds or acts in, and for the caller's own password every such session but
   the current one and its delegated child; API tokens stay. Every change of a password, the reset
   included, also uses up the open second-factor challenges of the principal, so a sign-in started
-  with the old password does not finish, and reads the principal's `auth_password` row `FOR
-  UPDATE` first, while a sign-in reads it `FOR SHARE`, so a sign-in racing a change either sees the
-  new password or opens a session the change then revokes. A principal of an account out of
+  with the old password does not finish. No hash is computed under a lock: a change checks the
+  current password and hashes the new one first, then reads the principal's `auth_password` row
+  `FOR UPDATE` and refuses as for a wrong current password if the hash it checked is no longer
+  the stored one, and the reset confirms its token again under that lock; a sign-in checks the
+  password against the row read without a lock, then reads it `FOR SHARE` and refuses as for a
+  wrong password if the hash changed meanwhile, so a sign-in racing a change either sees the new
+  password or opens a session the change then revokes. Every path takes the password row first
+  and then the chain of accounts from the root down. A principal of an account out of
   service, itself or an ancestor `suspended` or `deleting`, signs in by no path and its sessions and
   tokens are refused on every request ([03-access.md](03-access.md)). A principal
   at or above `owner` is never mailed a link and `confirm` refuses one, so a mailbox is never

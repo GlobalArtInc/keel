@@ -1,0 +1,148 @@
+{
+  "keel": 1,
+  "name": "keel.limit.get",
+  "module": "keel",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "reseller",
+    "permission": "keel.account.manage"
+  },
+  "key": "account",
+  "params": {
+    "title": "LimitAccount",
+    "type": "object",
+    "properties": {
+      "account": {
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "level": "reseller",
+          "options": "keel.account.options"
+        }
+      }
+    },
+    "required": [
+      "account"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "AccountLimits",
+    "type": "object",
+    "properties": {
+      "account": {
+        "$ref": "#/$defs/Id"
+      },
+      "limits": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/AccountLimit"
+        }
+      }
+    },
+    "required": [
+      "account",
+      "limits"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "AccountLimit": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "own": {
+            "$ref": "#/$defs/AccountLimitOwn"
+          },
+          "effective": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "unlimited": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "unit",
+          "own",
+          "unlimited"
+        ]
+      },
+      "AccountLimitOwn": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "inherit"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "value"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "unlimited"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

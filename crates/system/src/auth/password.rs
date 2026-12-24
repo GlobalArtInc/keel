@@ -100,12 +100,27 @@ pub async fn store(db: &Db, principal: Id, hash: String, now: DateTime<Utc>) -> 
     Ok(())
 }
 
-pub async fn hold(db: &Db, principal: Id) -> Result<()> {
-    password::Entity::find_by_id(principal.to_string())
+pub async fn hold(db: &Db, principal: Id) -> Result<Option<String>> {
+    Ok(password::Entity::find_by_id(principal.to_string())
         .lock_exclusive()
         .one(db)
-        .await?;
-    Ok(())
+        .await?
+        .map(|row| row.hash))
+}
+
+async fn stored(db: &Db, principal: Id) -> Result<Option<String>> {
+    Ok(password::Entity::find_by_id(principal.to_string())
+        .one(db)
+        .await?
+        .map(|row| row.hash))
+}
+
+async fn shared(db: &Db, principal: Id) -> Result<Option<String>> {
+    Ok(password::Entity::find_by_id(principal.to_string())
+        .lock_shared()
+        .one(db)
+        .await?
+        .map(|row| row.hash))
 }
 
 impl Passwords {
@@ -149,17 +164,34 @@ impl Passwords {
             .get()
             .ok_or_else(|| KeelError::internal("auth.error.not_started"))?;
         let principal = principals.by_login(login, db).await?;
-        let stored = match &principal {
-            Some(principal) => password::Entity::find_by_id(principal.id.to_string())
-                .lock_shared()
-                .one(db)
-                .await?
-                .map(|row| row.hash),
+        let (id, hash) = self
+            .checked(principal.map(|principal| principal.id), password, db)
+            .await?;
+        if shared(db, id).await?.as_deref() != Some(hash.as_str()) {
+            return Err(credentials());
+        }
+        Ok(id)
+    }
+
+    pub async fn current(&self, principal: Id, password: &Secret, db: &Db) -> Result<String> {
+        self.checked(Some(principal), password, db)
+            .await
+            .map(|(_, hash)| hash)
+    }
+
+    async fn checked(
+        &self,
+        principal: Option<Id>,
+        password: &Secret,
+        db: &Db,
+    ) -> Result<(Id, String)> {
+        let found = match principal {
+            Some(id) => stored(db, id).await?,
             None => None,
         };
-        let (hash, id) = self.chosen(principal.map(|principal| principal.id), stored);
+        let (hash, id) = self.chosen(principal, found);
         match (self.check(&hash, password).await?, id) {
-            (true, Some(id)) => Ok(id),
+            (true, Some(id)) => Ok((id, hash)),
             _ => Err(credentials()),
         }
     }

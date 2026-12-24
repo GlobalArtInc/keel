@@ -235,6 +235,9 @@ impl Shared {
                 .col_expr(job::Column::StartedAt, Expr::value(None::<DateTime<Utc>>))
                 .col_expr(job::Column::FinishedAt, Expr::value(None::<DateTime<Utc>>))
                 .col_expr(job::Column::ErrorJson, Expr::value(None::<Value>)),
+            Outcome::Resumed => update
+                .col_expr(job::Column::FinishedAt, Expr::value(None::<DateTime<Utc>>))
+                .col_expr(job::Column::ErrorJson, Expr::value(None::<Value>)),
             Outcome::Result { value, file } => update
                 .col_expr(job::Column::FinishedAt, Expr::value(Some(now)))
                 .col_expr(job::Column::ResultJson, Expr::value(Some(value)))
@@ -266,6 +269,7 @@ impl Shared {
 pub enum Outcome {
     Started,
     Requeued,
+    Resumed,
     Result {
         value: Value,
         file: Option<DownloadFile>,

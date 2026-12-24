@@ -34,11 +34,12 @@ mod tests {
             .into_iter()
             .map(|migration| migration.name)
             .collect();
-        assert_eq!(names.len(), 4, "{names:?}");
+        assert_eq!(names.len(), 5, "{names:?}");
         assert!(names[0].contains("CreateKernelTables"), "{names:?}");
         assert!(names[1].contains("InsertRootAccount"), "{names:?}");
         assert!(names[2].contains("AddOutboxInstance"), "{names:?}");
         assert!(names[3].contains("RetireLicenseModule"), "{names:?}");
+        assert!(names[4].contains("AddAccountSuspendedAt"), "{names:?}");
     }
 
     #[test]

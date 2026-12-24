@@ -14,7 +14,7 @@ use super::entity::product;
 use super::functions::scopes_of;
 use super::identity::{link_behind, reached};
 use super::on_behalf::{foreign_origin, names_peer, not_reached, parse};
-use crate::auth::api::{PEER_TOKEN_PREFIX, token_hash};
+use crate::auth::api::{PEER_TOKEN_PREFIX, stands, token_hash};
 
 pub const ERROR_PRINCIPAL: &str = "peer.error.principal";
 
@@ -138,6 +138,9 @@ impl OnBehalf for PeerAuthenticator {
         };
         if !self.reached(&instance, &principal, db).await? {
             return Err(not_reached(&customer));
+        }
+        if !stands(db, principal.id).await? {
+            return Err(unauthenticated());
         }
         principal.via = Via::Peer(*link);
         principal.scope = Scope::Peer(scope.clone());

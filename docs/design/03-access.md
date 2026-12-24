@@ -354,9 +354,10 @@ sees only its own account and a reseller its subtree. The kernel reserves `kind 
 the root and refuses it on create and update (`keel.account.error.kind_reserved`); the root
 row cannot be changed (`keel.account.error.root_immutable`), and an account cannot be moved
 under itself or one of its descendants (`keel.account.error.parent_cycle`). Moving an account
-rewrites the `path` of its whole subtree. The union of the enabled bundles' `account_kinds` is
-not yet enforced on create: at M0 any identifier other than `system` is accepted, and the check
-arrives with the first bundle that declares a kind other than `user`. An account carries no name,
+rewrites the `path` of its whole subtree, locking the rows from the top down, by the length of the
+path and then the id, the order every reader of a chain takes. The union of the enabled bundles'
+`account_kinds` is not yet enforced on create: at M0 any identifier other than `system` is
+accepted, and the check arrives with the first bundle that declares a kind other than `user`. An account carries no name,
 so `keel.account.renamed` is not emitted and `AccountLifecycle`'s `on_rename` keeps no caller.
 
 ## Principals
@@ -608,23 +609,51 @@ the walk goes on.
 
 An account is out of service while it or any of its ancestors by `path` is `suspended` or
 `deleting`; suspension does not cascade to the rows of the subtree, the state of the chain is read
-when it matters. The `auth` module refuses every way of opening a session for a principal of such
-an account, `auth.login`, `auth.totp.verify` (also when the account was suspended between the
-password and the code), `auth.key.redeem`, and also `auth.password.reset.confirm`, with `403
-auth.error.account_inactive`, only after the password, the challenge, the key or the reset token
-was found right, so a wrong password answers `auth.error.credentials` as before and the answer
-does not tell whether a login exists. Its authenticator checks the chain on every request, in the
-same statement that resolves the session or the API token, so live sessions and tokens of such an
-account stop at once and work again after `resume`; the SSE event stream and the function streams
-check their credential again at every keep-alive through the same authenticator and close. A
-delegated session is checked on its parent, the one who entered: an administrator or a reseller
-enters a user of a suspended account with `auth.su` and works there, while a delegated session of a
-reseller whose own account is out of service stops with its parent. The local socket, `keel ctl`
-with or without `--as`, does not go through `auth` and keeps working, which is how an account is
-resumed. `auth` contributes an `on_suspend` that revokes, with the reason `account_suspended`, the
-sessions of the principals of the account's subtree and the delegated sessions they act in, so a
-session from before the suspension does not come back with `resume`; the delegated sessions of
-actors outside the subtree stay. The tokens are not revoked and work again after `resume`.
+when it matters, and the chain always takes the account's own row as well, so an empty or damaged
+`path` still answers for the account itself. The `auth` module refuses every way of opening a
+session for a principal of such an account, `auth.login`, `auth.totp.verify` (also when the
+account was suspended between the password and the code), `auth.key.redeem`, and also
+`auth.password.reset.confirm`, with `403 auth.error.account_inactive`, only after the password,
+the challenge, the key or the reset token was found right, so a wrong password answers
+`auth.error.credentials` as before and the answer does not tell whether a login exists. A
+principal with a second factor learns it at the code, since `auth.login` reads the chain once,
+when the session opens. Opening a session reads the chain `FOR SHARE`, from the root down, so a
+suspension waits for a sign-in in flight or makes it wait. Its authenticator checks the chain on
+every request, in the same statement that resolves the session or the API token, so live sessions
+and tokens of such an account stop at once; the SSE event stream and the function streams check
+their credential again at every keep-alive through the same authenticator and close.
+`keel.account.suspend` also stores the moment of the suspension in `keel_account.suspended_at`, in
+the transaction that changes the state and after it locked the row, taking the later of the stored
+value and the clock; `resume` keeps it. A session counts only while it was created after the
+`suspended_at` of every account of its chain, so a session from before a suspension never comes
+back with `resume`, whether the cleanup below ran or not: a resume right after the suspend, a crash
+after the commit or a failing handler change nothing. The comparison is strict, so a session
+created at the very instant of a suspension, which with a stored precision of a microsecond means
+the same microsecond, does not survive it. API tokens carry no such moment and work again after
+`resume`. A delegated session is checked on its parent, the one who entered: an administrator or a
+reseller enters a user of a suspended account with `auth.su` and works there, while a delegated
+session of a reseller whose own account is out of service stops with its parent. The local socket,
+`keel ctl` with or without `--as`, does not go through `auth` and keeps working, which is how an
+account is resumed. `auth` contributes an `on_suspend` that revokes, with the reason
+`account_suspended`, the sessions of the principals of the account's subtree and the delegated
+sessions they act in; it is the cleanup of rows that already stopped counting, and the delegated
+sessions of actors outside the subtree stay. A call a peer makes on behalf of a customer whose
+account is out of service answers `401 keel.error.unauthenticated`, as a session of that account
+would ([07-ecosystem.md](07-ecosystem.md)).
+
+A task queued for an account out of service waits: the worker takes a queued job only while the
+account of the one who acts stands, which is the actor's for a job queued through `auth.su` or the
+local socket with `--as` and the principal's otherwise, so a job an administrator queues inside a
+suspended account, or about it from its own, runs as usual, while a job the customer queued, by
+itself or through a peer, waits for `resume` and nothing in the queue changes meanwhile. A job that
+already started finishes, also after a restart: recovery queues a resumable job again with its
+`started_at`, and a queued job with a `started_at` is taken whatever the state of the account, so
+an operation is never left half done. Deleting a suspended account is not held by its waiting jobs,
+since `task_job` holds no key to the account; they stay queued and never run once the account is
+gone. A webhook subscription whose principal belongs to an account out of service receives no
+event: the consumer skips it while it reads the outbox and moves its cursor on, so after `resume`
+the subscription receives the events from then on and those of the suspension are not sent later.
+Deliveries queued before the suspension are still sent.
 
 `keel.account.delete` is an action whose result is a task:
 

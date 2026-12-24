@@ -47,6 +47,8 @@ const PARENT_SCOPE: &str = "keel.account.error.parent_scope";
 const REMOVE_LIMITS: &str = "DELETE FROM keel_limit WHERE account_id = $1";
 const REMOVE_PRINCIPALS: &str = "DELETE FROM keel_principal WHERE account_id = $1";
 const REMOVE_ACCOUNT: &str = "DELETE FROM keel_account WHERE id = $1";
+const MARK_SUSPENDED: &str =
+    "UPDATE keel_account SET suspended_at = GREATEST(suspended_at, $2) WHERE id = $1";
 const REFERRING: &str = "SELECT CASE WHEN t.relnamespace = k.relnamespace THEN t.relname::text \
      ELSE n.nspname || '.' || t.relname END AS name, format('%I.%I', n.nspname, t.relname) AS target, \
      (SELECT quote_ident(a.attname) FROM unnest(c.conkey, c.confkey) AS u(own, theirs) \
@@ -801,14 +803,23 @@ async fn set_state<P>(
     current: &account::Model,
     to: AccountState,
 ) -> Result<()> {
+    let now = call.require::<dyn Clock>()?.now();
     account::ActiveModel {
         id: Set(current.id.clone()),
         state: Set(state_name(to).to_owned()),
-        updated_at: Set(call.require::<dyn Clock>()?.now()),
+        updated_at: Set(now),
         ..Default::default()
     }
     .update(tx)
     .await?;
+    if to == AccountState::Suspended {
+        tx.execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            MARK_SUSPENDED,
+            [current.id.as_str().into(), now.into()],
+        ))
+        .await?;
+    }
     Ok(())
 }
 

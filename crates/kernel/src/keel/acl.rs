@@ -30,8 +30,10 @@ pub async fn move_descendants<C: ConnectionTrait>(
     let result = db
         .execute(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "UPDATE keel_account SET path = $1 || substr(path, $2) \
-             WHERE path LIKE $3 || '%' AND id <> $4",
+            "WITH moved AS (SELECT id FROM keel_account \
+             WHERE path LIKE $3 || '%' AND id <> $4 ORDER BY length(path), id FOR NO KEY UPDATE) \
+             UPDATE keel_account SET path = $1 || substr(path, $2) \
+             WHERE id IN (SELECT id FROM moved)",
             [
                 Value::from(new_path),
                 Value::from(cut),

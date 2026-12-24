@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel_sdk::serde_json;
 use keel_sdk::system::{AdvisoryLock, Caller, CallerOptions};
@@ -18,6 +19,13 @@ use super::sink::JobSink;
 pub const POLL: Duration = Duration::from_secs(1);
 pub const STOP_GRACE: Duration = Duration::from_secs(20);
 pub const CALLER_UNAVAILABLE: &str = "keel.error.caller_unavailable";
+const IN_SERVICE: &str = concat!(
+    "(\"task_job\".\"started_at\" IS NOT NULL OR EXISTS (SELECT 1 FROM keel_account own ",
+    "WHERE own.id = CASE WHEN (\"task_job\".\"principal_json\" -> 'actor' ->> 'via') IN ('su', 'socket') ",
+    "THEN (\"task_job\".\"principal_json\" -> 'actor' ->> 'accountId') ELSE \"task_job\".\"account_id\" END ",
+    "AND NOT EXISTS (SELECT 1 FROM keel_account up ",
+    "WHERE up.id = ANY(string_to_array(btrim(own.path, '/'), '/') || own.id) AND up.state <> 'active')))"
+);
 
 pub(super) struct Worker {
     shared: Arc<Shared>,
@@ -75,6 +83,7 @@ impl Worker {
             .collect();
         let queued = job::Entity::find()
             .filter(job::Column::State.eq(TaskState::Queued.as_str()))
+            .filter(Expr::cust(IN_SERVICE))
             .order_by_asc(job::Column::CreatedAt)
             .order_by_asc(job::Column::Id)
             .all(&self.shared.db)
@@ -220,7 +229,7 @@ pub(super) async fn recover(shared: &Shared) -> Result<()> {
             continue;
         };
         let (to, outcome) = if row.resumable {
-            (TaskState::Queued, Outcome::Requeued)
+            (TaskState::Queued, Outcome::Resumed)
         } else if row.state == TaskState::Running.as_str() {
             (TaskState::Interrupted, Outcome::Error(interrupted()))
         } else {

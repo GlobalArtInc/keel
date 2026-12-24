@@ -352,6 +352,43 @@ async fn an_on_behalf_call_runs_as_the_customer_with_the_peer_as_actor() {
 }
 
 #[tokio::test]
+async fn a_customer_of_an_account_out_of_service_is_refused_while_the_peer_itself_suspends_and_resumes_it()
+ {
+    let linking =
+        Linking::start(json!({ "scopes": ["keel.account.*"], "level": "admin", "onBehalf": true }))
+            .await;
+    let b = linking.b();
+    let account = b.principal(Who::A1).account_id;
+    sync(b, Who::A1, &linking.origin, "client-42").await;
+    let listed = linking
+        .as_customer("client-42", "keel.account.list", json!({}))
+        .await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    for (func, out) in [
+        ("keel.account.suspend", true),
+        ("keel.account.resume", false),
+    ] {
+        let switched = call_with(
+            linking.http(),
+            &linking.token,
+            func,
+            json!({ "id": account }),
+        )
+        .await;
+        assert_eq!(switched.status, 200, "{func}: {}", switched.body);
+        let customer = linking
+            .as_customer("client-42", "keel.account.list", json!({}))
+            .await;
+        if out {
+            refused(&customer, 401, "keel.error.unauthenticated");
+        } else {
+            assert_eq!(customer.status, 200, "{}", customer.body);
+        }
+    }
+    linking.finish().await;
+}
+
+#[tokio::test]
 async fn a_principal_created_by_hand_is_out_of_reach() {
     let linking = Linking::start(json!({
         "scopes": ["keel.account.*", "auth.key.issue"], "level": "admin", "onBehalf": true

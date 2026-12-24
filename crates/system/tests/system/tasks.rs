@@ -1222,3 +1222,101 @@ async fn the_task_descriptors_match_their_snapshots_and_the_menu_carries_the_nod
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }
+
+async fn switch(harness: &Harness, func: &str, account: Id) {
+    let reply = harness
+        .call(Who::Admin, func, json!({ "id": account }))
+        .await;
+    assert!(reply.data().is_some(), "{func}: {:?}", reply.error());
+}
+
+async fn spawn_as(harness: &Harness, principal: Principal) -> Id {
+    runner(harness)
+        .spawn(TaskSpec {
+            principal,
+            ..spec(harness, Who::A1, "probe.count", json!({}), "default")
+        })
+        .await
+        .expect("spawned")
+}
+
+#[tokio::test]
+async fn a_job_the_customer_queued_waits_for_resume_while_an_administrator_s_runs_and_the_account_still_deletes()
+ {
+    let harness = boot().await;
+    let account = harness.fixtures().accounts.a1;
+    let customer = harness.principal(Who::A1).clone();
+    let mut entered = customer.clone();
+    let mut actor = harness.principal(Who::Admin).clone();
+    actor.via = Via::Su;
+    entered.actor = Some(Box::new(actor));
+    switch(&harness, "keel.account.suspend", account).await;
+    let waiting = spawn_as(&harness, customer.clone()).await;
+    let delegated = spawn_as(&harness, entered).await;
+    let own = spawn_as(&harness, harness.principal(Who::Admin).clone()).await;
+    assert_eq!(wait_final(&harness, delegated).await, TaskState::Done);
+    assert_eq!(wait_final(&harness, own).await, TaskState::Done);
+    assert_eq!(column(&harness, waiting, "state").await, "queued");
+    switch(&harness, "keel.account.resume", account).await;
+    assert_eq!(wait_final(&harness, waiting).await, TaskState::Done);
+
+    switch(&harness, "keel.account.suspend", account).await;
+    let stranded = spawn_as(&harness, customer).await;
+    let deletion = harness
+        .call(Who::Admin, "keel.account.delete", json!({ "id": account }))
+        .await;
+    let task: Id = deletion
+        .data()
+        .and_then(|data| data["task"]["id"].as_str())
+        .and_then(|id| id.parse().ok())
+        .unwrap_or_else(|| panic!("a task was expected, got {:?}", deletion.envelope));
+    assert_eq!(wait_final(&harness, task).await, TaskState::Done);
+    let sentinel = spawn_as(&harness, harness.principal(Who::Admin).clone()).await;
+    assert_eq!(wait_final(&harness, sentinel).await, TaskState::Done);
+    assert_eq!(column(&harness, stranded, "state").await, "queued");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_job_that_began_before_a_suspension_finishes_after_a_restart() {
+    let dir = tempfile::tempdir().expect("a data directory");
+    let first = Harness::new()
+        .module(&MODULE)
+        .module(&PROBE)
+        .data_dir(dir.path())
+        .boot()
+        .await;
+    let account = first.fixtures().accounts.a1;
+    let begun = runner(&first)
+        .spawn(spec(
+            &first,
+            Who::A1,
+            "probe.paced",
+            json!({ "steps": 4, "pace": 50, "hold": 2 }),
+            "slow",
+        ))
+        .await
+        .expect("spawned");
+    wait_progress(&first, begun, 2).await;
+    let database = first.stop().await;
+    let suspended = database
+        .rows(&format!(
+            "UPDATE keel_account SET state = 'suspended' WHERE id = '{account}' RETURNING state"
+        ))
+        .await;
+    assert_eq!(suspended, ["suspended"]);
+
+    let second = Harness::new()
+        .module(&MODULE)
+        .module(&PROBE)
+        .data_dir(dir.path())
+        .database(database)
+        .boot()
+        .await;
+    assert_eq!(wait_final(&second, begun).await, TaskState::Done);
+    let fresh = spawn_as(&second, second.principal(Who::A1).clone()).await;
+    let sentinel = spawn_as(&second, second.principal(Who::Admin).clone()).await;
+    assert_eq!(wait_final(&second, sentinel).await, TaskState::Done);
+    assert_eq!(column(&second, fresh, "state").await, "queued");
+    second.finish().await;
+}

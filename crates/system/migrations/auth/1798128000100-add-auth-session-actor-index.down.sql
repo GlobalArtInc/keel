@@ -1,0 +1,1 @@
+DROP INDEX auth_session_actor_principal_id;

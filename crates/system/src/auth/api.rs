@@ -6,6 +6,7 @@ pub use super::mail::SETTING_SHELL_URL;
 pub use super::policy::SETTING_RATE_GUEST_PER_MINUTE;
 pub use super::retire::credentials as retire_credentials;
 pub use super::session::hash as token_hash;
+pub use super::standing::stands;
 pub use super::token::{PEER_TOKEN_PREFIX, generate_peer as peer_token, is_peer_token};
 
 pub const LOCAL_METHOD: &str = "local";

@@ -615,6 +615,45 @@ async fn a_subscription_receives_a_signed_delivery_for_a_matching_event_and_the_
 }
 
 #[tokio::test]
+async fn a_subscriber_of_an_account_out_of_service_receives_nothing_and_nothing_is_sent_after_resume()
+ {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    let account = harness.fixtures().accounts.a1;
+    subscribe(&harness, Who::A1, "a1", &listener.url("a1"), &[MASK_NOTES]).await;
+    subscribe(&harness, Who::A2, "a2", &listener.url("a2"), &[MASK_NOTES]).await;
+    let switch = |func: &'static str| {
+        let harness = &harness;
+        async move {
+            let reply = harness
+                .call(Who::Admin, func, json!({ "id": account }))
+                .await;
+            data(&reply);
+        }
+    };
+    switch("keel.account.suspend").await;
+    save(&harness, Who::A1).await;
+    save(&harness, Who::A2).await;
+    wait_until("the event of a2 arrives", || async {
+        !listener.received("a2").is_empty()
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    assert!(listener.received("a1").is_empty());
+    switch("keel.account.resume").await;
+    let later = save(&harness, Who::A1).await;
+    wait_until("the later event of a1 arrives", || async {
+        !listener.received("a1").is_empty()
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    let hits = listener.received("a1");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].event().data["id"], json!(later));
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn an_event_outside_the_masks_or_outside_the_subscribers_scope_creates_no_delivery() {
     let harness = boot().await;
     let listener = Listener::start().await;

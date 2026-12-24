@@ -7,7 +7,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::system::LimitSource;
 use keel_testkit::{Harness, Reply, Who, tokio};
 use keel_types::ErrorCode;
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use serde_json::json;
 
 const ITEMS: &str = "quota.items";
@@ -584,5 +584,176 @@ async fn limits_set_through_invoke_share_the_callers_transaction_and_roll_back_w
         .await;
     assert!(applied.data().is_some(), "{:?}", applied.error());
     assert_eq!(stored().await, [format!("{ITEMS} 1"), format!("{SEATS} 1")]);
+    harness.finish().await;
+}
+
+async fn lock_waits(harness: &Harness) -> usize {
+    harness
+        .database()
+        .rows(
+            "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .await[0]
+        .parse()
+        .expect("a count")
+}
+
+async fn while_held<F: Future<Output = Value>>(harness: &Harness, sql: &str, waiting: F) -> Value {
+    let held = harness.db().begin().await.expect("a transaction");
+    held.execute_unprepared(sql)
+        .await
+        .expect("the change is held");
+    let (answer, ()) = tokio::join!(waiting, async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while lock_waits(harness).await == 0 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the call never waited"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        held.commit().await.expect("the change commits");
+    });
+    answer
+}
+
+#[tokio::test]
+async fn keel_limit_set_waits_for_a_change_of_the_parent_and_holds_to_the_lowered_ceiling() {
+    let harness = Harness::new().module(&QUOTA).boot().await;
+    let accounts = harness.fixtures().accounts.clone();
+    store(&harness, accounts.reseller, json!(10)).await;
+    let lowered = format!(
+        "SELECT id FROM keel_account WHERE id = '{reseller}' FOR NO KEY UPDATE; \
+         UPDATE keel_limit SET value = '4' WHERE account_id = '{reseller}' AND key = '{ITEMS}'",
+        reseller = accounts.reseller
+    );
+    let answer = while_held(
+        &harness,
+        &lowered,
+        set(
+            &harness,
+            Who::Reseller,
+            accounts.a1,
+            ITEMS,
+            json!({ "value": 8 }),
+        ),
+    )
+    .await;
+    assert_eq!(
+        answer,
+        field(
+            "value",
+            "keel.limit.error.above_max",
+            json!({ "limit": ITEMS, "max": 4 })
+        )
+    );
+    assert!(
+        harness
+            .database()
+            .rows(&format!(
+                "SELECT key FROM keel_limit WHERE account_id = '{}'",
+                accounts.a1
+            ))
+            .await
+            .is_empty()
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn keel_limit_set_refuses_an_account_moved_while_it_waited() {
+    let harness = Harness::new().module(&QUOTA).boot().await;
+    let accounts = harness.fixtures().accounts.clone();
+    let moved = format!(
+        "UPDATE keel_account SET parent_id = '{unrelated}', \
+         path = (SELECT path FROM keel_account WHERE id = '{unrelated}') || id || '/' WHERE id = '{a1}'",
+        unrelated = accounts.unrelated,
+        a1 = accounts.a1
+    );
+    let answer = while_held(
+        &harness,
+        &moved,
+        set(
+            &harness,
+            Who::Admin,
+            accounts.a1,
+            ITEMS,
+            json!({ "value": 2 }),
+        ),
+    )
+    .await;
+    assert_eq!(
+        answer,
+        json!({ "code": "conflict", "key": "keel.limit.error.moved" })
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn keel_limit_set_takes_whole_numbers_up_to_the_largest_under_an_unlimited_parent_and_a_suspended_target()
+ {
+    let harness = Harness::new().module(&QUOTA).boot().await;
+    let accounts = harness.fixtures().accounts.clone();
+    store(&harness, accounts.reseller, Value::Null).await;
+    let suspended = harness
+        .call(
+            Who::Admin,
+            "keel.account.suspend",
+            json!({ "id": accounts.a2 }),
+        )
+        .await;
+    assert!(suspended.data().is_some(), "{:?}", suspended.error());
+    let value = |value: u64| json!({ "kind": "value", "value": value });
+    let cases = [
+        (
+            accounts.a1,
+            json!({ "unlimited": true }),
+            stored(json!({ "kind": "unlimited" }), Value::Null, Value::Null),
+        ),
+        (
+            accounts.a1,
+            json!({ "value": u64::MAX }),
+            stored(value(u64::MAX), json!(u64::MAX), Value::Null),
+        ),
+        (
+            accounts.a2,
+            json!({ "value": 2 }),
+            stored(value(2), json!(2), Value::Null),
+        ),
+    ];
+    for (account, choice, expected) in cases {
+        assert_eq!(
+            set(&harness, Who::Reseller, account, ITEMS, choice.clone()).await,
+            expected,
+            "{choice}"
+        );
+    }
+    for wrong in [json!(-1), json!(1.5), json!("3")] {
+        let refused = harness
+            .call(
+                Who::Reseller,
+                "keel.limit.set",
+                json!({ "account": accounts.a1, "key": ITEMS, "value": wrong }),
+            )
+            .await;
+        let error = refused
+            .error()
+            .unwrap_or_else(|| panic!("{wrong} was taken: {:?}", refused.data()));
+        assert_eq!(error.code, ErrorCode::Validation, "{wrong}: {error:?}");
+        assert!(
+            error.fields.iter().any(|field| field.path == "value"),
+            "{wrong}: {error:?}"
+        );
+    }
+    assert_eq!(
+        harness
+            .database()
+            .rows(&format!(
+                "SELECT value::text FROM keel_limit WHERE account_id = '{}' AND key = '{ITEMS}'",
+                accounts.a1
+            ))
+            .await,
+        [u64::MAX.to_string()]
+    );
     harness.finish().await;
 }
