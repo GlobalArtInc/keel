@@ -231,8 +231,7 @@
         "function": "dns.record.delete",
         "confirm": {
           "destructive": true,
-          "items": "name",
-          "input": "count"
+          "items": "name"
         }
       }
     ],

@@ -305,7 +305,7 @@ pub(crate) fn list() -> FunctionDef {
                     .confirm_with(ConfirmDetails {
                         destructive: true,
                         items: Some("name".to_owned()),
-                        input: Some(ConfirmInput::Count),
+                        input: None,
                     }),
             )
             .row_actions(["edit", "delete"])
