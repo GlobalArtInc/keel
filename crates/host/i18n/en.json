@@ -5,8 +5,8 @@
       "exec_failed": "The program allowed on the host failed: {detail}",
       "frame": "The host agent and the kernel did not understand each other: {detail}",
       "io": "The host could not read or write a file: {detail}",
-      "not_started": "The host module has not started yet",
       "not_found": "The host has no such resource: {detail}",
+      "not_started": "The host module has not started yet",
       "policy": "The host policy does not allow this operation: {detail}",
       "reload_failed": "The service did not accept the new configuration and was reloaded with the previous one: {detail}",
       "render_failed": "The configuration template could not be rendered: {detail}",
@@ -23,6 +23,9 @@
       "memory": "Memory",
       "month": {
         "1": "Jan",
+        "10": "Oct",
+        "11": "Nov",
+        "12": "Dec",
         "2": "Feb",
         "3": "Mar",
         "4": "Apr",
@@ -30,10 +33,7 @@
         "6": "Jun",
         "7": "Jul",
         "8": "Aug",
-        "9": "Sep",
-        "10": "Oct",
-        "11": "Nov",
-        "12": "Dec"
+        "9": "Sep"
       },
       "processes": "Processes",
       "summary": {
@@ -55,9 +55,9 @@
       },
       "unit": {
         "b": "B",
+        "gib": "GiB",
         "kib": "KiB",
         "mib": "MiB",
-        "gib": "GiB",
         "tib": "TiB"
       },
       "uptime": "Up"

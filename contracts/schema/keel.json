@@ -276,6 +276,15 @@
           "format": "uint32",
           "minimum": 0
         },
+        "dashboard_aside": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "views": {
           "type": "array",
           "items": {
@@ -609,6 +618,24 @@
         "headerless": {
           "type": "boolean"
         },
+        "aside": {
+          "type": "boolean"
+        },
+        "stacked": {
+          "type": "boolean"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "row_action": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "hidden": {
           "type": "boolean"
         },
@@ -866,6 +893,9 @@
           "items": {
             "$ref": "#/$defs/ColumnLink"
           }
+        },
+        "relative": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1094,6 +1124,15 @@
           ],
           "format": "uint32",
           "minimum": 0
+        },
+        "aside": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

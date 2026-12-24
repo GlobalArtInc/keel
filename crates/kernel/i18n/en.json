@@ -456,21 +456,21 @@
         "empty": "Every card is hidden",
         "open": "Open {title}",
         "range": {
+          "month": "30 days",
           "today": "Today",
-          "week": "Week",
-          "month": "30 days"
+          "week": "Week"
         },
         "range_label": "Period",
         "refresh": {
-          "title": "Refresh",
-          "off": "Do not refresh",
           "every": "Every {seconds} seconds",
+          "off": "Do not refresh",
           "s10": "Every 10 seconds",
           "s30": "Every 30 seconds",
-          "s60": "Every minute",
           "s300": "Every 5 minutes",
+          "s3600": "Every hour",
+          "s60": "Every minute",
           "s900": "Every 15 minutes",
-          "s3600": "Every hour"
+          "title": "Refresh"
         },
         "restore": "Show all hidden cards",
         "settings": "Home settings",
