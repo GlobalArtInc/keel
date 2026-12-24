@@ -9,11 +9,7 @@ import {
 } from '@globalart/keel/forms';
 import type { Control, Descriptor } from '@globalart/keel/meta';
 import { KeelMockClient } from '@globalart/keel/testing';
-import {
-  PhxDatetimeFieldComponent,
-  PhxInputComponent,
-  providePhoenixIcons,
-} from '@globalart/phoenix-ui';
+import { PhxDatetimeFieldComponent, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { By } from '@angular/platform-browser';
 
 const MESSAGES = {
@@ -192,19 +188,75 @@ describe('keel-field', () => {
     }
   });
 
-  it('a hint and a placeholder come from the keys x-ui names', async () => {
+  it('the help is text beside the control that is tied to it, with no question mark and no popover', async () => {
     const fixture = await render(
       fieldOf({
         type: 'string',
         'x-ui': { help: 'demo.note.value.hint', placeholder: 'demo.note.value.placeholder' },
       }),
     );
-    expect(
-      element(fixture).querySelector('phx-field-hint .anchor')?.getAttribute('aria-label'),
-    ).toBe('Help');
-    expect(element(fixture).querySelector('phx-input input')?.getAttribute('placeholder')).toBe(
-      'Type here',
+    const help = element(fixture).querySelector('.help');
+    expect(help?.textContent).toBe('How the value is used');
+    expect(element(fixture).querySelector('phx-field-hint')).toBeNull();
+    const input = element(fixture).querySelector('phx-input input');
+    expect(input?.getAttribute('placeholder')).toBe('Type here');
+    expect(input?.getAttribute('aria-describedby')).toBe(help?.id);
+  });
+
+  it('the help stays tied to the control next to the message of an error', async () => {
+    const field = fieldOf({ type: 'string', 'x-ui': { help: 'demo.note.value.hint' } }, {}, true);
+    const fixture = await render(field);
+    const input = (): Element | null => element(fixture).querySelector('phx-input input');
+    const settle = async (): Promise<void> => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    };
+    const helpId = element(fixture).querySelector('.help')?.id ?? '';
+    expect(input()?.getAttribute('aria-describedby')).toBe(helpId);
+
+    field.control.markAsTouched();
+    await settle();
+    const described = input()?.getAttribute('aria-describedby')?.split(' ') ?? [];
+    expect(described).toHaveLength(2);
+    expect(described).toContain(helpId);
+    const errorId = described.find((id) => id !== helpId) ?? '';
+    expect(element(fixture).querySelector(`phx-field-error[id="${errorId}"]`)).not.toBeNull();
+  });
+
+  it('the help of a field that draws its own caption stands in the same place and is tied to the control', async () => {
+    const fixture = await render(
+      fieldOf({ type: 'boolean', 'x-ui': { help: 'demo.note.value.hint' } }),
     );
+    const help = element(fixture).querySelector('.cell > .help');
+    expect(help?.textContent).toBe('How the value is used');
+    expect(
+      element(fixture).querySelector('phx-toggle input')?.getAttribute('aria-describedby'),
+    ).toBe(help?.id);
+    expect(element(fixture).querySelector('phx-field-hint')).toBeNull();
+  });
+
+  it('the help of a transfer list is tied to the list itself', async () => {
+    const fixture = await render(
+      fieldOf({
+        type: 'array',
+        items: { type: 'string', enum: ['dns', 'mail', 'web'] },
+        'x-ui': { control: 'transfer', help: 'demo.note.value.hint' },
+      }),
+    );
+    const help = element(fixture).querySelector('.cell > .help');
+    expect(help?.textContent).toBe('How the value is used');
+    expect(
+      element(fixture).querySelector('phx-transfer-list')?.getAttribute('aria-describedby'),
+    ).toBe(help?.id);
+  });
+
+  it('a field without help has no help text and no tie to it', async () => {
+    const fixture = await render(fieldOf({ type: 'string' }));
+    expect(element(fixture).querySelector('.help')).toBeNull();
+    expect(
+      element(fixture).querySelector('phx-input input')?.hasAttribute('aria-describedby'),
+    ).toBe(false);
   });
 
   it('a textarea is a multiline input three lines high that keeps the limit of the schema', async () => {
@@ -229,25 +281,21 @@ describe('keel-field', () => {
       throw new Error('the synthetic descriptor has no field value');
     }
     const fixture = await render(field);
-    const hint = (): string | null =>
-      fixture.debugElement.query(By.directive(PhxInputComponent)).componentInstance.hint();
-    expect(hint()).toBe('Default 10');
+    const help = (): string | null => element(fixture).querySelector('.help')?.textContent ?? null;
+    expect(help()).toBe('Default 10');
 
     applyAnswer(form, { values: { note: 'In use: 3' } });
     fixture.detectChanges();
-    expect(hint()).toBe('In use: 3');
+    expect(help()).toBe('In use: 3');
 
     applyAnswer(form, { values: { note: '' } });
     fixture.detectChanges();
-    expect(hint()).toBe('How the value is used');
+    expect(help()).toBe('How the value is used');
 
     applyAnswer(form, { values: { note: '<img src=x onerror=alert(1)>' } });
     fixture.detectChanges();
-    element(fixture).querySelector<HTMLButtonElement>('phx-field-hint .anchor')?.click();
-    fixture.detectChanges();
-    const shown = document.querySelector('.hint__text');
-    expect(shown?.textContent).toBe('<img src=x onerror=alert(1)>');
-    expect(shown?.children).toHaveLength(0);
+    expect(help()).toBe('<img src=x onerror=alert(1)>');
+    expect(element(fixture).querySelector('.help')?.children).toHaveLength(0);
   });
 
   it('a hint with checkBy follows the value of its source field and falls back to the general hint', async () => {
@@ -272,10 +320,10 @@ describe('keel-field', () => {
       throw new Error('the synthetic descriptor has no field value');
     }
     const fixture = await render(field);
-    expect(fixture.componentInstance['hint']()).toBe('IPv4 address only');
+    expect(fixture.componentInstance['help']()).toBe('IPv4 address only');
     form.group.controls['type'].setValue('MX');
     fixture.detectChanges();
-    expect(fixture.componentInstance['hint']()).toBe('How the value is used');
+    expect(fixture.componentInstance['help']()).toBe('How the value is used');
   });
 
   it('a required field marks its row and a plain one does not', async () => {

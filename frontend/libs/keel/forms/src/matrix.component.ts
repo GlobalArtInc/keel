@@ -12,7 +12,6 @@ import {
   PHX_LABELS,
   PhxCheckboxComponent,
   PhxFieldErrorComponent,
-  PhxFieldHintComponent,
   PhxSearchbarComponent,
   PhxTooltipDirective,
 } from '@globalart/phoenix-ui';
@@ -43,7 +42,6 @@ interface MatrixLine {
   imports: [
     PhxCheckboxComponent,
     PhxFieldErrorComponent,
-    PhxFieldHintComponent,
     PhxSearchbarComponent,
     PhxTooltipDirective,
   ],
@@ -107,9 +105,6 @@ interface MatrixLine {
         <phx-field-error [text]="error" />
       }
     </div>
-    @if (hint(); as hint) {
-      <phx-field-hint class="hint" [text]="hint" />
-    }
   `,
   styles: `
     :host {
@@ -190,10 +185,6 @@ interface MatrixLine {
       color: var(--phx-ink-muted);
       text-align: center;
     }
-    .hint {
-      flex-shrink: 0;
-      margin: 2px 0 0 8px;
-    }
     @media (max-width: 640px) {
       :host {
         flex-direction: column;
@@ -201,9 +192,6 @@ interface MatrixLine {
       }
       .box {
         align-self: stretch;
-      }
-      .hint {
-        margin: 0;
       }
       .head,
       .row {
@@ -250,7 +238,6 @@ export class KeelMatrixComponent {
   readonly errors = input<Record<string, MatrixRowError>>({});
   readonly disabled = input(false);
   readonly loading = input(false);
-  readonly hint = input<string | null>(null);
   readonly error = input<string | null>(null);
   readonly valueChange = output<MatrixRow[]>();
 

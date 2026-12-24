@@ -261,6 +261,7 @@ const ROW_GAP = '28px';
 const MIN_ROW_GAP = 20;
 const MIN_TAB_OFFSET = 16;
 const CONTROL_MAX = 640;
+const TEXTAREA_MIN = 68;
 const WIDTH_TOLERANCE = 4;
 
 function tabPage(root: HTMLElement): HTMLElement {
@@ -275,12 +276,12 @@ function rowsOf(page: HTMLElement): HTMLElement[] {
   return [...page.querySelectorAll<HTMLElement>(':scope > keel-field')];
 }
 
-function rowOf(field: HTMLElement): HTMLElement {
-  const row = field.querySelector<HTMLElement>('phx-form-row');
-  if (row === null) {
-    throw new Error('no form row');
+function controlOf(field: HTMLElement): HTMLElement {
+  const control = field.querySelector<HTMLElement>('.cell__control');
+  if (control === null) {
+    throw new Error('no control');
   }
-  return row;
+  return control;
 }
 
 function tabStrip(root: HTMLElement): HTMLElement {
@@ -335,8 +336,8 @@ export const TabsLayout: Story = {
       throw new Error('no form sheet');
     }
     await expect(sheet.getBoundingClientRect().width).toBeGreaterThan(CONTROL_MAX);
-    const simple = rowOf(first);
-    const wide = rowOf(second);
+    const simple = controlOf(first);
+    const wide = controlOf(second);
     await expect(simple.getBoundingClientRect().width).toBeLessThanOrEqual(
       CONTROL_MAX + WIDTH_TOLERANCE,
     );
@@ -416,9 +417,161 @@ export const MultilineAndHelpFromData: Story = {
     await waitFor(() => expect(canvasElement.querySelector('phx-input textarea')).not.toBeNull());
     const textarea = canvasElement.querySelector<HTMLTextAreaElement>('phx-input textarea');
     await expect(textarea?.rows).toBe(3);
-    canvasElement.querySelector<HTMLButtonElement>('phx-field-hint .anchor')?.click();
     await waitFor(() =>
-      expect(document.querySelector('.hint__text')?.textContent).toBe('Default 10'),
+      expect(canvasElement.querySelector('.help')?.textContent).toBe('Default 10'),
+    );
+    await expect(canvasElement.querySelector('phx-field-hint')).toBeNull();
+    await expect(textarea?.getBoundingClientRect().height).toBeGreaterThanOrEqual(TEXTAREA_MIN);
+  },
+};
+
+const HELP_FORM: Descriptor = {
+  keel: 1,
+  name: 'demo.account.create',
+  module: 'demo',
+  kind: 'form',
+  mode: 'write',
+  access: { level: 'admin' },
+  params: {
+    type: 'object',
+    properties: {
+      login: { type: 'string', minLength: 1, 'x-ui': { help: 'demo.account.login.help' } },
+      name: { type: 'string' },
+      email: { type: 'string', 'x-ui': { help: 'demo.account.email.help' } },
+      comment: {
+        type: 'string',
+        'x-ui': { control: 'textarea', help: 'demo.account.comment.help' },
+      },
+      note: { type: 'string', 'x-ui': { control: 'textarea' } },
+      password: {
+        type: 'string',
+        'x-keel': { secret: true },
+        'x-ui': { generate: true, help: 'demo.account.password.help' },
+      },
+      mail_link: { type: 'boolean', 'x-ui': { help: 'demo.account.mail_link.help' } },
+    },
+    required: ['login', 'password'],
+  },
+  result: { type: 'object' },
+  ui: {
+    title: 'demo.account.create.title',
+    pages: [
+      {
+        id: 'main',
+        fields: ['login', 'name', 'email', 'comment', 'note', 'password', 'mail_link'],
+      },
+    ],
+  },
+};
+
+const HELP_MESSAGES = {
+  demo: {
+    account: {
+      login: 'Login',
+      'login.help':
+        'Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to 32',
+      name: 'Name',
+      email: 'Email',
+      'email.help': 'Set by an administrator, it counts as confirmed',
+      comment: 'Comment',
+      'comment.help':
+        'Shown to administrators only. Describe why the account exists, who asked for it and when it should be reviewed or removed; the text is kept with the account and never sent to the user.',
+      note: 'Note',
+      password: 'Password',
+      'password.help': 'Generated; copy it now, the panel shows it only once',
+      mail_link: 'Mail a link',
+      'mail_link.help': 'Sends a link valid for 60 minutes to the email above',
+      create: { title: 'New user' },
+    },
+  },
+};
+
+const HELP_WIDE = 880;
+
+function helpForm(): KeelForm {
+  return buildForm(HELP_FORM, {
+    values: { login: '', email: '', note: 'One line', password: 'kV7r-p2Qx-9mTz-LwE4' },
+  });
+}
+
+function helpOf(root: HTMLElement, name: string): HTMLElement {
+  const help = root.querySelector<HTMLElement>(`[data-field="${name}"] .help`);
+  if (help === null) {
+    throw new Error(`no help of ${name}`);
+  }
+  return help;
+}
+
+export const HelpBesideTheControl: Story = {
+  decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS, messages: HELP_MESSAGES })],
+  render: () => ({
+    props: { form: helpForm() },
+    template: '<keel-form [form]="form" />',
+  }),
+  play: async ({ canvasElement }) => {
+    await waitFor(() => expect(canvasElement.querySelector('keel-field .help')).not.toBeNull());
+    await expect(canvasElement.querySelector('phx-field-hint')).toBeNull();
+    const wide = canvasElement.querySelector<HTMLElement>('keel-page')?.clientWidth ?? 0;
+    const login = canvasElement.querySelector<HTMLElement>('[data-field="login"] .cell__control');
+    const help = helpOf(canvasElement, 'login');
+    const input = canvasElement.querySelector<HTMLElement>('[data-field="login"] phx-input input');
+    await expect(input?.getAttribute('aria-describedby')).toBe(help.id);
+    if (wide >= HELP_WIDE) {
+      await expect(help.getBoundingClientRect().left).toBeGreaterThan(
+        login?.getBoundingClientRect().right ?? 0,
+      );
+    } else {
+      await expect(help.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        login?.getBoundingClientRect().bottom ?? 0,
+      );
+    }
+    const plain = canvasElement.querySelector<HTMLElement>('[data-field="name"] .cell__control');
+    await expect(plain?.getBoundingClientRect().width).toBeCloseTo(
+      login?.getBoundingClientRect().width ?? 0,
+      0,
+    );
+    await expect(plain?.getBoundingClientRect().right).toBeCloseTo(
+      login?.getBoundingClientRect().right ?? 0,
+      0,
+    );
+    for (const name of ['comment', 'note']) {
+      const area = canvasElement.querySelector<HTMLElement>(`[data-field="${name}"] textarea`);
+      await expect(area?.getBoundingClientRect().height).toBeGreaterThanOrEqual(TEXTAREA_MIN);
+    }
+    const name = canvasElement.querySelector<HTMLInputElement>('[data-field="name"] input');
+    name?.focus();
+    input?.focus();
+    input?.blur();
+    await waitFor(() =>
+      expect(
+        canvasElement.querySelector('[data-field="login"] phx-field-error')?.textContent,
+      ).toContain('This field is required'),
+    );
+    await waitFor(() => {
+      const current = canvasElement.querySelector('[data-field="login"] phx-input input');
+      const ids = current?.getAttribute('aria-describedby')?.split(' ') ?? [];
+      expect(ids).toContain(helpOf(canvasElement, 'login').id);
+      expect(ids).toHaveLength(2);
+    });
+  },
+};
+
+export const HelpUnderTheControl: Story = {
+  decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS, messages: HELP_MESSAGES })],
+  render: () => ({
+    props: { form: helpForm() },
+    template: '<div style="width: 480px"><keel-form [form]="form" /></div>',
+  }),
+  play: async ({ canvasElement }) => {
+    await waitFor(() => expect(canvasElement.querySelector('keel-field .help')).not.toBeNull());
+    const control = canvasElement.querySelector<HTMLElement>('[data-field="email"] .cell__control');
+    const help = helpOf(canvasElement, 'email');
+    await expect(help.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      control?.getBoundingClientRect().bottom ?? 0,
+    );
+    await expect(help.getBoundingClientRect().left).toBeCloseTo(
+      control?.getBoundingClientRect().left ?? 0,
+      0,
     );
   },
 };

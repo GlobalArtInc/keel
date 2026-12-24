@@ -2391,10 +2391,10 @@ impl References<'_> {
             return;
         }
         let mut problems = Vec::new();
-        if matches!(action.role, ActionRole::Delete | ActionRole::Group) {
+        if action.role == ActionRole::Group {
             problems.push("it is a batch action");
         }
-        if !ui.row_actions.contains(&action.id) {
+        if action.role != ActionRole::Delete && !ui.row_actions.contains(&action.id) {
             problems.push("it is not a row action");
         }
         if !ui.columns.iter().any(|column| column.primary) {
@@ -4693,15 +4693,16 @@ mod tests {
         r.function(get("confirming.item.drop"))
             .function(list("confirming.item.fine", true, ActionRole::Button, true))
             .function(list(
-                "confirming.item.batch",
+                "confirming.item.removing",
                 true,
                 ActionRole::Delete,
-                true,
+                false,
             ))
+            .function(list("confirming.item.batch", true, ActionRole::Group, true))
             .function(list(
                 "confirming.item.bare",
                 false,
-                ActionRole::Button,
+                ActionRole::Delete,
                 true,
             ))
             .function(list(
@@ -4716,7 +4717,7 @@ mod tests {
     module!(CONFIRMING, "confirming", [], confirming_init);
 
     #[test]
-    fn a_confirmation_by_name_needs_a_row_action_and_a_primary_column() {
+    fn a_confirmation_by_name_needs_a_row_action_or_delete_and_a_primary_column() {
         let listed: Vec<String> = problems(&[&CONFIRMING], &[])
             .into_iter()
             .filter(|problem| problem.contains("asks for the name of the row"))

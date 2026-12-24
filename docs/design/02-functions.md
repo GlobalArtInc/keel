@@ -310,8 +310,8 @@ the kernel:
   more boolean properties and nothing else, and its `x-ui.implies` entries name another boolean
   property of the items; every field whose control is `textarea` is a string; every `x-ui.helpFrom`
   names a string member of the result of the `ui.read` function, which the form must have; an
-  action whose confirmation has `input: name` is a row action that is neither `delete` nor
-  `group` of a list with a primary column.
+  action whose confirmation has `input: name` is a row action or has the role `delete`, is not
+  `group`, and belongs to a list with a primary column.
 
 `keel-dev check` adds what needs the source: every function with a `key` is either `.owned()` or
 explicitly `.unowned()`, and module prefixes are respected; the subcommand arrives with the

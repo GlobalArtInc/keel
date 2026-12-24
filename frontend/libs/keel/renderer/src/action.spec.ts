@@ -244,6 +244,38 @@ describe('the action runner', () => {
     expect(dialogs()).toHaveLength(0);
   });
 
+  it('a delete confirmed by name asks for the name of one row and for the count of several', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'dns.zone.delete': ok({ deleted: 1 }) },
+    });
+    const service = await runner(client);
+    const named: Action = { ...action('delete'), confirm: { destructive: true, input: 'name' } };
+
+    const one = service.run({ descriptor: LIST, action: named, rows: [ZONES[0]] });
+    tick();
+    expect(dialog().querySelector('phx-input .frame__label')?.textContent?.trim()).toBe(
+      'Type a.org to confirm',
+    );
+    type('a.org');
+    confirmButton().click();
+    expect((await one)?.ok).toBe(true);
+    expect(client.calls[0].params).toEqual({ ids: ['z1'] });
+
+    const many = service.run({ descriptor: LIST, action: named, rows: ZONES });
+    tick();
+    expect(dialog().querySelector('phx-input .frame__label')?.textContent?.trim()).toBe(
+      'Type 2 to confirm',
+    );
+    type('a.org');
+    expect(confirmButton().disabled).toBe(true);
+    type('2');
+    confirmButton().click();
+    expect((await many)?.ok).toBe(true);
+    expect(client.calls[1].params).toEqual({ ids: ['z1', 'z2'] });
+  });
+
   it('confirm: true asks once and a refusal posts nothing', async () => {
     const client = new KeelMockClient({
       boot: BOOT,

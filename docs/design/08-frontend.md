@@ -176,6 +176,17 @@ select shows the label of its value. A form of one page is drawn without the col
 that page, and the simple controls of a page stop at 640 px (`--keel-form-control-max`) while the
 list, key-value, transfer and matrix controls keep the width of the sheet.
 
+The help of a field (`x-ui.help`, `x-ui.helpFrom`, the `checkBy` variant) is muted text of 14 px, plain
+text and never markup, with no question mark and no popover. When the form is 880 px wide or more,
+measured by the page container and not by the window, it stands in a third column to the right of
+the control, level with the first line of the control, and wraps there; the control column has the
+same width with and without help, so the right edges of the controls make one line. A control that
+keeps the width of the sheet gives up a column of `--keel-form-help-width` (260 px) only when it has
+help. Below that width the help goes under the control, at the full width of the control. A control
+that draws its own caption (the toggle, the transfer list, the matrix) has its help in the same place. The
+control is tied to the help with `aria-describedby`, next to the message of an error, which stays
+under the control.
+
 The control mapping is one table in `mapping.ts`, from the closed `control` enum onto phoenix
 components, with the schema deciding what the descriptor leaves open:
 
@@ -194,9 +205,9 @@ components, with the schema deciding what the descriptor leaves open:
 | `code` | `phx-code-editor` of `@globalart/phoenix-ui/code`, inside a `@defer (on immediate)` block so CodeMirror stays in its own lazy chunk | the language stays plain: the vocabulary has no attribute for it, and the configuration editor of `panel` is a custom view that sets its own |
 | `key_value` | `phx-key-value-field` | an object; the key pattern from `propertyNames.pattern`, the field keeping the control invalid while a key is empty, refused or repeated; an untouched map is submitted as `{}` |
 | `transfer` | `phx-transfer-list` | an array of ids, its items from the choices a recompute served, else from the options function of `x-keel.options` (the first page of 20, loaded once and searched locally), else from the `enum` of the items |
-| `matrix` | `keel-matrix`, built from `phx-checkbox`, `phx-searchbar`, `phx-field-hint` and the tokens of the theme | an array whose items are an object with one string property marked `x-ui.key` and one or more booleans; its rows from the choices a recompute served, else from the options function of `x-keel.options`, every page of it, with `hint` after the label muted and `locked` naming the boxes of that row that stay disabled and keep what the form holds; the value holds only the rows with a box set and the body sends the same; a property that has `x-ui.implies` sets what it names when it is set and is cleared when one it implies is cleared, a locked box never moving; the header carries the `<field>.title` key and the short label of each column (`<field>.<property>`, the full one `<field>.<property>.full` as the tooltip and the name of the box with the row's label); more than 200 rows put a filter above the table; at 640 px and below a row wraps, the name above and the boxes below with their short labels; an error at `field[i]` or `field[i].property` shows at the i-th row of the body |
+| `matrix` | `keel-matrix`, built from `phx-checkbox`, `phx-searchbar` and the tokens of the theme | an array whose items are an object with one string property marked `x-ui.key` and one or more booleans; its rows from the choices a recompute served, else from the options function of `x-keel.options`, every page of it, with `hint` after the label muted and `locked` naming the boxes of that row that stay disabled and keep what the form holds; the value holds only the rows with a box set and the body sends the same; a property that has `x-ui.implies` sets what it names when it is set and is cleared when one it implies is cleared, a locked box never moving; the header carries the `<field>.title` key and the short label of each column (`<field>.<property>`, the full one `<field>.<property>.full` as the tooltip and the name of the box with the row's label); more than 200 rows put a filter above the table; at 640 px and below a row wraps, the name above and the boxes below with their short labels; an error at `field[i]` or `field[i].property` shows at the i-th row of the body |
 | `tags` | `phx-tags-field` | |
-| `textarea` | `phx-input` with `multiline`, three rows high at the start and growing with the text | a string; the limits of the schema (`minLength`, `maxLength`, `pattern`) work as for the input |
+| `textarea` | `phx-input` with `multiline`, never lower than three rows, also with a short text, and growing with the text | a string; the limits of the schema (`minLength`, `maxLength`, `pattern`) work as for the input |
 | none | inferred | a `boolean` is a toggle; an `enum` or `x-keel.options` a select; an `integer` or `number` a `phx-number-field` with the bounds, `unlimited` for a nullable field; a `string` with `format: date` a date and with `format: date-time` a `phx-datetime-field` that shows the zone of the browser and keeps the value an RFC 3339 instant in UTC, null when empty; an array of strings the tags field; anything else an input |
 
 - Pages. `ui.page(...)` groups fields into pages or tabs; a page or a field may carry `show_if`,
@@ -211,7 +222,7 @@ components, with the schema deciding what the descriptor leaves open:
 - Once. A result field marked `once` is shown by the form the one time the call answers it, with
   a copy control, since no replay and no later read answers it again.
 - Help from data. A field whose `x-ui.helpFrom` names a string member of the answer of the `read`
-  function of the form takes its hint from that member, plain text and never markup; an empty or
+  function of the form takes its help from that member, plain text and never markup; an empty or
   missing member shows the static `help`, and a recompute that returns the member in its `values`
   changes the text, though no control holds the member.
 - Remote options. A field with `x-keel.options` names a `kind: options` function. The form calls it
@@ -286,7 +297,7 @@ read-only; the column order is bound to the preference `columns.<function>`, rea
 `{ order, hidden }`, the older `{ order }` form being read as before, a composition without
 `settings.pref.*` keeping the declared order; `actions` with a `role` from `new`, `edit`,
 `delete`, `group`, `button`, `child`, `external`, `export`, `upload`, `download`, `refresh`,
-`confirm` (plain or `{ destructive, items, input }`, `input` being `count` for the number of rows or `name` for the value of the primary column of the one row: the dialog names what to type, the button stays off until the typed text equals it, Enter before that sends nothing), `hidden_if`, `default`; `row_actions`; an
+`confirm` (plain or `{ destructive, items, input }`, `input` being `count` for the number of rows or `name` for the value of the primary column of the one row: the dialog names what to type, the button stays off until the typed text equals it, Enter before that sends nothing; an action with the role `delete` and `name` asks for the name when one row is selected and for the count when several are), `hidden_if`, `default`; `row_actions`; an
 `empty` state with its action; `invalidate_on` patterns that trigger a refetch when a matching
 `data.invalidate` event arrives. Column access is not decided in the browser: the descriptor is
 already projected under the principal by the server, so a column or action above the caller's level

@@ -50,6 +50,7 @@ import { unreachable } from './submit';
       flex-direction: column;
       gap: var(--phx-form-row-gap, 28px);
       min-width: 0;
+      container: keel-form / inline-size;
     }
     .note {
       display: flex;

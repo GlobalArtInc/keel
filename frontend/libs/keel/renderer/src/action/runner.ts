@@ -275,13 +275,15 @@ export class KeelActionRunner {
       if (items !== null) {
         options.items = rows.map((row) => String(row[items] ?? ''));
       }
-      if (confirm.input === 'count') {
+      const byCount =
+        confirm.input === 'count' ||
+        (confirm.input === 'name' && request.action.role === 'delete' && count !== 1);
+      if (byCount) {
         options.input = {
           label: this.i18n.t(CONFIRM_COUNT_KEY, { count }),
           expected: String(count),
         };
-      }
-      if (confirm.input === 'name') {
+      } else if (confirm.input === 'name') {
         const name = nameOf(request);
         options.input = {
           label: this.i18n.t(CONFIRM_NAME_KEY, { name }),
