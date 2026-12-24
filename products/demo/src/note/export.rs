@@ -148,6 +148,7 @@ mod tests {
             kind: "todo".into(),
             tags: vec!["shop".into(), "home".into()],
             due: Some(keel::sdk::chrono::NaiveDate::from_ymd_opt(2026, 9, 20).expect("a date")),
+            shares: json!([]),
             created_at: Default::default(),
             updated_at: Default::default(),
         };

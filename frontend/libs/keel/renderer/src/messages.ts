@@ -22,6 +22,7 @@ export const SCREEN_UNSUPPORTED_KEY = 'keel.screen.unsupported';
 export const CONFIRM_ONE_KEY = 'keel.confirm.one';
 export const CONFIRM_MANY_KEY = 'keel.confirm.many';
 export const CONFIRM_COUNT_KEY = 'keel.confirm.count';
+export const CONFIRM_NAME_KEY = 'keel.confirm.name';
 export const TRUE_KEY = 'keel.value.true';
 export const FALSE_KEY = 'keel.value.false';
 export const EMPTY_VALUE = '—';

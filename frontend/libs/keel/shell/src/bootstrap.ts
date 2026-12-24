@@ -1,14 +1,20 @@
 import { provideHttpClient, withFetch } from '@angular/common/http';
-import type { ApplicationRef, EnvironmentProviders, Provider } from '@angular/core';
+import {
+  inject,
+  type ApplicationRef,
+  type EnvironmentProviders,
+  type Provider,
+} from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { provideKeelClient } from '@globalart/keel/client';
 import { provideKeelWidgets, type KeelWidget } from '@globalart/keel/forms';
-import { KEEL_WORKSPACE } from '@globalart/keel/renderer';
+import { KEEL_SESSION_SWITCH, KEEL_WORKSPACE } from '@globalart/keel/renderer';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import type { LucideIcons } from 'lucide-angular';
 import { provideKeelLabels } from './labels';
 import { provideKeelProducts, type KeelProduct } from './products';
+import { KeelSu } from './rail/su';
 import { provideKeelRouter } from './routes';
 import { KeelShellComponent } from './shell';
 import { KeelWorkspace } from './workspace/workspace';
@@ -30,6 +36,13 @@ export function keelProviders(options: KeelShellOptions = {}): (Provider | Envir
     provideKeelProducts(options.products ?? []),
     provideKeelLabels(),
     { provide: KEEL_WORKSPACE, useExisting: KeelWorkspace },
+    {
+      provide: KEEL_SESSION_SWITCH,
+      useFactory: () => {
+        const su = inject(KeelSu);
+        return () => su.adopt();
+      },
+    },
   ];
 }
 

@@ -12,6 +12,7 @@ import {
   type Fetched,
 } from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope, Messages } from '@globalart/keel/meta';
+import { KeelActionRunner } from '@globalart/keel/renderer';
 import {
   KeelSu,
   LANG_PREF,
@@ -339,6 +340,35 @@ describe('the rail and the user menu', () => {
     expect(
       element.querySelector('phx-rail-item[data-rail="user"] button')?.getAttribute('aria-label'),
     ).toBe('owner');
+    expect(TestBed.inject(Router).url).toBe('/f/keel.principal.list');
+  });
+
+  it('a list action over auth.su takes the new session, reloads the boot data and goes home', async () => {
+    const client = new RailClient(
+      resellerBoot(),
+      [SU],
+      { [AUTH_SU]: ok({ principal: { id: ALICE, login: 'alice', level: 'user' } }) },
+      { [AUTH_SU]: delegatedBoot() },
+    );
+    const { harness, element } = await render(client);
+    expect(element.querySelector('[data-acting-as]')).toBeNull();
+    const principals: Descriptor = {
+      ...SU,
+      name: PRINCIPAL_LIST,
+      kind: 'list',
+      mode: 'read',
+      ui: { title: 'keel.principal.list.title' },
+    };
+    const outcome = await TestBed.inject(KeelActionRunner).run({
+      descriptor: principals,
+      action: { id: 'enter', role: 'button', function: AUTH_SU, params: { principal: '$id' } },
+      rows: [{ id: ALICE }],
+    });
+    await settle(harness);
+    await settle(harness);
+    expect(outcome?.ok).toBe(true);
+    expect(client.callsOf(AUTH_SU).map((call) => call.params)).toEqual([{ principal: ALICE }]);
+    expect(element.querySelector('[data-acting-as]')).not.toBeNull();
     expect(TestBed.inject(Router).url).toBe('/f/keel.principal.list');
   });
 

@@ -3,6 +3,7 @@ use keel::sdk::schemars::JsonSchema;
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::entity::prelude::*;
 use keel::sdk::serde::{Deserialize, Serialize};
+use keel::sdk::serde_json::json;
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -21,6 +22,9 @@ pub struct Model {
     pub kind: String,
     pub tags: Vec<String>,
     pub due: Option<Date>,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    pub shares: Json,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }

@@ -974,7 +974,8 @@
     "ConfirmInput": {
       "type": "string",
       "enum": [
-        "count"
+        "count",
+        "name"
       ]
     },
     "Context": {
@@ -1049,7 +1050,8 @@
         "tags",
         "key_value",
         "transfer",
-        "matrix"
+        "matrix",
+        "textarea"
       ]
     },
     "DashboardLayout": {
@@ -2813,6 +2815,12 @@
           "items": {
             "type": "string"
           }
+        },
+        "helpFrom": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

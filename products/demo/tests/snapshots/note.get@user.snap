@@ -67,11 +67,11 @@ info:
         ],
         "format": "date"
       },
-      "createdAt": {
+      "updatedAt": {
         "type": "string",
         "format": "date-time"
       },
-      "updatedAt": {
+      "createdAt": {
         "type": "string",
         "format": "date-time"
       }

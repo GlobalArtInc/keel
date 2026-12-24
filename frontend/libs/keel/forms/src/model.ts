@@ -53,6 +53,7 @@ export interface FormField {
   readonly name: string;
   readonly labelKey: string;
   readonly hintKey: string | null;
+  readonly help: Signal<string | null>;
   readonly checkHintKey: Signal<string | null>;
   readonly placeholderKey: string | null;
   readonly schema: JsonObject;
@@ -94,6 +95,7 @@ export interface KeelForm {
   readonly visiblePages: Signal<readonly FormPage[]>;
   readonly layout: Signal<FormLayout>;
   readonly values: Signal<Record<string, unknown>>;
+  readonly answer: WritableSignal<Record<string, unknown>>;
   readonly context: Signal<Context>;
   readonly widgets: readonly KeelWidget[];
   readonly client: KeelClient | null;
@@ -122,6 +124,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
     params: screenParams,
   };
   const values = signal<Record<string, unknown>>({});
+  const answer = signal<Record<string, unknown>>({ ...given });
   const client = options.client ?? null;
   const site: Site = {
     prefix: entityPrefix(descriptor.name),
@@ -131,6 +134,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
     conditions: descriptor.ui?.fields ?? {},
     context: computed(() => contextOf(values(), scope)),
     values,
+    answer,
     initial,
     client,
     scope: screenParams,
@@ -194,6 +198,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
     visiblePages,
     layout: computed(() => (visiblePages().length > 1 ? 'tabs' : 'section')),
     values: values.asReadonly(),
+    answer,
     context: site.context,
     widgets: options.widgets ?? [],
     client,
@@ -264,6 +269,7 @@ interface Site {
   conditions: Record<string, FieldUi>;
   context: Signal<Context>;
   values: Signal<Record<string, unknown>>;
+  answer: Signal<Record<string, unknown>>;
   initial: Record<string, unknown>;
   client: KeelClient | null;
   scope: Record<string, unknown>;
@@ -296,6 +302,7 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
     name,
     labelKey,
     hintKey: shape.ui.help ?? null,
+    help: computed(() => helpOf(shape.ui, site.answer())),
     checkHintKey: computed(() => checkHintKeyOf(labelKey, shape.keel, site)),
     placeholderKey: shape.ui.placeholder ?? null,
     schema: shape.schema,
@@ -312,6 +319,12 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
     required,
     readonly: computed(() => holds(own.readonly_if, site.context(), false)),
   };
+}
+
+function helpOf(ui: UiAttrs, answer: Record<string, unknown>): string | null {
+  const member = ui.helpFrom ?? null;
+  const served = member === null ? undefined : answer[member];
+  return typeof served === 'string' && served.trim() !== '' ? served : null;
 }
 
 function checkHintKeyOf(labelKey: string, keel: KeelAttrs, site: Site): string | null {

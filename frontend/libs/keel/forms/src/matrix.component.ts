@@ -90,10 +90,9 @@ interface MatrixLine {
                   [invalid]="invalidBox(line.key, column.name)"
                   [ariaLabel]="line.label + ', ' + column.full"
                   (change)="toggle(line, column.name, $event)"
-                />
-                <span class="cell__label" aria-hidden="true" (click)="flip(line, column.name)">{{
-                  column.short
-                }}</span>
+                >
+                  <span class="cell__label" aria-hidden="true">{{ column.short }}</span>
+                </phx-checkbox>
               </div>
             }
             @if (errors()[line.key]; as failure) {
@@ -175,6 +174,9 @@ interface MatrixLine {
       align-items: center;
       justify-content: center;
     }
+    .cell phx-checkbox {
+      margin-right: -10px;
+    }
     .cell__label {
       display: none;
     }
@@ -221,11 +223,14 @@ interface MatrixLine {
       }
       .cell {
         justify-content: flex-start;
-        gap: 6px;
         padding-bottom: 8px;
+      }
+      .cell phx-checkbox {
+        margin-right: 0;
       }
       .cell__label {
         display: inline;
+        margin-left: -2px;
         color: var(--phx-ink-muted);
         cursor: pointer;
       }
@@ -292,11 +297,5 @@ export class KeelMatrixComponent {
     this.valueChange.emit(
       setBox(this.value(), this.shape(), line.key, column, checked, [...line.locked]),
     );
-  }
-
-  protected flip(line: MatrixLine, column: string): void {
-    if (!this.disabled() && !line.locked.has(column)) {
-      this.toggle(line, column, !line.boxes[column]);
-    }
   }
 }

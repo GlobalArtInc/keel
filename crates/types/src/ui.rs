@@ -200,6 +200,7 @@ pub struct ConfirmDetails {
 #[serde(rename_all = "lowercase")]
 pub enum ConfirmInput {
     Count,
+    Name,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -315,7 +316,7 @@ mod tests {
         assert!(serde_json::from_value::<Tone>(json!("green")).is_err());
         assert!(serde_json::from_value::<Total>(json!("median")).is_err());
         assert!(serde_json::from_value::<ExportFormat>(json!("xml")).is_err());
-        assert!(serde_json::from_value::<ConfirmInput>(json!("name")).is_err());
+        assert!(serde_json::from_value::<ConfirmInput>(json!("title")).is_err());
         assert!(serde_json::from_value::<ScreenResult>(json!("reload")).is_err());
         assert!(serde_json::from_value::<ColumnFilter>(json!({ "values": ["a"] })).is_err());
         assert!(serde_json::from_value::<ChartType>(json!("doughnut")).is_err());
@@ -493,6 +494,13 @@ mod tests {
                 destructive: true,
                 items: Some("name".into()),
                 input: Some(ConfirmInput::Count)
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Confirm>(json!({ "input": "name" })).unwrap(),
+            Confirm::Detailed(ConfirmDetails {
+                input: Some(ConfirmInput::Name),
+                ..ConfirmDetails::default()
             })
         );
         assert_eq!(

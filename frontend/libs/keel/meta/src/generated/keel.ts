@@ -14,7 +14,7 @@ export type ActionRole =
   | 'download'
   | 'refresh';
 export type Confirm = boolean | ConfirmDetails;
-export type ConfirmInput = 'count';
+export type ConfirmInput = 'count' | 'name';
 export type Expr =
   | {
       eq: [string, unknown];
@@ -120,7 +120,8 @@ export type Control =
   | 'tags'
   | 'key_value'
   | 'transfer'
-  | 'matrix';
+  | 'matrix'
+  | 'textarea';
 export type Mode = 'read' | 'write';
 export type Idempotency = 'optional' | 'required';
 export type ScreenResult = 'redirect' | 'task' | 'download';
@@ -615,4 +616,5 @@ export interface UiAttrs {
   badge?: string | null;
   key?: boolean;
   implies?: string[];
+  helpFrom?: string | null;
 }

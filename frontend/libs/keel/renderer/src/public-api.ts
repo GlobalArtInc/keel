@@ -13,6 +13,7 @@ export {
   BACK_KEY,
   CONFIRM_COUNT_KEY,
   CONFIRM_MANY_KEY,
+  CONFIRM_NAME_KEY,
   CONFIRM_ONE_KEY,
   DONE_KEY,
   EMPTY_VALUE,
@@ -42,6 +43,7 @@ export { KeelStreamComponent } from './stream/stream.component';
 export {
   DEFAULT_KEY,
   KEEL_OPEN_EXTERNAL,
+  KEEL_SESSION_SWITCH,
   KeelActionRunner,
   ROW_PLACEHOLDER,
   bodyOf,
@@ -50,10 +52,17 @@ export {
   keyOf,
   labelKeyOf,
   lacksScreenParams,
+  nameOf,
   substitute,
   targetOf,
 } from './action/runner';
-export type { ActionOutcome, ActionRequest, OpenExternal, Row } from './action/runner';
+export type {
+  ActionOutcome,
+  ActionRequest,
+  OpenExternal,
+  Row,
+  SessionSwitch,
+} from './action/runner';
 export { KeelActionComponent, routeAction } from './action/action.component';
 export type { ActionState } from './action/action.component';
 export { KeelFormScreenComponent } from './form/form-screen.component';

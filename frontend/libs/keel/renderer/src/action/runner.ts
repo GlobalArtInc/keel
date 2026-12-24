@@ -2,6 +2,7 @@ import { DOCUMENT } from '@angular/common';
 import { Injectable, InjectionToken, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import {
+  AUTH_SU,
   KeelClient,
   KeelI18n,
   KeelRestart,
@@ -15,6 +16,7 @@ import { firstValueFrom } from 'rxjs';
 import {
   CONFIRM_COUNT_KEY,
   CONFIRM_MANY_KEY,
+  CONFIRM_NAME_KEY,
   CONFIRM_ONE_KEY,
   TARGET_KEY,
   describeError,
@@ -46,6 +48,10 @@ export const KEEL_OPEN_EXTERNAL = new InjectionToken<OpenExternal>('KEEL_OPEN_EX
     return (url: string) => view?.location.assign(url);
   },
 });
+
+export type SessionSwitch = () => Promise<void>;
+
+export const KEEL_SESSION_SWITCH = new InjectionToken<SessionSwitch>('KEEL_SESSION_SWITCH');
 
 const ADDRESS = /^https?:\/\//i;
 
@@ -81,6 +87,22 @@ export function labelKeyOf(descriptor: Descriptor, action: Action): string {
 
 function confirmKeyOf(descriptor: Descriptor, action: Action): string {
   return `${entityPrefix(descriptor.name)}.confirm.${action.id}`;
+}
+
+export function nameOf(request: ActionRequest): string {
+  const rows = request.rows ?? [];
+  const column = request.descriptor.ui?.columns?.find((candidate) => candidate.primary === true);
+  if (rows.length !== 1 || column === undefined) {
+    throw new TypeError(
+      `the action ${request.action.id} asks for a name but has no single row and primary column`,
+    );
+  }
+  const value = rows[0][column.key];
+  const name = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  if (name === '') {
+    throw new TypeError(`the row of the action ${request.action.id} has no name to type`);
+  }
+  return name;
 }
 
 export function idsOf(descriptor: Descriptor, rows: readonly Row[]): string[] {
@@ -172,6 +194,7 @@ export class KeelActionRunner {
   private readonly router = inject(Router);
   private readonly restart = inject(KeelRestart);
   private readonly openExternal = inject(KEEL_OPEN_EXTERNAL);
+  private readonly switchSession = inject(KEEL_SESSION_SWITCH, { optional: true });
 
   label(request: ActionRequest): string {
     return this.i18n.t(labelKeyOf(request.descriptor, request.action));
@@ -206,6 +229,9 @@ export class KeelActionRunner {
       return finished;
     }
     this.expectRestart(envelope);
+    if (func === AUTH_SU && this.switchSession !== null) {
+      await this.switchSession();
+    }
     if (request.action.role === 'external') {
       await this.open(envelope.data, label);
     }
@@ -253,6 +279,13 @@ export class KeelActionRunner {
         options.input = {
           label: this.i18n.t(CONFIRM_COUNT_KEY, { count }),
           expected: String(count),
+        };
+      }
+      if (confirm.input === 'name') {
+        const name = nameOf(request);
+        options.input = {
+          label: this.i18n.t(CONFIRM_NAME_KEY, { name }),
+          expected: name,
         };
       }
     }

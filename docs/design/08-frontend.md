@@ -155,7 +155,7 @@ The HTTP and SSE client.
 Turns the parameter schema and the `ui` block of a descriptor into an Angular reactive form on
 `phx-form-sheet`, `phx-form-section` and `phx-form-row` with phoenix fields: input, password with
 `generate`, select with remote options from a function, toggle, switcher, slider with `unlimited`,
-date, time, file, list field, code field, tags, transfer list, matrix. The `control` value from `x-ui` is a closed enum and
+date, time, file, list field, code field, tags, transfer list, matrix, multiline text. The `control` value from `x-ui` is a closed enum and
 maps to a component; `x-ui` attributes (`control`, `placeholder`, `help`, `order`, `unlimited`) are
 presentation only and may be ignored without breaking anything, while the `x-keel` attributes (`level`, `secret`,
 `once`, `check`, `options`) carry protocol semantics that the server enforces.
@@ -196,6 +196,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `transfer` | `phx-transfer-list` | an array of ids, its items from the choices a recompute served, else from the options function of `x-keel.options` (the first page of 20, loaded once and searched locally), else from the `enum` of the items |
 | `matrix` | `keel-matrix`, built from `phx-checkbox`, `phx-searchbar`, `phx-field-hint` and the tokens of the theme | an array whose items are an object with one string property marked `x-ui.key` and one or more booleans; its rows from the choices a recompute served, else from the options function of `x-keel.options`, every page of it, with `hint` after the label muted and `locked` naming the boxes of that row that stay disabled and keep what the form holds; the value holds only the rows with a box set and the body sends the same; a property that has `x-ui.implies` sets what it names when it is set and is cleared when one it implies is cleared, a locked box never moving; the header carries the `<field>.title` key and the short label of each column (`<field>.<property>`, the full one `<field>.<property>.full` as the tooltip and the name of the box with the row's label); more than 200 rows put a filter above the table; at 640 px and below a row wraps, the name above and the boxes below with their short labels; an error at `field[i]` or `field[i].property` shows at the i-th row of the body |
 | `tags` | `phx-tags-field` | |
+| `textarea` | `phx-input` with `multiline`, three rows high at the start and growing with the text | a string; the limits of the schema (`minLength`, `maxLength`, `pattern`) work as for the input |
 | none | inferred | a `boolean` is a toggle; an `enum` or `x-keel.options` a select; an `integer` or `number` a `phx-number-field` with the bounds, `unlimited` for a nullable field; a `string` with `format: date` a date and with `format: date-time` a `phx-datetime-field` that shows the zone of the browser and keeps the value an RFC 3339 instant in UTC, null when empty; an array of strings the tags field; anything else an input |
 
 - Pages. `ui.page(...)` groups fields into pages or tabs; a page or a field may carry `show_if`,
@@ -209,6 +210,10 @@ components, with the schema deciding what the descriptor leaves open:
   is set; the same flag masks the value in audit, logs and the support bundle.
 - Once. A result field marked `once` is shown by the form the one time the call answers it, with
   a copy control, since no replay and no later read answers it again.
+- Help from data. A field whose `x-ui.helpFrom` names a string member of the answer of the `read`
+  function of the form takes its hint from that member, plain text and never markup; an empty or
+  missing member shows the static `help`, and a recompute that returns the member in its `values`
+  changes the text, though no control holds the member.
 - Remote options. A field with `x-keel.options` names a `kind: options` function. The form calls it
   with `{ search, scope, limit, cursor }` and receives `{ data: [{ value, label, hint?, icon?,
   group?, locked? }], more }`, which is exactly the remote mode of `phx-select`. A submit the server answered
@@ -281,15 +286,13 @@ read-only; the column order is bound to the preference `columns.<function>`, rea
 `{ order, hidden }`, the older `{ order }` form being read as before, a composition without
 `settings.pref.*` keeping the declared order; `actions` with a `role` from `new`, `edit`,
 `delete`, `group`, `button`, `child`, `external`, `export`, `upload`, `download`, `refresh`,
-`confirm` (plain or `{ destructive, items, input }`), `hidden_if`, `default`; `row_actions`; an
-`empty` state, a title and nothing else when the action it names is in the panel of actions (a
-`new` action always is), a plain button when it is not, never an icon; `invalidate_on` patterns that
-trigger a refetch when a matching `data.invalidate` event arrives. Column access is not decided in
-the browser: the descriptor is already projected under the principal by the server, so a column or
-action above the caller's level never reaches the renderer. A list opened with a `search` screen
-parameter takes it as the search text of its table and keeps it out of the scope, which is how a
-custom view opens a list narrowed to a value; the name is reserved for lists, being the member of
-`ListQuery` a scope key never carries.
+`confirm` (plain or `{ destructive, items, input }`, `input` being `count` for the number of rows or `name` for the value of the primary column of the one row: the dialog names what to type, the button stays off until the typed text equals it, Enter before that sends nothing), `hidden_if`, `default`; `row_actions`; an
+`empty` state with its action; `invalidate_on` patterns that trigger a refetch when a matching
+`data.invalidate` event arrives. Column access is not decided in the browser: the descriptor is
+already projected under the principal by the server, so a column or action above the caller's level
+never reaches the renderer. A list opened with a `search` screen parameter takes it as the search
+text of its table and keeps it out of the scope, which is how a custom view opens a list narrowed to
+a value; the name is reserved for lists, being the member of `ListQuery` a scope key never carries.
 
 The actions of a list sit in the header, not in a bar over the table. A round search button
 (shown when `ui.search` is not empty) and a round sort button over the sortable columns come first,
@@ -559,7 +562,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   switch between the languages the catalogue serves, writing `settings.pref.set { key: "lang" }`
   and reloading the catalogue in place; the theme switch on `phx-theme-settings`, writing
   `settings.pref.set { key: "theme" }`; "Act as", a dialog searching `keel.principal.list` by login
-  and posting `auth.su`, offered while `auth.su` is in the descriptor index; the links to the
+  and posting `auth.su`, offered while `auth.su` is in the descriptor index (a list action whose function is `auth.su` does the same: the action runner takes the session through the `KEEL_SESSION_SWITCH` token, which the shell provides as `KeelSu.adopt`, reloading the boot data and the descriptor index and opening the home page, so the renderer never imports the shell); the links to the
   sessions, tokens and security screens; and the logout. The three items are alive: tasks
   carries the count of queued and running jobs and opens the task drawer, `keel-task-drawer` over
   `phx-drawer`, listing the recent jobs of `task.list`, a job opening its detail with the prop

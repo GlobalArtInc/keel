@@ -120,6 +120,7 @@ pub enum Control {
     KeyValue,
     Transfer,
     Matrix,
+    Textarea,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -207,6 +208,8 @@ pub struct UiAttrs {
     pub key: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub implies: Vec<String>,
+    #[serde(default, rename = "helpFrom", skip_serializing_if = "Option::is_none")]
+    pub help_from: Option<String>,
 }
 
 impl KeelAttrs {
@@ -238,16 +241,17 @@ mod tests {
         assert!(serde_json::from_value::<Kind>(json!("table")).is_err());
         assert!(serde_json::from_value::<Kind>(json!("List")).is_err());
         assert!(serde_json::from_value::<Mode>(json!("readwrite")).is_err());
-        assert!(serde_json::from_value::<Control>(json!("textarea")).is_err());
+        assert!(serde_json::from_value::<Control>(json!("knob")).is_err());
         assert!(serde_json::from_value::<Control>(json!("keyvalue")).is_err());
     }
 
     #[test]
-    fn the_map_transfer_and_matrix_controls_travel_by_their_wire_names() {
+    fn the_map_transfer_matrix_and_textarea_controls_travel_by_their_wire_names() {
         for (control, name) in [
             (Control::KeyValue, "key_value"),
             (Control::Transfer, "transfer"),
             (Control::Matrix, "matrix"),
+            (Control::Textarea, "textarea"),
         ] {
             assert_eq!(serde_json::to_value(control).ok(), Some(json!(name)));
             assert_eq!(
@@ -331,6 +335,17 @@ mod tests {
         assert!(ui.key);
         assert!(ui.implies.is_empty());
         assert_eq!(serde_json::to_value(&ui).unwrap(), json!({ "key": true }));
+    }
+
+    #[test]
+    fn a_field_takes_its_help_from_a_member_of_the_read_answer() {
+        let field = json_schema!({ "type": "string", "x-ui": { "helpFrom": "defaultHint" } });
+        let ui = UiAttrs::of(&field).unwrap().unwrap();
+        assert_eq!(ui.help_from.as_deref(), Some("defaultHint"));
+        assert_eq!(
+            serde_json::to_value(&ui).unwrap(),
+            json!({ "helpFrom": "defaultHint" })
+        );
     }
 
     #[test]

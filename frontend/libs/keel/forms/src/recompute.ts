@@ -70,8 +70,10 @@ export function bindRecompute(
 }
 
 export function applyAnswer(form: KeelForm, answer: RecomputeAnswer): void {
-  if (answer.values) {
-    form.group.patchValue(answer.values);
+  const patch = answer.values;
+  if (patch) {
+    form.group.patchValue(patch);
+    form.answer.update((held) => ({ ...held, ...patch }));
   }
   for (const [name, choices] of Object.entries(answer.options ?? {})) {
     const field = form.field(name);

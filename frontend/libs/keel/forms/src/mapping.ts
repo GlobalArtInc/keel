@@ -16,6 +16,7 @@ export type InputType = 'text' | 'email' | 'url';
 
 export type ControlMapping = { preset: Check | null } & (
   | { component: 'phx-input'; type: InputType }
+  | { component: 'phx-textarea' }
   | { component: 'phx-password'; generate: boolean }
   | { component: 'phx-select'; choices: string[]; remote: string | null }
   | { component: 'phx-toggle' }
@@ -58,6 +59,7 @@ export const CONTROLS: readonly Control[] = [
   'key_value',
   'transfer',
   'matrix',
+  'textarea',
 ];
 
 export function mapControl(field: FieldSchema): ControlMapping {
@@ -66,6 +68,8 @@ export function mapControl(field: FieldSchema): ControlMapping {
   switch (control) {
     case 'input':
       return { component: 'phx-input', type: inputType(field.schema), preset };
+    case 'textarea':
+      return { component: 'phx-textarea', preset };
     case 'password':
       return { component: 'phx-password', generate: field.ui.generate === true, preset };
     case 'select':

@@ -16,7 +16,7 @@ use keel_sdk::{
     MenuNode, MenuSection, ProductManifest, SettingsSource, StatCollector,
 };
 use keel_types::descriptor::{Control, KeelAttrs, UiAttrs, X_KEEL, X_UI};
-use keel_types::ui::{ColumnFilter, ScreenResult, ScreenUi};
+use keel_types::ui::{ActionRole, ColumnFilter, Confirm, ConfirmInput, ScreenResult, ScreenUi};
 use keel_types::{Access, Descriptor, Idempotency, Kind, Level, Mode, Platform, WidgetKind};
 use schemars::Schema;
 use serde_json::Value;
@@ -271,6 +271,23 @@ pub enum FreezeProblem {
         field: String,
         property: String,
         target: String,
+    },
+    #[error("function {function}: field {field} has the textarea control but is not a string")]
+    TextareaNotString { function: String, field: String },
+    #[error(
+        "function {function}: field {field} takes its help from {member} in {X_UI}.helpFrom, but {problem}"
+    )]
+    HelpFrom {
+        function: String,
+        field: String,
+        member: String,
+        problem: &'static str,
+    },
+    #[error("function {function}: action {action} asks for the name of the row, but {problem}")]
+    ConfirmName {
+        function: String,
+        action: String,
+        problem: &'static str,
     },
     #[error("function {function}: the upload carries no form block to render its fields")]
     UploadWithoutForm { function: String },
@@ -1732,6 +1749,7 @@ impl References<'_> {
             self.permission("access.permission", permission);
         }
         self.params(&descriptor.params);
+        self.help_sources(descriptor);
         if descriptor.kind == Kind::Get {
             self.result_attrs(&descriptor.result);
         }
@@ -1989,8 +2007,63 @@ impl References<'_> {
                 Ok(Some(attrs)) if attrs.control == Some(Control::Matrix) => {
                     self.matrix(field, property, defs, options_named);
                 }
+                Ok(Some(attrs))
+                    if attrs.control == Some(Control::Textarea)
+                        && !is_string(property, defs, 0) =>
+                {
+                    self.problems.push(FreezeProblem::TextareaNotString {
+                        function: self.function.to_owned(),
+                        field: field.clone(),
+                    });
+                }
                 Ok(_) => {}
                 Err(error) => self.attrs(field, X_UI, error),
+            }
+        }
+    }
+
+    fn help_sources(&mut self, descriptor: &Descriptor) {
+        let Some(properties) = descriptor
+            .params
+            .as_object()
+            .and_then(|schema| schema.get("properties"))
+            .and_then(Value::as_object)
+        else {
+            return;
+        };
+        let read = descriptor.ui.as_ref().and_then(|ui| ui.read.as_deref());
+        for (field, property) in properties {
+            let Some(member) = Schema::try_from(property.clone())
+                .ok()
+                .and_then(|schema| UiAttrs::of(&schema).ok().flatten())
+                .and_then(|attrs| attrs.help_from)
+            else {
+                continue;
+            };
+            let problem = match read {
+                None => Some("the form has no ui.read"),
+                Some(read) => self.functions.get(read).and_then(|answer| {
+                    let result = answer.descriptor.result.as_value();
+                    match result
+                        .get("properties")
+                        .and_then(Value::as_object)
+                        .and_then(|members| members.get(&member))
+                    {
+                        None => Some("the answer of ui.read has no member of that name"),
+                        Some(found) if !is_string(found, result.get("$defs"), 0) => {
+                            Some("that member of the answer of ui.read is not a string")
+                        }
+                        Some(_) => None,
+                    }
+                }),
+            };
+            if let Some(problem) = problem {
+                self.problems.push(FreezeProblem::HelpFrom {
+                    function: self.function.to_owned(),
+                    field: field.clone(),
+                    member,
+                    problem,
+                });
             }
         }
     }
@@ -2228,6 +2301,7 @@ impl References<'_> {
         }
         let actions: BTreeSet<&str> = ui.actions.iter().map(|action| action.id.as_str()).collect();
         for action in &ui.actions {
+            self.confirm_name(ui, action);
             if let Some(function) = &action.function {
                 self.function(&format!("action {} function", action.id), function, None);
             }
@@ -2259,6 +2333,33 @@ impl References<'_> {
         }
         for action in &ui.row_actions {
             self.action("ui.row_actions", action, &actions);
+        }
+    }
+
+    fn confirm_name(&mut self, ui: &ScreenUi, action: &keel_types::Action) {
+        let by_name = matches!(
+            &action.confirm,
+            Some(Confirm::Detailed(details)) if details.input == Some(ConfirmInput::Name)
+        );
+        if !by_name {
+            return;
+        }
+        let mut problems = Vec::new();
+        if matches!(action.role, ActionRole::Delete | ActionRole::Group) {
+            problems.push("it is a batch action");
+        }
+        if !ui.row_actions.contains(&action.id) {
+            problems.push("it is not a row action");
+        }
+        if !ui.columns.iter().any(|column| column.primary) {
+            problems.push("the list has no primary column");
+        }
+        for problem in problems {
+            self.problems.push(FreezeProblem::ConfirmName {
+                function: self.function.to_owned(),
+                action: action.id.clone(),
+                problem,
+            });
         }
     }
 
@@ -4405,6 +4506,181 @@ mod tests {
             matrix_problems("selfish"),
             [
                 "function matrices.item.edit: field selfish names read in x-ui.implies of read, which is not another boolean property of its items"
+            ]
+        );
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Hints {
+        hint: String,
+        count: i64,
+        maybe: Option<String>,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Helped {
+        id: Option<Id>,
+        #[schemars(extend("x-ui" = json!({ "helpFrom": "hint" })))]
+        fine: String,
+        #[schemars(extend("x-ui" = json!({ "helpFrom": "maybe" })))]
+        optional: String,
+        #[schemars(extend("x-ui" = json!({ "helpFrom": "gone" })))]
+        missing: String,
+        #[schemars(extend("x-ui" = json!({ "helpFrom": "count" })))]
+        numeric: String,
+        #[schemars(extend("x-ui" = json!({ "control": "textarea" })))]
+        notes: String,
+        #[schemars(extend("x-ui" = json!({ "control": "textarea" })))]
+        size: i32,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Unread {
+        #[schemars(extend("x-ui" = json!({ "helpFrom": "hint" })))]
+        orphan: String,
+    }
+
+    fn helping_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Item, Hints>("helping.item.get")
+                .kind(Kind::Get)
+                .handler(|_: Call<Item>| async {
+                    Ok(Hints {
+                        hint: String::new(),
+                        count: 0,
+                        maybe: None,
+                    })
+                }),
+        )
+        .function(
+            function::<Helped, Nothing>("helping.item.edit")
+                .kind(Kind::Form)
+                .level(Level::User)
+                .key("id")
+                .unowned()
+                .ui(Form::new("helping.item.edit.title").read("helping.item.get"))
+                .handler(|_: Call<Helped>| async { Ok(Nothing {}) }),
+        )
+        .function(
+            function::<Unread, Nothing>("helping.item.bare")
+                .kind(Kind::Form)
+                .level(Level::User)
+                .unowned()
+                .ui(Form::new("helping.item.bare.title"))
+                .handler(|_: Call<Unread>| async { Ok(Nothing {}) }),
+        );
+        Ok(())
+    }
+
+    module!(HELPING, "helping", [], helping_init);
+
+    fn helping_problems(field: &str) -> Vec<String> {
+        let marker = format!(": field {field} ");
+        problems(&[&HELPING], &[])
+            .into_iter()
+            .filter(|problem| problem.contains(&marker))
+            .collect()
+    }
+
+    #[test]
+    fn help_may_come_from_a_string_member_of_the_read_answer_nullable_or_not() {
+        assert_eq!(helping_problems("fine"), Vec::<String>::new());
+        assert_eq!(helping_problems("optional"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn help_from_a_member_the_answer_lacks_or_that_is_not_a_string_fails_freeze() {
+        assert_eq!(
+            helping_problems("missing"),
+            [
+                "function helping.item.edit: field missing takes its help from gone in x-ui.helpFrom, but the answer of ui.read has no member of that name"
+            ]
+        );
+        assert_eq!(
+            helping_problems("numeric"),
+            [
+                "function helping.item.edit: field numeric takes its help from count in x-ui.helpFrom, but that member of the answer of ui.read is not a string"
+            ]
+        );
+    }
+
+    #[test]
+    fn help_from_a_form_without_a_read_function_fails_freeze() {
+        assert_eq!(
+            helping_problems("orphan"),
+            [
+                "function helping.item.bare: field orphan takes its help from hint in x-ui.helpFrom, but the form has no ui.read"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_textarea_must_be_a_string_field() {
+        assert_eq!(helping_problems("notes"), Vec::<String>::new());
+        assert_eq!(
+            helping_problems("size"),
+            ["function helping.item.edit: field size has the textarea control but is not a string"]
+        );
+    }
+
+    fn confirming_init(r: &mut Registrar) -> Result<()> {
+        let by_name = || ConfirmDetails {
+            destructive: true,
+            items: None,
+            input: Some(ConfirmInput::Name),
+        };
+        let list = |name: &str, primary: bool, role: ActionRole, row: bool| {
+            let title = Column::new("title", ColumnType::Text);
+            let ui = List::new("confirming.item.title")
+                .column(if primary { title.primary() } else { title })
+                .action(
+                    Action::new("drop", role)
+                        .function("confirming.item.drop")
+                        .confirm_with(by_name()),
+                );
+            function::<ListQuery, Page<Item>>(name)
+                .kind(Kind::List)
+                .unowned()
+                .ui(if row { ui.row_actions(["drop"]) } else { ui })
+                .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+        };
+        r.function(get("confirming.item.drop"))
+            .function(list("confirming.item.fine", true, ActionRole::Button, true))
+            .function(list(
+                "confirming.item.batch",
+                true,
+                ActionRole::Delete,
+                true,
+            ))
+            .function(list(
+                "confirming.item.bare",
+                false,
+                ActionRole::Button,
+                true,
+            ))
+            .function(list(
+                "confirming.item.toolbar",
+                true,
+                ActionRole::Button,
+                false,
+            ));
+        Ok(())
+    }
+
+    module!(CONFIRMING, "confirming", [], confirming_init);
+
+    #[test]
+    fn a_confirmation_by_name_needs_a_row_action_and_a_primary_column() {
+        let listed: Vec<String> = problems(&[&CONFIRMING], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("asks for the name of the row"))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "function confirming.item.bare: action drop asks for the name of the row, but the list has no primary column",
+                "function confirming.item.batch: action drop asks for the name of the row, but it is a batch action",
+                "function confirming.item.toolbar: action drop asks for the name of the row, but it is not a row action",
             ]
         );
     }

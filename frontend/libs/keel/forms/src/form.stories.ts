@@ -117,6 +117,45 @@ const DATABASE_ACCESS: Descriptor = {
   ui: { title: 'demo.database.user.edit.title', pages: [{ id: 'main', fields: ['access'] }] },
 };
 
+const LIMITS_FORM: Descriptor = {
+  keel: 1,
+  name: 'demo.limits.edit',
+  module: 'demo',
+  kind: 'form',
+  mode: 'write',
+  access: { level: 'admin' },
+  params: {
+    type: 'object',
+    properties: {
+      sites: {
+        type: ['integer', 'null'],
+        minimum: 0,
+        'x-ui': { helpFrom: 'sitesNote', help: 'demo.limits.sites.hint' },
+      },
+      databases: { type: ['integer', 'null'], minimum: 0, 'x-ui': { helpFrom: 'databasesNote' } },
+      comment: { type: 'string', maxLength: 200, 'x-ui': { control: 'textarea' } },
+    },
+  },
+  result: { type: 'object' },
+  ui: {
+    title: 'demo.limits.edit.title',
+    read: 'demo.limits.get',
+    pages: [{ id: 'main', fields: ['sites', 'databases', 'comment'] }],
+  },
+};
+
+const LIMITS_MESSAGES = {
+  demo: {
+    limits: {
+      sites: 'Sites',
+      'sites.hint': 'The limit of the plan',
+      databases: 'Databases',
+      comment: 'Comment',
+      edit: { title: 'Limits' },
+    },
+  },
+};
+
 const DATABASES: Choices = {
   data: [
     {
@@ -353,6 +392,33 @@ export const MatrixRights: Story = {
         canvasElement.querySelector<HTMLInputElement>('input[aria-label="atlas, Can read tables"]')
           ?.checked,
       ).toBe(true),
+    );
+  },
+};
+
+export const MultilineAndHelpFromData: Story = {
+  decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS, messages: LIMITS_MESSAGES })],
+  render: () => ({
+    props: {
+      form: buildForm(LIMITS_FORM, {
+        values: {
+          sites: 10,
+          sitesNote: 'Default 10',
+          databases: 3,
+          databasesNote: 'In use: 3',
+          comment: 'Raised for the launch week.\nBack to the plan on January 10.',
+        },
+      }),
+    },
+    template: '<div style="max-width: 900px"><keel-form [form]="form" /></div>',
+  }),
+  play: async ({ canvasElement }) => {
+    await waitFor(() => expect(canvasElement.querySelector('phx-input textarea')).not.toBeNull());
+    const textarea = canvasElement.querySelector<HTMLTextAreaElement>('phx-input textarea');
+    await expect(textarea?.rows).toBe(3);
+    canvasElement.querySelector<HTMLButtonElement>('phx-field-hint .anchor')?.click();
+    await waitFor(() =>
+      expect(document.querySelector('.hint__text')?.textContent).toBe('Default 10'),
     );
   },
 };

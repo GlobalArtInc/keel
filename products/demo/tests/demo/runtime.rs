@@ -101,7 +101,7 @@ async fn keel_serve_with_demo_enabled_starts_without_a_config_file_and_answers_o
     let note = migrated.modules.iter().find(|(id, _)| id == "note");
     assert_eq!(
         note.map(|(_, applied)| applied.len()),
-        Some(3),
+        Some(4),
         "{migrated:?}"
     );
     assert_eq!(site.tables().await, ["note_hold", "note_item"]);
@@ -109,7 +109,7 @@ async fn keel_serve_with_demo_enabled_starts_without_a_config_file_and_answers_o
         site.database
             .rows("SELECT count(*)::text FROM keel_migration_note")
             .await,
-        ["3"]
+        ["4"]
     );
 
     let running = runtime

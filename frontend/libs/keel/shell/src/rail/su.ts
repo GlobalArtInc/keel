@@ -1,12 +1,19 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { AUTH_SU, KeelAuth, KeelDescriptors, type Delegation } from '@globalart/keel/client';
+import {
+  AUTH_SU,
+  KeelAuth,
+  KeelBoot,
+  KeelDescriptors,
+  type Delegation,
+} from '@globalart/keel/client';
 import type { Envelope, Id } from '@globalart/keel/meta';
 import { HOME_URL } from '../guard';
 
 @Injectable({ providedIn: 'root' })
 export class KeelSu {
   private readonly auth = inject(KeelAuth);
+  private readonly boot = inject(KeelBoot);
   private readonly descriptors = inject(KeelDescriptors);
   private readonly router = inject(Router);
   private readonly offered = signal(false);
@@ -33,6 +40,12 @@ export class KeelSu {
 
   exit(): Promise<Envelope<Delegation>> {
     return this.settle(this.auth.suExit());
+  }
+
+  async adopt(): Promise<void> {
+    this.descriptors.drop();
+    await this.boot.load();
+    await this.router.navigateByUrl(HOME_URL);
   }
 
   private async settle(call: Promise<Envelope<Delegation>>): Promise<Envelope<Delegation>> {

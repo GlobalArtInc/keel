@@ -134,6 +134,18 @@ const UNLIMITED_KEY = 'phx.unlimited';
             width="full"
           />
         }
+        @case ('phx-textarea') {
+          <phx-input
+            multiline
+            [rows]="3"
+            [formControl]="control()"
+            [placeholder]="placeholder()"
+            [required]="required()"
+            [hint]="hint()"
+            [error]="error()"
+            width="full"
+          />
+        }
         @case ('phx-password') {
           <phx-password
             [formControl]="control()"
@@ -458,7 +470,7 @@ export class KeelFieldComponent {
     if (check !== null && this.i18n.has(check)) {
       return this.i18n.t(check);
     }
-    return this.translate(this.field().hintKey);
+    return this.field().help() ?? this.translate(this.field().hintKey);
   });
   protected readonly placeholder = computed(() => this.translate(this.field().placeholderKey));
   protected readonly state = computed<ControlState>(() => {

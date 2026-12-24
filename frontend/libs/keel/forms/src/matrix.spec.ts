@@ -225,6 +225,26 @@ describe('the matrix control', () => {
     expect(root(fixture).querySelectorAll('.cell__label')).toHaveLength(6);
   });
 
+  it('the letter of a box sits inside its label, so a click on it flips the box and a locked box stays', async () => {
+    const { fixture } = await render([
+      { value: 'a', label: 'alpha' },
+      { value: 'b', label: 'beta', locked: ['write'] },
+    ]);
+    const letter = (name: string): HTMLElement => {
+      const found = box(fixture, name).closest('label')?.querySelector<HTMLElement>('.cell__label');
+      if (found === null || found === undefined) {
+        throw new Error(`no letter in the label of ${name}`);
+      }
+      return found;
+    };
+    letter('alpha, Can read').click();
+    fixture.detectChanges();
+    expect(box(fixture, 'alpha, Can read').checked).toBe(true);
+    letter('beta, Can write').click();
+    fixture.detectChanges();
+    expect(box(fixture, 'beta, Can write').checked).toBe(false);
+  });
+
   it('a click on W sets R, a click on R clears both, and the value holds only rows with a box', async () => {
     const { fixture, form } = await render(choices(2));
     click(fixture, 'database 0, Can write');

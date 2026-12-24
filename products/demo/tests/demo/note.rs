@@ -804,6 +804,12 @@ async fn the_shares_matrix_of_a_note_is_for_a_reseller_and_its_rows_name_every_b
         )
         .await;
     assert!(by_reseller.data().is_some(), "{:?}", by_reseller.error());
+    assert_eq!(by_reseller.data().map(|note| &note["shares"]), Some(&rows));
+    let id = by_reseller.data().map(|note| note["id"].clone());
+    let read = harness
+        .call(Who::Reseller, "note.get", json!({ "id": id }))
+        .await;
+    assert_eq!(read.data().map(|note| &note["shares"]), Some(&rows));
     let unfinished = harness
         .call(
             Who::Reseller,

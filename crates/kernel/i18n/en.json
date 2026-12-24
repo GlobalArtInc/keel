@@ -107,6 +107,7 @@
     "confirm": {
       "count": "Type {count} to confirm",
       "many": "Continue with {action} for {count} items?",
+      "name": "Type {name} to confirm",
       "one": "Continue with {action}?"
     },
     "createdAt": "Created",

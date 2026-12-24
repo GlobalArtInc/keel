@@ -79,6 +79,7 @@ pub fn import() -> FunctionDef {
                     kind: Set(params.kind.as_str().to_owned()),
                     tags: Set(params.tags.clone()),
                     due: Set(None),
+                    shares: Set(json!([])),
                     created_at: Set(now),
                     updated_at: Set(now),
                 }

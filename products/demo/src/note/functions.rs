@@ -1,7 +1,8 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{Days, NaiveDate};
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, NotSet, PaginatorTrait,
+    QueryFilter, Set,
 };
 use keel::sdk::serde_json::{self, Map};
 use keel::types::{AccountState, ErrorCode};
@@ -156,6 +157,11 @@ pub fn edit() -> FunctionDef {
                     .param("property", "due"));
             }
             refuse_taken_title(tx, &account, &params.title, current.as_ref()).await?;
+            let shares = if call.principal().level >= Level::Reseller {
+                Some(serde_json::to_value(&params.shares)?)
+            } else {
+                None
+            };
             let now = call.require::<dyn Clock>()?.now();
             let id = match &current {
                 Some(row) => {
@@ -167,6 +173,7 @@ pub fn edit() -> FunctionDef {
                         kind: Set(params.kind.as_str().to_owned()),
                         tags: Set(params.tags.clone()),
                         due: Set(params.due),
+                        shares: shares.map_or(NotSet, Set),
                         updated_at: Set(now),
                         ..Default::default()
                     }
@@ -184,6 +191,7 @@ pub fn edit() -> FunctionDef {
                         kind: Set(params.kind.as_str().to_owned()),
                         tags: Set(params.tags.clone()),
                         due: Set(params.due),
+                        shares: Set(shares.unwrap_or_else(|| json!([]))),
                         created_at: Set(now),
                         updated_at: Set(now),
                     }

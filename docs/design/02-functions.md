@@ -74,7 +74,7 @@ the key convention and the bundle pipeline are in [08-frontend.md](08-frontend.m
    | Namespace | Contents                                          | Guarantee                                                                                  |
    |-----------|---------------------------------------------------|--------------------------------------------------------------------------------------------|
    | `x-keel`  | `level`, `secret`, `once`, `check` presets, `options` function, `upload` function beside it, `file { maxBytes, types }` on a field whose control is `file` | Protocol semantics. Part of `keel-types` and `PROTOCOL = 1`; the kernel is obliged to enforce it in the guard and strip stages. |
-   | `x-ui`    | `control`, `placeholder`, `help`, `order`, and similar presentation hints such as `generate`; on a field of a `get` result `meter` names the sibling number field (a share from 0 to 1) drawn as a fill bar under the value and `badge` names the sibling string field (`neutral`, `success`, `warning`, `danger` or `info`) that sets the tone of a pill around the value, the two sibling fields leaving the rows; the freeze refuses a sibling that is not there, is the field itself or has the wrong type; on a property of the items of a `matrix` field `key: true` marks the string property that names the row and `implies` lists the sibling boolean properties a box sets along with itself | Presentation only. A client that ignores it renders a plainer screen and nothing else breaks. |
+   | `x-ui`    | `control`, `placeholder`, `help`, `order`, and similar presentation hints such as `generate`; on a field of a `get` result `meter` names the sibling number field (a share from 0 to 1) drawn as a fill bar under the value and `badge` names the sibling string field (`neutral`, `success`, `warning`, `danger` or `info`) that sets the tone of a pill around the value, the two sibling fields leaving the rows; the freeze refuses a sibling that is not there, is the field itself or has the wrong type; `helpFrom` names a string member of the answer of the `read` function of the form that the field shows as its hint, the static `help` standing in when the member is empty; the control `textarea` is a string of several lines; on a property of the items of a `matrix` field `key: true` marks the string property that names the row and `implies` lists the sibling boolean properties a box sets along with itself | Presentation only. A client that ignores it renders a plainer screen and nothing else breaks. |
 
    `level` says which principal level may see and send the field; `secret` says the value must
    never come back in a response and drives the same masking in audit records, logs and the
@@ -308,7 +308,10 @@ the kernel:
   `upload` carries a `Form` block; every field whose control is `matrix` names an options
   function, is an array of objects with exactly one string property marked `x-ui.key` and one or
   more boolean properties and nothing else, and its `x-ui.implies` entries name another boolean
-  property of the items.
+  property of the items; every field whose control is `textarea` is a string; every `x-ui.helpFrom`
+  names a string member of the result of the `ui.read` function, which the form must have; an
+  action whose confirmation has `input: name` is a row action that is neither `delete` nor
+  `group` of a list with a primary column.
 
 `keel-dev check` adds what needs the source: every function with a `key` is either `.owned()` or
 explicitly `.unowned()`, and module prefixes are respected; the subcommand arrives with the

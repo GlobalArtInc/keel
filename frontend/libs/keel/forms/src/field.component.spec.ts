@@ -1,9 +1,19 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { KeelClient, KeelI18n } from '@globalart/keel/client';
-import { CONTROLS, KeelFieldComponent, buildForm, type FormField } from '@globalart/keel/forms';
+import {
+  CONTROLS,
+  KeelFieldComponent,
+  applyAnswer,
+  buildForm,
+  type FormField,
+} from '@globalart/keel/forms';
 import type { Control, Descriptor } from '@globalart/keel/meta';
 import { KeelMockClient } from '@globalart/keel/testing';
-import { PhxDatetimeFieldComponent, providePhoenixIcons } from '@globalart/phoenix-ui';
+import {
+  PhxDatetimeFieldComponent,
+  PhxInputComponent,
+  providePhoenixIcons,
+} from '@globalart/phoenix-ui';
 import { By } from '@angular/platform-browser';
 
 const MESSAGES = {
@@ -42,6 +52,7 @@ const COMPONENT: Record<Control, string> = {
   key_value: 'phx-key-value-field',
   transfer: 'phx-transfer-list',
   matrix: 'keel-matrix',
+  textarea: 'phx-input textarea',
 };
 
 const SCHEMAS: Partial<Record<Control, Record<string, unknown>>> = {
@@ -169,7 +180,7 @@ function element(fixture: ComponentFixture<KeelFieldComponent>): HTMLElement {
 describe('keel-field', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  it('renders each of the fifteen controls on a phx-form-row with the translated label', async () => {
+  it('renders each of the sixteen controls on a phx-form-row with the translated label', async () => {
     for (const control of CONTROLS) {
       const schema = SCHEMAS[control] ?? { type: 'string' };
       const fixture = await render(fieldOf({ ...schema, 'x-ui': { control } }));
@@ -194,6 +205,49 @@ describe('keel-field', () => {
     expect(element(fixture).querySelector('phx-input input')?.getAttribute('placeholder')).toBe(
       'Type here',
     );
+  });
+
+  it('a textarea is a multiline input three lines high that keeps the limit of the schema', async () => {
+    const field = fieldOf({ type: 'string', maxLength: 5, 'x-ui': { control: 'textarea' } });
+    const fixture = await render(field);
+    const textarea = element(fixture).querySelector<HTMLTextAreaElement>('phx-input textarea');
+    expect(textarea?.rows).toBe(3);
+    field.control.setValue('one\ntwo');
+    expect(field.control.valid).toBe(false);
+    field.control.setValue('one');
+    expect(field.control.valid).toBe(true);
+  });
+
+  it('help comes from a member of the read answer, falls back to the static one when it is empty and never runs as markup', async () => {
+    const descriptor = descriptorWith({
+      type: 'string',
+      'x-ui': { helpFrom: 'note', help: 'demo.note.value.hint' },
+    });
+    const form = buildForm(descriptor, { values: { note: 'Default 10' } });
+    const field = form.field('value');
+    if (field === undefined) {
+      throw new Error('the synthetic descriptor has no field value');
+    }
+    const fixture = await render(field);
+    const hint = (): string | null =>
+      fixture.debugElement.query(By.directive(PhxInputComponent)).componentInstance.hint();
+    expect(hint()).toBe('Default 10');
+
+    applyAnswer(form, { values: { note: 'In use: 3' } });
+    fixture.detectChanges();
+    expect(hint()).toBe('In use: 3');
+
+    applyAnswer(form, { values: { note: '' } });
+    fixture.detectChanges();
+    expect(hint()).toBe('How the value is used');
+
+    applyAnswer(form, { values: { note: '<img src=x onerror=alert(1)>' } });
+    fixture.detectChanges();
+    element(fixture).querySelector<HTMLButtonElement>('phx-field-hint .anchor')?.click();
+    fixture.detectChanges();
+    const shown = document.querySelector('.hint__text');
+    expect(shown?.textContent).toBe('<img src=x onerror=alert(1)>');
+    expect(shown?.children).toHaveLength(0);
   });
 
   it('a hint with checkBy follows the value of its source field and falls back to the general hint', async () => {

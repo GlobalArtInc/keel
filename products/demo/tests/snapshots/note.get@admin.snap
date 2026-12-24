@@ -67,6 +67,12 @@ info:
         ],
         "format": "date"
       },
+      "shares": {
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
       "createdAt": {
         "type": "string",
         "format": "date-time"

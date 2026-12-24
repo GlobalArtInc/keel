@@ -45,6 +45,7 @@ const MESSAGES = {
       one: 'Continue with {action}?',
       many: 'Continue with {action} for {count} items?',
       count: 'Type {count} to confirm',
+      name: 'Type {name} to confirm',
     },
     error: {
       forbidden: 'You are not allowed to do this',
@@ -181,6 +182,66 @@ describe('the action runner', () => {
     expect(client.calls[0].params).toEqual({ ids: ['z1', 'z2'] });
     expect(client.calls[0].options.idempotencyKey).toMatch(UUID);
     expect(TestBed.inject(PhxToastService).toasts()).toHaveLength(0);
+  });
+
+  it('a confirm by name stays off until the name of the row is typed exactly and Enter before that sends nothing', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'dns.zone.suspend': ok({}) },
+    });
+    const named: Action = {
+      ...action('suspend'),
+      confirm: { destructive: true, input: 'name' },
+    };
+    const run = (await runner(client)).run({
+      descriptor: LIST,
+      action: named,
+      rows: [ZONES[0]],
+    });
+    tick();
+    expect(dialog().querySelector('phx-input .frame__label')?.textContent?.trim()).toBe(
+      'Type a.org to confirm',
+    );
+    expect(confirmButton().disabled).toBe(true);
+    for (const wrong of ['a.or', 'A.org', 'a.orgs']) {
+      type(wrong);
+      expect(confirmButton().disabled).toBe(true);
+    }
+    const enter = (): void => {
+      dialog()
+        .querySelector('phx-input input')
+        ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    };
+    enter();
+    await settle();
+    expect(client.calls).toHaveLength(0);
+    expect(dialogs()).toHaveLength(1);
+
+    type('a.org');
+    expect(confirmButton().disabled).toBe(false);
+    enter();
+    expect((await run)?.ok).toBe(true);
+    expect(client.calls).toHaveLength(1);
+  });
+
+  it('a confirm by name refuses a batch of rows and a row without a name', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+    });
+    const service = await runner(client);
+    const named: Action = {
+      ...action('suspend'),
+      confirm: { destructive: true, input: 'name' },
+    };
+    await expect(
+      service.run({ descriptor: LIST, action: named, rows: ZONES }),
+    ).rejects.toBeInstanceOf(TypeError);
+    await expect(
+      service.run({ descriptor: LIST, action: named, rows: [{ id: 'z3', name: ' ' }] }),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(dialogs()).toHaveLength(0);
   });
 
   it('confirm: true asks once and a refusal posts nothing', async () => {
