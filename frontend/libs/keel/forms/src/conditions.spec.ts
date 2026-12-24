@@ -35,18 +35,15 @@ describe('conditions', () => {
     expect(form.mode).toBe('create');
     expect(transfer.visible()).toBe(false);
     expect(form.visiblePages().map((page) => page.id)).toEqual(['main']);
-    expect(form.layout()).toBe('section');
 
     form.group.controls['kind'].setValue('slave');
     expect(transfer.visible()).toBe(true);
     expect(form.visiblePages().map((page) => page.id)).toEqual(['main', 'transfer']);
-    expect(form.layout()).toBe('tabs');
     expect(fieldOf('master_ips', form).visible()).toBe(true);
     expect(fieldOf('master_ips', form).control.enabled).toBe(true);
 
     form.group.controls['kind'].setValue('master');
     expect(transfer.visible()).toBe(false);
-    expect(form.layout()).toBe('section');
     expect(fieldOf('master_ips', form).control.disabled).toBe(true);
   });
 

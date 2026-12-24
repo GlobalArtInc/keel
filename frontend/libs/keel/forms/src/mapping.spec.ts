@@ -28,6 +28,7 @@ const TABLE: Record<Control, PhxControl> = {
   transfer: 'phx-transfer-list',
   matrix: 'keel-matrix',
   textarea: 'phx-textarea',
+  checkbox: 'phx-checkbox',
 };
 
 function descriptorWith(property: Record<string, unknown>): Descriptor {
@@ -103,8 +104,8 @@ describe('mapControl', () => {
     ]);
   });
 
-  it('the sixteen controls of the enum map onto the sixteen components', () => {
-    expect(CONTROLS).toHaveLength(16);
+  it('the seventeen controls of the enum map onto the seventeen components', () => {
+    expect(CONTROLS).toHaveLength(17);
     expect([...CONTROLS].sort()).toEqual(Object.keys(TABLE).sort());
     for (const control of CONTROLS) {
       const mapping = mappingOf({ type: 'string', 'x-ui': { control } });

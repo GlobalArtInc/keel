@@ -4,7 +4,7 @@ use keel_types::expr::ParseError;
 use keel_types::ui::{
     Action as WireAction, Band as WireBand, Chart as WireChart, ChartType, Column as WireColumn,
     ColumnFilter, ColumnType, Confirm, ConfirmDetails, Empty, ExportFormat, FieldUi, InlineEdit,
-    Layout, Link, PageNote, ScreenPage, ScreenResult, ScreenUi, Tone, Total,
+    Layout, Link, NoteTone, PageNote, ScreenPage, ScreenResult, ScreenUi, Tone, Total,
 };
 use keel_types::ui::{ColumnLink, HUE_MAX, HUE_MIN};
 use keel_types::{Access, Expr, Level, MemberAccess};
@@ -37,10 +37,17 @@ pub struct ConditionSource {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConditionTarget {
     Page(String),
+    Note(String, NoteSlot),
     Field(String, FieldCondition),
     Action(String),
     Link(String, usize),
     Fixed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteSlot {
+    Before,
+    After(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +95,10 @@ impl std::fmt::Display for ConditionTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ConditionTarget::Page(id) => write!(f, "page {id}"),
+            ConditionTarget::Note(id, NoteSlot::Before) => write!(f, "page {id} note"),
+            ConditionTarget::Note(id, NoteSlot::After(index)) => {
+                write!(f, "page {id} note_after {index}")
+            }
             ConditionTarget::Field(name, slot) => write!(f, "field {name} {slot}"),
             ConditionTarget::Action(id) => write!(f, "action {id}"),
             ConditionTarget::Link(column, index) => write!(f, "column {column} link {index}"),
@@ -317,7 +328,7 @@ fn scope_of<'a>(
         ConditionTarget::Action(_) | ConditionTarget::Link(..) | ConditionTarget::Fixed => {
             row_known
         }
-        ConditionTarget::Page(_) | ConditionTarget::Field(..) => known,
+        ConditionTarget::Page(_) | ConditionTarget::Note(..) | ConditionTarget::Field(..) => known,
     }
 }
 
@@ -334,6 +345,17 @@ fn attached(screen: &ScreenUi) -> Vec<(ConditionTarget, &Expr)> {
     for page in &screen.pages {
         if let Some(expr) = &page.show_if {
             found.push((ConditionTarget::Page(page.id.clone()), expr));
+        }
+        let notes = page.note.iter().map(|note| (NoteSlot::Before, note)).chain(
+            page.note_after
+                .iter()
+                .enumerate()
+                .map(|(index, note)| (NoteSlot::After(index), note)),
+        );
+        for (slot, note) in notes {
+            if let Some(expr) = &note.show_if {
+                found.push((ConditionTarget::Note(page.id.clone(), slot), expr));
+            }
         }
     }
     for (name, field) in &screen.fields {
@@ -364,6 +386,18 @@ fn attach(screen: &mut ScreenUi, target: &ConditionTarget, expr: Expr) -> Result
                 .find(|page| &page.id == id)
                 .ok_or("page")?;
             page.show_if = Some(expr);
+        }
+        ConditionTarget::Note(id, slot) => {
+            let page = screen
+                .pages
+                .iter_mut()
+                .find(|page| &page.id == id)
+                .ok_or("page")?;
+            let note = match slot {
+                NoteSlot::Before => page.note.as_mut(),
+                NoteSlot::After(index) => page.note_after.get_mut(*index),
+            };
+            note.ok_or("note")?.show_if = Some(expr);
         }
         ConditionTarget::Field(name, slot) => {
             let field = screen.fields.entry(name.clone()).or_default();
@@ -464,10 +498,22 @@ fn root_segment(variable: &str) -> &str {
     }
 }
 
+fn plain_note(text: &str) -> PageNote {
+    PageNote {
+        text: text.to_owned(),
+        command: None,
+        download: None,
+        download_label: None,
+        tone: None,
+        show_if: None,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Form {
     def: UiDef,
     cursor: Cursor,
+    note: Option<NoteSlot>,
 }
 
 #[derive(Clone, Debug)]
@@ -488,6 +534,7 @@ impl Form {
                 ..Default::default()
             },
             cursor: Cursor::Nothing,
+            note: None,
         }
     }
 
@@ -507,8 +554,44 @@ impl Form {
             show_if: None,
             validate: None,
             note: None,
+            note_after: Vec::new(),
+            hint: None,
+            hint_from: None,
         });
         self.cursor = Cursor::Page(id.to_owned());
+        self.note = None;
+        self
+    }
+
+    pub fn hint(mut self, key: &str) -> Self {
+        match self.page_mut() {
+            Some(page) => page.hint = Some(key.to_owned()),
+            None => self
+                .def
+                .mistakes
+                .push(format!("hint({key:?}) follows no page")),
+        }
+        self
+    }
+
+    pub fn hint_from(mut self, member: &str) -> Self {
+        match self.page_mut() {
+            Some(page) => page.hint_from = Some(member.to_owned()),
+            None => self
+                .def
+                .mistakes
+                .push(format!("hint_from({member:?}) follows no page")),
+        }
+        self
+    }
+
+    pub fn submit(mut self, key: &str) -> Self {
+        self.def.screen.submit = Some(key.to_owned());
+        self
+    }
+
+    pub fn submit_icon(mut self, name: &str) -> Self {
+        self.def.screen.submit_icon = Some(name.to_owned());
         self
     }
 
@@ -531,12 +614,12 @@ impl Form {
     pub fn note(mut self, text: &str) -> Self {
         match self.page_mut() {
             Some(page) => {
-                page.note = Some(PageNote {
-                    text: text.to_owned(),
-                    command: None,
-                    download: None,
-                    download_label: None,
-                });
+                page.note = Some(plain_note(text));
+                let target = ConditionTarget::Note(page.id.clone(), NoteSlot::Before);
+                self.def
+                    .conditions
+                    .retain(|condition| condition.target != target);
+                self.note = Some(NoteSlot::Before);
             }
             None => self
                 .def
@@ -546,8 +629,23 @@ impl Form {
         self
     }
 
+    pub fn note_after(mut self, text: &str) -> Self {
+        match self.page_mut() {
+            Some(page) => {
+                page.note_after.push(plain_note(text));
+                let index = page.note_after.len() - 1;
+                self.note = Some(NoteSlot::After(index));
+            }
+            None => self
+                .def
+                .mistakes
+                .push(format!("note_after({text:?}) follows no page")),
+        }
+        self
+    }
+
     pub fn note_command(mut self, command: &str) -> Self {
-        match self.page_mut().and_then(|page| page.note.as_mut()) {
+        match self.note_mut() {
             Some(note) => note.command = Some(command.to_owned()),
             None => self
                 .def
@@ -558,7 +656,7 @@ impl Form {
     }
 
     pub fn note_download(mut self, func: &str, label: &str) -> Self {
-        match self.page_mut().and_then(|page| page.note.as_mut()) {
+        match self.note_mut() {
             Some(note) => {
                 note.download = Some(func.to_owned());
                 note.download_label = Some(label.to_owned());
@@ -569,6 +667,40 @@ impl Form {
                 .push(format!("note_download({func:?}) follows no note")),
         }
         self
+    }
+
+    pub fn note_tone(mut self, tone: NoteTone) -> Self {
+        match self.note_mut() {
+            Some(note) => note.tone = Some(tone),
+            None => self
+                .def
+                .mistakes
+                .push(format!("note_tone({tone:?}) follows no note")),
+        }
+        self
+    }
+
+    pub fn note_if(mut self, source: &str) -> Self {
+        match (&self.cursor, self.note) {
+            (Cursor::Page(id), Some(slot)) => {
+                let target = ConditionTarget::Note(id.clone(), slot);
+                self.def.condition(target, source);
+            }
+            _ => self
+                .def
+                .mistakes
+                .push(format!("note_if({source:?}) follows no note")),
+        }
+        self
+    }
+
+    fn note_mut(&mut self) -> Option<&mut PageNote> {
+        let slot = self.note?;
+        let page = self.page_mut()?;
+        match slot {
+            NoteSlot::Before => page.note.as_mut(),
+            NoteSlot::After(index) => page.note_after.get_mut(index),
+        }
     }
 
     fn page_mut(&mut self) -> Option<&mut ScreenPage> {
@@ -1716,6 +1848,8 @@ mod tests {
                 command: Some("run it".into()),
                 download: Some("m.reader".into()),
                 download_label: Some("m.w.note_download".into()),
+                tone: None,
+                show_if: None,
             })
         );
         assert_eq!(screen.pages[1].note, None);
@@ -1733,6 +1867,146 @@ mod tests {
             first.compile(&known(["a"])),
             Err(UiError::Misuse(message)) if message == "note(\"m.w.note\") follows no page"
         ));
+    }
+
+    #[test]
+    fn a_page_carries_a_hint_beside_its_title_and_a_hint_without_a_page_is_a_mistake() {
+        let def: UiDef = Form::new("t")
+            .page("one", ["a"])
+            .hint("m.w.one.hint")
+            .page("two", ["b"])
+            .hint_from("limits")
+            .page("three", ["c"])
+            .into();
+        let screen = def.compile(&known(["a", "b", "c"])).unwrap();
+        assert_eq!(screen.pages[0].hint.as_deref(), Some("m.w.one.hint"));
+        assert_eq!(screen.pages[0].hint_from, None);
+        assert_eq!(screen.pages[1].hint, None);
+        assert_eq!(screen.pages[1].hint_from.as_deref(), Some("limits"));
+        assert_eq!(screen.pages[2].hint, None);
+        for stray in [
+            Form::new("t").hint("m.w.hint"),
+            Form::new("t")
+                .page("one", ["a"])
+                .field("a")
+                .hint("m.w.hint"),
+        ] {
+            let def: UiDef = stray.into();
+            assert!(matches!(
+                def.compile(&known(["a"])),
+                Err(UiError::Misuse(message)) if message == "hint(\"m.w.hint\") follows no page"
+            ));
+        }
+        let from: UiDef = Form::new("t").hint_from("limits").into();
+        assert!(matches!(
+            from.compile(&known([])),
+            Err(UiError::Misuse(message)) if message == "hint_from(\"limits\") follows no page"
+        ));
+    }
+
+    #[test]
+    fn notes_have_a_tone_a_place_and_a_condition_each() {
+        let def: UiDef = Form::new("t")
+            .page("one", ["a", "b"])
+            .note("m.w.before")
+            .note_tone(NoteTone::Warning)
+            .note_if("a == 'x'")
+            .note_after("m.w.first")
+            .note_after("m.w.second")
+            .note_command("run it")
+            .note_if("b == 'y'")
+            .page("two", ["c"])
+            .note_after("m.w.plain")
+            .into();
+        let screen = def.compile(&known(["a", "b", "c"])).unwrap();
+        let one = &screen.pages[0];
+        let before = one.note.as_ref().unwrap();
+        assert_eq!(before.text, "m.w.before");
+        assert_eq!(before.tone, Some(NoteTone::Warning));
+        assert_eq!(before.show_if, Some(Expr::parse("a == 'x'").unwrap()));
+        assert_eq!(one.note_after.len(), 2);
+        assert_eq!(one.note_after[0].text, "m.w.first");
+        assert_eq!(one.note_after[0].command, None);
+        assert_eq!(one.note_after[0].show_if, None);
+        assert_eq!(one.note_after[1].text, "m.w.second");
+        assert_eq!(one.note_after[1].command.as_deref(), Some("run it"));
+        assert_eq!(
+            one.note_after[1].show_if,
+            Some(Expr::parse("b == 'y'").unwrap())
+        );
+        let plain = &screen.pages[1].note_after[0];
+        assert_eq!((plain.tone, plain.show_if.as_ref()), (None, None));
+        assert_eq!(screen.pages[1].note, None);
+    }
+
+    #[test]
+    fn a_note_condition_over_an_unknown_field_or_without_a_note_fails() {
+        let over: UiDef = Form::new("t")
+            .page("one", ["a"])
+            .note_after("m.w.note")
+            .note_if("gone == 'x'")
+            .into();
+        assert!(matches!(
+            over.compile(&known(["a"])),
+            Err(UiError::UnknownField { field, target, .. })
+                if field == "gone" && target == "page one note_after 0"
+        ));
+        let before: UiDef = Form::new("t")
+            .page("one", ["a"])
+            .note("m.w.note")
+            .note_if("gone == 'x'")
+            .into();
+        assert!(matches!(
+            before.compile(&known(["a"])),
+            Err(UiError::UnknownField { target, .. }) if target == "page one note"
+        ));
+        for (stray, name) in [
+            (
+                Form::new("t").page("one", ["a"]).note_if("a == 'x'"),
+                "note_if(\"a == 'x'\") follows no note",
+            ),
+            (
+                Form::new("t").page("one", ["a"]).note_tone(NoteTone::Info),
+                "note_tone(Info) follows no note",
+            ),
+            (
+                Form::new("t")
+                    .page("one", ["a"])
+                    .note("m.w.note")
+                    .page("two", ["b"])
+                    .note_if("a == 'x'"),
+                "note_if(\"a == 'x'\") follows no note",
+            ),
+        ] {
+            let def: UiDef = stray.into();
+            assert!(matches!(
+                def.compile(&known(["a", "b"])),
+                Err(UiError::Misuse(message)) if message == name
+            ));
+        }
+        let replaced: UiDef = Form::new("t")
+            .page("one", ["a"])
+            .note("m.w.old")
+            .note_if("gone == 'x'")
+            .note("m.w.new")
+            .into();
+        let screen = replaced.compile(&known(["a"])).unwrap();
+        assert_eq!(screen.pages[0].note.as_ref().unwrap().show_if, None);
+    }
+
+    #[test]
+    fn a_form_names_its_submit_button_by_label_and_icon() {
+        let def: UiDef = Form::new("t")
+            .page("one", ["a"])
+            .submit("m.w.submit")
+            .submit_icon("plug")
+            .into();
+        let screen = def.compile(&known(["a"])).unwrap();
+        assert_eq!(screen.submit.as_deref(), Some("m.w.submit"));
+        assert_eq!(screen.submit_icon.as_deref(), Some("plug"));
+        let bare: UiDef = Form::new("t").page("one", ["a"]).into();
+        let screen = bare.compile(&known(["a"])).unwrap();
+        assert_eq!((screen.submit, screen.submit_icon), (None, None));
     }
 
     #[test]

@@ -49,6 +49,7 @@ const COMPONENT: Record<Control, string> = {
   transfer: 'phx-transfer-list',
   matrix: 'keel-matrix',
   textarea: 'phx-input textarea',
+  checkbox: 'phx-checkbox',
 };
 
 const SCHEMAS: Partial<Record<Control, Record<string, unknown>>> = {

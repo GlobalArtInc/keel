@@ -82,8 +82,9 @@ export const Create: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByRole('group', { name: 'Title' });
-    await expect(canvas.getByRole('tab', { name: 'Note' })).toBeInTheDocument();
-    await expect(canvas.getByRole('tab', { name: 'Owner' })).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: 'Note', expanded: true })).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: 'Owner', expanded: true })).toBeInTheDocument();
+    await expect(canvas.queryByRole('tab')).not.toBeInTheDocument();
     await expect(canvas.queryByRole('group', { name: 'Due' })).not.toBeInTheDocument();
     await userEvent.type(control(canvas, 'Title'), 'Rotate the keys');
     await userEvent.click(control(canvas, 'Kind', 'combobox'));

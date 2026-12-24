@@ -57,7 +57,7 @@ function fieldNames(fixture: ComponentFixture<KeelFormComponent>): string[] {
 }
 
 describe('keel-form', () => {
-  it('a create with kind master is one phx-form-section and turns into tabs once kind is slave', async () => {
+  it('a create with kind master is one phx-form-section and turns into two once kind is slave', async () => {
     const form = buildForm(EDIT, { values: { kind: 'master' } });
     const fixture = await render(form);
     const element: HTMLElement = fixture.nativeElement;
@@ -71,9 +71,9 @@ describe('keel-form', () => {
 
     form.group.controls['kind'].setValue('slave');
     fixture.detectChanges();
-    expect(element.querySelector('phx-form-section')).toBeNull();
-    const tabs = [...element.querySelectorAll('phx-tab-group [role=tab]')];
-    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual(['Main', 'Transfer']);
+    expect(element.querySelector('phx-tab-group')).toBeNull();
+    const titles = [...element.querySelectorAll('phx-form-section .title')];
+    expect(titles.map((title) => title.textContent?.trim())).toEqual(['Main', 'Transfer']);
     expect(fieldNames(fixture)).toEqual([
       'Zone name',
       'Kind',
@@ -87,7 +87,6 @@ describe('keel-form', () => {
 
     form.group.controls['kind'].setValue('master');
     fixture.detectChanges();
-    expect(element.querySelector('phx-tab-group')).toBeNull();
     expect(element.querySelectorAll('phx-form-section')).toHaveLength(1);
   });
 

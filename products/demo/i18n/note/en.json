@@ -53,8 +53,10 @@
     "pace": "Pause after each note, ms",
     "page": {
       "main": "Note",
+      "main.hint": "Shown in the list of notes",
       "options": "Options",
       "owner": "Owner",
+      "owner.note": "Sharing gives the other accounts access to this note",
       "source": "Source"
     },
     "report": {

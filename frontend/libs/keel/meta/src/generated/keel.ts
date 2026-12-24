@@ -121,9 +121,11 @@ export type Control =
   | 'key_value'
   | 'transfer'
   | 'matrix'
-  | 'textarea';
+  | 'textarea'
+  | 'checkbox';
 export type Mode = 'read' | 'write';
 export type Idempotency = 'optional' | 'required';
+export type NoteTone = 'info' | 'warning';
 export type ScreenResult = 'redirect' | 'task' | 'download';
 export type Layout = 'tree' | 'master-detail';
 export type Envelope =
@@ -432,6 +434,8 @@ export interface ScreenUi {
   parent?: string | null;
   detail?: Link | null;
   fixed_if?: Expr | null;
+  submit?: string | null;
+  submit_icon?: string | null;
 }
 export interface Empty {
   title: string;
@@ -443,12 +447,17 @@ export interface ScreenPage {
   show_if?: Expr | null;
   validate?: string | null;
   note?: PageNote | null;
+  note_after?: PageNote[];
+  hint?: string | null;
+  hint_from?: string | null;
 }
 export interface PageNote {
   text: string;
   command?: string | null;
   download?: string | null;
   download_label?: string | null;
+  tone?: NoteTone | null;
+  show_if?: Expr | null;
 }
 export interface FieldUi {
   show_if?: Expr | null;
@@ -624,4 +633,5 @@ export interface UiAttrs {
   key?: boolean;
   implies?: string[];
   helpFrom?: string | null;
+  caption?: string | null;
 }

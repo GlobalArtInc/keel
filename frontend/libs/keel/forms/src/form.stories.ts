@@ -259,18 +259,10 @@ const CERTIFICATE_CALLS: Record<string, CannedAnswer> = {
 
 const ROW_GAP = '28px';
 const MIN_ROW_GAP = 20;
-const MIN_TAB_OFFSET = 16;
+const MIN_HEAD_OFFSET = 4;
 const CONTROL_MAX = 640;
 const TEXTAREA_MIN = 68;
 const WIDTH_TOLERANCE = 4;
-
-function tabPage(root: HTMLElement): HTMLElement {
-  const page = root.querySelector<HTMLElement>('phx-tab:not([hidden]) keel-page');
-  if (page === null) {
-    throw new Error('no visible tab page');
-  }
-  return page;
-}
 
 function rowsOf(page: HTMLElement): HTMLElement[] {
   return [...page.querySelectorAll<HTMLElement>(':scope > keel-field')];
@@ -282,14 +274,6 @@ function controlOf(field: HTMLElement): HTMLElement {
     throw new Error('no control');
   }
   return control;
-}
-
-function tabStrip(root: HTMLElement): HTMLElement {
-  const strip = root.querySelector<HTMLElement>('phx-tab-group [role="tablist"]');
-  if (strip === null) {
-    throw new Error('no tab strip');
-  }
-  return strip;
 }
 
 const meta: Meta = {
@@ -311,11 +295,22 @@ const meta: Meta = {
 export default meta;
 type Story = StoryObj;
 
-export const TabsLayout: Story = {
+function sectionPage(root: HTMLElement): HTMLElement {
+  const page = root.querySelector<HTMLElement>('phx-form-section keel-page');
+  if (page === null) {
+    throw new Error('no section page');
+  }
+  return page;
+}
+
+export const SectionsLayout: Story = {
   decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS })],
   play: async ({ canvasElement }) => {
-    await waitFor(() => expect(tabPage(canvasElement)).toBeTruthy());
-    const page = tabPage(canvasElement);
+    await waitFor(() => expect(sectionPage(canvasElement)).toBeTruthy());
+    await expect(canvasElement.querySelector('phx-tab-group')).toBeNull();
+    const sections = canvasElement.querySelectorAll('phx-form-section');
+    await expect(sections.length).toBeGreaterThanOrEqual(1);
+    const page = sectionPage(canvasElement);
     const style = getComputedStyle(page);
     await expect(style.display).toBe('flex');
     await expect(style.rowGap).toBe(ROW_GAP);
@@ -327,9 +322,10 @@ export const TabsLayout: Story = {
     const gap = second.getBoundingClientRect().top - first.getBoundingClientRect().bottom;
     await expect(gap).toBeGreaterThanOrEqual(MIN_ROW_GAP);
 
+    const head = canvasElement.querySelector<HTMLElement>('phx-form-section .header');
     const offset =
-      first.getBoundingClientRect().top - tabStrip(canvasElement).getBoundingClientRect().bottom;
-    await expect(offset).toBeGreaterThanOrEqual(MIN_TAB_OFFSET);
+      first.getBoundingClientRect().top - (head?.getBoundingClientRect().bottom ?? Infinity);
+    await expect(offset).toBeGreaterThanOrEqual(MIN_HEAD_OFFSET);
 
     const sheet = canvasElement.querySelector<HTMLElement>('phx-form-sheet');
     if (sheet === null) {

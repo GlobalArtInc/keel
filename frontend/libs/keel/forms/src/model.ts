@@ -36,8 +36,6 @@ import type { KeelWidget } from './widgets';
 
 export type FormMode = 'create' | 'edit';
 
-export type FormLayout = 'section' | 'tabs';
-
 export const MAIN_PAGE = 'main';
 
 export interface FormOptions {
@@ -71,12 +69,20 @@ export interface FormField {
   readonly readonly: Signal<boolean>;
 }
 
+export interface FormNote {
+  readonly note: PageNote;
+  readonly visible: Signal<boolean>;
+}
+
 export interface FormPage {
   readonly id: string;
   readonly labelKey: string;
   readonly showIf: Expr | null;
   readonly validate: string | null;
-  readonly note: PageNote | null;
+  readonly note: FormNote | null;
+  readonly notesAfter: readonly FormNote[];
+  readonly hintKey: string | null;
+  readonly hint: Signal<string | null>;
   readonly fields: readonly FormField[];
   readonly visible: Signal<boolean>;
 }
@@ -93,7 +99,6 @@ export interface KeelForm {
   readonly pages: readonly FormPage[];
   readonly fields: readonly FormField[];
   readonly visiblePages: Signal<readonly FormPage[]>;
-  readonly layout: Signal<FormLayout>;
   readonly values: Signal<Record<string, unknown>>;
   readonly answer: WritableSignal<Record<string, unknown>>;
   readonly context: Signal<Context>;
@@ -161,7 +166,10 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
       labelKey: `${site.prefix}.page.${declared.id}`,
       showIf,
       validate: declared.validate ?? null,
-      note: declared.note ?? null,
+      note: declared.note ? noteOf(declared.note, site) : null,
+      notesAfter: (declared.note_after ?? []).map((note) => noteOf(note, site)),
+      hintKey: declared.hint ?? null,
+      hint: computed(() => hintOf(declared.hint_from ?? null, site.answer())),
       fields: fields.sort(byOrder),
       visible,
     });
@@ -196,7 +204,6 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
     pages,
     fields,
     visiblePages,
-    layout: computed(() => (visiblePages().length > 1 ? 'tabs' : 'section')),
     values: values.asReadonly(),
     answer,
     context: site.context,
@@ -322,9 +329,17 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
 }
 
 function helpOf(ui: UiAttrs, answer: Record<string, unknown>): string | null {
-  const member = ui.helpFrom ?? null;
+  return hintOf(ui.helpFrom ?? null, answer);
+}
+
+function hintOf(member: string | null, answer: Record<string, unknown>): string | null {
   const served = member === null ? undefined : answer[member];
   return typeof served === 'string' && served.trim() !== '' ? served : null;
+}
+
+function noteOf(note: PageNote, site: Site): FormNote {
+  const showIf = note.show_if ?? null;
+  return { note, visible: computed(() => holds(showIf, site.context(), true)) };
 }
 
 function checkHintKeyOf(labelKey: string, keel: KeelAttrs, site: Site): string | null {

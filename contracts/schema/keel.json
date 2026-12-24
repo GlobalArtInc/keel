@@ -1051,7 +1051,8 @@
         "key_value",
         "transfer",
         "matrix",
-        "textarea"
+        "textarea",
+        "checkbox"
       ]
     },
     "DashboardLayout": {
@@ -2092,6 +2093,13 @@
         "write"
       ]
     },
+    "NoteTone": {
+      "type": "string",
+      "enum": [
+        "info",
+        "warning"
+      ]
+    },
     "NotificationFrame": {
       "type": "object",
       "properties": {
@@ -2223,6 +2231,26 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoteTone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "show_if": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -2455,6 +2483,24 @@
               "type": "null"
             }
           ]
+        },
+        "note_after": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PageNote"
+          }
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint_from": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2595,6 +2641,18 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "submit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "submit_icon": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -2817,6 +2875,12 @@
           }
         },
         "helpFrom": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "caption": {
           "type": [
             "string",
             "null"

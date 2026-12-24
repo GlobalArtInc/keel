@@ -274,6 +274,19 @@ pub enum FreezeProblem {
     },
     #[error("function {function}: field {field} has the textarea control but is not a string")]
     TextareaNotString { function: String, field: String },
+    #[error("function {function}: field {field} has the checkbox control but is not a boolean")]
+    CheckboxNotBoolean { function: String, field: String },
+    #[error("function {function}: field {field} has {X_UI}.caption but not the checkbox control")]
+    CaptionWithoutCheckbox { function: String, field: String },
+    #[error(
+        "function {function}: page {page} takes its hint from {member} in hint_from, but {problem}"
+    )]
+    PageHintFrom {
+        function: String,
+        page: String,
+        member: String,
+        problem: &'static str,
+    },
     #[error(
         "function {function}: field {field} takes its help from {member} in {X_UI}.helpFrom, but {problem}"
     )]
@@ -2065,6 +2078,26 @@ impl References<'_> {
                 Ok(_) => {}
                 Err(error) => self.attrs(field, X_UI, error),
             }
+            self.checkbox(field, &schema, property, defs);
+        }
+    }
+
+    fn checkbox(&mut self, field: &str, schema: &Schema, property: &Value, defs: Option<&Value>) {
+        let Ok(Some(attrs)) = UiAttrs::of(schema) else {
+            return;
+        };
+        let checkbox = attrs.control == Some(Control::Checkbox);
+        if checkbox && !has_plain_type(property, defs, "boolean") {
+            self.problems.push(FreezeProblem::CheckboxNotBoolean {
+                function: self.function.to_owned(),
+                field: field.to_owned(),
+            });
+        }
+        if attrs.caption.is_some() && !checkbox {
+            self.problems.push(FreezeProblem::CaptionWithoutCheckbox {
+                function: self.function.to_owned(),
+                field: field.to_owned(),
+            });
         }
     }
 
@@ -2086,28 +2119,48 @@ impl References<'_> {
             else {
                 continue;
             };
-            let problem = match read {
-                None => Some("the form has no ui.read"),
-                Some(read) => self.functions.get(read).and_then(|answer| {
-                    let result = answer.descriptor.result.as_value();
-                    match result
-                        .get("properties")
-                        .and_then(Value::as_object)
-                        .and_then(|members| members.get(&member))
-                    {
-                        None => Some("the answer of ui.read has no member of that name"),
-                        Some(found) if !is_string(found, result.get("$defs"), 0) => {
-                            Some("that member of the answer of ui.read is not a string")
-                        }
-                        Some(_) => None,
-                    }
-                }),
-            };
+            let problem = self.read_member(read, &member);
             if let Some(problem) = problem {
                 self.problems.push(FreezeProblem::HelpFrom {
                     function: self.function.to_owned(),
                     field: field.clone(),
                     member,
+                    problem,
+                });
+            }
+        }
+    }
+
+    fn read_member(&self, read: Option<&str>, member: &str) -> Option<&'static str> {
+        let Some(read) = read else {
+            return Some("the form has no ui.read");
+        };
+        self.functions.get(read).and_then(|answer| {
+            let result = answer.descriptor.result.as_value();
+            match result
+                .get("properties")
+                .and_then(Value::as_object)
+                .and_then(|members| members.get(member))
+            {
+                None => Some("the answer of ui.read has no member of that name"),
+                Some(found) if !is_string(found, result.get("$defs"), 0) => {
+                    Some("that member of the answer of ui.read is not a string")
+                }
+                Some(_) => None,
+            }
+        })
+    }
+
+    fn page_hints(&mut self, ui: &ScreenUi) {
+        for page in &ui.pages {
+            let Some(member) = &page.hint_from else {
+                continue;
+            };
+            if let Some(problem) = self.read_member(ui.read.as_deref(), member) {
+                self.problems.push(FreezeProblem::PageHintFrom {
+                    function: self.function.to_owned(),
+                    page: page.id.clone(),
+                    member: member.clone(),
                     problem,
                 });
             }
@@ -2327,6 +2380,10 @@ impl References<'_> {
     fn screen(&mut self, ui: &ScreenUi) {
         if let Some(read) = &ui.read {
             self.function("ui.read", read, Some(Kind::Get));
+        }
+        self.page_hints(ui);
+        if let Some(icon) = &ui.submit_icon {
+            self.icon("ui.submit_icon", icon);
         }
         for page in &ui.pages {
             if let Some(validate) = &page.validate {
@@ -3347,6 +3404,32 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "the registries cannot be frozen:\n  - function typo.item.edit: field title readonly_if: \"kindd == 'x'\" refers to an unknown field \"kindd\""
+        );
+    }
+
+    fn noted_init(r: &mut Registrar) -> Result<()> {
+        r.function(form(
+            "noted.item.edit",
+            Form::new("noted.item.edit.title")
+                .page("main", ["title", "kind"])
+                .note_after("noted.item.edit.warning")
+                .note_if("kindd == 'x'"),
+        ))
+        .i18n(
+            "en",
+            r#"{ "noted": { "item": { "edit": { "title": "Item" } } } }"#,
+        );
+        Ok(())
+    }
+
+    module!(NOTED, "noted", [], noted_init);
+
+    #[test]
+    fn a_note_condition_naming_an_unknown_field_fails_start_with_the_note_named() {
+        let error = freeze(&[&NOTED], &[]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the registries cannot be frozen:\n  - function noted.item.edit: page main note_after 0: \"kindd == 'x'\" refers to an unknown field \"kindd\""
         );
     }
 
@@ -4578,6 +4661,14 @@ mod tests {
         notes: String,
         #[schemars(extend("x-ui" = json!({ "control": "textarea" })))]
         size: i32,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "helping.agree.caption" })))]
+        agree: bool,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox" })))]
+        bare_box: bool,
+        #[schemars(extend("x-ui" = json!({ "caption": "helping.loose.caption" })))]
+        loose: bool,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "helping.crooked.caption" })))]
+        crooked: String,
     }
 
     #[derive(Deserialize, Serialize, JsonSchema)]
@@ -4604,7 +4695,18 @@ mod tests {
                 .level(Level::User)
                 .key("id")
                 .unowned()
-                .ui(Form::new("helping.item.edit.title").read("helping.item.get"))
+                .ui(Form::new("helping.item.edit.title")
+                    .read("helping.item.get")
+                    .page("main", ["fine", "optional"])
+                    .hint_from("hint")
+                    .page("gone", ["missing"])
+                    .hint_from("gone")
+                    .page("count", ["numeric"])
+                    .hint_from("count")
+                    .page("static", ["notes"])
+                    .hint("helping.static.hint")
+                    .submit_icon("plug")
+                    .submit("helping.item.edit.submit"))
                 .handler(|_: Call<Helped>| async { Ok(Nothing {}) }),
         )
         .function(
@@ -4612,7 +4714,10 @@ mod tests {
                 .kind(Kind::Form)
                 .level(Level::User)
                 .unowned()
-                .ui(Form::new("helping.item.bare.title"))
+                .ui(Form::new("helping.item.bare.title")
+                    .page("only", ["orphan"])
+                    .hint_from("hint")
+                    .submit_icon("ghost-town"))
                 .handler(|_: Call<Unread>| async { Ok(Nothing {}) }),
         );
         Ok(())
@@ -4666,6 +4771,74 @@ mod tests {
         assert_eq!(
             helping_problems("size"),
             ["function helping.item.edit: field size has the textarea control but is not a string"]
+        );
+    }
+
+    fn page_hint_problems(page: &str) -> Vec<String> {
+        let marker = format!(": page {page} ");
+        problems(&[&HELPING], &[])
+            .into_iter()
+            .filter(|problem| problem.contains(&marker))
+            .collect()
+    }
+
+    #[test]
+    fn a_page_hint_may_come_from_a_string_member_of_the_read_answer_or_be_static() {
+        assert_eq!(page_hint_problems("main"), Vec::<String>::new());
+        assert_eq!(page_hint_problems("static"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_page_hint_from_a_member_the_answer_lacks_or_without_a_read_function_fails_freeze() {
+        assert_eq!(
+            page_hint_problems("gone"),
+            [
+                "function helping.item.edit: page gone takes its hint from gone in hint_from, but the answer of ui.read has no member of that name"
+            ]
+        );
+        assert_eq!(
+            page_hint_problems("count"),
+            [
+                "function helping.item.edit: page count takes its hint from count in hint_from, but that member of the answer of ui.read is not a string"
+            ]
+        );
+        assert_eq!(
+            page_hint_problems("only"),
+            [
+                "function helping.item.bare: page only takes its hint from hint in hint_from, but the form has no ui.read"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_checkbox_is_a_boolean_and_a_caption_needs_a_checkbox() {
+        assert_eq!(helping_problems("agree"), Vec::<String>::new());
+        assert_eq!(helping_problems("bare_box"), Vec::<String>::new());
+        assert_eq!(
+            helping_problems("loose"),
+            [
+                "function helping.item.edit: field loose has x-ui.caption but not the checkbox control"
+            ]
+        );
+        assert_eq!(
+            helping_problems("crooked"),
+            [
+                "function helping.item.edit: field crooked has the checkbox control but is not a boolean"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_icon_of_the_submit_button_must_be_in_the_icon_set() {
+        let found: Vec<String> = problems(&[&HELPING], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("ui.submit_icon"))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "function helping.item.bare: ui.submit_icon names the icon ghost-town, which is outside the phoenix icon set"
+            ]
         );
     }
 

@@ -45,6 +45,10 @@ pub struct ScreenUi {
     pub detail: Option<Link>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixed_if: Option<Expr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submit_icon: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -231,9 +235,15 @@ pub struct ScreenPage {
     pub validate: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<PageNote>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub note_after: Vec<PageNote>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint_from: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PageNote {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +252,17 @@ pub struct PageNote {
     pub download: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<NoteTone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_if: Option<Expr>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NoteTone {
+    Info,
+    Warning,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -557,7 +578,12 @@ mod tests {
                 command: Some("ssh old < read.py > old.tar".into()),
                 download: Some("m.reader".into()),
                 download_label: Some("m.w.note_download".into()),
+                tone: None,
+                show_if: None,
             }),
+            note_after: Vec::new(),
+            hint: None,
+            hint_from: None,
         };
         let wire = serde_json::to_value(&page).unwrap();
         assert_eq!(
@@ -583,6 +609,67 @@ mod tests {
     }
 
     #[test]
+    fn a_page_travels_with_notes_under_its_fields_a_hint_and_a_tone() {
+        let page = ScreenPage {
+            id: "tls".into(),
+            fields: vec!["mode".into()],
+            show_if: None,
+            validate: None,
+            note: None,
+            note_after: vec![PageNote {
+                text: "m.w.plain".into(),
+                command: None,
+                download: None,
+                download_label: None,
+                tone: Some(NoteTone::Warning),
+                show_if: Some(Expr::parse("mode == 'off'").unwrap()),
+            }],
+            hint: Some("m.w.hint".into()),
+            hint_from: Some("limits".into()),
+        };
+        let wire = serde_json::to_value(&page).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "id": "tls",
+                "fields": ["mode"],
+                "note_after": [{
+                    "text": "m.w.plain",
+                    "tone": "warning",
+                    "show_if": { "eq": ["mode", "off"] }
+                }],
+                "hint": "m.w.hint",
+                "hint_from": "limits"
+            })
+        );
+        assert_eq!(serde_json::from_value::<ScreenPage>(wire).unwrap(), page);
+        assert!(serde_json::from_value::<NoteTone>(json!("danger")).is_err());
+        assert_eq!(
+            serde_json::from_value::<NoteTone>(json!("info")).unwrap(),
+            NoteTone::Info
+        );
+    }
+
+    #[test]
+    fn a_form_names_the_label_and_the_icon_of_its_submit_button() {
+        let form = ScreenUi {
+            title: "m.w.edit.title".into(),
+            submit: Some("m.w.edit.submit".into()),
+            submit_icon: Some("plug".into()),
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&form).unwrap();
+        assert_eq!(
+            wire,
+            json!({ "title": "m.w.edit.title", "submit": "m.w.edit.submit", "submit_icon": "plug" })
+        );
+        assert_eq!(serde_json::from_value::<ScreenUi>(wire).unwrap(), form);
+        let plain: ScreenUi = serde_json::from_value(json!({ "title": "t" })).unwrap();
+        assert_eq!(plain.submit, None);
+        assert_eq!(plain.submit_icon, None);
+    }
+
+    #[test]
     fn form_ui_round_trips() {
         let form = ScreenUi {
             title: "dns.zone.edit.title".into(),
@@ -594,6 +681,9 @@ mod tests {
                     show_if: None,
                     validate: None,
                     note: None,
+                    note_after: Vec::new(),
+                    hint: None,
+                    hint_from: None,
                 },
                 ScreenPage {
                     id: "transfer".into(),
@@ -601,6 +691,9 @@ mod tests {
                     show_if: Some(Expr::parse("kind == 'slave'").unwrap()),
                     validate: None,
                     note: None,
+                    note_after: Vec::new(),
+                    hint: None,
+                    hint_from: None,
                 },
             ],
             fields: BTreeMap::from([

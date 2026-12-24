@@ -5,7 +5,7 @@ use keel::sdk::sea_orm::{
     QueryFilter, Set,
 };
 use keel::sdk::serde_json::{self, Map};
-use keel::types::{AccountState, ErrorCode};
+use keel::types::{AccountState, ErrorCode, NoteTone};
 
 use super::{
     Batch, DELETE_BATCH_THRESHOLD, Deleted, GROUP_BATCH_THRESHOLD, NoteEdit, NoteKind, Pick, item,
@@ -123,8 +123,12 @@ pub fn edit() -> FunctionDef {
         .ui(Form::new("note.edit.title")
             .read("note.get")
             .page("main", ["title", "body", "kind", "due", "tags"])
+            .hint("note.page.main.hint")
             .page("owner", ["account", "shares"])
             .show_if("$principal.level != 'user'")
+            .note_after("note.page.owner.note")
+            .note_tone(NoteTone::Warning)
+            .note_if("!empty(shares)")
             .field("kind")
             .recompute("note.recompute")
             .field("due")

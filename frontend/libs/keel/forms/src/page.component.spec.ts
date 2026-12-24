@@ -117,13 +117,13 @@ describe('keel-page note', () => {
     const fixture = await render(client, NOTED, 'main');
     const element: HTMLElement = fixture.nativeElement;
     const children = [...element.children].map((child) => child.tagName.toLowerCase());
-    expect(children).toEqual(['section', 'keel-field']);
+    expect(children).toEqual(['keel-note', 'keel-field']);
     expect(element.querySelector('.note__text')?.textContent).toBe('Run this command');
     expect(element.querySelector('.note__code')?.textContent).toBe(COMMAND);
     const copy = jest.spyOn(TestBed.inject(Clipboard), 'copy').mockReturnValue(true);
     (element.querySelector('phx-clipboard button') as HTMLButtonElement).click();
     expect(copy).toHaveBeenCalledWith(COMMAND);
-    expect(element.querySelector('.banner, phx-banner')).toBeNull();
+    expect(element.querySelector('keel-note phx-banner')).not.toBeNull();
   });
 
   it('downloads the file of the note through the client and hands it to the browser', async () => {

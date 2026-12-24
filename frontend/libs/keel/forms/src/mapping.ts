@@ -20,6 +20,7 @@ export type ControlMapping = { preset: Check | null } & (
   | { component: 'phx-password'; generate: boolean }
   | { component: 'phx-select'; choices: string[]; remote: string | null }
   | { component: 'phx-toggle' }
+  | { component: 'phx-checkbox' }
   | { component: 'phx-switcher'; choices: string[] }
   | { component: 'phx-slider'; min: number; max: number; step: number; unlimited: boolean }
   | {
@@ -60,6 +61,7 @@ export const CONTROLS: readonly Control[] = [
   'transfer',
   'matrix',
   'textarea',
+  'checkbox',
 ];
 
 export function mapControl(field: FieldSchema): ControlMapping {
@@ -81,6 +83,8 @@ export function mapControl(field: FieldSchema): ControlMapping {
       };
     case 'toggle':
       return { component: 'phx-toggle', preset };
+    case 'checkbox':
+      return { component: 'phx-checkbox', preset };
     case 'switcher':
       return { component: 'phx-switcher', choices: enumOf(field.schema) ?? [], preset };
     case 'slider':

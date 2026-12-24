@@ -196,6 +196,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `password` | `phx-password` | forced by `x-keel.secret` whatever the control says; `generate` from `x-ui.generate` |
 | `select` | `phx-select` | the `enum` as local choices, or the remote mode when `x-keel.options` names a function |
 | `toggle` | `phx-toggle` | |
+| `checkbox` | `phx-checkbox` | a `boolean` only; the box and the text of `x-ui.caption` stand in the control column, the label of the field stays in the first one, the caption falling back to the label when it is absent |
 | `switcher` | `phx-switcher` | the `enum` as choices |
 | `slider` | `phx-slider` | `minimum` and `maximum`, 0 and 100 without them; `unlimited` for a nullable field |
 | `date` | `phx-date-field` | the value stays the wire's `YYYY-MM-DD` |
@@ -210,9 +211,24 @@ components, with the schema deciding what the descriptor leaves open:
 | `textarea` | `phx-input` with `multiline`, never lower than three rows, also with a short text, and growing with the text | a string; the limits of the schema (`minLength`, `maxLength`, `pattern`) work as for the input |
 | none | inferred | a `boolean` is a toggle; an `enum` or `x-keel.options` a select; an `integer` or `number` a `phx-number-field` with the bounds, `unlimited` for a nullable field; a `string` with `format: date` a date and with `format: date-time` a `phx-datetime-field` that shows the zone of the browser and keeps the value an RFC 3339 instant in UTC, null when empty; an array of strings the tags field; anything else an input |
 
-- Pages. `ui.page(...)` groups fields into pages or tabs; a page or a field may carry `show_if`,
+- Pages. `ui.page(...)` groups fields into pages; a page or a field may carry `show_if`,
   `required_if` or `readonly_if`, evaluated by the `/meta` interpreter with `$mode` set to the
-  screen mode (for example `$mode == 'edit'` makes the zone name read-only).
+  screen mode (for example `$mode == 'edit'` makes the zone name read-only). A form of one page
+  draws its fields with no head. A form that declares more than one page draws every visible page
+  as a `phx-form-section` with the label of the page, open at the start and folding on its head;
+  there are no tabs in a form, and a page that holds only a note is a section too. The wizard
+  keeps its steps and draws one page at a time.
+- Section words. `pages[].hint` (an i18n key) is muted text after the title of a section in the
+  slot `phxSectionExtra`, and `pages[].hint_from` names a string member of the answer of `read`
+  that takes its place while it is not empty, like `helpFrom`; both are plain text, never markup,
+  and a page drawn without a head shows neither. A page has a note before its first field
+  (`note`) and any number under its last (`note_after`); a note is drawn as `phx-banner` of its
+  `tone`, `info` unless it says `warning`, and shows only while its `show_if` holds over the
+  fields. Its `text` and `download_label` are plain text as well.
+- Sending. The button that sends a form is "Save", or the text `ui.submit` names with the icon
+  `ui.submit_icon`; a "Cancel" button beside it closes the form as the cross does and is absent
+  where the cross is. A submit that fails validation or is refused with errors opens every
+  section that holds a field in error and focuses the first such field.
 - Level. A field whose `x-keel.level` is above the caller's level is already stripped from the
   descriptor the server serves, so the form never shows it; writing such a field anyway yields
   `403 forbidden_field` with the field path, which the form reports by path like a validation

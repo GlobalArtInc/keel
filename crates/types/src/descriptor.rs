@@ -121,6 +121,7 @@ pub enum Control {
     Transfer,
     Matrix,
     Textarea,
+    Checkbox,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -210,6 +211,8 @@ pub struct UiAttrs {
     pub implies: Vec<String>,
     #[serde(default, rename = "helpFrom", skip_serializing_if = "Option::is_none")]
     pub help_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
 }
 
 impl KeelAttrs {
@@ -246,12 +249,13 @@ mod tests {
     }
 
     #[test]
-    fn the_map_transfer_matrix_and_textarea_controls_travel_by_their_wire_names() {
+    fn the_map_transfer_matrix_textarea_and_checkbox_controls_travel_by_their_wire_names() {
         for (control, name) in [
             (Control::KeyValue, "key_value"),
             (Control::Transfer, "transfer"),
             (Control::Matrix, "matrix"),
             (Control::Textarea, "textarea"),
+            (Control::Checkbox, "checkbox"),
         ] {
             assert_eq!(serde_json::to_value(control).ok(), Some(json!(name)));
             assert_eq!(
@@ -345,6 +349,21 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&ui).unwrap(),
             json!({ "helpFrom": "defaultHint" })
+        );
+    }
+
+    #[test]
+    fn a_checkbox_field_carries_the_caption_beside_its_box() {
+        let field = json_schema!({
+            "type": "boolean",
+            "x-ui": { "control": "checkbox", "caption": "m.w.shell.caption" }
+        });
+        let ui = UiAttrs::of(&field).unwrap().unwrap();
+        assert_eq!(ui.control, Some(Control::Checkbox));
+        assert_eq!(ui.caption.as_deref(), Some("m.w.shell.caption"));
+        assert_eq!(
+            serde_json::to_value(&ui).unwrap(),
+            json!({ "control": "checkbox", "caption": "m.w.shell.caption" })
         );
     }
 

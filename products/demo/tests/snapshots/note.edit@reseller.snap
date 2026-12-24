@@ -210,7 +210,8 @@ info:
           "kind",
           "due",
           "tags"
-        ]
+        ],
+        "hint": "note.page.main.hint"
       },
       {
         "id": "owner",
@@ -223,7 +224,18 @@ info:
             "$principal.level",
             "user"
           ]
-        }
+        },
+        "note_after": [
+          {
+            "text": "note.page.owner.note",
+            "tone": "warning",
+            "show_if": {
+              "not": {
+                "empty": "shares"
+              }
+            }
+          }
+        ]
       }
     ],
     "fields": {

@@ -25,6 +25,7 @@ import { lookup, type Choice, type FieldError } from '@globalart/keel/meta';
 import {
   PHX_LABELS,
   PhxButtonComponent,
+  PhxCheckboxComponent,
   PhxDateFieldComponent,
   PhxDatetimeFieldComponent,
   PhxFieldErrorComponent,
@@ -125,6 +126,7 @@ const UNLIMITED_KEY = 'phx.unlimited';
     PhxPasswordComponent,
     PhxSelectComponent,
     PhxToggleComponent,
+    PhxCheckboxComponent,
     PhxSwitcherComponent,
     PhxSliderComponent,
     PhxNumberFieldComponent,
@@ -232,6 +234,14 @@ const UNLIMITED_KEY = 'phx.unlimited';
             }
             @case ('phx-toggle') {
               <phx-toggle [formControl]="control()" [required]="required()" [invalid]="invalid()" />
+            }
+            @case ('phx-checkbox') {
+              <phx-checkbox
+                [formControl]="control()"
+                [label]="caption()"
+                [required]="required()"
+                [invalid]="invalid()"
+              />
             }
             @case ('phx-switcher') {
               <phx-switcher
@@ -451,6 +461,13 @@ const UNLIMITED_KEY = 'phx.unlimited';
       align-items: flex-start;
       min-width: 0;
     }
+    :host(.checkbox) .cell__control {
+      justify-content: center;
+      min-height: var(--phx-control-height);
+    }
+    :host ::ng-deep .field.field_disabled {
+      background-color: var(--phx-tonal);
+    }
     .help {
       margin: 0;
       font: var(--phx-text-14);
@@ -490,6 +507,7 @@ const UNLIMITED_KEY = 'phx.unlimited';
   `,
   host: {
     '[class.narrow]': 'narrow()',
+    '[class.checkbox]': "component() === 'phx-checkbox'",
     '[attr.data-field]': 'field().name',
   },
   providers: [
@@ -538,6 +556,9 @@ export class KeelFieldComponent {
     return this.field().help() ?? this.translate(this.field().hintKey);
   });
   protected readonly placeholder = computed(() => this.translate(this.field().placeholderKey));
+  protected readonly caption = computed(
+    () => this.translate(this.field().ui.caption ?? null) ?? this.label(),
+  );
   protected readonly state = computed<ControlState>(() => {
     this.version();
     const control = this.field().control;
@@ -577,7 +598,12 @@ export class KeelFieldComponent {
   protected readonly invalid = computed(() => this.error() !== null);
   protected readonly bare = computed(() => {
     const component = this.component();
-    return component === 'phx-toggle' || component === 'phx-switcher' || component === 'phx-slider';
+    return (
+      component === 'phx-toggle' ||
+      component === 'phx-checkbox' ||
+      component === 'phx-switcher' ||
+      component === 'phx-slider'
+    );
   });
   protected readonly inputType = computed(
     () => member(this.mapping(), 'phx-input')?.type ?? 'text',

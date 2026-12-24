@@ -2,8 +2,8 @@ export { MAIN_PAGE, buildForm } from './model';
 export type {
   FormControls,
   FormField,
-  FormLayout,
   FormMode,
+  FormNote,
   FormOptions,
   FormPage,
   KeelForm,
