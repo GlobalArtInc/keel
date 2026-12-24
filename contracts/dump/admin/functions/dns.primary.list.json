@@ -32,6 +32,18 @@
           "null"
         ],
         "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "required": [
@@ -173,9 +185,9 @@
     ],
     "actions": [
       {
-        "id": "create",
+        "id": "add",
         "role": "new",
-        "screen": "dns.primary.create",
+        "screen": "dns.primary.add",
         "icon": "plus"
       },
       {
@@ -211,7 +223,7 @@
     ],
     "empty": {
       "title": "dns.primary.empty",
-      "action": "create"
+      "action": "add"
     },
     "invalidate_on": [
       "dns.replica.*"

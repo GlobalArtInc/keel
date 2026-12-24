@@ -34,6 +34,18 @@
           "null"
         ],
         "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "required": [
@@ -135,13 +147,24 @@
         "key": "name",
         "type": "link",
         "to": {
-          "screen": "dns.zone.edit",
+          "screen": "dns.record.list",
           "params": {
-            "id": "$id"
+            "zone_id": "$id",
+            "nameservers": "1"
           }
         },
         "sortable": true,
         "primary": true
+      },
+      {
+        "key": "accountId",
+        "type": "text",
+        "filter": {
+          "remote": "keel.account.options"
+        },
+        "access": {
+          "level": "reseller"
+        }
       },
       {
         "key": "state",
@@ -164,27 +187,17 @@
         "type": "boolean"
       },
       {
-        "key": "serial",
+        "key": "error",
         "type": "text"
       },
       {
-        "key": "error",
+        "key": "serial",
         "type": "text"
       },
       {
         "key": "updatedAt",
         "type": "datetime",
         "sortable": true
-      },
-      {
-        "key": "accountId",
-        "type": "text",
-        "filter": {
-          "remote": "keel.account.options"
-        },
-        "access": {
-          "level": "reseller"
-        }
       }
     ],
     "actions": [
@@ -193,6 +206,24 @@
         "role": "new",
         "screen": "dns.zone.create",
         "icon": "plus"
+      },
+      {
+        "id": "settings",
+        "role": "button",
+        "screen": "dns.settings.edit",
+        "icon": "settings"
+      },
+      {
+        "id": "secondaries",
+        "role": "button",
+        "screen": "dns.secondary.list",
+        "icon": "server"
+      },
+      {
+        "id": "primaries",
+        "role": "button",
+        "screen": "dns.primary.list",
+        "icon": "download"
       },
       {
         "id": "edit",
@@ -216,7 +247,8 @@
         "screen": "dns.record.list",
         "icon": "list",
         "params": {
-          "zone_id": "$id"
+          "zone_id": "$id",
+          "nameservers": "1"
         }
       },
       {
@@ -241,14 +273,8 @@
     },
     "invalidate_on": [
       "dns.zone.*",
-      "dns.record.*"
-    ],
-    "layout": "master-detail",
-    "detail": {
-      "screen": "dns.record.list",
-      "params": {
-        "zone_id": "$id"
-      }
-    }
+      "dns.record.*",
+      "dns.replica.*"
+    ]
   }
 }

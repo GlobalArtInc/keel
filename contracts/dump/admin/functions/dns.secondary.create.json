@@ -22,7 +22,10 @@
         }
       },
       "nameserver": {
-        "type": "string",
+        "type": [
+          "string",
+          "null"
+        ],
         "minLength": 3,
         "maxLength": 253,
         "x-keel": {
@@ -45,8 +48,7 @@
       }
     },
     "required": [
-      "peer",
-      "nameserver"
+      "peer"
     ],
     "$defs": {
       "Id": {
@@ -72,6 +74,9 @@
           "string",
           "null"
         ]
+      },
+      "panel": {
+        "type": "string"
       },
       "nameserver": {
         "type": "string"
@@ -110,6 +115,7 @@
     "required": [
       "id",
       "peer",
+      "panel",
       "nameserver",
       "addresses",
       "state",
@@ -125,7 +131,6 @@
         "id": "main",
         "fields": [
           "peer",
-          "nameserver",
           "addresses"
         ]
       }

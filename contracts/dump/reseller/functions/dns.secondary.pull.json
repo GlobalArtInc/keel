@@ -31,6 +31,44 @@
         "x-keel": {
           "check": "domain"
         }
+      },
+      "records": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PullRecords"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "$defs": {
+      "PullRecords": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "page": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "zone",
+          "page",
+          "pageSize"
+        ]
       }
     }
   },
@@ -39,7 +77,10 @@
     "type": "object",
     "properties": {
       "digest": {
-        "type": "string"
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "key": {
         "anyOf": [
@@ -59,11 +100,24 @@
         "items": {
           "$ref": "#/$defs/PulledZone"
         }
+      },
+      "records": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PulledRecords"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "panel": {
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
-    "required": [
-      "digest"
-    ],
     "$defs": {
       "PulledKey": {
         "type": "object",
@@ -103,6 +157,61 @@
         },
         "required": [
           "name"
+        ]
+      },
+      "PulledRecords": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string"
+          },
+          "serial": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PulledRecord"
+            }
+          }
+        },
+        "required": [
+          "zone",
+          "total",
+          "data"
+        ]
+      },
+      "PulledRecord": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "ttl": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "value",
+          "ttl"
         ]
       }
     }

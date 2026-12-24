@@ -83,21 +83,24 @@
           "icon": "book-open",
           "badge": {
             "problem": "note.overdue"
-          }
+          },
+          "order": 10
         },
         {
           "path": "demo/tags",
           "label": "note.tag.list.title",
           "func": "note.tag.list",
           "kind": "list",
-          "icon": "tag"
+          "icon": "tag",
+          "order": 20
         },
         {
           "path": "demo/report",
           "label": "note.report.tags.title",
           "func": "note.report.tags",
           "kind": "report",
-          "icon": "chart-bar"
+          "icon": "chart-bar",
+          "order": 30
         }
       ]
     },
@@ -109,33 +112,37 @@
       "items": [
         {
           "path": "dns/zones",
-          "label": "dns.zone.menu.zones",
-          "func": "dns.zone.list",
+          "label": "dns.zone.menu.dns",
+          "func": "dns.zone.browse",
           "kind": "list",
-          "icon": "globe",
+          "icon": "network",
+          "order": 45,
           "children": [
             {
               "path": "dns/zones/list",
-              "label": "dns.zone.list.title",
-              "func": "dns.zone.list",
+              "label": "dns.zone.browse.title",
+              "func": "dns.zone.browse",
               "kind": "list",
-              "icon": "globe"
+              "icon": "globe",
+              "order": 10
             },
             {
               "path": "dns/zones/report",
               "label": "dns.report.zones.title",
               "func": "dns.report.zones",
               "kind": "report",
-              "icon": "chart-line"
+              "icon": "chart-line",
+              "order": 20
+            },
+            {
+              "path": "dns/zones/templates",
+              "label": "dns.template.list.title",
+              "func": "dns.template.list",
+              "kind": "list",
+              "icon": "layers",
+              "order": 30
             }
           ]
-        },
-        {
-          "path": "dns/templates",
-          "label": "dns.template.list.title",
-          "func": "dns.template.list",
-          "kind": "list",
-          "icon": "layers"
         }
       ]
     },
@@ -151,13 +158,15 @@
           "func": "hosting.site.list",
           "kind": "list",
           "icon": "globe",
+          "order": 10,
           "children": [
             {
               "path": "panel/web/sites",
               "label": "hosting.site.list.title",
               "func": "hosting.site.list",
               "kind": "list",
-              "icon": "globe"
+              "icon": "globe",
+              "order": 10
             },
             {
               "path": "panel/web/certificates",
@@ -167,7 +176,8 @@
               "icon": "shield-check",
               "badge": {
                 "problem": "hosting.certificate.expiring"
-              }
+              },
+              "order": 20
             }
           ]
         },
@@ -175,14 +185,16 @@
           "path": "panel/files",
           "label": "hosting.file-manager.title",
           "func": "hosting.file-manager",
-          "icon": "folder"
+          "icon": "folder",
+          "order": 20
         },
         {
           "path": "panel/ftp",
           "label": "hosting.ftp.list.title",
           "func": "hosting.ftp.list",
           "kind": "list",
-          "icon": "upload"
+          "icon": "upload",
+          "order": 30
         },
         {
           "path": "panel/db",
@@ -190,20 +202,23 @@
           "func": "hosting.database.list",
           "kind": "list",
           "icon": "database",
+          "order": 40,
           "children": [
             {
               "path": "panel/db/databases",
               "label": "hosting.database.list.title",
               "func": "hosting.database.list",
               "kind": "list",
-              "icon": "database"
+              "icon": "database",
+              "order": 10
             },
             {
               "path": "panel/db/database-users",
               "label": "hosting.database.user.list.title",
               "func": "hosting.database.user.list",
               "kind": "list",
-              "icon": "key"
+              "icon": "key",
+              "order": 20
             }
           ]
         },
@@ -213,20 +228,23 @@
           "func": "hosting.mail.domain.list",
           "kind": "list",
           "icon": "mail",
+          "order": 50,
           "children": [
             {
               "path": "panel/mail/mail-domains",
               "label": "hosting.mail.domain.list.title",
               "func": "hosting.mail.domain.list",
               "kind": "list",
-              "icon": "mail"
+              "icon": "mail",
+              "order": 10
             },
             {
               "path": "panel/mail/mailboxes",
               "label": "hosting.mail.mailbox.list.title",
               "func": "hosting.mail.mailbox.list",
               "kind": "list",
-              "icon": "inbox"
+              "icon": "inbox",
+              "order": 20
             }
           ]
         },
@@ -236,20 +254,23 @@
           "func": "hosting.backup.list",
           "kind": "list",
           "icon": "archive",
+          "order": 60,
           "children": [
             {
               "path": "panel/backup/backups",
               "label": "hosting.backup.list.title",
               "func": "hosting.backup.list",
               "kind": "list",
-              "icon": "archive"
+              "icon": "archive",
+              "order": 10
             },
             {
               "path": "panel/backup/backup-schedules",
               "label": "hosting.backup.schedule.list.title",
               "func": "hosting.backup.schedule.list",
               "kind": "list",
-              "icon": "calendar"
+              "icon": "calendar",
+              "order": 20
             }
           ]
         },
@@ -258,7 +279,8 @@
           "label": "hosting.user.list.title",
           "func": "hosting.user.list",
           "kind": "list",
-          "icon": "users"
+          "icon": "users",
+          "order": 70
         }
       ]
     },
@@ -270,45 +292,51 @@
       "items": [
         {
           "path": "access/users",
-          "label": "keel.menu.users",
+          "label": "keel.menu.access",
           "func": "keel.principal.list",
           "kind": "list",
-          "icon": "users",
+          "icon": "key",
+          "order": 10,
           "children": [
             {
               "path": "access/users/principals",
               "label": "keel.menu.principals",
               "func": "keel.principal.list",
               "kind": "list",
-              "icon": "user"
+              "icon": "user",
+              "order": 10
             },
             {
               "path": "access/users/accounts",
               "label": "keel.account.list.title",
               "func": "keel.account.list",
               "kind": "list",
-              "icon": "users"
+              "icon": "users",
+              "order": 20
             },
             {
               "path": "access/users/tokens",
               "label": "auth.token.list.title",
               "func": "auth.token.list",
               "kind": "list",
-              "icon": "key"
+              "icon": "key",
+              "order": 30
             },
             {
               "path": "access/users/sessions",
               "label": "auth.session.list.title",
               "func": "auth.session.list",
               "kind": "list",
-              "icon": "monitor"
+              "icon": "monitor",
+              "order": 40
             },
             {
               "path": "access/users/grants",
               "label": "auth.grant.list.title",
               "func": "auth.grant.list",
               "kind": "list",
-              "icon": "user-cog"
+              "icon": "user-cog",
+              "order": 60
             }
           ]
         }
@@ -325,7 +353,8 @@
           "label": "notify.problem.list.title",
           "func": "notify.problem.list",
           "kind": "list",
-          "icon": "triangle-alert"
+          "icon": "triangle-alert",
+          "order": 10
         },
         {
           "path": "monitor/tasks",
@@ -333,13 +362,15 @@
           "func": "task.list",
           "kind": "list",
           "icon": "list-checks",
+          "order": 20,
           "children": [
             {
               "path": "monitor/tasks/queue",
               "label": "task.menu.queue",
               "func": "task.list",
               "kind": "list",
-              "icon": "list-checks"
+              "icon": "list-checks",
+              "order": 10
             }
           ]
         },
@@ -349,13 +380,15 @@
           "func": "audit.list",
           "kind": "list",
           "icon": "history",
+          "order": 30,
           "children": [
             {
               "path": "monitor/logs/audit",
               "label": "audit.list.title",
               "func": "audit.list",
               "kind": "list",
-              "icon": "history"
+              "icon": "history",
+              "order": 10
             }
           ]
         }
@@ -373,20 +406,23 @@
           "func": "settings.list",
           "kind": "list",
           "icon": "sliders-horizontal",
+          "order": 10,
           "children": [
             {
               "path": "system/settings/general",
               "label": "settings.menu.general",
               "func": "settings.list",
               "kind": "list",
-              "icon": "sliders-horizontal"
+              "icon": "sliders-horizontal",
+              "order": 10
             },
             {
               "path": "system/settings/webhooks",
               "label": "webhook.subscription.list.title",
               "func": "webhook.subscription.list",
               "kind": "list",
-              "icon": "share-2"
+              "icon": "share-2",
+              "order": 40
             }
           ]
         }

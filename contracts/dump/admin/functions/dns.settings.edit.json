@@ -1,0 +1,92 @@
+{
+  "keel": 1,
+  "name": "dns.settings.edit",
+  "module": "dns",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "feature": "dns.zones"
+  },
+  "params": {
+    "title": "DnsSettingsEdit",
+    "type": "object",
+    "properties": {
+      "nameservers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "control": "tags",
+          "help": "dns.settings.nameservers_help"
+        }
+      },
+      "hostmaster": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "soaName": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-ui": {
+          "help": "dns.settings.soaName_help"
+        }
+      }
+    },
+    "required": [
+      "nameservers"
+    ]
+  },
+  "result": {
+    "title": "DnsSettings",
+    "type": "object",
+    "properties": {
+      "nameservers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "hostmaster": {
+        "type": "string"
+      },
+      "soaName": {
+        "type": "string"
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "nameservers",
+      "hostmaster",
+      "soaName",
+      "warnings"
+    ]
+  },
+  "ui": {
+    "title": "dns.settings.edit.title",
+    "read": "dns.settings.get",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "nameservers",
+          "hostmaster",
+          "soaName"
+        ],
+        "note": {
+          "text": "dns.settings.note"
+        }
+      }
+    ]
+  }
+}

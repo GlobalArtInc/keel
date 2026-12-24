@@ -157,7 +157,7 @@
       },
       "zone": {
         "exists": "A zone of this name already exists. Skip this one or delete it there",
-        "nameserver_unset": "Set the name servers of the zones first: Zones → Settings.",
+        "nameserver_unset": "Set the name servers of the zones first: DNS → Settings.",
         "nameservers": "The name servers become {new}. Change them at the registrar",
         "nameservers_was": "The other panel holds the name servers {old}",
         "owner_refused": "The owner {owner} is skipped or blocked. Include the owner or skip this zone",

@@ -437,7 +437,7 @@ async fn localhost_as_nameserver_blocks_every_zone() {
         texts
             .text("en", "import.plan.zone.nameserver_unset", &json!({}))
             .as_deref(),
-        Some("Set the name servers of the zones first: Zones → Settings.")
+        Some("Set the name servers of the zones first: DNS → Settings.")
     );
     harness.finish().await;
 }

@@ -32,6 +32,18 @@
           "null"
         ],
         "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "required": [
@@ -53,6 +65,9 @@
               "string",
               "null"
             ]
+          },
+          "panel": {
+            "type": "string"
           },
           "nameserver": {
             "type": "string"
@@ -91,6 +106,7 @@
         "required": [
           "id",
           "peer",
+          "panel",
           "nameserver",
           "addresses",
           "state",
@@ -103,12 +119,9 @@
   },
   "ui": {
     "title": "dns.secondary.list.title",
-    "search": [
-      "nameserver"
-    ],
     "columns": [
       {
-        "key": "nameserver",
+        "key": "panel",
         "type": "link",
         "to": {
           "screen": "dns.secondary.edit",
@@ -116,23 +129,10 @@
             "id": "$id"
           }
         },
-        "sortable": true,
         "primary": true
       },
       {
-        "key": "url",
-        "type": "text"
-      },
-      {
         "key": "addresses",
-        "type": "text"
-      },
-      {
-        "key": "seenAt",
-        "type": "datetime"
-      },
-      {
-        "key": "behind",
         "type": "text"
       },
       {
@@ -150,6 +150,10 @@
         }
       },
       {
+        "key": "seenAt",
+        "type": "datetime"
+      },
+      {
         "key": "createdAt",
         "type": "datetime",
         "sortable": true
@@ -157,16 +161,10 @@
     ],
     "actions": [
       {
-        "id": "create",
+        "id": "add",
         "role": "new",
-        "screen": "dns.secondary.create",
+        "screen": "dns.secondary.add",
         "icon": "plus"
-      },
-      {
-        "id": "pair_code",
-        "role": "button",
-        "screen": "dns.secondary.pair_code",
-        "icon": "key-round"
       },
       {
         "id": "edit",
@@ -201,7 +199,7 @@
         "function": "dns.secondary.delete",
         "confirm": {
           "destructive": true,
-          "items": "nameserver",
+          "items": "panel",
           "input": "count"
         }
       }
@@ -213,7 +211,11 @@
     ],
     "empty": {
       "title": "dns.secondary.empty",
-      "action": "create"
-    }
+      "action": "add"
+    },
+    "invalidate_on": [
+      "dns.secondary.*",
+      "peer.created"
+    ]
   }
 }

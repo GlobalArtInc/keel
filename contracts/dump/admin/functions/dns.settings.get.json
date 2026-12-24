@@ -1,0 +1,45 @@
+{
+  "keel": 1,
+  "name": "dns.settings.get",
+  "module": "dns",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "feature": "dns.zones"
+  },
+  "params": {
+    "title": "DnsSettingsQuery",
+    "type": "object"
+  },
+  "result": {
+    "title": "DnsSettings",
+    "type": "object",
+    "properties": {
+      "nameservers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "hostmaster": {
+        "type": "string"
+      },
+      "soaName": {
+        "type": "string"
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "nameservers",
+      "hostmaster",
+      "soaName",
+      "warnings"
+    ]
+  }
+}

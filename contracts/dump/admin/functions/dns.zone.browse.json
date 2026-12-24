@@ -1,0 +1,260 @@
+{
+  "keel": 1,
+  "name": "dns.zone.browse",
+  "module": "dns",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "dns.zone.read",
+    "feature": "dns.zones"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ZoneEntry",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ZoneEntry"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ZoneEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "received": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "accountId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serial": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "received",
+          "state",
+          "source",
+          "updatedAt"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "dns.zone.browse.title",
+    "search": [
+      "name"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "dns.record.list",
+          "params": {
+            "zone_id": "$id",
+            "nameservers": "1"
+          }
+        },
+        "sortable": true,
+        "primary": true,
+        "links": [
+          {
+            "when": {
+              "truthy": "received"
+            },
+            "screen": "dns.replica.records",
+            "params": {
+              "id": "$id"
+            }
+          }
+        ]
+      },
+      {
+        "key": "accountId",
+        "type": "text",
+        "filter": {
+          "remote": "keel.account.options"
+        },
+        "access": {
+          "level": "reseller"
+        }
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "active": "success",
+          "error": "danger",
+          "held": "warning",
+          "pending": "neutral"
+        },
+        "filter": {
+          "options": [
+            "pending",
+            "active",
+            "held",
+            "error"
+          ]
+        }
+      },
+      {
+        "key": "source",
+        "type": "text"
+      },
+      {
+        "key": "serial",
+        "type": "text"
+      },
+      {
+        "key": "updatedAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "dns.zone.create",
+        "icon": "plus"
+      },
+      {
+        "id": "settings",
+        "role": "button",
+        "screen": "dns.settings.edit",
+        "icon": "settings"
+      },
+      {
+        "id": "secondaries",
+        "role": "button",
+        "screen": "dns.secondary.list",
+        "icon": "server"
+      },
+      {
+        "id": "primaries",
+        "role": "button",
+        "screen": "dns.primary.list",
+        "icon": "download"
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "dns.zone.edit",
+        "default": true
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "dns.zone.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "name",
+          "input": "count"
+        }
+      },
+      {
+        "id": "records",
+        "role": "child",
+        "screen": "dns.record.list",
+        "icon": "list",
+        "params": {
+          "zone_id": "$id",
+          "nameservers": "1"
+        }
+      },
+      {
+        "id": "log",
+        "role": "child",
+        "screen": "dns.zone.log",
+        "icon": "history",
+        "params": {
+          "id": "$id"
+        }
+      }
+    ],
+    "row_actions": [
+      "edit",
+      "records",
+      "log",
+      "delete"
+    ],
+    "empty": {
+      "title": "dns.zone.empty",
+      "action": "create"
+    },
+    "invalidate_on": [
+      "dns.zone.*",
+      "dns.record.*",
+      "dns.replica.*"
+    ],
+    "fixed_if": {
+      "truthy": "received"
+    }
+  }
+}

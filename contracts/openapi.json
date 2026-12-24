@@ -228,6 +228,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -688,6 +700,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -1055,6 +1079,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -1875,6 +1911,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -2298,6 +2346,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -3006,6 +3066,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -3193,6 +3265,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -3359,11 +3443,220 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
                         "data",
                         "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/dns.primary.add": {
+      "post": {
+        "operationId": "dns.primary.add",
+        "tags": [
+          "dns"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "feature": "dns.secondary"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "PrimaryAdd",
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uri",
+                    "minLength": 1,
+                    "maxLength": 2048
+                  },
+                  "code": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "peer": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "options": "dns.primary.peers"
+                    },
+                    "x-ui": {
+                      "control": "select"
+                    }
+                  },
+                  "addresses": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 8,
+                    "default": [],
+                    "x-keel": {
+                      "check": "ip"
+                    },
+                    "x-ui": {
+                      "control": "tags",
+                      "help": "dns.primary.addresses_help"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Primary",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "peer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "addresses": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "keyName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "keyAlgorithm": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "replicas": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "held": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "syncedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "failedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label",
+                        "addresses",
+                        "replicas",
+                        "held",
+                        "createdAt",
+                        "updatedAt"
                       ]
                     },
                     "meta": {
@@ -4044,6 +4337,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -5097,13 +5402,13 @@
                       "const": true
                     },
                     "data": {
-                      "title": "Page_Record",
+                      "title": "Page_RecordEntry",
                       "type": "object",
                       "properties": {
                         "data": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/Record"
+                            "$ref": "#/components/schemas/RecordEntry"
                           }
                         },
                         "total": {
@@ -5117,6 +5422,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -5541,6 +5858,112 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/dns.replica.records": {
+      "post": {
+        "operationId": "dns.replica.records",
+        "tags": [
+          "dns"
+        ],
+        "x-keel": {
+          "kind": "list",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "feature": "dns.secondary"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Page_ReplicaRecord",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ReplicaRecord"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "totals": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -5669,6 +6092,145 @@
         }
       }
     },
+    "/api/v1/call/dns.secondary.add": {
+      "post": {
+        "operationId": "dns.secondary.add",
+        "tags": [
+          "dns"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "feature": "dns.secondary"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "SecondaryAdd",
+                "type": "object",
+                "properties": {
+                  "peer": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "options": "dns.secondary.peers"
+                    },
+                    "x-ui": {
+                      "control": "select",
+                      "help": "dns.secondary.peer_help"
+                    }
+                  },
+                  "addresses": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 8,
+                    "default": [],
+                    "x-keel": {
+                      "check": "ip"
+                    },
+                    "x-ui": {
+                      "control": "tags",
+                      "help": "dns.secondary.addresses_help"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "SecondaryAdded",
+                      "type": "object",
+                      "properties": {
+                        "address": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "once": true
+                          }
+                        },
+                        "code": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "once": true
+                          }
+                        },
+                        "validUntil": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "once": true
+                          }
+                        },
+                        "expiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "server": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Secondary"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/dns.secondary.create": {
       "post": {
         "operationId": "dns.secondary.create",
@@ -5701,7 +6263,10 @@
                     }
                   },
                   "nameserver": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "minLength": 3,
                     "maxLength": 253,
                     "x-keel": {
@@ -5724,8 +6289,7 @@
                   }
                 },
                 "required": [
-                  "peer",
-                  "nameserver"
+                  "peer"
                 ]
               }
             }
@@ -5757,6 +6321,9 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "panel": {
+                          "type": "string"
                         },
                         "nameserver": {
                           "type": "string"
@@ -5795,6 +6362,7 @@
                       "required": [
                         "id",
                         "peer",
+                        "panel",
                         "nameserver",
                         "addresses",
                         "state",
@@ -5929,7 +6497,10 @@
                     "$ref": "#/components/schemas/Id"
                   },
                   "nameserver": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "minLength": 3,
                     "maxLength": 253,
                     "x-keel": {
@@ -5952,8 +6523,7 @@
                   }
                 },
                 "required": [
-                  "id",
-                  "nameserver"
+                  "id"
                 ]
               }
             }
@@ -5985,6 +6555,9 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "panel": {
+                          "type": "string"
                         },
                         "nameserver": {
                           "type": "string"
@@ -6023,6 +6596,7 @@
                       "required": [
                         "id",
                         "peer",
+                        "panel",
                         "nameserver",
                         "addresses",
                         "state",
@@ -6110,6 +6684,9 @@
                             "null"
                           ]
                         },
+                        "panel": {
+                          "type": "string"
+                        },
                         "nameserver": {
                           "type": "string"
                         },
@@ -6147,6 +6724,7 @@
                       "required": [
                         "id",
                         "peer",
+                        "panel",
                         "nameserver",
                         "addresses",
                         "state",
@@ -6230,6 +6808,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -6488,6 +7078,16 @@
                     "x-keel": {
                       "check": "domain"
                     }
+                  },
+                  "records": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/PullRecords"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }
@@ -6510,7 +7110,10 @@
                       "type": "object",
                       "properties": {
                         "digest": {
-                          "type": "string"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "key": {
                           "anyOf": [
@@ -6530,11 +7133,24 @@
                           "items": {
                             "$ref": "#/components/schemas/PulledZone"
                           }
+                        },
+                        "records": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/PulledRecords"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "panel": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
-                      },
-                      "required": [
-                        "digest"
-                      ]
+                      }
                     },
                     "meta": {
                       "$ref": "#/components/schemas/Meta"
@@ -6615,6 +7231,9 @@
                             "null"
                           ]
                         },
+                        "panel": {
+                          "type": "string"
+                        },
                         "nameserver": {
                           "type": "string"
                         },
@@ -6652,12 +7271,213 @@
                       "required": [
                         "id",
                         "peer",
+                        "panel",
                         "nameserver",
                         "addresses",
                         "state",
                         "behind",
                         "createdAt",
                         "updatedAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/dns.settings.edit": {
+      "post": {
+        "operationId": "dns.settings.edit",
+        "tags": [
+          "dns"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "feature": "dns.zones"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "DnsSettingsEdit",
+                "type": "object",
+                "properties": {
+                  "nameservers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "x-ui": {
+                      "control": "tags",
+                      "help": "dns.settings.nameservers_help"
+                    }
+                  },
+                  "hostmaster": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "soaName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "x-ui": {
+                      "help": "dns.settings.soaName_help"
+                    }
+                  }
+                },
+                "required": [
+                  "nameservers"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "DnsSettings",
+                      "type": "object",
+                      "properties": {
+                        "nameservers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "hostmaster": {
+                          "type": "string"
+                        },
+                        "soaName": {
+                          "type": "string"
+                        },
+                        "warnings": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "nameservers",
+                        "hostmaster",
+                        "soaName",
+                        "warnings"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/dns.settings.get": {
+      "post": {
+        "operationId": "dns.settings.get",
+        "tags": [
+          "dns"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "feature": "dns.zones"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "DnsSettingsQuery",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "DnsSettings",
+                      "type": "object",
+                      "properties": {
+                        "nameservers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "hostmaster": {
+                          "type": "string"
+                        },
+                        "soaName": {
+                          "type": "string"
+                        },
+                        "warnings": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "nameservers",
+                        "hostmaster",
+                        "soaName",
+                        "warnings"
                       ]
                     },
                     "meta": {
@@ -7165,6 +7985,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -7357,11 +8189,112 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "note": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
                         "value",
                         "unit"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/dns.zone.browse": {
+      "post": {
+        "operationId": "dns.zone.browse",
+        "tags": [
+          "dns"
+        ],
+        "x-keel": {
+          "kind": "list",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "dns.zone.read",
+            "feature": "dns.zones"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Page_ZoneEntry",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ZoneEntry"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "totals": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "total"
                       ]
                     },
                     "meta": {
@@ -8262,6 +9195,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -8884,6 +9829,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -9510,6 +10467,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -9778,6 +10747,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -10418,6 +11399,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -11077,6 +12070,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -12335,6 +13340,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -12726,6 +13743,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -13504,6 +14533,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -13585,6 +14626,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -14750,6 +15803,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -15485,6 +16550,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -15987,6 +17064,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -16593,6 +17682,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -17312,6 +18413,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -17792,6 +18905,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -18351,6 +19476,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -19049,6 +20186,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -19544,6 +20693,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -19729,6 +20890,12 @@
                             {
                               "type": "null"
                             }
+                          ]
+                        },
+                        "note": {
+                          "type": [
+                            "string",
+                            "null"
                           ]
                         }
                       },
@@ -20676,6 +21843,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -21017,6 +22196,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -21290,6 +22481,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -21594,6 +22797,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -21745,6 +22960,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -22048,6 +23275,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -22517,6 +23756,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -22752,6 +24003,9 @@
                       "title": "PairCode",
                       "type": "object",
                       "properties": {
+                        "id": {
+                          "$ref": "#/components/schemas/Id"
+                        },
                         "code": {
                           "type": "string",
                           "x-keel": {
@@ -22764,6 +24018,7 @@
                         }
                       },
                       "required": [
+                        "id",
                         "code",
                         "expiresAt"
                       ]
@@ -23191,6 +24446,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -23642,6 +24909,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -26018,6 +27297,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -26574,6 +27865,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -26991,6 +28294,18 @@
                             "null"
                           ],
                           "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -29900,6 +31215,32 @@
           "disabled"
         ]
       },
+      "PullRecords": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "page": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "zone",
+          "page",
+          "pageSize"
+        ]
+      },
       "PulledKey": {
         "type": "object",
         "properties": {
@@ -29920,6 +31261,61 @@
           "name",
           "algorithm",
           "secret"
+        ]
+      },
+      "PulledRecord": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "ttl": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "value",
+          "ttl"
+        ]
+      },
+      "PulledRecords": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string"
+          },
+          "serial": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PulledRecord"
+            }
+          }
+        },
+        "required": [
+          "zone",
+          "total",
+          "data"
         ]
       },
       "PulledZone": {
@@ -29952,7 +31348,7 @@
           }
         }
       },
-      "Record": {
+      "RecordEntry": {
         "type": "object",
         "properties": {
           "id": {
@@ -30005,6 +31401,15 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "fixed": {
+            "type": "boolean"
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -30016,7 +31421,8 @@
           "value",
           "ttl",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "fixed"
         ]
       },
       "RecordType": {
@@ -30108,6 +31514,31 @@
           "updatedAt"
         ]
       },
+      "ReplicaRecord": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "ttl": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "host",
+          "type",
+          "value",
+          "ttl"
+        ]
+      },
       "Resolution": {
         "type": "string",
         "enum": [
@@ -30187,6 +31618,9 @@
               "null"
             ]
           },
+          "panel": {
+            "type": "string"
+          },
           "nameserver": {
             "type": "string"
           },
@@ -30224,6 +31658,7 @@
         "required": [
           "id",
           "peer",
+          "panel",
           "nameserver",
           "addresses",
           "state",
@@ -30968,6 +32403,57 @@
           "served",
           "suspended",
           "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ZoneEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "received": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "accountId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serial": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "received",
+          "state",
+          "source",
           "updatedAt"
         ]
       },

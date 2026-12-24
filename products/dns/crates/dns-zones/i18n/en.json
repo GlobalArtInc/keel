@@ -150,7 +150,7 @@
         "rotate": "Rotate key"
       },
       "add": {
-        "note": "Save to issue a code. On the secondary server open Zones → Primary servers → Add and enter the address and the code shown here. The server appears in Secondary servers by itself within two minutes.",
+        "note": "Save to issue a code. On the secondary server open DNS → Primary servers → Add server and enter the address and the code shown here. The server appears in Secondary servers by itself within two minutes.",
         "title": "Add a secondary server"
       },
       "address": "Address of this panel",

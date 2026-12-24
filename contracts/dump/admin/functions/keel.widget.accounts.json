@@ -38,6 +38,12 @@
             "type": "null"
           }
         ]
+      },
+      "note": {
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [

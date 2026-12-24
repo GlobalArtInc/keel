@@ -155,6 +155,7 @@ export const BOOT_ONE: Boot = {
           kind: 'list',
           icon: 'book-open',
           badge: { problem: 'note.overdue' },
+          order: 10,
         },
         {
           path: 'demo/tags',
@@ -162,6 +163,7 @@ export const BOOT_ONE: Boot = {
           func: 'note.tag.list',
           kind: 'list',
           icon: 'tag',
+          order: 20,
         },
         {
           path: 'demo/report',
@@ -169,6 +171,7 @@ export const BOOT_ONE: Boot = {
           func: 'note.report.tags',
           kind: 'report',
           icon: 'chart-bar',
+          order: 30,
         },
       ],
     },
@@ -180,10 +183,11 @@ export const BOOT_ONE: Boot = {
       items: [
         {
           path: 'access/users',
-          label: 'keel.menu.users',
+          label: 'keel.menu.access',
           func: 'keel.principal.list',
           kind: 'list',
-          icon: 'users',
+          icon: 'key',
+          order: 10,
           children: [
             {
               path: 'access/users/principals',
@@ -191,6 +195,7 @@ export const BOOT_ONE: Boot = {
               func: 'keel.principal.list',
               kind: 'list',
               icon: 'user',
+              order: 10,
             },
             {
               path: 'access/users/accounts',
@@ -198,6 +203,7 @@ export const BOOT_ONE: Boot = {
               func: 'keel.account.list',
               kind: 'list',
               icon: 'users',
+              order: 20,
             },
             {
               path: 'access/users/tokens',
@@ -205,6 +211,7 @@ export const BOOT_ONE: Boot = {
               func: 'auth.token.list',
               kind: 'list',
               icon: 'key',
+              order: 30,
             },
             {
               path: 'access/users/sessions',
@@ -212,6 +219,7 @@ export const BOOT_ONE: Boot = {
               func: 'auth.session.list',
               kind: 'list',
               icon: 'monitor',
+              order: 40,
             },
             {
               path: 'access/users/ip-rules',
@@ -219,6 +227,7 @@ export const BOOT_ONE: Boot = {
               func: 'auth.ip_rule.list',
               kind: 'list',
               icon: 'shield',
+              order: 50,
             },
             {
               path: 'access/users/grants',
@@ -226,6 +235,7 @@ export const BOOT_ONE: Boot = {
               func: 'auth.grant.list',
               kind: 'list',
               icon: 'user-cog',
+              order: 60,
             },
           ],
         },
@@ -243,6 +253,7 @@ export const BOOT_ONE: Boot = {
           func: 'notify.problem.list',
           kind: 'list',
           icon: 'triangle-alert',
+          order: 10,
         },
         {
           path: 'monitor/tasks',
@@ -250,6 +261,7 @@ export const BOOT_ONE: Boot = {
           func: 'task.list',
           kind: 'list',
           icon: 'list-checks',
+          order: 20,
           children: [
             {
               path: 'monitor/tasks/queue',
@@ -257,6 +269,7 @@ export const BOOT_ONE: Boot = {
               func: 'task.list',
               kind: 'list',
               icon: 'list-checks',
+              order: 10,
             },
             {
               path: 'monitor/tasks/cron',
@@ -264,6 +277,7 @@ export const BOOT_ONE: Boot = {
               func: 'cron.job.list',
               kind: 'list',
               icon: 'timer',
+              order: 20,
             },
           ],
         },
@@ -273,6 +287,7 @@ export const BOOT_ONE: Boot = {
           func: 'audit.list',
           kind: 'list',
           icon: 'history',
+          order: 30,
           children: [
             {
               path: 'monitor/logs/audit',
@@ -280,6 +295,7 @@ export const BOOT_ONE: Boot = {
               func: 'audit.list',
               kind: 'list',
               icon: 'history',
+              order: 10,
             },
             {
               path: 'monitor/logs/server',
@@ -287,6 +303,7 @@ export const BOOT_ONE: Boot = {
               func: 'keel.logs.stream',
               kind: 'stream',
               icon: 'file-text',
+              order: 20,
             },
           ],
         },
@@ -296,6 +313,7 @@ export const BOOT_ONE: Boot = {
           func: 'keel.doctor.run',
           kind: 'list',
           icon: 'activity',
+          order: 40,
         },
       ],
     },
@@ -311,6 +329,7 @@ export const BOOT_ONE: Boot = {
           func: 'settings.list',
           kind: 'list',
           icon: 'sliders-horizontal',
+          order: 10,
           children: [
             {
               path: 'system/settings/general',
@@ -318,6 +337,7 @@ export const BOOT_ONE: Boot = {
               func: 'settings.list',
               kind: 'list',
               icon: 'sliders-horizontal',
+              order: 10,
             },
             {
               path: 'system/settings/brand',
@@ -325,6 +345,7 @@ export const BOOT_ONE: Boot = {
               func: 'settings.brand.list',
               kind: 'list',
               icon: 'palette',
+              order: 20,
             },
             {
               path: 'system/settings/channels',
@@ -332,6 +353,7 @@ export const BOOT_ONE: Boot = {
               func: 'notify.channel.list',
               kind: 'list',
               icon: 'mail',
+              order: 30,
             },
             {
               path: 'system/settings/webhooks',
@@ -339,6 +361,7 @@ export const BOOT_ONE: Boot = {
               func: 'webhook.subscription.list',
               kind: 'list',
               icon: 'share-2',
+              order: 40,
             },
             {
               path: 'system/settings/peers',
@@ -346,15 +369,17 @@ export const BOOT_ONE: Boot = {
               func: 'peer.list',
               kind: 'list',
               icon: 'network',
+              order: 50,
             },
           ],
         },
         {
           path: 'system/backups',
-          label: 'backup.list.title',
+          label: 'backup.menu.title',
           func: 'backup.list',
           kind: 'list',
-          icon: 'archive',
+          icon: 'save',
+          order: 20,
         },
         {
           path: 'system/import',
@@ -362,6 +387,7 @@ export const BOOT_ONE: Boot = {
           func: 'import.source.list',
           kind: 'list',
           icon: 'import',
+          order: 30,
         },
         {
           path: 'system/install',
@@ -369,6 +395,7 @@ export const BOOT_ONE: Boot = {
           func: 'keel.product.list',
           kind: 'list',
           icon: 'package',
+          order: 30,
           children: [
             {
               path: 'system/install/products',
@@ -376,6 +403,7 @@ export const BOOT_ONE: Boot = {
               func: 'keel.product.list',
               kind: 'list',
               icon: 'package',
+              order: 10,
             },
             {
               path: 'system/install/license',
@@ -383,6 +411,7 @@ export const BOOT_ONE: Boot = {
               func: 'license.get',
               kind: 'get',
               icon: 'key-round',
+              order: 20,
             },
             {
               path: 'system/install/updates',
@@ -390,6 +419,7 @@ export const BOOT_ONE: Boot = {
               func: 'update.check',
               kind: 'get',
               icon: 'package',
+              order: 30,
             },
           ],
         },

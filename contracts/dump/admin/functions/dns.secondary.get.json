@@ -44,6 +44,9 @@
           "null"
         ]
       },
+      "panel": {
+        "type": "string"
+      },
       "nameserver": {
         "type": "string"
       },
@@ -81,6 +84,7 @@
     "required": [
       "id",
       "peer",
+      "panel",
       "nameserver",
       "addresses",
       "state",

@@ -14,13 +14,13 @@
     "$ref": "keel://ListQuery"
   },
   "result": {
-    "title": "Page_Record",
+    "title": "Page_RecordEntry",
     "type": "object",
     "properties": {
       "data": {
         "type": "array",
         "items": {
-          "$ref": "#/$defs/Record"
+          "$ref": "#/$defs/RecordEntry"
         }
       },
       "total": {
@@ -34,6 +34,18 @@
           "null"
         ],
         "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "required": [
@@ -41,7 +53,7 @@
       "total"
     ],
     "$defs": {
-      "Record": {
+      "RecordEntry": {
         "type": "object",
         "properties": {
           "id": {
@@ -94,6 +106,15 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "fixed": {
+            "type": "boolean"
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -105,7 +126,8 @@
           "value",
           "ttl",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "fixed"
         ]
       }
     }
@@ -127,11 +149,18 @@
           }
         },
         "sortable": true,
-        "primary": true
+        "primary": true,
+        "links": [
+          {
+            "when": {
+              "truthy": "fixed"
+            }
+          }
+        ]
       },
       {
         "key": "type",
-        "type": "text",
+        "type": "tag",
         "sortable": true,
         "filter": {
           "options": [
@@ -144,6 +173,17 @@
             "SRV",
             "CAA"
           ]
+        },
+        "hues": {
+          "A": 1,
+          "AAAA": 9,
+          "CAA": 8,
+          "CNAME": 2,
+          "MX": 4,
+          "NS": 3,
+          "SOA": 5,
+          "SRV": 7,
+          "TXT": 6
         }
       },
       {
@@ -154,6 +194,10 @@
         "key": "ttl",
         "type": "number",
         "sortable": true
+      },
+      {
+        "key": "origin",
+        "type": "text"
       },
       {
         "key": "priority",
@@ -202,6 +246,9 @@
     },
     "invalidate_on": [
       "dns.record.*"
-    ]
+    ],
+    "fixed_if": {
+      "truthy": "fixed"
+    }
   }
 }

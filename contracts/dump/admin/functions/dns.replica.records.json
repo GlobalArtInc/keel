@@ -1,0 +1,114 @@
+{
+  "keel": 1,
+  "name": "dns.replica.records",
+  "module": "dns",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "feature": "dns.secondary"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ReplicaRecord",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ReplicaRecord"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ReplicaRecord": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "ttl": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "host",
+          "type",
+          "value",
+          "ttl"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "dns.replica.records.title",
+    "columns": [
+      {
+        "key": "host",
+        "type": "text",
+        "primary": true
+      },
+      {
+        "key": "type",
+        "type": "tag",
+        "hues": {
+          "A": 1,
+          "AAAA": 9,
+          "CAA": 8,
+          "CNAME": 2,
+          "MX": 4,
+          "NS": 3,
+          "SOA": 5,
+          "SRV": 7,
+          "TXT": 6
+        }
+      },
+      {
+        "key": "value",
+        "type": "text"
+      },
+      {
+        "key": "ttl",
+        "type": "number"
+      }
+    ]
+  }
+}

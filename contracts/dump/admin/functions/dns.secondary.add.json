@@ -1,0 +1,197 @@
+{
+  "keel": 1,
+  "name": "dns.secondary.add",
+  "module": "dns",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "feature": "dns.secondary"
+  },
+  "params": {
+    "title": "SecondaryAdd",
+    "type": "object",
+    "properties": {
+      "peer": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "options": "dns.secondary.peers"
+        },
+        "x-ui": {
+          "control": "select",
+          "help": "dns.secondary.peer_help"
+        }
+      },
+      "addresses": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 8,
+        "default": [],
+        "x-keel": {
+          "check": "ip"
+        },
+        "x-ui": {
+          "control": "tags",
+          "help": "dns.secondary.addresses_help"
+        }
+      }
+    },
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "SecondaryAdded",
+    "type": "object",
+    "properties": {
+      "address": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "once": true
+        }
+      },
+      "code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "once": true
+        }
+      },
+      "validUntil": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "once": true
+        }
+      },
+      "expiresAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "server": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secondary"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "$defs": {
+      "Secondary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "peer": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "panel": {
+            "type": "string"
+          },
+          "nameserver": {
+            "type": "string"
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "type": "string"
+          },
+          "seenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "behind": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "peer",
+          "panel",
+          "nameserver",
+          "addresses",
+          "state",
+          "behind",
+          "createdAt",
+          "updatedAt"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "dns.secondary.add.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "peer",
+          "addresses"
+        ],
+        "note": {
+          "text": "dns.secondary.add.note"
+        }
+      }
+    ],
+    "fields": {
+      "addresses": {
+        "show_if": {
+          "not": {
+            "empty": "peer"
+          }
+        }
+      }
+    }
+  }
+}
