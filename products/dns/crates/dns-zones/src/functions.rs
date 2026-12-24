@@ -3,8 +3,8 @@ use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set, Statement,
 };
 use keel::sdk::system::AccountSource;
 use keel::types::ErrorCode;
@@ -292,10 +292,7 @@ pub(crate) fn check() -> FunctionDef {
             let name = params.name.to_ascii_lowercase();
             refuse_taken(call.db(), &name).await?;
             refuse_inside_foreign(&call, call.db(), &name, account).await?;
-            let kept = zone::Entity::find()
-                .filter(zone::Column::AccountId.eq(account.to_string()))
-                .count(call.db())
-                .await?;
+            let kept = crate::hooks::kept(call.db(), &account.to_string()).await?;
             call.check_limit(LIMIT, kept).await?;
             Ok(ZoneChecked { name })
         })

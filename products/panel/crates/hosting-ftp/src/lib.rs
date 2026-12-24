@@ -68,6 +68,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(LIMIT_DEFAULT)
                 .unlimited(true),
         )
+        .contribute(functions::usage())
         .contribute(lifecycle::contribution(ftp))
         .contribute(
             ConfigTemplate::new(

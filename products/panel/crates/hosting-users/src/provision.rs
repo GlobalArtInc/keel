@@ -1,12 +1,14 @@
 use keel::prelude::*;
 use keel::sdk::system::PermissionCatalogue;
 
+use crate::api::HostNaming;
 use crate::form::{
-    self, ADDRESS_SET, API_TOKENS, CERTIFICATES, LIMIT_FIELDS, LimitValues, Offered,
+    self, ADDRESS_SET, API_TOKENS, CERTIFICATES, LIMIT_FIELDS, LimitHints, LimitValues, Offered,
     PASSWORD_REQUIRED, PASSWORD_SET, PRINCIPAL_CREATE, Wanted, apply_grants, id_in, onto, present,
     principal_of, renamed, text,
 };
 use crate::functions::{CREATE, MANAGE, NAME};
+use crate::hints as hint;
 use crate::{FEATURE, user};
 
 pub(crate) const PROVISION: &str = "hosting.user.provision";
@@ -23,39 +25,39 @@ const NOT_HELD: &str = "keel.error.permission";
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct UserProvision {
-    #[schemars(length(min = 1, max = 32), pattern(NAME), extend("x-ui" = json!({ "help": "hosting.user.hint.login" })))]
+    #[schemars(length(min = 1, max = 32), pattern(NAME), extend("x-ui" = json!({ "help": "hosting.user.hint.login", "helpFrom": "loginHint" })))]
     login: String,
     #[schemars(length(max = 200), extend("x-ui" = json!({ "placeholder": "hosting.user.placeholder.fullName" })))]
     full_name: Option<String>,
     #[schemars(length(min = 3, max = 254), extend("x-keel" = json!({ "level": "admin", "check": "email" }), "x-ui" = json!({ "placeholder": "hosting.user.placeholder.email", "help": "hosting.user.hint.email" })))]
     email: Option<String>,
-    #[schemars(length(max = 2000))]
+    #[schemars(length(max = 2000), extend("x-ui" = json!({ "control": "textarea" })))]
     comment: Option<String>,
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "help": "hosting.user.hint.password" })))]
     password: Option<Secret>,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "level": "admin" }), "x-ui" = json!({ "help": "hosting.user.hint.mailLink" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" }), "x-ui" = json!({ "help": "hosting.user.hint.mailLink", "helpFrom": "mailLinkHint" })))]
     mail_link: bool,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>")]
+    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "sitesHint" })))]
     sites: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>")]
+    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "databasesHint" })))]
     databases: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>")]
+    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "databaseUsersHint" })))]
     database_users: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>")]
+    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "ftpAccountsHint" })))]
     ftp_accounts: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>")]
+    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "mailDomainsHint" })))]
     mail_domains: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>")]
+    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "mailboxesHint" })))]
     mailboxes: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>")]
+    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "dnsZonesHint" })))]
     dns_zones: Option<Option<u64>>,
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "help": "hosting.user.hint.shell" })))]
@@ -111,8 +113,12 @@ struct Defaults {
     mail_link: bool,
     certificates: bool,
     api_tokens: bool,
+    login_hint: Option<String>,
+    mail_link_hint: Option<String>,
     #[serde(flatten)]
     limits: LimitValues,
+    #[serde(flatten)]
+    hints: LimitHints,
 }
 
 pub(crate) fn provision(offered: Arc<Offered>) -> FunctionDef {
@@ -240,7 +246,11 @@ pub(crate) fn defaults(offered: Arc<Offered>) -> FunctionDef {
                         .in_force(&call, caller.account_id, call.db())
                         .await?,
                 );
+                let naming = call.require::<dyn HostNaming>()?.naming().await;
                 Ok(Defaults {
+                    login_hint: Some(hint::login_rule(&call, &naming)?),
+                    mail_link_hint: hint::link_valid(&call).await?,
+                    hints: offered.defaults(&call)?,
                     shell: false,
                     mail_link: false,
                     certificates: form::holds(&call, caller, CERTIFICATES.1)?,

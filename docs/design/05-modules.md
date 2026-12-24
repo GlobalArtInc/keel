@@ -271,11 +271,12 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `ManifestSource` | `patch(host, db)` answering the `ManifestPatch { name?, logo?, hue?, chroma? }` of the effective brand for a request host, every member optional: white-label branding by hostname, applied to `/boot.brand` and `/brand/logo.svg` and never to the socket's boot | `settings` |
 | `ServiceKindDef` | A service type for billing, `ServiceKindDef::new(kind)` over a `ServiceKind` of `keel_sdk::svc` with its `KIND`, `TITLE`, `SCHEMA_VERSION` and its `Params`, `State` and `Account` schemas | `svc` ([07-ecosystem.md](07-ecosystem.md)) |
 | `LimitDef` | An account limit: key, unit, default, level, whether `unlimited` is allowed | `keel_limit` and `call.check_limit` ([03-access.md](03-access.md)) |
+| `LimitUsage` | What one account uses of a limit: the key of a `LimitDef` of the same module and a source that counts it, `LimitUsage::counting(key, |account, db| ...)`; a module contributes it with the counting query its own enforcement runs, so the two never disagree, and a usage whose limit the module does not declare is refused at registration like a duplicate | the edit form of `hosting-users`, "In use" |
 | `AccountLifecycle` | `on_suspend`, `on_resume`, `on_delete`, `on_rename` handlers | `keel.account.*` ([03-access.md](03-access.md)) |
 | `StatCollector` | A metric: key, unit (`count`, `bytes`, `seconds` or `percent`), an interval of whole minutes and the collector; `new` samples one installation-wide value, `per_account` a value per account id and `per_subject` a value per named subject of an installation-wide key, such as a service | `stats` |
 | `InstanceInfoSource` | Extra `features` and `serviceKinds` of `GET /api/v1/instance`, which the kernel unions, sorts and serves without knowing what they mean: `peers` contributes the feature `peers`, `svc` the feature `svc` and the name of every kind | the instance endpoint ([07-ecosystem.md](07-ecosystem.md)) |
 
-`LimitDef`, `AccountLifecycle`, `SettingDef`, `ConfigSection`, `StatCollector` and `MailTemplate`
+`LimitDef`, `LimitUsage`, `AccountLifecycle`, `SettingDef`, `ConfigSection`, `StatCollector` and `MailTemplate`
 are part of what the SDK gives every module: a product module contributes a setting or claims a section of `config.yaml` without
 naming `settings` in `requires`, as the `dns` example at the end of this document does, and the
 resolution of a setting is the public trait `SettingsSource` behind `call.setting::<T>(key)`. The
@@ -1107,6 +1108,26 @@ only by the default of the `user` level counts as held: leaving it ticked calls 
 default of "API tokens" is off for a caller that holds `auth.token.manage` and the default of the
 `user` level otherwise, so an untouched form never asks for a grant the caller cannot give. The
 comment is the reseller's note: reading and writing it takes level `reseller`.
+
+The hints of both forms are words made on the server in the language of the caller and shown by
+`x-ui.helpFrom`, the static `help` standing in when a member is empty. `hosting.user.defaults` says
+"Default 10" under every limit whose `LimitDef` has a default, and nothing under an unlimited one,
+the validity of the link from `auth.password.reset_minutes`, and under the login the rule of the
+name and the home the user gets, `/var/www/<login>` on bare names and `hp_<login>` with
+`/var/www/keel-panel-<login>` on a strict host. `hosting.user.values` says "In use: 9" under every
+limit that a `LimitUsage` counts, whether the address is confirmed, the minimum length of a password
+from `auth.password.min_length`, and the login of the account that the field `owner` would link,
+the field being offered only when there is one. How long ago a password was set is not shown: no
+source of the moment is part of the SDK.
+
+The list counts `Sites` and `Databases` per user through `HostingUserFigure`, a contribution that
+the `api` of `hosting-users` declares: a key (`sites` or `databases`) and a source that counts by
+the ids of the users of the page in one query. A figure that no module contributes leaves its cell
+empty; an unknown or repeated key stops the start. `hosting.user.password` is a form of the level
+and permission of the edit form with one secret field that calls `auth.password.set` for the login
+of the row and nothing else, so every refusal of that function, a row not below the caller, a
+foreign account, a password against the policy, stands; a row without a login is refused on the
+field. "Delete" asks for the name of the user.
 
 The edit form saved as `hosting.user.values` read it changes nothing. The login of a linked user
 is shown as it is, whatever its form; the rule of a system name applies only to a login the form

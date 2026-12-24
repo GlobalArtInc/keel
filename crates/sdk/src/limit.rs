@@ -1,4 +1,12 @@
 use std::fmt;
+use std::future::Future;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use keel_types::Id;
+
+use crate::db::Db;
+use crate::error::Result;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
@@ -75,6 +83,63 @@ impl fmt::Debug for LimitDef {
     }
 }
 
+#[async_trait]
+pub trait UsageSource: Send + Sync {
+    async fn used(&self, account: Id, db: &Db) -> Result<u64>;
+}
+
+struct Counting<F>(F);
+
+#[async_trait]
+impl<F, Fut> UsageSource for Counting<F>
+where
+    F: Fn(Id, Db) -> Fut + Send + Sync,
+    Fut: Future<Output = Result<u64>> + Send,
+{
+    async fn used(&self, account: Id, db: &Db) -> Result<u64> {
+        (self.0)(account, db.clone()).await
+    }
+}
+
+#[derive(Clone)]
+pub struct LimitUsage {
+    key: String,
+    source: Arc<dyn UsageSource>,
+}
+
+impl LimitUsage {
+    pub fn new(key: &str, source: Arc<dyn UsageSource>) -> Self {
+        Self {
+            key: key.to_owned(),
+            source,
+        }
+    }
+
+    pub fn counting<F, Fut>(key: &str, count: F) -> Self
+    where
+        F: Fn(Id, Db) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<u64>> + Send + 'static,
+    {
+        Self::new(key, Arc::new(Counting(count)))
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub async fn used(&self, account: Id, db: &Db) -> Result<u64> {
+        self.source.used(account, db).await
+    }
+}
+
+impl fmt::Debug for LimitUsage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LimitUsage")
+            .field("key", &self.key)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -143,6 +208,18 @@ mod tests {
             format!("{limit:?}"),
             "LimitDef { key: \"dns.zones\", unit: \"count\", default: Some(50), unlimited: true }"
         );
+    }
+
+    #[tokio::test]
+    async fn a_usage_counts_what_one_account_holds() {
+        let usage = LimitUsage::counting("dns.zones", |account, _| async move {
+            Ok(if account == Id::ROOT_ACCOUNT { 7 } else { 0 })
+        });
+        let db = Db::from_connection(DatabaseConnection::Disconnected);
+        assert_eq!(usage.key(), "dns.zones");
+        assert_eq!(usage.used(Id::ROOT_ACCOUNT, &db).await.unwrap(), 7);
+        assert_eq!(usage.used(Id::generate(), &db).await.unwrap(), 0);
+        assert_eq!(format!("{usage:?}"), "LimitUsage { key: \"dns.zones\" }");
     }
 
     #[test]

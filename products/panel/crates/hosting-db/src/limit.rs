@@ -15,20 +15,40 @@ const BUSY: &str = "hosting.database.error.user_busy";
 
 pub(crate) async fn databases<P>(call: &Call<P>, account: &Id) -> Result<()> {
     let account = serialised(call, account).await?;
-    let kept = database::Entity::find()
-        .filter(database::Column::AccountId.eq(account))
-        .count(call.tx()?)
-        .await?;
+    let kept = databases_kept(call.tx()?, &account).await?;
     call.check_limit(DATABASE_LIMIT, kept).await
 }
 
 pub(crate) async fn logins<P>(call: &Call<P>, account: &Id) -> Result<()> {
     let account = serialised(call, account).await?;
-    let kept = login::Entity::find()
-        .filter(login::Column::AccountId.eq(account))
-        .count(call.tx()?)
-        .await?;
+    let kept = logins_kept(call.tx()?, &account).await?;
     call.check_limit(LOGIN_LIMIT, kept).await
+}
+
+async fn databases_kept<C: ConnectionTrait>(db: &C, account: &str) -> Result<u64> {
+    Ok(database::Entity::find()
+        .filter(database::Column::AccountId.eq(account))
+        .count(db)
+        .await?)
+}
+
+async fn logins_kept<C: ConnectionTrait>(db: &C, account: &str) -> Result<u64> {
+    Ok(login::Entity::find()
+        .filter(login::Column::AccountId.eq(account))
+        .count(db)
+        .await?)
+}
+
+pub(crate) fn database_usage() -> LimitUsage {
+    LimitUsage::counting(DATABASE_LIMIT, |account, db| async move {
+        databases_kept(&db, &account.to_string()).await
+    })
+}
+
+pub(crate) fn login_usage() -> LimitUsage {
+    LimitUsage::counting(LOGIN_LIMIT, |account, db| async move {
+        logins_kept(&db, &account.to_string()).await
+    })
 }
 
 async fn serialised<P>(call: &Call<P>, account: &Id) -> Result<String> {

@@ -17,7 +17,7 @@ use crate::function::{ErasedHandler, FunctionBuilder, FunctionDef};
 use crate::guard::Guard;
 use crate::host::{AgentOp, ConfigTemplate};
 use crate::lifecycle::AccountLifecycle;
-use crate::limit::LimitDef;
+use crate::limit::{LimitDef, LimitUsage};
 use crate::services::{ServiceKey, Services};
 use crate::stream::Lines;
 use crate::system::Endpoint;
@@ -355,6 +355,8 @@ pub enum RegistrationError {
         kind: &'static str,
         name: String,
     },
+    #[error("module {module}: the usage of limit {key:?} has no limit of that key in the module")]
+    UsageWithoutLimit { module: String, key: String },
     #[error("module {module}: the {lang} dictionary is not a JSON object: {reason}")]
     Dictionary {
         module: String,
@@ -654,6 +656,14 @@ impl Registrar {
                 .any(|other| other.key() == limit.key());
             self.check_unique("limit", limit.key(), taken);
         }
+        if let Some(usage) = any.downcast_ref::<LimitUsage>() {
+            self.check_prefix("limit usage", usage.key());
+            let taken = self
+                .contributions
+                .of::<LimitUsage>()
+                .any(|other| other.key() == usage.key());
+            self.check_unique("limit usage", usage.key(), taken);
+        }
         if let Some(template) = any.downcast_ref::<ConfigTemplate>() {
             let taken = self
                 .contributions
@@ -798,7 +808,26 @@ impl Registrar {
         self.functions.iter().map(FunctionDef::name).collect()
     }
 
-    pub fn into_registrations(self) -> std::result::Result<Registrations, Vec<RegistrationError>> {
+    pub fn into_registrations(
+        mut self,
+    ) -> std::result::Result<Registrations, Vec<RegistrationError>> {
+        let orphans: Vec<String> = self
+            .contributions
+            .of::<LimitUsage>()
+            .filter(|usage| {
+                !self
+                    .contributions
+                    .of::<LimitDef>()
+                    .any(|def| def.key() == usage.key())
+            })
+            .map(|usage| usage.key().to_owned())
+            .collect();
+        for key in orphans {
+            self.errors.push(RegistrationError::UsageWithoutLimit {
+                module: self.module.clone(),
+                key,
+            });
+        }
         if !self.errors.is_empty() {
             return Err(self.errors);
         }
@@ -1203,6 +1232,45 @@ mod tests {
             [
                 "module dns: limit \"dns.zones\" is registered twice",
                 "module dns: limit \"mail.boxes\" does not carry the module prefix",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_usage_belongs_to_a_limit_of_its_module_and_is_contributed_once() {
+        use crate::limit::{Unit, UsageSource};
+        use crate::{Db, Result};
+        use keel_types::Id;
+
+        struct Nothing;
+
+        #[async_trait::async_trait]
+        impl UsageSource for Nothing {
+            async fn used(&self, _: Id, _: &Db) -> Result<u64> {
+                Ok(0)
+            }
+        }
+
+        let usage = |key: &str| LimitUsage::new(key, Arc::new(Nothing));
+        let mut fine = Registrar::new("dns");
+        fine.contribute(LimitDef::new("dns.zones", Unit::Count))
+            .contribute(usage("dns.zones"));
+        assert!(fine.into_registrations().is_ok());
+        let mut r = Registrar::new("dns");
+        r.contribute(LimitDef::new("dns.zones", Unit::Count))
+            .contribute(usage("dns.zones"))
+            .contribute(usage("dns.zones"))
+            .contribute(usage("dns.records"))
+            .contribute(usage("mail.boxes"));
+        let errors = r.into_registrations().unwrap_err();
+        let listed: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            listed,
+            [
+                "module dns: limit usage \"dns.zones\" is registered twice",
+                "module dns: limit usage \"mail.boxes\" does not carry the module prefix",
+                "module dns: the usage of limit \"dns.records\" has no limit of that key in the module",
+                "module dns: the usage of limit \"mail.boxes\" has no limit of that key in the module",
             ]
         );
     }

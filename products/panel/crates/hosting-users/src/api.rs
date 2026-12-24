@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use keel::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,4 +63,33 @@ impl Naming {
 pub trait HostNaming: Send + Sync {
     async fn naming(&self) -> Naming;
     async fn recheck(&self);
+}
+
+pub const FIGURE_SITES: &str = "sites";
+pub const FIGURE_DATABASES: &str = "databases";
+pub const FIGURES: [&str; 2] = [FIGURE_SITES, FIGURE_DATABASES];
+
+#[async_trait]
+pub trait FigureSource: Send + Sync {
+    async fn counted(&self, db: &Db, users: &[Id]) -> Result<BTreeMap<Id, u64>>;
+}
+
+#[derive(Clone)]
+pub struct HostingUserFigure {
+    key: &'static str,
+    source: Arc<dyn FigureSource>,
+}
+
+impl HostingUserFigure {
+    pub fn new(key: &'static str, source: Arc<dyn FigureSource>) -> Self {
+        Self { key, source }
+    }
+
+    pub fn key(&self) -> &'static str {
+        self.key
+    }
+
+    pub async fn counted(&self, db: &Db, users: &[Id]) -> Result<BTreeMap<Id, u64>> {
+        self.source.counted(db, users).await
+    }
 }

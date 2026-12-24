@@ -15,9 +15,10 @@ use crate::close::CLOSE;
 use crate::form::{LINKED, PRINCIPAL_GET, onto, renamed, text};
 use crate::host::{EXISTS, Effects};
 use crate::naming::Policy;
+use crate::password::PASSWORD;
 use crate::provision::PROVISION;
 use crate::repair::REPAIR;
-use crate::rows::{Rows, masks, shown};
+use crate::rows::{Figures, Rows, masks, shown};
 use crate::{FEATURE, PRODUCT, user};
 
 pub(crate) const READ: &str = "hosting.user.read";
@@ -82,11 +83,11 @@ struct Deleted {
     deleted: u64,
 }
 
-pub(crate) fn list() -> FunctionDef {
+pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
     let whole = ConfirmDetails {
         destructive: true,
         items: Some("name".to_owned()),
-        input: Some(ConfirmInput::Count),
+        input: Some(ConfirmInput::Name),
     };
     function::<ListQuery, Page<crate::rows::UserRow>>(LIST)
         .kind(Kind::List)
@@ -107,6 +108,8 @@ pub(crate) fn list() -> FunctionDef {
                 (crate::rows::SIGN_IN, Tone::Success),
                 (crate::rows::NO_SIGN_IN, Tone::Neutral),
             ]))
+            .column(Column::new("siteCount", ColumnType::Number))
+            .column(Column::new("databaseCount", ColumnType::Number))
             .column(
                 Column::new("state", ColumnType::Status)
                     .map([
@@ -138,6 +141,13 @@ pub(crate) fn list() -> FunctionDef {
                     .icon("plus"),
             )
             .action(Action::new("edit", ActionRole::Edit).screen(EDIT).default())
+            .action(
+                Action::new("password", ActionRole::Button)
+                    .screen(PASSWORD)
+                    .params([("id", "$id")])
+                    .icon("key")
+                    .hidden_if("signIn == 'none'"),
+            )
             .action(
                 Action::new("suspend", ActionRole::Button)
                     .function(ACCOUNT_SUSPEND)
@@ -177,11 +187,13 @@ pub(crate) fn list() -> FunctionDef {
                         input: Some(ConfirmInput::Count),
                     }),
             )
-            .row_actions(["edit", "suspend", "resume", "repair", "close", "delete"])
+            .row_actions([
+                "edit", "password", "suspend", "resume", "repair", "close", "delete",
+            ])
             .empty("hosting.user.empty", Some("create"))
             .invalidate_on(["hosting.user.*"]))
         .default_sort("name", SortDir::Asc)
-        .source(Rows)
+        .source(Rows(figures))
 }
 
 pub(crate) fn get() -> FunctionDef {

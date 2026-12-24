@@ -17,10 +17,7 @@ pub(crate) async fn domains(call: Call<Value>) -> Result<()> {
     let account = account.to_string();
     let tx = call.tx()?;
     serialise(tx, &account).await?;
-    let kept = domain::Entity::find()
-        .filter(domain::Column::AccountId.eq(account))
-        .count(tx)
-        .await?;
+    let kept = domains_kept(tx, &account).await?;
     call.check_limit(DOMAIN_LIMIT, kept).await
 }
 
@@ -37,11 +34,34 @@ pub(crate) async fn mailboxes(call: Call<Value>) -> Result<()> {
     let account = call.resolve_account(Some(account)).await?.to_string();
     let tx = call.tx()?;
     serialise(tx, &account).await?;
-    let kept = mailbox::Entity::find()
-        .filter(mailbox::Column::AccountId.eq(account))
-        .count(tx)
-        .await?;
+    let kept = mailboxes_kept(tx, &account).await?;
     call.check_limit(MAILBOX_LIMIT, kept).await
+}
+
+async fn domains_kept<C: ConnectionTrait>(db: &C, account: &str) -> Result<u64> {
+    Ok(domain::Entity::find()
+        .filter(domain::Column::AccountId.eq(account))
+        .count(db)
+        .await?)
+}
+
+async fn mailboxes_kept<C: ConnectionTrait>(db: &C, account: &str) -> Result<u64> {
+    Ok(mailbox::Entity::find()
+        .filter(mailbox::Column::AccountId.eq(account))
+        .count(db)
+        .await?)
+}
+
+pub(crate) fn domain_usage() -> LimitUsage {
+    LimitUsage::counting(DOMAIN_LIMIT, |account, db| async move {
+        domains_kept(&db, &account.to_string()).await
+    })
+}
+
+pub(crate) fn mailbox_usage() -> LimitUsage {
+    LimitUsage::counting(MAILBOX_LIMIT, |account, db| async move {
+        mailboxes_kept(&db, &account.to_string()).await
+    })
 }
 
 async fn serialise<C: ConnectionTrait>(db: &C, account: &str) -> Result<()> {

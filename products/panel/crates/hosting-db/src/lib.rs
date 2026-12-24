@@ -2,6 +2,7 @@ pub mod api;
 mod config;
 mod database;
 mod databases;
+mod figure;
 mod grant;
 mod host;
 mod lifecycle;
@@ -81,6 +82,9 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(LIMIT_DEFAULT)
                 .unlimited(true),
         )
+        .contribute(limit::database_usage())
+        .contribute(limit::login_usage())
+        .contribute(figure::databases())
         .contribute(ConfigSection::new::<DatabaseConfig>(SECTION))
         .contribute(lifecycle::contribution())
         .contribute(BackupSource::new(BACKUP, move |dir: BackupDir| {

@@ -23,11 +23,21 @@ pub(crate) async fn enforce(call: Call<Value>) -> Result<()> {
     }
     let account = call.resolve_account(Some(owner.account)).await?.to_string();
     serialise(tx, &account).await?;
-    let kept = site::Entity::find()
-        .filter(site::Column::AccountId.eq(account))
-        .count(tx)
-        .await?;
+    let kept = kept(tx, &account).await?;
     call.check_limit(LIMIT, kept).await
+}
+
+pub(crate) async fn kept<C: ConnectionTrait>(db: &C, account: &str) -> Result<u64> {
+    Ok(site::Entity::find()
+        .filter(site::Column::AccountId.eq(account))
+        .count(db)
+        .await?)
+}
+
+pub(crate) fn usage() -> LimitUsage {
+    LimitUsage::counting(LIMIT, |account, db| async move {
+        kept(&db, &account.to_string()).await
+    })
 }
 
 pub(crate) async fn serialise<C: ConnectionTrait>(tx: &C, account: &str) -> Result<()> {

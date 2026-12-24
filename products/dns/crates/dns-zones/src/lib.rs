@@ -163,6 +163,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(LIMIT_DEFAULT)
                 .unlimited(true),
         )
+        .contribute(hooks::usage())
         .contribute(stats::zones(LIMIT))
         .contribute(stats::total(TOTAL))
         .contribute(widget::widget())

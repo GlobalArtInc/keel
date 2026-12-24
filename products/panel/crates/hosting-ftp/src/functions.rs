@@ -87,6 +87,19 @@ struct SiteView {
     domain: String,
 }
 
+pub(crate) async fn kept<C: ConnectionTrait>(db: &C, owner: &str) -> Result<u64> {
+    Ok(account::Entity::find()
+        .filter(account::Column::AccountId.eq(owner))
+        .count(db)
+        .await?)
+}
+
+pub(crate) fn usage() -> LimitUsage {
+    LimitUsage::counting(LIMIT, |owner, db| async move {
+        kept(&db, &owner.to_string()).await
+    })
+}
+
 pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<account::Model>>(LIST)
         .kind(Kind::List)
@@ -174,10 +187,7 @@ pub(crate) fn create(ftp: Arc<Ftp>) -> FunctionDef {
                 let owner = call.resolve_account(Some(owner)).await?.to_string();
                 let tx = call.tx()?;
                 serialise(tx, SERIALISE_ACCOUNT, &owner).await?;
-                let kept = account::Entity::find()
-                    .filter(account::Column::AccountId.eq(owner.as_str()))
-                    .count(tx)
-                    .await?;
+                let kept = kept(tx, &owner).await?;
                 call.check_limit(LIMIT, kept).await?;
                 refuse_taken(tx, &login).await?;
                 let password_hash = names::hash(&params.password).await?;

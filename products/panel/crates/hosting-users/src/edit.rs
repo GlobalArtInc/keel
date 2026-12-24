@@ -5,22 +5,23 @@ use keel::sdk::system::{AddressSource, PrincipalSource};
 
 use crate::api::{HostNaming, STRICT_PREFIX};
 use crate::form::{
-    ADDRESS_SET, API_TOKENS, CERTIFICATES, LIMIT_FIELDS, LimitValues, Offered, PASSWORD_SET,
-    PRINCIPAL_CREATE, PRINCIPAL_GET, Wanted, apply_grants, holds, id_in, onto, present,
-    principal_of, renamed, text,
+    ADDRESS_SET, API_TOKENS, CERTIFICATES, LIMIT_FIELDS, LimitHints, LimitValues, Offered,
+    PASSWORD_SET, PRINCIPAL_CREATE, PRINCIPAL_GET, Wanted, apply_grants, holds, id_in, onto,
+    present, principal_of, renamed, text,
 };
 use crate::functions::{EDIT, MANAGE, NAME_ERROR, Pick, READ, inserted, plain};
+use crate::hints as hint;
 use crate::host::Effects;
 use crate::rows::{masks, shown};
 use crate::{FEATURE, user};
 
-const VALUES: &str = "hosting.user.values";
+pub(crate) const VALUES: &str = "hosting.user.values";
 const USER_LEVEL: &str = "user";
 const OWNER_ROLE: &str = "owner";
 const LOGIN_FIXED: &str = "hosting.user.error.login_fixed";
 const LOGIN_REQUIRED: &str = "hosting.user.error.login_required";
 const NO_OWNER: &str = "hosting.user.error.no_owner";
-const NO_SIGN_IN: &str = "hosting.user.error.no_sign_in";
+pub(crate) const NO_SIGN_IN: &str = "hosting.user.error.no_sign_in";
 const LOGIN_MAX: usize = 32;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -34,36 +35,38 @@ struct UserEdit {
     #[schemars(with = "Option<String>", length(max = 200))]
     full_name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<String>", length(max = 2000), extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<String>", length(max = 2000), extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "control": "textarea" })))]
     comment: Option<Option<String>>,
-    #[schemars(length(min = 3, max = 254), extend("x-keel" = json!({ "level": "admin", "check": "email" }), "x-ui" = json!({ "help": "hosting.user.hint.email" })))]
+    #[schemars(length(min = 3, max = 254), extend("x-keel" = json!({ "level": "admin", "check": "email" }), "x-ui" = json!({ "help": "hosting.user.hint.email", "helpFrom": "emailHint" })))]
     email: Option<String>,
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.owner" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.owner", "helpFrom": "ownerHint" })))]
     owner: Option<bool>,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    owner_login: Option<String>,
     #[schemars(length(min = 1, max = 64), extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.signIn" })))]
     login: Option<String>,
-    #[schemars(extend("x-keel" = json!({ "level": "reseller", "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "placeholder": "hosting.user.placeholder.newPassword", "help": "hosting.user.hint.newPassword" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "placeholder": "hosting.user.placeholder.newPassword", "help": "hosting.user.hint.newPassword", "helpFrom": "newPasswordHint" })))]
     password: Option<Secret>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "sitesHint" })))]
     sites: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "databasesHint" })))]
     databases: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "databaseUsersHint" })))]
     database_users: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "ftpAccountsHint" })))]
     ftp_accounts: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "mailDomainsHint" })))]
     mail_domains: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "mailboxesHint" })))]
     mailboxes: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "dnsZonesHint" })))]
     dns_zones: Option<Option<u64>>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.certificates" })))]
     certificates: Option<bool>,
@@ -130,8 +133,18 @@ struct Values {
     certificates: Option<bool>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
     api_tokens: Option<bool>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    email_hint: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    new_password_hint: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    owner_login: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    owner_hint: Option<String>,
     #[serde(flatten)]
     limits: LimitValues,
+    #[serde(flatten)]
+    hints: LimitHints,
 }
 
 pub(crate) fn edit(offered: Arc<Offered>) -> FunctionDef {
@@ -145,6 +158,8 @@ pub(crate) fn edit(offered: Arc<Offered>) -> FunctionDef {
             .page("main", ["fullName", "email", "comment"])
             .page("password", ["owner", "login", "password"])
             .note("hosting.user.hint.passwordChange")
+            .field("owner")
+            .show_if("owner || !empty(ownerLogin)")
             .field("login")
             .readonly_if("owner")
             .page("limits", LIMIT_FIELDS.map(|(field, _)| field))
@@ -356,7 +371,12 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
         email: None,
         certificates: None,
         api_tokens: None,
+        email_hint: None,
+        new_password_hint: None,
+        owner_login: None,
+        owner_hint: None,
         limits: LimitValues::default(),
+        hints: LimitHints::default(),
     };
     if call.principal().level < Level::Reseller {
         return Ok(values);
@@ -377,11 +397,15 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
             values.certificates = Some(holds(call, principal, CERTIFICATES.1)?);
             values.api_tokens = Some(holds(call, principal, API_TOKENS.1)?);
             if call.principal().level >= Level::Admin {
-                values.email = call
+                let address = call
                     .require::<dyn AddressSource>()?
                     .email(principal.id, db)
-                    .await?
-                    .map(|address| address.value);
+                    .await?;
+                values.email_hint = address
+                    .as_ref()
+                    .map(|address| hint::email_standing(call, address.verified))
+                    .transpose()?;
+                values.email = address.map(|address| address.value);
             }
         }
         None => {
@@ -392,8 +416,14 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
                 .or_else(|| row.name.strip_prefix(STRICT_PREFIX))
                 .unwrap_or(&row.name);
             values.login = Some(bare.to_owned());
+            if let Some(owner) = owner_of(call, account, db).await? {
+                values.owner_hint = Some(hint::owner_login(call, &owner.login)?);
+                values.owner_login = Some(owner.login);
+            }
         }
     }
+    values.new_password_hint = hint::min_length(call).await?;
     values.limits = LimitValues::of(offered.in_force(call, account, db).await?);
+    values.hints = offered.used(call, account, db).await?;
     Ok(values)
 }

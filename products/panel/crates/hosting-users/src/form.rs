@@ -1,10 +1,12 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use keel::prelude::*;
 use keel::sdk::serde::Deserializer;
 use keel::sdk::system::{LimitSource, PermissionCatalogue, PermissionSource, PrincipalSource};
 use keel::types::CallError;
+
+use crate::hints as hint;
 
 pub(crate) const LIMIT_SET: &str = "keel.limit.set";
 pub(crate) const GRANT_SET: &str = "auth.grant.set";
@@ -36,25 +38,72 @@ pub(crate) type Wanted<T> = (&'static str, &'static str, T);
 
 #[derive(Default)]
 pub(crate) struct Offered {
-    declared: OnceLock<BTreeSet<String>>,
+    declared: OnceLock<BTreeMap<String, Option<u64>>>,
+    usages: OnceLock<Vec<LimitUsage>>,
 }
 
 impl Offered {
-    pub(crate) fn fill<'a>(&self, keys: impl IntoIterator<Item = &'a str>) {
-        let declared = keys
+    pub(crate) fn fill<'a>(
+        &self,
+        limits: impl IntoIterator<Item = &'a LimitDef>,
+        usages: impl IntoIterator<Item = &'a LimitUsage>,
+    ) {
+        let declared = limits
             .into_iter()
-            .filter(|key| LIMIT_FIELDS.iter().any(|(_, offered)| offered == key))
-            .map(str::to_owned)
+            .filter(|limit| {
+                LIMIT_FIELDS
+                    .iter()
+                    .any(|(_, offered)| *offered == limit.key())
+            })
+            .map(|limit| (limit.key().to_owned(), limit.default_value()))
             .collect();
-        if self.declared.set(declared).is_err() {
+        let usages = usages
+            .into_iter()
+            .filter(|usage| {
+                LIMIT_FIELDS
+                    .iter()
+                    .any(|(_, offered)| *offered == usage.key())
+            })
+            .cloned()
+            .collect();
+        if self.declared.set(declared).is_err() || self.usages.set(usages).is_err() {
             tracing::warn!("the limits of the user form were filled twice; the first set stands");
         }
     }
 
-    fn declared(&self) -> Result<&BTreeSet<String>> {
+    fn declared(&self) -> Result<&BTreeMap<String, Option<u64>>> {
         self.declared
             .get()
             .ok_or_else(|| KeelError::unavailable(LIMITS_UNKNOWN))
+    }
+
+    pub(crate) fn defaults<P>(&self, call: &Call<P>) -> Result<LimitHints> {
+        let declared = self.declared()?;
+        let mut hints = Vec::new();
+        for (field, key) in LIMIT_FIELDS {
+            if let Some(Some(default)) = declared.get(key) {
+                hints.push((field, hint::default_of(call, *default)?));
+            }
+        }
+        Ok(LimitHints::of(hints))
+    }
+
+    pub(crate) async fn used<P>(&self, call: &Call<P>, account: Id, db: &Db) -> Result<LimitHints> {
+        let declared = self.declared()?;
+        let usages = self
+            .usages
+            .get()
+            .ok_or_else(|| KeelError::unavailable(LIMITS_UNKNOWN))?;
+        let mut hints = Vec::new();
+        for (field, key) in LIMIT_FIELDS {
+            if !declared.contains_key(key) {
+                continue;
+            }
+            if let Some(usage) = usages.iter().find(|usage| usage.key() == key) {
+                hints.push((field, hint::in_use(call, usage.used(account, db).await?)?));
+            }
+        }
+        Ok(LimitHints::of(hints))
     }
 
     pub(crate) async fn in_force<P>(
@@ -67,7 +116,7 @@ impl Offered {
         let source = call.require::<dyn LimitSource>()?;
         let mut values = Vec::new();
         for (field, key) in LIMIT_FIELDS {
-            if declared.contains(key) {
+            if declared.contains_key(key) {
                 values.push((field, source.effective(key, account, db).await?));
             }
         }
@@ -89,7 +138,7 @@ impl Offered {
             let Some(wanted) = wanted else {
                 continue;
             };
-            if !declared.contains(*key) {
+            if !declared.contains_key(*key) {
                 if wanted.is_none() {
                     continue;
                 }
@@ -159,6 +208,56 @@ impl LimitValues {
             *slot = Some(value);
         }
         limits
+    }
+}
+
+#[derive(Default, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingUserLimitHints",
+    rename_all = "camelCase"
+)]
+pub(crate) struct LimitHints {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    sites_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    databases_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    database_users_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    ftp_accounts_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    mail_domains_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    mailboxes_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    dns_zones_hint: Option<String>,
+}
+
+impl LimitHints {
+    fn of(values: Vec<(&'static str, String)>) -> Self {
+        let mut hints = Self::default();
+        for (field, text) in values {
+            let slot = match field {
+                "sites" => &mut hints.sites_hint,
+                "databases" => &mut hints.databases_hint,
+                "databaseUsers" => &mut hints.database_users_hint,
+                "ftpAccounts" => &mut hints.ftp_accounts_hint,
+                "mailDomains" => &mut hints.mail_domains_hint,
+                "mailboxes" => &mut hints.mailboxes_hint,
+                _ => &mut hints.dns_zones_hint,
+            };
+            *slot = Some(text);
+        }
+        hints
     }
 }
 
@@ -287,9 +386,41 @@ pub(crate) fn text(value: Option<&str>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use keel::types::{ErrorCode, FieldError};
+    use std::collections::BTreeMap;
+
+    use keel::sdk::limit::Unit;
+    use keel::sdk::runtime::{CallBuilder, Services};
+    use keel::sdk::sea_orm::DatabaseConnection;
+    use keel::sdk::system::Texts;
+    use keel::sdk::tokio;
+    use keel::types::{ErrorCode, FieldError, Scope, Via};
 
     use super::*;
+
+    struct Echo;
+
+    impl Texts for Echo {
+        fn text(&self, lang: &str, key: &str, params: &Value) -> Option<String> {
+            Some(format!("{lang} {key} {params}"))
+        }
+    }
+
+    fn caller() -> Principal {
+        Principal {
+            id: Id::generate(),
+            login: "reseller".to_owned(),
+            level: Level::Reseller,
+            account_id: Id::generate(),
+            role: "reseller".to_owned(),
+            actor: None,
+            scope: Scope::Full,
+            via: Via::Http,
+            external_id: None,
+            origin: None,
+            lang: "ru".to_owned(),
+            grants: BTreeMap::new(),
+        }
+    }
 
     #[test]
     fn a_refusal_of_a_nested_function_lands_on_the_field_of_the_form() {
@@ -324,15 +455,69 @@ mod tests {
     #[test]
     fn only_the_limits_the_form_offers_are_remembered_as_declared() {
         let offered = Offered::default();
-        offered.fill(["hosting.site.max", "hosting.users", "dns.record.max"]);
+        let limits = [
+            LimitDef::new("hosting.site.max", Unit::Count).default(10),
+            LimitDef::new("hosting.users", Unit::Count),
+            LimitDef::new("dns.record.max", Unit::Count),
+        ];
+        offered.fill(&limits, []);
         let declared = offered.declared().expect("filled");
         assert_eq!(
-            declared.iter().map(String::as_str).collect::<Vec<_>>(),
-            ["hosting.site.max"]
+            declared
+                .iter()
+                .map(|(key, default)| (key.as_str(), *default))
+                .collect::<Vec<_>>(),
+            [("hosting.site.max", Some(10))]
         );
         assert_eq!(
             Offered::default().declared().unwrap_err().key(),
             LIMITS_UNKNOWN
         );
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_limit_with_a_default_says_it_and_a_counted_one_says_its_use_in_the_language_of_the_caller()
+     {
+        let mut services = Services::new();
+        services.provide::<dyn Texts>(Arc::new(Echo));
+        let handle = CallBuilder::new(caller(), "req-1")
+            .services(Arc::new(services))
+            .read(DatabaseConnection::Disconnected);
+        let call = handle.call(json!({}));
+        let limits = [
+            LimitDef::new("hosting.site.max", Unit::Count).default(10),
+            LimitDef::new("hosting.database.max", Unit::Count).unlimited(true),
+            LimitDef::new("hosting.ftp.max", Unit::Count).default(10),
+        ];
+        let usages = [
+            LimitUsage::counting("hosting.site.max", |_, _| async { Ok(9) }),
+            LimitUsage::counting("hosting.database.max", |_, _| async { Ok(0) }),
+        ];
+        let offered = Offered::default();
+        offered.fill(&limits, &usages);
+
+        let defaults = offered.defaults(&call).expect("the defaults are worded");
+        assert_eq!(
+            defaults.sites_hint.as_deref(),
+            Some("ru hosting.user.hint.default {\"value\":10}")
+        );
+        assert_eq!(defaults.databases_hint, None);
+        assert!(defaults.ftp_accounts_hint.is_some());
+        assert_eq!(defaults.mailboxes_hint, None);
+
+        let db = Db::from_connection(DatabaseConnection::Disconnected);
+        let used = offered
+            .used(&call, Id::generate(), &db)
+            .await
+            .expect("the use is worded");
+        assert_eq!(
+            used.sites_hint.as_deref(),
+            Some("ru hosting.user.hint.inUse {\"count\":9}")
+        );
+        assert_eq!(
+            used.databases_hint.as_deref(),
+            Some("ru hosting.user.hint.inUse {\"count\":0}")
+        );
+        assert_eq!(used.ftp_accounts_hint, None);
     }
 }

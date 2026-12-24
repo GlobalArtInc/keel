@@ -16,7 +16,7 @@ use crate::api::{HostNaming, Naming};
 use crate::{PRODUCT, user};
 
 const HOME_ROOT: &str = "www";
-const HOME_PREFIX: &str = "keel-panel-";
+pub(crate) const HOME_PREFIX: &str = "keel-panel-";
 const LOGIN_SHELL: &str = "/bin/bash";
 const NO_LOGIN: &str = "/usr/sbin/nologin";
 const ERROR_EXEC_FAILED: &str = "host.error.exec_failed";

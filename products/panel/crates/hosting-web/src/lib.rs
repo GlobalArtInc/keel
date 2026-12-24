@@ -1,5 +1,6 @@
 pub mod api;
 mod config;
+mod figure;
 mod functions;
 mod host;
 mod lifecycle;
@@ -86,6 +87,8 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(LIMIT_DEFAULT)
                 .unlimited(true),
         )
+        .contribute(limit::usage())
+        .contribute(figure::sites())
         .contribute(stats::sites(COUNT))
         .contribute(svc::kind(Arc::clone(&turn)))
         .contribute(lifecycle::contribution(turn))

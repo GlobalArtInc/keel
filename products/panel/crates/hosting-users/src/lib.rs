@@ -6,11 +6,13 @@ mod edit;
 mod files;
 mod form;
 mod functions;
+mod hints;
 mod host;
 mod lifecycle;
 mod limit;
 mod lookup;
 mod naming;
+mod password;
 mod provision;
 mod repair;
 mod rows;
@@ -21,12 +23,13 @@ use keel::sdk::limit::Unit;
 use keel::sdk::system::TaskRunner;
 use keel_host::api::HostExecutor;
 
-use api::{HostNaming, HostingUsers};
+use api::{HostNaming, HostingUserFigure, HostingUsers};
 use asked::Asked;
 use config::{HostingConfig, SECTION};
 use form::Offered;
 use lookup::Lookup;
 use naming::Policy;
+use rows::Figures;
 
 const PRODUCT: &str = "panel";
 const FEATURE: &str = "panel.users";
@@ -56,15 +59,18 @@ fn init(r: &mut Registrar) -> Result<()> {
     let asked_by_repair = Arc::clone(&asked);
     let offered = Arc::new(Offered::default());
     let filling = Arc::clone(&offered);
+    let figures = Arc::new(Figures::default());
+    let counting = Arc::clone(&figures);
     r.require::<dyn HostExecutor>()
         .require::<dyn TaskRunner>()
         .provide::<dyn HostingUsers>(Arc::new(Lookup))
         .provide::<dyn HostNaming>(policy)
-        .function(functions::list())
+        .function(functions::list(figures))
         .function(functions::get())
         .function(functions::create())
         .function(edit::edit(Arc::clone(&offered)))
         .function(edit::values(Arc::clone(&offered)))
+        .function(password::password())
         .function(provision::provision(Arc::clone(&offered)))
         .function(provision::defaults(offered))
         .function(repair::repair(asked))
@@ -125,7 +131,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("ru", include_str!("../i18n/ru.json"))
         .start(move |ctx| async move {
             lifecycle::interrupted(&ctx).await?;
-            filling.fill(ctx.contributions::<LimitDef>().map(LimitDef::key));
+            filling.fill(
+                ctx.contributions::<LimitDef>(),
+                ctx.contributions::<LimitUsage>(),
+            );
+            counting.fill(ctx.contributions::<HostingUserFigure>())?;
             started.attach(ctx.require::<dyn HostExecutor>()?);
             ctx.spawn(started.follow());
             Ok(())

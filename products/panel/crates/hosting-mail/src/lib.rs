@@ -85,6 +85,8 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(MAILBOX_LIMIT_DEFAULT)
                 .unlimited(true),
         )
+        .contribute(limit::domain_usage())
+        .contribute(limit::mailbox_usage())
         .contribute(ConfigSection::new::<MailConfig>(SECTION))
         .contribute(lifecycle::contribution(mail))
         .contribute(
