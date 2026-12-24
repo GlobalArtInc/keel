@@ -1,6 +1,6 @@
 [package]
 name = "keel-hosting-db"
-description = "The hosting-db module of KeelPanel: MariaDB databases and database users per account, created, granted, dumped and dropped through the host agent"
+description = "The hosting-db module of KeelPanel: MariaDB databases and database users per account, created, granted, dumped and dropped through the host agent, and the remote database servers the panel reaches over the network"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -11,6 +11,8 @@ repository.workspace = true
 
 [dependencies]
 keel = { workspace = true }
+keel-dbclient = { workspace = true }
 keel-host = { workspace = true }
 keel-hosting-users = { workspace = true }
+keel-system = { workspace = true, features = ["notify"] }
 tracing = { workspace = true }

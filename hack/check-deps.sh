@@ -93,6 +93,19 @@ for forbidden in keel-kernel keel-system keel-host-agent keel-testkit keel; do
 done
 echo "keel-host graph checked"
 
+dbclient=$(cargo tree -p keel-dbclient -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
+if [ "$dbclient" != "keel-sdk " ]; then
+  echo "keel-dbclient depends on workspace crates other than keel-sdk: $dbclient" >&2
+  fail=1
+fi
+for forbidden in keel-kernel keel-system keel-host keel-host-agent keel-testkit keel; do
+  if cargo tree -p keel-dbclient -e normal --prefix none | awk '{print $1}' | grep -qx "$forbidden"; then
+    echo "keel-dbclient reaches $forbidden through its dependencies" >&2
+    fail=1
+  fi
+done
+echo "keel-dbclient graph checked"
+
 client=$(cargo tree -p keel-client -e normal,build --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep '^keel' | sort -u | tr '\n' ' ')
 if [ "$client" != "keel-types " ]; then
   echo "keel-client depends on workspace crates other than keel-types: $client" >&2
@@ -278,12 +291,12 @@ for product in $products; do
   modules=$(sed -n 1p <<<"$rules")
   expected_dependants=$(sed -n 2p <<<"$rules")
   siblings=$(sed -n 3p <<<"$rules")
-  direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | { grep -vx -e keel-host || true; } | sort -u | tr '\n' ' ')
+  direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | { grep -vx -e keel-host -e keel-dbclient || true; } | sort -u | tr '\n' ' ')
   for module in $modules $siblings $shared_modules; do
     direct=$(tr ' ' '\n' <<<"$direct" | { grep -vx "$module" || true; } | { grep -v '^$' || true; } | tr '\n' ' ')
   done
   if [ "$direct" != "keel " ] && [ "$direct" != "keel keel-system " ]; then
-    echo "$product depends on more than the facade keel, the library keel-host, the api modules of keel-system, its own module crates and the other module crates of its bundle: $direct" >&2
+    echo "$product depends on more than the facade keel, the libraries keel-host and keel-dbclient, the api modules of keel-system, its own module crates and the other module crates of its bundle: $direct" >&2
     fail=1
   fi
   dependants=$(cargo tree -i "$product" -e normal --prefix none | awk 'NR > 1 {print $1}' | sort -u | tr '\n' ' ')

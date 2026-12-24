@@ -7,21 +7,34 @@ mod grant;
 mod host;
 mod lifecycle;
 mod limit;
+mod listing;
 mod login;
 mod logins;
 mod lookup;
 mod names;
+mod place;
+mod release;
+mod road;
+mod server;
+mod servers;
+mod sizes;
+mod survey;
+mod unassigned;
 mod widget;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
-use keel::sdk::system::{AccountSource, ContextExt};
+use keel::sdk::system::{AccountSource, ContextExt, SecretCipher, Texts};
+use keel_dbclient::api::DbClient;
 use keel_host::api::HostExecutor;
 use keel_hosting_users::api::{HostNaming, HostingUsers};
 
 use config::{DatabaseConfig, SECTION};
 use host::Dumps;
+use host::Repeats;
 use lookup::Lookup;
+use road::Lanes;
+use sizes::Sizes;
 
 const PRODUCT: &str = "panel";
 const FEATURE: &str = "panel.databases";
@@ -37,7 +50,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "hosting_database",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["host", "hosting"],
+    requires: &["host", "hosting", "dbclient", "cron", "notify"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -45,21 +58,49 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let dumps = Arc::new(Dumps::default());
     let attached = Arc::clone(&dumps);
+    let sizes = Arc::new(Sizes::default());
+    let measuring = Arc::clone(&sizes);
     r.require::<dyn HostExecutor>()
         .require::<dyn HostingUsers>()
         .require::<dyn HostNaming>()
         .require::<dyn AccountSource>()
+        .require::<dyn DbClient>()
+        .require::<dyn SecretCipher>()
+        .require::<dyn Texts>()
         .provide::<dyn api::Databases>(Arc::new(Lookup))
+        .provide::<Lanes>(Arc::new(Lanes::default()))
+        .provide::<Repeats>(Arc::new(Repeats::default()))
         .function(databases::list())
         .function(widget::databases())
         .function(databases::create())
+        .function(databases::repair())
         .function(databases::delete())
         .function(databases::options())
         .function(logins::list())
         .function(logins::get())
         .function(logins::create())
         .function(logins::edit())
+        .function(logins::apply())
+        .function(logins::repair())
         .function(logins::delete())
+        .function(logins::options())
+        .before(logins::DELETE, logins::refuse_owners)
+        .function(servers::list())
+        .function(servers::get())
+        .function(servers::create())
+        .function(servers::edit())
+        .function(servers::check())
+        .function(servers::delete())
+        .function(servers::options())
+        .function(unassigned::list())
+        .function(unassigned::count())
+        .function(unassigned::adopt())
+        .function(release::release())
+        .function(release::user_release())
+        .before(servers::CREATE, servers::probe_create)
+        .before(servers::EDIT, servers::probe_edit)
+        .before(servers::CHECK, servers::probe_check)
+        .before(unassigned::ADOPT, unassigned::probe_adopt)
         .permission(databases::READ, &[Level::User, Level::Reseller])
         .permission(databases::MANAGE, &[Level::User, Level::Reseller])
         .menu(
@@ -72,6 +113,13 @@ fn init(r: &mut Registrar) -> Result<()> {
             MenuNode::new("panel/db/database-users", "hosting.database.user.list")
                 .icon("key")
                 .order(20),
+        )
+        .menu(
+            MenuNode::new("panel/db/servers", servers::LIST)
+                .icon("server")
+                .order(30)
+                .label("hosting.database.server.menu")
+                .badge(servers::DOWN),
         )
         .within("hosting.user.delete", limit::refuse_busy_users)
         .contribute(
@@ -93,15 +141,21 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(widget::shortcut())
         .contribute(ConfigSection::new::<DatabaseConfig>(SECTION))
         .contribute(lifecycle::contribution())
+        .contribute(servers::problems())
+        .contribute(sizes.job())
         .contribute(BackupSource::new(BACKUP, move |dir: BackupDir| {
             let dumps = Arc::clone(&dumps);
             async move { dumps.write(&dir).await }
         }))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
-        .attach(move |ctx| async move { attached.attach(&ctx) })
+        .attach(move |ctx| async move {
+            attached.attach(&ctx)?;
+            measuring.attach(&ctx)
+        })
         .start(|ctx| async move {
-            lifecycle::interrupt(&ctx.db(), ctx.require::<dyn Clock>()?.now()).await
+            lifecycle::interrupt(&ctx.db(), ctx.require::<dyn Clock>()?.now()).await?;
+            lifecycle::lock_interrupted(&ctx)
         });
     Ok(())
 }

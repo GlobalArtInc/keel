@@ -7,6 +7,7 @@
       "directories": {
         "crates/kernel/i18n": ["keel", "phx", "menu.access", "menu.monitor", "menu.system"],
         "crates/host/i18n": ["host"],
+        "crates/dbclient/i18n": ["dbclient"],
         "crates/system/i18n/audit": ["audit"],
         "crates/system/i18n/auth": ["auth"],
         "crates/system/i18n/backup": ["backup"],

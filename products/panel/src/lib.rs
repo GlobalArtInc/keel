@@ -14,6 +14,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
     },
     modules: &[
         &keel_host::MODULE,
+        &keel_dbclient::MODULE,
         &keel_hosting_users::MODULE,
         &keel_hosting_web::MODULE,
         &keel_hosting_ssl::MODULE,
@@ -90,6 +91,7 @@ mod tests {
             MANIFEST.module_ids().collect::<Vec<_>>(),
             [
                 "host",
+                "dbclient",
                 "hosting",
                 "hosting_site",
                 "hosting_certificate",

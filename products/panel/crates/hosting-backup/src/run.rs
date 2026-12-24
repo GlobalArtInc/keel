@@ -58,10 +58,9 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
     let view = site_of(call, site).await?;
     let target = target(call, &view).await?;
     let db = call.db();
-    let databases = call
-        .require::<dyn Databases>()?
-        .of_user(db, &target.account, &target.user)
-        .await?;
+    let lookup = call.require::<dyn Databases>()?;
+    let databases = lookup.of_user(db, &target.account, &target.user).await?;
+    let elsewhere = lookup.elsewhere(db, &target.account, &target.user).await?;
     let mailboxes = call
         .require::<dyn Mailboxes>()?
         .of_domain(db, &target.account, &view.domain)
@@ -96,6 +95,17 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         &format!("backing up {} into {}", row.domain, row.file),
     )
     .await?;
+    if !elsewhere.is_empty() {
+        note(
+            call,
+            &format!(
+                "skipped {} database(s) on other database servers, since a backup copies only the databases of the local server: {}",
+                elsewhere.len(),
+                elsewhere.join(", ")
+            ),
+        )
+        .await?;
+    }
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(origin(call));
     let dumps = dumps_of(&id, &databases);

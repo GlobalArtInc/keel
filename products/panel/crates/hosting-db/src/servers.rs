@@ -1,0 +1,1556 @@
+use std::collections::HashMap;
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::escape_like;
+use keel::sdk::sea_orm::sea_query::Expr;
+use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
+use keel::sdk::sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, Statement,
+};
+use keel::sdk::system::{SecretCipher, Texts};
+use keel::sdk::{serde_json, tokio};
+use keel_dbclient::api::{DbClient, Flavor, Password, Probe, Server, ServerKind, Tls};
+use keel_system::notify::api::{ProblemSource, Raise, Severity};
+
+use crate::databases::{Deleted, MANAGE, taken_or};
+use crate::server::{
+    self, KIND_MARIADB, KIND_POSTGRESQL, LOCAL, STATE_CONNECTED, STATE_ERROR, TLS_OFF, TLS_VERIFY,
+    VIA_AGENT, VIA_NETWORK,
+};
+use crate::{FEATURE, database, login};
+
+pub(crate) const LIST: &str = "hosting.database.server.list";
+const GET: &str = "hosting.database.server.get";
+pub(crate) const CREATE: &str = "hosting.database.server.create";
+pub(crate) const EDIT: &str = "hosting.database.server.edit";
+const DELETE: &str = "hosting.database.server.delete";
+pub(crate) const CHECK: &str = "hosting.database.server.check";
+const OPTIONS: &str = "hosting.database.server.options";
+pub(crate) const DOWN: &str = "hosting.database.server.down";
+const ERROR_NAME: &str = "hosting.database.server.error.name";
+const ERROR_LOGIN: &str = "hosting.database.server.error.login";
+const ERROR_CA: &str = "hosting.database.server.error.ca";
+const ERROR_EXISTS: &str = "hosting.database.server.error.exists";
+const ERROR_SAME: &str = "hosting.database.server.error.same";
+const ERROR_TWIN: &str = "hosting.database.server.error.twin";
+const ERROR_MOVED: &str = "hosting.database.server.error.moved";
+const ERROR_LOCAL: &str = "hosting.database.server.error.local";
+const ERROR_RETYPE: &str = "hosting.database.server.error.retype";
+const ERROR_KIND: &str = "hosting.database.server.error.kind";
+const ERROR_SLOW: &str = "hosting.database.server.error.slow";
+const ERROR_UNSUPPORTED: &str = "hosting.database.server.error.unsupported";
+const ERROR_POWERLESS: &str = "hosting.database.server.error.powerless";
+const ERROR_IN_USE: &str = "hosting.database.server.error.in_use";
+const ERROR_UNCHECKED: &str = "hosting.database.server.error.unchecked";
+const ERROR_FORGED: &str = "hosting.database.server.error.forged";
+const ERROR_CHANGED: &str = "hosting.database.server.error.changed";
+const ERROR_STORED: &str = "hosting.database.server.error.stored";
+const ERROR_SEALED: &str = "hosting.database.server.error.sealed";
+const ERROR_AGENT: &str = "hosting.database.server.error.agent";
+const ERROR_REPLACED: &str = "hosting.database.server.error.replaced";
+const ERROR_OWN_LOGIN: &str = "hosting.database.server.error.own_login";
+const LOCAL_NAME: &str = "hosting.database.server.local_name";
+const LOCAL_ADDRESS: &str = "hosting.database.server.local_address";
+const NOTE_SUPERUSER: &str = "hosting.database.server.note.superuser";
+const NOTE_DATABASES: &str = "hosting.database.server.note.create_databases";
+const NOTE_LOGINS: &str = "hosting.database.server.note.create_logins";
+const NOTE_PUBLIC: &str = "hosting.database.server.note.public_schema";
+const NOTE_UNIDENTIFIED: &str = "hosting.database.server.note.unidentified";
+const NOTE_PLAIN: &str = "hosting.database.server.note.plain";
+const NOTE_OWN: &str = "hosting.database.server.note.own";
+const NOTE_POSTGRESQL: &str = "hosting.database.server.note.postgresql";
+const NOTE_MARIADB: &str = "hosting.database.server.note.mariadb";
+const RIGHT_DATABASES: &str = "create_databases";
+const RIGHT_LOGINS: &str = "create_logins";
+const NOTICE_SUPERUSER: &str = "superuser";
+const NOTICE_RIGHTS: &str = "rights";
+const NOTICE_PUBLIC: &str = "public_schema";
+const NOTICE_UNIDENTIFIED: &str = "unidentified";
+const ENCRYPTION_AGENT: &str = "agent";
+const ENCRYPTION_CA: &str = "ca";
+const DETAIL: &str = "detail";
+const PROBE_WAIT: Duration = Duration::from_secs(4);
+const NAME_MAX: usize = 64;
+const LOGIN_MAX: usize = 80;
+const HOST_MAX: usize = 253;
+const DATABASE_MAX: usize = 63;
+const PASSWORD_MAX: usize = 1024;
+const CA_MAX: usize = 65_536;
+const MAX_OPTIONS: u32 = 100;
+const MAX_BATCH: usize = 100;
+const ID_MAX: usize = 64;
+const DEFAULT_MAINTENANCE: &str = "postgres";
+const SERIALISE: &str = "LOCK TABLE hosting_database_server IN SHARE ROW EXCLUSIVE MODE";
+const OWN: &str = "SELECT CASE WHEN has_function_privilege('pg_control_system()', 'EXECUTE') \
+     THEN (SELECT system_identifier::text FROM pg_control_system()) END AS identity, \
+     current_database()::text AS database, current_user::text AS role";
+const POSTGRESQL_COMMAND: &str = "CREATE ROLE keel_panel LOGIN CREATEDB CREATEROLE PASSWORD '…';\nGRANT pg_read_all_stats TO keel_panel;";
+const MARIADB_COMMAND: &str = "CREATE USER 'keel_panel'@'%' IDENTIFIED BY '…';\nGRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER, DELETE HISTORY ON *.* TO 'keel_panel'@'%' WITH GRANT OPTION;\nGRANT CREATE USER ON *.* TO 'keel_panel'@'%';";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "DatabaseServerKind",
+    rename_all = "lowercase"
+)]
+enum Engine {
+    Postgresql,
+    Mariadb,
+}
+
+impl Engine {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Postgresql => KIND_POSTGRESQL,
+            Self::Mariadb => KIND_MARIADB,
+        }
+    }
+
+    fn of(row: &server::Model) -> Result<Self> {
+        match row.kind.as_str() {
+            KIND_POSTGRESQL => Ok(Self::Postgresql),
+            KIND_MARIADB => Ok(Self::Mariadb),
+            _ => Err(stored(row, "kind")),
+        }
+    }
+
+    fn client(self) -> ServerKind {
+        match self {
+            Self::Postgresql => ServerKind::Postgresql,
+            Self::Mariadb => ServerKind::Mariadb,
+        }
+    }
+
+    fn port(self) -> u16 {
+        match self {
+            Self::Postgresql => 5432,
+            Self::Mariadb => 3306,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "DatabaseServerTls",
+    rename_all = "lowercase"
+)]
+enum Encryption {
+    #[default]
+    Verify,
+    Ca,
+    Off,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct Found {
+    place: String,
+    version: String,
+    identity: Option<String>,
+    superuser: bool,
+    rights_missing: Vec<String>,
+    public_schema_open: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct Failure {
+    key: String,
+    detail: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+pub(crate) struct Probed {
+    seen: DateTime<Utc>,
+    found: Option<Found>,
+    failure: Option<Failure>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(
+    crate = "keel::sdk::serde",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+struct ServerCreate {
+    #[schemars(length(min = 1, max = NAME_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.name" })))]
+    name: String,
+    #[schemars(extend("x-ui" = json!({ "control": "switcher" })))]
+    kind: Engine,
+    #[schemars(length(min = 1, max = HOST_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.host" })))]
+    host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    port: Option<u16>,
+    #[schemars(length(min = 1, max = LOGIN_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.login" })))]
+    login: String,
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "help": "hosting.database.server.help.password" }), "minLength" = 1, "maxLength" = PASSWORD_MAX))]
+    password: Secret,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = DATABASE_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.maintenanceDb" })))]
+    maintenance_db: Option<String>,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "switcher", "help": "hosting.database.server.help.tls" })))]
+    tls: Encryption,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = CA_MAX), extend("x-ui" = json!({ "control": "code" })))]
+    ca_pem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    checked: Option<Found>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(
+    crate = "keel::sdk::serde",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+struct ServerEdit {
+    #[schemars(length(min = 1, max = ID_MAX))]
+    id: String,
+    #[schemars(length(min = 1, max = NAME_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.name" })))]
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-ui" = json!({ "control": "switcher" })))]
+    kind: Option<Engine>,
+    #[schemars(length(min = 1, max = HOST_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.host" })))]
+    host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    port: Option<u16>,
+    #[schemars(length(min = 1, max = LOGIN_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.login" })))]
+    login: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "help": "hosting.database.server.help.kept" }), "maxLength" = PASSWORD_MAX))]
+    password: Option<Secret>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = DATABASE_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.maintenanceDb" })))]
+    maintenance_db: Option<String>,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "switcher", "help": "hosting.database.server.help.tls" })))]
+    tls: Encryption,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = CA_MAX), extend("x-ui" = json!({ "control": "code" })))]
+    ca_pem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    checked: Option<Found>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(
+    crate = "keel::sdk::serde",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+struct ServerCheck {
+    #[schemars(length(min = 1, max = ID_MAX))]
+    id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    probed: Option<Probed>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Pick {
+    #[schemars(length(min = 1, max = ID_MAX))]
+    id: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct ServerBatch {
+    #[schemars(length(min = 1, max = MAX_BATCH))]
+    ids: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "DatabaseServer",
+    rename_all = "camelCase"
+)]
+struct View {
+    id: String,
+    name: String,
+    kind: String,
+    via: String,
+    host: Option<String>,
+    port: Option<u16>,
+    login: Option<String>,
+    maintenance_db: Option<String>,
+    tls: Option<String>,
+    ca_pem: Option<String>,
+    version: Option<String>,
+    superuser: bool,
+    rights_missing: Vec<String>,
+    public_schema_open: bool,
+    identified: bool,
+    state: String,
+    error: Option<String>,
+    detail: Option<String>,
+    checked_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "DatabaseServerRow",
+    rename_all = "camelCase"
+)]
+struct Listed {
+    id: String,
+    name: String,
+    kind: String,
+    via: String,
+    address: String,
+    version: Option<String>,
+    encryption: String,
+    notice: Option<String>,
+    databases: u64,
+    state: String,
+    error: Option<String>,
+    checked_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Down {
+    name: String,
+}
+
+pub(crate) struct Own {
+    pub(crate) identity: Option<String>,
+    pub(crate) database: String,
+    pub(crate) role: String,
+}
+
+impl Own {
+    pub(crate) fn is(&self, row: &server::Model) -> bool {
+        row.kind == KIND_POSTGRESQL
+            && row.via == VIA_NETWORK
+            && self.identity.is_some()
+            && row.identity == self.identity
+    }
+
+    pub(crate) fn may_be(&self, row: &server::Model) -> bool {
+        row.kind == KIND_POSTGRESQL
+            && row.via == VIA_NETWORK
+            && (self.identity.is_none() || row.identity.is_none() || row.identity == self.identity)
+    }
+}
+
+struct Place {
+    kind: Engine,
+    host: String,
+    port: u16,
+    login: String,
+    maintenance_db: Option<String>,
+    tls: Encryption,
+    ca_pem: Option<String>,
+}
+
+impl Place {
+    fn given(
+        kind: Engine,
+        host: &str,
+        port: Option<u16>,
+        login: &str,
+        maintenance_db: Option<&str>,
+        tls: Encryption,
+        ca_pem: Option<&str>,
+    ) -> Result<Self> {
+        let host = host.trim().to_ascii_lowercase();
+        if host.is_empty() || host.chars().any(char::is_control) {
+            return Err(KeelError::validation("dbclient.error.host")
+                .field("host")
+                .param(DETAIL, "the server address is a host name or an IP address"));
+        }
+        if login.is_empty() || login.chars().any(char::is_control) {
+            return Err(KeelError::validation(ERROR_LOGIN).field("login"));
+        }
+        let maintenance_db = match kind {
+            Engine::Postgresql => Some(
+                maintenance_db
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(DEFAULT_MAINTENANCE)
+                    .to_owned(),
+            ),
+            Engine::Mariadb => None,
+        };
+        if maintenance_db
+            .as_deref()
+            .is_some_and(|name| name.chars().any(char::is_control))
+        {
+            return Err(KeelError::validation(ERROR_NAME).field("maintenanceDb"));
+        }
+        let ca_pem = match tls {
+            Encryption::Ca => Some(
+                ca_pem
+                    .map(str::trim)
+                    .filter(|pem| !pem.is_empty())
+                    .ok_or_else(|| KeelError::validation(ERROR_CA).field("caPem"))?
+                    .to_owned(),
+            ),
+            Encryption::Verify | Encryption::Off => None,
+        };
+        Ok(Self {
+            kind,
+            host,
+            port: port.unwrap_or_else(|| kind.port()),
+            login: login.to_owned(),
+            maintenance_db,
+            tls,
+            ca_pem,
+        })
+    }
+
+    fn stored(row: &server::Model) -> Result<Self> {
+        let kind = Engine::of(row)?;
+        let host = row.host.clone().ok_or_else(|| stored(row, "host"))?;
+        let port = row
+            .port
+            .and_then(|port| u16::try_from(port).ok())
+            .ok_or_else(|| stored(row, "port"))?;
+        let login = row.login.clone().ok_or_else(|| stored(row, "login"))?;
+        let tls = match (row.tls.as_deref(), row.ca_pem.is_some()) {
+            (Some(TLS_VERIFY), false) => Encryption::Verify,
+            (Some(TLS_VERIFY), true) => Encryption::Ca,
+            (Some(TLS_OFF), _) => Encryption::Off,
+            _ => return Err(stored(row, "tls")),
+        };
+        Ok(Self {
+            kind,
+            host,
+            port,
+            login,
+            maintenance_db: row.maintenance_db.clone(),
+            tls,
+            ca_pem: row.ca_pem.clone(),
+        })
+    }
+
+    fn print(&self) -> String {
+        json!([
+            self.kind.as_str(),
+            self.host,
+            self.port,
+            self.login,
+            self.maintenance_db,
+            self.stored_tls(),
+            self.ca_pem,
+        ])
+        .to_string()
+    }
+
+    fn stored_tls(&self) -> &'static str {
+        match self.tls {
+            Encryption::Verify | Encryption::Ca => TLS_VERIFY,
+            Encryption::Off => TLS_OFF,
+        }
+    }
+
+    fn reaches(&self, row: &server::Model) -> bool {
+        row.kind == self.kind.as_str()
+            && row.host.as_deref() == Some(self.host.as_str())
+            && row.port == Some(i32::from(self.port))
+            && row.login.as_deref() == Some(self.login.as_str())
+            && row.tls.as_deref() == Some(self.stored_tls())
+            && row.ca_pem == self.ca_pem
+    }
+
+    fn server(&self, password: Password) -> Server {
+        Server {
+            kind: self.kind.client(),
+            host: self.host.clone(),
+            port: self.port,
+            login: self.login.clone(),
+            password,
+            maintenance_db: self.maintenance_db.clone().unwrap_or_default(),
+            tls: match self.tls {
+                Encryption::Off => Tls::Off,
+                Encryption::Verify | Encryption::Ca => Tls::Verify {
+                    ca: self.ca_pem.clone(),
+                },
+            },
+        }
+    }
+}
+
+struct Listing;
+
+#[async_trait]
+impl ListSource for Listing {
+    type Row = Listed;
+
+    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
+        let page = fetch_page(server::Entity::find(), call, spec).await?;
+        let counts = counts(call.db()).await?;
+        let own = own(call.db()).await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
+        let mut notes = page.notes;
+        let mut data = Vec::with_capacity(page.data.len());
+        for row in page.data {
+            notes.extend(findings(texts.as_ref(), lang, &row, &own));
+            let databases = counts.get(&row.id).copied().unwrap_or(0);
+            data.push(listed(texts.as_ref(), lang, row, databases));
+        }
+        Ok(Page {
+            data,
+            total: page.total,
+            totals: page.totals,
+            heading: page.heading,
+            notes,
+        })
+    }
+}
+
+pub(crate) fn list() -> FunctionDef {
+    function::<ListQuery, Page<Listed>>(LIST)
+        .kind(Kind::List)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .ui(List::new("hosting.database.server.list.title")
+            .search(["name", "host"])
+            .column(
+                Column::new("name", ColumnType::Link)
+                    .to(EDIT, [("id", "$id")])
+                    .plain_if("via == 'agent'")
+                    .sortable()
+                    .primary(),
+            )
+            .column(
+                Column::new("kind", ColumnType::Text)
+                    .filter_options([KIND_POSTGRESQL, KIND_MARIADB]),
+            )
+            .column(Column::new("address", ColumnType::Text))
+            .column(Column::new("version", ColumnType::Text))
+            .column(Column::new("encryption", ColumnType::Status).map([
+                (ENCRYPTION_AGENT, Tone::Neutral),
+                (TLS_VERIFY, Tone::Success),
+                (ENCRYPTION_CA, Tone::Success),
+                (TLS_OFF, Tone::Warning),
+            ]))
+            .column(Column::new("notice", ColumnType::Status).map([
+                (NOTICE_SUPERUSER, Tone::Warning),
+                (NOTICE_RIGHTS, Tone::Warning),
+                (NOTICE_PUBLIC, Tone::Warning),
+                (NOTICE_UNIDENTIFIED, Tone::Info),
+            ]))
+            .column(Column::new("databases", ColumnType::Number))
+            .column(
+                Column::new("state", ColumnType::Status)
+                    .map([
+                        (STATE_CONNECTED, Tone::Success),
+                        (STATE_ERROR, Tone::Danger),
+                    ])
+                    .filter_options([STATE_CONNECTED, STATE_ERROR]),
+            )
+            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("checkedAt", ColumnType::Datetime).sortable())
+            .action(
+                Action::new("create", ActionRole::New)
+                    .screen(CREATE)
+                    .icon("plus"),
+            )
+            .action(
+                Action::new("edit", ActionRole::Edit)
+                    .screen(EDIT)
+                    .default()
+                    .hidden_if("via == 'agent'"),
+            )
+            .action(
+                Action::new("check", ActionRole::Button)
+                    .function(CHECK)
+                    .params([("id", "$id")])
+                    .icon("plug")
+                    .hidden_if("via == 'agent'"),
+            )
+            .action(
+                Action::new("delete", ActionRole::Delete)
+                    .function(DELETE)
+                    .hidden_if("via == 'agent'")
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        items: Some("name".to_owned()),
+                        input: Some(ConfirmInput::Count),
+                    }),
+            )
+            .row_actions(["edit", "check", "delete"])
+            .invalidate_on(["hosting.database.server.*"]))
+        .default_sort("name", SortDir::Asc)
+        .source(Listing)
+}
+
+pub(crate) fn get() -> FunctionDef {
+    function::<Pick, View>(GET)
+        .kind(Kind::Get)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .handler(|call: Call<Pick>| async move {
+            let row = server::Entity::find_by_id(call.params().id.as_str())
+                .one(call.db())
+                .await?
+                .ok_or_else(missing)?;
+            Ok(view(row))
+        })
+}
+
+pub(crate) fn create() -> FunctionDef {
+    function::<ServerCreate, View>(CREATE)
+        .kind(Kind::Form)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .ui(form("hosting.database.server.create.title"))
+        .handler(|call: Call<ServerCreate>| async move {
+            let params = call.params();
+            let found = params.checked.clone().ok_or_else(unchecked)?;
+            let name = named(&params.name)?;
+            let place = Place::given(
+                params.kind,
+                &params.host,
+                params.port,
+                &params.login,
+                params.maintenance_db.as_deref(),
+                params.tls,
+                params.ca_pem.as_deref(),
+            )?;
+            probed_at(&found, &place)?;
+            let tx = call.tx()?;
+            serialise(tx).await?;
+            refuse_own_login(tx, place.kind, &found, &place.login).await?;
+            refuse_name(tx, &name, None).await?;
+            refuse_twin(tx, place.kind, found.identity.as_deref(), None).await?;
+            let sealed = seal(&call, &params.password)?;
+            let now = call.require::<dyn Clock>()?.now();
+            let row = server::ActiveModel {
+                id: Set(Id::generate().to_string()),
+                name: Set(name.clone()),
+                kind: Set(place.kind.as_str().to_owned()),
+                via: Set(VIA_NETWORK.to_owned()),
+                host: Set(Some(place.host.clone())),
+                port: Set(Some(i32::from(place.port))),
+                login: Set(Some(place.login.clone())),
+                password_enc: Set(Some(sealed)),
+                maintenance_db: Set(place.maintenance_db.clone()),
+                tls: Set(Some(place.stored_tls().to_owned())),
+                ca_pem: Set(place.ca_pem.clone()),
+                default_hosts: Set(Vec::new()),
+                identity: Set(found.identity.clone()),
+                version: Set(Some(found.version.clone())),
+                superuser: Set(found.superuser),
+                rights_missing: Set(found.rights_missing.clone()),
+                public_schema_open: Set(found.public_schema_open),
+                state: Set(STATE_CONNECTED.to_owned()),
+                error: Set(None),
+                detail: Set(None),
+                checked_at: Set(Some(now)),
+                unassigned_count: Set(None),
+                created_at: Set(now),
+                updated_at: Set(now),
+            }
+            .insert(tx)
+            .await
+            .map_err(|error| taken_or(error, ERROR_EXISTS, &name))?;
+            Ok(view(row))
+        })
+}
+
+pub(crate) fn edit() -> FunctionDef {
+    function::<ServerEdit, View>(EDIT)
+        .kind(Kind::Form)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .key("id")
+        .unowned()
+        .ui(form("hosting.database.server.edit.title")
+            .read(GET)
+            .field("kind")
+            .readonly_if("$mode == 'edit'"))
+        .handler(|call: Call<ServerEdit>| async move {
+            let params = call.params();
+            let found = params.checked.clone().ok_or_else(unchecked)?;
+            let name = named(&params.name)?;
+            let tx = call.tx()?;
+            serialise(tx).await?;
+            let current = server::Entity::find_by_id(params.id.as_str())
+                .lock_exclusive()
+                .one(tx)
+                .await?
+                .ok_or_else(missing)?;
+            fixed(&current)?;
+            let kind = Engine::of(&current)?;
+            refuse_kind_change(params.kind, kind)?;
+            let place = Place::given(
+                kind,
+                &params.host,
+                params.port,
+                &params.login,
+                params.maintenance_db.as_deref(),
+                params.tls,
+                params.ca_pem.as_deref(),
+            )?;
+            probed_at(&found, &place)?;
+            let password = typed(params.password.as_ref());
+            if password.is_none() && !place.reaches(&current) {
+                return Err(retype());
+            }
+            refuse_own_login(tx, kind, &found, &place.login).await?;
+            refuse_replaced(tx, &current, found.identity.as_deref()).await?;
+            refuse_name(tx, &name, Some(&current.id)).await?;
+            refuse_twin(tx, kind, found.identity.as_deref(), Some(&current.id)).await?;
+            let sealed = password.map(|password| seal(&call, password)).transpose()?;
+            let now = call.require::<dyn Clock>()?.now();
+            let identity = found.identity.clone().or_else(|| current.identity.clone());
+            let undelivered = undelivered(tx, &current).await?;
+            let mut row: server::ActiveModel = current.into();
+            row.name = Set(name.clone());
+            row.host = Set(Some(place.host.clone()));
+            row.port = Set(Some(i32::from(place.port)));
+            row.login = Set(Some(place.login.clone()));
+            if let Some(sealed) = sealed {
+                row.password_enc = Set(Some(sealed));
+            }
+            row.maintenance_db = Set(place.maintenance_db.clone());
+            row.tls = Set(Some(place.stored_tls().to_owned()));
+            row.ca_pem = Set(place.ca_pem.clone());
+            row.identity = Set(identity);
+            row.version = Set(Some(found.version.clone()));
+            row.superuser = Set(found.superuser);
+            row.rights_missing = Set(found.rights_missing.clone());
+            row.public_schema_open = Set(found.public_schema_open);
+            if !undelivered {
+                row.state = Set(STATE_CONNECTED.to_owned());
+                row.error = Set(None);
+                row.detail = Set(None);
+            }
+            row.checked_at = Set(Some(now));
+            row.updated_at = Set(now);
+            let row = row
+                .update(tx)
+                .await
+                .map_err(|error| taken_or(error, ERROR_EXISTS, &name))?;
+            Ok(view(row))
+        })
+}
+
+pub(crate) fn check() -> FunctionDef {
+    function::<ServerCheck, View>(CHECK)
+        .kind(Kind::Action)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .key("id")
+        .unowned()
+        .handler(|call: Call<ServerCheck>| async move {
+            let params = call.params();
+            let probed = params.probed.clone().ok_or_else(unchecked)?;
+            let now = call.require::<dyn Clock>()?.now();
+            Ok(view(settle(call.tx()?, now, &params.id, &probed).await?))
+        })
+}
+
+async fn undelivered(tx: &Db, row: &server::Model) -> Result<bool> {
+    Ok(server::unreached(row) && login::owed(tx, &row.id).await?)
+}
+
+pub(crate) async fn settle(
+    tx: &Db,
+    now: DateTime<Utc>,
+    id: &str,
+    probed: &Probed,
+) -> Result<server::Model> {
+    serialise(tx).await?;
+    let current = server::Entity::find_by_id(id)
+        .lock_exclusive()
+        .one(tx)
+        .await?
+        .ok_or_else(missing)?;
+    fixed(&current)?;
+    if current.updated_at != probed.seen {
+        return Err(KeelError::conflict(ERROR_CHANGED).param("name", current.name));
+    }
+    let undelivered = undelivered(tx, &current).await?;
+    let failure = match (&probed.found, &probed.failure) {
+        (Some(found), _) => moved(tx, &current, found).await?,
+        (None, Some(failure)) => Some(failure.clone()),
+        (None, None) => return Err(unchecked()),
+    };
+    let known = current.identity.clone();
+    let mut row: server::ActiveModel = current.into();
+    match (&probed.found, failure) {
+        (_, Some(_)) if undelivered => {}
+        (_, Some(failure)) => {
+            row.state = Set(STATE_ERROR.to_owned());
+            row.error = Set(Some(failure.key));
+            row.detail = Set(failure.detail);
+        }
+        (Some(found), None) => {
+            row.identity = Set(found.identity.clone().or(known));
+            row.version = Set(Some(found.version.clone()));
+            row.superuser = Set(found.superuser);
+            row.rights_missing = Set(found.rights_missing.clone());
+            row.public_schema_open = Set(found.public_schema_open);
+            if !undelivered {
+                row.state = Set(STATE_CONNECTED.to_owned());
+                row.error = Set(None);
+                row.detail = Set(None);
+            }
+        }
+        (None, None) => return Err(unchecked()),
+    }
+    row.checked_at = Set(Some(now));
+    Ok(row.update(tx).await?)
+}
+
+pub(crate) fn delete() -> FunctionDef {
+    function::<ServerBatch, Deleted>(DELETE)
+        .kind(Kind::Action)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .key("ids")
+        .unowned()
+        .handler(|call: Call<ServerBatch>| async move {
+            let ids = call.params().ids.clone();
+            let tx = call.tx()?;
+            serialise(tx).await?;
+            let rows = server::Entity::find()
+                .filter(server::Column::Id.is_in(ids))
+                .order_by_asc(server::Column::Id)
+                .lock_exclusive()
+                .all(tx)
+                .await?;
+            for row in &rows {
+                fixed(row)?;
+                let databases = database::Entity::find()
+                    .filter(database::Column::ServerId.eq(row.id.as_str()))
+                    .count(tx)
+                    .await?;
+                let logins = login::Entity::find()
+                    .filter(login::Column::ServerId.eq(row.id.as_str()))
+                    .count(tx)
+                    .await?;
+                if databases > 0 || logins > 0 {
+                    return Err(KeelError::conflict(ERROR_IN_USE)
+                        .param("name", row.name.as_str())
+                        .param("databases", databases)
+                        .param("logins", logins));
+                }
+            }
+            let deleted = server::Entity::delete_many()
+                .filter(server::Column::Id.is_in(rows.iter().map(|row| row.id.clone())))
+                .exec(tx)
+                .await?
+                .rows_affected;
+            Ok(Deleted { deleted })
+        })
+}
+
+pub(crate) fn options() -> FunctionDef {
+    function::<OptionsQuery, Choices>(OPTIONS)
+        .kind(Kind::Options)
+        .access(Level::User, MANAGE)
+        .feature(FEATURE)
+        .unowned()
+        .handler(|call: Call<OptionsQuery>| async move {
+            let query = call.params();
+            let limit = query.limit.clamp(1, MAX_OPTIONS);
+            let mut select = server::Entity::find();
+            if !query.search.is_empty() {
+                let pattern = format!("%{}%", escape_like(&query.search));
+                select = select.filter(Expr::col(server::Column::Name).ilike(pattern.as_str()));
+            }
+            if let Some(cursor) = &query.cursor {
+                select = select.filter(server::Column::Id.gt(cursor.as_str()));
+            }
+            let mut rows = select
+                .order_by_asc(server::Column::Id)
+                .limit(u64::from(limit) + 1)
+                .all(call.db())
+                .await?;
+            let more = rows.len() > limit as usize;
+            rows.truncate(limit as usize);
+            let texts = call.require::<dyn Texts>()?;
+            let lang = call.principal().lang.as_str();
+            Ok(Choices {
+                data: rows
+                    .into_iter()
+                    .map(|row| {
+                        let name = shown_name(texts.as_ref(), lang, &row);
+                        Choice::new(row.id, name)
+                    })
+                    .collect(),
+                more,
+            })
+        })
+}
+
+pub(crate) async fn probe_create(call: Call<Value>) -> Result<Before> {
+    let given: ServerCreate = serde_json::from_value(call.params().clone())?;
+    if given.checked.is_some() {
+        return Err(forged());
+    }
+    named(&given.name)?;
+    let place = Place::given(
+        given.kind,
+        &given.host,
+        given.port,
+        &given.login,
+        given.maintenance_db.as_deref(),
+        given.tls,
+        given.ca_pem.as_deref(),
+    )?;
+    let client = call.require::<dyn DbClient>()?;
+    let found = examine(client.as_ref(), &place, Password::from(given.password)).await?;
+    Ok(Before::Enrich(json!({ "checked": found })))
+}
+
+pub(crate) async fn probe_edit(call: Call<Value>) -> Result<Before> {
+    let given: ServerEdit = serde_json::from_value(call.params().clone())?;
+    if given.checked.is_some() {
+        return Err(forged());
+    }
+    named(&given.name)?;
+    let current = server::Entity::find_by_id(given.id.as_str())
+        .one(call.db())
+        .await?
+        .ok_or_else(missing)?;
+    fixed(&current)?;
+    let kind = Engine::of(&current)?;
+    refuse_kind_change(given.kind, kind)?;
+    let place = Place::given(
+        kind,
+        &given.host,
+        given.port,
+        &given.login,
+        given.maintenance_db.as_deref(),
+        given.tls,
+        given.ca_pem.as_deref(),
+    )?;
+    let password = match typed(given.password.as_ref()) {
+        Some(password) => Password::new(password.expose()),
+        None if place.reaches(&current) => opened(&call, &current)?,
+        None => return Err(retype()),
+    };
+    let client = call.require::<dyn DbClient>()?;
+    let found = examine(client.as_ref(), &place, password).await?;
+    Ok(Before::Enrich(json!({ "checked": found })))
+}
+
+pub(crate) async fn probe_check(call: Call<Value>) -> Result<Before> {
+    let given: ServerCheck = serde_json::from_value(call.params().clone())?;
+    if given.probed.is_some() {
+        return Err(forged());
+    }
+    let current = server::Entity::find_by_id(given.id.as_str())
+        .one(call.db())
+        .await?
+        .ok_or_else(missing)?;
+    let probed = probed(
+        call.require::<dyn DbClient>()?.as_ref(),
+        call.require::<dyn SecretCipher>()?.as_ref(),
+        &current,
+    )
+    .await?;
+    Ok(Before::Enrich(json!({ "probed": probed })))
+}
+
+pub(crate) async fn probed(
+    client: &dyn DbClient,
+    cipher: &dyn SecretCipher,
+    current: &server::Model,
+) -> Result<Probed> {
+    fixed(current)?;
+    let place = Place::stored(current)?;
+    let password = unsealed(cipher, current)?;
+    match examine(client, &place, password).await {
+        Ok(found) => Ok(Probed {
+            seen: current.updated_at,
+            found: Some(found),
+            failure: None,
+        }),
+        Err(refused) if is_answer(&refused) => Ok(Probed {
+            seen: current.updated_at,
+            found: None,
+            failure: Some(Failure {
+                key: refused.key().to_owned(),
+                detail: detail_of(&refused),
+            }),
+        }),
+        Err(failure) => Err(failure),
+    }
+}
+
+pub(crate) async fn answers_as_itself(
+    db: &Db,
+    current: &server::Model,
+    probed: &Probed,
+) -> Result<bool> {
+    match &probed.found {
+        Some(found) => Ok(moved(db, current, found).await?.is_none()),
+        None => Ok(false),
+    }
+}
+
+pub(crate) fn problems() -> ProblemSource {
+    ProblemSource::new(DOWN, |db: Db| async move {
+        server::Entity::find()
+            .filter(server::Column::State.eq(STATE_ERROR))
+            .order_by_asc(server::Column::Id)
+            .all(&db)
+            .await?
+            .into_iter()
+            .map(|row| {
+                Raise::new(DOWN, &row.id, Severity::Critical).params(Down { name: row.name })
+            })
+            .collect()
+    })
+}
+
+pub(crate) async fn own<C: ConnectionTrait>(db: &C) -> Result<Own> {
+    let row = db
+        .query_one(Statement::from_string(DbBackend::Postgres, OWN))
+        .await?
+        .ok_or_else(|| KeelError::internal(ERROR_STORED).param("field", "own"))?;
+    Ok(Own {
+        identity: row.try_get::<Option<String>>("", "identity")?,
+        database: row.try_get::<String>("", "database")?,
+        role: row.try_get::<String>("", "role")?,
+    })
+}
+
+fn form(title: &str) -> Form {
+    Form::new(title)
+        .page(
+            "connection",
+            [
+                "name",
+                "kind",
+                "host",
+                "port",
+                "login",
+                "password",
+                "maintenanceDb",
+                "tls",
+                "caPem",
+            ],
+        )
+        .page("postgresql", [] as [&str; 0])
+        .show_if("kind == 'postgresql'")
+        .note(NOTE_POSTGRESQL)
+        .note_command(POSTGRESQL_COMMAND)
+        .page("mariadb", [] as [&str; 0])
+        .show_if("kind == 'mariadb'")
+        .note(NOTE_MARIADB)
+        .note_command(MARIADB_COMMAND)
+        .field("maintenanceDb")
+        .show_if("kind == 'postgresql'")
+        .field("caPem")
+        .show_if("tls == 'ca'")
+        .required_if("tls == 'ca'")
+}
+
+async fn examine(client: &dyn DbClient, place: &Place, password: Password) -> Result<Found> {
+    let server = place.server(password);
+    let probe = match tokio::time::timeout(PROBE_WAIT, client.probe(&server)).await {
+        Ok(Ok(probe)) => probe,
+        Ok(Err(refused)) => return Err(placed(refused)),
+        Err(_) => {
+            return Err(KeelError::unavailable(ERROR_SLOW).field("host").param(
+                DETAIL,
+                format!("no answer within {} seconds", PROBE_WAIT.as_secs()),
+            ));
+        }
+    };
+    let mut found = judged(probe)?;
+    found.place = place.print();
+    Ok(found)
+}
+
+fn probed_at(found: &Found, place: &Place) -> Result<()> {
+    if found.place == place.print() {
+        Ok(())
+    } else {
+        Err(unchecked())
+    }
+}
+
+fn judged(probe: Probe) -> Result<Found> {
+    let version = shown_version(&probe);
+    if !probe.supported {
+        return Err(KeelError::validation(ERROR_UNSUPPORTED)
+            .field("host")
+            .param(
+                DETAIL,
+                format!("{version}; the panel needs {} or newer", probe.minimum),
+            ));
+    }
+    if probe.agent_journal {
+        return Err(KeelError::validation(ERROR_AGENT).field("host").param(
+            DETAIL,
+            "the schema keel_agent of a host agent is on this server",
+        ));
+    }
+    let mut rights_missing = Vec::new();
+    if !probe.superuser {
+        if !probe.create_databases {
+            rights_missing.push(RIGHT_DATABASES.to_owned());
+        }
+        if !probe.create_logins {
+            rights_missing.push(RIGHT_LOGINS.to_owned());
+        }
+    }
+    if rights_missing.len() == 2 {
+        return Err(KeelError::validation(ERROR_POWERLESS)
+            .field("login")
+            .param(DETAIL, probe.login));
+    }
+    Ok(Found {
+        place: String::new(),
+        version,
+        identity: probe.identity,
+        superuser: probe.superuser,
+        rights_missing,
+        public_schema_open: probe.public_schema_open,
+    })
+}
+
+fn shown_version(probe: &Probe) -> String {
+    let release = probe
+        .version
+        .split(['-', ' '])
+        .next()
+        .unwrap_or(probe.version.as_str());
+    match probe.flavor {
+        Flavor::Postgresql => format!("PostgreSQL {}.{}", probe.major, probe.minor),
+        Flavor::Mariadb => format!("MariaDB {release}"),
+        Flavor::Mysql => format!("MySQL {release}"),
+    }
+}
+
+fn placed(refused: KeelError) -> KeelError {
+    let field = match refused.key() {
+        "dbclient.error.host" | "dbclient.error.connect" | "dbclient.error.timeout" => Some("host"),
+        "dbclient.error.tls" | "dbclient.error.public_address" => Some("tls"),
+        "dbclient.error.auth" | "dbclient.error.password" => Some("password"),
+        "dbclient.error.unsupported" => Some("kind"),
+        "dbclient.error.not_found" => Some("maintenanceDb"),
+        "dbclient.error.denied" => Some("login"),
+        _ => None,
+    };
+    match field {
+        Some(field) => refused.field(field),
+        None => refused,
+    }
+}
+
+fn is_answer(error: &KeelError) -> bool {
+    error.key().starts_with("dbclient.error.")
+        || matches!(
+            error.key(),
+            ERROR_SLOW | ERROR_UNSUPPORTED | ERROR_POWERLESS | ERROR_AGENT
+        )
+}
+
+fn detail_of(error: &KeelError) -> Option<String> {
+    error
+        .params()
+        .get(DETAIL)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+async fn moved<C: ConnectionTrait>(
+    db: &C,
+    current: &server::Model,
+    found: &Found,
+) -> Result<Option<Failure>> {
+    let Some(identity) = found.identity.as_deref() else {
+        return Ok(None);
+    };
+    if let Some(stored) = current.identity.as_deref() {
+        return Ok((stored != identity).then(|| Failure {
+            key: ERROR_MOVED.to_owned(),
+            detail: Some("the identity of the server changed".to_owned()),
+        }));
+    }
+    let twin = server::Entity::find()
+        .filter(server::Column::Kind.eq(current.kind.as_str()))
+        .filter(server::Column::Identity.eq(identity))
+        .filter(server::Column::Id.ne(current.id.as_str()))
+        .one(db)
+        .await?;
+    Ok(twin.map(|twin| Failure {
+        key: ERROR_TWIN.to_owned(),
+        detail: Some(twin.name),
+    }))
+}
+
+async fn serialise<C: ConnectionTrait>(tx: &C) -> Result<()> {
+    tx.execute(Statement::from_string(DbBackend::Postgres, SERIALISE))
+        .await?;
+    Ok(())
+}
+
+async fn refuse_name<C: ConnectionTrait>(db: &C, name: &str, except: Option<&str>) -> Result<()> {
+    let mut select = server::Entity::find().filter(server::Column::Name.eq(name));
+    if let Some(except) = except {
+        select = select.filter(server::Column::Id.ne(except));
+    }
+    match select.one(db).await? {
+        Some(_) => Err(KeelError::conflict(ERROR_EXISTS)
+            .field("name")
+            .param("name", name)),
+        None => Ok(()),
+    }
+}
+
+async fn refuse_twin<C: ConnectionTrait>(
+    db: &C,
+    kind: Engine,
+    identity: Option<&str>,
+    except: Option<&str>,
+) -> Result<()> {
+    let Some(identity) = identity else {
+        return Ok(());
+    };
+    let mut select = server::Entity::find()
+        .filter(server::Column::Kind.eq(kind.as_str()))
+        .filter(server::Column::Identity.eq(identity));
+    if let Some(except) = except {
+        select = select.filter(server::Column::Id.ne(except));
+    }
+    match select.one(db).await? {
+        Some(twin) => Err(KeelError::conflict(ERROR_SAME)
+            .field("host")
+            .param("existing", twin.name)),
+        None => Ok(()),
+    }
+}
+
+async fn refuse_own_login<C: ConnectionTrait>(
+    db: &C,
+    kind: Engine,
+    found: &Found,
+    login: &str,
+) -> Result<()> {
+    if kind != Engine::Postgresql || found.identity.is_none() {
+        return Ok(());
+    }
+    let own = own(db).await?;
+    if found.identity == own.identity && login == own.role {
+        Err(KeelError::validation(ERROR_OWN_LOGIN)
+            .field("login")
+            .param("role", own.role))
+    } else {
+        Ok(())
+    }
+}
+
+async fn refuse_replaced<C: ConnectionTrait>(
+    db: &C,
+    current: &server::Model,
+    found: Option<&str>,
+) -> Result<()> {
+    let (Some(found), Some(stored)) = (found, current.identity.as_deref()) else {
+        return Ok(());
+    };
+    if found == stored {
+        return Ok(());
+    }
+    let databases = database::Entity::find()
+        .filter(database::Column::ServerId.eq(current.id.as_str()))
+        .count(db)
+        .await?;
+    let logins = login::Entity::find()
+        .filter(login::Column::ServerId.eq(current.id.as_str()))
+        .count(db)
+        .await?;
+    if databases == 0 && logins == 0 {
+        Ok(())
+    } else {
+        Err(KeelError::conflict(ERROR_REPLACED)
+            .field("host")
+            .param("name", current.name.as_str())
+            .param("databases", databases)
+            .param("logins", logins))
+    }
+}
+
+async fn counts<C: ConnectionTrait>(db: &C) -> Result<HashMap<String, u64>> {
+    let rows: Vec<(String, i64)> = database::Entity::find()
+        .select_only()
+        .column(database::Column::ServerId)
+        .column_as(database::Column::Id.count(), "databases")
+        .group_by(database::Column::ServerId)
+        .into_tuple()
+        .all(db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(server, count)| (server, u64::try_from(count).unwrap_or(0)))
+        .collect())
+}
+
+fn seal<P>(call: &Call<P>, password: &Secret) -> Result<String> {
+    call.require::<dyn SecretCipher>()?
+        .seal(password.expose().as_bytes())
+}
+
+fn opened<P>(call: &Call<P>, row: &server::Model) -> Result<Password> {
+    unsealed(call.require::<dyn SecretCipher>()?.as_ref(), row)
+}
+
+pub(crate) fn target(row: &server::Model, cipher: &dyn SecretCipher) -> Result<Server> {
+    fixed(row)?;
+    let place = Place::stored(row)?;
+    Ok(place.server(unsealed(cipher, row)?))
+}
+
+fn unsealed(cipher: &dyn SecretCipher, row: &server::Model) -> Result<Password> {
+    let sealed = row
+        .password_enc
+        .as_deref()
+        .ok_or_else(|| stored(row, "password"))?;
+    let bytes = cipher.open(sealed)?;
+    String::from_utf8(bytes)
+        .map(Password::new)
+        .map_err(|_| KeelError::internal(ERROR_SEALED).param("server", row.id.as_str()))
+}
+
+fn typed(password: Option<&Secret>) -> Option<&Secret> {
+    password.filter(|password| !password.expose().is_empty())
+}
+
+fn named(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return Err(KeelError::validation(ERROR_NAME).field("name"));
+    }
+    Ok(name.to_owned())
+}
+
+pub(crate) fn fixed(row: &server::Model) -> Result<()> {
+    if row.id == LOCAL || row.via == VIA_AGENT {
+        Err(KeelError::forbidden(ERROR_LOCAL))
+    } else {
+        Ok(())
+    }
+}
+
+fn refuse_kind_change(given: Option<Engine>, kind: Engine) -> Result<()> {
+    match given {
+        Some(given) if given != kind => Err(KeelError::validation(ERROR_KIND).field("kind")),
+        _ => Ok(()),
+    }
+}
+
+fn retype() -> KeelError {
+    KeelError::validation(ERROR_RETYPE).field("password")
+}
+
+pub(crate) fn unchecked() -> KeelError {
+    KeelError::internal(ERROR_UNCHECKED)
+}
+
+pub(crate) fn forged() -> KeelError {
+    KeelError::forbidden(ERROR_FORGED)
+}
+
+pub(crate) fn missing() -> KeelError {
+    KeelError::not_found("keel.error.not_found")
+}
+
+fn stored(row: &server::Model, field: &str) -> KeelError {
+    KeelError::internal(ERROR_STORED)
+        .param("server", row.id.as_str())
+        .param("field", field)
+}
+
+fn view(row: server::Model) -> View {
+    View {
+        identified: row.identity.is_some(),
+        port: row.port.and_then(|port| u16::try_from(port).ok()),
+        tls: row.tls.as_deref().map(|tls| {
+            match (tls, row.ca_pem.is_some()) {
+                (TLS_VERIFY, true) => ENCRYPTION_CA,
+                (TLS_VERIFY, false) => TLS_VERIFY,
+                _ => TLS_OFF,
+            }
+            .to_owned()
+        }),
+        id: row.id,
+        name: row.name,
+        kind: row.kind,
+        via: row.via,
+        host: row.host,
+        login: row.login,
+        maintenance_db: row.maintenance_db,
+        ca_pem: row.ca_pem,
+        version: row.version,
+        superuser: row.superuser,
+        rights_missing: row.rights_missing,
+        public_schema_open: row.public_schema_open,
+        state: row.state,
+        error: row.error,
+        detail: row.detail,
+        checked_at: row.checked_at,
+    }
+}
+
+fn listed(texts: &dyn Texts, lang: &str, row: server::Model, databases: u64) -> Listed {
+    let local = row.via == VIA_AGENT;
+    let address = match (&row.host, row.port) {
+        _ if local => say(texts, lang, LOCAL_ADDRESS, json!({})),
+        (Some(host), Some(port)) if host.contains(':') => format!("[{host}]:{port}"),
+        (Some(host), Some(port)) => format!("{host}:{port}"),
+        (Some(host), None) => host.clone(),
+        (None, _) => String::new(),
+    };
+    let encryption = match (local, row.tls.as_deref(), row.ca_pem.is_some()) {
+        (true, _, _) => ENCRYPTION_AGENT,
+        (false, Some(TLS_VERIFY), true) => ENCRYPTION_CA,
+        (false, Some(TLS_VERIFY), false) => TLS_VERIFY,
+        _ => TLS_OFF,
+    };
+    let notice = if local {
+        None
+    } else if row.superuser {
+        Some(NOTICE_SUPERUSER)
+    } else if !row.rights_missing.is_empty() {
+        Some(NOTICE_RIGHTS)
+    } else if row.public_schema_open {
+        Some(NOTICE_PUBLIC)
+    } else if row.identity.is_none() {
+        Some(NOTICE_UNIDENTIFIED)
+    } else {
+        None
+    };
+    let error = row.error.as_deref().map(|key| {
+        say(
+            texts,
+            lang,
+            key,
+            json!({ DETAIL: row.detail.clone().unwrap_or_default() }),
+        )
+    });
+    Listed {
+        name: shown_name(texts, lang, &row),
+        address,
+        encryption: encryption.to_owned(),
+        notice: notice.map(str::to_owned),
+        databases,
+        error,
+        id: row.id,
+        kind: row.kind,
+        via: row.via,
+        version: row.version,
+        state: row.state,
+        checked_at: row.checked_at,
+    }
+}
+
+fn findings(texts: &dyn Texts, lang: &str, row: &server::Model, own: &Own) -> Vec<String> {
+    if row.via == VIA_AGENT {
+        return Vec::new();
+    }
+    let named = json!({ "name": row.name });
+    let mut notes = Vec::new();
+    if own.is(row) {
+        notes.push(say(
+            texts,
+            lang,
+            NOTE_OWN,
+            json!({ "name": row.name, "database": own.database, "role": own.role }),
+        ));
+    }
+    if row.superuser {
+        notes.push(say(texts, lang, NOTE_SUPERUSER, named.clone()));
+    }
+    for right in &row.rights_missing {
+        let key = match right.as_str() {
+            RIGHT_DATABASES => NOTE_DATABASES,
+            RIGHT_LOGINS => NOTE_LOGINS,
+            _ => continue,
+        };
+        notes.push(say(texts, lang, key, named.clone()));
+    }
+    if row.public_schema_open {
+        notes.push(say(texts, lang, NOTE_PUBLIC, named.clone()));
+    }
+    if row.tls.as_deref() == Some(TLS_OFF) {
+        notes.push(say(texts, lang, NOTE_PLAIN, named.clone()));
+    }
+    if row.identity.is_none() {
+        notes.push(say(texts, lang, NOTE_UNIDENTIFIED, named));
+    }
+    notes
+}
+
+pub(crate) fn shown_name(texts: &dyn Texts, lang: &str, row: &server::Model) -> String {
+    if row.id == LOCAL {
+        say(texts, lang, LOCAL_NAME, json!({}))
+    } else {
+        row.name.clone()
+    }
+}
+
+pub(crate) fn say(texts: &dyn Texts, lang: &str, key: &str, params: Value) -> String {
+    texts
+        .text(lang, key, &params)
+        .unwrap_or_else(|| key.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn probe(agent_journal: bool) -> Probe {
+        Probe {
+            flavor: Flavor::Mariadb,
+            version: "11.8.3-MariaDB".to_owned(),
+            major: 11,
+            minor: 8,
+            login: "keel_panel@%".to_owned(),
+            create_databases: true,
+            create_logins: true,
+            superuser: false,
+            minimum: "MariaDB 10.6",
+            supported: true,
+            public_schema_open: false,
+            identity: Some("uid".to_owned()),
+            agent_journal,
+        }
+    }
+
+    #[test]
+    fn a_server_holding_the_journal_of_a_host_agent_is_refused_and_a_check_stores_why() {
+        let refused = judged(probe(true)).expect_err("the server of an agent is refused");
+        assert_eq!(refused.key(), ERROR_AGENT);
+        assert!(is_answer(&refused));
+        assert_eq!(
+            judged(probe(false)).expect("a plain server").version,
+            "MariaDB 11.8.3"
+        );
+    }
+}

@@ -2327,6 +2327,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "keel-dbclient"
+version = "0.7.0-rc.6"
+dependencies = [
+ "base64 0.22.1",
+ "hmac 0.13.0",
+ "keel-sdk",
+ "proptest",
+ "rand 0.10.2",
+ "rustls",
+ "sha1 0.11.0",
+ "sha2 0.11.0",
+ "sqlx",
+ "stringprep",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "keel-demo"
 version = "0.7.0-rc.8"
 dependencies = [
@@ -2488,8 +2507,10 @@ name = "keel-hosting-db"
 version = "0.7.0-rc.8"
 dependencies = [
  "keel",
+ "keel-dbclient",
  "keel-host",
  "keel-hosting-users",
+ "keel-system",
  "tracing",
 ]
 
@@ -2634,6 +2655,7 @@ name = "keel-panel"
 version = "0.7.0-rc.8"
 dependencies = [
  "keel",
+ "keel-dbclient",
  "keel-dns",
  "keel-dns-local",
  "keel-dns-peer",
@@ -2655,6 +2677,8 @@ dependencies = [
  "tar",
  "tempfile",
  "testcontainers",
+ "tracing",
+ "tracing-subscriber",
  "zstd",
 ]
 

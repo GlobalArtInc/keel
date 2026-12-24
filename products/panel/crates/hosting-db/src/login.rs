@@ -1,9 +1,14 @@
 use keel::sdk::Owned;
 use keel::sdk::schemars::JsonSchema;
 use keel::sdk::sea_orm;
-use keel::sdk::sea_orm::Condition;
 use keel::sdk::sea_orm::entity::prelude::*;
+use keel::sdk::sea_orm::{Condition, PaginatorTrait};
 use keel::sdk::serde::{Deserialize, Serialize};
+
+pub(crate) use crate::database::{ORIGIN_ADOPTED, ORIGIN_CREATED};
+
+use crate::database::DROPPING;
+use crate::server::LOCAL;
 
 pub(crate) const STATE_PENDING: &str = "pending";
 pub(crate) const STATE_ACTIVE: &str = "active";
@@ -23,12 +28,21 @@ pub struct Model {
     pub id: String,
     pub account_id: String,
     pub user_id: String,
+    pub server_id: String,
     pub name: String,
+    pub hosts: Vec<String>,
+    pub origin: String,
     pub state: String,
     pub error: Option<String>,
     #[serde(skip)]
     #[schemars(skip)]
+    pub detail: Option<String>,
+    #[serde(skip)]
+    #[schemars(skip)]
     pub on_host: Option<bool>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub behind: bool,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }
@@ -53,7 +67,33 @@ pub(crate) fn usable(row: &Model) -> bool {
 }
 
 pub(crate) fn making(row: &Model) -> bool {
-    row.state == STATE_PENDING
+    row.state == STATE_PENDING && row.error.is_none()
+}
+
+pub(crate) fn dropping(row: &Model) -> bool {
+    row.state == STATE_PENDING && row.error.as_deref() == Some(DROPPING)
+}
+
+pub(crate) fn reachable(row: &Model) -> bool {
+    (row.state != STATE_PENDING || dropping(row)) && row.on_host != Some(false)
+}
+
+pub(crate) fn within_reach() -> Condition {
+    Condition::all().add(not_refused()).add(
+        Condition::any()
+            .add(Column::State.ne(STATE_PENDING))
+            .add(Column::Error.eq(DROPPING)),
+    )
+}
+
+pub(crate) async fn owed<C: ConnectionTrait>(db: &C, server: &str) -> Result<bool, DbErr> {
+    Ok(Entity::find()
+        .filter(Column::ServerId.eq(server))
+        .filter(within_reach())
+        .filter(Column::Behind.eq(true))
+        .count(db)
+        .await?
+        > 0)
 }
 
 pub(crate) fn not_refused() -> Condition {
@@ -70,8 +110,12 @@ pub(crate) fn made(row: &Model) -> bool {
 }
 
 pub(crate) fn sends_drop(row: &Model) -> bool {
+    if row.origin == ORIGIN_ADOPTED {
+        return false;
+    }
     match row.on_host {
         Some(made) => made,
-        None => row.state != STATE_PENDING,
+        None if row.state == STATE_ERROR => row.server_id == LOCAL,
+        None => exists(&row.state),
     }
 }

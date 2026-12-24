@@ -1,33 +1,79 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::escape_like;
+use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
+use keel::sdk::sea_orm::sea_query::{Expr, OnConflict};
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set,
 };
+use keel::sdk::serde_json;
+use keel_dbclient::api::Rights;
+use keel_host::api::Origin;
+use keel_hosting_users::api::HostingUser;
 
-use crate::databases::{Batch, Deleted, MANAGE, OPTIONS, READ, USERS};
-use crate::host::{Change, Effects};
-use crate::names::{LOGIN_MAX, NAME, NAME_MAX, OWNER, check_password, owner_of};
-use crate::{FEATURE, database, grant, limit, login};
+use crate::database::DROPPING;
+use crate::databases::{
+    Batch, Deleted, MANAGE, NOT_ADMIN, OPTIONS, READ, SERVERS, USERS, networked, taken_or,
+};
+use crate::grant::{ALL, completed};
+use crate::host::{CHANGE_OWNED, Change, Effects, Errand, Named};
+use crate::names::{LOGIN_MAX, NAME, NAME_MAX, OWNER, check_password, owner_on};
+use crate::place::Place;
+use crate::release::USER_RELEASE;
+use crate::road::{Engine, Ways, gone};
+use crate::server::{self, LOCAL, VIA_NETWORK};
+use crate::{FEATURE, PRODUCT, database, grant, limit, login};
 
 const LIST: &str = "hosting.database.user.list";
 const GET: &str = "hosting.database.user.get";
 pub(crate) const CREATE: &str = "hosting.database.user.create";
 const EDIT: &str = "hosting.database.user.edit";
-const DELETE: &str = "hosting.database.user.delete";
+pub(crate) const DELETE: &str = "hosting.database.user.delete";
+const APPLY: &str = "hosting.database.user.apply";
+const REPAIR: &str = "hosting.database.user.repair";
+pub(crate) const LOGIN_OPTIONS: &str = "hosting.database.user.options";
 const EXISTS: &str = "hosting.database.error.user_exists";
 const FOREIGN: &str = "hosting.database.error.foreign";
 const UNREADY: &str = "hosting.database.error.unready";
 const MAKING: &str = "hosting.database.error.user_pending";
-const PASSWORD_MIN: u32 = 8;
-const PASSWORD_MAX: u32 = 128;
+const REPAIR_FIRST: &str = "hosting.database.error.repair_first";
+const ADOPTED: &str = "hosting.database.error.user_adopted";
+const NOT_FAILED: &str = "hosting.database.error.not_failed";
+const OWNS: &str = "hosting.database.error.owns";
+const PASSWORD_AGAIN: &str = "hosting.database.error.password_again";
+const ACCOUNT: &str = "hosting.database.error.account";
+pub(crate) const CHOOSE_LOGIN: &str = "hosting.database.error.choose_user";
+const NEEDED: &str = "hosting.database.error.needed";
+const HOSTS_ALONE: &str = "hosting.database.error.hosts_alone";
+pub(crate) const PASSWORD_MIN: u32 = 8;
+pub(crate) const PASSWORD_MAX: u32 = 128;
+const MAX_OPTIONS: u32 = 100;
+const SCOPE_SERVER: &str = "server";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 struct Pick {
     id: Id,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct RightRow {
+    #[schemars(extend("x-ui" = json!({ "key": true })))]
+    database: Id,
+    #[serde(default)]
+    read: bool,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "implies": ["read"] })))]
+    write: bool,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "implies": ["write"] })))]
+    change: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -39,11 +85,20 @@ struct DatabaseUserCreate {
     #[serde(default)]
     #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS })))]
     owner: Option<String>,
-    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
+    #[serde(default = "local")]
+    #[schemars(extend("x-keel" = json!({ "options": SERVERS })))]
+    server: String,
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     password: Secret,
+    #[serde(default)]
+    #[schemars(length(max = 32), extend("x-ui" = json!({ "control": "tags" })))]
+    hosts: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "transfer" })))]
     databases: Vec<Id>,
+    #[serde(default)]
+    #[schemars(length(max = 200), extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "matrix" })))]
+    rights: Vec<RightRow>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -55,8 +110,36 @@ struct DatabaseUserEdit {
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     password: Option<Secret>,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "transfer" })))]
-    databases: Vec<Id>,
+    #[schemars(length(max = 32), extend("x-ui" = json!({ "control": "tags" })))]
+    hosts: Option<Vec<String>>,
+    #[serde(default)]
+    #[schemars(with = "Vec<Id>", extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "transfer" })))]
+    databases: Option<Vec<Id>>,
+    #[serde(default)]
+    #[schemars(with = "Vec<RightRow>", length(max = 200), extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "matrix" })))]
+    rights: Option<Vec<RightRow>>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Repair {
+    id: Id,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
+    password: Option<Secret>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+struct GrantView {
+    database: Id,
+    state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -65,11 +148,108 @@ struct DatabaseUserEdit {
 struct DatabaseUserView {
     #[serde(flatten)]
     login: login::Model,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
     databases: Vec<Id>,
+    rights: Vec<RightRow>,
+    grants: Vec<GrantView>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+struct LoginRow {
+    #[serde(flatten)]
+    row: login::Model,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+}
+
+fn local() -> String {
+    LOCAL.to_owned()
+}
+
+pub(crate) struct Asked {
+    database: String,
+    rights: Rights,
+}
+
+impl Asked {
+    pub(crate) fn of(database: &str, rights: Rights) -> Self {
+        Self {
+            database: database.to_owned(),
+            rights: completed(rights),
+        }
+    }
+}
+
+fn asked(rights: &[RightRow], databases: &[Id]) -> Vec<Asked> {
+    let mut wanted: BTreeMap<String, Rights> = BTreeMap::new();
+    for row in rights {
+        wanted.insert(
+            row.database.to_string(),
+            completed(Rights {
+                read: row.read,
+                write: row.write,
+                change: row.change,
+            }),
+        );
+    }
+    for id in databases {
+        wanted.entry(id.to_string()).or_insert(ALL);
+    }
+    wanted
+        .into_iter()
+        .filter(|(_, rights)| *rights != Rights::NONE)
+        .map(|(database, rights)| Asked { database, rights })
+        .collect()
+}
+
+fn field_of(rights: &[RightRow]) -> &'static str {
+    if rights.is_empty() {
+        "databases"
+    } else {
+        "rights"
+    }
+}
+
+fn admin<P>(call: &Call<P>) -> bool {
+    call.principal().level == Level::Admin
+}
+
+struct Listing;
+
+#[async_trait]
+impl ListSource for Listing {
+    type Row = LoginRow;
+
+    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<LoginRow>> {
+        let page = fetch_page(
+            call.account_scope().apply(login::Entity::find()),
+            call,
+            spec,
+        )
+        .await?;
+        let admin = admin(call);
+        Ok(Page {
+            data: page
+                .data
+                .into_iter()
+                .map(|row| LoginRow {
+                    detail: row.detail.clone().filter(|_| admin),
+                    row,
+                })
+                .collect(),
+            total: page.total,
+            totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
+        })
+    }
 }
 
 pub(crate) fn list() -> FunctionDef {
-    function::<ListQuery, Page<login::Model>>(LIST)
+    function::<ListQuery, Page<LoginRow>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
         .feature(FEATURE)
@@ -82,6 +262,7 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable()
                     .primary(),
             )
+            .column(Column::new("serverId", ColumnType::Text).filter_remote(SERVERS))
             .column(
                 Column::new("state", ColumnType::Status)
                     .map([
@@ -98,6 +279,7 @@ pub(crate) fn list() -> FunctionDef {
                     ]),
             )
             .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("detail", ColumnType::Text).level(Level::Admin))
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)
@@ -110,6 +292,34 @@ pub(crate) fn list() -> FunctionDef {
             )
             .action(Action::new("edit", ActionRole::Edit).screen(EDIT).default())
             .action(
+                Action::new("apply", ActionRole::Button)
+                    .function(APPLY)
+                    .params([("id", "$id")])
+                    .icon("refresh-cw")
+                    .hidden_if("state == 'pending' || state == 'error'"),
+            )
+            .action(
+                Action::new("repair", ActionRole::Button)
+                    .screen(REPAIR)
+                    .params([("id", "$id")])
+                    .icon("refresh-cw")
+                    .hidden_if("state != 'error'"),
+            )
+            .action(
+                Action::new("release", ActionRole::Button)
+                    .function(USER_RELEASE)
+                    .icon("unlink")
+                    .hidden_if(&format!(
+                        "origin != '{}' || {NOT_ADMIN}",
+                        login::ORIGIN_ADOPTED
+                    ))
+                    .confirm_with(ConfirmDetails {
+                        destructive: false,
+                        items: Some("name".to_owned()),
+                        input: None,
+                    }),
+            )
+            .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)
                     .confirm_with(ConfirmDetails {
@@ -118,11 +328,11 @@ pub(crate) fn list() -> FunctionDef {
                         input: Some(ConfirmInput::Count),
                     }),
             )
-            .row_actions(["edit", "delete"])
+            .row_actions(["edit", "apply", "repair", "release", "delete"])
             .empty("hosting.database.user.empty", Some("create"))
             .invalidate_on(["hosting.database.*"]))
         .default_sort("name", SortDir::Asc)
-        .source(entity_source::<login::Entity>())
+        .source(Listing)
 }
 
 pub(crate) fn get() -> FunctionDef {
@@ -134,13 +344,101 @@ pub(crate) fn get() -> FunctionDef {
         .handler(|call: Call<Pick>| async move {
             let db = call.db();
             let login = load(db, &call.params().id).await?;
-            let databases = granted_ids(db, &login.id)
-                .await?
-                .iter()
-                .filter_map(|id| id.parse().ok())
-                .collect();
-            Ok(DatabaseUserView { login, databases })
+            let admin = admin(&call);
+            let mut databases = Vec::new();
+            let mut rights = Vec::new();
+            let mut grants = Vec::new();
+            for row in grants_of(db, &login.id).await? {
+                let Ok(database) = row.database_id.parse::<Id>() else {
+                    continue;
+                };
+                let given = row.rights();
+                if given != Rights::NONE {
+                    databases.push(database);
+                    rights.push(RightRow {
+                        database,
+                        read: given.read,
+                        write: given.write,
+                        change: given.change,
+                    });
+                }
+                grants.push(GrantView {
+                    database,
+                    state: row.state,
+                    error: row.error,
+                    detail: row.detail.filter(|_| admin),
+                });
+            }
+            Ok(DatabaseUserView {
+                detail: login.detail.clone().filter(|_| admin),
+                login,
+                databases,
+                rights,
+                grants,
+            })
         })
+}
+
+pub(crate) struct Fresh {
+    name: String,
+    hosts: Vec<String>,
+    pub(crate) password: Secret,
+}
+
+impl Fresh {
+    pub(crate) async fn checked<P>(
+        call: &Call<P>,
+        place: &Place,
+        name: Option<&str>,
+        owner: Option<&str>,
+        password: Option<&Secret>,
+        hosts: Option<&[String]>,
+    ) -> Result<(Self, HostingUser)> {
+        let name = name.ok_or_else(|| KeelError::validation(NEEDED).field("login"))?;
+        let password = password.ok_or_else(|| KeelError::validation(NEEDED).field("password"))?;
+        check_password(password)?;
+        let owner = owner_on(call, name, owner, place.login_max(LOGIN_MAX), place).await?;
+        let tx = call.tx()?;
+        place.refuse_login(tx, name).await?;
+        refuse_taken(tx, &place.row.id, name).await?;
+        Ok((
+            Self {
+                name: name.to_owned(),
+                hosts: place.hosts(hosts)?,
+                password: password.clone(),
+            },
+            owner,
+        ))
+    }
+
+    pub(crate) async fn insert<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        place: &Place,
+        account: &Id,
+        owner: &Id,
+        now: DateTime<Utc>,
+    ) -> Result<login::Model> {
+        login::ActiveModel {
+            id: Set(Id::generate().to_string()),
+            account_id: Set(account.to_string()),
+            user_id: Set(owner.to_string()),
+            server_id: Set(place.row.id.clone()),
+            name: Set(self.name.clone()),
+            hosts: Set(self.hosts.clone()),
+            origin: Set(login::ORIGIN_CREATED.to_owned()),
+            state: Set(login::STATE_PENDING.to_owned()),
+            error: Set(None),
+            detail: Set(None),
+            on_host: Set(None),
+            behind: Set(false),
+            created_at: Set(now),
+            updated_at: Set(now),
+        }
+        .insert(db)
+        .await
+        .map_err(|error| taken_or(error, EXISTS, &self.name))
+    }
 }
 
 pub(crate) fn create() -> FunctionDef {
@@ -150,37 +448,41 @@ pub(crate) fn create() -> FunctionDef {
         .feature(FEATURE)
         .owned::<login::Entity>()
         .ui(Form::new("hosting.database.user.create.title")
-            .page("main", ["name", "owner", "password"])
-            .page("grants", ["databases"]))
+            .page("main", ["server", "name", "owner", "password", "hosts"])
+            .page("grants", ["rights"]))
         .handler(|call: Call<DatabaseUserCreate>| async move {
             let params = call.params();
-            check_password(&params.password)?;
-            let owner = owner_of(&call, &params.name, params.owner.as_deref(), LOGIN_MAX).await?;
+            let tx = call.tx()?;
+            let place = Place::held(tx, &params.server).await?;
+            let (fresh, owner) = Fresh::checked(
+                &call,
+                &place,
+                Some(&params.name),
+                params.owner.as_deref(),
+                Some(&params.password),
+                params.hosts.as_deref(),
+            )
+            .await?;
             let account = call.resolve_account(Some(owner.account)).await?;
             limit::logins(&call, &account).await?;
-            let tx = call.tx()?;
-            refuse_taken(tx, &params.name).await?;
-            let databases = own_databases(tx, &account, &params.databases).await?;
-            let now = call.require::<dyn Clock>()?.now();
-            let row = login::ActiveModel {
-                id: Set(Id::generate().to_string()),
-                account_id: Set(account.to_string()),
-                user_id: Set(owner.id.to_string()),
-                name: Set(params.name.clone()),
-                state: Set(login::STATE_PENDING.to_owned()),
-                error: Set(None),
-                on_host: Set(None),
-                created_at: Set(now),
-                updated_at: Set(now),
-            }
-            .insert(tx)
+            let wanted = asked(&params.rights, &params.databases);
+            let held = own_databases(
+                tx,
+                &account,
+                &place.row.id,
+                &wanted,
+                field_of(&params.rights),
+            )
             .await?;
-            grant_rows(tx, &row.id, databases.iter().map(|(id, _)| id.clone())).await?;
+            refuse_changes(&place, &held, &wanted, None)?;
+            let now = call.require::<dyn Clock>()?.now();
+            let row = fresh.insert(tx, &place, &account, &owner.id, now).await?;
+            ask(tx, &row.id, &wanted).await?;
             let effects = Effects::of(&call)?;
             let id = row.id.clone();
-            let password = params.password.clone();
+            let password = fresh.password;
             call.after_commit(move |ctx| async move {
-                effects.create_login(&ctx, &id, &password).await
+                effects.create_login(&ctx, &id, &password, false).await
             });
             Ok(row)
         })
@@ -194,63 +496,205 @@ pub(crate) fn edit() -> FunctionDef {
         .owned::<login::Entity>()
         .ui(Form::new("hosting.database.user.edit.title")
             .read(GET)
-            .page("main", ["password"])
-            .page("grants", ["databases"]))
+            .page("main", ["password", "hosts"])
+            .page("grants", ["rights"]))
         .handler(|call: Call<DatabaseUserEdit>| async move {
             let params = call.params();
             if let Some(password) = &params.password {
                 check_password(password)?;
             }
             let tx = call.tx()?;
-            let current = load(tx, &params.id).await?;
-            let account: Id = current.account_id.parse().map_err(|_| {
-                KeelError::internal("hosting.database.error.account")
-                    .param("account", current.account_id.as_str())
-            })?;
-            let wanted = own_databases(tx, &account, &params.databases).await?;
-            let held: BTreeSet<String> = granted_ids(tx, &current.id).await?.into_iter().collect();
-            let wanted_ids: BTreeSet<String> = wanted.iter().map(|(id, _)| id.clone()).collect();
-            let granted: Vec<String> = wanted
-                .iter()
-                .filter(|(id, _)| !held.contains(id))
-                .map(|(id, _)| id.clone())
-                .collect();
-            let revoked_ids: Vec<String> = held.difference(&wanted_ids).cloned().collect();
-            if login::making(&current)
-                && (params.password.is_some() || !granted.is_empty() || !revoked_ids.is_empty())
+            let seen = load(tx, &params.id).await?;
+            let place = Place::held(tx, &seen.server_id).await?;
+            let account = account_of(&seen)?;
+            let hosts = match &params.hosts {
+                Some(hosts) => Some(place.hosts(Some(hosts))?),
+                None => None,
+            };
+            let given = params.rights.is_some() || params.databases.is_some();
+            let rights = params.rights.as_deref().unwrap_or_default();
+            let wanted = asked(rights, params.databases.as_deref().unwrap_or_default());
+            let held = if given {
+                own_databases(tx, &account, &place.row.id, &wanted, field_of(rights)).await?
+            } else {
+                Vec::new()
+            };
+            let current = lock(tx, &seen.id).await?;
+            if login::dropping(&current) {
+                return Err(KeelError::conflict(DROPPING).param("name", current.name.as_str()));
+            }
+            let moved = hosts.as_ref().is_some_and(|hosts| *hosts != current.hosts);
+            let rows = grants_of(tx, &current.id).await?;
+            let (touched, revoked) = if given {
+                refuse_changes(&place, &held, &wanted, Some(&current))?;
+                diff(&rows, &wanted)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let changes =
+                params.password.is_some() || moved || !touched.is_empty() || !revoked.is_empty();
+            if login::making(&current) {
+                if changes {
+                    return Err(KeelError::conflict(MAKING).param("name", current.name.as_str()));
+                }
+            } else if !login::usable(&current) {
+                return Err(KeelError::conflict(REPAIR_FIRST).param("name", current.name.as_str()));
+            }
+            if moved
+                && !place.remote()
+                && wanted.is_empty()
+                && (given || !reaches_a_database(tx, &rows).await?)
             {
-                return Err(KeelError::conflict(MAKING).param("name", current.name.as_str()));
+                return Err(KeelError::validation(HOSTS_ALONE).field("hosts"));
             }
-            let revoked = by_name(tx, &revoked_ids).await?;
-            if !revoked_ids.is_empty() {
-                grant::Entity::delete_many()
-                    .filter(grant::Column::DatabaseUserId.eq(current.id.as_str()))
-                    .filter(grant::Column::DatabaseId.is_in(revoked_ids))
-                    .exec(tx)
-                    .await?;
+            for asked in wanted
+                .iter()
+                .filter(|asked| touched.contains(&asked.database))
+            {
+                upsert(tx, &current.id, asked).await?;
             }
-            grant_rows(tx, &current.id, wanted_ids.difference(&held).cloned()).await?;
+            for database in &revoked {
+                upsert(tx, &current.id, &Asked::of(database, Rights::NONE)).await?;
+            }
             let now = call.require::<dyn Clock>()?.now();
-            let row = login::ActiveModel {
+            let mut update = login::ActiveModel {
                 id: Set(current.id.clone()),
                 updated_at: Set(now),
                 ..Default::default()
-            }
-            .update(tx)
-            .await?;
-            let change = Change {
-                password: params.password.clone(),
-                granted,
-                revoked,
             };
-            if change.password.is_some() || !change.granted.is_empty() || !change.revoked.is_empty()
-            {
+            if let (true, Some(hosts)) = (moved, hosts) {
+                update.hosts = Set(hosts);
+            }
+            let row = update.update(tx).await?;
+            if changes {
+                let change = Change {
+                    password: params.password.clone(),
+                    hosts: moved,
+                    touched,
+                    revoked,
+                };
                 let effects = Effects::of(&call)?;
                 let id = row.id.clone();
                 call.after_commit(move |ctx| async move {
                     effects.change_login(&ctx, &id, &change).await
                 });
             }
+            Ok(row)
+        })
+}
+
+pub(crate) fn apply() -> FunctionDef {
+    function::<Pick, login::Model>(APPLY)
+        .kind(Kind::Action)
+        .access(Level::User, MANAGE)
+        .feature(FEATURE)
+        .key("id")
+        .owned::<login::Entity>()
+        .handler(|call: Call<Pick>| async move {
+            let tx = call.tx()?;
+            let seen = load(tx, &call.params().id).await?;
+            let account = account_of(&seen)?;
+            let ids: Vec<String> = grants_of(tx, &seen.id)
+                .await?
+                .into_iter()
+                .map(|row| row.database_id)
+                .collect();
+            hold_databases(tx, &account, &ids).await?;
+            let current = lock(tx, &seen.id).await?;
+            if login::dropping(&current) {
+                return Err(KeelError::conflict(DROPPING).param("name", current.name.as_str()));
+            }
+            if login::making(&current) {
+                return Err(KeelError::conflict(MAKING).param("name", current.name.as_str()));
+            }
+            if !login::usable(&current) {
+                return Err(KeelError::conflict(REPAIR_FIRST).param("name", current.name.as_str()));
+            }
+            grant::Entity::update_many()
+                .col_expr(grant::Column::State, Expr::value(grant::STATE_PENDING))
+                .filter(grant::Column::DatabaseUserId.eq(current.id.as_str()))
+                .exec(tx)
+                .await?;
+            let effects = Effects::of(&call)?;
+            let id = current.id.clone();
+            call.after_commit(move |ctx| async move {
+                effects.settle(&ctx, &id, login::usable, true).await
+            });
+            Ok(current)
+        })
+}
+
+pub(crate) fn repair() -> FunctionDef {
+    function::<Repair, login::Model>(REPAIR)
+        .kind(Kind::Form)
+        .access(Level::User, MANAGE)
+        .feature(FEATURE)
+        .owned::<login::Entity>()
+        .ui(Form::new("hosting.database.user.repair.title")
+            .read(GET)
+            .page("main", ["password"]))
+        .handler(|call: Call<Repair>| async move {
+            let params = call.params();
+            if let Some(password) = &params.password {
+                check_password(password)?;
+            }
+            let tx = call.tx()?;
+            let seen = load(tx, &params.id).await?;
+            limit::serialise(tx, &seen.account_id).await?;
+            let current = lock(tx, &seen.id).await?;
+            if login::dropping(&current) {
+                return Err(KeelError::conflict(DROPPING).param("name", current.name.as_str()));
+            }
+            if current.state != login::STATE_ERROR {
+                return Err(KeelError::conflict(NOT_FAILED).param("name", current.name.as_str()));
+            }
+            let effects = Effects::of(&call)?;
+            let id = current.id.clone();
+            if current.on_host != Some(true) {
+                let password = params
+                    .password
+                    .clone()
+                    .ok_or_else(|| KeelError::validation(PASSWORD_AGAIN).field("password"))?;
+                call.after_commit(move |ctx| async move {
+                    effects.create_login(&ctx, &id, &password, true).await
+                });
+                return Ok(current);
+            }
+            let state = if effects.in_service(tx, &current.account_id).await? {
+                login::STATE_ACTIVE
+            } else {
+                login::STATE_SUSPENDED
+            };
+            let row = login::ActiveModel {
+                id: Set(id.clone()),
+                state: Set(state.to_owned()),
+                error: Set(None),
+                detail: Set(None),
+                behind: Set(true),
+                updated_at: Set(call.require::<dyn Clock>()?.now()),
+                ..Default::default()
+            }
+            .update(tx)
+            .await?;
+            grant::Entity::update_many()
+                .col_expr(grant::Column::State, Expr::value(grant::STATE_PENDING))
+                .filter(grant::Column::DatabaseUserId.eq(id.as_str()))
+                .filter(grant::Column::State.ne(grant::STATE_ACTIVE))
+                .exec(tx)
+                .await?;
+            let again = Change {
+                password: params.password.clone(),
+                hosts: true,
+                touched: Vec::new(),
+                revoked: Vec::new(),
+            };
+            call.after_commit(move |ctx| async move {
+                let changed = effects.change_login(&ctx, &id, &again).await;
+                effects
+                    .align(&Errand::of(&ctx)?, std::slice::from_ref(&id))
+                    .await?;
+                changed
+            });
             Ok(row)
         })
 }
@@ -264,117 +708,426 @@ pub(crate) fn delete() -> FunctionDef {
         .owned::<login::Entity>()
         .handler(|call: Call<Batch>| async move {
             let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
-            let (deleted, names) = drop_rows(call.tx()?, login::Column::Id.is_in(ids)).await?;
-            drop_after_commit(&call, names)?;
+            let tx = call.tx()?;
+            let adopted = login::Entity::find()
+                .filter(login::Column::Id.is_in(ids.iter().cloned()))
+                .filter(login::Column::Origin.eq(login::ORIGIN_ADOPTED))
+                .order_by_asc(login::Column::Name)
+                .one(tx)
+                .await?;
+            if let Some(row) = adopted {
+                return Err(KeelError::conflict(ADOPTED).param("name", row.name.as_str()));
+            }
+            let now = call.require::<dyn Clock>()?.now();
+            let dropped = drop_rows(tx, login::Column::Id.is_in(ids), Some(now)).await?;
+            let deleted = dropped.deleted;
+            drop_after_commit(&call, dropped)?;
             Ok(Deleted { deleted })
         })
+}
+
+pub(crate) async fn refuse_owners(call: Call<Value>) -> Result<Before> {
+    let ids: Vec<Id> = serde_json::from_value(call.params()["ids"].clone())?;
+    let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    let db = call.db();
+    let rows: Vec<login::Model> = call
+        .account_scope()
+        .apply(login::Entity::find())
+        .filter(login::Column::Id.is_in(ids))
+        .filter(login::Column::ServerId.ne(LOCAL))
+        .order_by_asc(login::Column::Name)
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|row| login::sends_drop(row) && !login::dropping(row))
+        .collect();
+    if rows.is_empty() {
+        return Ok(Before::Proceed);
+    }
+    let ways = Ways::of(&call)?;
+    let origin = Origin::new(PRODUCT, call.principal(), call.request_id());
+    for row in rows {
+        let Some(server) = server::Entity::find_by_id(row.server_id.as_str())
+            .one(db)
+            .await?
+        else {
+            continue;
+        };
+        if server.via != VIA_NETWORK {
+            continue;
+        }
+        let owned = match ways
+            .road_of(&server, origin.clone())?
+            .owned_by(&row.name)
+            .await
+        {
+            Err(missing) if gone(&missing) => continue,
+            owned => owned?,
+        };
+        if !owned.is_empty() {
+            let left: Vec<String> = owned
+                .iter()
+                .map(|item| match &item.database {
+                    Some(database) => format!("{} {} ({database})", item.count, item.kind),
+                    None => format!("{} {}", item.count, item.kind),
+                })
+                .collect();
+            return Err(KeelError::conflict(OWNS)
+                .param("name", row.name.as_str())
+                .param("left", left.join(", ")));
+        }
+    }
+    Ok(Before::Proceed)
+}
+
+pub(crate) fn options() -> FunctionDef {
+    function::<OptionsQuery, Choices>(LOGIN_OPTIONS)
+        .kind(Kind::Options)
+        .access(Level::User, READ)
+        .feature(FEATURE)
+        .unowned()
+        .handler(|call: Call<OptionsQuery>| async move {
+            let query = call.params();
+            let limit = query.limit.clamp(1, MAX_OPTIONS);
+            let mut select = call
+                .account_scope()
+                .apply(login::Entity::find())
+                .filter(login::Column::State.is_in([login::STATE_ACTIVE, login::STATE_SUSPENDED]))
+                .filter(login::not_refused());
+            if let Some(server) = query.scope.get(SCOPE_SERVER).and_then(Value::as_str) {
+                select = select.filter(login::Column::ServerId.eq(server));
+            }
+            if !query.values.is_empty() {
+                select = select.filter(login::Column::Id.is_in(query.values.iter().cloned()));
+            }
+            if !query.search.is_empty() {
+                let pattern = format!("%{}%", escape_like(&query.search));
+                select = select.filter(Expr::col(login::Column::Name).ilike(pattern.as_str()));
+            }
+            if let Some(cursor) = &query.cursor {
+                select = select.filter(login::Column::Id.gt(cursor.as_str()));
+            }
+            let mut rows = select
+                .order_by_asc(login::Column::Id)
+                .limit(u64::from(limit) + 1)
+                .all(call.db())
+                .await?;
+            let more = rows.len() > limit as usize;
+            rows.truncate(limit as usize);
+            Ok(Choices {
+                data: rows
+                    .into_iter()
+                    .map(|row| {
+                        let choice = Choice::new(row.id, row.name);
+                        if row.server_id == LOCAL {
+                            choice
+                        } else {
+                            choice.hint(row.server_id)
+                        }
+                    })
+                    .collect(),
+                more,
+            })
+        })
+}
+
+pub(crate) struct Dropped {
+    pub(crate) deleted: u64,
+    pub(crate) named: Vec<Named>,
+    pub(crate) marked: Vec<String>,
 }
 
 pub(crate) async fn drop_rows<C: ConnectionTrait>(
     db: &C,
     filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,
-) -> Result<(u64, Vec<String>)> {
-    let condition = filter.into_condition();
+    marking: Option<DateTime<Utc>>,
+) -> Result<Dropped> {
     let rows = login::Entity::find()
-        .filter(condition.clone())
+        .filter(filter.into_condition())
         .order_by_asc(login::Column::Name)
         .lock_exclusive()
         .all(db)
         .await?;
-    let deleted = login::Entity::delete_many()
-        .filter(condition)
-        .exec(db)
-        .await?
-        .rows_affected;
-    Ok((
-        deleted,
-        rows.into_iter()
-            .filter(login::sends_drop)
-            .map(|row| row.name)
-            .collect(),
-    ))
+    let network = networked(db, rows.iter().map(|row| row.server_id.clone())).await?;
+    let mut dropped = Dropped {
+        deleted: 0,
+        named: Vec::new(),
+        marked: Vec::new(),
+    };
+    let mut removed = Vec::new();
+    for row in rows {
+        if marking.is_some() && login::dropping(&row) {
+            dropped.deleted += 1;
+            continue;
+        }
+        if !login::sends_drop(&row) {
+            removed.push(row.id);
+            continue;
+        }
+        if marking.is_some() && network.contains(&row.server_id) {
+            dropped.marked.push(row.id);
+            continue;
+        }
+        let ids: Vec<String> = grants_of(db, &row.id)
+            .await?
+            .into_iter()
+            .map(|grant| grant.database_id)
+            .collect();
+        let databases = if ids.is_empty() {
+            Vec::new()
+        } else {
+            database::Entity::find()
+                .filter(database::Column::Id.is_in(ids))
+                .order_by_asc(database::Column::Name)
+                .all(db)
+                .await?
+                .into_iter()
+                .map(|database| database.name)
+                .collect()
+        };
+        removed.push(row.id);
+        dropped.named.push(Named {
+            server: row.server_id,
+            name: row.name,
+            databases,
+        });
+    }
+    if !removed.is_empty() {
+        dropped.deleted += login::Entity::delete_many()
+            .filter(login::Column::Id.is_in(removed))
+            .exec(db)
+            .await?
+            .rows_affected;
+    }
+    if let (Some(now), false) = (marking, dropped.marked.is_empty()) {
+        dropped.deleted += login::Entity::update_many()
+            .col_expr(login::Column::State, Expr::value(login::STATE_PENDING))
+            .col_expr(login::Column::Error, Expr::value(database::DROPPING))
+            .col_expr(login::Column::Detail, Expr::value(Option::<String>::None))
+            .col_expr(login::Column::OnHost, Expr::value(Some(true)))
+            .col_expr(login::Column::UpdatedAt, Expr::value(now))
+            .filter(login::Column::Id.is_in(dropped.marked.iter().cloned()))
+            .exec(db)
+            .await?
+            .rows_affected;
+    }
+    Ok(dropped)
 }
 
-pub(crate) fn drop_after_commit<P>(call: &Call<P>, names: Vec<String>) -> Result<()> {
-    if names.is_empty() {
+pub(crate) fn drop_after_commit<P>(call: &Call<P>, dropped: Dropped) -> Result<()> {
+    if dropped.named.is_empty() && dropped.marked.is_empty() {
         return Ok(());
     }
     let effects = Effects::of(call)?;
-    call.after_commit(move |ctx| async move { effects.drop_logins(&ctx, &names).await });
+    let Dropped { named, marked, .. } = dropped;
+    call.after_commit(move |ctx| async move {
+        let late = effects.drop_logins(&ctx, &named).await;
+        effects.drop_marked_logins(&ctx, &marked).await?;
+        late
+    });
     Ok(())
 }
 
 async fn own_databases<C: ConnectionTrait>(
     db: &C,
     account: &Id,
-    ids: &[Id],
-) -> Result<Vec<(String, String)>> {
-    let ids: BTreeSet<String> = ids.iter().map(ToString::to_string).collect();
+    server: &str,
+    wanted: &[Asked],
+    field: &str,
+) -> Result<Vec<database::Model>> {
+    let ids: BTreeSet<String> = wanted.iter().map(|asked| asked.database.clone()).collect();
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let rows = database::Entity::find()
         .filter(database::Column::Id.is_in(ids.iter().cloned()))
         .filter(database::Column::AccountId.eq(account.to_string()))
+        .filter(database::Column::ServerId.eq(server))
         .order_by_asc(database::Column::Name)
         .lock_shared()
         .all(db)
         .await?;
     if rows.len() != ids.len() {
-        return Err(KeelError::validation(FOREIGN).field("databases"));
+        return Err(KeelError::validation(FOREIGN).field(field));
     }
     if let Some(row) = rows.iter().find(|row| !database::usable(row)) {
         return Err(KeelError::validation(UNREADY)
-            .field("databases")
+            .field(field)
             .param("name", row.name.as_str()));
     }
-    Ok(rows.into_iter().map(|row| (row.id, row.name)).collect())
+    Ok(rows)
 }
 
-async fn grant_rows<C: ConnectionTrait>(
-    db: &C,
-    login: &str,
-    databases: impl IntoIterator<Item = String>,
-) -> Result<()> {
-    let rows: Vec<grant::ActiveModel> = databases
-        .into_iter()
-        .map(|database| grant::ActiveModel {
-            database_user_id: Set(login.to_owned()),
-            database_id: Set(database),
-        })
+async fn hold_databases<C: ConnectionTrait>(db: &C, account: &Id, ids: &[String]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    database::Entity::find()
+        .select_only()
+        .column(database::Column::Id)
+        .filter(database::Column::Id.is_in(ids.iter().cloned()))
+        .filter(database::Column::AccountId.eq(account.to_string()))
+        .order_by_asc(database::Column::Name)
+        .lock_shared()
+        .into_tuple::<String>()
+        .all(db)
+        .await?;
+    Ok(())
+}
+
+async fn reaches_a_database<C: ConnectionTrait>(db: &C, rows: &[grant::Model]) -> Result<bool> {
+    let ids: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.rights() != Rights::NONE)
+        .map(|row| row.database_id.as_str())
         .collect();
-    if !rows.is_empty() {
-        grant::Entity::insert_many(rows).exec(db).await?;
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    Ok(database::Entity::find()
+        .filter(database::Column::Id.is_in(ids))
+        .all(db)
+        .await?
+        .iter()
+        .any(database::usable))
+}
+
+fn refuse_changes(
+    place: &Place,
+    held: &[database::Model],
+    wanted: &[Asked],
+    login: Option<&login::Model>,
+) -> Result<()> {
+    if !(place.remote() && place.engine == Engine::Postgresql) {
+        return Ok(());
+    }
+    for asked in wanted.iter().filter(|asked| asked.rights.change) {
+        let Some(base) = held.iter().find(|base| base.id == asked.database) else {
+            continue;
+        };
+        let owner =
+            login.is_some_and(|login| base.owner_role.as_deref() == Some(login.name.as_str()));
+        if !owner && !database::owns_itself(base) {
+            return Err(KeelError::validation(CHANGE_OWNED)
+                .field("rights")
+                .param("database", base.name.as_str())
+                .param("owner", base.owner_role.clone().unwrap_or_default()));
+        }
     }
     Ok(())
 }
 
-async fn granted_ids<C: ConnectionTrait>(db: &C, login: &str) -> Result<Vec<String>> {
+pub(crate) async fn hold_for_grant<C: ConnectionTrait>(
+    db: &C,
+    id: &Id,
+    account: &Id,
+    server: &str,
+) -> Result<login::Model> {
+    let row = login::Entity::find_by_id(id.to_string())
+        .lock_shared()
+        .one(db)
+        .await?
+        .filter(|row| row.account_id == account.to_string() && row.server_id == server)
+        .ok_or_else(|| KeelError::validation(CHOOSE_LOGIN).field("existing"))?;
+    if login::dropping(&row) {
+        return Err(KeelError::conflict(DROPPING)
+            .field("existing")
+            .param("name", row.name.as_str()));
+    }
+    if !login::usable(&row) {
+        return Err(KeelError::conflict(MAKING)
+            .field("existing")
+            .param("name", row.name.as_str()));
+    }
+    Ok(row)
+}
+
+fn diff(rows: &[grant::Model], wanted: &[Asked]) -> (Vec<String>, Vec<String>) {
+    let touched = wanted
+        .iter()
+        .filter(|asked| {
+            rows.iter()
+                .find(|row| row.database_id == asked.database)
+                .is_none_or(|row| row.rights() != asked.rights || row.state != grant::STATE_ACTIVE)
+        })
+        .map(|asked| asked.database.clone())
+        .collect();
+    let revoked = rows
+        .iter()
+        .filter(|row| !wanted.iter().any(|asked| asked.database == row.database_id))
+        .map(|row| row.database_id.clone())
+        .collect();
+    (touched, revoked)
+}
+
+pub(crate) async fn ask<C: ConnectionTrait>(db: &C, login: &str, wanted: &[Asked]) -> Result<()> {
+    for asked in wanted {
+        upsert(db, login, asked).await?;
+    }
+    Ok(())
+}
+
+async fn upsert<C: ConnectionTrait>(db: &C, login: &str, asked: &Asked) -> Result<()> {
+    let row = grant::ActiveModel {
+        database_user_id: Set(login.to_owned()),
+        database_id: Set(asked.database.clone()),
+        can_read: Set(asked.rights.read),
+        can_write: Set(asked.rights.write),
+        can_change: Set(asked.rights.change),
+        state: Set(grant::STATE_PENDING.to_owned()),
+        error: Set(None),
+        detail: Set(None),
+    };
+    grant::Entity::insert(row)
+        .on_conflict(
+            OnConflict::columns([grant::Column::DatabaseUserId, grant::Column::DatabaseId])
+                .update_columns([
+                    grant::Column::CanRead,
+                    grant::Column::CanWrite,
+                    grant::Column::CanChange,
+                    grant::Column::State,
+                    grant::Column::Error,
+                    grant::Column::Detail,
+                ])
+                .to_owned(),
+        )
+        .exec_without_returning(db)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn grants_of<C: ConnectionTrait>(
+    db: &C,
+    login: &str,
+) -> Result<Vec<grant::Model>> {
     Ok(grant::Entity::find()
         .filter(grant::Column::DatabaseUserId.eq(login))
+        .order_by_asc(grant::Column::DatabaseId)
         .all(db)
-        .await?
-        .into_iter()
-        .map(|row| row.database_id)
-        .collect())
+        .await?)
 }
 
-async fn by_name<C: ConnectionTrait>(db: &C, ids: &[String]) -> Result<Vec<String>> {
+pub(crate) async fn engines<C: ConnectionTrait>(
+    db: &C,
+    rows: &[database::Model],
+) -> Result<BTreeMap<String, Engine>> {
+    let ids: BTreeSet<String> = rows.iter().map(|row| row.server_id.clone()).collect();
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(BTreeMap::new());
     }
-    Ok(database::Entity::find()
-        .filter(database::Column::Id.is_in(ids.iter().cloned()))
-        .order_by_asc(database::Column::Name)
+    Ok(server::Entity::find()
+        .filter(server::Column::Id.is_in(ids))
         .all(db)
         .await?
         .into_iter()
-        .map(|row| row.id)
+        .filter(|row| row.via == VIA_NETWORK)
+        .filter_map(|row| Engine::of(&row.kind).map(|engine| (row.id, engine)))
         .collect())
 }
 
-async fn refuse_taken<C: ConnectionTrait>(db: &C, name: &str) -> Result<()> {
+async fn refuse_taken<C: ConnectionTrait>(db: &C, server: &str, name: &str) -> Result<()> {
     let taken = login::Entity::find()
+        .filter(login::Column::ServerId.eq(server))
         .filter(login::Column::Name.eq(name))
         .one(db)
         .await?;
@@ -386,9 +1139,50 @@ async fn refuse_taken<C: ConnectionTrait>(db: &C, name: &str) -> Result<()> {
     }
 }
 
+fn account_of(row: &login::Model) -> Result<Id> {
+    row.account_id
+        .parse()
+        .map_err(|_| KeelError::internal(ACCOUNT).param("account", row.account_id.as_str()))
+}
+
+async fn lock<C: ConnectionTrait>(db: &C, id: &str) -> Result<login::Model> {
+    login::Entity::find_by_id(id)
+        .lock_exclusive()
+        .one(db)
+        .await?
+        .ok_or_else(|| KeelError::not_found("keel.error.not_found"))
+}
+
 async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<login::Model> {
     login::Entity::find_by_id(id.to_string())
         .one(db)
         .await?
         .ok_or_else(|| KeelError::not_found("keel.error.not_found"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_old_list_of_databases_means_every_right_and_rows_complete_their_flags() {
+        let first = Id::generate();
+        let second = Id::generate();
+        let rows = [RightRow {
+            database: first,
+            read: false,
+            write: false,
+            change: true,
+        }];
+        let wanted = asked(&rows, &[first, second]);
+        assert_eq!(wanted.len(), 2);
+        assert!(wanted.iter().all(|asked| asked.rights == ALL));
+        let none = [RightRow {
+            database: first,
+            read: false,
+            write: false,
+            change: false,
+        }];
+        assert!(asked(&none, &[]).is_empty());
+    }
 }

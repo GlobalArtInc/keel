@@ -41,6 +41,20 @@ jobs:
           --health-timeout 5s
           --health-retries 10
           --health-start-period 120s
+      mariadb:
+        image: mariadb:11
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        env:
+          MARIADB_ROOT_PASSWORD: keel
+        ports: ['3306']
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
       mailpit:
         image: axllent/mailpit:v1.31.1
         credentials:
@@ -96,6 +110,21 @@ jobs:
             sleep 2
           done
           echo "postgres did not come up" >&2
+          exit 1
+
+      - name: Find the IPv4 port of MariaDB
+        run: |
+          port=$(docker port "${{ job.services.mariadb.id }}" 3306/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
+          test -n "$port"
+          echo "KEEL_TEST_MARIADB_URL=mysql://root:keel@127.0.0.1:$port" >> "$GITHUB_ENV"
+
+      - name: Wait for MariaDB
+        run: |
+          for i in $(seq 1 30); do
+            docker exec "${{ job.services.mariadb.id }}" healthcheck.sh --connect --innodb_initialized && exit 0
+            sleep 2
+          done
+          echo "mariadb did not come up" >&2
           exit 1
 
       - name: Find the IPv4 ports of the mail catcher

@@ -1,19 +1,30 @@
 use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::sea_query::Expr;
+use keel::sdk::sea_orm::sea_query::{Expr, LockType};
 use keel::sdk::sea_orm::{
-    ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
 };
 use keel::sdk::system::AccountSource;
 use keel::sdk::tokio;
-use keel::types::AccountState;
+use keel::types::{AccountState, ErrorCode};
+use keel_dbclient::api::Rights;
 use keel_host::api::{Dest, HostExecutor, Origin};
 use keel_hosting_users::api::HostNaming;
 
+mod marked;
+mod repeat;
+
+pub(crate) use repeat::Repeats;
+use repeat::Turn;
+
 use crate::config::DatabaseConfig;
+use crate::road::{Engine, Lanes, Road, Verdict, Ways};
+use crate::server::{self, LOCAL, UNREACHED, VIA_NETWORK};
 use crate::{PRODUCT, database, grant, limit, login};
 
 const OP: &str = "mariadb.exec";
@@ -21,55 +32,39 @@ const DUMP_ROOT: &str = "dumps";
 const DUMP_PREFIX: &str = "keel-panel-";
 const NOT_STARTED: &str = "hosting.database.error.detached";
 const BACKUP_FAILED: &str = "hosting.database.error.backup";
-const DATABASE_TAKEN: &str = "hosting.database.error.exists";
-const LOGIN_TAKEN: &str = "hosting.database.error.user_exists";
-const HOST_EXISTS: &str = "host.error.exists";
+pub(crate) const DATABASE_TAKEN: &str = "hosting.database.error.exists";
+pub(crate) const LOGIN_TAKEN: &str = "hosting.database.error.user_exists";
 const HOST_POLICY: &str = "host.error.policy";
 const FOREIGN: &str = "hosting.database.error.foreign";
 const ACCOUNT: &str = "hosting.database.error.account";
 const MISSING: &str = "keel.error.service_missing";
 const SHARED: &str = "keel.error.call_still_shared";
-
-#[derive(Serialize)]
-#[serde(crate = "keel::sdk::serde", tag = "statement")]
-enum Statement<'a> {
-    #[serde(rename = "database.create")]
-    DatabaseCreate { database: &'a str },
-    #[serde(rename = "database.drop")]
-    DatabaseDrop { database: &'a str },
-    #[serde(rename = "user.create")]
-    UserCreate { user: &'a str, password: &'a str },
-    #[serde(rename = "user.password")]
-    UserPassword { user: &'a str, password: &'a str },
-    #[serde(rename = "user.drop")]
-    UserDrop { user: &'a str },
-    #[serde(rename = "user.lock")]
-    UserLock { user: &'a str },
-    #[serde(rename = "user.unlock")]
-    UserUnlock { user: &'a str },
-    #[serde(rename = "grant")]
-    Grant { user: &'a str, database: &'a str },
-    #[serde(rename = "revoke")]
-    Revoke { user: &'a str, database: &'a str },
-    #[serde(rename = "dump")]
-    Dump { database: &'a str, dest: &'a Dest },
-}
+pub(crate) const CHANGE_OWNED: &str = "hosting.database.error.change_owned";
+pub(crate) const AFTER_DATABASE: &str = "hosting.database.error.after_database";
+const CLIENT_BUSY: &str = "dbclient.error.busy";
+const UNUSABLE: &str = "hosting.database.error.database_unusable";
+const REFUSALS: [&str; 2] = ["dbclient.error.", "host.error."];
+const SILENT: usize = 3;
 
 pub(crate) struct Gone {
+    pub(crate) server: String,
     pub(crate) name: String,
+    pub(crate) owner_role: Option<String>,
     pub(crate) grantees: Vec<String>,
 }
 
-pub(crate) struct Change {
-    pub(crate) password: Option<Secret>,
-    pub(crate) granted: Vec<String>,
-    pub(crate) revoked: Vec<String>,
+pub(crate) struct Named {
+    pub(crate) server: String,
+    pub(crate) name: String,
+    pub(crate) databases: Vec<String>,
 }
 
-#[derive(Clone, Copy)]
-enum Right {
-    Grant,
-    Revoke,
+#[derive(Default)]
+pub(crate) struct Change {
+    pub(crate) password: Option<Secret>,
+    pub(crate) hosts: bool,
+    pub(crate) touched: Vec<String>,
+    pub(crate) revoked: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -78,97 +73,199 @@ enum Touch<'a> {
     State,
 }
 
+#[derive(Clone)]
+pub(crate) struct Errand {
+    db: Db,
+    origin: Origin,
+}
+
+impl Errand {
+    pub(crate) fn of(ctx: &AfterContext) -> Result<Self> {
+        Ok(Self {
+            db: ctx.db()?.clone(),
+            origin: Origin::new(PRODUCT, ctx.principal(), ctx.request_id()),
+        })
+    }
+
+    pub(crate) fn at_start(db: Db) -> Self {
+        Self::installation(db, &Id::generate().to_string())
+    }
+
+    pub(crate) fn installation(db: Db, request: &str) -> Self {
+        Self {
+            db,
+            origin: Origin::installation(PRODUCT, request),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct Effects {
-    host: Arc<dyn HostExecutor>,
+    pub(crate) ways: Arc<Ways>,
     clock: Arc<dyn Clock>,
     naming: Arc<dyn HostNaming>,
     accounts: Arc<dyn AccountSource>,
+    lanes: Arc<Lanes>,
+    repeats: Arc<Repeats>,
+    pauses: Arc<Vec<Duration>>,
 }
 
 impl Effects {
     pub(crate) fn of<P>(call: &Call<P>) -> Result<Self> {
+        let config = call.config::<DatabaseConfig>()?;
         Ok(Self {
-            host: call.require::<dyn HostExecutor>()?,
+            ways: Arc::new(Ways::of(call)?),
             clock: call.require::<dyn Clock>()?,
             naming: call.require::<dyn HostNaming>()?,
             accounts: call.require::<dyn AccountSource>()?,
+            lanes: call.require::<Lanes>()?,
+            repeats: call.require::<Repeats>()?,
+            pauses: Arc::new(config.lock_pauses()),
         })
     }
 
-    async fn answer(&self, made: Result<()>, key: &str, name: &str) -> (Option<bool>, Result<()>) {
+    pub(crate) fn at_start(ctx: &Context) -> Result<Self> {
+        let config = ctx.config::<DatabaseConfig>()?;
+        Ok(Self {
+            ways: Arc::new(Ways::at_start(ctx)?),
+            clock: ctx.require::<dyn Clock>()?,
+            naming: ctx.require::<dyn HostNaming>()?,
+            accounts: ctx.require::<dyn AccountSource>()?,
+            lanes: ctx.require::<Lanes>()?,
+            repeats: ctx.require::<Repeats>()?,
+            pauses: Arc::new(config.lock_pauses()),
+        })
+    }
+
+    async fn road(&self, ctx: &AfterContext, server: &str) -> Result<Road> {
+        self.road_for(&Errand::of(ctx)?, server).await
+    }
+
+    async fn road_for(&self, errand: &Errand, server: &str) -> Result<Road> {
+        self.ways
+            .road(&errand.db, server, errand.origin.clone())
+            .await
+    }
+
+    async fn answer(
+        &self,
+        road: &Road,
+        made: Result<()>,
+        key: &str,
+        name: &str,
+        again: Option<Option<bool>>,
+    ) -> (Option<bool>, Result<()>, Option<String>) {
         let error = match made {
-            Ok(()) => return (Some(true), Ok(())),
+            Ok(()) => return (transition(again, None), Ok(()), None),
             Err(error) => error,
         };
         let bare = self.naming.naming().await.is_bare();
         if error.key() == HOST_POLICY {
             self.naming.recheck().await;
         }
-        let Some(taken) = refusal(error.key(), bare) else {
-            return (None, Err(error));
-        };
+        let detail = road.detail_of(&error);
+        let verdict = road.verdict(&error, bare);
+        let on_host = transition(again, Some(verdict));
+        if verdict == Verdict::Unknown {
+            return (on_host, Err(error), detail);
+        }
         tracing::warn!(
             name,
+            server = road.server.as_str(),
             error = error.key(),
             detail = ?error.params().get("detail"),
-            "the host agent refused a new name of the panel on the database server"
+            "the database server refused a new name of the panel"
         );
-        if taken {
+        if verdict == Verdict::Taken {
             (
-                Some(false),
+                on_host,
                 Err(KeelError::conflict(key).field("name").param("name", name)),
+                detail,
             )
         } else {
-            (Some(false), Err(error))
+            (on_host, Err(error), detail)
         }
     }
 
-    async fn run(&self, ctx: &AfterContext, statement: &Statement<'_>) -> Result<()> {
-        let origin = Origin::new(PRODUCT, ctx.principal(), ctx.request_id());
-        let _: Value = self.host.on(origin).op(OP, statement).await?;
-        Ok(())
-    }
-
-    pub(crate) async fn create_database(&self, ctx: &AfterContext, id: &str) -> Result<()> {
+    pub(crate) async fn create_database(
+        &self,
+        ctx: &AfterContext,
+        id: &str,
+        again: bool,
+    ) -> Result<()> {
         let db = ctx.db()?;
         let Some(row) = database::Entity::find_by_id(id).one(db).await? else {
             return Ok(());
         };
-        if row.state != database::STATE_PENDING {
+        let from = if again {
+            database::STATE_ERROR
+        } else {
+            database::STATE_PENDING
+        };
+        if row.state != from {
             return Ok(());
         }
+        let road = match self.road(ctx, &row.server_id).await {
+            Ok(road) => road,
+            Err(error) => {
+                let previous = again.then_some(row.on_host);
+                self.unsent_database(db, id, from, previous, &error).await?;
+                return Err(error);
+            }
+        };
+        let lane = self.lanes.enter(&road, db).await?;
         let tx = begin(db).await?;
-        limit::hold_name(&tx, limit::DATABASE_NAME, &row.name).await?;
-        let made = self
-            .run(
-                ctx,
-                &Statement::DatabaseCreate {
-                    database: &row.name,
-                },
-            )
+        limit::hold_name(&tx, limit::DATABASE_NAME, &row.server_id, &row.name).await?;
+        let row = if again {
+            match database::Entity::find_by_id(id).one(&tx).await? {
+                Some(still) if still.state == from => still,
+                _ => return commit(tx).await,
+            }
+        } else {
+            row
+        };
+        let previous = again.then_some(row.on_host);
+        let made = match road.create_database(&row.name).await {
+            Err(error) if previous == Some(Some(true)) && road.found(&error) => {
+                match road
+                    .holds_database(&row.name, row.owner_role.as_deref())
+                    .await
+                {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(error),
+                    Err(unread) => Err(unread),
+                }
+            }
+            made => made,
+        };
+        let (on_host, made, detail) = self
+            .answer(&road, made, DATABASE_TAKEN, &row.name, previous)
             .await;
-        let (on_host, made) = self.answer(made, DATABASE_TAKEN, &row.name).await;
         let (state, error) = outcome(&made, database::STATE_ACTIVE, database::STATE_ERROR);
         let updated = database::Entity::update_many()
             .col_expr(database::Column::State, Expr::value(state))
             .col_expr(database::Column::Error, Expr::value(error))
+            .col_expr(database::Column::Detail, Expr::value(detail))
             .col_expr(database::Column::OnHost, Expr::value(on_host))
             .col_expr(database::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(database::Column::Id.eq(id))
-            .filter(database::Column::State.eq(database::STATE_PENDING))
+            .filter(database::Column::State.eq(from))
             .exec(&tx)
             .await?
             .rows_affected;
         commit(tx).await?;
+        drop(lane);
         if updated == 0 && on_host == Some(true) {
             tracing::warn!(
                 database = row.name.as_str(),
-                "the database was deleted while the host agent made it; it is dropped again"
+                "the database was deleted while the server made it; it is dropped again"
             );
             self.drop_databases(
                 ctx,
                 &[Gone {
+                    server: row.server_id.clone(),
                     name: row.name.clone(),
+                    owner_role: row.owner_role.clone(),
                     grantees: Vec::new(),
                 }],
             )
@@ -177,42 +274,68 @@ impl Effects {
         made
     }
 
+    async fn unsent_database(
+        &self,
+        db: &Db,
+        id: &str,
+        from: &str,
+        previous: Option<Option<bool>>,
+        error: &KeelError,
+    ) -> Result<()> {
+        let on_host = previous.unwrap_or(Some(false));
+        database::Entity::update_many()
+            .col_expr(database::Column::State, Expr::value(database::STATE_ERROR))
+            .col_expr(database::Column::Error, Expr::value(error.key()))
+            .col_expr(database::Column::OnHost, Expr::value(on_host))
+            .col_expr(database::Column::UpdatedAt, Expr::value(self.clock.now()))
+            .filter(database::Column::Id.eq(id))
+            .filter(database::Column::State.eq(from))
+            .exec(db)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn drop_databases(&self, ctx: &AfterContext, gone: &[Gone]) -> Result<()> {
         let db = ctx.db()?;
+        let mut first = None;
         for database in gone {
-            let name = database.name.as_str();
-            let tx = begin(db).await?;
-            limit::hold_name(&tx, limit::DATABASE_NAME, name).await?;
-            let taken = database::Entity::find()
-                .filter(database::Column::Name.eq(name))
-                .one(&tx)
-                .await?;
-            if taken.as_ref().is_some_and(database::made) {
+            let dropped = self.drop_database(ctx, db, database).await;
+            if let Err(error) = dropped {
                 tracing::warn!(
-                    database = name,
-                    "another row made a database of this name before the drop came; it is not dropped"
+                    database = database.name.as_str(),
+                    server = database.server.as_str(),
+                    error = error.key(),
+                    detail = ?error.params().get("detail"),
+                    "a deleted database was not dropped on its server"
                 );
-                commit(tx).await?;
-                continue;
+                first.get_or_insert(error);
             }
-            let dropped = async {
-                for user in &database.grantees {
-                    self.run(
-                        ctx,
-                        &Statement::Revoke {
-                            user,
-                            database: name,
-                        },
-                    )
-                    .await?;
-                }
-                self.run(ctx, &Statement::DatabaseDrop { database: name })
-                    .await
-            }
-            .await;
-            finish(tx, dropped).await?;
         }
-        Ok(())
+        first.map_or(Ok(()), Err)
+    }
+
+    async fn drop_database(&self, ctx: &AfterContext, db: &Db, database: &Gone) -> Result<()> {
+        let name = database.name.as_str();
+        let road = self.road(ctx, &database.server).await?;
+        let _lane = self.lanes.enter(&road, db).await?;
+        let tx = begin(db).await?;
+        limit::hold_name(&tx, limit::DATABASE_NAME, &database.server, name).await?;
+        let taken = database::Entity::find()
+            .filter(database::Column::ServerId.eq(database.server.as_str()))
+            .filter(database::Column::Name.eq(name))
+            .one(&tx)
+            .await?;
+        if taken.as_ref().is_some_and(database::made) {
+            tracing::warn!(
+                database = name,
+                "another row made a database of this name before the drop came; it is not dropped"
+            );
+            return commit(tx).await;
+        }
+        let dropped = road
+            .drop_database(name, database.owner_role.as_deref(), &database.grantees)
+            .await;
+        finish(tx, dropped).await
     }
 
     pub(crate) async fn create_login(
@@ -220,90 +343,176 @@ impl Effects {
         ctx: &AfterContext,
         id: &str,
         password: &Secret,
+        again: bool,
     ) -> Result<()> {
         let db = ctx.db()?;
         let Some(row) = login::Entity::find_by_id(id).one(db).await? else {
             return Ok(());
         };
-        if row.state != login::STATE_PENDING {
+        let from = if again {
+            login::STATE_ERROR
+        } else {
+            login::STATE_PENDING
+        };
+        if row.state != from {
             return Ok(());
         }
+        let road = match self.road(ctx, &row.server_id).await {
+            Ok(road) => road,
+            Err(error) => {
+                let previous = again.then_some(row.on_host);
+                self.unsent_login(db, id, from, previous, &error).await?;
+                return Err(error);
+            }
+        };
+        let lane = self.lanes.enter(&road, db).await?;
         let tx = begin(db).await?;
-        limit::hold_name(&tx, limit::LOGIN_NAME, &row.name).await?;
-        let created = self
-            .run(
-                ctx,
-                &Statement::UserCreate {
-                    user: &row.name,
-                    password: password.expose(),
-                },
-            )
+        limit::hold_name(&tx, limit::LOGIN_NAME, &row.server_id, &row.name).await?;
+        let row = if again {
+            match login::Entity::find_by_id(id).one(&tx).await? {
+                Some(still) if still.state == from => still,
+                _ => return commit(tx).await,
+            }
+        } else {
+            row
+        };
+        let previous = again.then_some(row.on_host);
+        let created = match road.create_login(&row.name, password, &row.hosts).await {
+            Err(error) if previous == Some(Some(true)) && road.found(&error) => {
+                road.set_password(&row.name, password).await
+            }
+            created => created,
+        };
+        let (on_host, created, detail) = self
+            .answer(&road, created, LOGIN_TAKEN, &row.name, previous)
             .await;
-        let (on_host, created) = self.answer(created, LOGIN_TAKEN, &row.name).await;
         let mut reply = login::Entity::update_many()
             .col_expr(login::Column::OnHost, Expr::value(on_host))
+            .col_expr(login::Column::Detail, Expr::value(detail))
             .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()));
-        if let Err(error) = &created {
-            reply = reply
+        reply = match &created {
+            Err(error) => reply
                 .col_expr(login::Column::State, Expr::value(login::STATE_ERROR))
-                .col_expr(login::Column::Error, Expr::value(error.key()));
-        }
+                .col_expr(login::Column::Error, Expr::value(error.key())),
+            Ok(()) => reply
+                .col_expr(login::Column::State, Expr::value(login::STATE_PENDING))
+                .col_expr(login::Column::Error, Expr::value(Option::<String>::None)),
+        };
         let answered = reply
             .filter(login::Column::Id.eq(id))
-            .filter(login::Column::State.eq(login::STATE_PENDING))
+            .filter(login::Column::State.eq(from))
             .exec(&tx)
             .await?
             .rows_affected;
         commit(tx).await?;
+        drop(lane);
         if answered == 0 {
             if on_host == Some(true) {
                 tracing::warn!(
                     login = row.name.as_str(),
-                    "the database user was deleted while the host agent made it; it is dropped again"
+                    "the database user was deleted while the server made it; it is dropped again"
                 );
-                self.drop_logins(ctx, std::slice::from_ref(&row.name))
-                    .await?;
+                self.drop_logins(
+                    ctx,
+                    &[Named {
+                        server: row.server_id.clone(),
+                        name: row.name.clone(),
+                        databases: Vec::new(),
+                    }],
+                )
+                .await?;
             }
             return created;
         }
         created?;
-        let made = self.grant_all(ctx, id).await;
-        let (state, error) = outcome(&made, login::STATE_ACTIVE, login::STATE_ERROR);
-        let tx = begin(db).await?;
-        limit::serialise(&tx, &row.account_id).await?;
-        let updated = login::Entity::update_many()
-            .col_expr(login::Column::State, Expr::value(state))
-            .col_expr(login::Column::Error, Expr::value(error))
+        self.finish_login(ctx, &row).await
+    }
+
+    async fn unsent_login(
+        &self,
+        db: &Db,
+        id: &str,
+        from: &str,
+        previous: Option<Option<bool>>,
+        error: &KeelError,
+    ) -> Result<()> {
+        let on_host = previous.unwrap_or(Some(false));
+        login::Entity::update_many()
+            .col_expr(login::Column::State, Expr::value(login::STATE_ERROR))
+            .col_expr(login::Column::Error, Expr::value(error.key()))
+            .col_expr(login::Column::OnHost, Expr::value(on_host))
+            .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
+            .filter(login::Column::Id.eq(id))
+            .filter(login::Column::State.eq(from))
+            .exec(db)
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn grant_unmade(
+        &self,
+        ctx: &AfterContext,
+        login: &str,
+        database: &str,
+    ) -> Result<()> {
+        grant::Entity::update_many()
+            .col_expr(grant::Column::State, Expr::value(grant::STATE_ERROR))
+            .col_expr(grant::Column::Error, Expr::value(AFTER_DATABASE))
+            .filter(grant::Column::DatabaseUserId.eq(login))
+            .filter(grant::Column::DatabaseId.eq(database))
+            .filter(grant::Column::State.eq(grant::STATE_PENDING))
+            .exec(ctx.db()?)
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn never_made(&self, ctx: &AfterContext, id: &str) -> Result<()> {
+        login::Entity::update_many()
+            .col_expr(login::Column::State, Expr::value(login::STATE_ERROR))
+            .col_expr(login::Column::Error, Expr::value(AFTER_DATABASE))
+            .col_expr(login::Column::OnHost, Expr::value(Some(false)))
             .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(login::Column::Id.eq(id))
             .filter(login::Column::State.eq(login::STATE_PENDING))
+            .exec(ctx.db()?)
+            .await?;
+        Ok(())
+    }
+
+    async fn finish_login(&self, ctx: &AfterContext, row: &login::Model) -> Result<()> {
+        let db = ctx.db()?;
+        let granted = self.send_all(ctx, &row.id, login::making, None).await;
+        let tx = begin(db).await?;
+        limit::serialise(&tx, &row.account_id).await?;
+        let updated = login::Entity::update_many()
+            .col_expr(login::Column::State, Expr::value(login::STATE_ACTIVE))
+            .col_expr(login::Column::Error, Expr::value(Option::<String>::None))
+            .col_expr(login::Column::Detail, Expr::value(Option::<String>::None))
+            .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
+            .filter(login::Column::Id.eq(row.id.as_str()))
+            .filter(login::Column::State.eq(login::STATE_PENDING))
+            .filter(login::Column::Error.is_null())
             .exec(&tx)
             .await?
             .rows_affected;
-        let locked = updated > 0 && made.is_ok() && !self.in_service(&tx, &row.account_id).await?;
+        let locked = updated > 0 && !self.in_service(&tx, &row.account_id).await?;
         if locked {
             login::Entity::update_many()
                 .col_expr(login::Column::State, Expr::value(login::STATE_SUSPENDED))
-                .filter(login::Column::Id.eq(id))
+                .col_expr(login::Column::Behind, Expr::value(true))
+                .filter(login::Column::Id.eq(row.id.as_str()))
                 .exec(&tx)
                 .await?;
         }
         commit(tx).await?;
         if locked {
-            self.align(ctx, std::slice::from_ref(&row.id)).await?;
-        }
-        made
-    }
-
-    async fn grant_all(&self, ctx: &AfterContext, login: &str) -> Result<()> {
-        for database in granted(ctx.db()?, login).await? {
-            self.send_right(ctx, login, &database, Right::Grant, login::making)
+            self.align(&Errand::of(ctx)?, std::slice::from_ref(&row.id))
                 .await?;
         }
-        Ok(())
+        granted
     }
 
-    async fn in_service(&self, tx: &Db, account: &str) -> Result<bool> {
+    pub(crate) async fn in_service(&self, tx: &Db, account: &str) -> Result<bool> {
         let id: Id = account
             .parse()
             .map_err(|_| KeelError::internal(ACCOUNT).param("account", account))?;
@@ -314,15 +523,37 @@ impl Effects {
             .is_some_and(|found| found.state == AccountState::Active))
     }
 
-    async fn send_right(
+    async fn send_all(
+        &self,
+        ctx: &AfterContext,
+        login: &str,
+        ready: fn(&login::Model) -> bool,
+        hosts: Option<&[String]>,
+    ) -> Result<()> {
+        let mut first = None;
+        for database in granted(ctx.db()?, login).await? {
+            if let Err(error) = self.send_right(ctx, login, &database, ready, hosts).await {
+                first.get_or_insert(error);
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+
+    pub(crate) async fn send_right(
         &self,
         ctx: &AfterContext,
         login: &str,
         database: &str,
-        right: Right,
         ready: fn(&login::Model) -> bool,
+        hosts: Option<&[String]>,
     ) -> Result<()> {
-        let tx = begin(ctx.db()?).await?;
+        let db = ctx.db()?;
+        let Some(seen) = login::Entity::find_by_id(login).one(db).await? else {
+            return Ok(());
+        };
+        let road = self.road(ctx, &seen.server_id).await?;
+        let _lane = self.lanes.enter(&road, db).await?;
+        let tx = begin(db).await?;
         let base = database::Entity::find_by_id(database)
             .lock_shared()
             .one(&tx)
@@ -334,42 +565,179 @@ impl Effects {
         let (Some(base), Some(user)) = (base, user) else {
             return commit(tx).await;
         };
-        if base.account_id != user.account_id {
+        if base.account_id != user.account_id || base.server_id != user.server_id {
             commit(tx).await?;
             return Err(KeelError::internal(FOREIGN)
                 .param("database", base.id.as_str())
                 .param("login", user.id.as_str()));
         }
-        if !database::usable(&base) || !ready(&user) {
+        if !database::usable(&base) {
+            grant::Entity::update_many()
+                .col_expr(grant::Column::State, Expr::value(grant::STATE_ERROR))
+                .col_expr(grant::Column::Error, Expr::value(UNUSABLE))
+                .col_expr(grant::Column::Detail, Expr::value(Option::<String>::None))
+                .filter(grant::Column::DatabaseUserId.eq(user.id.as_str()))
+                .filter(grant::Column::DatabaseId.eq(base.id.as_str()))
+                .filter(grant::Column::State.eq(grant::STATE_PENDING))
+                .exec(&tx)
+                .await?;
             return commit(tx).await;
         }
-        let (user, database) = (user.name.as_str(), base.name.as_str());
-        let statement = match right {
-            Right::Grant => Statement::Grant { user, database },
-            Right::Revoke => Statement::Revoke { user, database },
+        if !ready(&user) || user.server_id != road.server {
+            return commit(tx).await;
+        }
+        let row = grant::Entity::find_by_id((user.id.clone(), base.id.clone()))
+            .lock_exclusive()
+            .one(&tx)
+            .await?;
+        let rights = row.as_ref().map_or(Rights::NONE, grant::Model::rights);
+        let sent = if base.owner_role.as_deref() == Some(user.name.as_str()) {
+            Ok(())
+        } else if rights.change
+            && road.engine == Engine::Postgresql
+            && !database::owns_itself(&base)
+        {
+            Err(KeelError::conflict(CHANGE_OWNED)
+                .param("database", base.name.as_str())
+                .param("owner", base.owner_role.clone().unwrap_or_default()))
+        } else {
+            let hosts = hosts.unwrap_or(user.hosts.as_slice());
+            road.set_access(&user.name, &base.name, rights, hosts).await
         };
-        let sent = self.run(ctx, &statement).await;
+        if row.is_some() && sent.is_ok() && rights == Rights::NONE {
+            grant::Entity::delete_many()
+                .filter(grant::Column::DatabaseUserId.eq(user.id.as_str()))
+                .filter(grant::Column::DatabaseId.eq(base.id.as_str()))
+                .exec(&tx)
+                .await?;
+        } else if row.is_some() {
+            let (state, error) = outcome(&sent, grant::STATE_ACTIVE, grant::STATE_ERROR);
+            let detail = sent.as_ref().err().and_then(|error| road.detail_of(error));
+            grant::Entity::update_many()
+                .col_expr(grant::Column::State, Expr::value(state))
+                .col_expr(grant::Column::Error, Expr::value(error))
+                .col_expr(grant::Column::Detail, Expr::value(detail))
+                .filter(grant::Column::DatabaseUserId.eq(user.id.as_str()))
+                .filter(grant::Column::DatabaseId.eq(base.id.as_str()))
+                .exec(&tx)
+                .await?;
+        }
         finish(tx, sent).await
     }
 
-    async fn touch(&self, ctx: &AfterContext, id: &str, touch: Touch<'_>) -> Result<()> {
-        let tx = begin(ctx.db()?).await?;
+    pub(crate) async fn settle(
+        &self,
+        ctx: &AfterContext,
+        id: &str,
+        ready: fn(&login::Model) -> bool,
+        hosts: bool,
+    ) -> Result<()> {
+        let db = ctx.db()?;
+        let Some(row) = login::Entity::find_by_id(id).one(db).await? else {
+            return Ok(());
+        };
+        let road = self.road(ctx, &row.server_id).await?;
+        if hosts && road.moves_hosts_alone() {
+            let moved: Result<()> = async {
+                if let Some(current) = road.hosts_on_server(&row.name).await? {
+                    self.send_all(ctx, id, ready, Some(&current)).await?;
+                }
+                self.move_hosts(ctx, &road, id, ready).await
+            }
+            .await;
+            if let Err(error) = moved {
+                self.fail_login(db, id, &road, &error).await?;
+                return Err(error);
+            }
+        }
+        self.send_all(ctx, id, ready, None).await
+    }
+
+    async fn move_hosts(
+        &self,
+        ctx: &AfterContext,
+        road: &Road,
+        id: &str,
+        ready: fn(&login::Model) -> bool,
+    ) -> Result<()> {
+        let db = ctx.db()?;
+        let _lane = self.lanes.enter(road, db).await?;
+        let tx = begin(db).await?;
         let Some(row) = login::Entity::find_by_id(id).lock_shared().one(&tx).await? else {
             return commit(tx).await;
         };
-        if !login::usable(&row) {
+        if !ready(&row) {
             return commit(tx).await;
         }
-        let user = row.name.as_str();
-        let statement = match touch {
-            Touch::Password(password) => Statement::UserPassword {
-                user,
-                password: password.expose(),
-            },
-            Touch::State if row.state == login::STATE_SUSPENDED => Statement::UserLock { user },
-            Touch::State => Statement::UserUnlock { user },
+        let moved = road.set_hosts(&row.name, &row.hosts).await;
+        finish(tx, moved).await
+    }
+
+    async fn fail_login(&self, db: &Db, id: &str, road: &Road, error: &KeelError) -> Result<()> {
+        login::Entity::update_many()
+            .col_expr(login::Column::State, Expr::value(login::STATE_ERROR))
+            .col_expr(login::Column::Error, Expr::value(error.key()))
+            .col_expr(login::Column::Detail, Expr::value(road.detail_of(error)))
+            .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
+            .filter(login::Column::Id.eq(id))
+            .filter(login::Column::State.is_in([login::STATE_ACTIVE, login::STATE_SUSPENDED]))
+            .exec(db)
+            .await?;
+        Ok(())
+    }
+
+    async fn touch(&self, errand: &Errand, id: &str, touch: Touch<'_>) -> Result<()> {
+        let db = &errand.db;
+        let Some(seen) = login::Entity::find_by_id(id).one(db).await? else {
+            return Ok(());
         };
-        let sent = self.run(ctx, &statement).await;
+        let road = self.road_for(errand, &seen.server_id).await?;
+        let _lane = self.lanes.enter(&road, db).await?;
+        let tx = begin(db).await?;
+        if matches!(touch, Touch::State) {
+            limit::hold_name(&tx, limit::LOGIN_NAME, &seen.server_id, &seen.name).await?;
+        }
+        let held = match touch {
+            Touch::Password(_) => LockType::Share,
+            Touch::State => LockType::NoKeyUpdate,
+        };
+        let Some(row) = login::Entity::find_by_id(id).lock(held).one(&tx).await? else {
+            return commit(tx).await;
+        };
+        let sent = match touch {
+            Touch::Password(_) if !login::usable(&row) => return commit(tx).await,
+            Touch::State if !login::reachable(&row) => return commit(tx).await,
+            Touch::Password(password) => road.set_password(&row.name, password).await,
+            Touch::State if self.in_service(&tx, &row.account_id).await? => {
+                road.unlock(&row.name).await
+            }
+            Touch::State => road.lock(&row.name).await,
+        };
+        let failed = match (&sent, touch) {
+            (Err(error), Touch::Password(_)) => Some(error),
+            (Err(error), Touch::State) if !passing(error) && login::exists(&row.state) => {
+                Some(error)
+            }
+            _ => None,
+        };
+        if let Some(error) = failed {
+            login::Entity::update_many()
+                .col_expr(login::Column::State, Expr::value(login::STATE_ERROR))
+                .col_expr(login::Column::Error, Expr::value(error.key()))
+                .col_expr(login::Column::Detail, Expr::value(road.detail_of(error)))
+                .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
+                .filter(login::Column::Id.eq(id))
+                .exec(&tx)
+                .await?;
+        }
+        let answered = sent.as_ref().err().is_none_or(is_refusal);
+        if matches!(touch, Touch::State) && row.behind && answered {
+            login::Entity::update_many()
+                .col_expr(login::Column::Behind, Expr::value(false))
+                .filter(login::Column::Id.eq(id))
+                .exec(&tx)
+                .await?;
+        }
         finish(tx, sent).await
     }
 
@@ -386,62 +754,301 @@ impl Effects {
         if !login::usable(&row) {
             return Ok(());
         }
-        let changed: Result<()> = async {
-            if let Some(password) = &change.password {
-                self.touch(ctx, id, Touch::Password(password)).await?;
-            }
-            for database in &change.granted {
-                self.send_right(ctx, id, database, Right::Grant, login::usable)
-                    .await?;
-            }
-            for database in &change.revoked {
-                self.send_right(ctx, id, database, Right::Revoke, login::usable)
-                    .await?;
-            }
-            Ok(())
+        let mut first = None;
+        if let Some(password) = &change.password
+            && let Err(error) = self
+                .touch(&Errand::of(ctx)?, id, Touch::Password(password))
+                .await
+        {
+            first.get_or_insert(error);
         }
-        .await;
-        if let Err(error) = &changed {
-            login::Entity::update_many()
-                .col_expr(login::Column::State, Expr::value(login::STATE_ERROR))
-                .col_expr(login::Column::Error, Expr::value(error.key()))
-                .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
-                .filter(login::Column::Id.eq(id))
-                .exec(db)
-                .await?;
+        let rights = if change.hosts {
+            self.settle(ctx, id, login::usable, true).await
+        } else {
+            let mut sent = Ok(());
+            for database in &change.touched {
+                if let Err(error) = self
+                    .send_right(ctx, id, database, login::usable, None)
+                    .await
+                {
+                    sent = Err(error);
+                }
+            }
+            sent
+        };
+        if let Err(error) = rights {
+            first.get_or_insert(error);
         }
-        changed
+        for database in &change.revoked {
+            if let Err(error) = self
+                .send_right(ctx, id, database, login::usable, None)
+                .await
+            {
+                first.get_or_insert(error);
+            }
+        }
+        first.map_or(Ok(()), Err)
     }
 
-    pub(crate) async fn align(&self, ctx: &AfterContext, ids: &[String]) -> Result<()> {
+    pub(crate) async fn align(&self, errand: &Errand, ids: &[String]) -> Result<()> {
+        let mut first = None;
         for id in ids {
-            self.touch(ctx, id, Touch::State).await?;
+            let Err(error) = self.touch(errand, id, Touch::State).await else {
+                continue;
+            };
+            let server = match self.over_network(errand, id).await {
+                Ok(server) => server,
+                Err(unread) => {
+                    tracing::error!(
+                        login = id.as_str(),
+                        error = %unread,
+                        "the server of a database user could not be read after a failed lock or unlock"
+                    );
+                    None
+                }
+            };
+            match server {
+                Some(server) if passing(&error) => {
+                    tracing::warn!(
+                        login = id.as_str(),
+                        error = error.key(),
+                        detail = ?error.params().get("detail"),
+                        "the server of a database user did not answer a lock or an unlock; it is sent again later"
+                    );
+                    self.again_later(errand, &server, id);
+                }
+                _ => {
+                    first.get_or_insert(error);
+                }
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+
+    pub(crate) async fn align_at_start(&self, errand: &Errand, mut left: Vec<String>) {
+        let mut pauses = self.pauses.iter();
+        loop {
+            let mut unanswered = Vec::new();
+            for id in left {
+                let Err(error) = self.align(errand, std::slice::from_ref(&id)).await else {
+                    continue;
+                };
+                tracing::error!(
+                    login = id.as_str(),
+                    error = error.key(),
+                    detail = ?error.params().get("detail"),
+                    "a database user the last run left unfinished was not locked"
+                );
+                if passing(&error) {
+                    unanswered.push(id);
+                }
+            }
+            left = unanswered;
+            if left.is_empty() {
+                return;
+            }
+            let Some(pause) = pauses.next() else {
+                return;
+            };
+            tokio::time::sleep(*pause).await;
+        }
+    }
+
+    pub(crate) async fn send_again(&self, errand: &Errand, server: &str) -> Result<()> {
+        let rows = login::Entity::find()
+            .filter(login::Column::ServerId.eq(server))
+            .filter(login::within_reach())
+            .filter(
+                Condition::any()
+                    .add(login::Column::Behind.eq(true))
+                    .add(login::Column::State.eq(login::STATE_ERROR)),
+            )
+            .order_by_asc(login::Column::Name)
+            .all(&errand.db)
+            .await?;
+        let mut silent = 0;
+        for row in rows {
+            if silent == SILENT {
+                tracing::warn!(
+                    server,
+                    "a database server stopped answering; the rest of its locks and unlocks wait for the next hour"
+                );
+                break;
+            }
+            let Err(error) = self.touch(errand, &row.id, Touch::State).await else {
+                silent = 0;
+                continue;
+            };
+            silent = if passing(&error) { silent + 1 } else { 0 };
+            tracing::warn!(
+                login = row.name.as_str(),
+                server,
+                error = error.key(),
+                detail = ?error.params().get("detail"),
+                "the server of a database user did not take its lock or unlock"
+            );
         }
         Ok(())
     }
 
-    pub(crate) async fn drop_logins(&self, ctx: &AfterContext, names: &[String]) -> Result<()> {
-        let db = ctx.db()?;
-        for user in names {
-            let tx = begin(db).await?;
-            limit::hold_name(&tx, limit::LOGIN_NAME, user).await?;
-            let taken = login::Entity::find()
-                .filter(login::Column::Name.eq(user.as_str()))
-                .one(&tx)
-                .await?;
-            if taken.as_ref().is_some_and(login::made) {
-                tracing::warn!(
-                    login = user.as_str(),
-                    "another row made a database user of this name before the drop came; it is not dropped"
-                );
-                commit(tx).await?;
+    async fn over_network(&self, errand: &Errand, id: &str) -> Result<Option<String>> {
+        let db = &errand.db;
+        let Some(row) = login::Entity::find_by_id(id).one(db).await? else {
+            return Ok(None);
+        };
+        Ok(server::Entity::find_by_id(row.server_id.as_str())
+            .one(db)
+            .await?
+            .filter(|server| server.via == VIA_NETWORK)
+            .map(|server| server.id))
+    }
+
+    fn again_later(&self, errand: &Errand, server: &str, id: &str) {
+        let Some(turn) = self.repeats.join(server, id) else {
+            return;
+        };
+        let effects = self.clone();
+        let errand = errand.clone();
+        tokio::spawn(async move { effects.repeat(&errand, turn).await });
+    }
+
+    async fn repeat(&self, errand: &Errand, mut turn: Turn) {
+        let budget = self.pauses.len();
+        while let Some(round) = turn.next() {
+            let Some(pause) = self.pauses.get(round.tries) else {
+                for id in &round.logins {
+                    turn.done(id);
+                    self.give_up(errand, id, UNREACHED).await;
+                }
                 continue;
+            };
+            tokio::time::sleep(*pause).await;
+            for id in &round.logins {
+                match self.touch(errand, id, Touch::State).await {
+                    Err(error) if passing(&error) => {
+                        if turn.missed(id, budget) {
+                            self.give_up(errand, id, error.key()).await;
+                        }
+                    }
+                    Err(error) => {
+                        turn.done(id);
+                        tracing::error!(
+                            login = id.as_str(),
+                            error = error.key(),
+                            "the repeated lock or unlock of a database user was refused"
+                        );
+                    }
+                    Ok(()) => turn.done(id),
+                }
             }
-            let dropped = self.run(ctx, &Statement::UserDrop { user }).await;
-            finish(tx, dropped).await?;
         }
+    }
+
+    async fn give_up(&self, errand: &Errand, id: &str, key: &str) {
+        if let Err(error) = self.unreached(errand, id, key).await {
+            tracing::error!(
+                login = id,
+                error = %error,
+                "the server of a database user never answered its lock or unlock and could not be marked down"
+            );
+        }
+    }
+
+    async fn unreached(&self, errand: &Errand, id: &str, key: &str) -> Result<()> {
+        let db = &errand.db;
+        let Some(row) = login::Entity::find_by_id(id).one(db).await? else {
+            return Ok(());
+        };
+        if !row.behind {
+            return Ok(());
+        }
+        server::Entity::update_many()
+            .col_expr(server::Column::State, Expr::value(server::STATE_ERROR))
+            .col_expr(server::Column::Error, Expr::value(UNREACHED))
+            .col_expr(
+                server::Column::Detail,
+                Expr::value(format!("{}: {key}", row.name)),
+            )
+            .col_expr(server::Column::CheckedAt, Expr::value(self.clock.now()))
+            .filter(server::Column::Id.eq(row.server_id.as_str()))
+            .filter(server::Column::Via.eq(VIA_NETWORK))
+            .exec(db)
+            .await?;
+        tracing::error!(
+            login = row.name.as_str(),
+            server = row.server_id.as_str(),
+            "the server of a database user never answered its lock or unlock; the server is marked down"
+        );
         Ok(())
     }
+
+    pub(crate) async fn drop_logins(&self, ctx: &AfterContext, names: &[Named]) -> Result<()> {
+        let db = ctx.db()?;
+        let mut first = None;
+        for named in names {
+            if let Err(error) = self.drop_login(ctx, db, named).await {
+                tracing::warn!(
+                    login = named.name.as_str(),
+                    server = named.server.as_str(),
+                    error = error.key(),
+                    detail = ?error.params().get("detail"),
+                    "a deleted database user was not dropped on its server"
+                );
+                first.get_or_insert(error);
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+
+    async fn drop_login(&self, ctx: &AfterContext, db: &Db, named: &Named) -> Result<()> {
+        let user = named.name.as_str();
+        let road = self.road(ctx, &named.server).await?;
+        let _lane = self.lanes.enter(&road, db).await?;
+        let tx = begin(db).await?;
+        limit::hold_name(&tx, limit::LOGIN_NAME, &named.server, user).await?;
+        let taken = login::Entity::find()
+            .filter(login::Column::ServerId.eq(named.server.as_str()))
+            .filter(login::Column::Name.eq(user))
+            .one(&tx)
+            .await?;
+        if taken.as_ref().is_some_and(login::made) {
+            tracing::warn!(
+                login = user,
+                "another row made a database user of this name before the drop came; it is not dropped"
+            );
+            return commit(tx).await;
+        }
+        let dropped = road.drop_login(user, &named.databases).await;
+        finish(tx, dropped).await
+    }
+}
+
+fn transition(previous: Option<Option<bool>>, verdict: Option<Verdict>) -> Option<bool> {
+    match (previous, verdict) {
+        (_, None) => Some(true),
+        (Some(made), Some(_)) => made,
+        (None, Some(Verdict::Unknown)) => None,
+        (None, Some(Verdict::Taken | Verdict::Refused)) => Some(false),
+    }
+}
+
+pub(crate) fn passing(error: &KeelError) -> bool {
+    error.code() == ErrorCode::Unavailable || error.key() == CLIENT_BUSY
+}
+
+fn is_refusal(error: &KeelError) -> bool {
+    !passing(error)
+        && REFUSALS
+            .iter()
+            .any(|prefix| error.key().starts_with(prefix))
+}
+
+#[derive(Serialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct DumpStatement<'a> {
+    statement: &'static str,
+    database: &'a str,
+    dest: &'a Dest,
 }
 
 struct Attached {
@@ -468,7 +1075,19 @@ impl Dumps {
             .attached
             .get()
             .ok_or_else(|| KeelError::unavailable(NOT_STARTED))?;
+        let elsewhere = database::Entity::find()
+            .filter(database::Column::ServerId.ne(LOCAL))
+            .filter(database::Column::State.eq(database::STATE_ACTIVE))
+            .count(dir.db())
+            .await?;
+        if elsewhere > 0 {
+            tracing::info!(
+                databases = elsewhere,
+                "databases on other servers are not dumped into the backup of the panel"
+            );
+        }
         let rows = database::Entity::find()
+            .filter(database::Column::ServerId.eq(LOCAL))
             .filter(database::Column::State.eq(database::STATE_ACTIVE))
             .order_by_asc(database::Column::Name)
             .all(dir.db())
@@ -481,7 +1100,8 @@ impl Dumps {
             let _: Value = host
                 .op(
                     OP,
-                    &Statement::Dump {
+                    &DumpStatement {
+                        statement: "dump",
                         database: &row.name,
                         dest: &dest,
                     },
@@ -512,14 +1132,14 @@ async fn copy(source: &Path, target: &Path) -> io::Result<()> {
     tokio::fs::copy(source, target).await.map(drop)
 }
 
-async fn begin(db: &Db) -> Result<Db> {
+pub(crate) async fn begin(db: &Db) -> Result<Db> {
     let pool = db
         .connection()
         .ok_or_else(|| KeelError::internal(MISSING).param("service", "database"))?;
     Ok(Db::from_transaction(pool.begin().await?))
 }
 
-async fn commit(tx: Db) -> Result<()> {
+pub(crate) async fn commit(tx: Db) -> Result<()> {
     match tx.into_transaction() {
         Ok(Some(transaction)) => Ok(transaction.commit().await?),
         Ok(None) => Err(KeelError::internal(MISSING).param("service", "database transaction")),
@@ -541,7 +1161,7 @@ async fn finish(tx: Db, sent: Result<()>) -> Result<()> {
     }
 }
 
-async fn granted(db: &Db, login: &str) -> Result<Vec<String>> {
+pub(crate) async fn granted(db: &Db, login: &str) -> Result<Vec<String>> {
     let ids: Vec<String> = grant::Entity::find()
         .filter(grant::Column::DatabaseUserId.eq(login))
         .all(db)
@@ -562,14 +1182,6 @@ async fn granted(db: &Db, login: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-fn refusal(key: &str, bare: bool) -> Option<bool> {
-    match key {
-        HOST_EXISTS => Some(true),
-        HOST_POLICY => Some(bare),
-        _ => None,
-    }
-}
-
 fn outcome(
     result: &Result<()>,
     active: &'static str,
@@ -586,17 +1198,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exists_is_a_taken_name_and_policy_only_under_bare_names() {
-        assert_eq!(refusal(HOST_EXISTS, false), Some(true));
-        assert_eq!(refusal(HOST_EXISTS, true), Some(true));
-        assert_eq!(refusal(HOST_POLICY, true), Some(true));
-        assert_eq!(refusal(HOST_POLICY, false), Some(false));
-        for key in [
-            "host.error.exec_failed",
-            "host.error.timeout",
-            "host.error.unreachable",
-        ] {
-            assert_eq!(refusal(key, true), None, "{key}");
+    fn a_failed_retry_says_nothing_about_the_first_attempt_and_only_a_first_refusal_gives_false() {
+        let first = None;
+        assert_eq!(transition(first, None), Some(true));
+        assert_eq!(transition(first, Some(Verdict::Refused)), Some(false));
+        assert_eq!(transition(first, Some(Verdict::Taken)), Some(false));
+        assert_eq!(transition(first, Some(Verdict::Unknown)), None);
+        for verdict in [Verdict::Refused, Verdict::Taken, Verdict::Unknown] {
+            assert_eq!(transition(Some(Some(true)), Some(verdict)), Some(true));
+            assert_eq!(transition(Some(Some(false)), Some(verdict)), Some(false));
+            assert_eq!(transition(Some(None), Some(verdict)), None);
         }
+        assert_eq!(transition(Some(Some(false)), None), Some(true));
+        assert_eq!(transition(Some(None), None), Some(true));
+    }
+
+    #[test]
+    fn an_unanswered_call_is_repeated_and_a_refusal_is_not() {
+        assert!(passing(&KeelError::unavailable("dbclient.error.connect")));
+        assert!(passing(&KeelError::conflict(CLIENT_BUSY)));
+        assert!(!passing(&KeelError::conflict("dbclient.error.exists")));
+        assert!(!passing(&KeelError::forbidden("dbclient.error.denied")));
+        assert!(is_refusal(&KeelError::forbidden("dbclient.error.denied")));
+        assert!(!is_refusal(&KeelError::conflict(CLIENT_BUSY)));
+        assert!(!is_refusal(&KeelError::internal("keel.error.internal")));
     }
 }

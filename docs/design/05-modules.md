@@ -288,7 +288,9 @@ contribution is consumed.
 - A module depends on `keel-sdk` and, optionally, on the `api` modules of the crates named in
   its `requires`. Importing anything else is an error reported by `keel-dev check`. The host
   executor is not part of the SDK: `HostExecutor` lives in `keel_host::api`, so a module that
-  manages the host names `host` in `requires` ([06-host.md](06-host.md)).
+  manages the host names `host` in `requires` ([06-host.md](06-host.md)). In the same way
+  `DbClient` lives in `keel_dbclient::api`, and a module that manages remote database servers
+  names `dbclient` ([The database client](#the-database-client)).
 - The crates the SDK surface is expressed in — `serde`, `serde_json`, `schemars`, `sea-orm`,
   `async-trait` and the migrator — are re-exported by `keel-sdk` under their own names, so one
   version of each is shared by the kernel and every module. Their derives are pointed at the
@@ -1118,6 +1120,187 @@ function attribute ([06-host.md](06-host.md)).
   that read them through the executor, as `hosting-services` does and as `host` does for
   `host.cpu.busy`, `host.memory.used` and `host.disk.used` ([06-host.md](06-host.md)).
 
+## The database client
+
+`keel-dbclient`, a library of L4 like `keel-host`, is the module `dbclient`. It has no functions,
+tables or migrations; it provides the service `DbClient` of `keel_dbclient::api` and the
+dictionaries of its errors, and a bundle whose modules manage remote PostgreSQL, MariaDB or MySQL
+servers names it the way it names `host`. Every statement is built inside the crate: a caller
+passes a `Server` and names, never SQL text.
+
+A `Server` holds the kind, the host, the port, the login, a `Password` that never prints in
+`Debug` and is wiped when dropped, the maintenance database of PostgreSQL and the TLS mode:
+
+- `Verify` checks the chain and the host name. The chain ends at the pasted CA or at the bundled
+  web roots; the driver trusts the web roots next to a pasted CA, so a public certificate for the
+  same name passes as well. A chain without its name is never accepted.
+- `Off` is accepted only when every address of the host is private or loopback, an IPv4-mapped
+  IPv6 address judged as its IPv4 one; the client connects to the checked addresses, never to a
+  fresh resolution of the name.
+
+In both modes the name is resolved first, and a host with a link-local, unspecified, multicast or
+broadcast address is refused; loopback stays allowed. `Verify` hands the name to the driver, which
+checks the certificate against it and resolves it once more, so a name that changes its answer
+between the two lookups is the one gap left, and only an administrator enters the name. An error
+of the protocol, of the connection or of TLS carries a fixed text of the client, never bytes,
+lengths or names that came from the other side.
+
+The service offers `probe` (the flavor, the version, the login, whether it creates databases and
+logins, whether it is a superuser, the minimum: PostgreSQL 14, MariaDB 10.6, MySQL 8.0,
+`public_schema_open`, and `identity`: `system_identifier` of PostgreSQL from `pg_control_system()`,
+`@@server_uid` of MariaDB, `@@server_uuid` of MySQL, or none where the server does not tell, so
+that one server under two addresses and the panel's own server can be recognised; it needs no right
+beyond signing in, and on PostgreSQL a server that revoked the function from PUBLIC answers none;
+and `agent_journal`, whether a MariaDB holds the schema `keel_agent` in which a host agent keeps
+what it made, which the list of databases also reports as reserved);
+the lists of databases, logins and sizes; creating and dropping a
+database; creating a login, changing its password, locking, unlocking and dropping it; setting
+the client addresses of a MariaDB login; what a login owns; and setting or revoking the rights of
+a login on a database. Rights are the flags read, write and change, and a call describes the
+desired state: repeating it changes nothing, and a cleared flag takes the right away on existing
+and future objects.
+
+- On PostgreSQL a database is created with an owner role `<db>_owner` that cannot log in, whose
+  member the panel's login becomes (`WITH INHERIT TRUE, SET TRUE` from PostgreSQL 16). The
+  transaction that creates the role also marks it with `COMMENT ON ROLE`, saying that the panel is
+  creating that database. The database is created with `ALLOW_CONNECTIONS false`; then, in one
+  transaction, as the owner role `REVOKE ALL ON DATABASE ... FROM PUBLIC` and `ALTER DATABASE ...
+  ALLOW_CONNECTIONS true`, so nobody enters before PUBLIC is gone, and as the panel's login the
+  mark comes off. A create interrupted at any point is finished by a repeat, which goes on only
+  from a role that carries the mark for that database, cannot log in, is not privileged, holds no
+  rights, has no member but the panel's login and owns nothing but that database; a role or a
+  database without the mark is `dbclient.error.exists`, so a database an administrator closed on
+  purpose is never reopened. Setting rights on a database with its own owner role repeats the
+  revoke from PUBLIC. Read and write are grants on every table, sequence and routine of `public`
+  and of the schemas the owner role holds, repeated as `ALTER DEFAULT PRIVILEGES FOR ROLE
+  <db>_owner`; each call first takes back every right of the owner role on those schemas and
+  objects, `TRIGGER`, `REFERENCES` and `MAINTAIN` included, and grants anew in the same
+  transaction, so other sessions never see the login without its access. Change is membership in
+  the owner role and is refused on a database whose owner is not a role the panel made. Setting rights at any level
+  also runs `ALTER DEFAULT PRIVILEGES FOR ROLE <db>_owner REVOKE ALL ON TABLES, SEQUENCES,
+  ROUTINES, TYPES, SCHEMAS FROM <login>` without `IN SCHEMA`, so a default a changer gave for the
+  whole database goes with the right and does not keep the login from being dropped.
+- A PostgreSQL database is dropped with the owner role the caller expects: it is refused when
+  the real owner differs. `DROP DATABASE ... WITH (FORCE)` ends the sessions, then the owner role
+  goes. When the database is already gone, a leftover `<db>_owner` is dropped all the same. When
+  the role still owns something, can log in, is privileged or refuses to go, the answer says
+  `owner_left` with the reason, and the database is gone. `42501` from the drop becomes
+  `dbclient.error.busy` only when the sessions are what blocks it: the client asks the server
+  whether the owner is its own role and whether sessions of others are open, since the text of
+  the error is translated and `lc_messages` is for superusers alone. A login is dropped only when
+  it owns nothing and holds no rights. A PostgreSQL login has no client addresses: a call that
+  names any is refused with `dbclient.error.unsupported`. On PostgreSQL 14 PUBLIC keeps `CREATE`
+  on the schema `public` of every new database: the schema belongs to the bootstrap superuser,
+  and a login without superuser cannot revoke it. `Probe::public_schema_open` says so, and the
+  server form warns.
+- On MariaDB and MySQL rights are `GRANT ... ON db.*` to `'login'@'host'` for every host of the
+  list, with `_` and `%` of the name escaped, and are revoked from the hosts that left the list.
+  `DELETE HISTORY` is taken back on MariaDB together with the other rights where an account holds
+  it; the service needs that right itself to take it back, and without it the call fails with
+  `dbclient.error.denied`.
+- Rights outlive a database on MariaDB and MySQL: `DROP DATABASE` leaves the rows of `mysql.db`,
+  `tables_priv`, `columns_priv` and `procs_priv`. Dropping a database therefore revokes every
+  right stored under its name, raw or escaped, on the database, its tables, columns and routines,
+  from accounts and roles alike, even when the schema is already gone; a revoke that fails is an
+  error, not a warning, and a repeated drop finishes the work. A raw name is a pattern (`a_b`
+  covers `a-b`), so a row stored under the raw name that also covers another existing database is
+  left and named in `dbclient.error.rights_left`. The rights of a row of `mysql.db` are its
+  columns `*_priv`, read from `information_schema.columns` once per session, so a right the client
+  does not know by name, such as `SHOW CREATE ROUTINE` of MariaDB 11.3, is still counted and
+  revoked. Creating a database is refused
+  with `dbclient.error.rights_left` while any account other than the reserved ones holds a right
+  on the name, a database pattern that matches it included, so no path creates a database that
+  somebody already has rights on.
+- Setting the client addresses of a MariaDB login creates the missing accounts with the
+  authentication plugin and the stored hash of the existing ones (`mysql_native_password` or
+  `ed25519`), so no password is asked; carries the lock and the rights on databases over to them;
+  and only then drops the accounts that left the list, so a failure never leaves the login
+  without an address, and a failure while copying drops what it created. It is refused for an
+  empty list, when the existing accounts differ in password, lock or rights, when one holds
+  rights the panel does not give (server-wide, on tables, columns or routines, proxies, roles,
+  the grant option, a right on a database beyond read, write and change, a database pattern), and
+  when an account to drop is the definer of an object.
+  The copy is also refused with `dbclient.error.unsupported`, naming the setting, when an
+  account carries anything it would lose: `REQUIRE`, a resource limit, `PASSWORD EXPIRE` or a
+  password lifetime, a default role, a second authentication method, or any setting the client
+  does not know. The hash is a secret like a password. MySQL keeps `caching_sha2_password`
+  secrets that are not copied, so there and on PostgreSQL the operation is not supported. The
+  service needs no right beyond those of the form: `CREATE USER` and `SELECT` on `*.*` read and
+  write the accounts.
+- Setting the addresses is several statements. When it is interrupted between them, the way back
+  is to set the rights of the login on each of its databases again, which grants them on every
+  address of the list, and then to set the addresses again. Creating a login creates all its
+  addresses in one `CREATE USER`; MariaDB does not make that statement atomic, so on a failure
+  the client drops the accounts that carry the hash it just set.
+- On MariaDB a password goes to the server as a hash the client computes, `IDENTIFIED VIA
+  mysql_native_password USING '*...'`, so the password itself never reaches a statement or the
+  general log. Two exceptions send the password in plain `IDENTIFIED BY`: MariaDB with
+  `strict_password_validation` and an active password validation plugin, which cannot check a
+  hash and refuses it; and MySQL, whose default plugin keeps a salted secret the client does not
+  compute.
+- Locking a login stops new sessions; sessions already open run on.
+
+The boundaries hold whatever the caller asks. Reserved databases and roles (`postgres`, `template0`,
+`template1`, `keel`, the maintenance database, the `pg_` roles; `mysql`, `information_schema`,
+`performance_schema`, `sys`, `root`, `mariadb.sys`, `debian-sys-maint`, compared without case),
+superusers and privileged accounts, owner roles and the panel's own login are refused for every
+change. A privileged account is, on PostgreSQL, a role with superuser, `CREATEROLE`, `CREATEDB`,
+`BYPASSRLS` or `REPLICATION`, or a member, directly or not, of any `pg_*` role; on MariaDB and
+MySQL, an account with any server-wide right beyond `USAGE`, any right on `mysql`, `sys`,
+`performance_schema` or `information_schema` (a pattern that matches them included), a role or a
+proxy right. Changing a password, locking, unlocking, setting the addresses and dropping refuse such
+an account, and the list of logins marks it reserved, by the same check. Names are `[a-z0-9_-]`: at
+most 63 characters on PostgreSQL, 57 for a database so that `<db>_owner` fits; 64 for a MariaDB
+database, 32 for a MySQL login and 80 for a MariaDB one; they are quoted as identifiers all the
+same. A client host is `%`, an IP address, an IPv4 subnet or a host name.
+
+A password or a copied hash never reaches an error, a log, a trace or `Debug`: the server text
+of a statement that carried one is withheld, statement logging of the driver is off, and
+PostgreSQL receives a SCRAM-SHA-256 verifier instead of the password. The client refuses to
+connect while `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` or `PGOPTIONS` is set, since the driver
+would read them. A connection waits 5 seconds.
+
+A PostgreSQL session fixes in its startup options, which outrank `ALTER DATABASE ... SET`, every
+setting the owner of a database could put there to change the meaning of the client's
+statements: `role` is `none`, `default_transaction_read_only` and
+`default_transaction_deferrable` are off, `default_transaction_isolation` is `read committed`,
+`search_path` is `pg_catalog`, `standard_conforming_strings` is on, `exit_on_error` and
+`transform_null_equals` are off, `local_preload_libraries` is empty, and the timeouts below are
+set; on PostgreSQL 17 `transaction_timeout` is cleared right after. The session then checks that
+`current_user` is `session_user` and refuses to go on otherwise. Settings that only shape text or
+plans are left alone: the client reads typed values and creates no tables or routines. On
+MariaDB and MySQL the session drops `NO_BACKSLASH_ESCAPES` from its SQL mode, and on MariaDB adds
+`NO_AUTO_CREATE_USER`, so a grant never creates an account; MySQL 8 has no such mode and never
+creates one. A session that does not end up in that mode refuses to go on.
+
+A statement waits 10 seconds (`statement_timeout` and `lock_timeout`; `max_statement_time` or
+`max_execution_time` with `lock_wait_timeout`), and an operation 60; creating and dropping a
+database and setting rights, whose statements may copy, wait for a checkpoint or touch every object
+of a database, get 600 seconds per statement and 660 per operation, while waiting for a lock stays
+at 10. MariaDB applies `max_statement_time` to DDL as well: `ALTER TABLE` and `DROP DATABASE` are
+interrupted with error 1969, and an interrupted `DROP DATABASE` stopped while it took its locks,
+before any table went; MySQL applies `max_execution_time` to `SELECT` alone. At most four
+connections per server run at once. Changes to one server run one at a time under a lock of the
+client, while reads run beside them. A change waits for the lock up to 30 seconds and then fails
+with `dbclient.error.busy`; the wait does not count against its own limit. The panel is one process,
+and every change goes through its one client, so no lock on the server is needed. A server is one
+entry whatever the spelling of its address (`::1` and `0:0:0:0:0:0:0:1` are one), and the entry goes
+away when no operation holds it. An operation runs in its own task, so a caller that goes away does
+not cut it short. One that runs out of time answers at once, and if it was a change, the lock stays
+held until every session it opened is ended on the server (`pg_terminate_backend`, `KILL CONNECTION`
+of the service's own thread) and is seen gone. Before ending a MariaDB or MySQL thread the client
+checks in `information_schema.processlist` that it is the same session: the panel's login, and a
+`TIME` no shorter than the client's own count since it sent the session's last statement, less a
+second; a thread that does not match is not ended. If ending fails, the lock is held for the
+operation's whole limit, so no second change runs beside a statement that may still run. A server
+error becomes a `dbclient.error.*` key with a clipped detail. A connection that breaks after a
+session of the operation was open answers `dbclient.error.lost` rather than
+`dbclient.error.connect`, so the caller knows a statement may have reached the server. The
+`detail` of every error is cut at
+2000 characters on a character boundary and may name databases, logins and hosts of the server, so
+only administrators may see it. A list is read as a stream and fails past 100 000
+rows; every string of the server that goes into an answer, the version included, is clipped.
+
 ## The panel bundle
 
 KeelPanel, the product `panel`, arrived with M5 as `products/panel` and its module crates under
@@ -1136,7 +1319,7 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 | `hosting-users` | `hosting` | `panel.users` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which, and `HostingHomes` makes a directory in a home for them (see below); `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` (see below); `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the row action "Sign in as the user" (`auth.su`, first in the row, shown by the row flag `canEnter`); the file manager's `hosting.file.*` |
 | `hosting-web` | `hosting_site` | `panel.web` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the document root and the first page of a new site (see below); the limit `hosting.site.max`; the problem `hosting.site.outdated`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats` |
 | `hosting-ssl` | `hosting_certificate` | `panel.web` | one certificate per site, issued over ACME HTTP-01 or uploaded, renewed thirty days before expiry, the problem `hosting.certificate.expiring` fourteen days before |
-| `hosting-db` | `hosting_database` | `panel.databases` | MariaDB databases, users and grants per account, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps` |
+| `hosting-db` | `hosting_database` | `panel.databases` | databases, users and grants per account on the local MariaDB and on the database servers, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the database servers of `hosting_database_server`, the local one reached through the agent and the remote ones through `DbClient`, which makes it require `dbclient` and `notify`; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps`; the problem `hosting.database.server.down`; taking over databases already on a server and releasing them; the hourly job `hosting_database.sizes`, which makes it require `cron` |
 | `hosting-mail` | `hosting_mail` | `panel.mail` | mail domains and mailboxes of one system user `vmail`, rendered into the postfix maps and the dovecot passwd-file; MX and SPF through `DnsProvider::add_records`; the backup source `hosting_mail.maildirs` |
 | `hosting-ftp` | `hosting_ftp` | `panel.ftp` | FTP accounts per site, chrooted under the site's document root through vsftpd and PAM, the login as typed under bare names and `hp_<name>` on a strict host; the limit `hosting.ftp.max` |
 | `hosting-backup` | `hosting_backup` | `panel.backup` | per-site archives of the document root, the databases of the site's user and the mailboxes of the site's mail domain, with a schedule per site and retention |
@@ -1165,6 +1348,185 @@ the site `active` even if its root is still missing.
 
 A site restored from a backup gets the files of the archive over the page: an `index.html` of the
 archive replaces it, and the page stays when the archive has none.
+
+**Database servers.** Every database and database user of `hosting-db` belongs to a row of
+`hosting_database_server` by `server_id`. The migration that brought the table inserts the row
+`local`, the MariaDB of the host reached through the agent, and gives every row that was there the
+server `local`; a name stays unique across the panel as well as on its server, so a binary of the
+previous version keeps writing. The functions `hosting.database.server.{list,get,create,edit,check,delete}`
+are `Level::Admin`; `hosting.database.server.options` gives the id and the name of every server to
+whoever may create databases. Create, edit and check ask the server in a `before` hook on the
+pool, so no transaction is open while the panel waits on another server; the hook has four
+seconds of the five a hook may take, puts its findings into a parameter the schema hides, and the
+handler refuses to run without them or when they were found for another address. A server that
+cannot be reached, refuses the login, runs a version below the minimum or lets the login create
+neither databases nor logins is not saved, and the refusal stands at its field. The password is
+sealed with `SecretCipher` and sent to the address it was typed for: an edit that changes the
+address, the port, the login or the encryption without the password is refused before any
+connection, and an empty password keeps the sealed one. `Probe.identity` refuses a server added
+again under another address, naming the first; a server that reports none is kept with a note.
+The list shows what the last check found: the version, missing rights, a superuser login, an open
+`public` schema, TLS off and the panel's own PostgreSQL, whose database and role are never offered
+or changed. A check that finds the server silent sets `state = error`, which the problem source
+reports to administrators until a check finds it again. A server is deleted only while no database
+or database user of the panel is on it, a row being inserted at that moment included, and `local`
+never. A MariaDB that holds the journal of a host agent is refused at create, edit and check: its
+databases are kept by the agent of that host. An edit that finds another identity than the stored
+one is refused while databases or users of the panel are on the server, naming them: the new
+server is added, its databases taken over there and released here; with no rows the edit goes
+through and stores the new identity. On the panel's own PostgreSQL (the same identity) the role of
+the panel itself is refused as the login.
+
+**Databases already on a server.** `hosting.database.unassigned.list`, for administrators, asks
+every server, the network ones through `DbClient` and `local` through the agent's `database.list`,
+outside of any transaction, and lists the databases no row of that server names, with the owner on
+the server, the size and the encoding; reserved and system databases, templates and the database of
+the panel itself never appear (when the panel or the server cannot tell its identity, a database of
+the panel's name is hidden on every PostgreSQL), and a server that does not answer becomes a note.
+The databases of `local` are shown without "Take over": a request of the panel never writes into
+the journal of the agent. `hosting.database.adopt { server, names, owner, logins }` reads the server
+in a `before` hook within four seconds (probe, databases and, for `logins`, logins), the handler
+refuses to run without that finding, when the server row changed meanwhile or when another identity
+answered, and then only inserts rows: `origin = adopted`, `owner_role`, `encoding`, `size`,
+`state = active`, `on_host = true`. Not a statement goes to the server. A name is refused alone
+(`taken`, `own`, `gone`, `hidden` for reserved, templates and databases closed to connections,
+`name` outside `[a-z0-9_-]{1,63}`) while the others are taken; with `logins` the login that owns
+the databases joins as an adopted database user without a password, with read, write and change on
+them, unless it is the panel's own role, a superuser, reserved, unable to log in or a user of
+another account. The limits of the account do not refuse an administrator; the answer names every
+limit the account is now over. `hosting.database.release` and `hosting.database.user.release`, for
+administrators, delete adopted rows with their grants and touch no server; a row the panel made is
+refused. `hosting.database.list` shows the server with its version, the size, the number of users and
+whether the row was taken over, filters by server and sums the sizes of the page, and its note
+"Sizes as of 11:00" names the oldest measurement of the page in the time zone of the reader, with
+the day when that is not today; administrators get the button "Unassigned databases". An adopted
+login is suspended as any other: the suspension of its account locks it on its server, its open
+sessions stay, and the form that takes databases over says so.
+
+**The hourly job.** `hosting_database.sizes` takes one server at a time, and a server that fails
+does not keep the next one waiting for more than its own limits. A network server is asked by the
+code behind `hosting.database.server.check`, without a call of that function, so the audit gets no
+row per server and hour, while state, version, `checked_at` and the problem of a silent server come
+from one place. Then the job reads the databases and the sizes, fifteen seconds each; `local` is
+measured through the agent. A server that does not answer keeps the former figures with their
+moment. The databases that `hosting.database.unassigned.list` would show are counted into
+`unassigned_count` of the server row, `NULL` until the first count; taking over and releasing
+correct it after their commit, never below zero, and the next hour counts again.
+`hosting.database.unassigned.count`, for administrators, answers `{ count }`, their sum over the
+rows or `null` when nothing was counted yet, and asks no server.
+
+**A lock or an unlock that did not arrive.** What a login owes its server outlives a silent server
+and a restart of the panel in two steps. The kernel stores the state of the account in the
+transaction of the suspension or the resumption and calls the module after it, so the call of an
+administrator never waits for a row held by a slow server. The module then turns the logins and marks
+each of them `behind` in one transaction; the mark goes in the transaction that holds the row of the
+login while the server answers the lock or the unlock, so a later change of the account waits for
+that row and marks it anew. The job begins with the accounts: a login that is still `active` while its
+account is not in service, or `suspended` while it is, missed the call of the module, and is turned
+and marked there. Then, between the question to a server and the stored answer, the job sends again to
+every login that is `behind` or in `error`, on `local` too, and the account as it is while the row is
+held decides between lock and unlock.
+A server that does not answer, or answers with another identity, gets none. After three silences in a
+row the rest of its logins waits for the next hour. A refusal is an answer: it takes the mark and
+turns the login `error` with its key, and a login in `error` is tried every hour. A server in
+`hosting.database.error.lock_unreached` leaves that state with the first check that finds it well
+and none of its logins `behind`; until then "Check", an edit and the job renew what they found and
+leave the state.
+
+**Databases on a server.** Every create, drop, password, lock, unlock and right goes one road,
+chosen by the row of the server alone: the agent's `mariadb.exec` for `local`, `DbClient` for a
+row with `via = network`. Both roads keep the rules of the agent's
+([06-host.md](06-host.md#account-names-and-homes)): `on_host`, the advisory lock of the server and the
+name from the call until the answer is stored, the rows held `FOR SHARE` while a right, a password
+or a lock is on its way, and no drop while another row of the name is made. `on_host` turns `true`
+when the server made the object, and a first attempt that failed gives `false` when it proves that
+nothing was made and `NULL` otherwise. The proof is a taken name or a key of `NOTHING_MADE` in
+`road.rs`: the keys the client answers before the creating statement leaves
+(`dbclient.error.connect`, answered only while no session of the call was open, `.auth`,
+`.environment`, `.host`, `.public_address`, `.name`, `.client_host`, `.password`, `.reserved`,
+`.rights_left`) and those with which the server refuses the statement as well (`.busy`, `.denied`,
+`.unsupported`, `.not_found`), after which the client undoes what a creation of several statements
+had made. A timeout, `dbclient.error.lost` (the connection broke after a session was open), `.tls`,
+which a broken record can raise in an open session, `.server` and `.internal` prove nothing. A
+retry that fails says nothing about the first attempt and leaves `on_host` as it was, on both
+roads. A call to
+a network server holds one pool connection with its transaction for as long as the client waits:
+up to thirty seconds for the change lock of the server and up to the client's statement limit
+after it. The module lets at most `(pool - 1) / 2` such hooks run at once, so the panel keeps
+half of its pool for everything else; a hook of the local server does not count.
+
+A right is three flags, read, write and change, each completing the one before: change brings
+write and write brings read. The agent sends them with `privileges.set` and the hosts of the
+login, `DbClient` with `set_access`; the grant rows made before carry all three, and
+`databases: [id]` in a form still means all three. On PostgreSQL the panel makes each database
+with the role `<db>_owner`, kept in `owner_role`; change is refused with
+`hosting.database.error.change_owned` on a database that another role owns. A grant row keeps what
+was asked and says `pending`, `active` or `error` with the key of the refusal, so a right the
+server refused is never shown as given; "Apply again" (`hosting.database.user.apply`) sends every
+row once more, and a right whose database is not working turns `error` with
+`hosting.database.error.database_unusable` instead of staying `pending`. An edit that names
+neither `rights` nor `databases` leaves the rights as they are, and an edit of a database user
+that is not working answers `hosting.database.error.repair_first`, as "Apply again" does. A
+database user of MariaDB on a network server has the client addresses it was given, `%` only when
+typed; a change of addresses sends the rights to the old ones, moves them and sends the rights
+again; PostgreSQL takes none. The agent sets the addresses of a local login only through its
+rights, so a local login without a right on a working database refuses a change of
+addresses with `hosting.database.error.hosts_alone`, whether the edit names its rights or not.
+
+`hosting.database.create` takes a server, the hosting user, the name and, at will, a new database
+user or an existing one with its three flags. Both limits are checked under the lock of the
+account in one transaction, and one hook after the commit makes the database, then the login, then
+the right, each step writing its own state and the next starting only on success. A name is
+refused when it is a database or role of the panel itself on that server, a system name of the
+engine, or the `<x>_owner` of another row. `hosting.database.repair` and the "Retry" of a
+database user go on from the step that failed. A row in `error` with `on_host = true` whose
+creation finds the name taken becomes `active` again, a database of a network server only when the
+server still lists it under the owner role the panel expects, and a login gets its rights sent
+again; with `NULL` or `false` a taken name stays a refusal, so a retry takes over nothing the
+server did not confirm. A login that was never confirmed asks for its password once more, since the
+panel does not keep it.
+
+A deletion sends the drop only for what the server confirmed: `on_host = true`, or `NULL` in a
+working state, the rows made before the column. A row with `false` or still `pending` sends none,
+and a row with `origin = adopted` none ever, its account's removal included; a deletion of one is
+refused with `hosting.database.error.adopted` or `.user_adopted`, to be released instead. `NULL`
+in `error` sends the drop on the local server, where the journal of the agent decides
+([06-host.md](06-host.md#mariadb-names-and-the-journal)), and sends none on a network server,
+whose objects no journal of the panel marks. The drop sends the owner the panel expects, and a
+login goes only once it owns nothing on its server (`hosting.database.error.owns` lists what is
+left). A login the server no longer has counts as dropped, once the server has listed its logins
+without it: the same key `dbclient.error.not_found` also stands for a missing maintenance
+database, and that one keeps the row. On a network server the row stays until the server answers:
+the deletion turns it
+`pending` with `hosting.database.error.dropping` and `on_host = true` under its lock, so it is
+neither granted, edited nor retried, and a second deletion adds nothing; the hook drops and then
+removes the row, and a failure leaves it `error` with `on_host = true` and the key, so it can be
+deleted again. A restart in between leaves `error` through `hosting.database.error.interrupted`, and
+it can be deleted again as well.
+The removal of an account does not wait: its rows go at once and the drops follow the commit, so
+what a server keeps shows among its unassigned databases.
+
+A suspension or a resumption takes every login of the account the server may hold, whatever the
+state of its row, one being deleted included, and the account as it is when the statement leaves
+decides between lock and unlock. The lock holds the name before the row, as the drop does, so of
+the two the second starts when the first has its answer. A login still being made is locked by its
+own hook; when a restart cuts that hook or a deletion, the start of the module sends the lock to
+every login in `error` with `hosting.database.error.interrupted` whose account is not in service,
+in a task of its own, so a silent server does not hold the start, and repeats it after the pauses
+of `lock_pauses` while the agent does not answer. A row in `error` keeps its error,
+one being deleted its mark, and a definite refusal (`dbclient.error.mixed`,
+`dbclient.error.not_found`) turns a working row into `error` with its key. A network server that
+does not answer does not hold the account up: the lock is sent again after the pauses of
+`lock_pauses`, the logins of one server one after another, so the repeats of a server hold one
+place of the hooks; when the pauses of a login are spent the server turns `error` with
+`hosting.database.error.lock_unreached`, which raises its problem, and the hourly job goes on from
+there. When the database of the panel
+refuses that mark, the repeats log it and go on, and a server whose repeats end in any way, a panic
+included, is free for the next lock. A lock refuses new sessions,
+while those already open stay. Dumps, imports and the
+backups of sites cover the local server only; a backup names the databases of other servers it
+left out and why in its task. The `detail` of a client error is kept in a column apart and shown
+to administrators only; no password reaches an answer, an error, a task, the audit or a log line.
 
 `hosting.user.provision` is a reseller-level form under `keel.account.manage` that also requires
 `hosting.user.manage` before it calls anything. In the caller's transaction it calls, each through

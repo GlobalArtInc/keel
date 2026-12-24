@@ -1,0 +1,52 @@
+use keel::sdk::sea_orm;
+use keel::sdk::sea_orm::entity::prelude::*;
+
+pub(crate) const LOCAL: &str = "local";
+pub(crate) const KIND_MARIADB: &str = "mariadb";
+pub(crate) const KIND_POSTGRESQL: &str = "postgresql";
+pub(crate) const VIA_AGENT: &str = "agent";
+pub(crate) const VIA_NETWORK: &str = "network";
+pub(crate) const TLS_VERIFY: &str = "verify";
+pub(crate) const TLS_OFF: &str = "off";
+pub(crate) const STATE_CONNECTED: &str = "connected";
+pub(crate) const STATE_ERROR: &str = "error";
+pub(crate) const UNREACHED: &str = "hosting.database.error.lock_unreached";
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+#[sea_orm(table_name = "hosting_database_server")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub via: String,
+    pub host: Option<String>,
+    pub port: Option<i32>,
+    pub login: Option<String>,
+    pub password_enc: Option<String>,
+    pub maintenance_db: Option<String>,
+    pub tls: Option<String>,
+    pub ca_pem: Option<String>,
+    pub default_hosts: Vec<String>,
+    pub identity: Option<String>,
+    pub version: Option<String>,
+    pub superuser: bool,
+    pub rights_missing: Vec<String>,
+    pub public_schema_open: bool,
+    pub state: String,
+    pub error: Option<String>,
+    pub detail: Option<String>,
+    pub checked_at: Option<DateTimeUtc>,
+    pub unassigned_count: Option<i32>,
+    pub created_at: DateTimeUtc,
+    pub updated_at: DateTimeUtc,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}
+
+pub(crate) fn unreached(row: &Model) -> bool {
+    row.state == STATE_ERROR && row.error.as_deref() == Some(UNREACHED)
+}

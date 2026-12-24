@@ -135,8 +135,8 @@ loaded, the kernel never connects to the agent and the privileged unit serves th
 alone. What proves the kernel clean is the cargo graph (`hack/check-deps.sh`) and the CI
 composition of the kernel without `keel-host`, not the absence of the agent from a shipped binary.
 The root boundary and the agent are described in [06-host.md](06-host.md). The other shared
-libraries, `keel-host-agent`, `keel-storage` and `keel-client`, follow the same rule: the kernel
-never imports them. `keel-client`, the Rust client of the wire contract, depends on `keel-types`
+libraries, `keel-host-agent`, `keel-storage`, `keel-client` and `keel-dbclient`, follow the same
+rule: the kernel never imports them. `keel-client`, the Rust client of the wire contract, depends on `keel-types`
 alone among the workspace crates and the SDK does not import it either; `keel-conformance` is a
 client on it, and a product module crate may depend on it as on `keel-host`, as `dns-peer` does to
 reach a neighbouring installation ([05-modules.md](05-modules.md)); `hack/check-deps.sh` holds the
@@ -177,7 +177,7 @@ The kernel imports neither `keel-system` nor `keel-host`.
 | L1 Kernel | `keel-types`, `keel-kernel` | passwords and sessions, tasks, notifications, updates, plugins, any OS operation, minijinja, gRPC, Kafka, knowledge of a "node", a "service" or a "tariff" |
 | L2 SDK | `keel-sdk` (plus the hidden `keel_sdk::system` for system modules), `keel-testkit`, which a module's tests see as part of the SDK although it links `keel-kernel` to boot the module in process | implementations: the SDK knows nothing about axum, the Postgres pool or cookies |
 | L3 System modules | `keel-system`: one crate, one cargo feature per module; depends only on `keel-sdk` | OS operations (`update` talks to the root unit, not to `keel-host`) |
-| L4 Libraries | `keel-host`, `keel-host-agent`, `keel-storage`, `keel-client` | knowledge of nginx or bind as such; templates are brought by the product |
+| L4 Libraries | `keel-host`, `keel-host-agent`, `keel-storage`, `keel-client`, `keel-dbclient` | knowledge of nginx or bind as such; templates are brought by the product |
 | L5 Products | `products/demo`, `products/dns`, `products/panel` (bundles and their module crates); `bin/keel` (the composition) | own transports, own auth, own error format, own updates; users outside `keel_principal`; a process, a database, a session or an account tree of their own |
 | L6 Frontend | `@globalart/keel` (entry points), `frontend/apps/shell` (the one shell application) | the design system (external phoenix-ui); runtime loading of UI plugins |
 | L7 Tools | `keel-dev` (`types`, `descriptors dump \| diff \| check`, `views share`, `openapi`, `i18n extract \| missing \| pull`), `keel-conformance`, `keel-release` (`keygen`, `sign`, `verify`), `hack/` | not part of the `keel` binary |
@@ -235,6 +235,7 @@ lists them with the product they belong to, not as a fixed path.
 | `crates/system` | `keel-system`: system modules, one cargo feature per module |
 | `crates/host` | `keel-host`: `HostExecutor` client and the `host` module |
 | `crates/host-agent` | `keel-host-agent`: the agent side, run as the `privileged` subcommand |
+| `crates/dbclient` | `keel-dbclient`: the `DbClient` service for remote PostgreSQL, MariaDB and MySQL servers and the `dbclient` module ([05-modules.md](05-modules.md)) |
 | `crates/release` | `keel-release`: the release manifest, its Ed25519 signature and the verifier the root side and the facade share, the bin `keel-release` (`keygen`, `sign`, `refresh`, `verify`), the public release keys under `keys/` and `channel.json` with the `contract` and `min_upgrade_from` of the next release; from M4 |
 | `crates/storage` | `keel-storage`: the S3 backup target and the encryption of remote archives, not built yet; the installation backup and the site archives of `panel` are written to local directories without it |
 | `crates/client` | `keel-client`: the Rust client of the wire contract, for a peer installation and the conformance suite: typed calls, credentials, on-behalf, keyed retries, a pinned certificate or the system roots, the pull feed as a stream; depends on `keel-types` alone; from M6 |

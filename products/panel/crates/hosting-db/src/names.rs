@@ -1,6 +1,8 @@
 use keel::prelude::*;
 use keel_hosting_users::api::{HostNaming, HostingUser, HostingUsers};
 
+use crate::place::Place;
+
 pub(crate) const NAME: &str = r"^[a-z][a-z0-9_-]{0,63}$";
 pub(crate) const NAME_MAX: u32 = 64;
 pub(crate) const OWNER: &str = r"^[0-9A-Za-z_-]{1,32}$";
@@ -71,13 +73,14 @@ async fn picked<P>(call: &Call<P>, value: &str) -> Result<HostingUser> {
     })
 }
 
-pub(crate) async fn owner_of<P>(
+pub(crate) async fn owner_on<P>(
     call: &Call<P>,
     name: &str,
     owner: Option<&str>,
     bare_max: usize,
+    place: &Place,
 ) -> Result<HostingUser> {
-    let owner = named_owner(call, name, owner, bare_max).await?;
+    let owner = named_owner(call, name, owner, bare_max, place.remote()).await?;
     if owner.home.is_none() {
         return Err(KeelError::conflict(OWNER_UNREADY)
             .field("owner")
@@ -91,13 +94,14 @@ async fn named_owner<P>(
     name: &str,
     owner: Option<&str>,
     bare_max: usize,
+    remote: bool,
 ) -> Result<HostingUser> {
     let naming = call.require::<dyn HostNaming>()?.naming().await;
     let chosen = match owner {
         Some(value) => Some(picked(call, value).await?),
         None => None,
     };
-    if naming.is_bare() {
+    if remote || naming.is_bare() {
         if !bare_name(name, bare_max) {
             return Err(KeelError::validation(NAME_ERROR)
                 .field("name")

@@ -1,0 +1,29 @@
+{
+  "dbclient": {
+    "error": {
+      "auth": "The database server refused the login and password: {detail}",
+      "busy": "The object on the database server is in use: {detail}",
+      "client_host": "The client address of the login is not acceptable: {detail}",
+      "connect": "The database server cannot be reached: {detail}",
+      "denied": "The login of the panel on the database server lacks the rights for this: {detail}",
+      "environment": "The environment of the panel would change connections to database servers: {detail}",
+      "exists": "This already exists on the database server: {detail}",
+      "host": "The address of the database server is not acceptable: {detail}",
+      "internal": "The database client failed: {detail}",
+      "lost": "The connection to the database server broke while a statement was on its way, so the server may have carried it out: {detail}",
+      "mixed": "The addresses of the login differ, so they cannot be copied: {detail}",
+      "name": "The name is not acceptable: {detail}",
+      "not_found": "The database server has no such object: {detail}",
+      "owner": "The owner of the database does not allow this: {detail}",
+      "owns": "The login still owns objects on the database server: {detail}",
+      "password": "The password is not acceptable: {detail}",
+      "public_address": "Without TLS the panel connects only to private and loopback addresses: {detail}",
+      "reserved": "The panel never changes this object on the database server: {detail}",
+      "rights_left": "The login still holds rights the panel did not give: {detail}",
+      "server": "The database server refused the request: {detail}",
+      "timeout": "The database server did not answer in time: {detail}",
+      "tls": "The TLS connection to the database server failed: {detail}",
+      "unsupported": "This database server or connection setting is not supported: {detail}"
+    }
+  }
+}

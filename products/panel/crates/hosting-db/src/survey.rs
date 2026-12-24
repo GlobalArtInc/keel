@@ -1,0 +1,74 @@
+use std::future::Future;
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::tokio;
+use keel_dbclient::api::Database;
+use keel_host::api::{HostExecutor, Origin};
+
+const OP: &str = "mariadb.exec";
+const SLOW: &str = "hosting.database.server.error.slow";
+
+#[derive(Debug, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct AgentList {
+    pub(crate) databases: Vec<AgentDatabase>,
+    pub(crate) unassigned: Vec<AgentDatabase>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct AgentDatabase {
+    pub(crate) name: String,
+    pub(crate) bytes: u64,
+    #[serde(default)]
+    pub(crate) present: Option<bool>,
+}
+
+impl AgentList {
+    pub(crate) fn outside(self) -> Vec<Database> {
+        self.unassigned
+            .into_iter()
+            .map(|database| Database {
+                name: database.name,
+                owner: None,
+                encoding: None,
+                size_bytes: Some(database.bytes),
+                accepts_connections: true,
+                reserved: false,
+            })
+            .collect()
+    }
+}
+
+pub(crate) async fn agent_list(host: &dyn HostExecutor, origin: Origin) -> Result<AgentList> {
+    host.on(origin)
+        .op(OP, &json!({ "statement": "database.list" }))
+        .await
+}
+
+pub(crate) async fn bounded<T>(wait: Duration, work: impl Future<Output = Result<T>>) -> Result<T> {
+    match tokio::time::timeout(wait, work).await {
+        Ok(done) => done,
+        Err(_) => Err(KeelError::unavailable(SLOW).field("host").param(
+            "detail",
+            format!("no answer within {} seconds", wait.as_secs()),
+        )),
+    }
+}
+
+pub(crate) fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+pub(crate) fn detail_of(error: &KeelError) -> String {
+    error
+        .params()
+        .get("detail")
+        .and_then(Value::as_str)
+        .map_or_else(|| error.key().to_owned(), str::to_owned)
+}

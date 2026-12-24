@@ -682,7 +682,7 @@ async fn a_login_made_while_its_database_changes_hands_gets_no_right_on_the_new_
     eventually("a later grant reaches the agent", async || {
         site.calls()
             .iter()
-            .any(|line| line.starts_with("GRANT ALL ") && line.contains("`zzz`"))
+            .any(|line| line.starts_with("GRANT SELECT, ") && line.contains("`zzz`"))
     })
     .await;
 
@@ -690,7 +690,7 @@ async fn a_login_made_while_its_database_changes_hands_gets_no_right_on_the_new_
         .calls()
         .into_iter()
         .filter(|line| {
-            line.starts_with("GRANT ALL ")
+            line.starts_with("GRANT SELECT, ")
                 && (line.contains("`shared`") || line.contains("`again`"))
         })
         .collect();
@@ -708,7 +708,7 @@ async fn a_login_made_while_its_database_changes_hands_gets_no_right_on_the_new_
 
 #[tokio::test]
 async fn the_drop_of_a_row_never_made_spares_the_database_another_account_made_under_its_name() {
-    const HELD: &str = "SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND classid::bigint = (hashtextextended('hosting_database.database:orphan', 0) >> 32) & 4294967295 AND objid::bigint = hashtextextended('hosting_database.database:orphan', 0) & 4294967295";
+    const HELD: &str = "SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND classid::bigint = (hashtextextended('hosting_database.database:local:orphan', 0) >> 32) & 4294967295 AND objid::bigint = hashtextextended('hosting_database.database:local:orphan', 0) & 4294967295";
     let site = Site::new();
     let harness = composed_bare(&site).boot().await;
     let (a1, a2) = (

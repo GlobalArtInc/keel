@@ -85,7 +85,7 @@ jobs:
       - name: The committed dictionaries match the translation projects
         run: |
           cargo run -p keel-dev -- i18n pull --out .
-          git diff --exit-code -- crates/kernel/i18n crates/host/i18n crates/system/i18n products/demo/i18n \
+          git diff --exit-code -- crates/kernel/i18n crates/host/i18n crates/dbclient/i18n crates/system/i18n products/demo/i18n \
             products/dns/i18n products/dns/crates/dns-zones/i18n products/dns/crates/dns-records/i18n products/dns/crates/dns-templates/i18n \
             products/panel/i18n products/panel/crates/hosting-users/i18n products/panel/crates/hosting-web/i18n products/panel/crates/hosting-db/i18n \
             products/panel/crates/hosting-mail/i18n products/panel/crates/hosting-ftp/i18n products/panel/crates/hosting-backup/i18n \

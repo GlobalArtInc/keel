@@ -34,7 +34,7 @@ const JOURNAL: [&str; 15] = [
 const PASSWORD: &str = "it's a \"pass\\word\"";
 const WAITING: &str = "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple')";
 
-fn statements(site: &Site) -> Vec<String> {
+pub(crate) fn statements(site: &Site) -> Vec<String> {
     site.calls()
         .into_iter()
         .filter(|line| line == CLIENT || line.starts_with(|c: char| c.is_ascii_uppercase()))
@@ -61,6 +61,65 @@ fn journaled(statement: &str, journal: &str) -> Vec<String> {
             "DELIMITER ;",
         ])
         .map(str::to_owned)
+        .collect()
+}
+
+const EVERY_RIGHT: &str = "SELECT, SHOW VIEW, INSERT, UPDATE, DELETE, LOCK TABLES, CREATE TEMPORARY TABLES, EXECUTE, CREATE, ALTER, DROP, INDEX, REFERENCES, CREATE VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER";
+
+fn privileges(user: &str, database: &str, scope: &str, granted: Option<&str>) -> Vec<String> {
+    let owned = |kind: &str, name: &str| {
+        format!("SELECT 1 FROM `keel_agent`.`owned` WHERE `kind` = '{kind}' AND `name` = '{name}'")
+    };
+    let stranger = |table: &str| {
+        format!(
+            "EXISTS (SELECT 1 FROM `mysql`.`{table}` x WHERE x.`User` = '{user}' AND NOT EXISTS (SELECT 1 FROM `keel_agent`.`owned` o WHERE o.`kind` = 'user' AND o.`name` = x.`User` AND o.`host` = x.`Host` AND o.`product` = 'panel'))"
+        )
+    };
+    let strangers = [
+        "global_priv",
+        "db",
+        "tables_priv",
+        "columns_priv",
+        "procs_priv",
+        "proxies_priv",
+        "roles_mapping",
+    ]
+    .map(stranger)
+    .join(" OR ");
+    let login = format!("'{user}'@'localhost'");
+    let mut apply = vec![
+        "BEGIN NOT ATOMIC".to_owned(),
+        format!(
+            "IF (SELECT COUNT(*) FROM `keel_agent`.`owned` WHERE `kind` = 'user' AND `name` = '{user}' AND `product` = 'panel') <> 1 OR (SELECT COUNT(*) FROM `keel_agent`.`owned` WHERE `kind` = 'user' AND `name` = '{user}' AND `product` = 'panel' AND `host` IN ('localhost')) <> 1 THEN SIGNAL SQLSTATE 'KA001' SET MESSAGE_TEXT = 'the addresses of the login {user} changed while the agent read them'; END IF;"
+        ),
+        format!(
+            "IF NOT EXISTS ({} AND `host` = '' AND `product` = 'panel') THEN SIGNAL SQLSTATE 'KA001' SET MESSAGE_TEXT = 'the database {database} is not one the agent made for the product panel'; END IF;",
+            owned("database", database)
+        ),
+        format!(
+            "IF {strangers} THEN SIGNAL SQLSTATE 'KA001' SET MESSAGE_TEXT = 'the login {user} shares its name with accounts or privileges the agent did not make'; END IF;"
+        ),
+        format!("GRANT SELECT ON `{scope}`.* TO {login};"),
+        format!("REVOKE GRANT OPTION ON `{scope}`.* FROM {login};"),
+        format!("REVOKE ALL PRIVILEGES ON `{scope}`.* FROM {login};"),
+    ];
+    if let Some(granted) = granted {
+        apply.push(format!("GRANT {granted} ON `{scope}`.* TO {login};"));
+    }
+    apply.extend(["END//".to_owned(), "DELIMITER ;".to_owned()]);
+    [CLIENT, SESSION]
+        .into_iter()
+        .chain(JOURNAL)
+        .map(str::to_owned)
+        .chain([
+            "DELIMITER ;".to_owned(),
+            format!(
+                "SELECT 'keel-row' AS `k`, HEX(`host`) AS `h` FROM `keel_agent`.`owned` WHERE `kind` = 'user' AND `name` = '{user}' AND `product` = 'panel' ORDER BY `host`;"
+            ),
+            "SELECT 'keel-end' AS `k`;".to_owned(),
+        ])
+        .chain([CLIENT, SESSION].into_iter().chain(JOURNAL).map(str::to_owned))
+        .chain(apply)
         .collect()
 }
 
@@ -167,7 +226,12 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
             "CREATE USER 'hp_alice_app'@'localhost' IDENTIFIED BY 'it\\'s a \\\"pass\\\\word\\\"';",
             "REPLACE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) VALUES ('user', 'hp_alice_app', 'localhost', 'panel');",
         ),
-        plain(&["GRANT ALL PRIVILEGES ON `hp\\_alice\\_wp`.* TO 'hp_alice_app'@'localhost';"]),
+        privileges(
+            "hp_alice_app",
+            "hp_alice_wp",
+            "hp\\_alice\\_wp",
+            Some(EVERY_RIGHT),
+        ),
     ];
     sent(&site, &expected).await;
     let read = harness
@@ -207,11 +271,13 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
     expected.extend([
         created_database("hp_alice_blog"),
         plain(&["ALTER USER 'hp_alice_app'@'localhost' IDENTIFIED BY 'an0ther pass';"]),
-        plain(&["GRANT ALL PRIVILEGES ON `hp\\_alice\\_blog`.* TO 'hp_alice_app'@'localhost';"]),
-        plain(&[
-            "GRANT SELECT ON `hp\\_alice\\_wp`.* TO 'hp_alice_app'@'localhost';",
-            "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_wp`.* FROM 'hp_alice_app'@'localhost';",
-        ]),
+        privileges(
+            "hp_alice_app",
+            "hp_alice_blog",
+            "hp\\_alice\\_blog",
+            Some(EVERY_RIGHT),
+        ),
+        privileges("hp_alice_app", "hp_alice_wp", "hp\\_alice\\_wp", None),
     ]);
     sent(&site, &expected).await;
 
@@ -416,7 +482,7 @@ async fn a_grant_reaches_no_database_of_another_account() {
     .await;
     state_of(&harness, "hosting_database_user", &login, "active").await;
 
-    let grant = "GRANT ALL PRIVILEGES ON `hp\\_a\\_b\\_c`.* TO 'hp_a_b_x'@'localhost';";
+    let grant = format!("GRANT {EVERY_RIGHT} ON `hp\\_a\\_b\\_c`.* TO 'hp_a_b_x'@'localhost';");
     sent(
         &site,
         &[
@@ -426,10 +492,11 @@ async fn a_grant_reaches_no_database_of_another_account() {
                 "CREATE USER 'hp_a_b_x'@'localhost' IDENTIFIED BY 'long enough';",
                 "REPLACE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) VALUES ('user', 'hp_a_b_x', 'localhost', 'panel');",
             ),
-            plain(&[grant]),
+            privileges("hp_a_b_x", "hp_a_b_c", "hp\\_a\\_b\\_c", Some(EVERY_RIGHT)),
         ],
     )
     .await;
+    assert!(site.calls().contains(&grant));
     let scope = grant
         .split('`')
         .nth(1)

@@ -453,12 +453,15 @@ tells a customer which accounts the host holds; an agent that fails to answer th
 to an administrator with its detail and is the plain `keel.error.unavailable` for everybody else.
 The rows of hosting users, databases and database users carry `on_host`: `true` once the agent
 made the thing, `false` after a definite refusal (`host.error.exists`, `host.error.policy`, or
-`created: false` for a new user, in both modes), `NULL` while no answer came and in the rows made
-before the column. Only a row in `active` or `suspended` is named in a grant, as the owner of a
+`created: false` for a new user, in both modes) of the first attempt, `NULL` while no answer came
+and in the rows made before the column; a retry of `hosting-db` that fails leaves it as it was. Only
+a row in `active` or `suspended` is named in a grant, as the owner of a
 database or login, to a site, an FTP login, a backup, a dump, a restore or the file manager, and a
 row with `on_host = false` sends nothing to the agent when it is deleted, suspended or resumed,
 alone or with its account; a row in `error` with `NULL` still sends the drop, since an unanswered
-create may have made the thing. A row still `pending` sends nothing when it is deleted unless its
+create may have made the thing and the journal of the agent decides what it removes. A database
+server reached through `DbClient` has no such journal, so there a row in `error` with `NULL`
+sends no drop ([05-modules.md](05-modules.md#the-panel-bundle)). A row still `pending` sends nothing when it is deleted unless its
 create hook has already written `on_host`: the hook writes the answer only to a row that is still
 there, and when it finds none and the agent made the thing, it removes it with the ordinary
 deletion; the deletion locks its rows, so it either sees the answer or leaves the removal to the
@@ -467,7 +470,8 @@ its deletion then sends the drop. KeelPanel runs one process per installation, s
 database user still `pending` when `hosting-db` starts lost the hook that would have finished it
 with the process before: the start of the module turns every such row into `error` with
 `hosting.database.error.interrupted` and leaves `on_host` as it was, so its deletion sends the
-drop. A database user still `pending` refuses a new password and a change of its databases with
+drop, and then locks the database users among them whose account is not in service. A database user
+still `pending` refuses a new password and a change of its databases with
 `hosting.database.error.user_pending`, since its hook has read them already.
 Its `error` holds a key of the panel or of the agent, never the agent's detail. `host.error.exists`
 turns into the key that the name is taken. A refusal by policy keeps `host.error.policy` on a
@@ -485,10 +489,11 @@ deletion of a database user drops it with its rights, and the agent revokes what
 the journal hold on a database before it drops it under bare names. The deletions take these rows
 `FOR UPDATE`, so a name is not freed while a right on it is on its way, and the transaction lasts
 no longer than one call of the agent, which `timeout_seconds` of the host client bounds. A new
-password goes the same way under the row of the database user alone, and so do `user.lock` and
-`user.unlock`: a suspension or a resumption hands the ids of its rows to the hook, which sends
-`user.lock` for a row that is `suspended` when it holds it, `user.unlock` for one that is `active`
-and nothing otherwise, so a lock that reaches the agent after a resumption leaves the login open.
+password goes the same way under the row of the database user alone, and so do `user.lock`
+and `user.unlock` under its name and then its row: a suspension or a resumption hands the ids of its
+rows to the hook, which sends `user.unlock` when the account is in service while it holds the row
+and `user.lock` otherwise, so a lock that reaches the agent after a resumption leaves the login
+open. That row is held `FOR NO KEY UPDATE`, since the answer also takes its mark `behind`.
 On a strict host the agent revokes nothing when it drops a database, so a right a database user
 got while it was still being made can outlive a database deleted at that moment until the database
 user itself is deleted. A drop by name never removes what another row made under that name since:
@@ -498,9 +503,15 @@ or `hosting_database.user:` followed by the name, from its call to the agent unt
 statement. A row with `on_host = true`, or with `NULL` in `active` or `suspended`, the rows made
 before the column, means the agent made the object for that row, so the drop is not sent and a
 warning is logged; a row still `pending`, with `false` or with `NULL` in `error` does not stop it.
-The undo of a create hook whose row was deleted runs after the hook has let its lock go. A name
-lock is always the first lock of its transaction and no transaction takes two; nothing that holds
-a row or the lock of an account waits for one, so it closes no cycle with the row locks. Every
+The undo of a create hook whose row was deleted runs after the hook has let its lock go. A hook
+takes one name as the first lock of its transaction, then at most rows of that name, and never waits
+for the lock of an account or for a second name. Only `hosting.database.adopt` takes several: the
+lock of the account first, then the row of the server `FOR SHARE`, then the names of the databases
+and after them the names of the logins, each group in ascending order, and the row of a login under
+its name. No cycle closes: two adoptions meet their names in the same order, a hook that holds a name
+the adoption waits for needs nothing the adoption holds, since the names are taken before the rows
+they stand for, and whoever else takes the lock of an account, the forms, a suspension, a resumption
+and the end of a create hook, waits for no name while holding it. Every
 path takes the rows of databases before the rows of database users, the databases in the order
 of their names: the forms of a database user lock the databases they grant `FOR SHARE` before the
 foreign keys of the new grant rows reach the database user, and the removal of an account locks
@@ -523,6 +534,11 @@ A database or database user names its hosting user in the field `owner`, checked
 caller's accounts on the server, its limit counted on that user's account; FTP logins carry no
 prefix. The rows made before keep their names, homes and owners, which the panel reads from its
 tables and never recomputes.
+The same locks, row holds and `on_host` answers guard a database server reached through
+`DbClient`, where the hook holds its transaction while the client waits on the server; the road
+and its limits are in [05-modules.md](05-modules.md#the-panel-bundle). The agent sends a right as
+`privileges.set` with the three flags of the grant row and the addresses of the login, not as a
+`grant` of everything.
 
 ### MariaDB names and the journal
 

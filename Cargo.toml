@@ -12,6 +12,7 @@ repository = "https://github.com/GlobalArtInc/keel"
 [workspace.dependencies]
 keel = { path = "crates/keel" }
 keel-client = { path = "crates/client" }
+keel-dbclient = { path = "crates/dbclient" }
 keel-demo = { path = "products/demo" }
 keel-dns = { path = "products/dns" }
 keel-dns-local = { path = "products/panel/crates/dns-local" }
@@ -87,6 +88,8 @@ sha-crypt = { version = "0.6", default-features = false, features = ["alloc", "p
 sha1 = "0.11"
 sha2 = "0.11"
 similar = "2"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "mysql"] }
+stringprep = "0.1"
 subtle = "2"
 tar = "0.4"
 tempfile = "3"
@@ -101,6 +104,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 ulid = { version = "3", features = ["serde"] }
 x509-parser = { version = "0.18", default-features = false }
+zeroize = "1"
 zstd = "0.14"
 
 [profile.dev]

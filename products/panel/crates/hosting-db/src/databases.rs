@@ -1,14 +1,25 @@
+use std::collections::BTreeSet;
+
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, SqlErr,
 };
 
+use crate::grant::completed;
 use crate::host::{Effects, Gone};
-use crate::names::{DATABASE_MAX, NAME, NAME_MAX, OWNER, owner_of};
+use crate::listing::{Listed, Listing};
+use crate::logins::{self, Asked, Fresh};
+use crate::names::{DATABASE_MAX, NAME, NAME_MAX, OWNER, owner_on};
+use crate::place::Place;
+use crate::release::RELEASE;
+use crate::road::Engine;
+use crate::server::{self, LOCAL, VIA_NETWORK};
+use crate::unassigned::LIST as UNASSIGNED;
 use crate::{FEATURE, database, grant, limit, login};
 
 pub(crate) const READ: &str = "hosting.database.read";
@@ -16,10 +27,35 @@ pub(crate) const MANAGE: &str = "hosting.database.manage";
 const LIST: &str = "hosting.database.list";
 pub(crate) const CREATE: &str = "hosting.database.create";
 const DELETE: &str = "hosting.database.delete";
+const REPAIR: &str = "hosting.database.repair";
 pub(crate) const OPTIONS: &str = "hosting.database.options";
 pub(crate) const USERS: &str = "hosting.user.options";
+pub(crate) const SERVERS: &str = "hosting.database.server.options";
 const MAX_OPTIONS: u32 = 100;
 const EXISTS: &str = "hosting.database.error.exists";
+const ADOPTED: &str = "hosting.database.error.adopted";
+const NOT_FAILED: &str = "hosting.database.error.not_failed";
+pub(crate) const NOT_ADMIN: &str = "$principal.level in ['guest', 'service', 'user', 'reseller']";
+const SCOPE_SERVER: &str = "server";
+const CHANGE: &str = "change";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(crate = "keel::sdk::schemars")]
+enum WithUser {
+    #[default]
+    None,
+    New,
+    Existing,
+}
+
+fn local() -> String {
+    LOCAL.to_owned()
+}
+
+pub(crate) fn yes() -> bool {
+    true
+}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -30,6 +66,29 @@ struct DatabaseCreate {
     #[serde(default)]
     #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS })))]
     owner: Option<String>,
+    #[serde(default = "local")]
+    #[schemars(extend("x-keel" = json!({ "options": SERVERS })))]
+    server: String,
+    #[serde(default)]
+    access: WithUser,
+    #[serde(default)]
+    #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME))]
+    login: Option<String>,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true }), "minLength" = logins::PASSWORD_MIN, "maxLength" = logins::PASSWORD_MAX))]
+    password: Option<Secret>,
+    #[serde(default)]
+    #[schemars(length(max = 32), extend("x-ui" = json!({ "control": "tags" })))]
+    hosts: Option<Vec<String>>,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "options": logins::LOGIN_OPTIONS })))]
+    existing: Option<Id>,
+    #[serde(default = "yes")]
+    read: bool,
+    #[serde(default = "yes")]
+    write: bool,
+    #[serde(default = "yes")]
+    change: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -47,8 +106,15 @@ pub(crate) struct Deleted {
     pub(crate) deleted: u64,
 }
 
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Repair {
+    id: Id,
+}
+
 pub(crate) fn list() -> FunctionDef {
-    function::<ListQuery, Page<database::Model>>(LIST)
+    function::<ListQuery, Page<Listed>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
         .feature(FEATURE)
@@ -56,6 +122,22 @@ pub(crate) fn list() -> FunctionDef {
         .ui(List::new("hosting.database.list.title")
             .search(["name"])
             .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(Column::new("serverId", ColumnType::Text).filter_remote(SERVERS))
+            .column(Column::new("version", ColumnType::Text))
+            .column(
+                Column::new("sizeBytes", ColumnType::Number)
+                    .sortable()
+                    .total(Total::Sum),
+            )
+            .column(Column::new("users", ColumnType::Number))
+            .column(
+                Column::new("origin", ColumnType::Status)
+                    .map([
+                        (database::ORIGIN_CREATED, Tone::Neutral),
+                        (database::ORIGIN_ADOPTED, Tone::Info),
+                    ])
+                    .filter_options([database::ORIGIN_CREATED, database::ORIGIN_ADOPTED]),
+            )
             .column(
                 Column::new("state", ColumnType::Status)
                     .map([
@@ -70,6 +152,7 @@ pub(crate) fn list() -> FunctionDef {
                     ]),
             )
             .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("detail", ColumnType::Text).level(Level::Admin))
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)
@@ -81,6 +164,33 @@ pub(crate) fn list() -> FunctionDef {
                     .icon("plus"),
             )
             .action(
+                Action::new("repair", ActionRole::Button)
+                    .function(REPAIR)
+                    .params([("id", "$id")])
+                    .icon("refresh-cw")
+                    .hidden_if("state != 'error'"),
+            )
+            .action(
+                Action::new("unassigned", ActionRole::Button)
+                    .screen(UNASSIGNED)
+                    .icon("inbox")
+                    .hidden_if(NOT_ADMIN),
+            )
+            .action(
+                Action::new("release", ActionRole::Button)
+                    .function(RELEASE)
+                    .icon("unlink")
+                    .hidden_if(&format!(
+                        "origin != '{}' || {NOT_ADMIN}",
+                        database::ORIGIN_ADOPTED
+                    ))
+                    .confirm_with(ConfirmDetails {
+                        destructive: false,
+                        items: Some("name".to_owned()),
+                        input: None,
+                    }),
+            )
+            .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)
                     .confirm_with(ConfirmDetails {
@@ -89,11 +199,11 @@ pub(crate) fn list() -> FunctionDef {
                         input: Some(ConfirmInput::Count),
                     }),
             )
-            .row_actions(["delete"])
+            .row_actions(["repair", "release", "delete"])
             .empty("hosting.database.empty", Some("create"))
             .invalidate_on(["hosting.database.*"]))
         .default_sort("name", SortDir::Asc)
-        .source(entity_source::<database::Entity>())
+        .source(Listing)
 }
 
 pub(crate) fn create() -> FunctionDef {
@@ -102,32 +212,148 @@ pub(crate) fn create() -> FunctionDef {
         .access(Level::User, MANAGE)
         .feature(FEATURE)
         .owned::<database::Entity>()
-        .ui(Form::new("hosting.database.create.title").page("main", ["name", "owner"]))
+        .ui(Form::new("hosting.database.create.title")
+            .page("main", ["server", "name", "owner"])
+            .page(
+                "user",
+                [
+                    "access", "login", "password", "hosts", "existing", "read", "write", "change",
+                ],
+            ))
         .handler(|call: Call<DatabaseCreate>| async move {
-            let name = call.params().name.clone();
-            let owner =
-                owner_of(&call, &name, call.params().owner.as_deref(), DATABASE_MAX).await?;
-            let account = call.resolve_account(Some(owner.account)).await?;
-            limit::databases(&call, &account).await?;
+            let params = call.params();
             let tx = call.tx()?;
-            refuse_taken(tx, &name).await?;
+            let place = Place::held(tx, &params.server).await?;
+            let name = params.name.clone();
+            let max = place.database_max(DATABASE_MAX);
+            let owner = owner_on(&call, &name, params.owner.as_deref(), max, &place).await?;
+            let account = call.resolve_account(Some(owner.account)).await?;
+            let rights = completed(keel_dbclient::api::Rights {
+                read: params.read,
+                write: params.write,
+                change: params.change,
+            });
+            let fresh = match params.access {
+                WithUser::New => Some(
+                    Fresh::checked(
+                        &call,
+                        &place,
+                        params.login.as_deref(),
+                        Some(&owner.id.to_string()),
+                        params.password.as_ref(),
+                        params.hosts.as_deref(),
+                    )
+                    .await?
+                    .0,
+                ),
+                _ => None,
+            };
+            limit::databases(&call, &account).await?;
+            if fresh.is_some() {
+                limit::logins(&call, &account).await?;
+            }
+            place.refuse_database(tx, &name).await?;
+            refuse_taken(tx, &place.row.id, &name).await?;
             let now = call.require::<dyn Clock>()?.now();
             let row = database::ActiveModel {
                 id: Set(Id::generate().to_string()),
                 account_id: Set(account.to_string()),
                 user_id: Set(owner.id.to_string()),
-                name: Set(name),
+                server_id: Set(place.row.id.clone()),
+                name: Set(name.clone()),
+                owner_role: Set(place.owner_role(&name)),
+                encoding: Set(None),
+                size_bytes: Set(None),
+                size_at: Set(None),
+                origin: Set(database::ORIGIN_CREATED.to_owned()),
                 state: Set(database::STATE_PENDING.to_owned()),
                 error: Set(None),
+                detail: Set(None),
                 on_host: Set(None),
                 created_at: Set(now),
                 updated_at: Set(now),
             }
             .insert(tx)
-            .await?;
+            .await
+            .map_err(|error| taken_or(error, EXISTS, &name))?;
+            let follow = match (params.access, fresh) {
+                (WithUser::New, Some(fresh)) => {
+                    let made = fresh.insert(tx, &place, &account, &owner.id, now).await?;
+                    let id = made.id.clone();
+                    logins::ask(tx, &id, &[Asked::of(&row.id, rights)]).await?;
+                    Follow::New(id, fresh.password)
+                }
+                (WithUser::Existing, _) => {
+                    let id = params.existing.ok_or_else(|| {
+                        KeelError::validation(logins::CHOOSE_LOGIN).field("existing")
+                    })?;
+                    let held = logins::hold_for_grant(tx, &id, &account, &place.row.id).await?;
+                    logins::ask(tx, &held.id, &[Asked::of(&row.id, rights)]).await?;
+                    Follow::Existing(held.id)
+                }
+                _ => Follow::Alone,
+            };
             let effects = Effects::of(&call)?;
             let id = row.id.clone();
-            call.after_commit(move |ctx| async move { effects.create_database(&ctx, &id).await });
+            call.after_commit(move |ctx| async move {
+                let made = effects.create_database(&ctx, &id, false).await;
+                match follow {
+                    Follow::Alone => made,
+                    Follow::New(login, password) => {
+                        if made.is_err() {
+                            effects.never_made(&ctx, &login).await?;
+                            return made;
+                        }
+                        effects.create_login(&ctx, &login, &password, false).await
+                    }
+                    Follow::Existing(login) => {
+                        if made.is_err() {
+                            effects.grant_unmade(&ctx, &login, &id).await?;
+                            return made;
+                        }
+                        effects
+                            .send_right(&ctx, &login, &id, login::usable, None)
+                            .await
+                    }
+                }
+            });
+            Ok(row)
+        })
+}
+
+enum Follow {
+    Alone,
+    New(String, Secret),
+    Existing(String),
+}
+
+pub(crate) fn repair() -> FunctionDef {
+    function::<Repair, database::Model>(REPAIR)
+        .kind(Kind::Action)
+        .access(Level::User, MANAGE)
+        .feature(FEATURE)
+        .key("id")
+        .owned::<database::Entity>()
+        .handler(|call: Call<Repair>| async move {
+            let tx = call.tx()?;
+            let row = database::Entity::find_by_id(call.params().id.to_string())
+                .lock_exclusive()
+                .one(tx)
+                .await?
+                .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
+            if database::dropping(&row) {
+                return Err(
+                    KeelError::conflict(database::DROPPING).param("name", row.name.as_str())
+                );
+            }
+            if row.state != database::STATE_ERROR {
+                return Err(KeelError::conflict(NOT_FAILED).param("name", row.name.as_str()));
+            }
+            let effects = Effects::of(&call)?;
+            let id = row.id.clone();
+            call.after_commit(
+                move |ctx| async move { effects.create_database(&ctx, &id, true).await },
+            );
             Ok(row)
         })
 }
@@ -141,10 +367,27 @@ pub(crate) fn delete() -> FunctionDef {
         .owned::<database::Entity>()
         .handler(|call: Call<Batch>| async move {
             let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
-            let (deleted, gone) = drop_rows(call.tx()?, database::Column::Id.is_in(ids)).await?;
-            drop_after_commit(&call, gone)?;
+            let tx = call.tx()?;
+            refuse_adopted(tx, &ids).await?;
+            let now = call.require::<dyn Clock>()?.now();
+            let dropped = drop_rows(tx, database::Column::Id.is_in(ids), Some(now)).await?;
+            let deleted = dropped.deleted;
+            drop_after_commit(&call, dropped)?;
             Ok(Deleted { deleted })
         })
+}
+
+async fn refuse_adopted<C: ConnectionTrait>(db: &C, ids: &[String]) -> Result<()> {
+    let adopted = database::Entity::find()
+        .filter(database::Column::Id.is_in(ids.iter().cloned()))
+        .filter(database::Column::Origin.eq(database::ORIGIN_ADOPTED))
+        .order_by_asc(database::Column::Name)
+        .one(db)
+        .await?;
+    match adopted {
+        Some(row) => Err(KeelError::conflict(ADOPTED).param("name", row.name.as_str())),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn options() -> FunctionDef {
@@ -161,6 +404,12 @@ pub(crate) fn options() -> FunctionDef {
                 .apply(database::Entity::find())
                 .filter(database::Column::State.eq(database::STATE_ACTIVE))
                 .filter(database::not_refused());
+            if let Some(server) = query.scope.get(SCOPE_SERVER).and_then(Value::as_str) {
+                select = select.filter(database::Column::ServerId.eq(server));
+            }
+            if !query.values.is_empty() {
+                select = select.filter(database::Column::Id.is_in(query.values.iter().cloned()));
+            }
             if !query.search.is_empty() {
                 let pattern = format!("%{}%", escape_like(&query.search));
                 select = select.filter(Expr::col(database::Column::Name).ilike(pattern.as_str()));
@@ -175,10 +424,22 @@ pub(crate) fn options() -> FunctionDef {
                 .await?;
             let more = rows.len() > limit as usize;
             rows.truncate(limit as usize);
+            let engines = logins::engines(call.db(), &rows).await?;
             Ok(Choices {
                 data: rows
                     .into_iter()
-                    .map(|row| Choice::new(row.id, row.name))
+                    .map(|row| {
+                        let foreign = engines.get(&row.server_id) == Some(&Engine::Postgresql)
+                            && !database::owns_itself(&row);
+                        let mut choice = Choice::new(row.id, row.name);
+                        if row.server_id != LOCAL {
+                            choice = choice.hint(row.server_id);
+                        }
+                        if foreign {
+                            choice = choice.locked([CHANGE]);
+                        }
+                        choice
+                    })
                     .collect(),
                 more,
             })
@@ -201,19 +462,61 @@ pub(crate) async fn hold_rows<C: ConnectionTrait>(
     Ok(())
 }
 
+pub(crate) struct Dropped {
+    pub(crate) deleted: u64,
+    pub(crate) gone: Vec<Gone>,
+    pub(crate) marked: Vec<String>,
+}
+
+pub(crate) async fn networked<C: ConnectionTrait>(
+    db: &C,
+    servers: impl IntoIterator<Item = String>,
+) -> Result<BTreeSet<String>> {
+    let ids: BTreeSet<String> = servers.into_iter().collect();
+    if ids.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    Ok(server::Entity::find()
+        .filter(server::Column::Id.is_in(ids))
+        .filter(server::Column::Via.eq(VIA_NETWORK))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect())
+}
+
 pub(crate) async fn drop_rows<C: ConnectionTrait>(
     db: &C,
     filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,
-) -> Result<(u64, Vec<Gone>)> {
-    let condition = filter.into_condition();
+    marking: Option<DateTime<Utc>>,
+) -> Result<Dropped> {
     let rows = database::Entity::find()
-        .filter(condition.clone())
+        .filter(filter.into_condition())
         .order_by_asc(database::Column::Name)
         .lock_exclusive()
         .all(db)
         .await?;
-    let mut gone = Vec::with_capacity(rows.len());
-    for row in rows.into_iter().filter(database::sends_drop) {
+    let network = networked(db, rows.iter().map(|row| row.server_id.clone())).await?;
+    let mut dropped = Dropped {
+        deleted: 0,
+        gone: Vec::new(),
+        marked: Vec::new(),
+    };
+    let mut removed = Vec::new();
+    for row in rows {
+        if marking.is_some() && database::dropping(&row) {
+            dropped.deleted += 1;
+            continue;
+        }
+        if !database::sends_drop(&row) {
+            removed.push(row.id);
+            continue;
+        }
+        if marking.is_some() && network.contains(&row.server_id) {
+            dropped.marked.push(row.id);
+            continue;
+        }
         let logins: Vec<String> = grant::Entity::find()
             .filter(grant::Column::DatabaseId.eq(row.id.as_str()))
             .all(db)
@@ -235,30 +538,59 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
                 .map(|login| login.name)
                 .collect()
         };
-        gone.push(Gone {
+        removed.push(row.id);
+        dropped.gone.push(Gone {
+            server: row.server_id,
             name: row.name,
+            owner_role: row.owner_role,
             grantees,
         });
     }
-    let deleted = database::Entity::delete_many()
-        .filter(condition)
-        .exec(db)
-        .await?
-        .rows_affected;
-    Ok((deleted, gone))
+    if !removed.is_empty() {
+        dropped.deleted += database::Entity::delete_many()
+            .filter(database::Column::Id.is_in(removed))
+            .exec(db)
+            .await?
+            .rows_affected;
+    }
+    if let (Some(now), false) = (marking, dropped.marked.is_empty()) {
+        dropped.deleted += database::Entity::update_many()
+            .col_expr(
+                database::Column::State,
+                Expr::value(database::STATE_PENDING),
+            )
+            .col_expr(database::Column::Error, Expr::value(database::DROPPING))
+            .col_expr(
+                database::Column::Detail,
+                Expr::value(Option::<String>::None),
+            )
+            .col_expr(database::Column::OnHost, Expr::value(Some(true)))
+            .col_expr(database::Column::UpdatedAt, Expr::value(now))
+            .filter(database::Column::Id.is_in(dropped.marked.iter().cloned()))
+            .exec(db)
+            .await?
+            .rows_affected;
+    }
+    Ok(dropped)
 }
 
-pub(crate) fn drop_after_commit<P>(call: &Call<P>, gone: Vec<Gone>) -> Result<()> {
-    if gone.is_empty() {
+pub(crate) fn drop_after_commit<P>(call: &Call<P>, dropped: Dropped) -> Result<()> {
+    if dropped.gone.is_empty() && dropped.marked.is_empty() {
         return Ok(());
     }
     let effects = Effects::of(call)?;
-    call.after_commit(move |ctx| async move { effects.drop_databases(&ctx, &gone).await });
+    let Dropped { gone, marked, .. } = dropped;
+    call.after_commit(move |ctx| async move {
+        let late = effects.drop_databases(&ctx, &gone).await;
+        effects.drop_marked_databases(&ctx, &marked).await?;
+        late
+    });
     Ok(())
 }
 
-async fn refuse_taken<C: ConnectionTrait>(db: &C, name: &str) -> Result<()> {
+async fn refuse_taken<C: ConnectionTrait>(db: &C, server: &str, name: &str) -> Result<()> {
     let taken = database::Entity::find()
+        .filter(database::Column::ServerId.eq(server))
         .filter(database::Column::Name.eq(name))
         .one(db)
         .await?;
@@ -267,5 +599,14 @@ async fn refuse_taken<C: ConnectionTrait>(db: &C, name: &str) -> Result<()> {
             .field("name")
             .param("name", name)),
         None => Ok(()),
+    }
+}
+
+pub(crate) fn taken_or(error: DbErr, key: &str, name: &str) -> KeelError {
+    match error.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(_)) => {
+            KeelError::conflict(key).field("name").param("name", name)
+        }
+        _ => error.into(),
     }
 }

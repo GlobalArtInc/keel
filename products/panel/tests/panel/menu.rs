@@ -47,14 +47,14 @@ async fn the_panel_menu_gathers_the_screens_into_sections_and_a_user_never_sees_
     let harness = panel(&site).await;
     let http = harness.http().await;
     let mut seen = Vec::new();
-    for who in [Who::Admin, Who::A1] {
+    for who in [Who::Admin, Who::A1, Who::Reseller] {
         let answer = http.get(who, "/api/v1/boot").await;
         assert_eq!(answer.status, 200, "{}", answer.body);
         seen.push(items_of(&answer.json(), "panel"));
     }
     http.stop().await.expect("the server stops");
     harness.finish().await;
-    let [admin, user]: [Vec<Item>; 2] = seen.try_into().expect("two menus");
+    let [admin, user, reseller]: [Vec<Item>; 3] = seen.try_into().expect("three menus");
     assert_eq!(
         admin,
         expected(&[
@@ -63,7 +63,11 @@ async fn the_panel_menu_gathers_the_screens_into_sections_and_a_user_never_sees_
             ("panel/ftp", &[]),
             (
                 "panel/db",
-                &["panel/db/databases", "panel/db/database-users"]
+                &[
+                    "panel/db/databases",
+                    "panel/db/database-users",
+                    "panel/db/servers"
+                ]
             ),
             (
                 "panel/mail",
@@ -93,4 +97,11 @@ async fn the_panel_menu_gathers_the_screens_into_sections_and_a_user_never_sees_
             "panel/users"
         ]
     );
+    for below in [&user, &reseller] {
+        let db = below
+            .iter()
+            .find(|(path, _)| path == "panel/db")
+            .expect("the database section");
+        assert_eq!(db.1, ["panel/db/databases", "panel/db/database-users"]);
+    }
 }

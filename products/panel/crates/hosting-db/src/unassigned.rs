@@ -1,0 +1,876 @@
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::sea_query::{Expr, OnConflict};
+use keel::sdk::sea_orm::{
+    ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+};
+use keel::sdk::serde_json;
+use keel::sdk::system::{LimitSource, SecretCipher, Texts};
+use keel::types::list::{FilterOp, FilterValue};
+use keel_dbclient::api::{Database, DbClient, Login};
+use keel_host::api::Origin;
+use keel_hosting_users::api::{HostingUser, HostingUsers};
+
+use crate::databases::USERS;
+use crate::host::Effects;
+use crate::names::OWNER;
+use crate::place::Place;
+use crate::road::Ways;
+use crate::server::{self, VIA_AGENT};
+use crate::servers::{self, Own};
+use crate::survey::{self, bounded, detail_of, valid_name};
+use crate::{DATABASE_LIMIT, FEATURE, LOGIN_LIMIT, PRODUCT, database, grant, limit, login};
+
+pub(crate) const LIST: &str = "hosting.database.unassigned.list";
+const COUNT: &str = "hosting.database.unassigned.count";
+pub(crate) const ADOPT: &str = "hosting.database.adopt";
+const SERVER_OPTIONS: &str = "hosting.database.server.options";
+const REASON_TAKEN: &str = "hosting.database.adopt.reason.taken";
+const REASON_OWN: &str = "hosting.database.adopt.reason.own";
+const REASON_GONE: &str = "hosting.database.adopt.reason.gone";
+const REASON_HIDDEN: &str = "hosting.database.adopt.reason.hidden";
+const REASON_NAME: &str = "hosting.database.adopt.reason.name";
+const REASON_LOCAL: &str = "hosting.database.adopt.reason.local";
+const REASON_FOREIGN: &str = "hosting.database.adopt.reason.foreign";
+const NOTE_FAILED: &str = "hosting.database.unassigned.note.failed";
+const ERROR_LOCAL: &str = "hosting.database.adopt.error.local";
+const ERROR_CHOOSE: &str = "hosting.database.error.owner";
+const ERROR_CHANGED: &str = "hosting.database.server.error.changed";
+const ERROR_MOVED: &str = "hosting.database.server.error.moved";
+const ERROR_AGENT: &str = "hosting.database.server.error.agent";
+const ERROR_UNKNOWN: &str = "keel.error.list.not_filterable";
+const ERROR_OP: &str = "keel.error.list.list_value_op";
+const OUT_OF_SERVICE: &str = "hosting.user.error.out_of_service";
+const LIST_WAIT: Duration = Duration::from_secs(8);
+const ADOPT_WAIT: Duration = Duration::from_secs(4);
+const ID_MAX: usize = 64;
+const MAX_NAMES: usize = 200;
+const SERVER_ID: &str = "serverId";
+const NAME: &str = "name";
+const OWNER_KEY: &str = "owner";
+const ENCODING: &str = "encoding";
+const SIZE: &str = "sizeBytes";
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingDatabaseUnassigned",
+    rename_all = "camelCase"
+)]
+struct Unassigned {
+    id: String,
+    server_id: String,
+    name: String,
+    owner: Option<String>,
+    size_bytes: Option<u64>,
+    encoding: Option<String>,
+    take_over: bool,
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(
+    crate = "keel::sdk::serde",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+struct Adopt {
+    #[schemars(length(min = 1, max = ID_MAX), extend("x-keel" = json!({ "options": SERVER_OPTIONS })))]
+    server: String,
+    #[schemars(length(min = 1, max = MAX_NAMES))]
+    names: Vec<String>,
+    #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS })))]
+    owner: String,
+    #[serde(default)]
+    logins: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    found: Option<Found>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct Found {
+    seen: DateTime<Utc>,
+    identity: Option<String>,
+    databases: Vec<Seen>,
+    logins: Vec<SeenLogin>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct Seen {
+    name: String,
+    owner: Option<String>,
+    encoding: Option<String>,
+    size_bytes: Option<u64>,
+    open: bool,
+    reserved: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct SeenLogin {
+    name: String,
+    usable: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingDatabaseAdopted",
+    rename_all = "camelCase"
+)]
+struct Adopted {
+    adopted: Vec<String>,
+    refused: Vec<Refusal>,
+    logins: Vec<String>,
+    refused_logins: Vec<Refusal>,
+    over_limit: Vec<Over>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingDatabaseRefusal")]
+struct Refusal {
+    name: String,
+    reason: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingDatabaseOverLimit")]
+struct Over {
+    limit: String,
+    max: u64,
+    kept: u64,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Nothing {}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingDatabaseUnassignedCount"
+)]
+struct Counted {
+    count: Option<i64>,
+}
+
+struct Listing;
+
+#[async_trait]
+impl ListSource for Listing {
+    type Row = Unassigned;
+
+    async fn fetch(&self, call: &Call<ListQuery>, _spec: &ListSpec) -> Result<Page<Unassigned>> {
+        let query = call.params();
+        let wanted = wanted_servers(query)?;
+        let db = call.db();
+        let servers = server::Entity::find()
+            .order_by_asc(server::Column::Name)
+            .all(db)
+            .await?;
+        let own = servers::own(db).await?;
+        let kept: Vec<(String, String)> = database::Entity::find()
+            .select_only()
+            .column(database::Column::ServerId)
+            .column(database::Column::Name)
+            .into_tuple()
+            .all(db)
+            .await?;
+        let taken: HashSet<&str> = kept.iter().map(|(_, name)| name.as_str()).collect();
+        let ways = Ways::of(call)?;
+        let origin = Origin::new(PRODUCT, call.principal(), call.request_id());
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
+        let reason = |key: &str| servers::say(texts.as_ref(), lang, key, json!({}));
+        let mut rows = Vec::new();
+        let mut notes = Vec::new();
+        for row in &servers {
+            if wanted
+                .as_ref()
+                .is_some_and(|wanted| !wanted.contains(&row.id))
+            {
+                continue;
+            }
+            let found = match found_on(&ways, row, origin.clone()).await {
+                Ok(found) => found,
+                Err(failure) => {
+                    notes.push(servers::say(
+                        texts.as_ref(),
+                        lang,
+                        NOTE_FAILED,
+                        json!({
+                            "name": servers::shown_name(texts.as_ref(), lang, row),
+                            "detail": detail_of(&failure),
+                        }),
+                    ));
+                    continue;
+                }
+            };
+            let here: HashSet<&str> = kept
+                .iter()
+                .filter(|(server, _)| *server == row.id)
+                .map(|(_, name)| name.as_str())
+                .collect();
+            for database in loose(&Place::of(row.clone())?, &own, &here, found) {
+                let refusal = if row.via == VIA_AGENT {
+                    Some(REASON_LOCAL)
+                } else if !valid_name(&database.name) {
+                    Some(REASON_NAME)
+                } else if !database.accepts_connections {
+                    Some(REASON_HIDDEN)
+                } else if taken.contains(database.name.as_str()) {
+                    Some(REASON_TAKEN)
+                } else {
+                    None
+                };
+                rows.push(Unassigned {
+                    id: format!("{}/{}", row.id, database.name),
+                    server_id: row.id.clone(),
+                    owner: database.owner,
+                    size_bytes: database.size_bytes,
+                    encoding: database.encoding,
+                    take_over: refusal.is_none(),
+                    reason: refusal.map(reason),
+                    name: database.name,
+                });
+            }
+        }
+        let mut rows = filtered(rows, query)?;
+        sort(&mut rows, query);
+        let total = rows.len() as u64;
+        let size = query.page_size.max(1) as usize;
+        let skip = (query.page.max(1) as usize - 1).saturating_mul(size);
+        let data = rows.into_iter().skip(skip).take(size).collect();
+        Ok(Page::new(data, total).notes(notes))
+    }
+}
+
+pub(crate) fn list() -> FunctionDef {
+    function::<ListQuery, Page<Unassigned>>(LIST)
+        .kind(Kind::List)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .key("id")
+        .unowned()
+        .ui(List::new("hosting.database.unassigned.list.title")
+            .search([NAME, OWNER_KEY])
+            .column(Column::new(NAME, ColumnType::Text).sortable().primary())
+            .column(
+                Column::new(SERVER_ID, ColumnType::Text)
+                    .sortable()
+                    .filter_remote(SERVER_OPTIONS),
+            )
+            .column(Column::new(OWNER_KEY, ColumnType::Text).sortable())
+            .column(
+                Column::new(SIZE, ColumnType::Number)
+                    .sortable()
+                    .total(Total::Sum),
+            )
+            .column(Column::new(ENCODING, ColumnType::Text))
+            .column(Column::new("reason", ColumnType::Text))
+            .action(
+                Action::new("adopt", ActionRole::Button)
+                    .screen(ADOPT)
+                    .params([("server", "$serverId")])
+                    .icon("inbox")
+                    .hidden_if("takeOver == false"),
+            )
+            .row_actions(["adopt"])
+            .empty("hosting.database.unassigned.empty", None)
+            .invalidate_on(["hosting.database.*"]))
+        .default_sort(NAME, SortDir::Asc)
+        .source(Listing)
+}
+
+pub(crate) fn adopt() -> FunctionDef {
+    function::<Adopt, Adopted>(ADOPT)
+        .kind(Kind::Form)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .ui(Form::new("hosting.database.adopt.title")
+            .page("main", ["server", "names", "owner", "logins"])
+            .note("hosting.database.adopt.note"))
+        .handler(|call: Call<Adopt>| async move { adopted(&call).await })
+}
+
+pub(crate) async fn probe_adopt(call: Call<Value>) -> Result<Before> {
+    let given: Adopt = serde_json::from_value(call.params().clone())?;
+    if given.found.is_some() {
+        return Err(servers::forged());
+    }
+    let row = server::Entity::find_by_id(given.server.as_str())
+        .one(call.db())
+        .await?
+        .ok_or_else(servers::missing)?;
+    if row.via == VIA_AGENT {
+        return Err(KeelError::forbidden(ERROR_LOCAL).field("server"));
+    }
+    let target = servers::target(&row, call.require::<dyn SecretCipher>()?.as_ref())?;
+    let client = call.require::<dyn DbClient>()?;
+    let wanted: BTreeSet<&str> = given.names.iter().map(String::as_str).collect();
+    let (probe, databases, logins) = bounded(ADOPT_WAIT, async {
+        let probe = client.probe(&target).await?;
+        let databases = client.databases(&target).await?;
+        let logins = if given.logins {
+            client.logins(&target).await?
+        } else {
+            Vec::new()
+        };
+        Ok((probe, databases, logins))
+    })
+    .await
+    .map_err(|failure| failure.field("server"))?;
+    if probe.agent_journal {
+        return Err(KeelError::validation(ERROR_AGENT).field("server"));
+    }
+    let databases: Vec<Seen> = databases
+        .into_iter()
+        .filter(|database| wanted.contains(database.name.as_str()))
+        .map(seen)
+        .collect();
+    let owners: BTreeSet<&str> = databases
+        .iter()
+        .filter_map(|database| database.owner.as_deref())
+        .collect();
+    let logins: Vec<SeenLogin> = logins
+        .into_iter()
+        .filter(|login| owners.contains(login.name.as_str()))
+        .map(seen_login)
+        .collect();
+    let found = Found {
+        seen: row.updated_at,
+        identity: probe.identity,
+        databases,
+        logins,
+    };
+    Ok(Before::Enrich(json!({ "found": found })))
+}
+
+async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
+    let params = call.params();
+    let found = params.found.clone().ok_or_else(servers::unchecked)?;
+    let tx = call.tx()?;
+    let owner = chosen(call, &params.owner).await?;
+    let account = owner.account.to_string();
+    limit::serialise(tx, &account).await?;
+    if params.logins && !Effects::of(call)?.in_service(tx, &account).await? {
+        return Err(KeelError::validation(OUT_OF_SERVICE)
+            .field("owner")
+            .param("name", owner.name.as_str()));
+    }
+    let row = server::Entity::find_by_id(params.server.as_str())
+        .lock_shared()
+        .one(tx)
+        .await?
+        .ok_or_else(servers::missing)?;
+    if row.via == VIA_AGENT {
+        return Err(KeelError::forbidden(ERROR_LOCAL).field("server"));
+    }
+    if row.updated_at != found.seen {
+        return Err(KeelError::conflict(ERROR_CHANGED).param("name", row.name.as_str()));
+    }
+    if let (Some(stored), Some(seen)) = (row.identity.as_deref(), found.identity.as_deref())
+        && stored != seen
+    {
+        return Err(KeelError::conflict(ERROR_MOVED)
+            .field("server")
+            .param("detail", "the identity of the server changed"));
+    }
+    let own = servers::own(tx).await?;
+    let place = Place::of(row.clone())?;
+    let now = call.require::<dyn Clock>()?.now();
+    let seen: BTreeMap<&str, &Seen> = found
+        .databases
+        .iter()
+        .map(|database| (database.name.as_str(), database))
+        .collect();
+    let names: BTreeSet<&str> = params.names.iter().map(String::as_str).collect();
+    let mut answer = Adopted {
+        adopted: Vec::new(),
+        refused: Vec::new(),
+        logins: Vec::new(),
+        refused_logins: Vec::new(),
+        over_limit: Vec::new(),
+    };
+    let mut owned: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for name in names {
+        let refusal = if !valid_name(name) {
+            Some(REASON_NAME)
+        } else if place.own_database(&own, name) {
+            Some(REASON_OWN)
+        } else {
+            match seen.get(name) {
+                None => Some(REASON_GONE),
+                Some(database)
+                    if database.reserved
+                        || !database.open
+                        || place.reserved_database(&own, name) =>
+                {
+                    Some(REASON_HIDDEN)
+                }
+                Some(_) => None,
+            }
+        };
+        if let Some(reason) = refusal {
+            answer.refused.push(refusal_of(name, reason));
+            continue;
+        }
+        let held = seen[name];
+        limit::hold_name(tx, limit::DATABASE_NAME, &row.id, name).await?;
+        let id = Id::generate().to_string();
+        let inserted = database::Entity::insert(database::ActiveModel {
+            id: Set(id.clone()),
+            account_id: Set(account.clone()),
+            user_id: Set(owner.id.to_string()),
+            server_id: Set(row.id.clone()),
+            name: Set(name.to_owned()),
+            state: Set(database::STATE_ACTIVE.to_owned()),
+            error: Set(None),
+            detail: Set(None),
+            on_host: Set(Some(true)),
+            owner_role: Set(held.owner.clone()),
+            encoding: Set(held.encoding.clone()),
+            size_bytes: Set(held.size_bytes.and_then(|size| i64::try_from(size).ok())),
+            size_at: Set(held.size_bytes.map(|_| now)),
+            origin: Set(database::ORIGIN_ADOPTED.to_owned()),
+            created_at: Set(now),
+            updated_at: Set(now),
+        })
+        .on_conflict(OnConflict::new().do_nothing().to_owned())
+        .exec_without_returning(tx)
+        .await?;
+        if inserted == 0 {
+            answer.refused.push(refusal_of(name, REASON_TAKEN));
+            continue;
+        }
+        answer.adopted.push(name.to_owned());
+        if let Some(role) = &held.owner {
+            owned.entry(role.clone()).or_default().push(id);
+        }
+    }
+    if params.logins {
+        let usable: BTreeMap<&str, bool> = found
+            .logins
+            .iter()
+            .map(|login| (login.name.as_str(), login.usable))
+            .collect();
+        for (role, databases) in &owned {
+            let refusal = if !valid_name(role) {
+                Some(REASON_NAME)
+            } else if place.own_role(&own, role) {
+                Some(REASON_OWN)
+            } else if usable.get(role.as_str()) != Some(&true) || place.reserved_login(&own, role) {
+                Some(REASON_HIDDEN)
+            } else {
+                None
+            };
+            if let Some(reason) = refusal {
+                answer.refused_logins.push(refusal_of(role, reason));
+                continue;
+            }
+            match login_of(tx, &row.id, role, &owner, &account, now).await? {
+                Ok(login) => {
+                    for database in databases {
+                        grant::Entity::insert(grant::ActiveModel {
+                            database_user_id: Set(login.clone()),
+                            database_id: Set(database.clone()),
+                            can_read: Set(true),
+                            can_write: Set(true),
+                            can_change: Set(true),
+                            state: Set(grant::STATE_ACTIVE.to_owned()),
+                            error: Set(None),
+                            detail: Set(None),
+                        })
+                        .on_conflict(OnConflict::new().do_nothing().to_owned())
+                        .exec_without_returning(tx)
+                        .await?;
+                    }
+                    answer.logins.push(role.clone());
+                }
+                Err(reason) => answer.refused_logins.push(refusal_of(role, reason)),
+            }
+        }
+    }
+    let limits = call.require::<dyn LimitSource>()?;
+    if !answer.adopted.is_empty() {
+        let kept = database::Entity::find()
+            .filter(database::Column::AccountId.eq(account.as_str()))
+            .count(tx)
+            .await?;
+        if let Some(over) = over(limits.as_ref(), DATABASE_LIMIT, owner.account, kept, tx).await? {
+            answer.over_limit.push(over);
+        }
+    }
+    if !answer.logins.is_empty() {
+        let kept = login::Entity::find()
+            .filter(login::Column::AccountId.eq(account.as_str()))
+            .count(tx)
+            .await?;
+        if let Some(over) = over(limits.as_ref(), LOGIN_LIMIT, owner.account, kept, tx).await? {
+            answer.over_limit.push(over);
+        }
+    }
+    let taken = i32::try_from(answer.adopted.len()).unwrap_or(i32::MAX);
+    if taken > 0 {
+        let server = row.id;
+        call.after_commit(move |ctx| async move { correct(ctx.db()?, &server, -taken).await });
+    }
+    Ok(answer)
+}
+
+async fn login_of(
+    tx: &Db,
+    server: &str,
+    role: &str,
+    owner: &HostingUser,
+    account: &str,
+    now: DateTime<Utc>,
+) -> Result<std::result::Result<String, &'static str>> {
+    limit::hold_name(tx, limit::LOGIN_NAME, server, role).await?;
+    let existing = login::Entity::find()
+        .filter(login::Column::ServerId.eq(server))
+        .filter(login::Column::Name.eq(role))
+        .lock_shared()
+        .one(tx)
+        .await?;
+    if let Some(existing) = existing {
+        return Ok(
+            if existing.account_id == account && login::usable(&existing) {
+                Ok(existing.id)
+            } else {
+                Err(REASON_FOREIGN)
+            },
+        );
+    }
+    let id = Id::generate().to_string();
+    let inserted = login::Entity::insert(login::ActiveModel {
+        id: Set(id.clone()),
+        account_id: Set(account.to_owned()),
+        user_id: Set(owner.id.to_string()),
+        server_id: Set(server.to_owned()),
+        name: Set(role.to_owned()),
+        state: Set(login::STATE_ACTIVE.to_owned()),
+        error: Set(None),
+        detail: Set(None),
+        on_host: Set(Some(true)),
+        behind: Set(false),
+        hosts: Set(Vec::new()),
+        origin: Set(login::ORIGIN_ADOPTED.to_owned()),
+        created_at: Set(now),
+        updated_at: Set(now),
+    })
+    .on_conflict(OnConflict::new().do_nothing().to_owned())
+    .exec_without_returning(tx)
+    .await?;
+    Ok(if inserted == 0 {
+        Err(REASON_TAKEN)
+    } else {
+        Ok(id)
+    })
+}
+
+async fn over(
+    limits: &dyn LimitSource,
+    key: &str,
+    account: Id,
+    kept: u64,
+    tx: &Db,
+) -> Result<Option<Over>> {
+    Ok(match limits.effective(key, account, tx).await? {
+        Some(max) if kept > max => Some(Over {
+            limit: key.to_owned(),
+            max,
+            kept,
+        }),
+        _ => None,
+    })
+}
+
+async fn chosen(call: &Call<Adopt>, value: &str) -> Result<HostingUser> {
+    let users = call.require::<dyn HostingUsers>()?;
+    let tx = call.tx()?;
+    let by_id = match value.parse::<Id>() {
+        Ok(id) => users.get(tx, &id).await?,
+        Err(_) => None,
+    };
+    let found = match by_id {
+        Some(user) => Some(user),
+        None => users.named(tx, value).await?,
+    };
+    match found {
+        Some(user) if call.account_scope().includes(tx, user.account).await? => Ok(user),
+        _ => Err(KeelError::validation(ERROR_CHOOSE)
+            .field("owner")
+            .param("owner", value)),
+    }
+}
+
+async fn found_on(ways: &Ways, row: &server::Model, origin: Origin) -> Result<Vec<Database>> {
+    if row.via == VIA_AGENT {
+        let listed = bounded(LIST_WAIT, survey::agent_list(ways.host.as_ref(), origin)).await?;
+        return Ok(listed.outside());
+    }
+    let target = servers::target(row, ways.cipher.as_ref())?;
+    bounded(LIST_WAIT, ways.client.databases(&target)).await
+}
+
+fn loose(
+    place: &Place,
+    own: &Own,
+    here: &HashSet<&str>,
+    found: Vec<Database>,
+) -> impl Iterator<Item = Database> {
+    found.into_iter().filter(|database| {
+        !database.reserved
+            && !place.reserved_database(own, &database.name)
+            && !here.contains(database.name.as_str())
+    })
+}
+
+pub(crate) async fn recount(db: &Db, row: &server::Model, found: Vec<Database>) -> Result<()> {
+    let own = servers::own(db).await?;
+    let kept: Vec<String> = database::Entity::find()
+        .select_only()
+        .column(database::Column::Name)
+        .filter(database::Column::ServerId.eq(row.id.as_str()))
+        .into_tuple()
+        .all(db)
+        .await?;
+    let here: HashSet<&str> = kept.iter().map(String::as_str).collect();
+    let count = loose(&Place::of(row.clone())?, &own, &here, found).count();
+    server::Entity::update_many()
+        .col_expr(
+            server::Column::UnassignedCount,
+            Expr::value(i32::try_from(count).unwrap_or(i32::MAX)),
+        )
+        .filter(server::Column::Id.eq(row.id.as_str()))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn correct(db: &Db, server: &str, by: i32) -> Result<()> {
+    server::Entity::update_many()
+        .col_expr(
+            server::Column::UnassignedCount,
+            Expr::cust_with_values("GREATEST(unassigned_count + $1, 0)", [by]),
+        )
+        .filter(server::Column::Id.eq(server))
+        .filter(server::Column::UnassignedCount.is_not_null())
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+pub(crate) fn count() -> FunctionDef {
+    function::<Nothing, Counted>(COUNT)
+        .kind(Kind::Get)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .handler(|call: Call<Nothing>| async move {
+            let count = server::Entity::find()
+                .select_only()
+                .column_as(server::Column::UnassignedCount.sum(), "count")
+                .into_tuple::<Option<i64>>()
+                .one(call.db())
+                .await?
+                .flatten();
+            Ok(Counted { count })
+        })
+}
+
+fn seen(database: Database) -> Seen {
+    Seen {
+        name: database.name,
+        owner: database.owner,
+        encoding: database.encoding,
+        size_bytes: database.size_bytes,
+        open: database.accepts_connections,
+        reserved: database.reserved,
+    }
+}
+
+fn seen_login(login: Login) -> SeenLogin {
+    SeenLogin {
+        usable: login.can_login && !login.superuser && !login.reserved,
+        name: login.name,
+    }
+}
+
+fn refusal_of(name: &str, reason: &str) -> Refusal {
+    Refusal {
+        name: name.to_owned(),
+        reason: reason.to_owned(),
+    }
+}
+
+fn wanted_servers(query: &ListQuery) -> Result<Option<BTreeSet<String>>> {
+    let mut wanted: Option<BTreeSet<String>> = None;
+    for filter in &query.filters {
+        if filter.key != SERVER_ID || filter.op != FilterOp::Eq {
+            continue;
+        }
+        let values: BTreeSet<String> = match &filter.value {
+            FilterValue::One(value) => [value.clone()].into(),
+            FilterValue::Many(values) => values.iter().cloned().collect(),
+        };
+        wanted = Some(match wanted {
+            Some(before) => before.intersection(&values).cloned().collect(),
+            None => values,
+        });
+    }
+    Ok(wanted)
+}
+
+fn filtered(rows: Vec<Unassigned>, query: &ListQuery) -> Result<Vec<Unassigned>> {
+    let search = query.search.to_lowercase();
+    let mut kept = Vec::with_capacity(rows.len());
+    'rows: for row in rows {
+        if !search.is_empty()
+            && !row.name.to_lowercase().contains(&search)
+            && !row
+                .owner
+                .as_deref()
+                .is_some_and(|owner| owner.to_lowercase().contains(&search))
+        {
+            continue;
+        }
+        for (index, filter) in query.filters.iter().enumerate() {
+            let value = match filter.key.as_str() {
+                SERVER_ID => Some(row.server_id.as_str()),
+                NAME => Some(row.name.as_str()),
+                OWNER_KEY => row.owner.as_deref(),
+                ENCODING => row.encoding.as_deref(),
+                _ => {
+                    return Err(KeelError::validation(ERROR_UNKNOWN)
+                        .field(format!("filters[{index}].key"))
+                        .param("field", filter.key.clone()));
+                }
+            };
+            let matches = match &filter.value {
+                FilterValue::One(given) => value == Some(given.as_str()),
+                FilterValue::Many(given) => given.iter().any(|given| value == Some(given.as_str())),
+            };
+            let holds = match filter.op {
+                FilterOp::Eq => matches,
+                FilterOp::Ne => !matches,
+                _ => {
+                    return Err(KeelError::validation(ERROR_OP)
+                        .field(format!("filters[{index}].op"))
+                        .param("field", filter.key.clone()));
+                }
+            };
+            if !holds {
+                continue 'rows;
+            }
+        }
+        kept.push(row);
+    }
+    Ok(kept)
+}
+
+fn sort(rows: &mut [Unassigned], query: &ListQuery) {
+    let (key, dir) = query
+        .sort
+        .as_ref()
+        .map_or((NAME, SortDir::Asc), |sort| (sort.key.as_str(), sort.dir));
+    rows.sort_by(|a, b| {
+        let order = match key {
+            SIZE => a.size_bytes.cmp(&b.size_bytes),
+            SERVER_ID => a.server_id.cmp(&b.server_id),
+            OWNER_KEY => a.owner.cmp(&b.owner),
+            _ => Ordering::Equal,
+        }
+        .then_with(|| a.name.cmp(&b.name))
+        .then_with(|| a.server_id.cmp(&b.server_id));
+        match dir {
+            SortDir::Asc => order,
+            SortDir::Desc => order.reverse(),
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_is_unassigned_when_it_is_neither_reserved_nor_of_the_panel_nor_in_its_rows() {
+        let now = keel::sdk::chrono::Utc::now();
+        let place = Place::of(server::Model {
+            id: "db1".to_owned(),
+            name: "db1".to_owned(),
+            kind: server::KIND_POSTGRESQL.to_owned(),
+            via: server::VIA_NETWORK.to_owned(),
+            host: None,
+            port: None,
+            login: Some("service".to_owned()),
+            password_enc: None,
+            maintenance_db: Some("maintenance".to_owned()),
+            tls: None,
+            ca_pem: None,
+            default_hosts: Vec::new(),
+            identity: None,
+            version: None,
+            superuser: false,
+            rights_missing: Vec::new(),
+            public_schema_open: false,
+            state: server::STATE_CONNECTED.to_owned(),
+            error: None,
+            detail: None,
+            checked_at: None,
+            unassigned_count: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .expect("a server");
+        let own = Own {
+            identity: Some("uid".to_owned()),
+            database: "panel".to_owned(),
+            role: "panel".to_owned(),
+        };
+        let found = |name: &str, reserved: bool| Database {
+            name: name.to_owned(),
+            owner: None,
+            encoding: None,
+            size_bytes: None,
+            accepts_connections: name != "closed",
+            reserved,
+        };
+        let left: Vec<String> = loose(
+            &place,
+            &own,
+            &HashSet::from(["kept"]),
+            vec![
+                found("shop", false),
+                found("closed", false),
+                found("kept", false),
+                found("template", true),
+                found("postgres", false),
+                found("maintenance", false),
+                found("panel", false),
+            ],
+        )
+        .map(|database| database.name)
+        .collect();
+        assert_eq!(left, ["shop", "closed"]);
+        assert!(place.reserved_login(&own, "service") && place.reserved_login(&own, "pg_read"));
+        assert!(!place.reserved_login(&own, "shop"));
+    }
+}

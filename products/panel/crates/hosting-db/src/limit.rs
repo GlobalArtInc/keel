@@ -8,7 +8,7 @@ use crate::{DATABASE_LIMIT, LOGIN_LIMIT, database, login};
 
 const SERIALISE: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('hosting_database:' || $1, 0))";
-const NAMED: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1 || $2, 0))";
+const NAMED: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1 || $2 || ':' || $3, 0))";
 pub(crate) const DATABASE_NAME: &str = "hosting_database.database:";
 pub(crate) const LOGIN_NAME: &str = "hosting_database.user:";
 const BUSY: &str = "hosting.database.error.user_busy";
@@ -67,11 +67,16 @@ pub(crate) async fn serialise<C: ConnectionTrait>(db: &C, account: &str) -> Resu
     Ok(())
 }
 
-pub(crate) async fn hold_name<C: ConnectionTrait>(db: &C, space: &str, name: &str) -> Result<()> {
+pub(crate) async fn hold_name<C: ConnectionTrait>(
+    db: &C,
+    space: &str,
+    server: &str,
+    name: &str,
+) -> Result<()> {
     db.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
         NAMED,
-        [space.into(), name.into()],
+        [space.into(), server.into(), name.into()],
     ))
     .await?;
     Ok(())
