@@ -188,7 +188,7 @@ the primary's name and the secondary's, with glue records when the names lie ins
 
 To see whether it keeps up: on the primary, Secondary servers shows Last pull for each server, and
 the problem `dns.secondary.unseen` or `dns.secondary.behind` is raised after ten or
-fifteen minutes; on the secondary, the name of a zone opens its records with the serial on the
+fifteen minutes; on the secondary, a click on a zone opens its records with the serial on the
 primary next to the serial here, and the problems `dns.replica.behind` and `dns.primary.failed` name a stuck primary. A
 zone shows Name taken while a local zone or another primary's copy has its name, and
 is served once that is gone.

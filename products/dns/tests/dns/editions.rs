@@ -107,10 +107,7 @@ async fn a_lite_lease_hides_dns_zone_dnssec_get_from_the_menu_and_it_answers_lic
         .await;
     assert_eq!(descriptor.status, 402, "{}", descriptor.body);
     assert!(!listed(&http).await);
-    assert_eq!(
-        row_actions(&http).await,
-        ["edit", "records", "log", "delete"]
-    );
+    assert_eq!(row_actions(&http).await, ["edit", "log", "delete"]);
     assert_eq!(boot_features(&http).await, ["dns.zones", SECONDARY]);
     let secondaries = harness.call(Who::Admin, SECONDARIES, json!({})).await;
     assert_eq!(secondaries.status(), 200, "{secondaries:?}");
@@ -128,7 +125,7 @@ async fn a_lite_lease_hides_dns_zone_dnssec_get_from_the_menu_and_it_answers_lic
     assert!(listed(&http).await);
     assert_eq!(
         row_actions(&http).await,
-        ["edit", "records", "dnssec", "log", "delete"]
+        ["edit", "dnssec", "log", "delete"]
     );
     assert_eq!(boot_features(&http).await, ["dns.zones", DNSSEC, SECONDARY]);
     harness.finish().await;

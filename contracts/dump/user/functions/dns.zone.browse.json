@@ -173,8 +173,7 @@
       {
         "id": "edit",
         "role": "edit",
-        "screen": "dns.zone.edit",
-        "default": true
+        "screen": "dns.zone.edit"
       },
       {
         "id": "delete",
@@ -184,16 +183,6 @@
           "destructive": true,
           "items": "name",
           "input": "count"
-        }
-      },
-      {
-        "id": "records",
-        "role": "child",
-        "screen": "dns.record.list",
-        "icon": "list",
-        "params": {
-          "zone_id": "$id",
-          "nameservers": "1"
         }
       },
       {
@@ -208,7 +197,6 @@
     ],
     "row_actions": [
       "edit",
-      "records",
       "log",
       "delete"
     ],

@@ -70,6 +70,25 @@ function capable(): Descriptor {
   };
 }
 
+function withoutDefault(): Descriptor {
+  const descriptor = capable();
+  const ui = descriptor.ui;
+  if (!ui) {
+    throw new Error('the descriptor has no ui');
+  }
+  const actions = (ui.actions ?? []).map((action) => ({ ...action, default: false }));
+  return { ...descriptor, ui: { ...ui, actions } };
+}
+
+function fixedOnHeld(): Descriptor {
+  const descriptor = capable();
+  const ui = descriptor.ui;
+  if (!ui) {
+    throw new Error('the descriptor has no ui');
+  }
+  return { ...descriptor, ui: { ...ui, fixed_if: { eq: ['held', true] } } };
+}
+
 const ROWS: Row[] = [
   { id: 'z1', name: 'a.org', kind: 'A', status: 'active', received: false, held: false },
   { id: 'z2', name: 'b.org', kind: 'NS', status: 'active', received: true, held: false },
@@ -108,10 +127,13 @@ const MESSAGES = {
   },
 };
 
-async function render(answer: Envelope): Promise<ComponentFixture<KeelListComponent>> {
+async function render(
+  answer: Envelope,
+  descriptor: Descriptor = capable(),
+): Promise<ComponentFixture<KeelListComponent>> {
   const mock = new KeelMockClient({
     boot: BOOT,
-    descriptors: [capable()],
+    descriptors: [descriptor],
     catalogue: { lang: 'en', messages: MESSAGES },
     answers: { 'dns.zone.list': answer },
   });
@@ -130,7 +152,7 @@ async function render(answer: Envelope): Promise<ComponentFixture<KeelListCompon
   await TestBed.inject(KeelBoot).load();
   await TestBed.inject(KeelI18n).load('en');
   const fixture = TestBed.createComponent(KeelListComponent);
-  fixture.componentRef.setInput('descriptor', capable());
+  fixture.componentRef.setInput('descriptor', descriptor);
   fixture.detectChanges();
   await settle(fixture);
   return fixture;
@@ -291,12 +313,36 @@ describe('a list with tags, link alternatives and fixed rows', () => {
       false,
     ]);
 
-    rows[1].click();
-    await settle(fixture);
-    expect(TestBed.inject(Router).url).toBe('/');
     rows[0].click();
     await settle(fixture);
     expect(TestBed.inject(Router).url).toBe('/f/dns.zone.edit?id=z1');
+  });
+
+  it('a_row_without_a_default_action_opens_the_link_of_its_primary_column', async () => {
+    const fixture = await render(page(), withoutDefault());
+    const rows = rowsOf(fixture.nativeElement);
+    expect(fixture.componentInstance.clickable()).toBe(true);
+    rows[0].querySelector<HTMLElement>('[data-column="kind"]')?.click();
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toBe('/f/dns.zone.edit?id=z1');
+  });
+
+  it('a_fixed_row_with_a_link_opens_it_and_one_without_a_link_does_nothing', async () => {
+    const linked = await render(page());
+    const linkedRows = rowsOf(linked.nativeElement);
+    expect(linkedRows[1].hasAttribute('data-idle')).toBe(false);
+    linkedRows[1].click();
+    await settle(linked);
+    expect(TestBed.inject(Router).url).toBe('/f/dns.replica.records?id=z2');
+    TestBed.inject(KeelEvents).close();
+    TestBed.resetTestingModule();
+
+    const bare = await render(page(), fixedOnHeld());
+    const bareRows = rowsOf(bare.nativeElement);
+    expect(bareRows.map((row) => row.hasAttribute('data-idle'))).toEqual([false, false, true]);
+    bareRows[2].click();
+    await settle(bare);
+    expect(TestBed.inject(Router).url).toBe('/');
   });
 
   it('select all takes the rows that are not fixed and a fixed row is never selected', async () => {

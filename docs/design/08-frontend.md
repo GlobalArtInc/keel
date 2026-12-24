@@ -374,6 +374,12 @@ table's DOM), sets `inert` on the checkbox and on the menu button and hides both
 `rowSelectable` input in phoenix-ui would replace the marking, and the header checkbox stays
 unchecked while a fixed row is on the page.
 
+A click anywhere on a row runs the default action. A list without a default action, and a fixed row
+of any list, opens the link of the primary column instead, the same one the click on the cell opens;
+a row whose primary column links nowhere does nothing, and a fixed one among them carries
+`data-idle` and keeps the plain cursor. The list of zones works this way: the row opens the records,
+the form of the zone is Edit in the menu of the row, and a received zone opens its records too.
+
 The list takes two more things from the page it fetched, through `listFetch`: `heading`, which
 replaces the title of the descriptor in the page header, and `notes`, plain text lines (never
 HTML) shown as an information block (`phx-banner`, `info`) between the header and the table; when

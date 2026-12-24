@@ -462,6 +462,9 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     :host ::ng-deep phx-list-table-placeholder .text {
       white-space: pre-line;
     }
+    :host ::ng-deep .row[data-idle] {
+      cursor: default;
+    }
     :host ::ng-deep [data-fixed] .cell_check > *,
     :host ::ng-deep [data-fixed] .card__check > *,
     :host ::ng-deep [data-fixed] .kebab {
@@ -771,7 +774,16 @@ export class KeelListComponent {
     }));
   });
   readonly defaultAction = computed(() => defaultActionOf(this.descriptor()));
-  readonly clickable = computed(() => this.picking() || this.defaultAction() !== null);
+  readonly primaryColumn = computed(
+    () => (this.descriptor().ui?.columns ?? []).find((column) => column.primary) ?? null,
+  );
+  readonly opensPrimary = computed(() => {
+    const column = this.primaryColumn();
+    return column !== null && ((column.to ?? null) !== null || hasAlternatives(column));
+  });
+  readonly clickable = computed(
+    () => this.picking() || this.defaultAction() !== null || this.opensPrimary(),
+  );
   readonly emptyAction = computed(() => emptyActionOf(this.descriptor()));
   readonly emptyTitle = computed(() => {
     const empty = this.descriptor().ui?.empty ?? null;
@@ -864,6 +876,7 @@ export class KeelListComponent {
       this.rowScope();
       this.columns();
       this.narrow();
+      this.picking();
       untracked(() => this.markFixed());
     });
     effect(() => {
@@ -1156,7 +1169,12 @@ export class KeelListComponent {
 
   private markFixed(): void {
     if (this.descriptor().ui?.fixed_if) {
-      markFixedRows(this.host.nativeElement, this.shownRows(), (row) => this.fixedRow(row));
+      markFixedRows(
+        this.host.nativeElement,
+        this.shownRows(),
+        (row) => this.fixedRow(row),
+        (row) => this.picking() || this.primaryLink(row) === null,
+      );
     }
   }
 
@@ -1216,16 +1234,32 @@ export class KeelListComponent {
   }
 
   protected onRowClick(event: PhxRowEvent<Row>): void {
-    if (this.fixedRow(event.row)) {
-      return;
-    }
+    const fixed = this.fixedRow(event.row);
     if (this.picking()) {
-      this.picked.emit(String(event.row[this.key()]));
+      if (!fixed) {
+        this.picked.emit(String(event.row[this.key()]));
+      }
       return;
     }
     const action = this.defaultAction();
-    if (action !== null && !isHidden(action, event.row, this.rowScope())) {
-      this.run(action, [event.row]);
+    if (action !== null && !fixed) {
+      if (!isHidden(action, event.row, this.rowScope())) {
+        this.run(action, [event.row]);
+      }
+      return;
+    }
+    this.openPrimary(event.row);
+  }
+
+  private primaryLink(row: Row): Link | null {
+    const column = this.primaryColumn();
+    return column === null ? null : linkOf(column, row, this.rowScope());
+  }
+
+  private openPrimary(row: Row): void {
+    const column = this.primaryColumn();
+    if (column !== null) {
+      this.open(this.primaryLink(row), row, row[column.key]);
     }
   }
 

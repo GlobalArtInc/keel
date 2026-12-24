@@ -188,7 +188,7 @@ list that does not use them has the descriptor it had before:
 |---------|------|--------------|
 | `Column::new(key, ColumnType::Tag).hues([(value, 1..=10)])` | `type: "tag"`, `hues` | a coloured pill with the value as its text; a hue outside 1 to 10, or `hues` on a column of another type, fails the registration |
 | `Column::to_if(condition, screen, params)` and `Column::plain_if(condition)` | `links: [{ when, screen?, params? }]` | ordered alternatives to `to`: the first whose condition holds for the row wins, `plain_if` shows the cell as text, none holding falls back to `to`; the screen names are checked when the registries are frozen like `to`, and `params` admit the same `$id` token as `to` |
-| `List::fixed_if(condition)` | `ui.fixed_if` | a row for which it holds has no checkbox, no row actions and no default action, and the group actions never receive it |
+| `List::fixed_if(condition)` | `ui.fixed_if` | a row for which it holds has no checkbox, no row actions and no default action, and the group actions never receive it; a click on it opens the link of the primary column, if it has one |
 | `Page::new(rows, total).heading(text).notes(lines)` | `heading`, `notes` of the page | `heading` replaces the title of the screen, `notes` are plain text lines shown above the table, or under the empty title when there is no row; both are absent from the answer when empty |
 
 `StatValue` carries an optional `note`, a line under the number of a stat widget. The projection

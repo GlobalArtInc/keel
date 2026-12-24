@@ -63,11 +63,11 @@ async function openRecords(page: Page, zone: string): Promise<string> {
   await page.goto(ZONE_LIST);
   const row = rows(page).filter({ has: page.locator('[data-column="name"]', { hasText: zone }) });
   await expect(row).toHaveCount(1);
-  await row.locator('[data-column="name"] a.link').click();
+  await row.locator('[data-column="state"]').click();
   await expect(page).toHaveURL(new RegExp(`${RECORD_LIST.replace(/\./g, '\\.')}\\?${PARENT}=`));
   const id = new URL(page.url()).searchParams.get(PARENT);
   if (id === null) {
-    throw new Error(`the zone name opened ${page.url()} without ${PARENT}`);
+    throw new Error(`the zone row opened ${page.url()} without ${PARENT}`);
   }
   return id;
 }

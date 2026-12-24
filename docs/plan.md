@@ -9487,7 +9487,11 @@ named for M7 at the end.
   version refusing every plugin that names the platform it needs.
 - [x] Closed on 2026-12-24: the name of a zone opens its records on a page of its own, full width, so
   their values are no longer cut beside the list of zones; the types are coloured and the name
-  servers of the settings show as the first rows.
+  servers of the settings show as the first rows. A click anywhere on the row does the same, the form
+  of the zone is Edit in the menu of the row, and Records is gone from the menu and the toolbar.
+- [x] The candidate 0.7.0-rc.2 runs on the two linked servers since 2026-12-24, updated from 0.6.0 in
+  place through the beta channel: 249 answers over 14 zones were the same before and after on both,
+  and the name servers set in the panel reached the secondary within a minute.
 - [ ] Found by the walk and left: settings are listed by
   their raw keys and the results of the health checks are in English only; a reseller sees the
   identifier of the root account as the owner of a value; the dialog of a removal does not say what

@@ -322,11 +322,7 @@ pub(crate) fn zone_list(title: &str, browse: bool) -> List {
                 .screen(primary::LIST)
                 .icon("download"),
         )
-        .action(
-            Action::new("edit", ActionRole::Edit)
-                .screen("dns.zone.edit")
-                .default(),
-        )
+        .action(Action::new("edit", ActionRole::Edit).screen("dns.zone.edit"))
         .action(
             Action::new("delete", ActionRole::Delete)
                 .function("dns.zone.delete")
@@ -335,12 +331,6 @@ pub(crate) fn zone_list(title: &str, browse: bool) -> List {
                     items: Some("name".to_owned()),
                     input: Some(ConfirmInput::Count),
                 }),
-        )
-        .action(
-            Action::new("records", ActionRole::Child)
-                .screen(RECORDS)
-                .params([(RECORDS_ZONE, "$id"), (RECORDS_WITH_NAMESERVERS, "1")])
-                .icon("list"),
         )
         .action(
             Action::new("dnssec", ActionRole::Child)
@@ -354,7 +344,7 @@ pub(crate) fn zone_list(title: &str, browse: bool) -> List {
                 .params([("id", "$id")])
                 .icon("history"),
         )
-        .row_actions(["edit", "records", "dnssec", "log", "delete"])
+        .row_actions(["edit", "dnssec", "log", "delete"])
         .empty("dns.zone.empty", Some("create"))
         .invalidate_on(["dns.zone.*", "dns.record.*", "dns.replica.*"]);
     if browse {
