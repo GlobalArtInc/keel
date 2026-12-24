@@ -147,9 +147,38 @@ async fn remove(call: Call<Id>) -> Result<()> {
             gone.deleted, users.deleted
         ))
         .await?;
+        let (locked, open): (Vec<_>, Vec<_>) = users
+            .left
+            .iter()
+            .partition(|row| row.state == login::STATE_SUSPENDED && !row.behind);
+        for (rows, left) in [
+            (
+                locked,
+                "stay on their servers locked, and nothing unlocks them; an administrator of the server opens one with ALTER ROLE ... LOGIN",
+            ),
+            (
+                open,
+                "stay on their servers, and no server confirmed their lock; an administrator of the server closes one with ALTER ROLE ... NOLOGIN",
+            ),
+        ] {
+            if !rows.is_empty() {
+                task.log(&format!(
+                    "taken-over database user(s) {} {left}",
+                    on_servers(&rows)
+                ))
+                .await?;
+            }
+        }
     }
     logins::drop_after_commit(&call, users)?;
     databases::drop_after_commit(&call, gone)
+}
+
+fn on_servers(rows: &[&login::Model]) -> String {
+    rows.iter()
+        .map(|row| format!("{} on {}", row.name, row.server_id))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub(crate) async fn interrupt(db: &Db, now: DateTime<Utc>) -> Result<()> {
@@ -197,7 +226,7 @@ async fn lock_suspended(effects: &Effects, db: Db) -> Result<()> {
     let rows = login::Entity::find()
         .filter(login::Column::State.eq(login::STATE_ERROR))
         .filter(login::Column::Error.eq(INTERRUPTED))
-        .filter(login::not_refused())
+        .filter(login::within_reach())
         .order_by_asc(login::Column::Name)
         .all(&db)
         .await?;

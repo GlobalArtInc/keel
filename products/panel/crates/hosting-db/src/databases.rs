@@ -10,7 +10,7 @@ use keel::sdk::sea_orm::{
     QuerySelect, Set, SqlErr,
 };
 
-use crate::grant::completed;
+use crate::grant::{ALL, completed};
 use crate::host::{Effects, Gone};
 use crate::listing::{Listed, Listing};
 use crate::logins::{self, Asked, Fresh};
@@ -37,6 +37,8 @@ const ADOPTED: &str = "hosting.database.error.adopted";
 const NOT_FAILED: &str = "hosting.database.error.not_failed";
 pub(crate) const NOT_ADMIN: &str = "$principal.level in ['guest', 'service', 'user', 'reseller']";
 const SCOPE_SERVER: &str = "server";
+const SCOPE_LOGIN: &str = "id";
+const RIGHTS: [&str; 3] = ["read", "write", "change"];
 const CHANGE: &str = "change";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -193,6 +195,7 @@ pub(crate) fn list() -> FunctionDef {
             .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)
+                    .hidden_if(&format!("origin == '{}'", database::ORIGIN_ADOPTED))
                     .confirm_with(ConfirmDetails {
                         destructive: true,
                         items: Some("name".to_owned()),
@@ -425,17 +428,42 @@ pub(crate) fn options() -> FunctionDef {
             let more = rows.len() > limit as usize;
             rows.truncate(limit as usize);
             let engines = logins::engines(call.db(), &rows).await?;
+            let login = match query.scope.get(SCOPE_LOGIN).and_then(Value::as_str) {
+                Some(id) => {
+                    call.account_scope()
+                        .apply(login::Entity::find())
+                        .filter(login::Column::Id.eq(id))
+                        .one(call.db())
+                        .await?
+                }
+                None => None,
+            };
+            let complete: BTreeSet<String> = match &login {
+                Some(login) => logins::grants_of(call.db(), &login.id)
+                    .await?
+                    .into_iter()
+                    .filter(|grant| grant.rights() == ALL)
+                    .map(|grant| grant.database_id)
+                    .collect(),
+                None => BTreeSet::new(),
+            };
             Ok(Choices {
                 data: rows
                     .into_iter()
                     .map(|row| {
                         let foreign = engines.get(&row.server_id) == Some(&Engine::Postgresql)
                             && !database::owns_itself(&row);
+                        let owner = complete.contains(&row.id)
+                            && login
+                                .as_ref()
+                                .is_some_and(|login| logins::owns(login, &row));
                         let mut choice = Choice::new(row.id, row.name);
                         if row.server_id != LOCAL {
                             choice = choice.hint(row.server_id);
                         }
-                        if foreign {
+                        if owner {
+                            choice = choice.locked(RIGHTS);
+                        } else if foreign {
                             choice = choice.locked([CHANGE]);
                         }
                         choice

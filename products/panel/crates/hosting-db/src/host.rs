@@ -701,12 +701,15 @@ impl Effects {
             Touch::Password(_) => LockType::Share,
             Touch::State => LockType::NoKeyUpdate,
         };
-        let Some(row) = login::Entity::find_by_id(id).lock(held).one(&tx).await? else {
+        let mut found = login::Entity::find_by_id(id).lock(held);
+        if matches!(touch, Touch::State) {
+            found = found.filter(login::within_reach());
+        }
+        let Some(row) = found.one(&tx).await? else {
             return commit(tx).await;
         };
         let sent = match touch {
             Touch::Password(_) if !login::usable(&row) => return commit(tx).await,
-            Touch::State if !login::reachable(&row) => return commit(tx).await,
             Touch::Password(password) => road.set_password(&row.name, password).await,
             Touch::State if self.in_service(&tx, &row.account_id).await? => {
                 road.unlock(&row.name).await

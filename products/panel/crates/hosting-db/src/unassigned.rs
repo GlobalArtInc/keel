@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::futures::{StreamExt, stream};
 use keel::sdk::sea_orm::sea_query::{Expr, OnConflict};
 use keel::sdk::sea_orm::{
     ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
@@ -36,6 +37,10 @@ const REASON_HIDDEN: &str = "hosting.database.adopt.reason.hidden";
 const REASON_NAME: &str = "hosting.database.adopt.reason.name";
 const REASON_LOCAL: &str = "hosting.database.adopt.reason.local";
 const REASON_FOREIGN: &str = "hosting.database.adopt.reason.foreign";
+const REASON_OWNER_FOREIGN: &str = "hosting.database.adopt.reason.owner_foreign";
+const REASON_OTHER_DATABASE: &str = "hosting.database.adopt.reason.other_database";
+const REASON_MEMBER: &str = "hosting.database.adopt.reason.member";
+const REASON_UNALTERABLE: &str = "hosting.database.adopt.reason.unalterable";
 const NOTE_FAILED: &str = "hosting.database.unassigned.note.failed";
 const ERROR_LOCAL: &str = "hosting.database.adopt.error.local";
 const ERROR_CHOOSE: &str = "hosting.database.error.owner";
@@ -47,6 +52,7 @@ const ERROR_OP: &str = "keel.error.list.list_value_op";
 const OUT_OF_SERVICE: &str = "hosting.user.error.out_of_service";
 const LIST_WAIT: Duration = Duration::from_secs(8);
 const ADOPT_WAIT: Duration = Duration::from_secs(4);
+const LIST_AT_ONCE: usize = 4;
 const ID_MAX: usize = 64;
 const MAX_NAMES: usize = 200;
 const SERVER_ID: &str = "serverId";
@@ -101,6 +107,7 @@ struct Found {
     identity: Option<String>,
     databases: Vec<Seen>,
     logins: Vec<SeenLogin>,
+    owned: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -119,6 +126,8 @@ struct Seen {
 struct SeenLogin {
     name: String,
     usable: bool,
+    alone: bool,
+    alterable: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -142,6 +151,8 @@ struct Adopted {
 struct Refusal {
     name: String,
     reason: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    params: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -198,14 +209,21 @@ impl ListSource for Listing {
         let reason = |key: &str| servers::say(texts.as_ref(), lang, key, json!({}));
         let mut rows = Vec::new();
         let mut notes = Vec::new();
-        for row in &servers {
-            if wanted
-                .as_ref()
-                .is_some_and(|wanted| !wanted.contains(&row.id))
-            {
-                continue;
-            }
-            let found = match found_on(&ways, row, origin.clone()).await {
+        let asked: Vec<_> = servers
+            .iter()
+            .filter(|row| {
+                wanted
+                    .as_ref()
+                    .is_none_or(|wanted| wanted.contains(&row.id))
+            })
+            .map(|row| {
+                let answer = found_on(&ways, row, origin.clone());
+                async move { (row, answer.await) }
+            })
+            .collect();
+        let answers: Vec<_> = stream::iter(asked).buffered(LIST_AT_ONCE).collect().await;
+        for (row, answer) in answers {
+            let found = match answer {
                 Ok(found) => found,
                 Err(failure) => {
                     notes.push(servers::say(
@@ -338,18 +356,30 @@ pub(crate) async fn probe_adopt(call: Call<Value>) -> Result<Before> {
     if probe.agent_journal {
         return Err(KeelError::validation(ERROR_AGENT).field("server"));
     }
+    let holders: BTreeSet<String> = databases
+        .iter()
+        .filter(|database| wanted.contains(database.name.as_str()))
+        .filter_map(|database| database.owner.clone())
+        .collect();
+    let mut owned: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for database in &databases {
+        if let Some(owner) = &database.owner
+            && holders.contains(owner)
+        {
+            owned
+                .entry(owner.clone())
+                .or_default()
+                .insert(database.name.clone());
+        }
+    }
     let databases: Vec<Seen> = databases
         .into_iter()
         .filter(|database| wanted.contains(database.name.as_str()))
         .map(seen)
         .collect();
-    let owners: BTreeSet<&str> = databases
-        .iter()
-        .filter_map(|database| database.owner.as_deref())
-        .collect();
     let logins: Vec<SeenLogin> = logins
         .into_iter()
-        .filter(|login| owners.contains(login.name.as_str()))
+        .filter(|login| holders.contains(&login.name))
         .map(seen_login)
         .collect();
     let found = Found {
@@ -357,6 +387,7 @@ pub(crate) async fn probe_adopt(call: Call<Value>) -> Result<Before> {
         identity: probe.identity,
         databases,
         logins,
+        owned,
     };
     Ok(Before::Enrich(json!({ "found": found })))
 }
@@ -407,31 +438,74 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
         refused_logins: Vec::new(),
         over_limit: Vec::new(),
     };
-    let mut owned: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut open: Vec<(&str, &Seen)> = Vec::new();
     for name in names {
-        let refusal = if !valid_name(name) {
-            Some(REASON_NAME)
+        let checked = if !valid_name(name) {
+            Err(REASON_NAME)
         } else if place.own_database(&own, name) {
-            Some(REASON_OWN)
+            Err(REASON_OWN)
         } else {
             match seen.get(name) {
-                None => Some(REASON_GONE),
+                None => Err(REASON_GONE),
                 Some(database)
                     if database.reserved
                         || !database.open
                         || place.reserved_database(&own, name) =>
                 {
-                    Some(REASON_HIDDEN)
+                    Err(REASON_HIDDEN)
                 }
-                Some(_) => None,
+                Some(database) => Ok(*database),
             }
         };
-        if let Some(reason) = refusal {
-            answer.refused.push(refusal_of(name, reason));
+        match checked {
+            Ok(database) => open.push((name, database)),
+            Err(reason) => answer.refused.push(refusal_of(name, reason)),
+        }
+    }
+    for (name, _) in &open {
+        limit::hold_name(tx, limit::DATABASE_NAME, &row.id, name).await?;
+    }
+    let roles: BTreeSet<&str> = open
+        .iter()
+        .filter_map(|(_, held)| held.owner.as_deref())
+        .collect();
+    for role in &roles {
+        limit::hold_name(tx, limit::LOGIN_NAME, &row.id, role).await?;
+    }
+    let mut foreign: HashSet<String> = login::Entity::find()
+        .select_only()
+        .column(login::Column::Name)
+        .filter(login::Column::ServerId.eq(row.id.as_str()))
+        .filter(login::Column::AccountId.ne(account.as_str()))
+        .filter(login::Column::Name.is_in(roles.iter().copied()))
+        .into_tuple::<String>()
+        .all(tx)
+        .await?
+        .into_iter()
+        .collect();
+    foreign.extend(
+        database::Entity::find()
+            .select_only()
+            .column(database::Column::OwnerRole)
+            .filter(database::Column::ServerId.eq(row.id.as_str()))
+            .filter(database::Column::AccountId.ne(account.as_str()))
+            .filter(database::Column::Origin.eq(database::ORIGIN_CREATED))
+            .filter(database::Column::OwnerRole.is_in(roles))
+            .filter(database::not_refused())
+            .into_tuple::<Option<String>>()
+            .all(tx)
+            .await?
+            .into_iter()
+            .flatten(),
+    );
+    let mut owned: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (name, held) in open {
+        if let Some(role) = held.owner.as_ref().filter(|role| foreign.contains(*role)) {
+            answer
+                .refused
+                .push(refusal_of(name, REASON_OWNER_FOREIGN).with("owner", role));
             continue;
         }
-        let held = seen[name];
-        limit::hold_name(tx, limit::DATABASE_NAME, &row.id, name).await?;
         let id = Id::generate().to_string();
         let inserted = database::Entity::insert(database::ActiveModel {
             id: Set(id.clone()),
@@ -464,23 +538,37 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
         }
     }
     if params.logins {
-        let usable: BTreeMap<&str, bool> = found
-            .logins
-            .iter()
-            .map(|login| (login.name.as_str(), login.usable))
-            .collect();
+        let service = row.login.as_deref().unwrap_or_default();
         for (role, databases) in &owned {
             let refusal = if !valid_name(role) {
-                Some(REASON_NAME)
+                Some(refusal_of(role, REASON_NAME))
             } else if place.own_role(&own, role) {
-                Some(REASON_OWN)
-            } else if usable.get(role.as_str()) != Some(&true) || place.reserved_login(&own, role) {
-                Some(REASON_HIDDEN)
+                Some(refusal_of(role, REASON_OWN))
             } else {
-                None
+                match found.logins.iter().find(|login| login.name == *role) {
+                    Some(login) if login.usable && !place.reserved_login(&own, role) => {
+                        if !login.alone {
+                            Some(refusal_of(role, REASON_MEMBER))
+                        } else if !login.alterable {
+                            Some(
+                                refusal_of(role, REASON_UNALTERABLE)
+                                    .with("owner", role)
+                                    .with("login", service),
+                            )
+                        } else {
+                            outside(tx, &row.id, &account, found.owned.get(role))
+                                .await?
+                                .map(|database| {
+                                    refusal_of(role, REASON_OTHER_DATABASE)
+                                        .with("database", &database)
+                                })
+                        }
+                    }
+                    _ => Some(refusal_of(role, REASON_HIDDEN)),
+                }
             };
-            if let Some(reason) = refusal {
-                answer.refused_logins.push(refusal_of(role, reason));
+            if let Some(refusal) = refusal {
+                answer.refused_logins.push(refusal);
                 continue;
             }
             match login_of(tx, &row.id, role, &owner, &account, now).await? {
@@ -533,6 +621,29 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
     Ok(answer)
 }
 
+async fn outside(
+    tx: &Db,
+    server: &str,
+    account: &str,
+    owned: Option<&BTreeSet<String>>,
+) -> Result<Option<String>> {
+    let Some(owned) = owned else {
+        return Err(servers::unchecked());
+    };
+    let kept: HashSet<String> = database::Entity::find()
+        .select_only()
+        .column(database::Column::Name)
+        .filter(database::Column::ServerId.eq(server))
+        .filter(database::Column::AccountId.eq(account))
+        .filter(database::Column::OnHost.eq(true))
+        .into_tuple::<String>()
+        .all(tx)
+        .await?
+        .into_iter()
+        .collect();
+    Ok(owned.iter().find(|name| !kept.contains(*name)).cloned())
+}
+
 async fn login_of(
     tx: &Db,
     server: &str,
@@ -541,7 +652,6 @@ async fn login_of(
     account: &str,
     now: DateTime<Utc>,
 ) -> Result<std::result::Result<String, &'static str>> {
-    limit::hold_name(tx, limit::LOGIN_NAME, server, role).await?;
     let existing = login::Entity::find()
         .filter(login::Column::ServerId.eq(server))
         .filter(login::Column::Name.eq(role))
@@ -709,6 +819,8 @@ fn seen(database: Database) -> Seen {
 fn seen_login(login: Login) -> SeenLogin {
     SeenLogin {
         usable: login.can_login && !login.superuser && !login.reserved,
+        alone: login.member == Some(false),
+        alterable: login.alterable == Some(true),
         name: login.name,
     }
 }
@@ -717,6 +829,14 @@ fn refusal_of(name: &str, reason: &str) -> Refusal {
     Refusal {
         name: name.to_owned(),
         reason: reason.to_owned(),
+        params: BTreeMap::new(),
+    }
+}
+
+impl Refusal {
+    fn with(mut self, name: &str, value: &str) -> Self {
+        self.params.insert(name.to_owned(), value.to_owned());
+        self
     }
 }
 

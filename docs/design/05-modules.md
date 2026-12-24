@@ -1245,7 +1245,8 @@ The boundaries hold whatever the caller asks. Reserved databases and roles (`pos
 `performance_schema`, `sys`, `root`, `mariadb.sys`, `debian-sys-maint`, compared without case),
 superusers and privileged accounts, owner roles and the panel's own login are refused for every
 change. A privileged account is, on PostgreSQL, a role with superuser, `CREATEROLE`, `CREATEDB`,
-`BYPASSRLS` or `REPLICATION`, or a member, directly or not, of any `pg_*` role; on MariaDB and
+`BYPASSRLS` or `REPLICATION`, or a member, directly or not, of a
+superuser or of any `pg_*` role; on MariaDB and
 MySQL, an account with any server-wide right beyond `USAGE`, any right on `mysql`, `sys`,
 `performance_schema` or `information_schema` (a pattern that matches them included), a role or a
 proxy right. Changing a password, locking, unlocking, setting the addresses and dropping refuse such
@@ -1383,6 +1384,7 @@ outside of any transaction, and lists the databases no row of that server names,
 the server, the size and the encoding; reserved and system databases, templates and the database of
 the panel itself never appear (when the panel or the server cannot tell its identity, a database of
 the panel's name is hidden on every PostgreSQL), and a server that does not answer becomes a note.
+At most four servers are asked at a time.
 The databases of `local` are shown without "Take over": a request of the panel never writes into
 the journal of the agent. `hosting.database.adopt { server, names, owner, logins }` reads the server
 in a `before` hook within four seconds (probe, databases and, for `logins`, logins), the handler
@@ -1393,10 +1395,35 @@ answered, and then only inserts rows: `origin = adopted`, `owner_role`, `encodin
 `name` outside `[a-z0-9_-]{1,63}`) while the others are taken; with `logins` the login that owns
 the databases joins as an adopted database user without a password, with read, write and change on
 them, unless it is the panel's own role, a superuser, reserved, unable to log in or a user of
-another account. The limits of the account do not refuse an administrator; the answer names every
+another account. An owner reaches everything its role reaches, so three more rules guard the
+accounts from each other, checked under the locks of the names. The login is taken over only when
+every database its role owns on the server is, after this call, a confirmed row of the same account
+there, else it is refused with `other_database`, naming the first that is not. A database whose
+owner is already a database user of another account, or the owner role of a database the panel
+created for another account, is refused with `owner_foreign`. The other way round needs no check:
+the owner role of a new database is `<db>_owner`, `<db>` is unique among the rows of the server, and
+a role of that name that already owns another database makes the server side of the creation answer
+`dbclient.error.exists`, since a creation goes on only from a role it marked itself that owns
+nothing but that database. A login that is
+a member of any role is refused with `member`, since it could `SET ROLE`. And a login the panel may
+not alter is refused with `unalterable`, since a suspension could not lock it: the login of the
+panel has to be a superuser or hold `CREATEROLE` and, from PostgreSQL 16 on, `ADMIN` on the role,
+given by `GRANT <owner> TO <login of the panel> WITH ADMIN OPTION`. A refusal carries the values its
+text needs in `params`. No login is taken over from MariaDB, whose databases have no owner. The limits of the account do not refuse an administrator; the answer names every
 limit the account is now over. `hosting.database.release` and `hosting.database.user.release`, for
 administrators, delete adopted rows with their grants and touch no server; a row the panel made is
-refused. `hosting.database.list` shows the server with its version, the size, the number of users and
+refused. A database is not released while any login but its owner (`owner_role`) has a right on it,
+one taken over as well as one the panel made, in any state of that right
+(`hosting.database.error.release_rights` names those logins), as the right would stay on the server
+with nobody to take it away. A login is not released either while it has a right, in any state, on a
+database it does not own (`.user_release_rights` names those databases). A login is not released while it is `suspended`, `behind` or
+its account is out of service (`.release_locked`), as nothing would unlock it. When an account is
+removed, its taken-over logins stay on their servers as they are: a locked one stays locked, the log
+of the task names it, and an administrator of that server opens it by hand with
+`ALTER ROLE <login> LOGIN`. The rights of an adopted login on a database its role owns are those of
+an owner: an edit that changes or removes them, and "Apply again" on a login that has no other
+right, are refused with `.owner_rights`, "Apply again" passes over them otherwise, and the options
+of the matrix name all three as `locked` once the login holds them. "Delete" is not offered on adopted rows. `hosting.database.list` shows the server with its version, the size, the number of users and
 whether the row was taken over, filters by server and sums the sizes of the page, and its note
 "Sizes as of 11:00" names the oldest measurement of the page in the time zone of the reader, with
 the day when that is not today; administrators get the button "Unassigned databases". An adopted
@@ -1424,8 +1451,9 @@ login while the server answers the lock or the unlock, so a later change of the 
 that row and marks it anew. The job begins with the accounts: a login that is still `active` while its
 account is not in service, or `suspended` while it is, missed the call of the module, and is turned
 and marked there. Then, between the question to a server and the stored answer, the job sends again to
-every login that is `behind` or in `error`, on `local` too, and the account as it is while the row is
-held decides between lock and unlock.
+every login that is `behind` or in `error`, on `local` too, save a login of a network server in
+`error` with `on_host = NULL`, whose name may be a role of somebody else there, and the account as it
+is while the row is held decides between lock and unlock.
 A server that does not answer, or answers with another identity, gets none. After three silences in a
 row the rest of its logins waits for the next hour. A refusal is an answer: it takes the mark and
 turns the login `error` with its key, and a login in `error` is tried every hour. A server in
@@ -1507,11 +1535,14 @@ The removal of an account does not wait: its rows go at once and the drops follo
 what a server keeps shows among its unassigned databases.
 
 A suspension or a resumption takes every login of the account the server may hold, whatever the
-state of its row, one being deleted included, and the account as it is when the statement leaves
-decides between lock and unlock. The lock holds the name before the row, as the drop does, so of
+state of its row, one being deleted included, save a login of a network server in `error` with
+`on_host = NULL`: it is neither marked `behind` nor sent anything, by the condition the hourly job
+uses, as its name may be a role of somebody else there. The account as it is when the statement
+leaves decides between lock and unlock. The lock holds the name before the row, as the drop does, so of
 the two the second starts when the first has its answer. A login still being made is locked by its
 own hook; when a restart cuts that hook or a deletion, the start of the module sends the lock to
 every login in `error` with `hosting.database.error.interrupted` whose account is not in service,
+save, by the same condition, one of a network server with `on_host = NULL`,
 in a task of its own, so a silent server does not hold the start, and repeats it after the pauses
 of `lock_pauses` while the agent does not answer. A row in `error` keeps its error,
 one being deleted its mark, and a definite refusal (`dbclient.error.mixed`,

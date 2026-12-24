@@ -74,16 +74,20 @@ pub(crate) fn dropping(row: &Model) -> bool {
     row.state == STATE_PENDING && row.error.as_deref() == Some(DROPPING)
 }
 
-pub(crate) fn reachable(row: &Model) -> bool {
-    (row.state != STATE_PENDING || dropping(row)) && row.on_host != Some(false)
-}
-
 pub(crate) fn within_reach() -> Condition {
-    Condition::all().add(not_refused()).add(
-        Condition::any()
-            .add(Column::State.ne(STATE_PENDING))
-            .add(Column::Error.eq(DROPPING)),
-    )
+    Condition::all()
+        .add(not_refused())
+        .add(
+            Condition::any()
+                .add(Column::State.ne(STATE_PENDING))
+                .add(Column::Error.eq(DROPPING)),
+        )
+        .add(
+            Condition::any()
+                .add(Column::ServerId.eq(LOCAL))
+                .add(Column::OnHost.is_not_null())
+                .add(Column::State.ne(STATE_ERROR)),
+        )
 }
 
 pub(crate) async fn owed<C: ConnectionTrait>(db: &C, server: &str) -> Result<bool, DbErr> {

@@ -30,6 +30,17 @@ async fn taking_over_writes_nothing_on_the_server_and_refuses_name_by_name() {
     let closed = scene
         .database(&harness, "closed", "ALLOW_CONNECTIONS false")
         .await;
+    let other = postgres().login;
+    scene
+        .run(
+            &harness,
+            &format!(
+                "ALTER DATABASE \"{closed}\" OWNER TO \"{other}\"; GRANT \"{0}\" TO \"{1}\" WITH ADMIN OPTION",
+                scene.name("own"),
+                scene.prefix
+            ),
+        )
+        .await;
     let own = rows(&harness, "SELECT current_database()::text")
         .await
         .remove(0);
@@ -70,7 +81,7 @@ async fn taking_over_writes_nothing_on_the_server_and_refuses_name_by_name() {
         [
             format!("{a} {owner} true"),
             format!("{b} {owner} true"),
-            format!("{closed} {owner} false")
+            format!("{closed} {other} false")
         ]
     );
     for hidden in [own.as_str(), "template"] {
@@ -174,12 +185,21 @@ async fn taking_over_writes_nothing_on_the_server_and_refuses_name_by_name() {
             .find(|function| function.name() == list)
             .and_then(|function| keel::sdk::serde_json::to_value(function.descriptor()).ok())
             .expect("the descriptor of the list");
-        let action = shown["ui"]["actions"]
-            .as_array()
-            .expect("the actions")
-            .iter()
-            .find(|action| action["id"] == "release")
-            .expect("the action release");
+        let action = |id: &str| {
+            shown["ui"]["actions"]
+                .as_array()
+                .expect("the actions")
+                .iter()
+                .find(|action| action["id"] == id)
+                .expect("the action")
+        };
+        assert!(
+            action("delete")["hidden_if"]
+                .to_string()
+                .contains("adopted"),
+            "{shown}"
+        );
+        let action = action("release");
         assert_eq!(action["function"], release);
         let hidden = action["hidden_if"].to_string();
         assert!(

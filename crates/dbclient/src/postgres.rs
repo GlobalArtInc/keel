@@ -56,7 +56,7 @@ const OBJECT_CLASSES: [&str; 3] = ["TABLES", "SEQUENCES", "ROUTINES"];
 macro_rules! privileged {
     () => {
         "(r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolbypassrls OR r.rolreplication \
-        OR EXISTS (SELECT 1 FROM pg_roles g WHERE g.rolname LIKE 'pg\\_%' \
+        OR EXISTS (SELECT 1 FROM pg_roles g WHERE (g.rolsuper OR g.rolname LIKE 'pg\\_%') \
         AND pg_has_role(r.oid, g.oid, 'MEMBER')))"
     };
 }
@@ -79,7 +79,12 @@ const SIZES: &str = "SELECT d.datname::text, pg_database_size(d.oid) FROM pg_dat
 const LOGINS: &str = concat!(
     "SELECT r.rolname::text, r.rolcanlogin, r.rolsuper, ",
     privileged!(),
-    " FROM pg_roles r WHERE r.rolname NOT LIKE 'pg\\_%' ORDER BY 1"
+    ", EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid), \
+    COALESCE((SELECT s.rolsuper OR (s.rolcreaterole \
+    AND (current_setting('server_version_num')::int < 160000 \
+    OR pg_has_role(r.oid, 'MEMBER WITH ADMIN OPTION'))) \
+    FROM pg_roles s WHERE s.rolname = current_user), false) \
+    FROM pg_roles r WHERE r.rolname NOT LIKE 'pg\\_%' ORDER BY 1"
 );
 const OWNER_OF: &str = "SELECT o.rolname::text, o.rolcanlogin FROM pg_database d \
     JOIN pg_roles o ON o.oid = d.datdba WHERE d.datname = $1";
@@ -390,7 +395,7 @@ pub(crate) async fn sizes(server: &Server) -> Result<Vec<Size>> {
 pub(crate) async fn logins(server: &Server) -> Result<Vec<Login>> {
     let mut session = Session::open(server, &server.maintenance_db).await?;
     session.supported()?;
-    let rows: Vec<(String, bool, bool, bool)> = capped(
+    let rows: Vec<(String, bool, bool, bool, bool, bool)> = capped(
         sqlx::query_as(LOGINS).fetch(&mut session.conn),
         fail(server),
     )
@@ -398,13 +403,17 @@ pub(crate) async fn logins(server: &Server) -> Result<Vec<Login>> {
     session.close().await;
     Ok(rows
         .into_iter()
-        .map(|(name, can_login, superuser, privileged)| Login {
-            reserved: privileged || name::postgres_reserved_role(&name, &server.login),
-            name: error::clip(&name),
-            hosts: Vec::new(),
-            can_login,
-            superuser,
-        })
+        .map(
+            |(name, can_login, superuser, privileged, member, alterable)| Login {
+                reserved: privileged || name::postgres_reserved_role(&name, &server.login),
+                name: error::clip(&name),
+                hosts: Vec::new(),
+                can_login,
+                superuser,
+                member: Some(member),
+                alterable: Some(alterable),
+            },
+        )
         .collect())
 }
 
@@ -699,7 +708,7 @@ async fn guard_login(session: &mut Session<'_>, login: &str) -> Result<()> {
     match role(session, login).await? {
         None => Err(error::failure(NOT_FOUND, format!("the login {login}"))),
         Some((true, _, _)) => Err(name::reserved(format!(
-            "the login {login} is privileged: a superuser, with CREATEROLE, CREATEDB, BYPASSRLS or REPLICATION, or a member of a pg_ role"
+            "the login {login} is privileged: a superuser, with CREATEROLE, CREATEDB, BYPASSRLS or REPLICATION, or a member of a superuser or of a pg_ role"
         ))),
         Some((_, _, true)) => Err(name::reserved(format!(
             "the role {login} is the owner role of a database"

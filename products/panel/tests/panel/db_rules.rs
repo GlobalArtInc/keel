@@ -323,7 +323,7 @@ async fn move_server(harness: &Harness, remote: &Remote, port: u16) {
 }
 
 #[tokio::test]
-async fn a_retry_that_cannot_connect_leaves_an_unanswered_login_within_reach_of_a_suspension() {
+async fn a_retry_that_cannot_connect_leaves_an_unanswered_login_unknown_and_out_of_a_suspension() {
     let site = Site::new();
     let harness = panel(&site).await;
     let remote = ready(&harness).await;
@@ -355,11 +355,18 @@ async fn a_retry_that_cannot_connect_leaves_an_unanswered_login_within_reach_of_
     )
     .await;
     move_server(&harness, &remote, port).await;
+    let known = login(&harness, Who::A1, &remote, &remote.name("known")).await;
     turn(&harness, "suspend").await;
-    eventually("the login is locked", async || {
-        can_log_in(&harness, &app).await == "false"
+    eventually("the confirmed login is locked", async || {
+        rows(
+            &harness,
+            &format!("SELECT state || ' ' || behind::text FROM hosting_database_user WHERE id = '{known}'"),
+        )
+        .await
+            == ["suspended false"]
     })
     .await;
+    assert_eq!(can_log_in(&harness, &app).await, "true");
     clean(&harness, &remote).await;
     harness.finish().await;
 }

@@ -1355,6 +1355,8 @@ pub(crate) async fn logins(server: &Server) -> Result<Vec<Login>> {
                 hosts: vec![host],
                 can_login: !locked,
                 superuser,
+                member: None,
+                alterable: None,
             }),
         }
     }

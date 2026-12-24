@@ -577,11 +577,12 @@ async fn reserved_objects_privileged_roles_and_owner_roles_are_never_changed() {
             client.drop_login(server, "a;b").await.unwrap_err().key(),
             "dbclient.error.name"
         );
-        let privileged: Vec<String> = ["cr", "db", "bypass", "repl", "member", "indirect"]
+        let privileged: Vec<String> = ["cr", "db", "bypass", "repl", "member", "indirect", "root"]
             .iter()
             .map(|suffix| cluster.name(suffix))
             .collect();
         let middle = cluster.name("mid");
+        let superuser = cluster.name("super");
         for statement in [
             format!("CREATE ROLE {} LOGIN CREATEROLE", privileged[0]),
             format!("CREATE ROLE {} LOGIN CREATEDB", privileged[1]),
@@ -593,6 +594,9 @@ async fn reserved_objects_privileged_roles_and_owner_roles_are_never_changed() {
             format!("GRANT pg_monitor TO {middle}"),
             format!("CREATE ROLE {} LOGIN", privileged[5]),
             format!("GRANT {middle} TO {}", privileged[5]),
+            format!("CREATE ROLE {superuser} NOLOGIN SUPERUSER"),
+            format!("CREATE ROLE {} LOGIN", privileged[6]),
+            format!("GRANT {superuser} TO {}", privileged[6]),
         ] {
             cluster.sql(&statement).await;
         }
@@ -1004,6 +1008,43 @@ async fn a_session_of_another_login_makes_a_drop_busy_and_a_wrong_owner_or_hosts
                 .unwrap()
                 .existed
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_login_tells_whether_it_is_a_member_and_whether_the_service_may_alter_it() {
+    with_cluster(|cluster| async move {
+        let service = &cluster.server.login;
+        let [plain, granted, member, group] =
+            ["plain", "granted", "inside", "group"].map(|suffix| cluster.name(suffix));
+        for statement in [
+            format!("CREATE ROLE {plain} LOGIN"),
+            format!("GRANT {plain} TO {service}"),
+            format!("CREATE ROLE {granted} LOGIN"),
+            format!("GRANT {granted} TO {service} WITH ADMIN OPTION"),
+            format!("CREATE ROLE {group} NOLOGIN"),
+            format!("CREATE ROLE {member} LOGIN"),
+            format!("GRANT {group} TO {member}"),
+        ] {
+            cluster.sql(&statement).await;
+        }
+        let bound = cluster.version().await >= 160_000;
+        let listed = cluster.client.logins(&cluster.server).await.unwrap();
+        for (name, inside, alterable) in [
+            (&plain, false, !bound),
+            (&granted, false, true),
+            (&member, true, !bound),
+        ] {
+            let login = listed.iter().find(|login| &login.name == name).unwrap();
+            assert_eq!(
+                (login.member, login.alterable),
+                (Some(inside), Some(alterable)),
+                "{name}"
+            );
+            let locked = cluster.client.lock_login(&cluster.server, name).await;
+            assert_eq!(locked.is_ok(), alterable, "{name} {locked:?}");
+        }
     })
     .await;
 }

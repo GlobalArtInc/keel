@@ -130,6 +130,8 @@ pub struct Login {
     pub can_login: bool,
     pub superuser: bool,
     pub reserved: bool,
+    pub member: Option<bool>,
+    pub alterable: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

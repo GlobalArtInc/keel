@@ -2,6 +2,7 @@ mod backup;
 mod bridge;
 mod config;
 mod db;
+mod db_adopt;
 mod db_backup;
 mod db_drops;
 mod db_hourly;

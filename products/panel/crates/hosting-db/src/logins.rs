@@ -47,6 +47,7 @@ const PASSWORD_AGAIN: &str = "hosting.database.error.password_again";
 const ACCOUNT: &str = "hosting.database.error.account";
 pub(crate) const CHOOSE_LOGIN: &str = "hosting.database.error.choose_user";
 const NEEDED: &str = "hosting.database.error.needed";
+const OWNER_RIGHTS: &str = "hosting.database.error.owner_rights";
 const HOSTS_ALONE: &str = "hosting.database.error.hosts_alone";
 pub(crate) const PASSWORD_MIN: u32 = 8;
 pub(crate) const PASSWORD_MAX: u32 = 128;
@@ -322,6 +323,7 @@ pub(crate) fn list() -> FunctionDef {
             .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)
+                    .hidden_if(&format!("origin == '{}'", login::ORIGIN_ADOPTED))
                     .confirm_with(ConfirmDetails {
                         destructive: true,
                         items: Some("name".to_owned()),
@@ -527,6 +529,7 @@ pub(crate) fn edit() -> FunctionDef {
             let rows = grants_of(tx, &current.id).await?;
             let (touched, revoked) = if given {
                 refuse_changes(&place, &held, &wanted, Some(&current))?;
+                refuse_owner_rights(tx, &current, &rows, &wanted, field_of(rights)).await?;
                 diff(&rows, &wanted)
             } else {
                 (Vec::new(), Vec::new())
@@ -610,9 +613,15 @@ pub(crate) fn apply() -> FunctionDef {
             if !login::usable(&current) {
                 return Err(KeelError::conflict(REPAIR_FIRST).param("name", current.name.as_str()));
             }
+            let rows = grants_of(tx, &current.id).await?;
+            let owned = owned_by_login(tx, &current, &ids_of(&rows)).await?;
+            if let Some(base) = owned.first().filter(|_| owned.len() == rows.len()) {
+                return Err(owner_rights(&current, base, "id"));
+            }
             grant::Entity::update_many()
                 .col_expr(grant::Column::State, Expr::value(grant::STATE_PENDING))
                 .filter(grant::Column::DatabaseUserId.eq(current.id.as_str()))
+                .filter(grant::Column::DatabaseId.is_not_in(owned.into_iter().map(|base| base.id)))
                 .exec(tx)
                 .await?;
             let effects = Effects::of(&call)?;
@@ -835,6 +844,7 @@ pub(crate) struct Dropped {
     pub(crate) deleted: u64,
     pub(crate) named: Vec<Named>,
     pub(crate) marked: Vec<String>,
+    pub(crate) left: Vec<login::Model>,
 }
 
 pub(crate) async fn drop_rows<C: ConnectionTrait>(
@@ -853,6 +863,7 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
         deleted: 0,
         named: Vec::new(),
         marked: Vec::new(),
+        left: Vec::new(),
     };
     let mut removed = Vec::new();
     for row in rows {
@@ -861,7 +872,10 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
             continue;
         }
         if !login::sends_drop(&row) {
-            removed.push(row.id);
+            removed.push(row.id.clone());
+            if row.origin == login::ORIGIN_ADOPTED {
+                dropped.left.push(row);
+            }
             continue;
         }
         if marking.is_some() && network.contains(&row.server_id) {
@@ -1015,6 +1029,64 @@ fn refuse_changes(
         }
     }
     Ok(())
+}
+
+fn ids_of(rows: &[grant::Model]) -> BTreeSet<String> {
+    rows.iter().map(|row| row.database_id.clone()).collect()
+}
+
+fn owner_rights(login: &login::Model, base: &database::Model, field: &str) -> KeelError {
+    KeelError::validation(OWNER_RIGHTS)
+        .field(field)
+        .param("name", login.name.as_str())
+        .param("database", base.name.as_str())
+}
+
+pub(crate) fn owns(login: &login::Model, base: &database::Model) -> bool {
+    login.origin == login::ORIGIN_ADOPTED
+        && login.server_id == base.server_id
+        && base.owner_role.as_deref() == Some(login.name.as_str())
+}
+
+async fn owned_by_login<C: ConnectionTrait>(
+    db: &C,
+    login: &login::Model,
+    ids: &BTreeSet<String>,
+) -> Result<Vec<database::Model>> {
+    if login.origin != login::ORIGIN_ADOPTED || ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(database::Entity::find()
+        .filter(database::Column::Id.is_in(ids.iter().cloned()))
+        .order_by_asc(database::Column::Name)
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|base| owns(login, base))
+        .collect())
+}
+
+async fn refuse_owner_rights<C: ConnectionTrait>(
+    db: &C,
+    login: &login::Model,
+    rows: &[grant::Model],
+    wanted: &[Asked],
+    field: &str,
+) -> Result<()> {
+    let mut ids = ids_of(rows);
+    ids.extend(wanted.iter().map(|asked| asked.database.clone()));
+    let changed = owned_by_login(db, login, &ids)
+        .await?
+        .into_iter()
+        .find(|base| {
+            !wanted
+                .iter()
+                .any(|asked| asked.database == base.id && asked.rights == ALL)
+        });
+    match changed {
+        Some(base) => Err(owner_rights(login, &base, field)),
+        None => Ok(()),
+    }
 }
 
 pub(crate) async fn hold_for_grant<C: ConnectionTrait>(

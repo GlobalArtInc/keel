@@ -22,9 +22,13 @@
           "gone": "Not on the server any more",
           "hidden": "Reserved on the server, a template, closed to connections or a login the panel does not take",
           "local": "Made on this server outside the panel; shown, not taken over",
+          "member": "It is a member of another role on the server and could act as that role",
           "name": "The name holds more than a-z, 0-9, _ and - or is longer than 63 characters",
+          "other_database": "It also owns the database {database}, which does not belong to this account, and could read it",
           "own": "The database or the role of the panel itself",
-          "taken": "The name is already taken in the panel"
+          "owner_foreign": "Its owner on the server, {owner}, also gives access to databases of another account",
+          "taken": "The name is already taken in the panel",
+          "unalterable": "The login of the panel may not lock it, so a suspension would leave it open. The login of the panel needs CREATEROLE and, from PostgreSQL 16 on, GRANT \"{owner}\" TO \"{login}\" WITH ADMIN OPTION"
         },
         "title": "Take over databases"
       },
@@ -70,12 +74,15 @@
         "not_failed": "{name} has not failed, so there is nothing to retry",
         "owner": "Choose one of your hosting users",
         "owner_name": "{name} names another hosting user than {owner}",
+        "owner_rights": "{name} owns the database {database} on its server; the rights of an owner are not changed or sent",
         "owner_role": "{name} clashes with the role {role} that owns a database of the panel on this server",
         "owner_unready": "The hosting user {owner} is not created on the host",
         "owns": "The database user {name} still owns {left} on its server; hand it over or drop it first",
         "password": "A password carries no control characters",
         "password_again": "The database user was never created on its server and the panel keeps no password; type one to retry",
         "prefix": "{name} does not start with the name of one of your hosting users and an underscore",
+        "release_locked": "{name} is locked, waits for its lock or unlock, or its account is not in service; release it once the account is in service and the server has unlocked it",
+        "release_rights": "Database users of the panel still have rights on {name}: {logins}. Take those rights away first, then release the database",
         "remote": "A database of another server is never handled through the host agent: {server}",
         "repair_first": "{name} failed; retry it before sending its rights again",
         "reserved": "{name} is kept by the database server or by the panel itself",
@@ -86,7 +93,8 @@
         "user_busy": "The user still owns {databases} database(s) and {users} database user(s); delete them first",
         "user_exists": "The database user {name} already exists",
         "user_made": "The database user {name} was created by the panel; delete it instead, only a user taken over is released",
-        "user_pending": "The database user {name} is still being created; change its password and databases once it is ready"
+        "user_pending": "The database user {name} is still being created; change its password and databases once it is ready",
+        "user_release_rights": "{name} still has rights on {databases}, which it does not own. Take those rights away first, then release the database user"
       },
       "existing": "Database user",
       "hint": {
@@ -202,7 +210,7 @@
           "mariadb": "Create the login of the panel on the server once, as an administrator of the server. Replace % with the address the panel connects from.",
           "own": "{name} keeps the data of the panel itself: the database {database} and the role {role} are never offered or changed",
           "plain": "{name}: TLS is off, so the password of the panel and the data cross the network in the clear",
-          "postgresql": "Create the login of the panel on the server once, as a superuser. To manage access to databases that already belong to another login, also grant that login to the login of the panel; the panel changes nothing on the server when it takes a database over.",
+          "postgresql": "Create the login of the panel on the server once, as a superuser. To take over a login that already owns databases, first run GRANT <owner> TO <login of the panel> WITH ADMIN OPTION: from PostgreSQL 16 on the panel cannot lock that login without it. The panel changes nothing on the server when it takes a database over.",
           "public_schema": "{name}: every login may create objects in the public schema there, as PostgreSQL before 15 allows",
           "superuser": "{name}: the login of the panel is a superuser; it needs only the rights shown in the form",
           "unidentified": "{name}: the server does not report its identity, so the panel cannot notice it added again under another address"
