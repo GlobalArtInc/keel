@@ -53,6 +53,8 @@ deploy/      install.sh, uninstall.sh, the four systemd units, the sample config
              agent policy agent.yaml, with a README that is the operator's manual
 docs/        design and plan
 hack/        scripts CI runs
+integrations/
+             cert-manager: the DNS-01 webhook of cert-manager, a Go module of its own
 ```
 
 ## Building and running
