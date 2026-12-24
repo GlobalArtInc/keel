@@ -122,7 +122,7 @@ import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form
 import { KeelNavigation } from '../navigation';
 import { KEEL_SCREEN_DEPTH } from '../depth';
 import { selectedFieldsOf, selectionTarget } from '../selected';
-import { KEEL_WORKSPACE, type WorkspaceListState } from '../workspace';
+import { KEEL_WORKSPACE, TAB_PARAM, type WorkspaceListState } from '../workspace';
 import {
   EXPORT_FUNCTION,
   actionOf,
@@ -1310,7 +1310,11 @@ export class KeelListComponent {
   }
 
   private copyLink(): void {
-    void navigator.clipboard.writeText(location.href).then(
+    const link = new URL(location.href);
+    if (link.searchParams.has(TAB_PARAM)) {
+      link.searchParams.delete(TAB_PARAM);
+    }
+    void navigator.clipboard.writeText(link.href).then(
       () => this.toasts.success(this.i18n.t(LINK_COPIED_KEY)),
       () => this.toasts.danger(this.i18n.t(LINK_FAILED_KEY)),
     );

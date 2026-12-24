@@ -23,6 +23,7 @@ import {
 } from '../messages';
 import { KeelDownloads } from '../tasks/download';
 import { KeelTasks } from '../tasks/follow';
+import { KEEL_WORKSPACE } from '../workspace';
 
 export const ROW_PLACEHOLDER = '$id';
 export const SCREEN_PARAM_PREFIX = '$screen.params.';
@@ -195,6 +196,7 @@ export class KeelActionRunner {
   private readonly restart = inject(KeelRestart);
   private readonly openExternal = inject(KEEL_OPEN_EXTERNAL);
   private readonly switchSession = inject(KEEL_SESSION_SWITCH, { optional: true });
+  private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
 
   label(request: ActionRequest): string {
     return this.i18n.t(labelKeyOf(request.descriptor, request.action));
@@ -251,7 +253,7 @@ export class KeelActionRunner {
       return;
     }
     if (isLocalPath(target)) {
-      await this.router.navigateByUrl(target);
+      await this.router.navigateByUrl(this.workspace?.address?.(target) ?? target);
       return;
     }
     this.openExternal(target);

@@ -616,6 +616,7 @@
         "title": "Confirm the email address"
       },
       "workspace": {
+        "open_new": "Open in a new tab",
         "refresh": "Refresh",
         "tabs": "Open pages"
       }
@@ -667,6 +668,7 @@
     "clear": "Clear",
     "close": "Close",
     "closeAll": "Close all",
+    "closeAllTabs": "Close all tabs",
     "closeOthers": "Close others",
     "collapse": "Collapse",
     "collapseAll": "Collapse all",
@@ -688,6 +690,7 @@
     "filter": "Filter",
     "generatePassword": "Generate password",
     "help": "Help",
+    "hiddenTabs": "Show hidden tabs",
     "hideNotifications": "Hide notifications",
     "hidePassword": "Hide password",
     "hours": "Hours",

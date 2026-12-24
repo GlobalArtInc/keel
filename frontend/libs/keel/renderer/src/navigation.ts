@@ -59,8 +59,9 @@ export class KeelNavigation {
     if (host !== null) {
       host.expectChild(host.activeId(), label);
     }
+    const address = host?.address?.(url) ?? url;
     return state === undefined
-      ? this.router.navigateByUrl(url)
-      : this.router.navigateByUrl(url, { state });
+      ? this.router.navigateByUrl(address)
+      : this.router.navigateByUrl(address, { state });
   }
 }

@@ -216,6 +216,23 @@ describe('the export button', () => {
     expect(writeText).toHaveBeenCalledWith(location.href);
   });
 
+  it('a copied link does not carry the number of the workspace tab', async () => {
+    const writeText = jest.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const before = location.href;
+    history.replaceState(null, '', '/f/dns.zone.list?_tab=2&zone=z1');
+    try {
+      const fixture = await render(client());
+      openMenu(fixture.nativeElement);
+      await settle(fixture);
+      itemNamed('Copy link').click();
+      fixture.detectChanges();
+      expect(writeText).toHaveBeenCalledWith(`${location.origin}/f/dns.zone.list?zone=z1`);
+    } finally {
+      history.replaceState(null, '', before);
+    }
+  });
+
   it('a TaskRef answer opens the progress modal and a file answer is handed to the browser', async () => {
     const task: DownloadResult = { ok: true, task: { task: { id: TASK } } };
     const mock = client().file(EXPORT_FUNCTION, task);

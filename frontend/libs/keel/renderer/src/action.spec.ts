@@ -7,6 +7,7 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { KeelBoot, KeelClient, KeelI18n, KeelRestart } from '@globalart/keel/client';
 import type { Action, Boot, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
+  KEEL_WORKSPACE,
   KEEL_OPEN_EXTERNAL,
   KeelActionRunner,
   KeelScreenComponent,
@@ -688,6 +689,18 @@ describe('an action of role external', () => {
     expect(outcome?.ok).toBe(true);
     expect(navigate).toHaveBeenCalledWith(path);
     expect(opened).toEqual([]);
+  });
+
+  it('a redirect goes to the address the workspace gives, so it stays in the same tab', async () => {
+    const address = jest.fn((path: string) => `${path}&_tab=2`);
+    TestBed.configureTestingModule({
+      providers: [{ provide: KEEL_WORKSPACE, useValue: { address } }],
+    });
+    const { run } = await external(ok({ url: '/f/dns.zone.list?search=b.org' }));
+    const navigate = jest.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    await run.run({ descriptor: LIST, action: OPEN, rows: [ZONES[1]] });
+    expect(address).toHaveBeenCalledWith('/f/dns.zone.list?search=b.org');
+    expect(navigate).toHaveBeenCalledWith('/f/dns.zone.list?search=b.org&_tab=2');
   });
 
   it('opens nothing and says so when the answer names no usable address', async () => {

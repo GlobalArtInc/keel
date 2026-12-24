@@ -2,6 +2,8 @@ import { InjectionToken } from '@angular/core';
 import type { PhxColumnFilter, PhxSort } from '@globalart/phoenix-ui';
 import type { Observable } from 'rxjs';
 
+export const TAB_PARAM = '_tab';
+
 export interface WorkspaceListState {
   search: string;
   sort: PhxSort | null;
@@ -15,6 +17,7 @@ export interface KeelWorkspaceHost {
   retitle(func: string, title: string, failed?: boolean): void;
   leaveChild(): boolean;
   canLeave(): boolean;
+  address?(url: string): string;
   readonly refreshes: Observable<void>;
   listState(tab: string, func: string): WorkspaceListState | null;
   saveListState(tab: string, func: string, state: WorkspaceListState): void;

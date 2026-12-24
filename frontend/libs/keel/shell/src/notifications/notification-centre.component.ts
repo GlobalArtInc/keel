@@ -23,6 +23,7 @@ import {
   type PhxNotification,
   type PhxStatus,
 } from '@globalart/phoenix-ui';
+import { KeelWorkspace } from '../workspace/workspace';
 
 export const NOTIFICATIONS_TITLE_KEY = 'keel.shell.notifications.title';
 export const NOTIFICATIONS_UNREAD_KEY = 'keel.shell.notifications.unread';
@@ -183,6 +184,7 @@ export class KeelNotificationCentreComponent {
   private readonly dates = inject(KeelDates);
   private readonly toasts = inject(PhxToastService);
   private readonly router = inject(Router);
+  private readonly workspace = inject(KeelWorkspace);
   private readonly drawer = inject(PhxDrawerRef, { optional: true });
   protected readonly data = inject<NotificationCentreData>(PHX_DRAWER_DATA);
 
@@ -229,9 +231,10 @@ export class KeelNotificationCentreComponent {
 
   openProblem(key: string): void {
     this.drawer?.close();
-    void this.router.navigate([`/${SCREEN_PATH}`, PROBLEM_LIST], {
+    const tree = this.router.createUrlTree([`/${SCREEN_PATH}`, PROBLEM_LIST], {
       queryParams: { [SEARCH_PARAM]: key },
     });
+    void this.router.navigateByUrl(this.workspace.address(this.router.serializeUrl(tree)));
   }
 
   protected severityOf(severity: Problem['severity']): string {

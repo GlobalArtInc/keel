@@ -352,6 +352,7 @@ export const ActingAs: Story = {
     await expect(canvasElement.querySelector('[data-acting-as]')).toHaveTextContent(
       'You are acting as alice',
     );
+    await expect(canvasElement.querySelector('.banner [data-acting-as]')).not.toBeNull();
     await expect(
       canvas.getByRole('button', { name: 'Return to your own session' }),
     ).toBeInTheDocument();
@@ -544,20 +545,42 @@ function titleLink(root: HTMLElement): HTMLElement {
   return link;
 }
 
+function openPages(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('phx-tab-bar [role="tab"]')];
+}
+
 export const Workspace: Story = {
   decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS, routes: routesTo('note.list') })],
+  loaders: [
+    () => {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('keel.workspace.')) {
+          localStorage.removeItem(key);
+        }
+      }
+      return Promise.resolve({});
+    },
+  ],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByText('Renew the certificates');
     await userEvent.click(titleLink(canvasElement));
-    await waitFor(() =>
-      expect(canvasElement.querySelector('[role="tab"] .tab__parent')).not.toBeNull(),
-    );
+    await waitFor(() => expect(openPages(canvasElement)).toHaveLength(3));
+    await expect(
+      canvasElement.querySelectorAll('phx-tab-bar .cluster_joined [role="tab"]'),
+    ).toHaveLength(2);
     await userEvent.click(menuItem(canvasElement, 'keel.principal.list'));
-    await waitFor(() =>
-      expect(canvasElement.querySelectorAll('[role="tab"]').length).toBeGreaterThanOrEqual(3),
+    await waitFor(() => expect(openPages(canvasElement)).toHaveLength(4));
+    const another = menuItem(canvasElement, 'note.list').querySelector<HTMLElement>(
+      'button.action',
     );
-    await expect(canvasElement.querySelectorAll('[role="tab"] .tab__parent')).toHaveLength(1);
+    if (another === null) {
+      throw new Error('the menu item of the notes offers no new tab');
+    }
+    await userEvent.click(another);
+    await waitFor(() => expect(openPages(canvasElement)).toHaveLength(5));
+    await expect(openPages(canvasElement)[4]).toHaveAttribute('aria-selected', 'true');
+    await expect(canvasElement.querySelector('[role="tab"] .tab__parent')).toBeNull();
   },
 };
 

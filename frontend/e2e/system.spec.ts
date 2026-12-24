@@ -241,6 +241,9 @@ keelTest.describe('system', () => {
 
     const banner = page.locator('[data-acting-as]');
     await expect(banner).toContainText(`You are acting as ${E2E_LOGINS.user}`);
+    const above = await banner.boundingBox();
+    const strip = await page.locator('phx-tab-bar').boundingBox();
+    expect((above?.y ?? NaN) + (above?.height ?? NaN)).toBeLessThanOrEqual(strip?.y ?? NaN);
     await openSystemScreen(page, systemScreen('keel.principal.list'));
     await expect(rows(page)).toHaveCount(1);
     await expect(rows(page).first().locator('[data-column="login"]')).toHaveText(E2E_LOGINS.user);

@@ -6,7 +6,7 @@ import { KeelBoot, KeelI18n } from '@globalart/keel/client';
 import type { Boot, BootMenuGroup } from '@globalart/keel/meta';
 import { KEEL_WORKSPACE, KeelNavigation } from '@globalart/keel/renderer';
 import { KeelWorkspace } from '@globalart/keel/shell';
-import { menuEntries } from './layout/sidebar';
+import { menuEntries, type MenuEntry } from './layout/sidebar';
 import { KEEL_BOOT } from '@globalart/keel/testing';
 import { PhxTabsService, type PhxTab } from '@globalart/phoenix-ui';
 
@@ -110,10 +110,48 @@ interface StoredTabs {
   tabs: PhxTab[];
 }
 
-function storedIds(id: string): string[] {
+function storedTabs(id: string): PhxTab[] {
   const raw = localStorage.getItem(KEY(id));
   const state: StoredTabs | null = raw === null ? null : JSON.parse(raw);
-  return state?.tabs.map((item) => item.id) ?? [];
+  return state?.tabs ?? [];
+}
+
+function storedIds(id: string): string[] {
+  return storedTabs(id).map((item) => item.id);
+}
+
+function groupOf(id: string): string | undefined {
+  return tab(id).group;
+}
+
+function groups(): [string, string | undefined][] {
+  return ids().map((id) => [id, groupOf(id)]);
+}
+
+function v1Tab(id: string, lastActive = 1, opener?: string, parent?: string) {
+  const func = id.slice('/f/'.length).split('?')[0] ?? '';
+  return {
+    id,
+    label: func,
+    ...(parent === undefined ? {} : { parent }),
+    data: { url: id, func, lastActive, ...(opener === undefined ? {} : { opener }) },
+  };
+}
+
+async function open(screen: string, params: Record<string, string> = {}): Promise<void> {
+  await TestBed.inject(KeelNavigation).screen({ screen, params });
+  await settle();
+}
+
+function entryOf(menu: BootMenuGroup[], func: string): MenuEntry {
+  const found = menuEntries(
+    menu.flatMap((group) => group.items),
+    (key) => key,
+  ).find((entry) => entry.func === func);
+  if (found === undefined) {
+    throw new Error(`no entry ${func}`);
+  }
+  return found;
 }
 
 async function settle(): Promise<void> {
@@ -177,7 +215,7 @@ describe('the open pages workspace', () => {
     expect(tabs().activeId()).toBe('/f/dns.zone.list');
   });
 
-  it('a child opened through KeelNavigation takes the active tab as its parent and a menu navigation takes none', async () => {
+  it('a child opened through KeelNavigation joins the block of the active tab and a menu navigation starts its own', async () => {
     const keel = workspace();
     await go('/f/dns.zone.list');
     await keel.openFunc({
@@ -189,14 +227,18 @@ describe('the open pages workspace', () => {
       tabs: [],
     });
     await settle();
-    expect(tab('/f/dns.record.list').parent).toBeUndefined();
+    expect(groupOf('/f/dns.record.list')).toBeUndefined();
 
     await TestBed.inject(KeelNavigation).object(
       { screen: 'dns.zone.edit', params: { id: 'z1' } },
       'a.org',
     );
     await settle();
-    expect(tab('/f/dns.zone.edit?id=z1')).toMatchObject({ label: 'a.org', parent: 'Records' });
+    expect(tab('/f/dns.zone.edit?id=z1')).toMatchObject({
+      label: 'a.org',
+      group: '/f/dns.record.list',
+    });
+    expect(tab('/f/dns.zone.edit?id=z1').parent).toBeUndefined();
   });
 
   it('a title replaces the function name of the active tab, a child included, and leaves a given label alone', async () => {
@@ -213,7 +255,10 @@ describe('the open pages workspace', () => {
     await TestBed.inject(KeelNavigation).screen({ screen: 'dns.record.create', params: {} });
     await settle();
     keel.retitle('dns.record.create', 'New record');
-    expect(tab('/f/dns.record.create')).toMatchObject({ label: 'New record', parent: 'Zones' });
+    expect(tab('/f/dns.record.create')).toMatchObject({
+      label: 'New record',
+      group: '/f/dns.zone.list',
+    });
   });
 
   it('the heading of a failure gives way to the title once the screen of the tab loads', async () => {
@@ -285,7 +330,22 @@ describe('the open pages workspace', () => {
     expect(storedIds(ADMIN)).toEqual(['/f/dns.zone.list']);
   });
 
-  it.each(['{', JSON.stringify({ v: 2, tabs: [], active: null, lists: {} })])(
+  it.each([
+    '{',
+    JSON.stringify({ v: 3, tabs: [v1Tab('/f/dns.zone.list')], active: null, lists: {} }),
+    JSON.stringify({
+      v: 2,
+      tabs: [v1Tab('/f/dns.zone.list'), v1Tab('/f/dns.zone.list')],
+      active: null,
+      lists: {},
+    }),
+    JSON.stringify({
+      v: 2,
+      tabs: [{ ...v1Tab('/f/dns.zone.list'), group: 7 }],
+      active: null,
+      lists: {},
+    }),
+  ])(
     'a stored state that does not parse or has another version gives an empty workspace (%s)',
     async (raw) => {
       localStorage.setItem(KEY(ADMIN), raw);
@@ -420,9 +480,7 @@ describe('the open pages workspace', () => {
     await TestBed.inject(KeelNavigation).screen({ screen: 'dns.zone.edit', params: { id: 'z1' } });
     await settle();
     expect(tab('/f/dns.zone.edit?id=z1').data).toMatchObject({ opener: '/f/dns.zone.list?page=2' });
-    expect(JSON.parse(localStorage.getItem(KEY(ADMIN)) ?? '{}').tabs[2].data.opener).toBe(
-      '/f/dns.zone.list?page=2',
-    );
+    expect(storedTabs(ADMIN)[1]?.data).toMatchObject({ opener: '/f/dns.zone.list?page=2' });
     expect(keel.canLeave()).toBe(true);
 
     expect(keel.leaveChild()).toBe(true);
@@ -481,6 +539,341 @@ describe('the open pages workspace', () => {
     expect(keel.leaveChild()).toBe(true);
     await settle();
     expect(url()).toBe('/f/dns.zone.list');
+  });
+
+  it('a tab of a menu section has the icon of its entry, a child has none and home keeps its own', async () => {
+    const iconed: BootMenuGroup[] = [
+      {
+        id: 'dns',
+        label: 'dns.group',
+        icon: 'globe',
+        items: [
+          { path: 'zones', label: 'dns.zone.list.title', func: 'dns.zone.list', icon: 'globe' },
+          { path: 'edit', label: 'dns.zone.edit.title', func: 'dns.zone.edit', icon: 'database' },
+          { path: 'records', label: 'dns.record.list.title', func: 'dns.record.list' },
+        ],
+      },
+    ];
+    payload.set(bootAs(ADMIN, WIDGETS, iconed));
+    workspace();
+    await go('/');
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z1' });
+    await go('/f/dns.record.list');
+    expect(
+      tabs()
+        .tabs()
+        .map((item) => item.icon),
+    ).toEqual(['layout-dashboard', 'globe', undefined, undefined]);
+  });
+
+  it('tabs stored by an older version take their icons from the menu when they are read', async () => {
+    const iconed: BootMenuGroup[] = [
+      {
+        id: 'dns',
+        label: 'dns.group',
+        icon: 'globe',
+        items: [
+          { path: 'zones', label: 'dns.zone.list.title', func: 'dns.zone.list', icon: 'globe' },
+          { path: 'edit', label: 'dns.zone.edit.title', func: 'dns.zone.edit', icon: 'database' },
+        ],
+      },
+    ];
+    payload.set(bootAs(ADMIN, [], iconed));
+    localStorage.setItem(
+      KEY(ADMIN),
+      JSON.stringify({
+        v: 1,
+        tabs: [
+          v1Tab('/f/dns.zone.list'),
+          v1Tab('/f/dns.zone.edit?id=z1', 2, '/f/dns.zone.list', 'Zones'),
+        ],
+        active: null,
+        lists: {},
+      }),
+    );
+    await TestBed.inject(Router).navigateByUrl('/f/dns.zone.list');
+    workspace();
+    await settle();
+    expect(
+      tabs()
+        .tabs()
+        .map((item) => item.icon),
+    ).toEqual(['globe', undefined]);
+  });
+
+  it('a screen opened from a pinned tab stands alone with its icon and leads back to it', async () => {
+    const iconed: BootMenuGroup[] = [
+      {
+        id: 'dns',
+        label: 'dns.group',
+        icon: 'globe',
+        items: [
+          { path: 'zones', label: 'dns.zone.list.title', func: 'dns.zone.list', icon: 'globe' },
+        ],
+      },
+    ];
+    payload.set(bootAs(ADMIN, WIDGETS, iconed));
+    const keel = workspace();
+    await go('/');
+    await open('dns.zone.list');
+    await go('/');
+    await open('dns.zone.edit', { id: 'z1' });
+    expect(groups()).toEqual([
+      ['home', undefined],
+      ['/f/dns.zone.list', undefined],
+      ['/f/dns.zone.edit?id=z1', undefined],
+    ]);
+    expect(tab('/f/dns.zone.list')).toMatchObject({ icon: 'globe', data: { opener: 'home' } });
+
+    await go('/f/dns.zone.list');
+    expect(keel.leaveChild()).toBe(true);
+    await settle();
+    expect(url()).toBe('/');
+    expect(ids()).toEqual(['home', '/f/dns.zone.edit?id=z1']);
+  });
+
+  it('a second screen opened from a tab replaces its child in place and drops what was behind it', async () => {
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    await go('/f/dns.record.list');
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z1' });
+    keel.saveListState('/f/dns.zone.edit?id=z1', 'dns.zone.edit', LIST);
+    await open('dns.record.edit', { id: 'r1' });
+    const block = '/f/dns.zone.list';
+    expect(groups()).toEqual([
+      ['/f/dns.zone.list', block],
+      ['/f/dns.zone.edit?id=z1', block],
+      ['/f/dns.record.edit?id=r1', block],
+      ['/f/dns.record.list', undefined],
+    ]);
+
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z2' });
+    expect(groups()).toEqual([
+      ['/f/dns.zone.list', block],
+      ['/f/dns.zone.edit?id=z2', block],
+      ['/f/dns.record.list', undefined],
+    ]);
+    expect(keel.listState('/f/dns.zone.edit?id=z1', 'dns.zone.edit')).toBeNull();
+    expect(tabs().activeId()).toBe('/f/dns.zone.edit?id=z2');
+  });
+
+  it('closing a tab of a chain closes what is behind it and goes to the tab before it', async () => {
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z1' });
+    await open('dns.record.edit', { id: 'r1' });
+    await go('/f/dns.record.list');
+    await go('/f/dns.record.edit?id=r1');
+
+    keel.close(tab('/f/dns.zone.edit?id=z1'));
+    await settle();
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.record.list']);
+    expect(url()).toBe('/f/dns.zone.list');
+
+    await open('dns.zone.edit', { id: 'z1' });
+    keel.close(tab('/f/dns.zone.list'));
+    await settle();
+    expect(ids()).toEqual(['/f/dns.record.list']);
+    expect(url()).toBe('/f/dns.record.list');
+  });
+
+  it('closing a block that is not on screen leaves the screen where it is', async () => {
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z1' });
+    await go('/f/dns.record.list');
+
+    keel.close(tab('/f/dns.zone.list'));
+    await settle();
+    expect(ids()).toEqual(['/f/dns.record.list']);
+    expect(url()).toBe('/f/dns.record.list');
+  });
+
+  it('close others keeps the block of the tab and close all keeps only the pinned', async () => {
+    payload.set(bootAs(ADMIN, WIDGETS));
+    const keel = workspace();
+    await go('/');
+    await go('/f/dns.record.list');
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z1' });
+    await go('/f/dns.record.list');
+
+    keel.closeOthers(tab('/f/dns.zone.edit?id=z1'));
+    await settle();
+    expect(ids()).toEqual(['home', '/f/dns.zone.list', '/f/dns.zone.edit?id=z1']);
+    expect(url()).toBe('/f/dns.zone.edit?id=z1');
+
+    keel.closeAll();
+    await settle();
+    expect(ids()).toEqual(['home']);
+  });
+
+  it('the limit counts tabs and frees room by closing the block unused longest, not the active one', async () => {
+    let clock = 0;
+    jest.spyOn(Date, 'now').mockImplementation(() => ++clock);
+    const keel = workspace();
+    await go('/f/dns.record.list');
+    await open('dns.record.edit', { id: 'r1' });
+    await go('/f/dns.zone.list?page=1');
+    await open('dns.zone.edit', { id: 'z1' });
+    keel.saveListState('/f/dns.zone.edit?id=z1', 'dns.zone.edit', LIST);
+    await go('/f/dns.record.list');
+    for (let page = 2; page <= 17; page++) {
+      await go(`/f/dns.zone.list?page=${page}`);
+    }
+    expect(ids()).toHaveLength(20);
+
+    await go('/f/dns.zone.list?page=18');
+    expect(ids()).toHaveLength(19);
+    expect(ids()).not.toContain('/f/dns.zone.list?page=1');
+    expect(ids()).not.toContain('/f/dns.zone.edit?id=z1');
+    expect(ids()).toContain('/f/dns.record.edit?id=r1');
+    expect(keel.listState('/f/dns.zone.edit?id=z1', 'dns.zone.edit')).toBeNull();
+  });
+
+  it('a screen that is already open is activated where it stands and replaces no child', async () => {
+    workspace();
+    await go('/f/dns.record.list');
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z1' });
+    const before = groups();
+
+    await open('dns.record.list');
+    expect(groups()).toEqual(before);
+    expect(tabs().activeId()).toBe('/f/dns.record.list');
+  });
+
+  it('a new tab of a section stands behind the active block with the smallest free number', async () => {
+    const keel = workspace();
+    const zones = entryOf(MENU, 'dns.zone.list');
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z1' });
+    await go('/f/dns.record.list');
+    await go('/f/dns.zone.list');
+
+    await keel.openInNewTab(zones);
+    await settle();
+    expect(url()).toBe('/f/dns.zone.list?_tab=2');
+    await keel.openInNewTab(zones);
+    await settle();
+    expect(ids()).toEqual([
+      '/f/dns.zone.list',
+      '/f/dns.zone.edit?id=z1',
+      '/f/dns.zone.list?_tab=2',
+      '/f/dns.zone.list?_tab=3',
+      '/f/dns.record.list',
+    ]);
+    expect(groupOf('/f/dns.zone.list?_tab=2')).toBeUndefined();
+
+    keel.close(tab('/f/dns.zone.list?_tab=2'));
+    await keel.openInNewTab(zones);
+    await settle();
+    expect(url()).toBe('/f/dns.zone.list?_tab=2');
+  });
+
+  it('a menu item goes to the open tab of its section that was active last', async () => {
+    let clock = 0;
+    jest.spyOn(Date, 'now').mockImplementation(() => ++clock);
+    const keel = workspace();
+    const zones = entryOf(MENU, 'dns.zone.list');
+    await go('/f/dns.zone.list');
+    await keel.openInNewTab(zones);
+    await settle();
+    await go('/f/dns.record.list');
+
+    await keel.openFunc(zones);
+    await settle();
+    expect(url()).toBe('/f/dns.zone.list?_tab=2');
+
+    await go('/f/dns.zone.list');
+    await go('/f/dns.record.list');
+    await keel.openFunc(zones);
+    await settle();
+    expect(url()).toBe('/f/dns.zone.list');
+  });
+
+  it('the number of a section tab stays while the user moves inside the section', async () => {
+    payload.set(bootAs(ADMIN, [], SECTIONED));
+    const keel = workspace();
+    const section = entryOf(SECTIONED, 'dns.zone.list');
+    await go('/f/dns.zone.list');
+    await keel.openInNewTab(section);
+    await settle();
+    expect(ids()).toEqual(['/dns/zones', '/dns/zones?_tab=2']);
+
+    await go(keel.address('/f/dns.zone.edit'));
+    expect(url()).toBe('/f/dns.zone.edit?_tab=2');
+    await open('dns.record.list');
+    expect(url()).toBe('/f/dns.record.list?_tab=2');
+    await open('dns.record.edit', { id: 'r1' });
+    await open('dns.zone.list');
+    expect(url()).toBe('/f/dns.zone.list?_tab=2');
+    expect(tabs().activeId()).toBe('/dns/zones?_tab=2');
+
+    await go('/f/dns.zone.edit');
+    await keel.openFunc(section);
+    await settle();
+    expect(url()).toBe('/f/dns.zone.list');
+  });
+
+  it('a malformed number of a tab in the address does not make another tab', async () => {
+    workspace();
+    await go('/f/dns.zone.list');
+    await go('/f/dns.zone.list?_tab=1');
+    await go('/f/dns.zone.list?_tab=02');
+    await go('/f/dns.zone.list?_tab=x');
+    expect(ids()).toEqual(['/f/dns.zone.list']);
+  });
+
+  it('a version 1 state joins a tab with a parent to its opener and drops the word of one without', async () => {
+    localStorage.setItem(
+      KEY(ADMIN),
+      JSON.stringify({
+        v: 1,
+        tabs: [
+          v1Tab('/f/dns.zone.list', 1),
+          v1Tab('/f/dns.record.list', 2),
+          v1Tab('/f/dns.zone.edit?id=z1', 3, '/f/dns.zone.list', 'Zones'),
+          v1Tab('/f/dns.zone.edit?id=z2', 4, '/f/dns.zone.list', 'Zones'),
+          v1Tab('/f/dns.record.edit?id=r1', 5, '/f/dns.zone.edit?id=z2', 'z2'),
+          v1Tab('/f/dns.record.edit?id=r2', 6, '/f/dns.gone', 'Gone'),
+          {
+            id: 'home',
+            label: 'Overview',
+            pinned: true,
+            data: { url: '/', func: null, lastActive: 1 },
+          },
+          v1Tab('/f/dns.zone.edit?id=z3', 7, 'home', 'Overview'),
+        ],
+        active: null,
+        lists: { '/f/dns.zone.edit?id=z1|dns.zone.edit': LIST },
+      }),
+    );
+    await TestBed.inject(Router).navigateByUrl('/f/dns.zone.list');
+    const keel = workspace();
+    await settle();
+    const block = '/f/dns.zone.list';
+    expect(groups()).toEqual([
+      ['/f/dns.zone.list', block],
+      ['/f/dns.zone.edit?id=z2', block],
+      ['/f/dns.record.edit?id=r1', block],
+      ['/f/dns.record.list', undefined],
+      ['/f/dns.zone.edit?id=z1', undefined],
+      ['/f/dns.record.edit?id=r2', undefined],
+      ['home', undefined],
+      ['/f/dns.zone.edit?id=z3', undefined],
+    ]);
+    expect(
+      tabs()
+        .tabs()
+        .filter((item) => item.parent !== undefined),
+    ).toEqual([]);
+    expect(keel.listState('/f/dns.zone.edit?id=z1', 'dns.zone.edit')).toEqual(LIST);
+    expect(storedTabs(ADMIN).map((item) => item.id)).toEqual(ids());
+    expect(JSON.parse(localStorage.getItem(KEY(ADMIN)) ?? '{}').v).toBe(2);
   });
 
   it('a section screen and a pinned tab cannot be left', async () => {

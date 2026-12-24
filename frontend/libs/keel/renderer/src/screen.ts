@@ -51,7 +51,7 @@ import {
 } from 'rxjs';
 import { KeelActionComponent } from './action/action.component';
 import { KEEL_SCREEN_DEPTH } from './depth';
-import { KEEL_WORKSPACE } from './workspace';
+import { KEEL_WORKSPACE, TAB_PARAM } from './workspace';
 import { KeelFormScreenComponent } from './form/form-screen.component';
 import { KeelListComponent } from './list/list.component';
 import { KeelMasterDetailComponent } from './master-detail/master-detail.component';
@@ -145,6 +145,9 @@ export function typedParams(
 export function paramsOf(query: ParamMap, schema?: unknown): Record<string, unknown> {
   const params: Record<string, unknown> = {};
   for (const key of query.keys) {
+    if (key === TAB_PARAM) {
+      continue;
+    }
     const values = query.getAll(key);
     params[key] = values.length === 1 ? values[0] : values;
   }
@@ -333,6 +336,11 @@ export class KeelScreenComponent {
   private readonly query = this.route
     ? toSignal(this.route.queryParamMap.pipe(map(paramsOf)), { initialValue: NO_PARAMS })
     : computed(() => NO_PARAMS);
+  private readonly tabNumber = this.route
+    ? toSignal(this.route.queryParamMap.pipe(map((query) => query.get(TAB_PARAM))), {
+        initialValue: null,
+      })
+    : computed(() => null);
 
   readonly screenParams = computed(() => {
     const given = this.params();
@@ -353,9 +361,11 @@ export class KeelScreenComponent {
   });
 
   readonly state = toSignal(
-    combineLatest([toObservable(this.func), toObservable(this.resolvedParams)]).pipe(
-      switchMap(([func, params]) => this.resolve(func, params).pipe(startWith(LOADING))),
-    ),
+    combineLatest([
+      toObservable(this.func),
+      toObservable(this.resolvedParams),
+      toObservable(this.tabNumber),
+    ]).pipe(switchMap(([func, params]) => this.resolve(func, params).pipe(startWith(LOADING)))),
     { initialValue: LOADING },
   );
 

@@ -462,10 +462,10 @@ the page has no row, the notes go under the title of the empty state instead, on
 widget of the home screen prints the `note` of a `StatValue` under its number when it is not
 empty.
 
-A root list whose workspace tab has a parent, because another screen opened it, shows the back
+A root list whose workspace tab can be left (not a menu section, not pinned) shows the back
 arrow (`leading="back"` of `phx-page-header`) before its title, and the arrow leaves the tab the way
 the cross of a form does: `KeelNavigation.leave()` closes the tab and returns to the opener. A list
-that no screen opened, one nested in a screen and one without a workspace show none.
+of a menu section, one nested in a screen and one without a workspace show none.
 
 The object renderer shows a `get` from its result schema on `phx-prop-list`: the properties in
 schema order, nested objects flattened to dotted paths, a date-time in the principal's language
@@ -605,34 +605,60 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `/` with widgets is a pinned `home` tab, and the login, logout and unknown routes, the modals and
   the drawers create none. A tab is titled by its menu entry (the function name when the menu has
   none); a function that is a tab of a menu section lives in one workspace tab whose id is the
-  section's path alone and whose title is the section's label, so moving between the section's
-  tabs replaces the route of that workspace tab, and the saved list state of such a screen is kept
-  per function; an object tab is titled by the label `KeelNavigation.object` gives it; a tab that
-  still carries the function name takes the title of its screen (`ui.title`, through
-  `KeelWorkspaceHost.retitle`) as soon as the descriptor of a root screen is known, a tab with
-  a label of its own keeping it. When the function of such a tab is unknown or refused, the tab
-  is titled "Not found" (`keel.error.not_found`) or "No access" (`keel.screen.forbidden`, the
-  heading of a refusal on the page too), is
-  marked as `failed` in the stored state, and takes the title of the screen, or the function name
-  when it has none, once the screen loads. A page opened from another page
-  (`KeelNavigation.screen` or `.object`: a child action, a link, a row action) carries one level of
-  breadcrumb, the opener's title, announced through `expectChild` just before the navigation; a
-  page opened from the menu, the address bar or the history carries none. Closing the active tab
-  activates its neighbour, and the last one leads to `/`; "close others" and "close all" keep the
-  pinned tab. At most 20 unpinned tabs stay open: the 21st evicts the unpinned inactive tab used
-  longest ago, with its saved list state. The state lives in
-  `localStorage['keel.workspace.v2.' + principal.id]` (a principal acting as another has its own),
-  survives a logout, and is read defensively: a value that is not JSON, of another version or of
-  another shape is an empty workspace. On restore the tab of the current URL becomes the active
-  one. Nothing is synchronised between browser tabs and nothing is sent to the server. Below 640 px
-  the strip is hidden and the navigation goes through the menu. The layout keeps 16 px between the
-  strip (the top of the page when the strip is hidden) and the first element of a page, and 16 px
-  between the strip of a menu section and the screen below it, so no screen carries a top margin
-  of its own and no page header is attached to the strip. Only the list renderer is refreshed by
-  the strip's refresh button for now; `tree`, `report` and `object` follow later.
+  section's path (with its `_tab` number, below) and whose title is the section's label, so moving
+  between the section's tabs replaces the route of that workspace tab, and the saved list state of
+  such a screen is kept per function; an object tab is titled by the label `KeelNavigation.object`
+  gives it; a tab that still carries the function name takes the title of its screen (`ui.title`,
+  through `KeelWorkspaceHost.retitle`) as soon as the descriptor of a root screen is known, a tab
+  with a label of its own keeping it. When the function of such a tab is unknown or refused, the
+  tab is titled "Not found" (`keel.error.not_found`) or "No access" (`keel.screen.forbidden`, the
+  heading of a refusal on the page too), is marked as `failed` in the stored state, and takes the
+  title of the screen, or the function name when it has none, once the screen loads.
+- A tab of a menu entry carries the icon of the entry (`home` its own, `layout-dashboard`); a child
+  carries none. A page opened from another page (`KeelNavigation.screen` or `.object`: a child
+  action, a link, a row action, announced through `expectChild` just before the navigation) is the
+  child of that tab: it has the same `group` and stands right behind it, so the neighbouring tabs of
+  one group form a block, a chain with at most one child per tab. Another screen opened from the
+  same tab replaces the child in place, which closes the old child, everything behind it and their
+  saved list states. A pinned tab has no children: a page opened from the home screen stands alone
+  and still keeps its opener, so its arrow or cross leads back home. A page opened from the menu,
+  the address bar or the history stands alone. A screen that is already open is activated where it
+  stands and is not opened or moved.
+- Closing a tab closes everything behind it in its block; when the open screen was among them the
+  shell goes to the tab before the closed one in the block, else to the neighbour, and the last one
+  leads to `/`. "Close others" keeps the block of the tab, "close all" keeps the pinned. At most 20
+  unpinned tabs stay open: room for another is made by closing, with its saved list states, the
+  whole block used longest ago that holds neither the active tab nor the opener; when there is no
+  such block the limit is exceeded.
+- `KeelWorkspace.openInNewTab` opens another tab of a menu entry right behind the block of the
+  active tab. The second and later tabs of a section carry the reserved query parameter `_tab=<n>`,
+  the smallest free number from 2 (`TAB_PARAM` of the renderer). It is part of the tab id and stays
+  while the user moves inside the section: `KeelWorkspaceHost.address` adds it to the address of a
+  screen of the section that the active tab, or a tab before it in its block, belongs to, and the
+  section strip, `KeelNavigation`, the `redirect` of an action and the link of a notification
+  navigate to that address. It never becomes a screen parameter,
+  so no function receives it, and "Copy link" drops it; a change of it alone resolves the screen
+  again, so each tab keeps its own search, page, sort and filters. A value that is not a number
+  from 2 is ignored. A menu item opened without a modifier key goes to the open tab of its entry
+  that was active last; the button "Open in a new tab" of the item opens another one.
+- The state of the workspace lives in `localStorage['keel.workspace.v2.' + principal.id]` (a
+  principal acting as another has its own), survives a logout, and is read defensively: a value
+  that is not JSON, of an unknown version or of another shape is an empty workspace. The current
+  version is 2. Version 1 is still read: a tab stored with a `parent` word whose opener is still
+  there joins the block of the opener (the one used last, when several share an opener), and the
+  others stand alone. On restore the tab of the current URL becomes the active one. Nothing is
+  synchronised between browser tabs and nothing is sent to the server.
+- On a wide screen a page starts right where the strip ends, so every screen begins with a surface
+  block and none carries a top margin of its own. The strip of a menu section is the top of that
+  block: it has the surface colour and the rounded top corners, and its background reaches under the
+  header of the screen below. Below 640 px the strip is hidden, the navigation goes through the
+  menu, and 16 px stay between the top of the page and its first element. The refresh button stands
+  at the end of the strip; only the list renderer is refreshed by it for now; `tree`, `report` and
+  `object` follow later. The strip, its context menu and the list of the tabs that do not fit close
+  tabs by the rules above.
 - A menu section is one sidebar item, active while the open function is its own or one of its tabs';
-  opened from the sidebar it always opens the section's first tab; if that tab is already open, it
-  keeps the same address and selected row; its badge is the count of open problems summed over its
+  opened from the sidebar it always opens the section's first tab, in the tab of the section that
+  was active last; if that tab is already on it, it keeps the same address and selected row; its badge is the count of open problems summed over its
   tabs. Over the screen of a section with two or more tabs the shell draws a strip of tabs,
   `phx-tab-group` used as navigation with empty tabs, each tab keeping its natural width: the strip
   scrolls sideways inside the screen and brings the selected tab into view; with one tab there is no
@@ -672,7 +698,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   widget and a tile `/` redirects to the first menu item.
 - A banner is shown while the session runs as somebody else: `su` (a separate session with `actor`
   filled in, see [03-access.md](03-access.md)) or on-behalf from a neighbouring product. It lives
-  in the page area above the screen, where it shows on every width, and offers `auth.su.exit`;
+  in the banner slot of `phx-layout` above the strip, where it shows on every width, and offers
+  `auth.su.exit`;
   `phx-topbar` is the phone chrome of `phx-layout` and has no slot for it.
 - The router addresses every screen by function name: `/f/:func`. Objects open in tabs through
   `PhxTabsService`.

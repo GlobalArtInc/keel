@@ -483,14 +483,20 @@ describe('the sections of the menu', () => {
     expect(tabStrip(fixture)).toBeNull();
   });
 
-  it('a click on a tab navigates to its screen with replaceUrl', async () => {
-    const fixture = await render(withSection([LIST_TAB, LOG_TAB]));
-    const router = TestBed.inject(Router);
-    await router.navigateByUrl('/f/mail.box.list');
-    fixture.detectChanges();
-    const navigate = jest.spyOn(router, 'navigate').mockResolvedValue(true);
-    const tabs = tabStrip(fixture)?.querySelectorAll<HTMLButtonElement>('button[role="tab"]');
-    tabs?.[1]?.click();
-    expect(navigate).toHaveBeenCalledWith(['/f', 'keel.logs.stream'], { replaceUrl: true });
-  });
+  it.each([
+    ['/f/mail.box.list', '/f/keel.logs.stream'],
+    ['/f/mail.box.list?_tab=2', '/f/keel.logs.stream?_tab=2'],
+  ])(
+    'a click on a tab of %s navigates with replaceUrl inside the same workspace tab',
+    async (from, to) => {
+      const fixture = await render(withSection([LIST_TAB, LOG_TAB]));
+      const router = TestBed.inject(Router);
+      await router.navigateByUrl(from);
+      fixture.detectChanges();
+      const navigate = jest.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+      const tabs = tabStrip(fixture)?.querySelectorAll<HTMLButtonElement>('button[role="tab"]');
+      tabs?.[1]?.click();
+      expect(navigate).toHaveBeenCalledWith(to, { replaceUrl: true });
+    },
+  );
 });

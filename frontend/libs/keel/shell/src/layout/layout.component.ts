@@ -4,7 +4,7 @@ import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { KeelBoot, KeelI18n, KeelProblems } from '@globalart/keel/client';
 import { unreachable } from '@globalart/keel/forms';
 import type { BootBrand } from '@globalart/keel/meta';
-import { SCREEN_PATH, describeError } from '@globalart/keel/renderer';
+import { describeError } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
   PhxBrandLogoComponent,
@@ -16,6 +16,7 @@ import {
   PhxTabBarComponent,
   PhxTabComponent,
   PhxTabGroupComponent,
+  PhxTabsService,
   PhxTextButtonComponent,
   PhxToastService,
 } from '@globalart/phoenix-ui';
@@ -38,6 +39,7 @@ export const ACTING_EXIT_KEY = 'keel.shell.acting_as.exit';
 export const SIDEBAR_STORAGE_KEY = 'keel-sidebar-collapsed';
 export const TABS_LABEL_KEY = 'keel.shell.workspace.tabs';
 export const REFRESH_LABEL_KEY = 'keel.shell.workspace.refresh';
+export const OPEN_NEW_LABEL_KEY = 'keel.shell.workspace.open_new';
 
 const NO_BRAND: BootBrand = { name: '', hue: 0, chroma: 0 };
 
@@ -87,34 +89,19 @@ export function plainClick(event: MouseEvent): boolean {
                 [href]="entry.url"
                 [badge]="badgeOf(entry)"
                 [active]="isActive(entry)"
+                actionIcon="external-link"
+                [actionLabel]="openNewLabel()"
                 [attr.data-func]="entry.func"
                 (click)="open($event, entry)"
+                (action)="openInNewTab(entry)"
               />
             }
           </phx-sidebar-group>
         }
       </phx-sidebar>
       <keel-rail phxRail />
-      <phx-tab-bar
-        phxTabBar
-        [label]="tabsLabel()"
-        (activate)="workspace.activate($event)"
-        (close)="workspace.close($event)"
-        (closeOthers)="workspace.closeOthers($event)"
-        (closeAll)="workspace.closeAll()"
-      >
-        <button
-          phxTabBarStart
-          phxIconButton
-          type="button"
-          icon="rotate-cw"
-          [label]="refreshLabel()"
-          [title]="refreshLabel()"
-          (click)="workspace.refresh()"
-        ></button>
-      </phx-tab-bar>
       @if (actor()) {
-        <phx-banner class="acting" status="warning" role="status" data-acting-as>
+        <phx-banner phxLayoutBanner class="acting" status="warning" role="status" data-acting-as>
           {{ actingText() }}
           <button
             phxBannerActions
@@ -128,6 +115,26 @@ export function plainClick(event: MouseEvent): boolean {
           </button>
         </phx-banner>
       }
+      <phx-tab-bar
+        phxTabBar
+        [tabs]="tabs.tabs()"
+        [activeId]="tabs.activeId()"
+        [label]="tabsLabel()"
+        (activate)="workspace.activate($event)"
+        (close)="workspace.close($event)"
+        (closeOthers)="workspace.closeOthers($event)"
+        (closeAll)="workspace.closeAll()"
+      >
+        <button
+          phxTabBarEnd
+          phxIconButton
+          type="button"
+          icon="rotate-cw"
+          [label]="refreshLabel()"
+          [title]="refreshLabel()"
+          (click)="workspace.refresh()"
+        ></button>
+      </phx-tab-bar>
       @if (section(); as entry) {
         <phx-tab-group
           class="section-tabs"
@@ -247,16 +254,20 @@ export function plainClick(event: MouseEvent): boolean {
     phx-sidebar.dense.compact ::ng-deep .panel > .header phx-sidebar-search {
       display: none;
     }
-    phx-layout ::ng-deep .phx-layout__content > .page {
+    phx-layout.mobile ::ng-deep .phx-layout__content > .page {
       padding-top: 16px;
     }
     .acting {
-      margin: 0 0 16px;
+      margin: 0;
     }
     .section-tabs {
       min-width: 0;
       max-width: 100%;
-      margin-bottom: 16px;
+      padding-bottom: var(--phx-radius-large);
+      margin-bottom: calc(-1 * var(--phx-radius-large));
+      overflow: hidden;
+      background-color: var(--phx-surface);
+      border-radius: var(--phx-radius-large) var(--phx-radius-large) 0 0;
     }
     .section-tabs ::ng-deep .header {
       overflow-x: auto;
@@ -287,6 +298,7 @@ export class KeelLayoutComponent {
   private readonly busy = signal(false);
 
   protected readonly workspace = inject(KeelWorkspace);
+  protected readonly tabs = inject(PhxTabsService);
   protected readonly storageKey = SIDEBAR_STORAGE_KEY;
   readonly leaving = this.busy.asReadonly();
   readonly groups = computed(() => {
@@ -331,6 +343,7 @@ export class KeelLayoutComponent {
   protected readonly exitLabel = computed(() => this.i18n.t(ACTING_EXIT_KEY));
   protected readonly tabsLabel = computed(() => this.i18n.t(TABS_LABEL_KEY));
   protected readonly refreshLabel = computed(() => this.i18n.t(REFRESH_LABEL_KEY));
+  protected readonly openNewLabel = computed(() => this.i18n.t(OPEN_NEW_LABEL_KEY));
 
   private revealSelectedTab(): void {
     const strip = this.host.nativeElement.querySelector<HTMLElement>(
@@ -368,10 +381,14 @@ export class KeelLayoutComponent {
     void this.workspace.openFunc(entry);
   }
 
+  openInNewTab(entry: MenuEntry): void {
+    void this.workspace.openInNewTab(entry);
+  }
+
   openTab(index: number): void {
     const tab = this.section()?.tabs[index];
     if (tab !== undefined) {
-      void this.router.navigate([`/${SCREEN_PATH}`, tab.func], { replaceUrl: true });
+      void this.router.navigateByUrl(this.workspace.address(tab.url), { replaceUrl: true });
     }
   }
 

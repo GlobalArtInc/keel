@@ -1,0 +1,161 @@
+import type { WorkspaceListState } from '@globalart/keel/renderer';
+import type { PhxColumnFilter, PhxSort, PhxTab } from '@globalart/phoenix-ui';
+
+export const WORKSPACE_VERSION = 2;
+
+export interface WorkspaceTabData {
+  url: string;
+  func: string | null;
+  lastActive: number;
+  opener?: string;
+  failed?: boolean;
+}
+
+export interface WorkspaceTab extends PhxTab {
+  data: WorkspaceTabData;
+}
+
+export interface WorkspaceState {
+  v: typeof WORKSPACE_VERSION;
+  tabs: WorkspaceTab[];
+  active: string | null;
+  lists: Record<string, WorkspaceListState>;
+}
+
+interface StoredState extends Omit<WorkspaceState, 'v'> {
+  v: 1 | typeof WORKSPACE_VERSION;
+}
+
+export function emptyState(): WorkspaceState {
+  return { v: WORKSPACE_VERSION, tabs: [], active: null, lists: {} };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSort(value: unknown): value is PhxSort {
+  return (
+    isRecord(value) &&
+    typeof value['key'] === 'string' &&
+    (value['dir'] === 'asc' || value['dir'] === 'desc')
+  );
+}
+
+function isFilter(value: unknown): value is PhxColumnFilter {
+  const filterValue = isRecord(value) ? value['value'] : undefined;
+  return (
+    isRecord(value) &&
+    typeof value['key'] === 'string' &&
+    (typeof filterValue === 'string' ||
+      (Array.isArray(filterValue) && filterValue.every((item) => typeof item === 'string')))
+  );
+}
+
+function isListState(value: unknown): value is WorkspaceListState {
+  return (
+    isRecord(value) &&
+    typeof value['search'] === 'string' &&
+    typeof value['page'] === 'number' &&
+    (value['sort'] === null || isSort(value['sort'])) &&
+    Array.isArray(value['filters']) &&
+    value['filters'].every(isFilter)
+  );
+}
+
+export function isTabData(value: unknown): value is WorkspaceTabData {
+  return (
+    isRecord(value) &&
+    typeof value['url'] === 'string' &&
+    (value['func'] === null || typeof value['func'] === 'string') &&
+    typeof value['lastActive'] === 'number' &&
+    (value['opener'] === undefined || typeof value['opener'] === 'string')
+  );
+}
+
+export function isWorkspaceTab(value: unknown): value is WorkspaceTab {
+  return (
+    isRecord(value) &&
+    typeof value['id'] === 'string' &&
+    typeof value['label'] === 'string' &&
+    (value['pinned'] === undefined || typeof value['pinned'] === 'boolean') &&
+    (value['parent'] === undefined || typeof value['parent'] === 'string') &&
+    (value['group'] === undefined || typeof value['group'] === 'string') &&
+    isTabData(value['data'])
+  );
+}
+
+function isStoredState(value: unknown): value is StoredState {
+  return (
+    isRecord(value) &&
+    (value['v'] === 1 || value['v'] === WORKSPACE_VERSION) &&
+    Array.isArray(value['tabs']) &&
+    value['tabs'].every(isWorkspaceTab) &&
+    new Set(value['tabs'].map((tab) => tab.id)).size === value['tabs'].length &&
+    (value['active'] === null || typeof value['active'] === 'string') &&
+    isRecord(value['lists']) &&
+    Object.values(value['lists']).every(isListState)
+  );
+}
+
+function withoutParent(tab: WorkspaceTab): WorkspaceTab {
+  const rest = { ...tab };
+  delete rest.parent;
+  return rest;
+}
+
+function childrenByOpener(tabs: readonly WorkspaceTab[]): Map<string, WorkspaceTab> {
+  const parents = new Set(tabs.filter((tab) => !tab.pinned).map((tab) => tab.id));
+  const children = new Map<string, WorkspaceTab>();
+  for (const tab of tabs) {
+    const opener = tab.data.opener;
+    if (tab.parent === undefined || tab.pinned || opener === undefined || !parents.has(opener)) {
+      continue;
+    }
+    const rival = children.get(opener);
+    if (rival === undefined || rival.data.lastActive < tab.data.lastActive) {
+      children.set(opener, tab);
+    }
+  }
+  return children;
+}
+
+function joinedBlocks(tabs: readonly WorkspaceTab[]): WorkspaceTab[] {
+  const children = childrenByOpener(tabs);
+  const joining = new Set(children.values());
+  const placed = new Map<string, WorkspaceTab>();
+  for (const root of tabs.filter((tab) => !joining.has(tab))) {
+    const chain = [root];
+    for (let next = children.get(root.id); next !== undefined; next = children.get(next.id)) {
+      chain.push(next);
+    }
+    const group = chain.length > 1 ? { group: root.id } : {};
+    for (const tab of chain) {
+      placed.set(tab.id, { ...withoutParent(tab), ...group });
+    }
+  }
+  for (const tab of tabs.filter((item) => !placed.has(item.id))) {
+    placed.set(tab.id, withoutParent(tab));
+  }
+  return [...placed.values()];
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function parseState(raw: string | null): WorkspaceState {
+  const value = raw === null ? null : parseJson(raw);
+  if (!isStoredState(value)) {
+    return emptyState();
+  }
+  return {
+    ...value,
+    v: WORKSPACE_VERSION,
+    tabs: value.v === WORKSPACE_VERSION ? value.tabs : joinedBlocks(value.tabs),
+  };
+}
