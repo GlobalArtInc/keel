@@ -24,7 +24,7 @@ const NO_PARAMS: Record<string, unknown> = {};
   selector: 'keel-home-props',
   imports: [KeelPropsComponent, PhxButtonComponent],
   template: `
-    <keel-props [descriptor]="descriptor()" [data]="data()" />
+    <keel-props [descriptor]="descriptor()" [data]="data()" [bulleted]="true" />
     @if (actions().length > 0) {
       <div class="actions">
         @for (action of actions(); track action.id) {

@@ -1191,6 +1191,66 @@ async fn a_job_vetoed_by_a_within_hook_ends_failed_with_the_field_error() {
 }
 
 #[tokio::test]
+async fn the_task_card_lists_the_callers_own_tasks_the_subtree_of_a_reseller_and_every_task_for_an_administrator()
+ {
+    let harness = boot().await;
+    let mut accounts = std::collections::HashMap::new();
+    for who in [Who::A1, Who::A2, Who::Unrelated] {
+        let id = runner(&harness)
+            .spawn(spec(&harness, who, "probe.count", json!({}), "default"))
+            .await
+            .expect("the job is spawned");
+        assert_eq!(wait_final(&harness, id).await, TaskState::Done);
+        accounts.insert(who, id.to_string());
+    }
+    let seen = |who: Who| {
+        let harness = &harness;
+        async move {
+            let reply = harness.call(who, "task.list", json!({})).await;
+            let page = reply
+                .data()
+                .unwrap_or_else(|| panic!("task.list as {who}: {:?}", reply.error()))
+                .clone();
+            let mut ids: Vec<String> = page["data"]
+                .as_array()
+                .expect("rows")
+                .iter()
+                .map(|row| row["id"].as_str().expect("an id").to_owned())
+                .collect();
+            ids.sort();
+            ids
+        }
+    };
+    let ids = |who: &[Who]| {
+        let mut ids: Vec<String> = who.iter().map(|who| accounts[who].clone()).collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(seen(Who::A1).await, ids(&[Who::A1]));
+    assert_eq!(seen(Who::A2).await, ids(&[Who::A2]));
+    assert_eq!(seen(Who::Unrelated).await, ids(&[Who::Unrelated]));
+    assert_eq!(seen(Who::Reseller).await, ids(&[Who::A1, Who::A2]));
+    assert_eq!(
+        seen(Who::Admin).await,
+        ids(&[Who::A1, Who::A2, Who::Unrelated])
+    );
+    let columns = harness
+        .call(Who::A1, "task.list", json!({}))
+        .await
+        .data()
+        .expect("the list answers")["data"][0]
+        .as_object()
+        .expect("a row")
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    for key in ["function", "createdAt", "finishedAt", "state"] {
+        assert!(columns.contains(&key.to_owned()), "{key} is in {columns:?}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn the_standard_invariants_hold_for_task_list_and_task_cancel() {
     let harness = boot().await;
     harness

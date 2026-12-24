@@ -14,6 +14,7 @@ export interface PropRow {
   label: string;
   value: string;
   mono: boolean;
+  items: string[] | null;
   meter: number | null;
   tone: string | null;
 }
@@ -26,12 +27,19 @@ export interface PropRow {
       @for (row of props(); track row.path) {
         <phx-prop
           [label]="row.label"
-          [value]="row.tone === null ? row.value : null"
+          [value]="row.tone === null && row.items === null ? row.value : null"
           [mono]="row.mono"
           [attr.data-path]="row.path"
         >
           @if (row.tone !== null) {
             <span class="badge" [attr.data-tone]="row.tone">{{ row.value }}</span>
+          }
+          @if (row.items !== null) {
+            <ul class="items" data-items>
+              @for (item of row.items; track $index) {
+                <li>{{ item }}</li>
+              }
+            </ul>
           }
           @if (row.meter !== null) {
             <phx-progress-bar
@@ -73,6 +81,22 @@ export interface PropRow {
       display: block;
       flex: 1 1 auto;
     }
+    .items {
+      padding: 0;
+      margin: 0;
+      list-style: none;
+    }
+    .items li {
+      position: relative;
+      padding-inline-start: 14px;
+      overflow-wrap: anywhere;
+    }
+    .items li::before {
+      position: absolute;
+      inset-inline-start: 2px;
+      content: '\\2022';
+      color: var(--phx-ink-muted);
+    }
     .meter {
       display: block;
       align-self: stretch;
@@ -85,6 +109,7 @@ export interface PropRow {
 export class KeelPropsComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly data = input.required<unknown>();
+  readonly bulleted = input(false);
 
   private readonly i18n = inject(KeelI18n);
   private readonly dates = inject(KeelDates);
@@ -96,6 +121,7 @@ export class KeelPropsComponent {
       label: this.labelOf(row),
       value: this.valueOf(row.value),
       mono: row.value.kind === 'json',
+      items: this.bulleted() && row.value.kind === 'list' ? row.value.items : null,
       meter: row.meter,
       tone: row.tone,
     })),
@@ -113,6 +139,8 @@ export class KeelPropsComponent {
       case 'text':
       case 'json':
         return value.text;
+      case 'list':
+        return value.items.join(', ');
       case 'enum':
         return lookup(this.i18n.messages(), value.labelKey) ?? value.value;
       case 'boolean':

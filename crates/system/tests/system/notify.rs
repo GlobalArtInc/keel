@@ -446,7 +446,13 @@ async fn a_raised_problem_notifies_the_admins_once_counts_in_boot_and_feeds_the_
         admin["dashboard"],
         json!([
             { "kind": "stat", "func": "keel.widget.accounts" },
-            { "kind": "list", "func": PROBLEM_LIST, "limit": WIDGET_LIMIT, "headerless": true }
+            {
+                "kind": "list",
+                "func": PROBLEM_LIST,
+                "limit": WIDGET_LIMIT,
+                "query": { "filters": [{ "key": "open", "value": "true" }] },
+                "headerless": true
+            }
         ])
     );
     let paths: Vec<&str> = admin["menu"]

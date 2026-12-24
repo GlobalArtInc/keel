@@ -5,6 +5,7 @@ mod db;
 mod dns_peer;
 mod files;
 mod ftp;
+mod home;
 mod mail;
 mod menu;
 mod names;

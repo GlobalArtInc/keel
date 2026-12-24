@@ -95,6 +95,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(AccountLifecycle::new().on_delete(lifecycle::forget))
         .contribute(
             DashboardWidget::list(PROBLEM_LIST, WIDGET_LIMIT)
+                .filter("open", "true")
                 .headerless()
                 .level(Level::Admin),
         )

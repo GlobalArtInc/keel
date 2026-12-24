@@ -24,6 +24,9 @@
     "status": {
       "committed": "Выполнено",
       "failed": "Ошибка"
+    },
+    "widget": {
+      "signins": "Входы"
     }
   }
 }

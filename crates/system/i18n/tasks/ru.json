@@ -6,9 +6,9 @@
     },
     "column": {
       "accountId": "Аккаунт",
-      "createdAt": "Создана",
+      "createdAt": "Начата",
       "finishedAt": "Завершена",
-      "function": "Функция",
+      "function": "Задача",
       "progress": "Ход выполнения",
       "state": "Состояние"
     },

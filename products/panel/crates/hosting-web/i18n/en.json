@@ -94,12 +94,18 @@
       "service": {
         "title": "Sites"
       },
+      "shortcut": {
+        "create": "New site"
+      },
       "state": {
         "active": "Active",
         "error": "Error",
         "pending": "Pending"
       },
-      "user": "Hosting user"
+      "user": "Hosting user",
+      "widget": {
+        "title": "Sites"
+      }
     }
   }
 }

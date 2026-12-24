@@ -42,6 +42,16 @@ mod backup_alone;
 mod cron;
 #[cfg(feature = "cron")]
 mod cron_alone;
+#[cfg(all(
+    feature = "auth",
+    feature = "settings",
+    feature = "audit",
+    feature = "tasks",
+    feature = "cron",
+    feature = "notify",
+    feature = "update"
+))]
+mod home;
 #[cfg(any(
     all(feature = "auth", feature = "audit"),
     feature = "cron",

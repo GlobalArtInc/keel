@@ -42,7 +42,7 @@ async fn tasks_alone_boots_with_its_tables_holds_its_lock_and_answers_task_list_
     assert_eq!(page["data"], json!([]));
     let output = socket.ctl_table("task.list", &[], "en").await;
     assert!(output.ok, "{}", output.text);
-    assert!(output.text.contains("Function"), "{}", output.text);
+    assert!(output.text.contains("Task"), "{}", output.text);
     socket.stop().await.expect("the socket stops");
     harness.finish().await;
 }

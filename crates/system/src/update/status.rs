@@ -5,6 +5,7 @@ use keel_sdk::serde::{Deserialize, Serialize};
 use keel_sdk::types::{ActionRole, Platform};
 use semver::Version;
 
+use super::about;
 use super::channel::{Channel, Manifest, Source};
 use super::config::UpdateConfig;
 use super::{APPLY, CHANNEL_KEY, CHECK, MENU_ICON, ROLLBACK, history};
@@ -143,7 +144,9 @@ pub(super) fn check() -> FunctionDef {
             .action(Action::new("refresh", ActionRole::Refresh)))
         .handler(|call: Call<Nothing>| async move {
             let site = site(&call).await?;
-            status(&site, call.db()).await
+            let status = status(&site, call.db()).await?;
+            about::remember(call.db(), &status, site.now).await?;
+            Ok(status)
         })
 }
 

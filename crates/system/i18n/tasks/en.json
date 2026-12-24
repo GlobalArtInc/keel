@@ -6,9 +6,9 @@
     },
     "column": {
       "accountId": "Account",
-      "createdAt": "Created",
+      "createdAt": "Started",
       "finishedAt": "Finished",
-      "function": "Function",
+      "function": "Task",
       "progress": "Progress",
       "state": "State"
     },

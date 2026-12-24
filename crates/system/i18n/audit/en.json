@@ -24,6 +24,9 @@
     "status": {
       "committed": "Committed",
       "failed": "Failed"
+    },
+    "widget": {
+      "signins": "Sign-ins"
     }
   }
 }

@@ -160,6 +160,7 @@
         "idleUntil": "Idle until",
         "ip": "Address",
         "kind": "Kind",
+        "login": "User",
         "revokedAt": "Revoked",
         "userAgent": "Client"
       },
@@ -229,6 +230,9 @@
     },
     "unlock": {
       "title": "Unlock a login"
+    },
+    "widget": {
+      "sessions": "Active sessions"
     }
   }
 }

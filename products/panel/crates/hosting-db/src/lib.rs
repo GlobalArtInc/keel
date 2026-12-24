@@ -11,6 +11,7 @@ mod login;
 mod logins;
 mod lookup;
 mod names;
+mod widget;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
@@ -50,6 +51,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn AccountSource>()
         .provide::<dyn api::Databases>(Arc::new(Lookup))
         .function(databases::list())
+        .function(widget::databases())
         .function(databases::create())
         .function(databases::delete())
         .function(databases::options())
@@ -82,9 +84,10 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(LIMIT_DEFAULT)
                 .unlimited(true),
         )
-        .contribute(limit::database_usage())
-        .contribute(limit::login_usage())
-        .contribute(figure::databases())
+        .contribute(widget::per_account())
+        .contribute(widget::total())
+        .contribute(widget::widget())
+        .contribute(widget::shortcut())
         .contribute(ConfigSection::new::<DatabaseConfig>(SECTION))
         .contribute(lifecycle::contribution())
         .contribute(BackupSource::new(BACKUP, move |dir: BackupDir| {

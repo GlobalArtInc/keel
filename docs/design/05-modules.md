@@ -736,6 +736,8 @@ function attribute ([06-host.md](06-host.md)).
   ([09-operations.md](09-operations.md)), so the `Secure` cookie is accepted from any origin; the
   clients of the repository — the testkit, the scripts of `hack/`, `keel-conformance`, the browser
   suite — speak https with the generated certificate.
+- Home card "Active sessions": the first five rows of `auth.session.list` with the `login` of the
+  principal who owns each row; the current session is flagged and offers no sign-out.
 
 ### settings
 
@@ -798,6 +800,9 @@ function attribute ([06-host.md](06-host.md)).
   day-boundary rule ([10-contracts.md](10-contracts.md)), and `audit.get`; the menu node
   `monitor/logs/audit`. A guest's failed login lands in the root account and is therefore visible to
   admins alone.
+- Home card "Sign-ins": `audit.list` filtered on `function = auth.login`, for admins only, for the
+  same reason: a login is recorded under the guest and the root account, so no user or reseller
+  would ever see a row.
 
 ### tasks and cron
 
@@ -840,6 +845,8 @@ function attribute ([06-host.md](06-host.md)).
   `monitor/tasks/cron`. Since M6 the module contributes its own job `cron.idempotency.prune`, hourly at
   minute 25, which calls the kernel's internal `keel.idempotency.prune` as the owner, since the
   kernel cannot depend on the module that runs jobs ([02-functions.md](02-functions.md)).
+- Home card "Tasks": the first five rows of `task.list`, which keeps its scope (own account
+  for a user, the subtree for a reseller, everything for an admin).
 
 ### notify
 
@@ -956,6 +963,13 @@ function attribute ([06-host.md](06-host.md)).
   `<data_dir>/backups/`. The S3 target and the crate `keel-storage` were moved to M5 with
   `hosting-backup`, which M5 built with local archives only; remote targets wait for a later
   milestone, for this module and for `hosting-backup` alike.
+- The home page reads the last channel check from the table `update_check`, written by every
+  check, manual or the daily poll, and never from the channel: `update.about` (version, channel,
+  newest version with a tone, time of the last check), `update.notes` (the release notes as
+  plain lines, markers and control characters stripped, at most twelve lines of four hundred
+  characters) and `update.badge` (the text of the tile "Update", empty when the running version
+  is current). A stored result of another channel or of another running version is ignored.
+  All three are admin only; the tile opens `update.apply`.
 - The module carries `backup.create` (a task whose archive `task.download` serves),
   `backup.list` (the screen "Backups", the archives with their manifests) and `backup.restore`
   (a task that checks the archive and writes the restore request the next start consumes).
@@ -1082,88 +1096,10 @@ its place and `on_host`, whether the agent made the thing ([06-host.md](06-host.
 | `hosting-mail` | `hosting_mail` | `panel.mail` | mail domains and mailboxes of one system user `vmail`, rendered into the postfix maps and the dovecot passwd-file; MX and SPF through `DnsProvider::add_records`; the backup source `hosting_mail.maildirs` |
 | `hosting-ftp` | `hosting_ftp` | `panel.ftp` | FTP accounts per site, chrooted under the site's document root through vsftpd and PAM, the login as typed under bare names and `hp_<name>` on a strict host; the limit `hosting.ftp.max` |
 | `hosting-backup` | `hosting_backup` | `panel.backup` | per-site archives of the document root, the databases of the site's user and the mailboxes of the site's mail domain, with a schedule per site and retention |
-| `hosting-services` | `hosting_service` | none | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down` |
+| `hosting-services` | `hosting_service` | none | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down`; the home cards "Server software" (`hosting.service.software`: kernel and package versions through `host.pkg.get`, kept for an hour, the last answer kept while the agent is silent) and "Server resources" (the chart over `host.cpu.busy`, `host.memory.used`, `host.disk.used`), both admin only |
 | `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | none | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
 
-`hosting.user.provision` is a reseller-level form under `keel.account.manage` that also requires
-`hosting.user.manage` before it calls anything. In the caller's transaction it calls, each through
-`call.invoke` so that each keeps its own permission, guards, limits and refusals,
-`keel.account.create` (a `user` account under `parent`, the caller's account by default),
-`keel.principal.create` (the typed login at level `user`), `auth.password.set`, `auth.address.set`
-(admin only, since its `principal` is an admin-level field), one `keel.limit.set` per limit that
-differs from the value in force for the new account, one `auth.grant.set` per grant that differs
-from what the new login holds by default, `auth.password.invite` when the link is to be
-mailed, and last `hosting.user.create` with the login as the name and the new login as
-`principal`. Under bare names its `before` hook asks `host.user.check` about the login once,
-before the transaction opens; the nested `hosting.user.create` of the same request and name does
-not ask again, and its create hook still treats `created: false` as a taken name. A refusal of any step rolls back every row; the reset mail and the system user are
-after-commit effects of the calls that queued them, so a rolled back provision sends nothing to
-the agent or the mailer. The password is a `secret` field: the audit masks it, the answer is the
-hosting user row, and no step puts it in a text. The limits of the form are those of `Sites`,
-`Databases`, `Database users`, `FTP accounts`, `Mail domains`, `Mailboxes` and `DNS zones` that the
-installation declares; a field shows the value in force (`hosting.user.defaults` for a new user,
-`hosting.user.values` for the edit form), an untouched value stores nothing, `null` asks for
-unlimited, and `keel.limit.set` refuses a value above the caller's ceiling on the field. A key held
-only by the default of the `user` level counts as held: leaving it ticked calls nothing. The
-default of "API tokens" is off for a caller that holds `auth.token.manage` and the default of the
-`user` level otherwise, so an untouched form never asks for a grant the caller cannot give. The
-comment is the reseller's note: reading and writing it takes level `reseller`.
-
-The hints of both forms are words made on the server in the language of the caller and shown by
-`x-ui.helpFrom`, the static `help` standing in when a member is empty. `hosting.user.defaults` says
-"Default 10" under every limit whose `LimitDef` has a default, and nothing under an unlimited one,
-the validity of the link from `auth.password.reset_minutes`, and under the login the rule of the
-name and the home the user gets, `/var/www/<login>` on bare names and `hp_<login>` with
-`/var/www/keel-panel-<login>` on a strict host. `hosting.user.values` says "In use: 9" under every
-limit that a `LimitUsage` counts, whether the address is confirmed, the minimum length of a password
-from `auth.password.min_length`, and the login of the account that the field `owner` would link,
-the field being offered only when there is one. How long ago a password was set is not shown: no
-source of the moment is part of the SDK.
-
-The list counts `Sites` and `Databases` per user through `HostingUserFigure`, a contribution that
-the `api` of `hosting-users` declares: a key (`sites` or `databases`) and a source that counts by
-the ids of the users of the page in one query. A figure that no module contributes leaves its cell
-empty; an unknown or repeated key stops the start. `hosting.user.password` is a form of the level
-and permission of the edit form with one secret field that calls `auth.password.set` for the login
-of the row and nothing else, so every refusal of that function, a row not below the caller, a
-foreign account, a password against the policy, stands; a row without a login is refused on the
-field. "Delete" asks for the name of the user.
-
-The edit form saved as `hosting.user.values` read it changes nothing. The login of a linked user
-is shown as it is, whatever its form; the rule of a system name applies only to a login the form
-creates, and it creates one only when a password is typed, so the proposed login of a user
-without one changes nothing by itself. An address, certificates or API tokens sent for a user
-that stays without a login are refused on their field with `hosting.user.error.no_sign_in`, not
-dropped.
-
-"Delete" of a user with its own login (`hosting.user.close`, reseller, `hosting.user.manage`)
-removes its account, and with it every site, database, mailbox, zone and backup of the account,
-which is what deleting such a user means. The server decides, not the list: it locks the rows of
-the account in the order of their ids and refuses, saying what else is there, the caller's own
-account, an account that is not of kind `user` or is the root, a user without a login, an account
-with another hosting user. It then calls `keel.account.delete` through `call.invoke`, which keeps
-its own permission and refuses an account with children, and under the lock of the account row
-that call took, checks again that the account holds this one row and that its only principal is
-the login of the row; anything else rolls back the whole call. `ownAccount` of the list is only the
-hint that picks the action, from one query per page. "Delete" of a single row leaves its login in
-the account, and its confirmation says so.
-
-"Retry" (`hosting.user.repair`) acts only on a row in `error` of an account in service and never
-takes over an account the host already has: its `before` hook asks `host.user.check` once, before
-the transaction and so never under the lock of the row, and the handler sets the row back to
-`pending` only when that answer found no account of that name on the host and every home of it
-free, whichever answer the failed attempt left in `on_host`; a row that changed meanwhile is
-refused with `hosting.user.error.unchecked`. The create that follows treats `created: false` as a
-taken name, as a first create does. An account the host holds, even one the failed attempt itself
-may have made before its answer was lost, is refused: an administrator gets
-`hosting.user.error.held` with the command that removes it when the agent calls the account its
-own, and the reason in words otherwise; everybody else gets the plain answer that the name is
-taken. A row of an account that is suspended or being deleted, itself or an ancestor, is refused
-with `hosting.user.error.out_of_service`; an account suspended while a row was `pending` is
-caught by the create hook, which, after it marked the row `active`, reads the account and, unless
-it is `active`, moves the row to `suspended` and locks the account on the host, as a suspension
-does, so that a resume finds it. Of an account of unknown origin nothing proves that its files are
-the customer's, so the panel adopts none.
+The tiles "New user", "New site" and "New database" and the counters "Sites" and "Databases" come from `hosting`, `hosting_site` and `hosting_database`: a counter names its own series for an account and the installation total for an administrator, and none for a reseller.
 
 The editions `lite` and `pro` grant every feature of the bundle alike; `pro` has none of its own
 yet. The functions of `hosting-services` and the configuration editor are for the operator,

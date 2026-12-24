@@ -59,7 +59,15 @@ async fn the_zones_widget_counts_the_zones_in_scope_and_names_the_series_of_its_
     assert_eq!(boot.status, 200, "{}", boot.body);
     assert_eq!(
         boot.json()["dashboard"],
-        json!([{ "kind": "stat", "func": WIDGET }])
+        json!([
+            { "kind": "stat", "func": WIDGET },
+            { "kind": "list", "func": "task.list", "limit": 5 }
+        ])
+    );
+    let shortcuts = boot.json()["shortcuts"].clone();
+    assert_eq!(
+        shortcuts,
+        json!([{ "screen": "dns.zone.create", "label": "dns.zone.shortcut.create", "icon": "network" }])
     );
     http.stop().await.expect("the server stops");
     harness.finish().await;

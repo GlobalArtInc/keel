@@ -131,6 +131,8 @@ pub fn list() -> FunctionDef {
                     .sortable()
                     .primary(),
             )
+            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
+            .column(Column::new("finishedAt", ColumnType::Datetime).sortable())
             .column(
                 Column::new("state", ColumnType::Status)
                     .sortable()
@@ -145,8 +147,6 @@ pub fn list() -> FunctionDef {
                     .filter_options(states.iter().copied()),
             )
             .column(Column::new("progress", ColumnType::Text))
-            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
-            .column(Column::new("finishedAt", ColumnType::Datetime).sortable())
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)

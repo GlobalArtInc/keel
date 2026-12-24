@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -16,10 +17,10 @@ use keel_sdk::serde_json;
 use keel_sdk::types::{ScreenResult, TaskState};
 use keel_system::tasks::api::Drain;
 use keel_system::update::{
-    APPLY, BACKUPS_DIRECTORY, CHANNEL_KEY, CHECK, DUMP_EXTENSION, DUMP_MANIFEST, ERROR_CHANNEL,
-    ERROR_CONTRACT, ERROR_CONTRACT_UNKNOWN, ERROR_HEAD_EXPIRED, ERROR_HEAD_NO_EXPIRY,
-    ERROR_MIN_UPGRADE_FROM, ERROR_NO_PREVIOUS, ERROR_UP_TO_DATE, MODULE, REQUEST_FILE, ROLLBACK,
-    SECTION,
+    ABOUT, APPLY, BACKUPS_DIRECTORY, BADGE, CHANNEL_KEY, CHECK, DUMP_EXTENSION, DUMP_MANIFEST,
+    ERROR_CHANNEL, ERROR_CONTRACT, ERROR_CONTRACT_UNKNOWN, ERROR_HEAD_EXPIRED,
+    ERROR_HEAD_NO_EXPIRY, ERROR_MIN_UPGRADE_FROM, ERROR_NO_PREVIOUS, ERROR_UP_TO_DATE, MODULE,
+    NOTES, REQUEST_FILE, ROLLBACK, SECTION,
 };
 use keel_testkit::{Harness, Reply, Who, tokio};
 use tokio::net::TcpListener;
@@ -138,16 +139,19 @@ fn init(r: &mut Registrar) -> Result<()> {
 }
 
 type Files = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+type Served = (Files, Arc<AtomicUsize>);
 
 struct Channel {
     port: u16,
     files: Files,
+    hits: Arc<AtomicUsize>,
 }
 
 async fn serve_file(
     UrlPath(path): UrlPath<String>,
-    State(files): State<Files>,
+    State((files, hits)): State<Served>,
 ) -> impl IntoResponse {
+    hits.fetch_add(1, Ordering::SeqCst);
     let found = files
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -195,9 +199,10 @@ fn signed(
 impl Channel {
     async fn serve() -> Self {
         let files: Files = Arc::new(Mutex::new(HashMap::new()));
+        let hits = Arc::new(AtomicUsize::new(0));
         let router = Router::new()
             .route("/channel/{*path}", get(serve_file))
-            .with_state(files.clone());
+            .with_state((files.clone(), hits.clone()));
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("a port is free");
@@ -205,7 +210,11 @@ impl Channel {
         tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
         });
-        Self { port, files }
+        Self { port, files, hits }
+    }
+
+    fn hits(&self) -> usize {
+        self.hits.load(Ordering::SeqCst)
     }
 
     fn url(&self) -> String {
@@ -222,6 +231,13 @@ impl Channel {
                 &format!("Release {version} on {channel}"),
                 Some(fresh()),
             ),
+        );
+    }
+
+    fn head_with_notes(&self, channel: &str, version: &str, notes: &str) {
+        self.publish(
+            &format!("{channel}/manifest.json"),
+            signed(version, RUNNING, 1, notes, Some(fresh())),
         );
     }
 
@@ -806,6 +822,77 @@ async fn rollback_writes_a_rollback_request() {
     harness.finish().await;
 }
 
+async fn reads(harness: &Harness, who: Who) -> [Value; 3] {
+    let mut answers = Vec::new();
+    for function in [ABOUT, NOTES, BADGE] {
+        answers.push(data(&harness.call(who, function, json!({})).await).clone());
+    }
+    answers.try_into().expect("three answers")
+}
+
+#[tokio::test]
+async fn the_home_cards_read_the_stored_check_and_two_refreshes_never_reach_the_channel() {
+    let channel = Channel::serve().await;
+    channel.head_with_notes(
+        "stable",
+        &NEXT,
+        "Added things\n\n- Fixed it\n\u{7}bell\n[link](http://x.example)\n<b>bold</b>\n",
+    );
+    channel.version(RUNNING, "0.0.1", 1);
+    let harness = boot(&channel).await;
+
+    let [about, notes, badge] = reads(&harness, Who::Admin).await;
+    assert_eq!(
+        about,
+        json!({ "version": RUNNING, "channel": "stable", "latest": "", "tone": "", "lastCheck": null })
+    );
+    assert_eq!(notes, json!({ "notes": [] }));
+    assert_eq!(badge, json!({ "text": "" }));
+    assert_eq!(channel.hits(), 0);
+
+    data(&harness.call(Who::Admin, CHECK, json!({})).await);
+    let after_check = channel.hits();
+    assert!(after_check > 0);
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        seen.push(reads(&harness, Who::Admin).await);
+    }
+    assert_eq!(channel.hits(), after_check);
+    assert_eq!(seen[0], seen[1]);
+    let [about, notes, badge] = &seen[0];
+    assert_eq!(about["latest"], json!(NEXT.as_str()));
+    assert_eq!(about["tone"], json!("warning"));
+    assert!(about["lastCheck"].is_string(), "{about}");
+    assert_eq!(
+        notes,
+        &json!({ "notes": ["Added things", "Fixed it", "[link](http://x.example)", "<b>bold</b>"] })
+    );
+    assert_eq!(badge, &json!({ "text": format!("{} available", *NEXT) }));
+
+    choose_channel(&harness, "beta");
+    let [about, notes, badge] = reads(&harness, Who::Admin).await;
+    assert_eq!(about["channel"], json!("beta"));
+    assert_eq!(about["latest"], json!(""));
+    assert_eq!(notes, json!({ "notes": [] }));
+    assert_eq!(badge, json!({ "text": "" }));
+    choose_channel(&harness, "stable");
+
+    channel.head_with_notes("stable", RUNNING, "   \n\t\n");
+    data(&harness.call(Who::Admin, CHECK, json!({})).await);
+    let [about, notes, badge] = reads(&harness, Who::Admin).await;
+    assert_eq!(about["tone"], json!("success"));
+    assert_eq!(notes, json!({ "notes": [] }));
+    assert_eq!(badge, json!({ "text": "" }));
+
+    for who in [Who::Reseller, Who::A1] {
+        for function in [ABOUT, NOTES, BADGE] {
+            let refused = harness.call(who, function, json!({})).await;
+            assert_eq!(refused.status(), 403, "{who} read {function}");
+        }
+    }
+    harness.finish().await;
+}
+
 #[cfg(feature = "notify")]
 #[tokio::test]
 async fn the_daily_check_raises_update_available_and_the_running_version_clears_it() {
@@ -866,6 +953,8 @@ async fn the_daily_check_raises_update_available_and_the_running_version_clears_
     }
 
     assert_eq!(run(&harness, &scheduler).await, Outcome::Ok);
+    let about = harness.call(Who::Admin, ABOUT, json!({})).await;
+    assert_eq!(data(&about)["latest"], json!(NEXT.as_str()));
     assert_eq!(
         open(&harness).await,
         [format!("{PROBLEM_KEY} stable warning {POLL_JOB} 1")]

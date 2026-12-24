@@ -1,7 +1,11 @@
 {
   "update": {
+    "about": {
+      "title": "About Keel"
+    },
     "action": {
       "apply": "Update",
+      "check": "Check now",
       "refresh": "Check again",
       "rollback": "Roll back"
     },
@@ -9,6 +13,9 @@
       "title": "Update to the available version"
     },
     "available": "Version {available} is available on the {channel} channel; this installation runs {running}",
+    "badge": {
+      "text": "{version} available"
+    },
     "blockedBy": {
       "contract": "The update crosses a contract boundary",
       "min_upgrade_from": "The running version is below the minimum the channel upgrades from"
@@ -27,12 +34,15 @@
       "channel": "Channel",
       "channelUrl": "Channel address",
       "contract": "Contract of the available version",
+      "lastCheck": "Last check",
+      "latest": "Available",
       "minUpgradeFrom": "Upgrades from",
       "notes": "Release notes",
       "previous": "Previous version",
       "running": "Running version",
       "runningContract": "Contract of the running version",
-      "upToDate": "Up to date"
+      "upToDate": "Up to date",
+      "version": "Version"
     },
     "error": {
       "channel": "The release channel at {url} could not be read: {reason}",
@@ -53,6 +63,9 @@
       "up_to_date": "This installation runs {running}; the channel offers {available}, so there is nothing to update",
       "version": "The running version {version} is not a semantic version"
     },
+    "notes": {
+      "title": "What's new"
+    },
     "progress": {
       "drain": "Waiting for running tasks to finish",
       "dump": "Taking the pre-update dump of the database",
@@ -60,6 +73,9 @@
     },
     "rollback": {
       "title": "Roll back to the previous version"
+    },
+    "shortcut": {
+      "apply": "Update the panel"
     }
   }
 }

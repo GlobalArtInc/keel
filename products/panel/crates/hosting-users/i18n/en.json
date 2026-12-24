@@ -187,28 +187,10 @@
         "owner": "Owner",
         "password": "Password"
       },
-      "parent": "Parent account",
-      "password": "Password",
-      "placeholder": {
-        "email": "For password reset links",
-        "fullName": "Shown in lists",
-        "newPassword": "Leave empty to keep the password"
+      "shell": "Shell access",
+      "shortcut": {
+        "create": "New user"
       },
-      "principal": "Login",
-      "problem": {
-        "exists": "Name taken on the server",
-        "failed": "Not created on the server",
-        "policy": "Refused by the server"
-      },
-      "provision": {
-        "title": "New user"
-      },
-      "shell": "Shell",
-      "signIn": {
-        "login": "Has a login",
-        "none": "No sign-in"
-      },
-      "sites": "Sites",
       "state": {
         "active": "Active",
         "error": "Error",

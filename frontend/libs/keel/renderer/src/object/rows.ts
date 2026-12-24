@@ -13,6 +13,7 @@ export type ObjectValue =
   | { kind: 'enum'; value: string; labelKey: string }
   | { kind: 'boolean'; value: boolean }
   | { kind: 'datetime'; value: string }
+  | { kind: 'list'; items: string[] }
   | { kind: 'json'; text: string };
 
 export interface ObjectRow {
@@ -128,7 +129,7 @@ function valueOf(schema: JsonObject, value: unknown, labelPrefix: string): Objec
     return { kind: 'text', text: String(value) };
   }
   if (Array.isArray(value) && value.every(isScalar)) {
-    return { kind: 'text', text: value.map(String).join(', ') };
+    return { kind: 'list', items: value.map(String) };
   }
   return { kind: 'json', text: JSON.stringify(value) };
 }

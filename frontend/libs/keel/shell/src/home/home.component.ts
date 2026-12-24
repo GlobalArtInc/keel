@@ -12,7 +12,7 @@ import { Router } from '@angular/router';
 import { KeelBoot, KeelI18n } from '@globalart/keel/client';
 import type { BootShortcut, BootWidget, CallError } from '@globalart/keel/meta';
 import { lookup } from '@globalart/keel/meta';
-import { RETRY_KEY, SCREEN_PATH, describeError } from '@globalart/keel/renderer';
+import { RETRY_KEY, SCREEN_PATH, describeError, objectRows } from '@globalart/keel/renderer';
 import {
   PhxPageHeaderComponent,
   PhxSkeletonComponent,
@@ -275,7 +275,7 @@ export class KeelHomeComponent {
     this.visible().filter((widget) => widget.kind === 'stat'),
   );
   protected readonly cards = computed(() =>
-    this.visible().filter((widget) => widget.kind !== 'stat'),
+    this.visible().filter((widget) => widget.kind !== 'stat' && !this.vacant(widget)),
   );
   protected readonly order = computed(() => this.cards().map((widget) => widget.func));
   protected readonly shownTiles = computed(() =>
@@ -316,6 +316,15 @@ export class KeelHomeComponent {
       );
       onCleanup(() => clock.stop());
     });
+  }
+
+  private vacant(widget: BootWidget): boolean {
+    const state = this.stateOf(widget);
+    if (state.phase !== 'ready' || state.body.kind !== 'props') {
+      return false;
+    }
+    const rows = objectRows(state.descriptor, state.body.data);
+    return rows.length > 0 && rows.every((row) => row.value.kind === 'empty');
   }
 
   protected stateOf(widget: BootWidget): WidgetState {

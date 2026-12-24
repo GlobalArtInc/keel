@@ -1,10 +1,12 @@
+use std::collections::BTreeMap;
+
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-use keel_sdk::system::{CallExt, SessionChange};
+use keel_sdk::system::{CallExt, PrincipalSource, SessionChange};
 
 use super::super::entity::session;
-use super::{REASON_REVOKED, revoke};
+use super::{REASON_REVOKED, principal_id, revoke};
 
 pub const PERMISSION_READ: &str = "auth.session.read";
 pub const PERMISSION_MANAGE: &str = "auth.session.manage";
@@ -14,6 +16,7 @@ pub const PERMISSION_MANAGE: &str = "auth.session.manage";
 #[schemars(crate = "keel_sdk::schemars", rename_all = "camelCase")]
 pub struct SessionRow {
     pub id: String,
+    pub login: String,
     pub kind: String,
     pub ip: Option<String>,
     pub user_agent: Option<String>,
@@ -40,7 +43,11 @@ pub struct SessionRevoked {
     pub revoked: bool,
 }
 
-fn row_of(row: session::Model, current: Option<&str>) -> Result<SessionRow> {
+fn row_of(
+    row: session::Model,
+    current: Option<&str>,
+    logins: &BTreeMap<String, String>,
+) -> Result<SessionRow> {
     let actor = row
         .actor_principal_id
         .as_deref()
@@ -54,6 +61,7 @@ fn row_of(row: session::Model, current: Option<&str>) -> Result<SessionRow> {
         .transpose()?;
     Ok(SessionRow {
         current: current == Some(row.id_hash.as_str()),
+        login: logins.get(&row.principal_id).cloned().unwrap_or_default(),
         id: row.id_hash,
         kind: row.kind,
         ip: row.ip,
@@ -80,11 +88,12 @@ impl ListSource for SessionSource {
         }
         let page = fetch_page(select, call, spec).await?;
         let current = call.client().and_then(|client| client.session.as_deref());
+        let logins = logins_of(call, &page.data).await?;
         Ok(Page {
             data: page
                 .data
                 .into_iter()
-                .map(|row| row_of(row, current))
+                .map(|row| row_of(row, current, &logins))
                 .collect::<Result<Vec<_>>>()?,
             total: page.total,
             totals: page.totals,
@@ -94,6 +103,24 @@ impl ListSource for SessionSource {
     }
 }
 
+async fn logins_of(
+    call: &Call<ListQuery>,
+    rows: &[session::Model],
+) -> Result<BTreeMap<String, String>> {
+    let principals = call.require::<dyn PrincipalSource>()?;
+    let mut logins = BTreeMap::new();
+    for row in rows {
+        if logins.contains_key(&row.principal_id) {
+            continue;
+        }
+        let id = principal_id(row)?;
+        if let Some(principal) = principals.by_id(id, call.db()).await? {
+            logins.insert(row.principal_id.clone(), principal.login);
+        }
+    }
+    Ok(logins)
+}
+
 pub fn list() -> FunctionDef {
     function::<ListQuery, Page<SessionRow>>("auth.session.list")
         .kind(Kind::List)
@@ -101,24 +128,26 @@ pub fn list() -> FunctionDef {
         .owned::<session::Entity>()
         .ui(List::new("auth.session.list.title")
             .search(["ip", "userAgent"])
+            .column(Column::new("login", ColumnType::Text))
+            .column(Column::new("ip", ColumnType::Text).sortable().primary())
+            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
+            .column(Column::new("current", ColumnType::Boolean))
             .column(
                 Column::new("kind", ColumnType::Text)
                     .sortable()
                     .filter_options(["session", "su"]),
             )
-            .column(Column::new("current", ColumnType::Boolean))
-            .column(Column::new("ip", ColumnType::Text).sortable().primary())
             .column(Column::new("userAgent", ColumnType::Text))
             .column(Column::new("idleUntil", ColumnType::Datetime).sortable())
             .column(Column::new("revokedAt", ColumnType::Datetime).sortable())
-            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .column(Column::new("absoluteUntil", ColumnType::Datetime).sortable())
             .column(Column::new("actor", ColumnType::Text))
             .action(
                 Action::new("revoke", ActionRole::Button)
                     .function("auth.session.revoke")
                     .params([("id", "$id")])
-                    .confirm(),
+                    .confirm()
+                    .hidden_if("current || revokedAt"),
             )
             .row_actions(["revoke"])
             .empty("auth.session.empty", None)

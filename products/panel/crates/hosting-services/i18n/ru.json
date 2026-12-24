@@ -8,11 +8,19 @@
         "stop": "Остановить"
       },
       "column": {
+        "bind": "BIND",
+        "dovecot": "Dovecot",
         "installed": "Установлена",
+        "kernel": "Ядро",
+        "mariadb": "MariaDB",
         "memoryMib": "Память, МиБ",
         "name": "Служба",
+        "nginx": "nginx",
+        "php": "PHP-FPM",
+        "postfix": "Postfix",
         "since": "Работает с",
-        "state": "Состояние"
+        "state": "Состояние",
+        "vsftpd": "vsftpd"
       },
       "down": "Служба {name} в состоянии {state}",
       "empty": "В политике агента хоста нет служб",
@@ -25,6 +33,9 @@
       "menu": {
         "server": "Сервер"
       },
+      "software": {
+        "title": "ПО сервера"
+      },
       "state": {
         "activating": "Запускается",
         "active": "Работает",
@@ -32,6 +43,12 @@
         "failed": "Сбой",
         "inactive": "Остановлена",
         "reloading": "Перечитывает настройки"
+      },
+      "widget": {
+        "cpu": "Процессор, % нагрузки",
+        "disk": "Диск, % занято",
+        "memory": "Память, % занято",
+        "resources": "Ресурсы сервера"
       }
     }
   }

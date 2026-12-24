@@ -11,6 +11,7 @@ mod service;
 mod site;
 mod stats;
 mod svc;
+mod widget;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
@@ -26,6 +27,7 @@ const FEATURE: &str = "panel.web";
 const LIMIT: &str = "hosting.site.max";
 const LIMIT_DEFAULT: u64 = 10;
 const COUNT: &str = "hosting.site.count";
+const TOTAL: &str = "hosting.site.total";
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_hosting_site");
@@ -49,6 +51,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn api::DnsProvider>()
         .provide::<dyn api::Sites>(renderer)
         .function(functions::list())
+        .function(widget::sites(COUNT, TOTAL))
         .function(functions::get())
         .function(functions::create(Arc::clone(&turn)))
         .function(functions::edit(Arc::clone(&turn)))
@@ -90,6 +93,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(limit::usage())
         .contribute(figure::sites())
         .contribute(stats::sites(COUNT))
+        .contribute(stats::total(TOTAL))
+        .contribute(widget::widget())
+        .contribute(widget::shortcut())
         .contribute(svc::kind(Arc::clone(&turn)))
         .contribute(lifecycle::contribution(turn))
         .contribute(

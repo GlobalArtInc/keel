@@ -167,6 +167,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(stats::zones(LIMIT))
         .contribute(stats::total(TOTAL))
         .contribute(widget::widget())
+        .contribute(widget::shortcut())
         .contribute(lifecycle::contribution())
         .contribute(svc::kind())
         .contribute(problems::source())

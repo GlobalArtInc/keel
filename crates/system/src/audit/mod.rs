@@ -14,6 +14,7 @@ pub use sink::{BATCH_ROWS, BATCH_WAIT, CHANNEL_CAPACITY, STATUS_COMMITTED, STATU
 
 pub const FUNCTIONS: [&str; 2] = ["audit.list", "audit.get"];
 pub const MENU_PATH: &str = "monitor/logs/audit";
+const SIGN_IN: &str = "auth.login";
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations/audit").table("keel_migration_audit");
@@ -33,6 +34,12 @@ fn init(r: &mut Registrar) -> Result<()> {
     let stopped = sink.clone();
     r.provide::<dyn AuditSink>(recorder)
         .provide::<api::Flush>(Arc::new(api::Flush::new(sink)))
+        .contribute(
+            DashboardWidget::list("audit.list", 5)
+                .title("audit.widget.signins")
+                .filter("function", SIGN_IN)
+                .level(Level::Admin),
+        )
         .function(functions::list())
         .function(functions::get())
         .permission(READ, &[Level::User, Level::Reseller])

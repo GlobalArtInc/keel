@@ -171,6 +171,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(ip_rule::functions::list())
         .function(ip_rule::functions::create(ip_rules.clone()))
         .function(ip_rule::functions::delete(ip_rules))
+        .contribute(DashboardWidget::list("auth.session.list", 5).title("auth.widget.sessions"))
         .function(session::functions::list())
         .function(session::functions::revoke_function())
         .function(grant::functions::list())

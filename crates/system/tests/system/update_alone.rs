@@ -27,12 +27,12 @@ async fn update_alone_boots_with_its_table_its_job_and_names_an_unreachable_chan
         .database()
         .rows("SELECT count(*)::text FROM keel_migration_update")
         .await;
-    assert_eq!(applied, ["1"]);
+    assert_eq!(applied, ["2"]);
     let tables = harness
         .database()
         .rows("SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'update\\_%' ORDER BY table_name")
         .await;
-    assert_eq!(tables, ["update_run"]);
+    assert_eq!(tables, ["update_check", "update_run"]);
     let socket = harness.socket().await;
     let jobs = socket.call(keel_system::cron::JOB_LIST, json!({})).await;
     let Envelope::Ok { data, .. } = jobs else {

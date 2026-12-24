@@ -50,7 +50,8 @@ case $1 in
 esac
 exit 0
 "#;
-const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\nif [ -f ROOT/hold-mariadb ]; then : > ROOT/held-mariadb; while [ -f ROOT/hold-mariadb ]; do sleep 0.05; done; rm -f ROOT/held-mariadb; fi\nif [ -f ROOT/mariadb-refusal ]; then cat ROOT/mariadb-refusal >&2; rm ROOT/mariadb-refusal; exit 1; fi\n";
+const DPKG_QUERY: &str = "echo \"dpkg-query $*\" >> LOG\nif [ -f ROOT/dpkg-query.broken ]; then echo 'dpkg-query: the database is locked' >&2; exit 2; fi\nshift 2\nmissing=0\nfor name; do\n  case $name in\n    nginx) version='1.26.3-3+deb13u1';;\n    php-fpm) version='2:8.4+96';;\n    mariadb-server) version='1:11.8.3-0+deb13u1';;\n    postfix) version='3.10.5-1~deb13u1';;\n    dovecot-core) version='1:2.4.1+dfsg1-6';;\n    *) missing=1; continue;;\n  esac\n  printf '%s\\tii \\t%s\\n' \"$name\" \"$version\"\ndone\nexit $missing\n";
+const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\n";
 const MARIADB_DUMP: &str = "echo \"mariadb-dump $*\" >> LOG\nfor last; do :; done\nprintf -- '-- dump of %s\\n' \"$last\"\n";
 const TAR: &str = "echo \"tar $*\" >> LOG\nprintf 'the maildirs of the test\\n'\n";
 const KEEL: &str = r#"echo "keel $*" >> LOG
@@ -130,6 +131,7 @@ impl Site {
             ("mariadb", MARIADB),
             ("mariadb-dump", MARIADB_DUMP),
             ("tar", TAR),
+            ("dpkg-query", DPKG_QUERY),
             ("keel", KEEL),
         ] {
             site.stub(name, body);
@@ -171,6 +173,7 @@ impl Site {
   uid_range: {{ from: {FIRST_UID}, to: {LAST_UID} }}
   file_roots: {{ www: {www}, vhosts: {vhosts}, pools-{PHP}: {pools}, pools-{OLDER_PHP}: {older}, zones: {zones}, named: {named}, certs: {certs}, acme: {acme}, dumps: {dumps}, mail: {mail}, dovecot: {dovecot}, maildirs: {maildirs}, ftp: {ftp}, ftp-users: {ftp_users}, transfer: {transfer}, backups: {backups} }}
   services: [nginx, php*-fpm, named, postfix, dovecot]
+  packages: {{ allow: [nginx, php-fpm, mariadb-server, postfix, dovecot-core, vsftpd, bind9] }}
   checks: {{ nginx.test: [\"{bin}/nginx\", \"-t\"], php{PHP}-fpm.test: [\"{bin}/php-fpm{PHP}\", \"-t\"], php{OLDER_PHP}-fpm.test: [\"{bin}/php-fpm{OLDER_PHP}\", \"-t\"], named.check: [\"{bin}/named-checkconf\", \"-z\"], postfix.check: [\"{bin}/postfix\", check], dovecot.check: [\"{bin}/doveconf\", -n], vsftpd.check: [\"{bin}/vsftpd\", /etc/vsftpd.conf, -v] }}
   exec_allow: [{{ mariadb: [\"{bin}/mariadb\", --batch, --sandbox, --skip-column-names] }}, {{ mariadb-dump: [\"{bin}/mariadb-dump\", --single-transaction] }}, {{ postmap: [\"{bin}/postmap\", \"hash:{mail}/keel-panel-domains\", \"hash:{mail}/keel-panel-mailboxes\", \"hash:{mail}/keel-panel-aliases\"] }}, {{ mail.archive: [\"{bin}/tar\", --create, --file=-, \"--directory={maildirs}\", .] }}]
   products:
@@ -184,6 +187,7 @@ impl Site {
     groupdel: {bin}/groupdel
     usermod: {bin}/usermod
     systemctl: {bin}/systemctl
+    dpkg_query: {bin}/dpkg-query
     shells: {shells}
     keel: {bin}/keel
 ",
@@ -295,6 +299,15 @@ impl Site {
 
     pub(crate) fn locked(&self, user: &str) -> bool {
         self.path(&format!("locked-{user}")).exists()
+    }
+
+    pub(crate) fn silence(&self, tool: &str, silent: bool) {
+        let flag = self.path(&format!("{tool}.broken"));
+        if silent {
+            fs::write(flag, "").expect("the flag of a silent tool");
+        } else {
+            fs::remove_file(flag).expect("the flag of a silent tool is removed");
+        }
     }
 
     pub(crate) fn stop(&self, service: &str) {

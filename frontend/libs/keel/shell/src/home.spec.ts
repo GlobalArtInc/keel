@@ -349,6 +349,45 @@ describe('the home dashboard', () => {
     expect(badge?.getAttribute('data-tone')).toBe('warning');
   });
 
+  function notesBoot(): [Boot, Descriptor[]] {
+    const boot = withWidgets(KEEL_BOOT.one, [
+      { kind: 'props', func: ABOUT },
+      { kind: 'props', func: 'demo.notes' },
+    ]);
+    const notes = {
+      ...aboutDescriptor(),
+      name: 'demo.notes',
+      ui: { title: 'demo.notes.title' },
+      result: {
+        type: 'object',
+        properties: { notes: { type: 'array', items: { type: 'string' } } },
+      },
+    } as Descriptor;
+    return [boot, [aboutDescriptor(), notes]];
+  }
+
+  it('a props value that is a list of lines shows as bullets', async () => {
+    const [boot, descriptors] = notesBoot();
+    const mock = client(boot, descriptors, {
+      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
+      'demo.notes': okEnvelope({ notes: ['Added things', 'Fixed it'] }),
+    });
+    const element = html(await render(boot, mock));
+    const lines = [
+      ...element.querySelectorAll('phx-widget-card[data-widget-func="demo.notes"] li'),
+    ];
+    expect(lines.map((line) => line.textContent?.trim())).toEqual(['Added things', 'Fixed it']);
+  });
+
+  it('a props card whose every value is empty is not drawn', async () => {
+    const [boot, descriptors] = notesBoot();
+    const mock = client(boot, descriptors, {
+      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
+      'demo.notes': okEnvelope({ notes: [] }),
+    });
+    expect(cardFuncs(html(await render(boot, mock)))).toEqual([ABOUT]);
+  });
+
   it('a tile shows the text its badge function answers and none when the function answers null or fails', async () => {
     const tiles: BootShortcut[] = [
       { screen: NEW_SITE, label: 'demo.new_site', icon: 'globe', badge: 'demo.badge' },

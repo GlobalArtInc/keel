@@ -8,11 +8,19 @@
         "stop": "Stop"
       },
       "column": {
+        "bind": "BIND",
+        "dovecot": "Dovecot",
         "installed": "Installed",
+        "kernel": "Kernel",
+        "mariadb": "MariaDB",
         "memoryMib": "Memory, MiB",
         "name": "Service",
+        "nginx": "nginx",
+        "php": "PHP-FPM",
+        "postfix": "Postfix",
         "since": "Running since",
-        "state": "State"
+        "state": "State",
+        "vsftpd": "vsftpd"
       },
       "down": "The service {name} is {state}",
       "empty": "The policy of the host agent lists no services",
@@ -25,6 +33,9 @@
       "menu": {
         "server": "Server"
       },
+      "software": {
+        "title": "Server software"
+      },
       "state": {
         "activating": "Starting",
         "active": "Running",
@@ -32,6 +43,12 @@
         "failed": "Failed",
         "inactive": "Stopped",
         "reloading": "Reloading"
+      },
+      "widget": {
+        "cpu": "CPU, % busy",
+        "disk": "Disk, % used",
+        "memory": "Memory, % used",
+        "resources": "Server resources"
       }
     }
   }

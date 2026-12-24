@@ -180,6 +180,16 @@ info:
         "primary": true
       },
       {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true
+      },
+      {
+        "key": "finishedAt",
+        "type": "datetime",
+        "sortable": true
+      },
+      {
         "key": "state",
         "type": "status",
         "sortable": true,
@@ -205,16 +215,6 @@ info:
       {
         "key": "progress",
         "type": "text"
-      },
-      {
-        "key": "createdAt",
-        "type": "datetime",
-        "sortable": true
-      },
-      {
-        "key": "finishedAt",
-        "type": "datetime",
-        "sortable": true
       },
       {
         "key": "accountId",

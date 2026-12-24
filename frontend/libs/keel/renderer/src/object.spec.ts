@@ -379,7 +379,7 @@ describe('objectRows', () => {
       ['name', 'dns.zone.name', { kind: 'text', text: 'a.org' }],
       ['soa.primary', 'dns.zone.soa.primary', { kind: 'text', text: 'ns1.a.org' }],
       ['soa.serial', 'dns.zone.soa.serial', { kind: 'text', text: '2026091301' }],
-      ['tags', 'dns.zone.tags', { kind: 'text', text: 'prod, eu' }],
+      ['tags', 'dns.zone.tags', { kind: 'list', items: ['prod', 'eu'] }],
       ['extra', 'dns.zone.extra', { kind: 'json', text: '{"ttl":300}' }],
       ['missing', 'dns.zone.missing', { kind: 'empty' }],
     ]);

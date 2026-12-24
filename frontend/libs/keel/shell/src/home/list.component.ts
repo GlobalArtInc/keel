@@ -37,6 +37,10 @@ export function limitOf(widget: BootWidget): number {
       display: none;
     }
 
+    :host ::ng-deep .compact .cell_header[data-column='__action']::before {
+      display: none;
+    }
+
     :host ::ng-deep .compact .cards__header_sticky::before {
       display: none;
     }

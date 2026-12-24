@@ -1,3 +1,4 @@
+mod about;
 mod apply;
 mod channel;
 mod config;
@@ -12,7 +13,7 @@ use std::sync::OnceLock;
 
 use keel_sdk::prelude::*;
 use keel_sdk::schemars::schema_for;
-use keel_sdk::system::{ContextExt, TaskRunner};
+use keel_sdk::system::{ContextExt, TaskRunner, Texts};
 use keel_sdk::types::Platform;
 
 use super::tasks::api::Drain;
@@ -31,6 +32,8 @@ pub use dump::{
 };
 pub use poll::{JOB_ID as POLL_JOB, PROBLEM_KEY, SCHEDULE as POLL_SCHEDULE};
 pub use request::FILE as REQUEST_FILE;
+
+pub use about::{ABOUT, BADGE, NOTES};
 
 pub const CHECK: &str = "update.check";
 pub const APPLY: &str = "update.apply";
@@ -59,6 +62,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn SettingsSource>()
         .require::<Drain>()
         .require::<Platform>()
+        .require::<dyn Texts>()
         .contribute(ConfigSection::new::<UpdateConfig>(SECTION))
         .contribute(
             SettingDef::new(CHANNEL_KEY, schema_for!(Channel))
@@ -66,7 +70,21 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .level(Level::Admin),
         )
         .contribute(poll::job())
+        .contribute(
+            DashboardWidget::props(ABOUT)
+                .level(Level::Admin)
+                .screen(CHECK),
+        )
+        .contribute(
+            DashboardWidget::props(NOTES)
+                .level(Level::Admin)
+                .screen(CHECK),
+        )
+        .contribute(DashboardShortcut::new(APPLY, "update.shortcut.apply", "arrow-up").badge(BADGE))
         .function(status::check())
+        .function(about::about())
+        .function(about::notes())
+        .function(about::badge())
         .function(apply::apply(pool.clone()))
         .function(apply::rollback(pool))
         .menu(MenuNode::new(MENU_PATH, CHECK).icon(MENU_ICON).order(30))
@@ -101,12 +119,18 @@ mod tests {
             functions,
             [
                 (CHECK, Kind::Get, Mode::Read, Level::Admin),
+                (ABOUT, Kind::Get, Mode::Read, Level::Admin),
+                (NOTES, Kind::Get, Mode::Read, Level::Admin),
+                (BADGE, Kind::Get, Mode::Read, Level::Admin),
                 (APPLY, Kind::Action, Mode::Write, Level::Admin),
                 (ROLLBACK, Kind::Action, Mode::Write, Level::Admin),
             ]
         );
         let names: Vec<&str> = functions.iter().map(|(name, ..)| *name).collect();
-        assert_eq!(names, FUNCTIONS);
+        assert_eq!(names, [CHECK, ABOUT, NOTES, BADGE, APPLY, ROLLBACK]);
+        for name in FUNCTIONS {
+            assert!(names.contains(&name), "{name}");
+        }
         for def in &registrations.functions {
             def.descriptor().expect("the descriptor compiles");
             assert!(def.owned().is_none());
@@ -124,7 +148,8 @@ mod tests {
             .iter()
             .map(|key| key.name())
             .collect();
-        assert_eq!(required.len(), 4);
+        assert_eq!(required.len(), 5);
+        assert!(required.iter().any(|name| name.ends_with("Texts")));
         assert!(required.iter().any(|name| name.ends_with("TaskRunner")));
         assert!(required.iter().any(|name| name.ends_with("SettingsSource")));
         assert!(required.iter().any(|name| name.ends_with("Drain")));
@@ -139,6 +164,21 @@ mod tests {
             settings[0].schema().get("enum"),
             Some(&json!(["stable", "beta"]))
         );
+        let widgets: Vec<(&str, Option<Level>)> = registrations
+            .contributions
+            .of::<DashboardWidget>()
+            .map(|widget| (widget.func(), widget.level_value()))
+            .collect();
+        assert_eq!(
+            widgets,
+            [(ABOUT, Some(Level::Admin)), (NOTES, Some(Level::Admin))]
+        );
+        let tiles: Vec<(&str, Option<&str>)> = registrations
+            .contributions
+            .of::<DashboardShortcut>()
+            .map(|tile| (tile.screen(), tile.badge_value()))
+            .collect();
+        assert_eq!(tiles, [(APPLY, Some(BADGE))]);
         let sections: Vec<&str> = registrations
             .contributions
             .of::<ConfigSection>()

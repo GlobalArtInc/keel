@@ -44,6 +44,9 @@
       "page": {
         "main": "Database"
       },
+      "shortcut": {
+        "create": "New database"
+      },
       "state": {
         "active": "Active",
         "error": "Error",
@@ -85,6 +88,9 @@
           "pending": "Pending",
           "suspended": "Suspended"
         }
+      },
+      "widget": {
+        "title": "Databases"
       }
     }
   }

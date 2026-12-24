@@ -176,6 +176,7 @@ async fn each_principal_lists_its_own_sessions_the_reseller_its_subtree_the_admi
         keys,
         [
             "id",
+            "login",
             "kind",
             "ip",
             "userAgent",
@@ -188,6 +189,7 @@ async fn each_principal_lists_its_own_sessions_the_reseller_its_subtree_the_admi
         ]
     );
     assert_eq!(by_agent(&own, "a1/second")["current"], json!(false));
+    assert!(own.iter().all(|row| row["login"] == json!("a1")), "{own:?}");
     let seen_by_second = sessions(&http, &second).await;
     assert_eq!(
         by_agent(&seen_by_second, "a1/second")["current"],
@@ -197,6 +199,7 @@ async fn each_principal_lists_its_own_sessions_the_reseller_its_subtree_the_admi
     let of_member = sessions(&http, &members).await;
     assert_eq!(of_member.len(), 1, "{of_member:?}");
     assert_eq!(of_member[0]["userAgent"], json!("member/only"));
+    assert_eq!(of_member[0]["login"], json!("a1-member"));
     let foreign = call(
         &http,
         &members,
@@ -217,6 +220,13 @@ async fn each_principal_lists_its_own_sessions_the_reseller_its_subtree_the_admi
         assert!(agents.contains(&agent), "{agents:?}");
     }
     assert_eq!(by_agent(&subtree, "reseller/own")["current"], json!(true));
+    let mut logins: Vec<&str> = subtree
+        .iter()
+        .filter_map(|row| row["login"].as_str())
+        .collect();
+    logins.sort_unstable();
+    logins.dedup();
+    assert_eq!(logins, ["a1", "a1-member", "reseller"]);
     let all = sessions(&http, &admin).await;
     assert_eq!(all.len(), 5, "{all:?}");
     assert_eq!(by_agent(&all, "admin/own")["current"], json!(true));

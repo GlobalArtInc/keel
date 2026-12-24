@@ -122,16 +122,20 @@ export interface SummaryLine {
       font: var(--phx-text-14);
       color: var(--phx-ink);
       cursor: pointer;
-      background-color: var(--phx-selected);
+      background-color: var(--phx-tonal);
       border: 0;
       border-radius: 15px;
       outline: none;
+    }
+    .range:hover {
+      background-color: var(--phx-tonal-hover, var(--phx-tonal));
     }
     .range:focus-visible {
       outline: var(--phx-focus-ring);
       outline-offset: 2px;
     }
-    .range_on {
+    .range_on,
+    .range_on:hover {
       font-weight: 500;
       color: var(--phx-ink-inverse);
       background-color: var(--phx-accent);

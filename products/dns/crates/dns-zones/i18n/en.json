@@ -332,6 +332,9 @@
       },
       "refresh": "Refresh, seconds",
       "retry": "Retry, seconds",
+      "shortcut": {
+        "create": "New zone"
+      },
       "source_local": "This server",
       "state": {
         "active": "Active",
