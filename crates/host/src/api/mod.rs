@@ -1,5 +1,6 @@
 mod accounts;
 mod files;
+mod info;
 mod system;
 
 use keel_sdk::prelude::*;
@@ -15,6 +16,7 @@ pub use accounts::{
     UserCheck, Users,
 };
 pub use files::{Attributes, Dest, Entry, FileContent, Files, Template};
+pub use info::{Capacity, Cpu, Disk, Load, SystemInfo, Ticks};
 pub use system::{
     Cron, CronJob, Limits, PackageChange, PackageChanges, Packages, Quota, QuotaReport,
     ServiceState, ServiceStatus, Services, Usage, UserQuota,
@@ -110,6 +112,10 @@ impl Host<'_> {
 
     pub fn template(&self, id: &str) -> Template<'_> {
         Template::new(self, id)
+    }
+
+    pub async fn system_info(&self) -> Result<SystemInfo> {
+        self.call("host.system.info", json!({})).await
     }
 
     pub async fn policy(&self) -> Result<HostPolicy> {

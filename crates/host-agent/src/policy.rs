@@ -750,6 +750,10 @@ impl Policy {
         self.file_roots.get(name).map(PathBuf::as_path)
     }
 
+    pub(crate) fn roots(&self) -> impl Iterator<Item = &Path> {
+        self.file_roots.values().map(PathBuf::as_path)
+    }
+
     pub(crate) fn check(&self, name: &str) -> Option<&[String]> {
         self.checks.get(name).map(Vec::as_slice)
     }

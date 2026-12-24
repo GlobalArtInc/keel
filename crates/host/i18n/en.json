@@ -5,6 +5,7 @@
       "exec_failed": "The program allowed on the host failed: {detail}",
       "frame": "The host agent and the kernel did not understand each other: {detail}",
       "io": "The host could not read or write a file: {detail}",
+      "not_started": "The host module has not started yet",
       "not_found": "The host has no such resource: {detail}",
       "policy": "The host policy does not allow this operation: {detail}",
       "reload_failed": "The service did not accept the new configuration and was reloaded with the previous one: {detail}",

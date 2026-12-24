@@ -153,16 +153,26 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   `host.error.timeout`, both `unavailable`; the agent answers `host.error.timeout` itself when a
   process it runs outlasts its limit of the `timeouts` section, so a limit above the client
   timeout is never reached by a caller that waits for the answer.
-- the `host` module, `keel_host::MODULE` — an ordinary `ModuleDef` with id `host`. It registers
-  `dyn HostExecutor` as a service and reads its own section of `config.yaml` through
-  `ConfigSection`: `socket` (absolute, default `/run/keel/agent.sock`) and `timeout_seconds`
-  (1 to 3600, default 60). The attach hook only records them, so `keel backup` reaches the agent
-  without starting any module; the socket is opened by the first operation, so a kernel with the
-  module loaded connects only once a module calls. The set of `host.*` functions and streams it
-  exposes for host-level screens (services, files, logs) is also not fixed by this revision. File
-  manager and terminal screens are product views built on raw routes, as described in
-  [02-functions.md](02-functions.md) and [08-frontend.md](08-frontend.md). Long operations run as tasks through the `tasks`
-  module.
+- the `host` module, `keel_host::MODULE` — an ordinary `ModuleDef` with id `host`. It registers `dyn
+  HostExecutor` as a service and reads its own section of `config.yaml` through `ConfigSection`:
+  `socket` (absolute, default `/run/keel/agent.sock`) and `timeout_seconds` (1 to 3600, default 60).
+  The attach hook only records them, so `keel backup` reaches the agent without starting any module;
+  the socket is opened by the first operation, so a kernel with the module loaded connects only once
+  a module calls. Since the dashboard of KeelPanel it registers `host.system.get` (admin, a get) and
+  three installation-wide series of `stats` in `percent`, sampled every minute: `host.cpu.busy`, the
+  busy share of the processor ticks between two answers of `host.system.info`, `host.memory.used`
+  and `host.disk.used` for the device of `/`. The series and the function share one snapshot: a
+  sample older than 30 seconds asks the agent again, and concurrent callers wait for one call and
+  share its answer or its failure. `host.system.get` answers `{ at, stale, system }` from that
+  snapshot and asks the agent only while there is none; `stale` is true when the last call failed or
+  the snapshot is older than 150 seconds. The first sample of the processor after a start gives no
+  point, nor does one whose counters went back (a reboot); a source the agent answered `null` gives
+  none either, and a failed call fails the collector. The module does not require `stats`: without
+  it the series are not sampled and the snapshot is taken once. The rest of the `host.*` functions
+  and streams it exposes for host-level screens (services, files, logs) is not fixed by this
+  revision. File manager and terminal screens are product views built on raw routes, as described in
+  [02-functions.md](02-functions.md) and [08-frontend.md](08-frontend.md). Long operations run as
+  tasks through the `tasks` module.
 
 The socket the `Local` executor connects to is fixed by the directory layout:
 `/run/keel/agent.sock` ([09-operations.md](09-operations.md)).
@@ -206,6 +216,7 @@ and a policy that constrains it. There is no "run this command" operation with f
 | `host.pkg.*` | packages: install, remove, get, refresh | `apt-get` with a fixed argument vector and `APT::Cmd::Pattern-Only=true`, each name taken as that package and never as a pattern or a trailing `+` or `-` action, and only a package of `packages.allow`; `changes` lists every requested package whose installed version moved, read from `dpkg-query` before and after |
 | `host.cron.*` | scheduled jobs on the host | drop-ins in `/etc/cron.d` under the product's `drop_in_prefix`, mode `0644`, written through a temporary file and a rename; a job runs an entry of `exec_allow`, never a command, as `keel` or as one of the product's own users, never as root; five fields or a nickname |
 | `host.quota.*` | disk quotas | `setquota` and `repquota`; `host.error.unavailable` on a host without them |
+| `host.system.info` | what the host is and how loaded it is, without arguments: `cpu` (`model` from `model name` of `/proc/cpuinfo`, `null` on arm64, which names none, and `cores`, the `processor` entries), `memory` and `swap` in bytes (`{ total, used }`, `used` being `MemTotal − MemAvailable` and `SwapTotal − SwapFree`), `disks`, one `{ mount, total, used }` per device (`st_dev`) among `/` and the `file_roots`, the first met kept, sized by `statvfs` (`used` is blocks less free blocks), `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `processes` (the numeric entries of `/proc`), `node`, `kernel` (`/proc/sys/kernel/hostname` and `osrelease`), `os` (`PRETTY_NAME` of `/etc/os-release`, then `/usr/lib/os-release`), `arch` of the build and `ticks`, the `{ busy, total }` counters of the `cpu` line of `/proc/stat` (`total` the first eight states, the guests already inside `user` and `nice`; `busy` less `idle` and `iowait`), from which a caller takes the share between two answers | reads `/proc`, `/etc/os-release` and the roots of the loaded policy, runs no program and changes nothing; every source is parsed on its own and one that cannot be read or understood answers `null` (a host without `/proc` answers the disks and `arch`), never a failure; the one operation besides `host.plugin.*` taken before the section of the product, so the `host` module sends it under the product `host`, which has no section |
 | `host.policy.get` | how the section of the calling product names its accounts: `names` (`strict` or `bare`), `user_prefix` (`null` without one), `uid_range` (`{ from, to }` or `null`) and `home_roots` | reads the loaded policy, changes nothing |
 | `host.exec` | run an external binary | only entries of `exec_allow`: a name runs without arguments, `name: [binary, arguments…]` with exactly that vector; with a `dest` the output goes into a fresh file of a root, created with `O_EXCL` and `O_NOFOLLOW`, owned by the calling uid with mode `0600` |
 | `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits |

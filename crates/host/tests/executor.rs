@@ -410,6 +410,31 @@ async fn an_agent_error_surfaces_in_the_envelope_as_its_key_with_the_detail() {
 }
 
 #[tokio::test]
+async fn an_administrator_reads_the_system_through_the_agent_and_a_user_is_refused() {
+    capture_journal();
+    let site = Site::new();
+    let harness = Harness::new()
+        .module(&keel_host::MODULE)
+        .module(&PROBE)
+        .agent(&site.policy())
+        .boot()
+        .await;
+    let reply = harness.call(Who::Admin, "host.system.get", json!({})).await;
+    let Envelope::Ok { data, .. } = reply.envelope else {
+        panic!("an administrator reads the system: {:?}", reply.envelope);
+    };
+    assert_eq!(data["stale"], json!(false), "{data}");
+    assert_eq!(data["system"]["disks"][0]["mount"], "/", "{data}");
+    assert_eq!(data["system"]["arch"], std::env::consts::ARCH, "{data}");
+    let reply = harness.call(Who::A1, "host.system.get", json!({})).await;
+    let Envelope::Err { error } = reply.envelope else {
+        panic!("a user must not read the system");
+    };
+    assert_eq!(error.code, ErrorCode::Forbidden);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_module_requiring_host_without_a_provider_fails_the_freeze() {
     let without = Harness::new().module(&PROBE).try_boot().await.unwrap_err();
     let text = without.to_string();

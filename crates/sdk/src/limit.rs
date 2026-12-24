@@ -5,6 +5,7 @@ pub enum Unit {
     Count,
     Bytes,
     Seconds,
+    Percent,
 }
 
 impl Unit {
@@ -13,6 +14,7 @@ impl Unit {
             Unit::Count => "count",
             Unit::Bytes => "bytes",
             Unit::Seconds => "seconds",
+            Unit::Percent => "percent",
         }
     }
 }
@@ -47,6 +49,10 @@ impl LimitDef {
 
     pub fn key(&self) -> &str {
         &self.key
+    }
+
+    pub fn unit(&self) -> Unit {
+        self.unit
     }
 
     pub fn default_value(&self) -> Option<u64> {
@@ -127,6 +133,7 @@ mod tests {
             .default(50)
             .unlimited(true);
         assert_eq!(limit.key(), "dns.zones");
+        assert_eq!(limit.unit(), Unit::Count);
         assert_eq!(limit.default_value(), Some(50));
         assert!(limit.allows_unlimited());
         let bare = LimitDef::new("dns.zones", Unit::Count);
@@ -135,6 +142,19 @@ mod tests {
         assert_eq!(
             format!("{limit:?}"),
             "LimitDef { key: \"dns.zones\", unit: \"count\", default: Some(50), unlimited: true }"
+        );
+    }
+
+    #[test]
+    fn every_unit_names_itself_for_the_wire() {
+        let names: Vec<&str> = [Unit::Count, Unit::Bytes, Unit::Seconds, Unit::Percent]
+            .into_iter()
+            .map(Unit::as_str)
+            .collect();
+        assert_eq!(names, ["count", "bytes", "seconds", "percent"]);
+        assert_eq!(
+            LimitDef::new("hosting.quota", Unit::Percent).unit(),
+            Unit::Percent
         );
     }
 }

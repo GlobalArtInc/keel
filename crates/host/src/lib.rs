@@ -2,6 +2,7 @@ pub mod api;
 mod config;
 mod frame;
 mod local;
+mod machine;
 
 use keel_sdk::prelude::*;
 use keel_sdk::system::PluginLauncher;
@@ -9,6 +10,7 @@ use keel_sdk::system::PluginLauncher;
 use api::HostExecutor;
 use config::{HostConfig, SECTION};
 use local::Local;
+use machine::Machine;
 
 pub static MODULE: ModuleDef = ModuleDef {
     id: "host",
@@ -22,8 +24,14 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let local = Arc::new(Local::default());
     let attached = Arc::clone(&local);
+    let machine = Arc::new(Machine::new(local.clone()));
+    let started = Arc::clone(&machine);
     r.provide::<dyn HostExecutor>(local.clone())
         .provide::<dyn PluginLauncher>(local)
+        .function(machine::get(Arc::clone(&machine)))
+        .contribute(machine::cpu(Arc::clone(&machine)))
+        .contribute(machine::memory(Arc::clone(&machine)))
+        .contribute(machine::disk(machine))
         .contribute(ConfigSection::new::<HostConfig>(SECTION))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
@@ -33,7 +41,8 @@ fn init(r: &mut Registrar) -> Result<()> {
                 tracing::warn!("the host module was attached twice; the first socket stands");
             }
             Ok(())
-        });
+        })
+        .start(move |ctx| async move { started.start(&ctx) });
     Ok(())
 }
 
@@ -42,14 +51,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_module_provides_the_executor_the_launcher_its_section_and_its_dictionaries_and_nothing_else()
+    fn the_module_provides_the_executor_the_launcher_its_section_its_dictionaries_the_system_read_and_three_series()
      {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
         let registrations = registrar
             .into_registrations()
             .expect("the registrations are valid");
-        assert!(registrations.functions.is_empty());
+        let functions: Vec<(&str, Kind, Mode, Level)> = registrations
+            .functions
+            .iter()
+            .map(|def| (def.name(), def.kind(), def.mode(), def.access().level))
+            .collect();
+        assert_eq!(
+            functions,
+            [(machine::GET, Kind::Get, Mode::Read, Level::Admin)]
+        );
+        let function = &registrations.functions[0];
+        function.descriptor().expect("the descriptor compiles");
+        assert!(function.owned().is_none());
+        assert_eq!(function.access().permission, None);
+        let series: Vec<(&str, &str, u64, bool)> = registrations
+            .contributions
+            .of::<keel_sdk::StatCollector>()
+            .map(|collector| {
+                (
+                    collector.key(),
+                    collector.unit().as_str(),
+                    collector.interval().as_secs(),
+                    collector.is_per_account(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            series,
+            [
+                (machine::CPU_BUSY, "percent", 60, false),
+                (machine::MEMORY_USED, "percent", 60, false),
+                (machine::DISK_USED, "percent", 60, false),
+            ]
+        );
         assert!(registrations.menu.is_empty());
         assert!(registrations.requires.is_empty());
         assert_eq!(registrations.provides.keys().count(), 2);

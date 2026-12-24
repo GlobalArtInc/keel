@@ -14,6 +14,7 @@ mod quota;
 mod reap;
 mod seal;
 mod service;
+mod system;
 mod template;
 mod user;
 
@@ -73,6 +74,7 @@ const OP_QUOTA_SET: &str = "host.quota.set";
 const OP_QUOTA_LIST: &str = "host.quota.list";
 const OP_EXEC: &str = "host.exec";
 const OP_MARIADB_EXEC: &str = "mariadb.exec";
+const OP_SYSTEM_INFO: &str = "host.system.info";
 const CATALOGUE_PREFIX: &str = "host.";
 
 const NAME_LIMIT: usize = 32;
@@ -192,6 +194,9 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         return plugin::account(context, parse(&request.args)?);
+    }
+    if request.op == OP_SYSTEM_INFO {
+        return system::info(&context.policy, parse::<Empty>(&request.args).map(drop)?);
     }
     let (Some(product), Some(naming)) = (
         context.policy.product(&request.product),

@@ -270,7 +270,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `ServiceKindDef` | A service type for billing, `ServiceKindDef::new(kind)` over a `ServiceKind` of `keel_sdk::svc` with its `KIND`, `TITLE`, `SCHEMA_VERSION` and its `Params`, `State` and `Account` schemas | `svc` ([07-ecosystem.md](07-ecosystem.md)) |
 | `LimitDef` | An account limit: key, unit, default, level, whether `unlimited` is allowed | `keel_limit` and `call.check_limit` ([03-access.md](03-access.md)) |
 | `AccountLifecycle` | `on_suspend`, `on_resume`, `on_delete`, `on_rename` handlers | `keel.account.*` ([03-access.md](03-access.md)) |
-| `StatCollector` | A metric: key, unit (`count`, `bytes` or `seconds`), an interval of whole minutes and the collector; `new` samples one installation-wide value, `per_account` a value per account id and `per_subject` a value per named subject of an installation-wide key, such as a service | `stats` |
+| `StatCollector` | A metric: key, unit (`count`, `bytes`, `seconds` or `percent`), an interval of whole minutes and the collector; `new` samples one installation-wide value, `per_account` a value per account id and `per_subject` a value per named subject of an installation-wide key, such as a service | `stats` |
 | `InstanceInfoSource` | Extra `features` and `serviceKinds` of `GET /api/v1/instance`, which the kernel unions, sorts and serves without knowing what they mean: `peers` contributes the feature `peers`, `svc` the feature `svc` and the name of every kind | the instance endpoint ([07-ecosystem.md](07-ecosystem.md)) |
 
 `LimitDef`, `AccountLifecycle`, `SettingDef`, `ConfigSection`, `StatCollector` and `MailTemplate`
@@ -1030,8 +1030,9 @@ function attribute ([06-host.md](06-host.md)).
   per subject. A refused key or subject answers not found (`stats.error.key`,
   `stats.error.subject`), a period that does not end after it starts or more than 10000 points a
   validation error. The series serve the stat widgets of the dashboard and the charts of `report`
-  screens ([08-frontend.md](08-frontend.md)); host metrics are sampled by the product modules
-  that read them through the executor, as `hosting-services` does.
+  screens ([08-frontend.md](08-frontend.md)); host metrics are sampled by the modules
+  that read them through the executor, as `hosting-services` does and as `host` does for
+  `host.cpu.busy`, `host.memory.used` and `host.disk.used` ([06-host.md](06-host.md)).
 
 ## The panel bundle
 
