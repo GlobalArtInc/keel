@@ -7,6 +7,8 @@ mod lifecycle;
 mod limit;
 mod names;
 mod overrides;
+mod page;
+mod problems;
 mod service;
 mod site;
 mod stats;
@@ -16,11 +18,10 @@ mod widget;
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
 use keel::sdk::system::AccountSource;
-use keel::sdk::tokio::sync::Mutex;
 use keel_host::api::HostExecutor;
-use keel_hosting_users::api::HostingUsers;
+use keel_hosting_users::api::{HostingHomes, HostingUsers};
 
-use host::{NGINX_CHECK, POOL_TEMPLATE, Renderer, SERVER_TEMPLATE};
+use host::{Blocks, NGINX_CHECK, POOL_TEMPLATE, Renderer, SERVER_TEMPLATE};
 
 const PRODUCT: &str = "panel";
 const FEATURE: &str = "panel.web";
@@ -36,17 +37,19 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "hosting_site",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["host", "hosting", "stats"],
+    requires: &["host", "hosting", "notify", "stats"],
     migrations: Some(&MIGRATIONS),
     init,
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
-    let turn = Arc::new(Mutex::new(()));
+    let turn = Arc::new(Blocks::default());
     let renderer = Arc::new(Renderer::new(Arc::clone(&turn)));
     let started = Arc::clone(&renderer);
+    let catching_up = Arc::clone(&renderer);
     r.require::<dyn HostExecutor>()
         .require::<dyn HostingUsers>()
+        .require::<dyn HostingHomes>()
         .require::<dyn AccountSource>()
         .require::<dyn api::DnsProvider>()
         .provide::<dyn api::Sites>(renderer)
@@ -97,6 +100,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(widget::widget())
         .contribute(widget::shortcut())
         .contribute(svc::kind(Arc::clone(&turn)))
+        .contribute(problems::source(Arc::clone(&turn)))
         .contribute(lifecycle::contribution(turn))
         .contribute(
             ConfigTemplate::new(
@@ -111,6 +115,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         ))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
-        .start(move |ctx| async move { started.attach(&ctx) });
+        .start(move |ctx| async move { started.attach(&ctx) })
+        .ready(move |ctx| async move { catching_up.catch_up(ctx).await });
     Ok(())
 }

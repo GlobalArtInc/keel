@@ -1131,8 +1131,8 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 
 | Crate | Module | Feature | What it keeps |
 |-------|--------|---------|---------------|
-| `hosting-users` | `hosting` | `panel.users` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which; `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` (see below); `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the row action "Sign in as the user" (`auth.su`, first in the row, shown by the row flag `canEnter`); the file manager's `hosting.file.*` |
-| `hosting-web` | `hosting_site` | `panel.web` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the limit `hosting.site.max`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats` |
+| `hosting-users` | `hosting` | `panel.users` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which, and `HostingHomes` makes a directory in a home for them (see below); `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` (see below); `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the row action "Sign in as the user" (`auth.su`, first in the row, shown by the row flag `canEnter`); the file manager's `hosting.file.*` |
+| `hosting-web` | `hosting_site` | `panel.web` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the document root and the first page of a new site (see below); the limit `hosting.site.max`; the problem `hosting.site.outdated`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats` |
 | `hosting-ssl` | `hosting_certificate` | `panel.web` | one certificate per site, issued over ACME HTTP-01 or uploaded, renewed thirty days before expiry, the problem `hosting.certificate.expiring` fourteen days before |
 | `hosting-db` | `hosting_database` | `panel.databases` | MariaDB databases, users and grants per account, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps` |
 | `hosting-mail` | `hosting_mail` | `panel.mail` | mail domains and mailboxes of one system user `vmail`, rendered into the postfix maps and the dovecot passwd-file; MX and SPF through `DnsProvider::add_records`; the backup source `hosting_mail.maildirs` |
@@ -1140,6 +1140,29 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 | `hosting-backup` | `hosting_backup` | `panel.backup` | per-site archives of the document root, the databases of the site's user and the mailboxes of the site's mail domain, with a schedule per site and retention |
 | `hosting-services` | `hosting_service` | none | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down`; the home cards "Server software" (`hosting.service.software`: kernel and package versions through `host.pkg.get`, kept for an hour, the last answer kept while the agent is silent) and "Server resources" (the chart over `host.cpu.busy`, `host.memory.used`, `host.disk.used`), both admin only |
 | `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | none | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
+
+`hosting.site.create` makes the document root before it writes the server block, so a new site opens
+with a page. `HostingHomes::prepare(origin, user, path, page)` of `hosting-users` makes each missing
+level of `path` from the home down through `host.home.mkdir`, as the account and with mode `0755`,
+and answers `Made` when the last level is new and `Found` when a directory was there. Only after
+`Made` it writes the page, `index.html` of `hosting-web`, and only where the new directory holds no
+file of that name; a page that could not be written is a warning in the log, since the directory is
+there. The root is prepared for a new site, for an edit that changes `root` and for an edit of a site
+that is not `active`, which is its retry. On a site whose root is prepared a certificate, a
+suspension, a change of PHP or of the overrides never touches the files of the customer. A new root
+is at most 16 directories deep; a site that already has a deeper one keeps it.
+
+A root that could not be prepared does not keep the pool and the server block from being written, so
+a certificate, its renewal and a suspension work on such a site. After them the row goes into `error`
+with `hosting.site.error.root`, when a file or a link that leads out of the home is in the way, or
+`hosting.site.error.unprepared` for any other cause, which the log names; a server block that was
+refused as well leaves its own error instead. While the row holds one of the two keys every write of
+the server block prepares the root first, and only a prepared root clears the error. When the server
+block was refused as well, its error takes the place of the key, so the next write that succeeds makes
+the site `active` even if its root is still missing.
+
+A site restored from a backup gets the files of the archive over the page: an `index.html` of the
+archive replaces it, and the page stays when the archive has none.
 
 `hosting.user.provision` is a reseller-level form under `keel.account.manage` that also requires
 `hosting.user.manage` before it calls anything. In the caller's transaction it calls, each through

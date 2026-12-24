@@ -9,7 +9,7 @@ use keel::types::Scope;
 use keel_hosting_users::api::{HostingUser, HostingUsers};
 
 use crate::api::{Deferred, DnsProvider, SiteCertificates, SiteZone};
-use crate::host::{Effects, Gone, Turn};
+use crate::host::{Effects, Files, Gone, Turn};
 use crate::names::{self, ALIASES_MAX, PHP_PATTERN, ROOT_MAX, ROOT_PATTERN};
 use crate::{FEATURE, lifecycle, site};
 
@@ -224,7 +224,7 @@ pub(crate) fn create(turn: Turn) -> FunctionDef {
                 let account = call.resolve_account(Some(owner.account)).await?;
                 let domain = names::host_name(&params.domain, "domain")?;
                 let aliases = names::aliases(&domain, &params.aliases)?;
-                let root = names::root(params.root.as_deref().unwrap_or(&domain))?;
+                let root = names::chosen_root(params.root.as_deref().unwrap_or(&domain), None)?;
                 let php = names::php(params.php.as_deref())?;
                 refuse_taken(tx, None, &domain, &aliases).await?;
                 refuse_foreign(&call, account, Some(&domain), &aliases).await?;
@@ -273,7 +273,7 @@ pub(crate) fn create(turn: Turn) -> FunctionDef {
                         .request(&invoke, &id)
                         .await?;
                 }
-                apply_after_commit(&call, &turn, vec![row.id.clone()])?;
+                apply_after_commit(&call, &turn, vec![row.id.clone()], Files::Prepare)?;
                 Ok(row)
             }
         })
@@ -295,7 +295,7 @@ pub(crate) fn edit(turn: Turn) -> FunctionDef {
                 let tx = call.tx()?;
                 let current = load(tx, &params.id).await?;
                 let aliases = names::aliases(&current.domain, &params.aliases)?;
-                let root = names::root(&params.root)?;
+                let root = names::chosen_root(&params.root, Some(&current.root))?;
                 let php = names::php(params.php.as_deref())?;
                 refuse_taken(tx, Some(&current.id), &current.domain, &aliases).await?;
                 let account: Id = current
@@ -316,10 +316,19 @@ pub(crate) fn edit(turn: Turn) -> FunctionDef {
                 }
                 .update(tx)
                 .await?;
-                apply_after_commit(&call, &turn, vec![row.id.clone()])?;
+                let files = files_of(&current, &row.root);
+                apply_after_commit(&call, &turn, vec![row.id.clone()], files)?;
                 Ok(row)
             }
         })
+}
+
+fn files_of(before: &site::Model, root: &str) -> Files {
+    if before.state != site::STATE_ACTIVE || before.root != root {
+        Files::Prepare
+    } else {
+        Files::Keep
+    }
 }
 
 async fn refuse_foreign<P: Send + Sync>(
@@ -413,9 +422,14 @@ pub(crate) fn remove_after_commit<P>(call: &Call<P>, turn: &Turn, gone: Vec<Gone
     Ok(())
 }
 
-pub(crate) fn apply_after_commit<P>(call: &Call<P>, turn: &Turn, ids: Vec<String>) -> Result<()> {
+pub(crate) fn apply_after_commit<P>(
+    call: &Call<P>,
+    turn: &Turn,
+    ids: Vec<String>,
+    files: Files,
+) -> Result<()> {
     let effects = Effects::of(call, turn)?;
-    call.after_commit(move |ctx| async move { effects.apply(&ctx, &ids).await });
+    call.after_commit(move |ctx| async move { effects.apply(&ctx, &ids, files).await });
     Ok(())
 }
 

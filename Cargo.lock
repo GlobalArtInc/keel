@@ -2555,7 +2555,10 @@ dependencies = [
  "keel",
  "keel-host",
  "keel-hosting-users",
+ "keel-system",
+ "minijinja",
  "proptest",
+ "tracing",
 ]
 
 [[package]]

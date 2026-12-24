@@ -50,10 +50,12 @@
     "file": {
       "content": "File",
       "error": {
+        "detached": "The panel has not started looking after the homes yet",
         "exists": "{path} already exists",
         "failed": "The operation on {path} failed: {detail}",
         "homeless": "The hosting user {user} has no home directory yet",
         "missing": "{path} does not exist",
+        "not_directory": "{path} is not a directory the hosting user can open",
         "outside": "{path} leads outside the home directory of the hosting user",
         "transfer": "The file could not be handed between the panel and the host",
         "unreadable": "The uploaded file could not be read"

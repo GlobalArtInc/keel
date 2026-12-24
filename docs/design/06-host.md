@@ -645,8 +645,8 @@ typed:
 
 | Module | Roots | Templates, checks and services |
 |--------|-------|--------------------------------|
-| `hosting-users` | homes under `www` | `host.user.create` and `modify`; the file manager through `host.home.*` and `transfer` |
-| `hosting-web` | `vhosts`, `pools-8.2`, `pools-8.3`, `pools-8.4` | `panel/nginx-site.conf.j2` checked by `nginx.test`, `panel/php-fpm-pool.conf.j2` by `php<version>-fpm.test`, reloading `nginx` and `php<version>-fpm`; the pool's socket is named after the site id, since a unix socket path holds 107 bytes and php-fpm cuts a longer one; the server block carries `disable_symlinks if_not_owner from=$document_root`, so a tenant never serves another tenant's files through a link, and a suspended site answers `403` inside `location /`, after the challenge location; the row keeps `php_applied`, so the pool of the previous version is removed only after the server block points at the new one |
+| `hosting-users` | homes under `www` | `host.user.create` and `modify`; the file manager through `host.home.*` and `transfer`; `HostingHomes`, which makes the document root of a new site through `host.home.mkdir`, `list` and `write` |
+| `hosting-web` | `vhosts`, `pools-8.2`, `pools-8.3`, `pools-8.4` | `panel/nginx-site.conf.j2` checked by `nginx.test`, `panel/php-fpm-pool.conf.j2` by `php<version>-fpm.test`, reloading `nginx` and `php<version>-fpm`; the pool's socket is named after the site id, since a unix socket path holds 107 bytes and php-fpm cuts a longer one; the server block carries `disable_symlinks if_not_owner from=<home>`, so a tenant never serves another tenant's files through a link, the document root and the directories above it included (see below), and a suspended site answers `403` inside `location /`, after the challenge location; the document root and its first page are made as the hosting user before the server block; the row keeps `php_applied`, so the pool of the previous version is removed only after the server block points at the new one |
 | `hosting-ssl` | `certs` (`keel-panel-<id>.crt` `0644` and `.key` `0600`, a fresh id per installation so the previous pair stays valid until `nginx -t` accepts the new block), `acme` (`keel-panel-<token>`, served by a regex location through `alias` and removed when the order ends) | the server block again with `listen 443 ssl` |
 | `hosting-db` | `dumps` | `mariadb.exec`; the `exec_allow` entries `mariadb` and `mariadb-dump` |
 | `hosting-mail` | `mail` (the maps `keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases`), `dovecot` (`keel-panel-passwd`, owned by `dovecot`, `0640`), `maildirs` (`keel-panel-<mailbox id>`, owned by `vmail`) | `panel/postfix-map.j2` checked by `postfix.check`, then the `exec_allow` entry `postmap` and a reload of `postfix` while a rebuild is pending; `panel/dovecot-passwd.j2` checked by `dovecot.check`; passwords as `{ARGON2ID}` hashes with `m=19456,t=2,p=1`, which the libsodium build of dovecot verifies; the backup of the maildirs through the `exec_allow` entry `mail.archive` with a `dest` |
@@ -705,6 +705,40 @@ account whose primary group lies in that range too; a lookup that answers anothe
 one asked is refused. The re-exec clears the environment, gives the program the fixed `PATH`,
 `LC_ALL=C` and the account's `HOME`, `USER` and `LOGNAME`, and starts it in `/`, and it changes
 credentials before the multi-threaded runtime is built.
+
+nginx does not check the part of a path named in `from`, so `from` has to end where the customer can
+no longer replace anything. That is the home: it lies in a directory that belongs to root and that
+nobody else may write to, so the account can change the mode of its home but not put a link in its
+place. The installer makes that directory so; the agent checks it only where the section of the
+product has `names: bare`, before it makes a home there, and on a strict host nothing checks it again. Every level below it, the
+document root itself among them, is checked: a link is followed only when its owner owns the target.
+`from=$document_root` would let a customer put a link to another home in the place of the root, and
+nginx, which passes through every home, would serve the files there. The challenge location lies
+outside the homes, in a directory of root, and switches the check off for itself; `try_files` of nginx
+makes the same check before a request goes to the pool. The overrides of the configuration editor
+cannot undo it, since `root`, `alias` and `disable_symlinks` are not among the directives they admit.
+
+The owner of the link counts, not who may read the target. A document root, or a directory above it,
+that is a link of another owner than its target, as `ln -s` run by root makes it, answers 403 or 404
+from the first start with this template on, though it was served before; `chown -h <user> <link>`,
+with the owner of the target, brings the site back.
+
+At every start `hosting-web` renders the files of the sites that are there once more in the background,
+so a site made by an older version gets the template of the new one without an edit. A file that is
+already current costs neither a check nor a reload. The state of an active site does not change,
+whatever the outcome, and its files are not touched. A `pending` site, one whose write was cut short,
+gets its document root prepared and then its files, and becomes `active` or `error`; a site in `error`
+gets its files, its root only when the root was the error, and becomes `active` when they are accepted.
+A suspended site is rendered as suspended and keeps answering 403.
+
+A block that was refused stays as it was and is tried again after 30 seconds and then at growing
+intervals, up to an hour. Where the block in force does not check the document root, the log says so at
+the level of an error with the domain, and the problem `hosting.site.outdated`, critical and for the
+admins alone, names the site and the reason. It closes with the next poll after a block of the site was
+accepted, by a retry or by an edit, or after the site was deleted. While the agent does not answer at
+all, nothing is known of the blocks: the log says that, and the open problems stand. A
+`panel/nginx-site.conf.j2` an operator placed under `/etc/keel/templates` wins over the new text and
+has to be brought up to date by hand.
 
 ## Configuration templates
 

@@ -3,13 +3,16 @@ use keel::types::Check;
 
 pub(crate) const ALIASES_MAX: usize = 16;
 pub(crate) const ROOT_MAX: usize = 200;
+const ROOT_LEVELS: usize = 16;
 pub(crate) const ROOT_PATTERN: &str =
     r"^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$";
 pub(crate) const PHP_PATTERN: &str = r"^[0-9]{1,2}\.[0-9]{1,2}$";
 
 const NAME: &str = "hosting.site.error.name";
 const ALIAS_TWICE: &str = "hosting.site.error.alias_twice";
-const ROOT: &str = "hosting.site.error.root";
+pub(crate) const ROOT: &str = "hosting.site.error.root";
+const ROOT_DEEP: &str = "hosting.site.error.root_deep";
+pub(crate) const UNPREPARED: &str = "hosting.site.error.unprepared";
 const PHP: &str = "hosting.site.error.php";
 const HOME: &str = "hosting.site.error.home";
 const TLS_PATH: &str = "hosting.site.error.tls_path";
@@ -52,6 +55,18 @@ pub(crate) fn root(value: &str) -> Result<String> {
             .field("root")
             .param("root", value))
     }
+}
+
+pub(crate) fn chosen_root(value: &str, current: Option<&str>) -> Result<String> {
+    let kept = root(value)?;
+    let levels = value.split('/').count();
+    if levels > ROOT_LEVELS && current != Some(value) {
+        return Err(KeelError::validation(ROOT_DEEP)
+            .field("root")
+            .param("levels", levels)
+            .param("max", ROOT_LEVELS));
+    }
+    Ok(kept)
 }
 
 pub(crate) fn php(value: Option<&str>) -> Result<Option<String>> {
@@ -169,6 +184,20 @@ mod tests {
             assert!(root(bad).is_err(), "{bad}");
         }
         assert!(root(&"a".repeat(ROOT_MAX + 1)).is_err());
+    }
+
+    #[test]
+    fn a_root_is_sixteen_levels_deep_at_most_unless_the_site_has_it_already() {
+        let edge = vec!["a"; ROOT_LEVELS].join("/");
+        let deep = format!("{edge}/a");
+        assert_eq!(chosen_root(&edge, None).unwrap(), edge);
+        for current in [None, Some(edge.as_str())] {
+            let error = chosen_root(&deep, current).unwrap_err();
+            assert_eq!(error.key(), ROOT_DEEP);
+            assert_eq!(error.field_path(), Some("root"));
+        }
+        assert_eq!(chosen_root(&deep, Some(&deep)).unwrap(), deep);
+        assert_eq!(root(&deep).unwrap(), deep);
     }
 
     #[test]

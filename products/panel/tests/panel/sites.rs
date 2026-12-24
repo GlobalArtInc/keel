@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
@@ -7,11 +8,23 @@ use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::support::{
-    OLDER_PHP, PATIENCE, PHP, Site, create, data, eventually, panel, rows, state_becomes,
+    OLDER_PHP, PATIENCE, PHP, Site, composed, create, data, eventually, panel, rows, run_job,
+    state_becomes,
 };
 
 const CREATE: &str = "hosting.site.create";
-const USER_TOOLS: [&str; 5] = ["useradd ", "userdel ", "usermod ", "groupadd ", "groupdel "];
+const EDIT: &str = "hosting.site.edit";
+const POLL_JOB: &str = "notify.problems.poll";
+const ROOT_REFUSED: &str = "hosting.site.error.root";
+const UNPREPARED: &str = "hosting.site.error.unprepared";
+const USER_TOOLS: [&str; 6] = [
+    "useradd ",
+    "userdel ",
+    "usermod ",
+    "groupadd ",
+    "groupdel ",
+    "keel ",
+];
 
 async fn user(harness: &Harness, who: Who, name: &str) -> String {
     let id = create(harness, who, name).await;
@@ -38,6 +51,34 @@ fn effects(site: &Site) -> Vec<String> {
         .into_iter()
         .filter(|call| !USER_TOOLS.iter().any(|tool| call.starts_with(tool)))
         .collect()
+}
+
+fn worked(site: &Site) -> Vec<String> {
+    let home = format!("{}/", site.home("alice").display());
+    site.calls()
+        .into_iter()
+        .filter(|call| call.starts_with("keel agent-exec --uid "))
+        .map(|call| {
+            let (head, path) = call.rsplit_once(' ').expect("an operand");
+            let op = head.rsplit(' ').next().expect("an operation");
+            format!(
+                "{op} {}",
+                path.strip_prefix(&home).expect("a path in the home")
+            )
+        })
+        .collect()
+}
+
+async fn marked(harness: &Harness, id: &str) -> Vec<String> {
+    let sql = format!("SELECT state || ' ' || error FROM hosting_site WHERE id = '{id}'");
+    rows(harness, &sql).await
+}
+
+async fn edited(harness: &Harness, params: Value) {
+    let id = params["id"].as_str().expect("an id").to_owned();
+    let reply = harness.call(Who::A1, EDIT, params).await;
+    assert_eq!(data(&reply)["state"], json!("pending"));
+    served(harness, &id, "active").await;
 }
 
 fn read(path: &std::path::Path) -> String {
@@ -75,7 +116,20 @@ async fn a_site_renders_its_server_block_and_pool_after_commit_and_reloads() {
         "{vhost}"
     );
     assert!(
-        vhost.contains("disable_symlinks if_not_owner from=$document_root;\n"),
+        vhost.contains(&format!(
+            "    disable_symlinks if_not_owner from={};\n",
+            site.home("alice").display()
+        )),
+        "{vhost}"
+    );
+    let off: Vec<&str> = vhost.split("disable_symlinks off;").collect();
+    assert_eq!(off.len(), 2, "{vhost}");
+    assert!(
+        off[0].ends_with("default_type text/plain;\n        "),
+        "{vhost}"
+    );
+    assert!(
+        off[1].starts_with("\n        alias /") && off[1].contains("/keel-panel-$1;"),
         "{vhost}"
     );
     assert!(
@@ -559,5 +613,547 @@ async fn a_failed_php_switch_leaves_no_pool_behind() {
             );
         }
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_new_site_gets_every_level_of_its_root_and_the_page_as_its_user() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    fs::create_dir(site.home("alice").join("apps")).expect("a level that is there");
+    let id = site_of(
+        &harness,
+        Who::A1,
+        json!({ "user": alice, "domain": "new.example", "root": "apps/shop/public" }),
+    )
+    .await;
+    served(&harness, &id, "active").await;
+
+    let root = site.home("alice").join("apps/shop/public");
+    for dir in [root.as_path(), root.parent().expect("a parent")] {
+        let mode = fs::metadata(dir)
+            .expect("a made level")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755, "{}", dir.display());
+    }
+    let page = read(&root.join("index.html"));
+    assert!(page.contains("<h1>new.example</h1>"), "{page}");
+    assert_eq!(
+        worked(&site),
+        [
+            "mkdir apps",
+            "mkdir apps/shop",
+            "mkdir apps/shop/public",
+            "list apps/shop/public",
+            "write apps/shop/public/index.html",
+        ]
+    );
+    let first_block = site
+        .calls()
+        .iter()
+        .position(|call| call == "nginx -t")
+        .expect("the server block is checked");
+    let last_file = site
+        .calls()
+        .iter()
+        .rposition(|call| call.starts_with("keel "))
+        .expect("the page is written");
+    assert!(last_file < first_block, "{:#?}", site.calls());
+    assert_eq!(
+        fs::read_dir(site.path("transfer"))
+            .expect("the transfer directory")
+            .count(),
+        0
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_directory_that_is_there_gets_no_page_whether_the_site_is_new_or_moved() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let home = site.home("alice");
+    for dir in ["old", "other"] {
+        fs::create_dir(home.join(dir)).expect("a directory of the customer");
+    }
+    fs::write(home.join("old/mine.txt"), "mine").expect("a file of the customer");
+    let id = site_of(
+        &harness,
+        Who::A1,
+        json!({ "user": alice, "domain": "old.example", "root": "old" }),
+    )
+    .await;
+    served(&harness, &id, "active").await;
+    edited(&harness, json!({ "id": id, "root": "other" })).await;
+    assert_eq!(read(&home.join("old/mine.txt")), "mine");
+    assert_eq!(fs::read_dir(home.join("old")).expect("old").count(), 1);
+    assert_eq!(fs::read_dir(home.join("other")).expect("other").count(), 0);
+
+    edited(&harness, json!({ "id": id, "root": "third" })).await;
+    assert!(home.join("third/index.html").is_file());
+    assert_eq!(
+        worked(&site),
+        [
+            "mkdir old",
+            "list old",
+            "mkdir other",
+            "list other",
+            "mkdir third",
+            "list third",
+            "write third/index.html",
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn something_in_the_way_of_the_root_marks_the_served_site_until_a_retry_finds_it_gone() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let home = site.home("alice");
+    let beside = site.path("beside");
+    fs::create_dir(&beside).expect("a directory outside the home");
+
+    for (domain, root, obstacle) in [
+        ("a.example", "file", "file"),
+        ("b.example", "file/public", "file"),
+        ("c.example", "link", "link"),
+        ("d.example", "link/public", "link"),
+    ] {
+        if obstacle == "file" {
+            fs::write(home.join("file"), "mine").expect("a file in the way");
+        } else {
+            symlink(&beside, home.join("link")).expect("a link out of the home");
+        }
+        let id = site_of(
+            &harness,
+            Who::A1,
+            json!({ "user": alice, "domain": domain, "root": root }),
+        )
+        .await;
+        served(&harness, &id, "error").await;
+        assert_eq!(
+            marked(&harness, &id).await,
+            [format!("error {ROOT_REFUSED}")],
+            "{domain}"
+        );
+        assert!(site.vhost(domain).is_file(), "{domain}");
+        assert_eq!(fs::read_dir(&beside).expect("beside").count(), 0);
+        if obstacle == "file" {
+            assert_eq!(read(&home.join("file")), "mine");
+        }
+
+        fs::remove_file(home.join(obstacle)).expect("the obstacle is removed");
+        edited(&harness, json!({ "id": id, "root": root })).await;
+        assert!(home.join(root).join("index.html").is_file(), "{domain}");
+        fs::remove_dir_all(home.join(obstacle)).expect("the root of this case");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn no_other_change_of_a_site_touches_the_files_of_the_customer() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let a1 = harness.fixtures().accounts.a1;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let id = site_of(
+        &harness,
+        Who::A1,
+        json!({ "user": alice, "domain": "kept.example", "root": "kept" }),
+    )
+    .await;
+    served(&harness, &id, "active").await;
+    fs::remove_dir_all(site.home("alice").join("kept")).expect("the customer clears the root");
+    let before = worked(&site);
+
+    edited(
+        &harness,
+        json!({ "id": id, "root": "kept", "aliases": ["www.kept.example"] }),
+    )
+    .await;
+    edited(
+        &harness,
+        json!({ "id": id, "root": "kept", "aliases": ["www.kept.example"], "php": PHP }),
+    )
+    .await;
+    let config = harness
+        .call(
+            Who::Admin,
+            "hosting.site.config.set",
+            json!({ "id": id, "server": "client_max_body_size 64m;" }),
+        )
+        .await;
+    data(&config);
+    served(&harness, &id, "active").await;
+    harness
+        .call(Who::Reseller, "keel.account.suspend", json!({ "id": a1 }))
+        .await;
+    eventually("the site refuses", async || {
+        fs::read_to_string(site.vhost("kept.example"))
+            .is_ok_and(|text| text.contains("return 403;"))
+    })
+    .await;
+    served(&harness, &id, "active").await;
+    assert_eq!(worked(&site), before);
+    assert!(!site.home("alice").join("kept").exists());
+
+    let moved = harness
+        .call(Who::Admin, EDIT, json!({ "id": id, "root": "moved" }))
+        .await;
+    data(&moved);
+    eventually("the root of a suspended account is made", async || {
+        site.home("alice").join("moved/index.html").is_file()
+    })
+    .await;
+    served(&harness, &id, "active").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn only_a_prepared_root_clears_its_error_while_the_server_block_keeps_following_the_site() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let a1 = harness.fixtures().accounts.a1;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let obstacle = site.home("alice").join("shop");
+    fs::write(&obstacle, "mine").expect("a file in the way");
+    let id = site_of(
+        &harness,
+        Who::A1,
+        json!({ "user": alice, "domain": "shop.example", "root": "shop" }),
+    )
+    .await;
+    served(&harness, &id, "error").await;
+    let lacking = [format!("error {ROOT_REFUSED}")];
+    let block = async |what: &str, line: &str| {
+        eventually(what, async || {
+            fs::read_to_string(site.vhost("shop.example")).is_ok_and(|text| text.contains(line))
+        })
+        .await;
+        served(&harness, &id, "error").await;
+        assert_eq!(marked(&harness, &id).await, lacking, "{what}");
+    };
+
+    let key = rcgen::KeyPair::generate().expect("a key");
+    let certificate = rcgen::CertificateParams::new(vec!["shop.example".to_owned()])
+        .expect("certificate parameters")
+        .self_signed(&key)
+        .expect("a certificate");
+    let uploaded = harness
+        .call(
+            Who::A1,
+            "hosting.certificate.upload",
+            json!({ "site": id, "certificate": certificate.pem(), "key": key.serialize_pem() }),
+        )
+        .await;
+    data(&uploaded);
+    block("the certificate is served", "listen 443 ssl;").await;
+    eventually("the certificate is active", async || {
+        rows(&harness, "SELECT state FROM hosting_certificate").await == ["active"]
+    })
+    .await;
+    let config = harness
+        .call(
+            Who::Admin,
+            "hosting.site.config.set",
+            json!({ "id": id, "server": "client_max_body_size 64m;" }),
+        )
+        .await;
+    data(&config);
+    block("the override is served", "client_max_body_size 64m;").await;
+    let suspended = harness
+        .call(Who::Reseller, "keel.account.suspend", json!({ "id": a1 }))
+        .await;
+    data(&suspended);
+    block("the suspended site refuses", "return 403;").await;
+    assert_eq!(read(&obstacle), "mine");
+
+    fs::remove_file(&obstacle).expect("the obstacle is removed");
+    let resumed = harness
+        .call(Who::Reseller, "keel.account.resume", json!({ "id": a1 }))
+        .await;
+    data(&resumed);
+    served(&harness, &id, "active").await;
+    assert!(obstacle.join("index.html").is_file());
+    assert!(!read(&site.vhost("shop.example")).contains("return 403;"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_full_disk_marks_a_site_without_its_root_but_not_one_without_its_page() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let params = json!({ "user": alice, "domain": "full.example", "root": "full" });
+    site.fill("mkdir", true);
+    let id = site_of(&harness, Who::A1, params).await;
+    served(&harness, &id, "error").await;
+    assert_eq!(marked(&harness, &id).await, [format!("error {UNPREPARED}")]);
+    assert!(site.vhost("full.example").is_file());
+
+    site.fill("mkdir", false);
+    site.fill("write", true);
+    edited(&harness, json!({ "id": id, "root": "full" })).await;
+    let root = site.home("alice").join("full");
+    assert_eq!(fs::read_dir(root).expect("the made root").count(), 0);
+    assert_eq!(
+        fs::read_dir(site.path("transfer"))
+            .expect("the transfer directory")
+            .count(),
+        0
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_start_brings_the_server_blocks_of_the_sites_up_to_date_and_touches_nothing_else() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let lost = site.home("alice").join("lost");
+    fs::write(&lost, "mine").expect("a file in the way");
+    for (domain, root, state) in [
+        ("a.example", "kept", "active"),
+        ("b.example", "lost", "error"),
+    ] {
+        let params = json!({ "user": alice, "domain": domain, "root": root, "php": PHP });
+        let id = site_of(&harness, Who::A1, params).await;
+        served(&harness, &id, state).await;
+    }
+    fs::remove_dir_all(site.home("alice").join("kept")).expect("the customer clears the root");
+    let states = "SELECT domain || ' ' || state FROM hosting_site ORDER BY domain";
+    let current = ["a.example", "b.example"].map(|domain| read(&site.vhost(domain)));
+    let home = format!("from={};", site.home("alice").display());
+    let older = current
+        .clone()
+        .map(|text| text.replace(&home, "from=$document_root;"));
+    for (domain, text) in ["a.example", "b.example"].iter().zip(&older) {
+        assert!(!text.contains(&home), "{text}");
+        fs::write(site.vhost(domain), text).expect("the block of an older version");
+    }
+    site.break_check("nginx", true);
+    let before = effects(&site).len();
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    eventually("both blocks are tried", async || {
+        effects(&site)[before..] == ["nginx -t", "nginx -t"]
+    })
+    .await;
+    eventually("the site in error keeps its state", async || {
+        rows(&harness, states).await == ["a.example active", "b.example error"]
+    })
+    .await;
+    let database = harness.stop().await;
+    assert_eq!(read(&site.vhost("a.example")), older[0]);
+
+    site.break_check("nginx", false);
+    fs::remove_file(&lost).expect("the obstacle is removed");
+    let files = worked(&site).len();
+    let before = effects(&site).len();
+    let harness = composed(&site).database(database).boot().await;
+    eventually("both blocks are current", async || {
+        ["a.example", "b.example"].map(|domain| read(&site.vhost(domain))) == current
+    })
+    .await;
+    eventually("nginx is reloaded for each", async || {
+        effects(&site)[before..]
+            == [
+                "nginx -t",
+                "systemctl reload nginx",
+                "nginx -t",
+                "systemctl reload nginx",
+            ]
+    })
+    .await;
+    assert_eq!(
+        rows(&harness, states).await[0],
+        "a.example active",
+        "an active row stays as it is"
+    );
+    assert!(!site.home("alice").join("kept").exists());
+    assert!(
+        worked(&site)[files..]
+            .iter()
+            .all(|call| !call.contains("kept")),
+        "{:?}",
+        worked(&site)
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_start_prepares_the_root_of_a_pending_site_and_keeps_a_suspended_one_refused() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let a1 = harness.fixtures().accounts.a1;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let carol = user(&harness, Who::A2, "carol").await;
+    for (who, owner, domain) in [
+        (Who::A1, &alice, "a.example"),
+        (Who::A2, &carol, "c.example"),
+    ] {
+        let id = site_of(&harness, who, json!({ "user": owner, "domain": domain })).await;
+        served(&harness, &id, "active").await;
+    }
+    let suspended = harness
+        .call(Who::Reseller, "keel.account.suspend", json!({ "id": a1 }))
+        .await;
+    assert_eq!(data(&suspended)["changed"], json!(true));
+    let states = "SELECT domain || ' ' || state FROM hosting_site ORDER BY domain";
+    eventually("the suspended site is refused", async || {
+        read(&site.vhost("a.example")).contains("return 403;")
+            && rows(&harness, states).await == ["a.example active", "c.example active"]
+    })
+    .await;
+    let root = site.home("carol").join("c.example");
+    fs::remove_dir_all(&root).expect("the root was never made");
+    fs::remove_file(site.vhost("c.example")).expect("the block was never written");
+    harness
+        .db()
+        .execute(Statement::from_string(
+            DbBackend::Postgres,
+            "UPDATE hosting_site SET state = 'pending' WHERE domain = 'c.example'",
+        ))
+        .await
+        .expect("a write cut short");
+    let refused = read(&site.vhost("a.example"));
+    let older = refused.replace(
+        &format!("from={};", site.home("alice").display()),
+        "from=$document_root;",
+    );
+    assert_ne!(older, refused);
+    fs::write(site.vhost("a.example"), older).expect("the block of an older version");
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    eventually("both sites are current", async || {
+        rows(&harness, states).await == ["a.example active", "c.example active"]
+            && read(&site.vhost("a.example")) == refused
+    })
+    .await;
+    assert!(refused.contains("return 403;"), "{refused}");
+    assert!(root.join("index.html").is_file());
+    assert!(site.vhost("c.example").is_file());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its_site_is_gone() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let home = format!("from={};", site.home("alice").display());
+    let domains = ["a.example", "b.example", "c.example", "d.example"];
+    let mut ids = Vec::new();
+    for domain in domains {
+        let id = site_of(
+            &harness,
+            Who::A1,
+            json!({ "user": alice, "domain": domain }),
+        )
+        .await;
+        served(&harness, &id, "active").await;
+        let text = read(&site.vhost(domain));
+        let older = if domain == "d.example" {
+            format!("{text}# older\n")
+        } else {
+            text.replace(&home, "from=$document_root;")
+        };
+        assert_ne!(older, text);
+        fs::write(site.vhost(domain), older).expect("the block of an older version");
+        ids.push(id);
+    }
+    site.break_check("nginx", true);
+    let before = effects(&site).len();
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    let tries = |count: usize| {
+        let calls = effects(&site);
+        calls[before..]
+            .iter()
+            .filter(|call| *call == "nginx -t")
+            .count()
+            >= count
+    };
+    eventually("every block is tried", async || tries(domains.len())).await;
+    let open = "SELECT params_json->>'domain' || ' ' || severity || ' ' || coalesce(account_id, '-') || ' ' || (params_json->>'error') FROM notify_problem WHERE cleared_at IS NULL AND key = 'hosting.site.outdated' ORDER BY 1";
+    let problem = |domain: &str| {
+        format!("{domain} critical - nginx: [emerg] the configuration of the test is broken")
+    };
+    eventually("a problem for each block without the check", async || {
+        run_job(&harness, POLL_JOB).await;
+        rows(&harness, open).await == ["a.example", "b.example", "c.example"].map(problem)
+    })
+    .await;
+
+    site.break_check("nginx", false);
+    edited(
+        &harness,
+        json!({ "id": ids[0], "root": "a.example", "aliases": ["www.a.example"] }),
+    )
+    .await;
+    let deleted = harness
+        .call(Who::A1, "hosting.site.delete", json!({ "ids": [ids[1]] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    run_job(&harness, POLL_JOB).await;
+    assert_eq!(rows(&harness, open).await, [problem("c.example")]);
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    eventually("the renewed block closes the last problem", async || {
+        run_job(&harness, POLL_JOB).await;
+        rows(&harness, open).await.is_empty()
+    })
+    .await;
+    assert!(read(&site.vhost("c.example")).contains(&home));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_root_deeper_than_the_limit_is_refused_but_a_site_that_has_one_goes_on() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let deep = vec!["d"; 17].join("/");
+    let params = json!({ "user": alice, "domain": "a.example", "root": deep });
+    let refused = harness.call(Who::A1, CREATE, params).await;
+    let error = refused.error().expect("a refused root");
+    assert_eq!(error.code, ErrorCode::Validation);
+    assert_eq!(error.fields[0].path, "root");
+    assert_eq!(
+        error.fields[0].key.as_deref(),
+        Some("hosting.site.error.root_deep")
+    );
+
+    let params = json!({ "user": alice, "domain": "a.example" });
+    let id = site_of(&harness, Who::A1, params).await;
+    served(&harness, &id, "active").await;
+    harness
+        .db()
+        .execute(Statement::from_string(
+            DbBackend::Postgres,
+            format!("UPDATE hosting_site SET root = '{deep}' WHERE id = '{id}'"),
+        ))
+        .await
+        .expect("a site of an older version");
+    edited(
+        &harness,
+        json!({ "id": id, "root": deep, "aliases": ["www.a.example"] }),
+    )
+    .await;
+    served(&harness, &id, "active").await;
+    let vhost = read(&site.vhost("a.example"));
+    assert!(
+        vhost.contains(&format!("{}/{deep};", site.home("alice").display())),
+        "{vhost}"
+    );
     harness.finish().await;
 }

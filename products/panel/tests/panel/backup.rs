@@ -269,7 +269,7 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
         .call(Who::A1, "hosting.backup.restore", json!({ "id": id }))
         .await;
     let restored = finished(&harness, &reply).await;
-    assert_eq!(restored["files"], 4, "{restored}");
+    assert_eq!(restored["files"], 5, "{restored}");
     assert_eq!(restored["databases"], json!([DATABASE]));
     assert_eq!(restored["mailboxes"], json!([ADDRESS]));
     assert_eq!(
@@ -303,6 +303,44 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
         "{:?}",
         leftovers(&site, "dumps")
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_restore_over_the_page_of_a_new_site_replaces_it_only_with_an_index_of_the_archive() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, root) = hosted(&harness, &site).await;
+    let index = root.join("index.html");
+    let page = fs::read_to_string(&index).expect("the page of the new site");
+    assert!(page.contains(DOMAIN), "{page}");
+
+    for own in [None, Some("<p>shop</p>")] {
+        match own {
+            None => fs::remove_file(&index).expect("the customer removes the page"),
+            Some(text) => fs::write(&index, text).expect("an index of the customer"),
+        }
+        let backup = backed_up(&harness, &site_id).await;
+        fs::remove_dir_all(&root).expect("the root goes");
+        fs::create_dir(&root).expect("the root of a new site");
+        fs::write(&index, &page).expect("the page alone");
+        let reply = harness
+            .call(
+                Who::A1,
+                "hosting.backup.restore",
+                json!({ "id": backup["id"] }),
+            )
+            .await;
+        finished(&harness, &reply).await;
+        assert_eq!(
+            fs::read_to_string(&index).expect("the index"),
+            own.unwrap_or(&page)
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("index.php")).expect("the restored index"),
+            "<?php echo 'shop';"
+        );
+    }
     harness.finish().await;
 }
 
@@ -558,7 +596,7 @@ async fn under_bare_names_a_bare_home_and_an_old_prefixed_home_are_packed_and_re
             .call(Who::A1, "hosting.backup.restore", json!({ "id": backup }))
             .await;
         let restored = finished(&harness, &reply).await;
-        assert_eq!(restored["files"], 1, "{name}: {restored}");
+        assert_eq!(restored["files"], 2, "{name}: {restored}");
         assert_eq!(
             fs::read_to_string(root.join("index.php")).expect("the index"),
             name

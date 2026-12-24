@@ -66,10 +66,13 @@
         "foreign_zone": "{name} lies in a DNS zone of another account",
         "home": "The home directory {home} is not a plain absolute path",
         "name": "{name} is not a host name",
+        "page": "The first page of the site could not be rendered",
         "php": "{php} is not a PHP version",
-        "root": "{root} is not a relative path inside the home directory",
+        "root": "{root} cannot be the document root: it has to be a directory inside the home directory, and no name in it may start with a dot",
+        "root_deep": "The document root is {levels} directories deep; at most {max} are allowed",
         "site_id": "The site id {site} is not an id",
         "tls_path": "The certificate path {path} is not a plain absolute path",
+        "unprepared": "The document root of the site could not be made; save the site again to retry",
         "user": "No such hosting user",
         "user_busy": "The user still serves {sites} site(s); delete them first",
         "user_gone": "The hosting user {user} of the site does not exist on the host",
@@ -82,6 +85,7 @@
       "menu": {
         "web": "Sites"
       },
+      "outdated": "The server block of the site {domain} could not be brought up to date: {error}. Until it is, nginx does not check the document root itself, and a link in its place can open files of another account",
       "page": {
         "dns": "DNS",
         "main": "Site",

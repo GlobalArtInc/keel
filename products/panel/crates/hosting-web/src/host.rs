@@ -1,16 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
-use keel::sdk::tokio::sync::Mutex;
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use keel::sdk::system::ContextExt;
+use keel::sdk::tokio;
+use keel::sdk::tokio::sync::{Mutex, MutexGuard};
 use keel::types::ErrorCode;
 use keel_host::api::{Dest, Host, HostExecutor, Origin};
-use keel_hosting_users::api::HostingUsers;
+use keel_hosting_users::api::{HostingHomes, HostingUsers, NOT_A_DIRECTORY};
 
 use crate::api::{DocumentRoot, SiteCertificates, SiteTls, Sites, ZoneFailure};
-use crate::{PRODUCT, functions, names, overrides, site};
+use crate::problems::Outdated;
+use crate::{PRODUCT, functions, names, overrides, page, site};
 
 pub(crate) const SERVER_TEMPLATE: &str = "panel/nginx-site.conf.j2";
 pub(crate) const POOL_TEMPLATE: &str = "panel/php-fpm-pool.conf.j2";
@@ -22,10 +26,34 @@ const DROP_IN_PREFIX: &str = "keel-panel-";
 const SOCKETS: &str = "/run/php";
 const MODE: &str = "0644";
 const USER_GONE: &str = "hosting.site.error.user_gone";
-const DETACHED: &str = "hosting.site.error.detached";
+pub(crate) const DETACHED: &str = "hosting.site.error.detached";
 const SITE_ID: &str = "hosting.site.error.site_id";
+const REFRESH_AGAIN: Duration = Duration::from_secs(30);
+const REFRESH_AGAIN_MAX: Duration = Duration::from_secs(3600);
 
-pub(crate) type Turn = Arc<Mutex<()>>;
+pub(crate) type Turn = Arc<Blocks>;
+
+#[derive(Default)]
+pub(crate) struct Blocks {
+    turn: Mutex<()>,
+    outdated: Outdated,
+}
+
+impl Blocks {
+    async fn lock(&self) -> MutexGuard<'_, ()> {
+        self.turn.lock().await
+    }
+
+    pub(crate) fn outdated(&self) -> &Outdated {
+        &self.outdated
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Files {
+    Keep,
+    Prepare,
+}
 
 #[derive(Clone, Copy)]
 enum Blame {
@@ -66,6 +94,7 @@ impl From<site::Model> for Gone {
 pub(crate) struct Effects {
     host: Arc<dyn HostExecutor>,
     users: Arc<dyn HostingUsers>,
+    homes: Arc<dyn HostingHomes>,
     clock: Arc<dyn Clock>,
     certificates: Option<Arc<dyn SiteCertificates>>,
     turn: Turn,
@@ -76,6 +105,7 @@ impl Effects {
         Ok(Self {
             host: call.require::<dyn HostExecutor>()?,
             users: call.require::<dyn HostingUsers>()?,
+            homes: call.require::<dyn HostingHomes>()?,
             clock: call.require::<dyn Clock>()?,
             certificates: call.require::<dyn SiteCertificates>().ok(),
             turn: Arc::clone(turn),
@@ -86,29 +116,127 @@ impl Effects {
         Ok(Self {
             host: ctx.require::<dyn HostExecutor>()?,
             users: ctx.require::<dyn HostingUsers>()?,
+            homes: ctx.require::<dyn HostingHomes>()?,
             clock: ctx.require::<dyn Clock>()?,
             certificates: ctx.require::<dyn SiteCertificates>().ok(),
             turn: Arc::clone(turn),
         })
     }
 
-    pub(crate) async fn apply(&self, ctx: &AfterContext, ids: &[String]) -> Result<()> {
-        self.apply_on(ctx.db()?, origin(ctx), ids).await
+    pub(crate) async fn apply(
+        &self,
+        ctx: &AfterContext,
+        ids: &[String],
+        files: Files,
+    ) -> Result<()> {
+        self.apply_on(ctx.db()?, origin(ctx), ids, files).await
     }
 
-    async fn apply_on(&self, db: &Db, origin: Origin, ids: &[String]) -> Result<()> {
+    async fn apply_on(&self, db: &Db, origin: Origin, ids: &[String], files: Files) -> Result<()> {
         let _turn = self.turn.lock().await;
-        let host = self.host.on(origin);
         let mut first = None;
         for id in ids {
-            let Some(row) = site::Entity::find_by_id(id.as_str()).one(db).await? else {
-                continue;
-            };
-            if let Some(error) = self.settle(&host, db, &row).await? {
+            if let Some(error) = self.settle(db, &origin, id, files).await? {
                 first.get_or_insert(error);
             }
         }
         first.map_or(Ok(()), Err)
+    }
+
+    async fn refresh(&self, db: &Db, ids: Vec<String>) -> Vec<String> {
+        let request = Id::generate().to_string();
+        let origin = Origin::installation(PRODUCT, &request);
+        let host = self.host.on(origin.clone());
+        if let Err(error) = host.policy().await {
+            tracing::error!(
+                sites = ids.len(),
+                error = error.key(),
+                "the host agent did not answer, so the server blocks of the sites wait to be brought up to date"
+            );
+            return ids;
+        }
+        let mut waiting = Vec::new();
+        for id in ids {
+            let _turn = self.turn.lock().await;
+            let row = match site::Entity::find_by_id(&id).one(db).await {
+                Ok(Some(row)) => row,
+                Ok(None) => {
+                    self.turn.outdated.clear(&id);
+                    continue;
+                }
+                Err(error) => {
+                    tracing::error!(
+                        site = id,
+                        error = %error,
+                        "a site could not be read, so its server block stays as it is"
+                    );
+                    waiting.push(id);
+                    continue;
+                }
+            };
+            if let Err(error) = self.refresh_one(&host, db, &origin, &row).await {
+                self.left_behind(&host, db, &row, &error).await;
+                waiting.push(id);
+            }
+        }
+        self.turn.outdated.tried();
+        waiting
+    }
+
+    async fn refresh_one(
+        &self,
+        host: &Host<'_>,
+        db: &Db,
+        origin: &Origin,
+        row: &site::Model,
+    ) -> Result<()> {
+        let files = match row.state.as_str() {
+            site::STATE_ACTIVE => return self.render(host, db, row, Blame::Row).await,
+            site::STATE_PENDING => Files::Prepare,
+            _ => Files::Keep,
+        };
+        self.settle(db, origin, &row.id, files)
+            .await?
+            .map_or(Ok(()), Err)
+    }
+
+    async fn left_behind(&self, host: &Host<'_>, db: &Db, row: &site::Model, error: &KeelError) {
+        let unread = match self.leaves_root_unchecked(host, db, row).await {
+            Ok(false) => {
+                self.turn.outdated.clear(&row.id);
+                tracing::warn!(
+                    site = row.id,
+                    domain = row.domain,
+                    error = error.key(),
+                    detail = detail(error),
+                    "the server block of a site could not be brought up to date; it already checks the document root or is not there"
+                );
+                return;
+            }
+            Ok(true) => None,
+            Err(unread) => Some(detail(&unread)),
+        };
+        tracing::error!(
+            site = row.id,
+            domain = row.domain,
+            error = error.key(),
+            detail = detail(error),
+            unread,
+            "the server block of a site could not be brought up to date; the block in force does not check the document root itself, so a link in its place can open files of another account"
+        );
+        self.turn.outdated.mark(&row.id, detail(error));
+    }
+
+    async fn leaves_root_unchecked(
+        &self,
+        host: &Host<'_>,
+        db: &Db,
+        row: &site::Model,
+    ) -> Result<bool> {
+        let (_, home) = self.owner(db, row).await?;
+        let file = file_of(&names::host_name(&row.domain, "domain")?);
+        let installed = installed_file(host, &Dest::new(VHOSTS, &file)).await?;
+        Ok(installed.is_some_and(|text| !text.contains(&link_check(&home))))
     }
 
     pub(crate) async fn trial(
@@ -119,10 +247,10 @@ impl Effects {
         candidate: &site::Model,
     ) -> Result<()> {
         let _turn = self.turn.lock().await;
-        let host = self.host.on(origin);
+        let host = self.host.on(origin.clone());
         let tried = self.render(&host, db, candidate, Blame::Field).await;
         if tried.is_err() {
-            self.settle(&host, db, stored).await?;
+            self.settle(db, &origin, &stored.id, Files::Keep).await?;
         }
         tried
     }
@@ -141,19 +269,37 @@ impl Effects {
 
     async fn settle(
         &self,
-        host: &Host<'_>,
         db: &Db,
-        row: &site::Model,
+        origin: &Origin,
+        id: &str,
+        files: Files,
     ) -> Result<Option<KeelError>> {
-        let outcome = self.render(host, db, row, Blame::Row).await;
+        let Some(row) = site::Entity::find_by_id(id).one(db).await? else {
+            return Ok(None);
+        };
+        let unprepared = if files == Files::Prepare || lacks_root(&row) {
+            self.unprepared(origin, db, &row).await
+        } else {
+            None
+        };
+        let host = self.host.on(origin.clone());
+        let rendered = self.render(&host, db, &row, Blame::Row).await;
         let update = site::Entity::update_many()
             .col_expr(site::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(site::Column::Id.eq(row.id.as_str()));
-        match outcome {
+        match rendered {
             Ok(()) => {
+                let state = if unprepared.is_some() {
+                    site::STATE_ERROR
+                } else {
+                    site::STATE_ACTIVE
+                };
                 update
-                    .col_expr(site::Column::State, Expr::value(site::STATE_ACTIVE))
-                    .col_expr(site::Column::Error, Expr::value(Option::<String>::None))
+                    .col_expr(site::Column::State, Expr::value(state))
+                    .col_expr(
+                        site::Column::Error,
+                        Expr::value(unprepared.map(str::to_owned)),
+                    )
                     .col_expr(site::Column::PhpApplied, Expr::value(row.php.clone()))
                     .exec(db)
                     .await?;
@@ -168,6 +314,38 @@ impl Effects {
                 Ok(Some(error))
             }
         }
+    }
+
+    async fn unprepared(
+        &self,
+        origin: &Origin,
+        db: &Db,
+        row: &site::Model,
+    ) -> Option<&'static str> {
+        let error = self.prepare(origin.clone(), db, row).await.err()?;
+        tracing::warn!(
+            site = row.id,
+            root = row.root,
+            error = error.key(),
+            detail = detail(&error),
+            "the document root of a site could not be prepared; its server block is written and the site stays in error"
+        );
+        Some(if error.key() == NOT_A_DIRECTORY {
+            names::ROOT
+        } else {
+            names::UNPREPARED
+        })
+    }
+
+    async fn prepare(&self, origin: Origin, db: &Db, row: &site::Model) -> Result<()> {
+        let (user, _) = self.owner(db, row).await?;
+        let domain = names::host_name(&row.domain, "domain")?;
+        let root = names::root(&row.root)?;
+        let page = page::starter(&domain, &root)?;
+        self.homes
+            .prepare(origin, &user, &root, &page)
+            .await
+            .map(drop)
     }
 
     async fn owner(&self, db: &Db, row: &site::Model) -> Result<(String, String)> {
@@ -225,6 +403,7 @@ impl Effects {
             .vars(&json!({
                 "domain": domain,
                 "aliases": aliases,
+                "home": home,
                 "root": root,
                 "socket": socket,
                 "suspended": row.suspended,
@@ -243,6 +422,7 @@ impl Effects {
             .await
             .map_err(|error| blame.on(overrides::SERVER, error));
         let (kept, dropped) = if served.is_ok() {
+            self.turn.outdated.clear(&row.id);
             (php.as_deref(), applied.as_deref())
         } else {
             (applied.as_deref(), php.as_deref())
@@ -330,6 +510,40 @@ impl Renderer {
         let _ = self.effects.set(effects);
         Ok(())
     }
+
+    pub(crate) async fn catch_up(self: Arc<Self>, ctx: Context) -> Result<()> {
+        let db = ctx.db();
+        let mut waiting: Vec<String> = site::Entity::find()
+            .select_only()
+            .column(site::Column::Id)
+            .order_by_asc(site::Column::Domain)
+            .into_tuple()
+            .all(&db)
+            .await?;
+        if waiting.is_empty() {
+            self.turn.outdated.tried();
+            return Ok(());
+        }
+        ctx.spawn(async move {
+            let Some(effects) = self.effects.get() else {
+                tracing::error!(
+                    error = DETACHED,
+                    "the server blocks of the sites stay as they are"
+                );
+                return;
+            };
+            let mut again = REFRESH_AGAIN;
+            loop {
+                waiting = effects.refresh(&db, waiting).await;
+                if waiting.is_empty() {
+                    return;
+                }
+                tokio::time::sleep(again).await;
+                again = (again * 2).min(REFRESH_AGAIN_MAX);
+            }
+        });
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -339,7 +553,9 @@ impl Sites for Renderer {
             .effects
             .get()
             .ok_or_else(|| KeelError::internal(DETACHED))?;
-        effects.apply_on(db, origin, &[site.to_string()]).await
+        effects
+            .apply_on(db, origin, &[site.to_string()], Files::Keep)
+            .await
     }
 
     async fn document_root(&self, db: &Db, site: &Id) -> Result<Option<DocumentRoot>> {
@@ -403,12 +619,20 @@ impl Sites for Renderer {
     }
 }
 
+pub(crate) fn lacks_root(row: &site::Model) -> bool {
+    matches!(row.error.as_deref(), Some(names::ROOT | names::UNPREPARED))
+}
+
 async fn installed_file(host: &Host<'_>, dest: &Dest) -> Result<Option<String>> {
     match host.fs().read(dest).await {
         Ok(file) => Ok(Some(file.content)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+fn link_check(home: &str) -> String {
+    format!("disable_symlinks if_not_owner from={home};")
 }
 
 fn document_path(home: &str, root: &str) -> Result<String> {

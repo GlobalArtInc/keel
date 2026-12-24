@@ -23,7 +23,7 @@ use keel::sdk::limit::Unit;
 use keel::sdk::system::TaskRunner;
 use keel_host::api::HostExecutor;
 
-use api::{HostNaming, HostingUserFigure, HostingUsers};
+use api::{HostNaming, HostingHomes, HostingUserFigure, HostingUsers};
 use asked::Asked;
 use config::{HostingConfig, SECTION};
 use form::Offered;
@@ -61,10 +61,13 @@ fn init(r: &mut Registrar) -> Result<()> {
     let filling = Arc::clone(&offered);
     let figures = Arc::new(Figures::default());
     let counting = Arc::clone(&figures);
+    let homes = Arc::new(files::Homes::default());
+    let housing = Arc::clone(&homes);
     r.require::<dyn HostExecutor>()
         .require::<dyn TaskRunner>()
         .provide::<dyn HostingUsers>(Arc::new(Lookup))
         .provide::<dyn HostNaming>(policy)
+        .provide::<dyn HostingHomes>(homes)
         .function(functions::list(figures))
         .function(functions::get())
         .function(functions::create())
@@ -144,6 +147,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 ctx.contributions::<LimitUsage>(),
             );
             counting.fill(ctx.contributions::<HostingUserFigure>())?;
+            housing.attach(&ctx)?;
             started.attach(ctx.require::<dyn HostExecutor>()?);
             ctx.spawn(started.follow());
             Ok(())

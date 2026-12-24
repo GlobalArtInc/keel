@@ -1,4 +1,5 @@
 mod agent;
+mod homes;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -9,6 +10,7 @@ use keel::sdk::system::{TaskRunner, TaskSpec};
 use crate::config::HostingConfig;
 use crate::{FEATURE, user};
 use agent::{Home, Listing, stage, staged_name, unstage};
+pub(crate) use homes::Homes;
 
 pub(crate) const READ: &str = "hosting.file.read";
 pub(crate) const MANAGE: &str = "hosting.file.manage";

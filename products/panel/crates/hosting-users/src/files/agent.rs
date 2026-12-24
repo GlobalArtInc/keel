@@ -12,6 +12,7 @@ use keel::sdk::tokio::io::{AsyncReadExt, AsyncWriteExt};
 use keel_host::api::{Dest, HostExecutor, Origin};
 
 use crate::PRODUCT;
+use crate::api::{NOT_A_DIRECTORY, Prepared, StarterPage};
 use crate::config::HostingConfig;
 use crate::user;
 
@@ -98,11 +99,19 @@ pub(crate) struct Home {
 
 impl Home {
     pub(crate) fn of<P>(call: &Call<P>, row: &user::Model) -> Result<Self> {
-        Ok(Self {
-            host: call.require::<dyn HostExecutor>()?,
-            origin: Origin::new(PRODUCT, call.principal(), call.request_id()),
-            user: row.name.clone(),
-        })
+        Ok(Self::new(
+            call.require::<dyn HostExecutor>()?,
+            Origin::new(PRODUCT, call.principal(), call.request_id()),
+            &row.name,
+        ))
+    }
+
+    pub(crate) fn new(host: Arc<dyn HostExecutor>, origin: Origin, user: &str) -> Self {
+        Self {
+            host,
+            origin,
+            user: user.to_owned(),
+        }
     }
 
     async fn op<R: DeserializeOwned>(
@@ -151,6 +160,62 @@ impl Home {
             )
             .await?;
         Ok(())
+    }
+
+    pub(crate) async fn prepare(
+        &self,
+        config: &HostingConfig,
+        path: &str,
+        page: &StarterPage,
+    ) -> Result<Prepared> {
+        let mut found = None;
+        for level in levels(path)? {
+            match self.mkdir(level).await {
+                Ok(()) => found = None,
+                Err(error) if error.key() == EXISTS => found = Some(level),
+                Err(error) => {
+                    if let Some(parent) = found {
+                        self.directory(parent).await?;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        if let Some(last) = found {
+            self.directory(last).await?;
+            return Ok(Prepared::Found);
+        }
+        if let Err(error) = self.place(config, path, page).await {
+            tracing::warn!(
+                user = self.user,
+                path,
+                error = error.key(),
+                params = ?error.params(),
+                "the first page could not be written into a new directory; the directory stays without it"
+            );
+        }
+        Ok(Prepared::Made)
+    }
+
+    async fn directory(&self, path: &str) -> Result<()> {
+        match self.list(path).await {
+            Ok(_) => Ok(()),
+            Err(error) if matches!(error.key(), OUTSIDE | MISSING | FAILED) => {
+                Err(KeelError::conflict(NOT_A_DIRECTORY).param("path", path))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn place(&self, config: &HostingConfig, dir: &str, page: &StarterPage) -> Result<()> {
+        let listing = self.list(dir).await?;
+        if listing.entries.iter().any(|entry| entry.name == page.name) {
+            return Ok(());
+        }
+        let staged = staged_name("page");
+        stage(config, &staged, &page.content).await?;
+        self.write(config, &format!("{dir}/{}", page.name), &staged)
+            .await
     }
 
     pub(crate) async fn rename(&self, from: &str, to: &str) -> Result<()> {
@@ -218,6 +283,17 @@ impl Home {
         let file = file.map_err(|error| transfer_error(&local, error))?;
         Ok(Download::new(filename(path), OCTET_STREAM, body(file)))
     }
+}
+
+fn levels(path: &str) -> Result<Vec<&str>> {
+    if path.split('/').any(|name| matches!(name, "" | "." | "..")) {
+        return Err(KeelError::forbidden(OUTSIDE).param("path", path));
+    }
+    Ok(path
+        .match_indices('/')
+        .map(|(end, _)| &path[..end])
+        .chain([path])
+        .collect())
 }
 
 pub(crate) fn staged_name(kind: &str) -> String {
@@ -340,6 +416,15 @@ mod tests {
         assert_eq!(denied.params()["detail"], "Permission denied");
         let other = Blame::path("x").remap(KeelError::unavailable("host.error.unreachable"));
         assert_eq!(other.key(), "host.error.unreachable");
+    }
+
+    #[test]
+    fn the_levels_of_a_path_go_from_the_home_down_and_never_leave_it() {
+        assert_eq!(levels("a").unwrap(), ["a"]);
+        assert_eq!(levels("a/b.c/d").unwrap(), ["a", "a/b.c", "a/b.c/d"]);
+        for bad in ["", "/a", "a/", "a//b", ".", "a/../b", ".."] {
+            assert_eq!(levels(bad).unwrap_err().key(), OUTSIDE, "{bad}");
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@ use keel::sdk::serde_json;
 use keel_host::api::Origin;
 
 use crate::functions::{Pick, apply_after_commit, load};
-use crate::host::{Effects, Turn};
+use crate::host::{Effects, Files, Turn, lacks_root};
 use crate::{FEATURE, PRODUCT, overrides, site};
 
 pub(crate) const VIEW: &str = "hosting.site.config-editor";
@@ -92,18 +92,19 @@ pub(crate) fn set(turn: Turn) -> FunctionDef {
                 let tx = call.tx()?;
                 let current = load(tx, &params.id).await?;
                 let now = call.require::<dyn Clock>()?.now();
+                let lacking = lacks_root(&current);
                 site::ActiveModel {
                     id: Set(current.id.clone()),
                     server_config: Set(params.server.clone()),
                     pool_config: Set(params.pool.clone()),
                     state: Set(site::STATE_PENDING.to_owned()),
-                    error: Set(None),
+                    error: Set(current.error.filter(|_| lacking)),
                     updated_at: Set(now),
                     ..Default::default()
                 }
                 .update(tx)
                 .await?;
-                apply_after_commit(&call, &turn, vec![current.id])?;
+                apply_after_commit(&call, &turn, vec![current.id], Files::Keep)?;
                 Ok(params.clone())
             }
         })

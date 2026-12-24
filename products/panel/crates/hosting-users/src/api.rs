@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use keel::prelude::*;
+use keel_host::api::Origin;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostingUser {
@@ -15,6 +16,31 @@ pub trait HostingUsers: Send + Sync {
     async fn get(&self, db: &Db, id: &Id) -> Result<Option<HostingUser>>;
     async fn named(&self, db: &Db, name: &str) -> Result<Option<HostingUser>>;
     async fn sole(&self, db: &Db, scope: &AccountScope) -> Result<Option<HostingUser>>;
+}
+
+pub const NOT_A_DIRECTORY: &str = "hosting.file.error.not_directory";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StarterPage {
+    pub name: &'static str,
+    pub content: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prepared {
+    Made,
+    Found,
+}
+
+#[async_trait]
+pub trait HostingHomes: Send + Sync {
+    async fn prepare(
+        &self,
+        origin: Origin,
+        user: &str,
+        path: &str,
+        page: &StarterPage,
+    ) -> Result<Prepared>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

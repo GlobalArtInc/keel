@@ -63,8 +63,10 @@ shift
 shift 3
 op=$1
 shift
+if [ -f "ROOT/full-$op" ]; then echo "$1: No space left on device" >&2; exit 1; fi
 case $op in
   list)
+    [ -d "$1" ] || { echo "$1: Not a directory" >&2; exit 1; }
     printf '{"entries":['
     sep=
     for entry in "$1"/*; do
@@ -75,7 +77,10 @@ case $op in
     done
     printf '],"truncated":false}'
     ;;
-  mkdir) mkdir "$1" ;;
+  mkdir)
+    if [ -e "$1" ] || [ -L "$1" ]; then echo "$1 already exists" >&2; exit 4; fi
+    mkdir -m 755 "$1"
+    ;;
   rename) if [ -e "$2" ]; then echo "$2 already exists" >&2; exit 4; fi; mv "$1" "$2" ;;
   remove) rm -rf "$1" ;;
   chmod) chmod "$2" "$1" ;;
@@ -307,6 +312,15 @@ impl Site {
             fs::write(flag, "").expect("the flag of a silent tool");
         } else {
             fs::remove_file(flag).expect("the flag of a silent tool is removed");
+        }
+    }
+
+    pub(crate) fn fill(&self, op: &str, full: bool) {
+        let flag = self.path(&format!("full-{op}"));
+        if full {
+            fs::write(flag, "").expect("the flag of a full disk");
+        } else {
+            fs::remove_file(flag).expect("the flag of a full disk is removed");
         }
     }
 

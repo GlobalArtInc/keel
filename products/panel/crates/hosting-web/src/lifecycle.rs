@@ -9,7 +9,7 @@ use keel::sdk::system::AccountSource;
 use keel::types::AccountState;
 
 use crate::functions::{drop_rows, remove_after_commit};
-use crate::host::{Effects, Turn};
+use crate::host::{Effects, Files, Turn};
 use crate::limit::serialise;
 use crate::{service, site};
 
@@ -95,7 +95,7 @@ async fn switch<P>(call: &Call<P>, turn: &Turn, account: Id) -> Result<()> {
         return Ok(());
     }
     let effects = Effects::of(call, turn)?;
-    call.after_commit(move |ctx| async move { effects.apply(&ctx, &ids).await });
+    call.after_commit(move |ctx| async move { effects.apply(&ctx, &ids, Files::Keep).await });
     Ok(())
 }
 
@@ -114,7 +114,7 @@ pub(crate) fn later<P>(call: &Call<P>, turn: &Turn, account: Id) -> Result<()> {
         if ids.is_empty() {
             return Ok(());
         }
-        effects.apply(&ctx, &ids).await
+        effects.apply(&ctx, &ids, Files::Keep).await
     });
     Ok(())
 }
