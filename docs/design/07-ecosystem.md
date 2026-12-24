@@ -1219,8 +1219,9 @@ once, with the zone. A settle that fails, a refused check or the host unreachabl
 files in place and the next run repeats it. A server taken out of the index stops transferring at the
 reload that follows, so a deletion and a server whose link is gone, which the job treats as deleted,
 need no fresh secret: both only set `removing` in their transaction, and the pull refuses the server
-at once. A rotation renders the new secret after commit and the secondary takes it at its next sync,
-within a minute; transfers in between fail and are retried while both servers keep answering.
+at once. A rotation renders the new secret after commit and the secondary takes it with the answer to
+its waiting question, a second or two later, or at its next sync, within a minute; transfers in
+between fail and are retried while both servers keep answering.
 
 **Existing zones and the reapply.** `dns_zone.transfer_digest` holds the SHA-256 over the text of
 the two built-in templates `bind/zone.j2` and `bind/zone.conf.j2`, the `RNAME` in effect,
@@ -1287,8 +1288,8 @@ is `{ digest }` alone; `secret` is a `once` field. More than 10 000 zones answer
 before it parses (10 000 names of 253 characters come to less than 3 MiB).
 Every pull that is answered, with `{ digest }` alone too, makes one write, the bookkeeping of its own
 row: `seen_at`, now, and `behind`, the names the secondary reports behind, in one statement on its
-connection outside any transaction, with no event and no audit record, since a heartbeat once a
-minute is not a change of the configuration. `behind` comes from another installation: the schema
+connection outside any transaction, with no event and no audit record, since a heartbeat a few times
+a minute is not a change of the configuration. `behind` comes from another installation: the schema
 takes at most 100 names passing the `domain` check, and the handler, before it reads or writes
 anything, refuses more than 100 or a name that is not in lower case as a validation error on
 `behind` or `behind[i]` (`dns.secondary.error.behind`); a refused pull stamps nothing.
@@ -1297,6 +1298,28 @@ Every answer carries `panel` too, `{ digest }` alone included, so the name reach
 without a new digest: the host of the primary's own `auth.shell_url` (`keel-panel.globalart.hu`), in
 lower case, a domain or an IP literal of at most 253 characters, and no `panel` while the setting is
 unset or holds no such host. It is a name to show and nothing else: no one follows it.
+
+**The question that waits.** The primary cannot push, since the secondary may stand behind NAT, so the
+secondary holds a question open. With `wait`, 1 to 25 seconds (`422`), and the digest it holds, the
+pull answers `{ digest }` not at once but as soon as the digest changes, with the whole list, or after
+`wait` seconds; with another digest, or with none, it answers at once, and `wait` beside `records`
+means nothing. What answers it is a wake-up in the process, given after the commit of everything the
+list or the key is read from: a zone published, whatever the outcome (a creation, an edit, a change of
+records, a resumed account, a reapply), zones removed, zones of an account suspended, a server created,
+edited, rotated or removed, and every settle of the tick. The state of the wake-up is taken before the
+digest is read, so a change in between is not lost; a wake-up nothing gives, a row changed by hand,
+costs waiting until `wait` ends, since the list is read once more then. After a wake-up the pull
+gathers for 300 ms and reads once, so an import of a thousand zones is not a thousand answers. An
+edited zone answers once, when it is published again, and not at its commit, when its serial is still
+unknown.
+
+While it waits the pull holds no connection of the pool, no transaction, no secret and no list, only
+the digest and the panel it will answer with. One question of a link waits at a time: a newer one
+answers the older with the unchanged digest at once, so the questions waiting are never more than the
+links. A question whose server was removed or whose link is gone when it is woken, or when its time
+ends, answers `404 dns.secondary.error.unknown` and no key. `seen_at` is written when the question
+comes and when it is answered, `behind` only when it comes, so a question does not undo what a later
+pull reported; one released by a newer question or by the stop of the module writes nothing more.
 
 With `records { zone, page, pageSize }` the pull reads one page of the records of one zone and does
 nothing else: no stamp, no digest, no key and no list; no table of `dns` changes, and the link's
@@ -1405,6 +1428,23 @@ it. A name gone from the answer, deleted, suspended or of an account gone on the
 replica: the primary is the authority on its list, and an answer with fewer zones, even with none, is
 followed.
 
+**The change at once.** Beside the job a worker of the module keeps one question open per linked
+primary: the pull with `wait` 20 and a client timeout of 30 seconds, whose answer takes the same way
+through `dns.primary.apply` and is followed by the same render of the replicas, so a zone created or
+removed on the primary reaches the configuration of the secondary in one to three seconds. The job
+stays what it was, the safety net that measures the copies, retries and records why a primary fails:
+the worker stamps `synced_at` and never a failure. The two at once are harmless, the write carrying
+the digest its answer was asked with. Between two questions passes at least a second; after a failure
+5 seconds, doubling to a minute, with up to a fifth more at random. Every five seconds the worker
+compares its questions with the linked primaries, so a primary linked or deleted, a link gone and a
+license that lapses start and end a question without a restart; the stop of the module ends them all.
+
+A primary that stops releases the questions it holds when its modules stop, which is after its
+listener has drained. Until then a waiting question counts as an open request, so the stop of a
+primary with a linked secondary may take up to the 5 seconds the listener gives open requests, after
+which the connection is cut and the secondary asks again as after any failure. This is accepted: the
+drain of the listener is not told to modules.
+
 **The records of a received zone.** `dns.replica.records` reads one page from the primary of the
 replica: a read on the pool, outside any transaction, through `PeerLinks::link` and `keel-client`
 with the 10 s and the one attempt of the sync, its answer cut at 4 MiB before it is parsed (200 rows
@@ -1427,7 +1467,10 @@ the two names of an `SOA` goes, a lone `.` staying. The texts of the page, where
 primary and here, the last change and why no row shows, are written by `notes` and `heading` of
 `replica.rs` and reach the screen with `Page.notes` and `Page.heading`.
 
-**Versions in a pair.** Every new field is optional both ways. An older primary ignores `records` and
+**Versions in a pair.** Every new field is optional both ways. An older primary ignores `wait` and
+answers `{ digest }` at once: after three such answers in a row, each in less than half of the wait,
+the worker leaves that primary to the job for ten minutes and then tries again. A primary that
+refuses the member `wait` is left to the job for an hour. An older secondary sends no `wait` and is answered at once. An older primary ignores `records` and
 answers the pull as before; since the call carries the digest and `behind` of the sync, it answers
 `{ digest }` and stamps what it already had, and the missing `records` reads "an older Keel". An older
 primary sends no `panel`, so its primaries show their `label`. An older secondary never asks for

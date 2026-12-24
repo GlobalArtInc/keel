@@ -12,8 +12,8 @@ use keel_testkit::{Answer, Builder, Harness, Reply, TestHttp, Who, tokio};
 use keel_system::cron::api::Outcome;
 
 use crate::support::{
-    LIST as SECONDARIES, NAMESERVER, Site, create, data, dns, eventually, job_ends, peered, rows,
-    run_job, run_poll, serving_as, state_becomes,
+    LIST as SECONDARIES, NAMESERVER, Site, create, data, dns, eventually, follow, job_ends, peered,
+    rows, run_job, run_poll, serving_as, state_becomes,
 };
 
 const TICK: &str = "dns.secondary.tick";
@@ -97,6 +97,7 @@ impl Primary {
 
     pub(crate) async fn pair_by(&self, code: &str, remote: Builder) -> Remote {
         let harness = remote.boot().await;
+        follow(&harness, false);
         let before = rows(&self.harness, "SELECT id FROM peer_product").await;
         let created = harness
             .call(

@@ -21,3 +21,4 @@ minijinja = { workspace = true, optional = true }
 proptest = { workspace = true, optional = true }
 rand = { workspace = true }
 sha2 = { workspace = true }
+tracing = { workspace = true }

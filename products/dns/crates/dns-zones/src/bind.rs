@@ -20,6 +20,7 @@ use crate::api::{RecordLine, ZoneRecords};
 use crate::config::DnsConfig;
 use crate::primary::{self, Source};
 use crate::provider::DnsProvider;
+use crate::questions::Questions;
 use crate::secondary::{self, Server};
 use crate::settings::NsSettings;
 use crate::soa;
@@ -125,6 +126,7 @@ enum Cause {
 pub(crate) struct BindProvider {
     attached: OnceLock<Attached>,
     turn: Mutex<()>,
+    questions: Questions,
 }
 
 impl BindProvider {
@@ -145,6 +147,10 @@ impl BindProvider {
         self.attached
             .get()
             .ok_or_else(|| KeelError::unavailable(NOT_STARTED))
+    }
+
+    pub(crate) fn questions(&self) -> &Questions {
+        &self.questions
     }
 
     pub(crate) fn links(&self) -> Result<Option<&dyn PeerLinks>> {
@@ -276,6 +282,12 @@ impl BindProvider {
     }
 
     async fn settle_as(&self, db: &Db, origin: Origin) -> Result<()> {
+        let settled = self.settle_in_turn(db, origin).await;
+        self.questions.changed();
+        settled
+    }
+
+    async fn settle_in_turn(&self, db: &Db, origin: Origin) -> Result<()> {
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin);
@@ -283,6 +295,18 @@ impl BindProvider {
     }
 
     async fn publish_zone(
+        &self,
+        db: &Db,
+        origin: Origin,
+        zone: &str,
+        cause: Cause,
+    ) -> Result<Reapplied> {
+        let published = self.publish_in_turn(db, origin, zone, cause).await;
+        self.questions.changed();
+        published
+    }
+
+    async fn publish_in_turn(
         &self,
         db: &Db,
         origin: Origin,
@@ -381,6 +405,7 @@ impl DnsProvider for BindProvider {
     }
 
     async fn remove(&self, ctx: &AfterContext, zones: &[zone::Model]) -> Result<()> {
+        self.questions.changed();
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin(ctx));
@@ -397,6 +422,7 @@ impl DnsProvider for BindProvider {
     }
 
     async fn reindex(&self, ctx: &AfterContext) -> Result<()> {
+        self.questions.changed();
         let _turn = self.turn.lock().await;
         let attached = self.attached()?;
         let host = attached.host.on(origin(ctx));

@@ -11,6 +11,8 @@ use keel::sdk::sea_orm::{
     QueryOrder, Set, Statement,
 };
 use keel::sdk::system::{Features, ListedLink, PeerLinks, SecretCipher, Texts};
+use keel::sdk::tokio::sync::watch;
+use keel::sdk::tokio::time::Instant;
 use keel::sdk::{serde_json, tokio};
 use keel::types::{Check, Scope, Via};
 use sha2::{Digest, Sha256};
@@ -18,6 +20,7 @@ use sha2::{Digest, Sha256};
 use crate::api::RecordLine;
 use crate::bind::BindProvider;
 use crate::config::DnsConfig;
+use crate::questions::Woken;
 use crate::transfer::{KeyName, Transfers};
 use crate::tsig::{ALGORITHM, TsigSecret, hex};
 use crate::{PRODUCT, replica, zone};
@@ -41,6 +44,7 @@ const REMOVING: &str = "removing";
 const MAX_ADDRESSES: usize = 8;
 const MAX_ZONES: usize = 10_000;
 pub(crate) const MAX_BEHIND: usize = 100;
+pub(crate) const WAIT_MAX: u32 = 25;
 const MAX_OPTIONS: u32 = 100;
 const TTL_MIN: u32 = 60;
 const TTL_MAX: u32 = 86_400;
@@ -86,6 +90,7 @@ const PULLED: &str = "SELECT s.id, s.key_enc, \
      LIMIT $2) z) AS zones \
      FROM dns_secondary s WHERE s.peer_id = $1 AND s.state = 'active'";
 const STAMP: &str = "UPDATE dns_secondary SET seen_at = $2, behind = $3 WHERE id = $1";
+const SEEN: &str = "UPDATE dns_secondary SET seen_at = $2 WHERE id = $1";
 const TAKE_INVITE: &str = "DELETE FROM dns_secondary_invite WHERE code_id = $1 RETURNING id";
 const DROP_INVITES: &str = "DELETE FROM dns_secondary_invite WHERE used_by = $1 OR code_id = $2";
 const PRUNE_INVITES: &str = "DELETE FROM dns_secondary_invite WHERE id = ANY($1)";
@@ -332,6 +337,9 @@ struct PullRequest {
     behind: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     records: Option<PullRecords>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = WAIT_MAX))]
+    wait: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -399,6 +407,42 @@ struct PulledKey {
 struct PulledZone {
     name: String,
     serial: Option<i64>,
+}
+
+struct Current {
+    id: String,
+    key: KeyName,
+    secret: TsigSecret,
+    zones: Vec<(String, Option<i64>)>,
+    digest: String,
+}
+
+impl Current {
+    fn into_digest(self) -> String {
+        self.digest
+    }
+
+    fn answer(self, held: Option<&str>, panel: Option<String>) -> Pulled {
+        if held == Some(self.digest.as_str()) {
+            return unchanged(self.digest, panel);
+        }
+        Pulled {
+            digest: Some(self.digest),
+            key: Some(PulledKey {
+                name: self.key.as_str().to_owned(),
+                algorithm: ALGORITHM.to_owned(),
+                secret: self.secret.text(),
+            }),
+            zones: Some(
+                self.zones
+                    .into_iter()
+                    .map(|(name, serial)| PulledZone { name, serial })
+                    .collect(),
+            ),
+            records: None,
+            panel,
+        }
+    }
 }
 
 struct Listing;
@@ -928,10 +972,89 @@ async fn pulled(call: &Call<PullRequest>, bind: &BindProvider) -> Result<Pulled>
             panel: own_panel(call).await?,
         });
     }
-    listed_to(call, link, behind).await
+    listed_to(call, bind, link, behind).await
 }
 
-async fn listed_to(call: &Call<PullRequest>, link: Id, behind: Vec<String>) -> Result<Pulled> {
+async fn listed_to(
+    call: &Call<PullRequest>,
+    bind: &BindProvider,
+    link: Id,
+    behind: Vec<String>,
+) -> Result<Pulled> {
+    let changes = bind.questions().changes();
+    let current = current(call, link).await?;
+    let now = call.require::<dyn Clock>()?.now();
+    stamp(call.db(), &current.id, now, behind).await?;
+    let panel = own_panel(call).await?;
+    let params = call.params();
+    match params.wait {
+        Some(wait) if params.digest.as_ref() == Some(&current.digest) => {
+            let held = Held {
+                digest: current.into_digest(),
+                panel,
+                until: Instant::now() + Duration::from_secs(u64::from(wait.min(WAIT_MAX))),
+            };
+            answered_later(call, bind, link, held, changes).await
+        }
+        _ => Ok(current.answer(params.digest.as_deref(), panel)),
+    }
+}
+
+struct Held {
+    digest: String,
+    panel: Option<String>,
+    until: Instant,
+}
+
+async fn answered_later(
+    call: &Call<PullRequest>,
+    bind: &BindProvider,
+    link: Id,
+    held: Held,
+    mut changes: watch::Receiver<u64>,
+) -> Result<Pulled> {
+    let mut question = bind.questions().enter(link);
+    loop {
+        let woken = question.woken(&mut changes, held.until).await;
+        if woken == Woken::Released {
+            return Ok(unchanged(held.digest, held.panel));
+        }
+        if !still_linked(call, link).await? {
+            return Err(KeelError::not_found(ERROR_UNKNOWN));
+        }
+        let current = current(call, link).await?;
+        if woken == Woken::Changed && current.digest == held.digest {
+            continue;
+        }
+        let now = call.require::<dyn Clock>()?.now();
+        seen(call.db(), &current.id, now).await?;
+        let panel = own_panel(call).await?;
+        return Ok(current.answer(Some(&held.digest), panel));
+    }
+}
+
+async fn still_linked(call: &Call<PullRequest>, link: Id) -> Result<bool> {
+    let Ok(links) = call.require::<dyn PeerLinks>() else {
+        return Ok(false);
+    };
+    Ok(links
+        .listed(call.db())
+        .await?
+        .iter()
+        .any(|listed| listed.id == link))
+}
+
+fn unchanged(digest: String, panel: Option<String>) -> Pulled {
+    Pulled {
+        digest: Some(digest),
+        key: None,
+        zones: None,
+        records: None,
+        panel,
+    }
+}
+
+async fn current(call: &Call<PullRequest>, link: Id) -> Result<Current> {
     let limit = i64::try_from(MAX_ZONES + 1).unwrap_or(i64::MAX);
     let found = call
         .db()
@@ -956,33 +1079,12 @@ async fn listed_to(call: &Call<PullRequest>, link: Id, behind: Vec<String>) -> R
     let cipher = call.require::<dyn SecretCipher>()?;
     let secret = TsigSecret::open(cipher.as_ref(), &sealed, &id)?;
     let digest = digest(&key, &secret, &zones);
-    let now = call.require::<dyn Clock>()?.now();
-    stamp(call.db(), &id, now, behind).await?;
-    let panel = own_panel(call).await?;
-    if call.params().digest.as_deref() == Some(digest.as_str()) {
-        return Ok(Pulled {
-            digest: Some(digest),
-            key: None,
-            zones: None,
-            records: None,
-            panel,
-        });
-    }
-    Ok(Pulled {
-        digest: Some(digest),
-        key: Some(PulledKey {
-            name: key.as_str().to_owned(),
-            algorithm: ALGORITHM.to_owned(),
-            secret: secret.text(),
-        }),
-        zones: Some(
-            zones
-                .into_iter()
-                .map(|(name, serial)| PulledZone { name, serial })
-                .collect(),
-        ),
-        records: None,
-        panel,
+    Ok(Current {
+        id,
+        key,
+        secret,
+        zones,
+        digest,
     })
 }
 
@@ -1654,6 +1756,16 @@ async fn stamp(db: &Db, id: &str, now: DateTime<Utc>, behind: Vec<String>) -> Re
         DbBackend::Postgres,
         STAMP,
         [id.into(), now.into(), behind.into()],
+    ))
+    .await?;
+    Ok(())
+}
+
+async fn seen(db: &Db, id: &str, now: DateTime<Utc>) -> Result<()> {
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        SEEN,
+        [id.into(), now.into()],
     ))
     .await?;
     Ok(())

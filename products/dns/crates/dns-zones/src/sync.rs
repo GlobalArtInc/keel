@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use keel::client::{ANSWER_LIMIT, Client, Credential, Error};
+use keel::client::{ANSWER_LIMIT, Answer as Answered, Client, Credential, Error, Refusal};
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::futures::{StreamExt, stream};
@@ -35,6 +35,7 @@ const ERROR_UNREACHABLE: &str = "dns.primary.error.unreachable";
 pub(crate) const ERROR_REFUSED: &str = "dns.primary.error.refused";
 const ERROR_CLIENT: &str = "dns.primary.error.client";
 const NOT_FOUND: &str = "keel.error.not_found";
+const WAIT_FIELD: &str = "wait";
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const PARALLEL: usize = 4;
@@ -44,7 +45,7 @@ const SERIAL_MAX: i64 = u32::MAX as i64;
 const VALUE_CAP: usize = 256;
 const KEY_CAP: usize = 100;
 pub(crate) const TIMED_OUT: &str = "the primary did not answer in time";
-const NO_ADDRESS: &str = "the link has no address";
+pub(crate) const NO_ADDRESS: &str = "the link has no address";
 const STAMP_SYNCED: &str = "UPDATE dns_primary SET synced_at = $2, failed_at = NULL, \
      error = CASE WHEN failed_at IS NULL THEN error END, \
      error_params = CASE WHEN failed_at IS NULL THEN error_params END WHERE id = $1";
@@ -88,6 +89,14 @@ pub(crate) enum Fetched {
     Failed(KeelError),
 }
 
+pub(crate) enum Waited {
+    Fetched(Fetched),
+    Refused,
+}
+
+type Called =
+    std::result::Result<std::result::Result<Answered<Wire>, Error>, tokio::time::error::Elapsed>;
+
 pub(crate) struct Applier {
     caller: Arc<dyn Caller>,
     principal: Principal,
@@ -103,7 +112,7 @@ impl Applier {
         }
     }
 
-    async fn apply(&self, params: &PrimaryApply) -> Result<()> {
+    pub(crate) async fn apply(&self, params: &PrimaryApply) -> Result<()> {
         self.caller
             .call(
                 self.principal.clone(),
@@ -284,11 +293,44 @@ pub(crate) async fn fetch(link: &PeerLink, digest: Option<&str>, behind: &[Strin
         Ok(client) => client,
         Err(error) => return Fetched::Failed(error),
     };
+    let params = asked_with(digest, behind);
+    let called = tokio::time::timeout(TIMEOUT, client.call::<Wire>(PULL, params).send()).await;
+    fetched(&client, called, digest)
+}
+
+pub(crate) async fn fetch_later(
+    link: &PeerLink,
+    digest: Option<&str>,
+    behind: &[String],
+    wait: u32,
+) -> Waited {
+    let limit = Duration::from_secs(u64::from(wait)) + TIMEOUT;
+    let client = match client_for(link, ANSWER_LIMIT, limit) {
+        Ok(client) => client,
+        Err(error) => return Waited::Fetched(Fetched::Failed(error)),
+    };
+    let mut params = asked_with(digest, behind);
+    params[WAIT_FIELD] = json!(wait);
+    let called = tokio::time::timeout(limit, client.call::<Wire>(PULL, params).send()).await;
+    match &called {
+        Ok(Err(Error::Refused(refusal))) if refuses_wait(refusal) => Waited::Refused,
+        _ => Waited::Fetched(fetched(&client, called, digest)),
+    }
+}
+
+fn refuses_wait(refusal: &Refusal) -> bool {
+    refusal.code() == ErrorCode::Validation && refusal.field(WAIT_FIELD).is_some()
+}
+
+fn asked_with(digest: Option<&str>, behind: &[String]) -> Value {
     let mut params = json!({ "behind": behind });
     if let Some(digest) = digest {
         params["digest"] = json!(digest);
     }
-    let called = tokio::time::timeout(TIMEOUT, client.call::<Wire>(PULL, params).send()).await;
+    params
+}
+
+fn fetched(client: &Client, called: Called, digest: Option<&str>) -> Fetched {
     match called {
         Err(_) => Fetched::Failed(unreachable(client.base(), TIMED_OUT)),
         Ok(Err(Error::Refused(refusal))) if refusal.key() == UNKNOWN => {
@@ -326,38 +368,52 @@ pub(crate) async fn settle(
     now: DateTime<Utc>,
 ) -> Result<()> {
     let outcome = match fetched {
-        Fetched::Answer(Answer {
-            digest,
-            full: Some(full),
-            panel,
-        }) => applier.apply(&pulled(row, digest, full, panel)?).await,
-        Fetched::Answer(Answer {
-            full: None, panel, ..
-        }) => {
-            if row.panel != panel || primary::releasable(db, &row.id).await? {
-                applier
-                    .apply(&PrimaryApply {
-                        panel,
-                        ..change(row, Change::Judged)?
-                    })
-                    .await
-            } else {
-                Ok(())
-            }
-        }
+        Fetched::Answer(answer) => match to_apply(db, row, answer).await? {
+            Some(params) => applier.apply(&params).await,
+            None => Ok(()),
+        },
         Fetched::Failed(error) if error.key() == UNKNOWN && row.synced_at.is_none() => {
             Err(KeelError::with_key(ErrorCode::Peer, ERROR_NOT_ADDED))
         }
         Fetched::Failed(error) => Err(error),
     };
     match outcome {
-        Ok(()) => stamp(db, STAMP_SYNCED, &row.id, now, None).await,
+        Ok(()) => synced(db, &row.id, now).await,
         Err(error) if error.code() == ErrorCode::NotFound && error.key() == NOT_FOUND => Ok(()),
         Err(error) => {
             stamp(db, STAMP_FAILED, &row.id, now, Some(stored_of(&error))).await?;
             Err(error)
         }
     }
+}
+
+pub(crate) async fn to_apply(
+    db: &Db,
+    row: &primary::row::Model,
+    answer: Answer,
+) -> Result<Option<PrimaryApply>> {
+    match answer {
+        Answer {
+            digest,
+            full: Some(full),
+            panel,
+        } => pulled(row, digest, full, panel).map(Some),
+        Answer {
+            full: None, panel, ..
+        } => {
+            if row.panel == panel && !primary::releasable(db, &row.id).await? {
+                return Ok(None);
+            }
+            Ok(Some(PrimaryApply {
+                panel,
+                ..change(row, Change::Judged)?
+            }))
+        }
+    }
+}
+
+pub(crate) async fn synced(db: &Db, id: &str, now: DateTime<Utc>) -> Result<()> {
+    stamp(db, STAMP_SYNCED, id, now, None).await
 }
 
 pub(crate) fn accept(
@@ -468,7 +524,7 @@ fn change(row: &primary::row::Model, change: Change) -> Result<PrimaryApply> {
     })
 }
 
-fn linked_of(row: &primary::row::Model) -> Result<Id> {
+pub(crate) fn linked_of(row: &primary::row::Model) -> Result<Id> {
     row.peer_id
         .as_deref()
         .and_then(|peer| peer.parse().ok())
@@ -480,10 +536,14 @@ fn client_of(link: &PeerLink) -> Result<Client> {
 }
 
 pub(crate) fn client_within(link: &PeerLink, answer_limit: usize) -> Result<Client> {
+    client_for(link, answer_limit, TIMEOUT)
+}
+
+fn client_for(link: &PeerLink, answer_limit: usize, timeout: Duration) -> Result<Client> {
     let credential = Credential::peer(link.token.expose()).map_err(invalid)?;
     Client::builder(&link.url)
         .credential(credential)
-        .timeout(TIMEOUT)
+        .timeout(timeout)
         .connect_timeout(CONNECT_TIMEOUT)
         .attempts(1)
         .answer_limit(answer_limit)

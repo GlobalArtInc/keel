@@ -5,7 +5,7 @@ use keel::sdk::sea_orm::ConnectionTrait;
 use keel::sdk::serde_json;
 use keel::types::ErrorCode;
 use keel_testkit::tokio::io::{AsyncReadExt, AsyncWriteExt};
-use keel_testkit::tokio::net::TcpListener;
+use keel_testkit::tokio::net::{TcpListener, TcpStream};
 use keel_testkit::tokio::time::{Duration as Wait, timeout};
 use keel_testkit::{Answer, Harness, Reply, Who, tokio};
 
@@ -450,79 +450,113 @@ async fn older(listener: &TcpListener, primary: &Primary) -> (Value, Value) {
     .await
 }
 
+pub(crate) async fn without_waiting(listener: &TcpListener, primary: &Primary) -> (Value, Value) {
+    let ask = |params: &mut Value| {
+        if let Some(params) = params.as_object_mut() {
+            params.remove("wait");
+        }
+    };
+    relay(listener, primary, ask, |_| {}).await
+}
+
 async fn relay(
     listener: &TcpListener,
     primary: &Primary,
     ask: impl FnOnce(&mut Value),
     tell: impl FnOnce(&mut Value),
 ) -> (Value, Value) {
-    let (mut socket, _) = timeout(STUB_PATIENCE, listener.accept())
-        .await
-        .expect("the secondary calls the primary")
-        .expect("a connection");
-    let mut taken = Vec::new();
-    let mut buffer = [0_u8; 4096];
-    let end = loop {
-        let read = socket.read(&mut buffer).await.expect("the request");
-        assert_ne!(read, 0, "the request ended early");
-        taken.extend_from_slice(&buffer[..read]);
-        if let Some(at) = taken.windows(4).position(|window| window == b"\r\n\r\n") {
-            break at + 4;
-        }
-    };
-    let head = String::from_utf8(taken[..end].to_vec()).expect("a text head");
-    let mut lines = head.lines();
-    let path = lines
-        .next()
-        .and_then(|line| line.split(' ').nth(1))
-        .expect("a path")
-        .to_owned();
-    let header = |name: &str| {
-        head.lines().find_map(|line| {
-            let (key, value) = line.split_once(':')?;
-            key.eq_ignore_ascii_case(name)
-                .then(|| value.trim().to_owned())
-        })
-    };
-    let length: usize = header("content-length")
-        .expect("a sized body")
-        .parse()
-        .expect("a length");
-    while taken.len() < end + length {
-        let read = socket.read(&mut buffer).await.expect("the body");
-        assert_ne!(read, 0, "the body ended early");
-        taken.extend_from_slice(&buffer[..read]);
-    }
-    let sent: Value = serde_json::from_slice(&taken[end..end + length]).expect("a JSON body");
-    let mut forwarded = sent.clone();
+    let taken = Taken::next(listener).await;
+    let mut forwarded = taken.sent.clone();
     ask(&mut forwarded);
-    let bearer = header("authorization").expect("a credential");
-    let answer = primary
-        .http
-        .request(
-            "POST",
-            &path,
-            &[
-                ("authorization", bearer.as_str()),
-                ("content-type", "application/json"),
-            ],
-            Some(&forwarded.to_string()),
-        )
-        .await;
+    let answer = taken.forward(primary, &forwarded).await;
     let mut body = answer.json();
     tell(&mut body["data"]);
-    let text = body.to_string();
-    let reply = format!(
-        "HTTP/1.1 {} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
-        answer.status,
-        text.len()
-    );
-    socket
-        .write_all(reply.as_bytes())
-        .await
-        .expect("the answer");
-    socket.shutdown().await.expect("the end");
+    let sent = taken.sent.clone();
+    taken.reply(answer.status, &body).await;
     (sent, body["data"].clone())
+}
+
+pub(crate) struct Taken {
+    socket: TcpStream,
+    path: String,
+    bearer: String,
+    pub(crate) sent: Value,
+}
+
+impl Taken {
+    pub(crate) async fn next(listener: &TcpListener) -> Self {
+        let (mut socket, _) = timeout(STUB_PATIENCE, listener.accept())
+            .await
+            .expect("the secondary calls the primary")
+            .expect("a connection");
+        let mut taken = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        let end = loop {
+            let read = socket.read(&mut buffer).await.expect("the request");
+            assert_ne!(read, 0, "the request ended early");
+            taken.extend_from_slice(&buffer[..read]);
+            if let Some(at) = taken.windows(4).position(|window| window == b"\r\n\r\n") {
+                break at + 4;
+            }
+        };
+        let head = String::from_utf8(taken[..end].to_vec()).expect("a text head");
+        let path = head
+            .lines()
+            .next()
+            .and_then(|line| line.split(' ').nth(1))
+            .expect("a path")
+            .to_owned();
+        let header = |name: &str| {
+            head.lines().find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.eq_ignore_ascii_case(name)
+                    .then(|| value.trim().to_owned())
+            })
+        };
+        let length: usize = header("content-length")
+            .expect("a sized body")
+            .parse()
+            .expect("a length");
+        while taken.len() < end + length {
+            let read = socket.read(&mut buffer).await.expect("the body");
+            assert_ne!(read, 0, "the body ended early");
+            taken.extend_from_slice(&buffer[..read]);
+        }
+        Self {
+            socket,
+            path,
+            bearer: header("authorization").expect("a credential"),
+            sent: serde_json::from_slice(&taken[end..end + length]).expect("a JSON body"),
+        }
+    }
+
+    pub(crate) async fn forward(&self, primary: &Primary, params: &Value) -> Answer {
+        primary
+            .http
+            .request(
+                "POST",
+                &self.path,
+                &[
+                    ("authorization", self.bearer.as_str()),
+                    ("content-type", "application/json"),
+                ],
+                Some(&params.to_string()),
+            )
+            .await
+    }
+
+    pub(crate) async fn reply(mut self, status: u16, body: &Value) {
+        let text = body.to_string();
+        let reply = format!(
+            "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+            text.len()
+        );
+        self.socket
+            .write_all(reply.as_bytes())
+            .await
+            .expect("the answer");
+        self.socket.shutdown().await.expect("the end");
+    }
 }
 
 #[tokio::test]
@@ -723,7 +757,7 @@ async fn the_panel_of_the_primary_replaces_the_label_once_sent() {
     copy.finish().await;
 }
 
-async fn relayed_to(copy: &Copy) -> TcpListener {
+pub(crate) async fn relayed_to(copy: &Copy) -> TcpListener {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let port = listener.local_addr().expect("an address").port();
     execute(

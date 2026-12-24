@@ -10,7 +10,7 @@ use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 
 use crate::secondary::{Primary, Remote, carried, count, field_error, plain, problems, secret_of};
 use crate::support::{
-    Site, composed, create, data, eventually, job_ends, peered, rows, run_job, serving_as,
+    Site, composed, create, data, eventually, follow, job_ends, peered, rows, run_job, serving_as,
     state_becomes,
 };
 
@@ -50,6 +50,7 @@ impl Join {
             .module(&keel_system::settings::MODULE)
             .boot()
             .await;
+        follow(&secondary, false);
         data(
             &secondary
                 .call(

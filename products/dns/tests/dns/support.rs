@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel_dns_zones::api::Following;
 use keel_system::cron::ERROR_RUNNING;
 use keel_system::cron::api::{Outcome, Scheduler};
 use keel_system::notify::POLL_JOB;
@@ -253,6 +254,17 @@ pub(crate) fn peered(builder: Builder) -> Builder {
         .module(&keel_system::audit::MODULE)
         .module(&keel_system::webhooks::MODULE)
         .module(&keel_system::peers::MODULE)
+}
+
+pub(crate) fn follow(harness: &Harness, on: bool) {
+    let Some(following) = harness.registry().services().get::<Following>() else {
+        return;
+    };
+    if on {
+        following.resume();
+    } else {
+        following.pause();
+    }
 }
 
 pub(crate) fn data(reply: &Reply) -> &Value {

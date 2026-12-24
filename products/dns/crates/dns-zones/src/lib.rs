@@ -3,6 +3,7 @@ pub mod api;
 mod bind;
 mod changes;
 mod config;
+mod follow;
 mod functions;
 #[cfg(all(test, feature = "fuzz"))]
 mod fuzz;
@@ -13,6 +14,7 @@ mod listing;
 mod primary;
 mod problems;
 mod provider;
+mod questions;
 mod replica;
 mod report;
 mod secondary;
@@ -30,10 +32,12 @@ mod zone;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
-use keel::sdk::system::{AccountSource, Features, PeerLinks, SecretCipher, Texts};
+use keel::sdk::system::{
+    AccountSource, Caller, ContextExt, Features, PeerLinks, SecretCipher, Texts,
+};
 use keel_host::api::HostExecutor;
 
-use api::{ZoneHeads, ZoneRecords, Zones};
+use api::{Following, ZoneHeads, ZoneRecords, Zones};
 use bind::{BindProvider, Seams};
 use changes::ZoneChanges;
 use config::{DnsConfig, SECTION};
@@ -81,17 +85,22 @@ fn init(r: &mut Registrar) -> Result<()> {
     let replica_created = Arc::clone(&bind);
     let replica_deleted = Arc::clone(&bind);
     let watched = Arc::clone(&bind);
+    let followed = Arc::clone(&bind);
+    let stopped = Arc::clone(&bind);
+    let following = Arc::new(Following::default());
     let settings_read = Arc::clone(&bind);
     let settings_edited = Arc::clone(&bind);
     let changes = ZoneChanges::new(Arc::clone(&bind));
     r.require::<dyn HostExecutor>()
         .require::<dyn AccountSource>()
+        .require::<dyn Caller>()
         .require::<dyn SecretCipher>()
         .require::<dyn Texts>()
         .require::<dyn SettingsSource>()
         .provide::<dyn DnsProvider>(bind)
         .provide::<dyn Zones>(Arc::new(changes))
         .provide::<dyn ZoneHeads>(Arc::new(listing::Heads))
+        .provide::<Following>(Arc::clone(&following))
         .function(functions::list())
         .function(listing::browse())
         .function(functions::get())
@@ -207,6 +216,15 @@ fn init(r: &mut Registrar) -> Result<()> {
                 clock: ctx.require::<dyn Clock>()?,
                 settings: ctx.require::<dyn SettingsSource>()?,
             });
+            Ok(())
+        })
+        .ready(move |ctx| async move {
+            let caller = ctx.require::<dyn Caller>()?;
+            ctx.spawn(follow::run(followed, following, ctx.db(), caller));
+            Ok(())
+        })
+        .stop(move || async move {
+            stopped.questions().close();
             Ok(())
         });
     for source in problems::health(&watched) {

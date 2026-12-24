@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use keel::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +32,26 @@ pub trait Zones: Send + Sync {
     async fn publish(&self, ctx: &AfterContext, zone: &Id) -> Result<()>;
 
     async fn nameservers(&self, db: &Db) -> Result<Vec<String>>;
+}
+
+#[doc(hidden)]
+#[derive(Debug, Default)]
+pub struct Following {
+    paused: AtomicBool,
+}
+
+impl Following {
+    pub fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+    }
+
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
 }
 
 pub const TYPE_HUES: [(&str, u8); 9] = [

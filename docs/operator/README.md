@@ -180,8 +180,9 @@ runuser -u keel -- keel ctl dns.primary.add url=https://<primary>:1500 code=<cod
 An installation of 0.6.0 or older on either side does not know these calls; pair it with
 `dns.secondary.pair_code`, `peer.create`, `dns.secondary.create` and `dns.primary.create`.
 
-The secondary copies the list of zones every minute, so the zones appear in DNS, Zones, with the
-address of the primary's panel in the column Source, within about a minute and `dig @<secondary> <zone> SOA +norecurse` answers with the
+The secondary learns of a new zone within seconds, or within a minute when the primary runs an older
+version. The zones then appear in DNS, Zones, with the address of the primary's panel in the column
+Source, and `dig @<secondary> <zone> SOA +norecurse` answers with the
 flag `aa` and the serial of the primary. At your registrar, set the name servers of each domain to
 the primary's name and the secondary's, with glue records when the names lie inside the domain.
 

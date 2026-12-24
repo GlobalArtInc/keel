@@ -16,5 +16,6 @@ mod support;
 mod svc;
 mod templates;
 mod transfer;
+mod waiting;
 mod widget;
 mod zones;
