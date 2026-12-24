@@ -2,11 +2,11 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use keel::prelude::*;
-use keel::sdk::chrono::{Days, Duration};
+use keel::sdk::chrono::{DateTime, Days, Duration, Utc};
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel::sdk::serde_json;
 use keel::sdk::system::{Features, SecretCipher};
-use keel::types::ErrorCode;
+use keel::types::{ErrorCode, Via};
 use keel_testkit::license::Issuer;
 use keel_testkit::{Answer, Builder, Harness, Reply, TestHttp, Who, tokio};
 
@@ -27,6 +27,11 @@ const DELETE: &str = "dns.secondary.delete";
 const PULL: &str = "dns.secondary.pull";
 const EDIT: &str = "dns.secondary.edit";
 const PEERS: &str = "dns.secondary.peers";
+const ADD: &str = "dns.secondary.add";
+const ADOPT: &str = "dns.secondary.adopt";
+const UNADDRESSED: &str = "dns.secondary.unaddressed";
+const LINK_URL: &str = "https://198.51.100.9:8443";
+const LINK_ADDRESS: &str = "198.51.100.9";
 const FEATURE: &str = "dns.secondary";
 const PEER_CREATE: &str = "peer.create";
 const PEER_DELETE: &str = "peer.delete";
@@ -65,17 +70,34 @@ impl Primary {
     }
 
     pub(crate) async fn pair(&self) -> Remote {
-        self.pair_with(peered(
-            Harness::new()
-                .module(&keel_system::cron::MODULE)
-                .module(&keel_system::notify::MODULE),
-        ))
-        .await
+        self.pair_with(plain()).await
     }
 
     pub(crate) async fn pair_with(&self, remote: Builder) -> Remote {
         let issued = self.harness.call(Who::Admin, PAIR_CODE, json!({})).await;
         let code = data(&issued)["code"].as_str().expect("a code").to_owned();
+        self.pair_by(&code, remote).await
+    }
+
+    pub(crate) async fn invite(&self) -> String {
+        let added = self.harness.call(Who::Admin, ADD, json!({})).await;
+        data(&added)["code"].as_str().expect("a code").to_owned()
+    }
+
+    async fn invited(&self) -> Remote {
+        let code = self.invite().await;
+        self.pair_by(&code, plain()).await
+    }
+
+    async fn point(&self, remote: &Remote, url: &str) {
+        self.execute(&format!(
+            "UPDATE peer_product SET url = '{url}' WHERE id = '{}'",
+            remote.link
+        ))
+        .await;
+    }
+
+    pub(crate) async fn pair_by(&self, code: &str, remote: Builder) -> Remote {
         let harness = remote.boot().await;
         let before = rows(&self.harness, "SELECT id FROM peer_product").await;
         let created = harness
@@ -189,6 +211,35 @@ impl Primary {
         }
         self.harness.finish().await;
     }
+}
+
+pub(crate) fn plain() -> Builder {
+    peered(
+        Harness::new()
+            .module(&keel_system::cron::MODULE)
+            .module(&keel_system::notify::MODULE),
+    )
+}
+
+pub(crate) async fn problems(harness: &Harness, key: &str) -> Vec<Value> {
+    run_poll(harness).await;
+    rows(
+        harness,
+        &format!(
+            "SELECT params_json::text FROM notify_problem \
+             WHERE key = '{key}' AND cleared_at IS NULL ORDER BY subject"
+        ),
+    )
+    .await
+    .iter()
+    .map(|row| serde_json::from_str(row).expect("a problem"))
+    .collect()
+}
+
+pub(crate) async fn count(harness: &Harness, sql: &str) -> String {
+    rows(harness, &format!("SELECT count(*)::text FROM {sql}"))
+        .await
+        .remove(0)
 }
 
 pub(crate) fn pulled(answer: &Answer) -> Value {
@@ -1657,4 +1708,449 @@ async fn without_the_peers_module_no_server_and_no_primary_is_removed() {
     );
     assert_eq!(rows(&harness, "SELECT id FROM dns_primary").await, [source]);
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn add_without_a_connection_issues_a_code_and_stores_only_its_id() {
+    let primary = Primary::start().await;
+    let added = primary.harness.call(Who::Admin, ADD, json!({})).await;
+    let shown = data(&added);
+    let code = shown["code"].as_str().expect("a code").to_owned();
+    assert!(code.starts_with("PAIR-"), "{shown}");
+    assert_eq!(
+        shown["address"],
+        json!("the address you open this panel at")
+    );
+    let expires: DateTime<Utc> =
+        serde_json::from_value(shown["expiresAt"].clone()).expect("an expiry");
+    assert_eq!(
+        expires,
+        primary.harness.clock().now() + Duration::minutes(10)
+    );
+    assert_eq!(
+        shown["validUntil"],
+        json!(expires.format("%Y-%m-%d %H:%M").to_string())
+    );
+    assert!(shown.get("server").is_none(), "{shown}");
+    assert_eq!(
+        rows(&primary.harness, "SELECT code_id FROM dns_secondary_invite").await,
+        rows(&primary.harness, "SELECT id FROM peer_pair_code").await
+    );
+    eventually("the audit of the add", async || {
+        count(
+            &primary.harness,
+            "audit_call WHERE function = 'dns.secondary.add'",
+        )
+        .await
+            == "1"
+    })
+    .await;
+    assert_eq!(carried(&primary.harness, &code).await, Vec::<String>::new());
+    let listed = primary.harness.call(Who::Admin, LIST, json!({})).await;
+    let at = |moment: DateTime<Utc>| moment.format("%Y-%m-%d %H:%M").to_string();
+    assert_eq!(
+        data(&listed)["notes"],
+        json!([format!(
+            "A code issued at {} waits until {}. Enter it on the secondary server.",
+            at(primary.harness.clock().now()),
+            at(expires)
+        )])
+    );
+    let alone = primary
+        .harness
+        .call(Who::Admin, ADD, json!({ "addresses": [ADDRESS] }))
+        .await;
+    field_error(
+        &alone,
+        ErrorCode::Validation,
+        "addresses",
+        "keel.schema.additionalProperties",
+    );
+    let refused = primary.harness.call(Who::A1, ADD, json!({})).await;
+    assert_eq!(refused.status(), 403, "{refused:?}");
+    assert_eq!(count(&primary.harness, "dns_secondary_invite").await, "1");
+    let described = primary
+        .http
+        .get(Who::Admin, &format!("/api/v1/functions/{LIST}"))
+        .await;
+    let ui = &described.json()["ui"];
+    let actions: Vec<&Value> = ui["actions"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .map(|action| &action["id"])
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            &json!("add"),
+            &json!("edit"),
+            &json!("rotate"),
+            &json!("delete")
+        ]
+    );
+    assert_eq!(ui["empty"]["action"], json!("add"), "{ui}");
+    primary.finish(vec![]).await;
+}
+
+#[tokio::test]
+async fn add_with_a_connection_creates_the_server_and_drops_its_invite() {
+    let primary = Primary::start().await;
+    let remote = primary.invited().await;
+    let added = primary
+        .harness
+        .call(
+            Who::Admin,
+            ADD,
+            json!({ "peer": remote.link, "addresses": [ADDRESS] }),
+        )
+        .await;
+    let server = &data(&added)["server"];
+    assert_eq!(server["peer"], json!(remote.link));
+    assert_eq!(server["nameserver"], json!(""));
+    assert_eq!(server["addresses"], json!([ADDRESS]));
+    assert!(data(&added).get("code").is_none(), "{added:?}");
+    assert_eq!(count(&primary.harness, "dns_secondary_invite").await, "0");
+    assert_eq!(
+        count(
+            &primary.harness,
+            "keel_outbox WHERE type = 'dns.secondary.created'"
+        )
+        .await,
+        "1"
+    );
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(count(&primary.harness, "dns_secondary").await, "1");
+    pulled(&primary.pull(&remote, json!({})).await);
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn the_tick_adopts_a_link_paired_by_an_invite_with_the_resolved_addresses_and_no_name() {
+    let primary = Primary::start().await;
+    primary.zone(Who::A1, "adopted.example").await;
+    let remote = primary.invited().await;
+    primary.point(&remote, LINK_URL).await;
+    let listed = primary.harness.call(Who::Admin, LIST, json!({})).await;
+    assert_eq!(
+        data(&listed)["notes"],
+        json!([format!(
+            "{LINK_ADDRESS} used the code; it appears here within a minute."
+        )])
+    );
+    run_job(&primary.harness, TICK).await;
+    let adopted = rows(
+        &primary.harness,
+        "SELECT peer_id || ' ' || nameserver || '|' || array_to_string(addresses, ',') \
+         || ' ' || state FROM dns_secondary",
+    )
+    .await;
+    assert_eq!(adopted, [format!("{} |{LINK_ADDRESS} active", remote.link)]);
+    assert_eq!(count(&primary.harness, "dns_secondary_invite").await, "0");
+    assert_eq!(
+        count(
+            &primary.harness,
+            "keel_outbox WHERE type = 'dns.secondary.created'"
+        )
+        .await,
+        "1"
+    );
+    eventually("the audit of the adoption", async || {
+        count(
+            &primary.harness,
+            "audit_call WHERE function = 'dns.secondary.adopt'",
+        )
+        .await
+            == "1"
+    })
+    .await;
+    let id = rows(&primary.harness, "SELECT id FROM dns_secondary")
+        .await
+        .remove(0);
+    assert!(!primary.key_line(&key_of(&id)).is_empty());
+    assert_eq!(
+        primary.nameservers("adopted.example"),
+        [format!("@ IN NS {NAMESERVER}.")]
+    );
+    let listed = primary.harness.call(Who::Admin, LIST, json!({})).await;
+    assert!(data(&listed).get("notes").is_none(), "{listed:?}");
+    let pull = pulled(&primary.pull(&remote, json!({})).await);
+    assert_eq!(pull["zones"].as_array().map(Vec::len), Some(1), "{pull}");
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(count(&primary.harness, "dns_secondary").await, "1");
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn a_link_paired_by_an_ordinary_code_is_never_adopted() {
+    let primary = Primary::start().await;
+    primary.invite().await;
+    let remote = primary.pair().await;
+    primary.point(&remote, LINK_URL).await;
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(count(&primary.harness, "dns_secondary").await, "0");
+    assert_eq!(
+        count(
+            &primary.harness,
+            "dns_secondary_invite WHERE used_by IS NULL"
+        )
+        .await,
+        "1"
+    );
+    refused(
+        &primary.pull(&remote, json!({})).await,
+        404,
+        "dns.secondary.error.unknown",
+    );
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn two_concurrent_adoptions_create_one_server_and_one_event() {
+    let primary = Primary::start().await;
+    let remote = primary.invited().await;
+    let mut internal = primary.harness.principal(Who::Admin).clone();
+    internal.via = Via::Internal;
+    let params = json!({ "peer": remote.link, "addresses": [LINK_ADDRESS] });
+    let (first, second) = tokio::join!(
+        primary
+            .harness
+            .call_as_principal(&internal, ADOPT, params.clone()),
+        primary
+            .harness
+            .call_as_principal(&internal, ADOPT, params.clone()),
+    );
+    let mut servers = vec![
+        data(&first)["server"].clone(),
+        data(&second)["server"].clone(),
+    ];
+    servers.sort_by_key(Value::is_null);
+    assert!(
+        servers[0].is_string() && servers[1].is_null(),
+        "{servers:?}"
+    );
+    assert_eq!(count(&primary.harness, "dns_secondary").await, "1");
+    assert_eq!(
+        count(
+            &primary.harness,
+            "keel_outbox WHERE type = 'dns.secondary.created'"
+        )
+        .await,
+        "1"
+    );
+    let outside = primary.harness.call(Who::Admin, ADOPT, params).await;
+    assert_eq!(outside.status(), 403, "{outside:?}");
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn a_link_paired_in_the_last_second_is_adopted_after_the_code_expired() {
+    let primary = Primary::start().await;
+    let code = primary.invite().await;
+    primary
+        .harness
+        .clock()
+        .advance(Duration::minutes(10) - Duration::seconds(1));
+    let remote = primary.pair_by(&code, plain()).await;
+    primary.point(&remote, LINK_URL).await;
+    primary.harness.clock().advance(Duration::seconds(2));
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(count(&primary.harness, "dns_secondary").await, "1");
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn an_unresolvable_link_waits_raises_unaddressed_and_ends_by_existing_connection() {
+    let primary = Primary::start().await;
+    let remote = primary.invited().await;
+    primary.point(&remote, "https://localhost:8443").await;
+    run_job(&primary.harness, TICK).await;
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(count(&primary.harness, "dns_secondary").await, "0");
+    assert_eq!(
+        rows(
+            &primary.harness,
+            "SELECT used_by || ' ' || error FROM dns_secondary_invite"
+        )
+        .await,
+        [format!("{} dns.secondary.error.unresolved", remote.link)]
+    );
+    assert_eq!(
+        problems(&primary.harness, UNADDRESSED).await,
+        [json!({ "panel": "localhost" })]
+    );
+    let listed = primary.harness.call(Who::Admin, LIST, json!({})).await;
+    assert_eq!(
+        data(&listed)["notes"],
+        json!([
+            "localhost used the code, but where to send its notices is unknown. \
+                Open Add server, choose it under Existing connection and give its addresses."
+        ])
+    );
+    let added = primary
+        .harness
+        .call(
+            Who::Admin,
+            ADD,
+            json!({ "peer": remote.link, "addresses": [ADDRESS] }),
+        )
+        .await;
+    assert_eq!(data(&added)["server"]["addresses"], json!([ADDRESS]));
+    assert_eq!(count(&primary.harness, "dns_secondary_invite").await, "0");
+    assert_eq!(
+        problems(&primary.harness, UNADDRESSED).await,
+        Vec::<Value>::new()
+    );
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn the_pull_of_a_waiting_link_answers_pending_and_stamps_nothing() {
+    let primary = Primary::start().await;
+    let remote = primary.invited().await;
+    refused(
+        &primary.pull(&remote, json!({})).await,
+        409,
+        "dns.secondary.error.pending",
+    );
+    refused(
+        &primary
+            .pull(
+                &remote,
+                json!({ "records": { "zone": "a.example", "page": 1, "pageSize": 10 } }),
+            )
+            .await,
+        409,
+        "dns.secondary.error.pending",
+    );
+    assert_eq!(count(&primary.harness, "dns_secondary").await, "0");
+    assert_eq!(
+        count(
+            &primary.harness,
+            "dns_secondary_invite WHERE used_by IS NULL"
+        )
+        .await,
+        "1"
+    );
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn expired_unused_invites_are_pruned_after_a_day() {
+    let primary = Primary::start().await;
+    primary.invite().await;
+    let remote = primary.invited().await;
+    run_job(&primary.harness, TICK).await;
+    let clock = primary.harness.clock();
+    clock.advance(Duration::minutes(10) + Duration::days(1));
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(count(&primary.harness, "dns_secondary_invite").await, "2");
+    clock.advance(Duration::seconds(1));
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(
+        rows(&primary.harness, "SELECT used_by FROM dns_secondary_invite").await,
+        std::slice::from_ref(&remote.link)
+    );
+    data(
+        &primary
+            .harness
+            .call(Who::Admin, PEER_DELETE, json!({ "id": remote.link }))
+            .await,
+    );
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(count(&primary.harness, "dns_secondary_invite").await, "0");
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn without_the_feature_nothing_is_adopted() {
+    let issuer = Issuer::generate().expect("a throwaway license key");
+    let primary = Primary::boot(|builder| {
+        builder
+            .module(&keel_system::license::MODULE)
+            .license_key(issuer.key())
+    })
+    .await;
+    let remote = primary.invited().await;
+    primary.point(&remote, LINK_URL).await;
+    unlicensed(&primary.harness, &issuer).await;
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(count(&primary.harness, "dns_secondary").await, "0");
+    assert_eq!(
+        count(
+            &primary.harness,
+            "dns_secondary_invite WHERE used_by IS NULL"
+        )
+        .await,
+        "1"
+    );
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn a_deleted_server_comes_back_by_its_connection() {
+    let primary = Primary::start().await;
+    let remote = primary.invited().await;
+    primary.point(&remote, LINK_URL).await;
+    run_job(&primary.harness, TICK).await;
+    let id = rows(&primary.harness, "SELECT id FROM dns_secondary")
+        .await
+        .remove(0);
+    data(
+        &primary
+            .harness
+            .call(Who::Admin, DELETE, json!({ "ids": [id] }))
+            .await,
+    );
+    run_job(&primary.harness, TICK).await;
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(count(&primary.harness, "dns_secondary").await, "0");
+    refused(
+        &primary.pull(&remote, json!({})).await,
+        404,
+        "dns.secondary.error.unknown",
+    );
+    let added = primary
+        .harness
+        .call(Who::Admin, ADD, json!({ "peer": remote.link }))
+        .await;
+    assert_eq!(data(&added)["server"]["addresses"], json!([LINK_ADDRESS]));
+    pulled(&primary.pull(&remote, json!({})).await);
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn a_broken_link_code_fails_the_tick_after_the_settle() {
+    let primary = Primary::start().await;
+    let remote = primary.pair().await;
+    primary.zone(Who::A1, "settled.example").await;
+    let checks = primary.site.read("named-checkconf.calls").lines().count();
+    primary.site.fail_checks(true);
+    let id = primary.register(&remote, SECONDARY, ADDRESS).await;
+    let key = key_of(&id);
+    eventually("the refused key file rolled back", async || {
+        primary.site.read("named-checkconf.calls").lines().count() > checks
+            && !primary.site.key_file(&key).exists()
+    })
+    .await;
+    primary.site.fail_checks(false);
+    primary.invite().await;
+    primary
+        .execute(&format!(
+            "UPDATE peer_product SET pair_code_id = 'broken' WHERE id = '{}'",
+            remote.link
+        ))
+        .await;
+    assert_eq!(job_ends(&primary.harness, TICK).await, Outcome::Failed);
+    assert!(
+        primary
+            .key_line(&key)
+            .starts_with(&format!("key \"{key}\""))
+    );
+    assert_eq!(
+        count(&primary.harness, "dns_secondary WHERE state = 'active'").await,
+        "1"
+    );
+    assert_eq!(count(&primary.harness, "dns_secondary_invite").await, "1");
+    primary.finish(vec![remote]).await;
 }

@@ -65,6 +65,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     let started = Arc::clone(&bind);
     let reapplied = Arc::clone(&bind);
     let created = Arc::clone(&bind);
+    let added = Arc::clone(&bind);
+    let adopted = Arc::clone(&bind);
     let named = Arc::clone(&bind);
     let edited = Arc::clone(&bind);
     let rotated = Arc::clone(&bind);
@@ -109,6 +111,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(secondary::get())
         .function(secondary::pair_code())
         .function(secondary::create(created))
+        .function(secondary::add(added))
+        .function(secondary::adopt(adopted))
         .function(secondary::edit(edited))
         .function(secondary::rotate(rotated))
         .function(secondary::delete(deleted))
@@ -118,6 +122,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(primary::get())
         .function(primary::hold())
         .function(primary::create(primary_created))
+        .function(primary::add())
         .function(primary::edit(primary_edited))
         .function(primary::delete(primary_deleted))
         .function(primary::sync(primary_synced))
@@ -133,6 +138,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(settings::edit(settings_edited))
         .before(secondary::CREATE, secondary::resolve)
         .before(secondary::EDIT, secondary::resolve)
+        .before(secondary::ADD, secondary::resolve)
         .before(primary::CREATE, primary::resolve)
         .before(primary::EDIT, primary::resolve)
         .stream(history::log(), history::tail)

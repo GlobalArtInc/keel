@@ -2,7 +2,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use keel::prelude::*;
-use keel::sdk::chrono;
+use keel::sdk::chrono::{self, DateTime, Utc};
+use keel::sdk::futures::{StreamExt, stream};
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel::sdk::tokio::time::Instant;
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
@@ -14,7 +15,7 @@ use crate::bind::{
 };
 use crate::changes::first_serial;
 use crate::config::DnsConfig;
-use crate::secondary::{self, Server};
+use crate::secondary::{self, ADOPT, FEATURE, Server};
 use crate::settings::NsSettings;
 use crate::tsig::hex;
 
@@ -36,6 +37,7 @@ const REAPPLY: &str = "UPDATE dns_zone SET serial = GREATEST(serial + 1, $2), \
      AND (transfer_digest IS DISTINCT FROM $4 OR transfer_serial IS DISTINCT FROM serial) \
      RETURNING serial";
 const PENDING: &str = "pending";
+const REACHING: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct KeyName(String);
@@ -165,7 +167,12 @@ async fn reapply(bind: &BindProvider, run: &JobRun) -> Result<()> {
     let db = run.db();
     let now = run.scheduled_at();
     let request = run.request_id();
-    secondary::drop_unlinked(&db, bind.links()?, now).await?;
+    let dropped = secondary::drop_unlinked(&db, bind.links()?, now).await;
+    let adopted = if bind.allows(FEATURE)? {
+        adopt(bind, run, &db, now).await
+    } else {
+        Ok(())
+    };
     bind.settle(&db, &request).await?;
     let digest = bind.transfers(&db).await?.digest();
     let taken = db
@@ -208,6 +215,42 @@ async fn reapply(bind: &BindProvider, run: &JobRun) -> Result<()> {
                 failed.get_or_insert(error);
             }
             Reapplied::Held(error) => return Err(error),
+        }
+    }
+    dropped?;
+    adopted?;
+    failed.map_or(Ok(()), Err)
+}
+
+async fn adopt(bind: &BindProvider, run: &JobRun, db: &Db, now: DateTime<Utc>) -> Result<()> {
+    let Some(links) = bind.links()? else {
+        return Ok(());
+    };
+    let invites = secondary::invites(db).await?;
+    if invites.is_empty() {
+        return Ok(());
+    }
+    let listed = links.listed(db).await?;
+    let waiting = secondary::waiting(db, invites, &listed, now).await?;
+    let reached: Vec<_> = stream::iter(waiting)
+        .map(|(invite, link)| async move {
+            let addresses = secondary::reach(&link).await;
+            (invite, link, addresses)
+        })
+        .buffer_unordered(REACHING)
+        .collect()
+        .await;
+    let mut failed = None;
+    for (invite, link, addresses) in reached {
+        let done = match addresses {
+            Some(addresses) => run
+                .invoke(ADOPT, json!({ "peer": link.id, "addresses": addresses }))
+                .await
+                .map(drop),
+            None => secondary::unaddressed(db, &invite, &link).await,
+        };
+        if let Err(error) = done {
+            failed.get_or_insert(error);
         }
     }
     failed.map_or(Ok(()), Err)

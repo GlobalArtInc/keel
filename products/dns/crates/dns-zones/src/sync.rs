@@ -27,6 +27,9 @@ pub(crate) const JOB: &str = "dns.primary.sync";
 
 pub(crate) const PULL: &str = "dns.secondary.pull";
 const UNKNOWN: &str = "dns.secondary.error.unknown";
+const PENDING: &str = "dns.secondary.error.pending";
+const ERROR_PENDING: &str = "dns.primary.error.pending";
+const ERROR_NOT_ADDED: &str = "dns.primary.error.not_added";
 const ERROR_ANSWER: &str = "dns.primary.error.answer";
 const ERROR_UNREACHABLE: &str = "dns.primary.error.unreachable";
 pub(crate) const ERROR_REFUSED: &str = "dns.primary.error.refused";
@@ -291,6 +294,9 @@ pub(crate) async fn fetch(link: &PeerLink, digest: Option<&str>, behind: &[Strin
         Ok(Err(Error::Refused(refusal))) if refusal.key() == UNKNOWN => {
             Fetched::Failed(KeelError::with_key(ErrorCode::Peer, UNKNOWN))
         }
+        Ok(Err(Error::Refused(refusal))) if refusal.key() == PENDING => {
+            Fetched::Failed(KeelError::with_key(ErrorCode::Peer, ERROR_PENDING))
+        }
         Ok(Err(error)) => Fetched::Failed(mapped(client.base(), error)),
         Ok(Ok(answer)) => {
             let wire = answer.data;
@@ -338,6 +344,9 @@ pub(crate) async fn settle(
             } else {
                 Ok(())
             }
+        }
+        Fetched::Failed(error) if error.key() == UNKNOWN && row.synced_at.is_none() => {
+            Err(KeelError::with_key(ErrorCode::Peer, ERROR_NOT_ADDED))
         }
         Fetched::Failed(error) => Err(error),
     };

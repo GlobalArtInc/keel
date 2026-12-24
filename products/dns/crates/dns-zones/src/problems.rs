@@ -16,6 +16,7 @@ pub(crate) const REPLICA_CONFLICT: &str = "dns.replica.conflict";
 pub(crate) const PRIMARY_FAILED: &str = "dns.primary.failed";
 pub(crate) const SECONDARY_UNSEEN: &str = "dns.secondary.unseen";
 pub(crate) const SECONDARY_BEHIND: &str = "dns.secondary.behind";
+pub(crate) const SECONDARY_UNADDRESSED: &str = "dns.secondary.unaddressed";
 
 const FAILING_FOR: Duration = Duration::minutes(10);
 const UNSEEN_FOR: Duration = Duration::minutes(10);
@@ -57,6 +58,12 @@ struct Unseen {
 
 #[derive(Serialize)]
 #[serde(crate = "keel::sdk::serde")]
+struct Unaddressed {
+    panel: String,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "keel::sdk::serde")]
 struct Reported {
     nameserver: String,
     count: String,
@@ -67,9 +74,10 @@ pub(crate) fn source() -> ProblemSource {
     ProblemSource::new(FAILED, |db| async move { failed(&db).await })
 }
 
-pub(crate) fn health(bind: &Arc<BindProvider>) -> [ProblemSource; 5] {
+pub(crate) fn health(bind: &Arc<BindProvider>) -> [ProblemSource; 6] {
     let unseen_by = Arc::clone(bind);
     let reported_by = Arc::clone(bind);
+    let invited_by = Arc::clone(bind);
     [
         watched(bind, REPLICA_BEHIND, |db, now| async move {
             replicas(&db, REPLICA_BEHIND, BEHIND, Some(now - BEHIND_FOR)).await
@@ -87,6 +95,10 @@ pub(crate) fn health(bind: &Arc<BindProvider>) -> [ProblemSource; 5] {
         watched(bind, SECONDARY_BEHIND, move |db, _| {
             let bind = Arc::clone(&reported_by);
             async move { reported(&db, &bind).await }
+        }),
+        watched(bind, SECONDARY_UNADDRESSED, move |db, _| {
+            let bind = Arc::clone(&invited_by);
+            async move { unaddressed(&db, &bind).await }
         }),
     ]
 }
@@ -224,6 +236,32 @@ async fn reported(db: &Db, bind: &BindProvider) -> Result<Vec<Raise>> {
                 count,
                 names: names.join(", "),
             })?,
+        );
+    }
+    Ok(raises)
+}
+
+async fn unaddressed(db: &Db, bind: &BindProvider) -> Result<Vec<Raise>> {
+    let invites: Vec<_> = secondary::invites(db)
+        .await?
+        .into_iter()
+        .filter(|invite| invite.error.as_deref() == Some(secondary::ERROR_UNRESOLVED))
+        .collect();
+    if invites.is_empty() {
+        return Ok(Vec::new());
+    }
+    let links = secondary::listed_links(bind.links()?, db).await?;
+    let mut raises = Vec::new();
+    for invite in invites {
+        let Some(link) = invite.used_by.as_ref().and_then(|link| links.get(link)) else {
+            continue;
+        };
+        raises.push(
+            Raise::new(SECONDARY_UNADDRESSED, &invite.id, Severity::Warning).params(
+                Unaddressed {
+                    panel: secondary::link_panel(link),
+                },
+            )?,
         );
     }
     Ok(raises)

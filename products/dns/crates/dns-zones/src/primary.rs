@@ -10,8 +10,11 @@ use keel::sdk::sea_orm::{
     QueryOrder, Set, SqlErr, Statement,
 };
 use keel::sdk::serde::Deserializer;
-use keel::sdk::system::{Caller, PeerLinks, SecretCipher, Texts};
-use keel::sdk::tokio;
+use keel::sdk::system::{
+    Caller, CallerOptions, Degradation, Features, PeerLinks, SecretCipher, Texts,
+};
+use keel::sdk::{serde_json, tokio};
+use keel::types::ErrorCode;
 
 use crate::bind::BindProvider;
 use crate::secondary::{self, FEATURE};
@@ -24,6 +27,19 @@ pub(crate) const LIST: &str = "dns.primary.list";
 pub(crate) const CREATE: &str = "dns.primary.create";
 pub(crate) const EDIT: &str = "dns.primary.edit";
 pub(crate) const APPLY: &str = "dns.primary.apply";
+pub(crate) const ADD: &str = "dns.primary.add";
+const MODULE: &str = "dns";
+const PEER_CREATE: &str = "peer.create";
+const PEER_PAIRED: &str = "peer.error.paired";
+const ERROR_PAIRED: &str = "dns.primary.error.paired";
+const ERROR_PARTLY: &str = "dns.primary.error.partly";
+const ERROR_PENDING: &str = "dns.primary.error.pending";
+const ERROR_REQUIRED: &str = "keel.schema.required";
+const ERROR_ALONE: &str = "keel.schema.additionalProperties";
+const ERROR_LICENSE: &str = "keel.error.license";
+const READ_ONLY: &str = "read_only";
+const MAX_URL: usize = 2048;
+const REASON_CAP: usize = 256;
 const GET: &str = "dns.primary.get";
 const DELETE: &str = "dns.primary.delete";
 const SYNC: &str = "dns.primary.sync";
@@ -196,6 +212,30 @@ struct PrimaryCreate {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
+struct PrimaryAdd {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(url, length(min = 1, max = MAX_URL))]
+    url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "secret": true })))]
+    code: Option<Secret>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "options": PEERS }), "x-ui" = json!({ "control": "select" })))]
+    peer: Option<Id>,
+    #[serde(default)]
+    #[schemars(
+        length(max = MAX_ADDRESSES),
+        extend(
+            "x-keel" = json!({ "check": "ip" }),
+            "x-ui" = json!({ "control": "tags", "help": "dns.primary.addresses_help" })
+        )
+    )]
+    addresses: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
 struct PrimaryEdit {
     id: Id,
     #[schemars(length(min = 1, max = MAX_LABEL))]
@@ -328,6 +368,11 @@ impl Shown {
 
     fn of(&self, row: row::Model) -> Primary {
         let (replicas, held) = self.counts.get(&row.id).copied().unwrap_or_default();
+        let error = match (row.error, row.peer_id.is_some() && row.synced_at.is_none()) {
+            (Some(error), _) => Some((error, row.error_params.unwrap_or_else(|| json!({})))),
+            (None, true) => Some((ERROR_PENDING.to_owned(), json!({}))),
+            (None, false) => None,
+        };
         Primary {
             url: row
                 .peer_id
@@ -343,14 +388,8 @@ impl Shown {
             held,
             synced_at: row.synced_at,
             failed_at: row.failed_at,
-            error: row.error.map(|error| {
-                error_text(
-                    self.texts.as_ref(),
-                    &self.lang,
-                    error,
-                    row.error_params.unwrap_or_else(|| json!({})),
-                )
-            }),
+            error: error
+                .map(|(error, params)| error_text(self.texts.as_ref(), &self.lang, error, params)),
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -377,8 +416,9 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("syncedAt", ColumnType::Datetime))
             .column(Column::new("error", ColumnType::Text))
             .column(Column::new("createdAt", ColumnType::Datetime).sortable())
+            .action(Action::new("add", ActionRole::New).screen(ADD).icon("plus"))
             .action(
-                Action::new("create", ActionRole::New)
+                Action::new("create", ActionRole::Button)
                     .screen(CREATE)
                     .icon("plus"),
             )
@@ -399,7 +439,7 @@ pub(crate) fn list() -> FunctionDef {
                     }),
             )
             .row_actions(["edit", "sync", "delete"])
-            .empty("dns.primary.empty", Some("create"))
+            .empty("dns.primary.empty", Some("add"))
             .invalidate_on(["dns.replica.*"]))
         .default_sort("createdAt", SortDir::Asc)
         .source(Listing)
@@ -525,6 +565,137 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
                 Ok(Shown::read(&call, tx).await?.of(row))
             }
         })
+}
+
+pub(crate) fn add() -> FunctionDef {
+    function::<PrimaryAdd, Primary>(ADD)
+        .kind(Kind::Form)
+        .mode(Mode::Read)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .ui(Form::new("dns.primary.add.title")
+            .page("main", ["url", "code", "peer", "addresses"])
+            .note("dns.primary.add.note")
+            .field("url")
+            .show_if("empty(peer)")
+            .required_if("empty(peer)")
+            .field("code")
+            .show_if("empty(peer)")
+            .required_if("empty(peer)"))
+        .handler(|call: Call<PrimaryAdd>| async move { added(&call).await })
+}
+
+async fn added(call: &Call<PrimaryAdd>) -> Result<Primary> {
+    let params = call.params();
+    let principal = call.principal();
+    if !principal.scope.admits_write() {
+        return Err(KeelError::forbidden(ERROR_READ_ONLY).param("function", ADD));
+    }
+    let degraded = call
+        .require::<dyn Features>()
+        .ok()
+        .and_then(|features| features.degradation(MODULE));
+    match degraded {
+        None => {}
+        Some(Degradation::ReadOnly) => {
+            return Err(KeelError::license(ERROR_LICENSE)
+                .param("function", ADD)
+                .param("state", READ_ONLY));
+        }
+        Some(Degradation::Unlisted { product }) => {
+            return Err(KeelError::license(ERROR_LICENSE)
+                .param("function", ADD)
+                .param("product", product));
+        }
+    }
+    let url = params
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty());
+    let code = params
+        .code
+        .as_ref()
+        .map(|code| code.expose().trim())
+        .filter(|code| !code.is_empty());
+    let caller = call.require::<dyn Caller>()?;
+    let options = || CallerOptions {
+        request_id: Some(call.request_id().to_owned()),
+        task: None,
+    };
+    let created = |peer: Id| {
+        caller.call(
+            principal.clone(),
+            CREATE,
+            json!({ "peer": peer, "addresses": params.addresses }),
+            options(),
+        )
+    };
+    if let Some(peer) = params.peer {
+        for (field, given) in [("url", url.is_some()), ("code", code.is_some())] {
+            if given {
+                return Err(KeelError::validation(ERROR_ALONE).field(field));
+            }
+        }
+        return Ok(serde_json::from_value(created(peer).await?)?);
+    }
+    let url = url.ok_or_else(|| KeelError::validation(ERROR_REQUIRED).field("url"))?;
+    let code = code.ok_or_else(|| KeelError::validation(ERROR_REQUIRED).field("code"))?;
+    let linked = caller
+        .call(
+            principal.clone(),
+            PEER_CREATE,
+            json!({ "url": url, "code": code }),
+            options(),
+        )
+        .await
+        .map_err(paired)?;
+    let link: Id = linked
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|id| id.parse().ok())
+        .ok_or_else(|| KeelError::new(ErrorCode::Internal))?;
+    let shown = linked
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or(url)
+        .to_owned();
+    match created(link).await {
+        Ok(primary) => Ok(serde_json::from_value(primary)?),
+        Err(error) => {
+            let texts = call.require::<dyn Texts>()?;
+            let reason = reason_of(texts.as_ref(), &principal.lang, &error);
+            Err(KeelError::conflict(ERROR_PARTLY)
+                .param("url", shown)
+                .param("reason", reason))
+        }
+    }
+}
+
+fn paired(error: KeelError) -> KeelError {
+    if error.code() != ErrorCode::Conflict || error.key() != PEER_PAIRED {
+        return error;
+    }
+    let instance = error.params().get("instanceId").cloned();
+    let mapped = KeelError::validation(ERROR_PAIRED).field("code");
+    match instance {
+        Some(instance) => mapped.param("instanceId", instance),
+        None => mapped,
+    }
+}
+
+fn reason_of(texts: &dyn Texts, lang: &str, error: &KeelError) -> String {
+    let refused = error.to_call_error();
+    let (key, params) = refused
+        .fields
+        .into_iter()
+        .find_map(|field| field.key.map(|key| (key, field.params)))
+        .unwrap_or((refused.key, refused.params));
+    let text = texts
+        .text(lang, &key, &Value::Object(params))
+        .unwrap_or(key);
+    sync::cap(&text, REASON_CAP)
 }
 
 pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {

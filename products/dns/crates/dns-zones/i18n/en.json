@@ -7,12 +7,19 @@
     },
     "primary": {
       "action": {
+        "add": "Add server",
         "create": "New server",
         "delete": "Delete",
         "edit": "Edit",
         "sync": "Sync now"
       },
+      "add": {
+        "note": "Enter the address and the code shown on the primary under Secondary servers → Add server. The zones appear in Zones within two minutes.",
+        "title": "Add a primary server"
+      },
       "addresses": "Transfer addresses",
+      "addresses_help": "Where to transfer zones from. Empty: what the primary's address resolves to.",
+      "code": "Code",
       "column": {
         "addresses": "Addresses",
         "createdAt": "Added",
@@ -39,7 +46,11 @@
         "key_name": "The key name {name} is used by another primary server or is not lower-case letters, digits, hyphens and underscores in labels joined by dots",
         "label": "The name is empty, longer than 100 characters or holds a control character",
         "linked": "A primary server with a link takes its key from the link",
+        "not_added": "The primary has not added this server. Add it there under Secondary servers → Add server → Existing connection.",
+        "paired": "This panel is already connected to that primary: choose it under Existing connection.",
+        "partly": "Connected to {url}, but the primary was not added: {reason}. Choose the connection under Existing connection and save again.",
         "peer": "The link {peer} is gone or does not offer dns",
+        "pending": "Waiting for the primary to add this server",
         "refused": "The primary server refused the sync: {key}",
         "secret": "The secret is not base64 of 16 to 64 bytes",
         "stored": "The stored primary server {id} is not well formed",
@@ -51,7 +62,8 @@
       "list": {
         "title": "Primary servers"
       },
-      "peer": "Link"
+      "peer": "Existing connection",
+      "url": "Address of the primary panel"
     },
     "replica": {
       "behind": "Zones of the primary server {label} behind for 15 minutes or longer: {count} ({names}); check that named runs here and can transfer from the primary",
@@ -133,15 +145,23 @@
     },
     "secondary": {
       "action": {
+        "add": "Add server",
         "create": "New server",
         "delete": "Delete",
         "edit": "Edit",
         "pair_code": "Pairing code",
         "rotate": "Rotate key"
       },
+      "add": {
+        "note": "Save to issue a code. On the secondary server open Zones → Primary servers → Add and enter the address and the code shown here. The server appears in Secondary servers by itself within two minutes.",
+        "title": "Add a secondary server"
+      },
+      "address": "Address of this panel",
+      "address_unset": "the address you open this panel at",
       "addresses": "Notify addresses",
+      "addresses_help": "Where to send a notice when a zone changes. Empty: what the connection's address resolves to.",
       "behind": "The secondary server {nameserver} reports zones behind for 15 minutes or longer: {count} ({names}); check that transfers to it succeed",
-      "code": "Pairing code",
+      "code": "Code",
       "column": {
         "addresses": "Addresses",
         "behind": "Behind",
@@ -168,6 +188,7 @@
         "nameserver": "The name {name} is not a domain name, or another server or this installation already serves under it",
         "no_address": "The other panel did not give its address; enter the addresses of its name server",
         "peer": "The link {peer} is gone or does not offer dns",
+        "pending": "This server waits to be added by the primary.",
         "stored": "The stored secondary server {id} is not well formed",
         "too_many": "More than {limit} zones cannot be listed to a secondary server",
         "unknown": "No active secondary server is registered for this link",
@@ -179,17 +200,25 @@
       },
       "menu": {},
       "nameserver": "Name server",
+      "note": {
+        "unaddressed": "{panel} used the code, but where to send its notices is unknown. Open Add server, choose it under Existing connection and give its addresses.",
+        "used": "{panel} used the code; it appears here within a minute.",
+        "waiting": "A code issued at {time} waits until {until}. Enter it on the secondary server."
+      },
       "pair_code": {
         "title": "Pairing code for a secondary server"
       },
       "panel": "Panel",
-      "peer": "Link",
+      "peer": "Existing connection",
+      "peer_help": "Only when the two panels are already connected. Leave empty to issue a code.",
       "state": {
         "active": "Active",
         "removing": "Removing"
       },
       "ttl": "Valid for, seconds",
-      "unseen": "The secondary server {nameserver} has not pulled its zones for 10 minutes; check that its installation runs and reaches this one"
+      "unaddressed": "{panel} used the code, but where to send its notices is unknown. Open Add server, choose it under Existing connection and give its addresses.",
+      "unseen": "The secondary server {nameserver} has not pulled its zones for 10 minutes; check that its installation runs and reaches this one",
+      "validUntil": "Valid until"
     },
     "service": {
       "error": {

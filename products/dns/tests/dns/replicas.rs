@@ -8,7 +8,9 @@ use keel_system::cron::api::Outcome;
 use keel_testkit::license::Issuer;
 use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 
-use crate::secondary::{Primary, Remote, carried, field_error, secret_of, unlicensed};
+use crate::secondary::{
+    Primary, Remote, carried, count, field_error, plain, problems, secret_of, unlicensed,
+};
 use crate::support::{
     Site, composed, create, data, eventually, job_ends, peered, rows, run_job, serving_as,
     state_becomes,
@@ -28,6 +30,62 @@ const TRANSFER: &str = "192.0.2.10";
 pub(crate) const MANUAL: &str = "192.0.2.53";
 pub(crate) const SECRET: &str = "BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2";
 const SHORT: &str = "c2hvcnQ=";
+const ADD: &str = "dns.primary.add";
+const TICK: &str = "dns.secondary.tick";
+const FAILED: &str = "dns.primary.failed";
+
+struct Join {
+    primary: Primary,
+    secondary: Harness,
+    _site: Site,
+}
+
+impl Join {
+    async fn start() -> Self {
+        let primary = Primary::start().await;
+        let site = Site::new();
+        let secondary = peered(serving_as(&site, SECONDARY))
+            .module(&keel_system::settings::MODULE)
+            .boot()
+            .await;
+        data(
+            &secondary
+                .call(
+                    Who::Admin,
+                    "settings.set",
+                    json!({ "key": "auth.shell_url", "value": format!("https://{NOTIFIED}:8443") }),
+                )
+                .await,
+        );
+        Self {
+            primary,
+            secondary,
+            _site: site,
+        }
+    }
+
+    async fn add(&self, params: Value) -> Reply {
+        let mut params = params;
+        params["url"] = json!(self.primary.http.url(""));
+        self.secondary.call(Who::Admin, ADD, params).await
+    }
+
+    async fn added(&self, code: &str) -> String {
+        let added = self
+            .add(json!({ "code": code, "addresses": [TRANSFER] }))
+            .await;
+        data(&added)["id"].as_str().expect("an id").to_owned()
+    }
+
+    async fn error(&self, source: &str) -> String {
+        primary_column(&self.secondary, source, "error").await
+    }
+
+    async fn finish(self) {
+        self.secondary.finish().await;
+        self.primary.finish(vec![]).await;
+    }
+}
 
 pub(crate) struct Copy {
     pub(crate) primary: Primary,
@@ -1226,4 +1284,185 @@ async fn the_list_of_secondary_zones_offers_no_actions() {
     assert!(ui.get("actions").is_none(), "{ui}");
     assert!(ui.get("row_actions").is_none(), "{ui}");
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_secondary_adds_a_primary_by_address_and_code_in_one_call() {
+    let join = Join::start().await;
+    join.primary.zone(Who::A1, "joined.org").await;
+    let code = join.primary.invite().await;
+    let added = join
+        .add(json!({ "code": code, "addresses": [TRANSFER] }))
+        .await;
+    let shown = data(&added);
+    assert_eq!(shown["addresses"], json!([TRANSFER]));
+    assert_eq!(
+        shown["error"],
+        json!("Waiting for the primary to add this server")
+    );
+    let source = shown["id"].as_str().expect("an id").to_owned();
+    assert_eq!(job_ends(&join.secondary, SYNC).await, Outcome::Failed);
+    assert_eq!(join.error(&source).await, "dns.primary.error.pending");
+    run_job(&join.primary.harness, TICK).await;
+    assert_eq!(
+        rows(
+            &join.primary.harness,
+            "SELECT nameserver || '|' || array_to_string(addresses, ',') FROM dns_secondary"
+        )
+        .await,
+        [format!("|{NOTIFIED}")]
+    );
+    run_job(&join.secondary, SYNC).await;
+    assert_eq!(replicas(&join.secondary).await, ["joined.org active"]);
+    assert_eq!(join.error(&source).await, "");
+    assert_eq!(carried(&join.secondary, &code).await, Vec::<String>::new());
+    assert_eq!(
+        carried(&join.primary.harness, &code).await,
+        Vec::<String>::new()
+    );
+    let marked = |function: &str| {
+        join.secondary
+            .registry()
+            .function(function)
+            .expect("a function")
+            .descriptor()
+            .params
+            .as_value()["properties"]["code"]["x-keel"]
+            .clone()
+    };
+    assert_eq!(marked(ADD), json!({ "secret": true }));
+    assert_eq!(marked(ADD), marked("peer.create"));
+    join.finish().await;
+}
+
+#[tokio::test]
+async fn a_wrong_or_used_code_leaves_nothing_on_either_side() {
+    let join = Join::start().await;
+    let code = join.primary.invite().await;
+    let last = if code.ends_with('A') { "B" } else { "A" };
+    let wrong = format!("{}{last}", &code[..code.len() - 1]);
+    let refused = join.add(json!({ "code": wrong })).await;
+    field_error(&refused, ErrorCode::Peer, "code", "peer.error.code");
+    assert_eq!(count(&join.primary.harness, "peer_product").await, "0");
+    assert_eq!(
+        count(&join.primary.harness, "dns_secondary_invite").await,
+        "1"
+    );
+    let other = join.primary.pair_by(&code, plain()).await;
+    let used = join.add(json!({ "code": code })).await;
+    field_error(&used, ErrorCode::Peer, "code", "peer.error.code");
+    for table in ["peer_product", "dns_primary"] {
+        assert_eq!(count(&join.secondary, table).await, "0", "{table}");
+    }
+    assert_eq!(count(&join.primary.harness, "peer_product").await, "1");
+    other.harness.finish().await;
+    join.finish().await;
+}
+
+#[tokio::test]
+async fn an_existing_link_is_pointed_to_existing_connection() {
+    let copy = Copy::start().await;
+    let code = copy.primary.invite().await;
+    let url = copy.primary.http.url("");
+    let call = async |params: Value| copy.secondary().call(Who::Admin, ADD, params).await;
+    let again = call(json!({ "url": url, "code": code })).await;
+    field_error(
+        &again,
+        ErrorCode::Validation,
+        "code",
+        "dns.primary.error.paired",
+    );
+    assert_eq!(count(&copy.primary.harness, "peer_pair_code").await, "1");
+    assert_eq!(count(copy.secondary(), "dns_primary").await, "1");
+    let both = call(json!({ "peer": copy.remote.own, "url": url })).await;
+    field_error(
+        &both,
+        ErrorCode::Validation,
+        "url",
+        "keel.schema.additionalProperties",
+    );
+    let bare = call(json!({ "url": url })).await;
+    field_error(&bare, ErrorCode::Validation, "code", "keel.schema.required");
+    copy.finish().await;
+}
+
+#[tokio::test]
+async fn a_partial_success_offers_the_link_under_existing_connection() {
+    let join = Join::start().await;
+    let code = join.primary.invite().await;
+    let partly = join.add(json!({ "code": code })).await;
+    let error = partly.error().unwrap_or_else(|| panic!("{partly:?}"));
+    assert_eq!(error.code, ErrorCode::Conflict, "{error:?}");
+    assert_eq!(error.key, "dns.primary.error.partly", "{error:?}");
+    let url = error.params["url"].as_str().expect("a url");
+    assert!(url.starts_with("http://127.0.0.1:"), "{error:?}");
+    let reason = error.params["reason"].as_str().expect("a reason");
+    assert!(!reason.is_empty() && !reason.contains(&code), "{error:?}");
+    assert_eq!(count(&join.secondary, "dns_primary").await, "0");
+    let link = rows(&join.secondary, "SELECT id FROM peer_product")
+        .await
+        .remove(0);
+    let offered = join
+        .secondary
+        .call(Who::Admin, "dns.primary.peers", json!({}))
+        .await;
+    assert!(data(&offered).to_string().contains(&link), "{offered:?}");
+    let finished = join
+        .secondary
+        .call(
+            Who::Admin,
+            ADD,
+            json!({ "peer": link, "addresses": [TRANSFER] }),
+        )
+        .await;
+    assert_eq!(data(&finished)["peer"], json!(link));
+    join.finish().await;
+}
+
+#[tokio::test]
+async fn pending_and_unknown_before_any_sync_raise_nothing_for_ten_minutes() {
+    let join = Join::start().await;
+    let code = join.primary.invite().await;
+    let source = join.added(&code).await;
+    assert_eq!(job_ends(&join.secondary, SYNC).await, Outcome::Failed);
+    assert_eq!(join.error(&source).await, "dns.primary.error.pending");
+    assert_eq!(problems(&join.secondary, FAILED).await, Vec::<Value>::new());
+    join.primary
+        .execute("DELETE FROM dns_secondary_invite")
+        .await;
+    assert_eq!(job_ends(&join.secondary, SYNC).await, Outcome::Failed);
+    assert_eq!(join.error(&source).await, "dns.primary.error.not_added");
+    assert_eq!(problems(&join.secondary, FAILED).await, Vec::<Value>::new());
+    join.secondary.clock().advance(Duration::minutes(11));
+    assert_eq!(job_ends(&join.secondary, SYNC).await, Outcome::Failed);
+    let raised = problems(&join.secondary, FAILED).await;
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    assert_eq!(raised[0]["error"], json!("dns.primary.error.not_added"));
+    join.finish().await;
+}
+
+#[tokio::test]
+async fn unknown_after_a_sync_still_raises_at_once() {
+    let copy = Copy::start().await;
+    copy.sync().await;
+    data(
+        &copy
+            .primary
+            .harness
+            .call(
+                Who::Admin,
+                "dns.secondary.delete",
+                json!({ "ids": [copy.server] }),
+            )
+            .await,
+    );
+    assert_eq!(job_ends(copy.secondary(), SYNC).await, Outcome::Failed);
+    assert_eq!(
+        copy.primary_row("error").await,
+        "dns.secondary.error.unknown"
+    );
+    let raised = problems(copy.secondary(), FAILED).await;
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    assert_eq!(raised[0]["error"], json!("dns.secondary.error.unknown"));
+    copy.finish().await;
 }

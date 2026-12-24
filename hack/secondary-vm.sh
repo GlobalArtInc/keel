@@ -16,8 +16,6 @@ NAMED_LOCAL=/etc/bind/named.conf.local
 INCLUDE_LINE="include \"$INDEX\";"
 WWW=/var/www
 ANCHORS=/usr/local/share/ca-certificates
-HOSTS=/etc/hosts
-HOSTS_MARK='# keel-secondary-vm'
 STATE=/root/keel-secondary-vm.state
 KEYCOPY=/root/keel-secondary-vm.key
 WATCH=/root/keel-secondary-vm.watch
@@ -25,7 +23,6 @@ PORT=${KEEL_SECONDARY_VM_PORT:-1500}
 WAIT=${KEEL_SECONDARY_VM_WAIT:-180}
 STAMP=$(date +%s)
 DKIM="v=DKIM1 k=rsa p=$(printf 'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC%.0s' 1 2 3 4 5 6 7 8 9 10)"
-HOSTS_ADDED=no
 
 usage() {
   cat <<EOF
@@ -75,24 +72,26 @@ restarts $UNIT.
 "code" on the primary creates a zone with A, AAAA, MX and TXT records, one of
 them a DKIM key longer than 255 octets, a hosting user with a site that has a
 zone, and a zone of an account of its own that "suspend" suspends. It finds the
-three zones active and answered by named, and prints the command "pair" with
-the code of dns.secondary.pair_code.
+three zones active and answered by named, issues a code with dns.secondary.add,
+finds the address of this panel and the time the code is valid until on the
+same answer, and prints the command "pair" with the code.
 
-"pair" on the secondary pairs by that code with peer.create and prints the
-command "secondary".
+"pair" on the secondary adds the primary by its address and that code with
+dns.primary.add, which pairs and creates the primary for the new link in one
+call, and prints the command "secondary".
 
-"secondary" on the primary finds the link of the secondary and proves the
-resolution of a name server: it puts the name into $HOSTS for the time of the
-call, since the call asks the resolver of the system, creates the server with no
-addresses and finds the address the name resolves to, then deletes that server.
-It then creates the server with the address given with dns.secondary.create,
-finds the NS records of the three zones naming it, a transfer with the key of
-the server accepted and the serials of the zones, and prints the command
-"primary". A resolver that does not read $HOSTS makes the proof print "skipped"
-and the reason.
+"secondary" on the primary finds the link of the secondary and waits for the
+tick to add its server by itself: active, with no name, and with the address
+the host of the link stands for, which proves the resolution of the link host.
+It finds the NS records of the three zones not naming the secondary, gives the
+server the name ns2-<stamp>.keel-vm.test with dns.secondary.edit, finds the NS
+records naming it, a transfer with the key of the server accepted and the
+serials of the zones, and prints the command "primary". The four steps of
+before, dns.secondary.pair_code, peer.create, dns.secondary.create and
+dns.primary.create, stay covered by the integration tests.
 
-"primary" on the secondary creates the primary from the link with
-dns.primary.create, syncs it with dns.primary.sync and finds the three zones
+"primary" on the secondary finds the primary that "pair" added for the link,
+syncs it with dns.primary.sync and finds the three zones
 active replicas answered authoritatively by the local named with the serials of
 the primary, the records of the first zone, the long TXT, and the NS records
 carrying the name server of the secondary.
@@ -134,8 +133,7 @@ answering, calls dns.primary.delete and finds the replicas, the file of the
 primary and its include gone.
 
 "cleanup" on each machine deletes what this script created there: the server,
-the primary, the zones, the accounts with the site, the link, the line in $HOSTS
-and its own files. Zones and accounts carry the stamp of the run that created
+the primary, the zones, the accounts with the site, the link and its own files. Zones and accounts carry the stamp of the run that created
 them, so another run does not collide.
 EOF
 }
@@ -169,9 +167,6 @@ finish() {
 
 leave() {
   rm -f "$KEYCOPY"
-  if [ "$HOSTS_ADDED" = yes ]; then
-    drop_hosts_line
-  fi
 }
 
 trap leave EXIT
@@ -529,20 +524,6 @@ sys.exit(1)
 ' "$1"
 }
 
-add_hosts_line() {
-  printf '%s %s %s\n' "$2" "$1" "$HOSTS_MARK" >>"$HOSTS"
-  HOSTS_ADDED=yes
-}
-
-drop_hosts_line() {
-  local kept
-  kept=$(mktemp)
-  grep -vF "$HOSTS_MARK" "$HOSTS" >"$kept" || true
-  cat "$kept" >"$HOSTS"
-  rm -f "$kept"
-  HOSTS_ADDED=no
-}
-
 record() {
   local zone=$1 type=$2 name=$3 value=$4 priority=${5:-}
   local args=("zone=$zone" "type=\"$type\"" "name=\"$name\"" "value=\"$value\"")
@@ -563,7 +544,7 @@ site_active() {
 issue_code() {
   need_keel
   role_is primary
-  local account user site site_zone zone zone_id susp susp_zone susp_id code
+  local account user site site_zone zone zone_id susp susp_zone susp_id added code
   site_zone="svb$STAMP.test"
   zone="sva$STAMP.test"
   susp_zone="svs$STAMP.test"
@@ -596,8 +577,11 @@ issue_code() {
     check "the zone $each turns active" eventually zone_active "$each"
     check "named answers $each authoritatively" eventually authoritative "$each"
   done
-  code=$(call dns.secondary.pair_code | field data.code) || fail "keel ctl dns.secondary.pair_code failed"
-  check "the pair code reads PAIR-XXXX-XXXX" grep -qE '^PAIR-[0-9A-Z]{4}-[0-9A-Z]{4}$' <<<"$code"
+  added=$(call dns.secondary.add) || fail "keel ctl dns.secondary.add failed"
+  code=$(field data.code <<<"$added")
+  check "the code reads PAIR-XXXX-XXXX" grep -qE '^PAIR-[0-9A-Z]{4}-[0-9A-Z]{4}$' <<<"$code"
+  check "the page shows the address of this panel" test "$(field data.address <<<"$added")" = "$(recall url)"
+  check "the page shows until when the code is valid" test -n "$(field data.validUntil <<<"$added")"
   finish "on the secondary run: hack/secondary-vm.sh pair $(recall url) $code"
 }
 
@@ -610,34 +594,23 @@ pair() {
   [ -n "$url" ] && [ -n "$code" ] || { usage >&2; fail "the primary's url and the pair code are required"; }
   need_keel
   role_is secondary
-  local linked
-  linked=$(call peer.create "url=\"$url\"" "code=\"$code\"") || fail "keel ctl peer.create did not pair with $url"
-  check "the link to the primary is active and offers dns" json_holds "$linked" 'doc["data"]["status"] == "active" and "dns" in doc["data"]["products"]'
-  remember link "$(field data.id <<<"$linked")"
+  local added link
+  added=$(call dns.primary.add "url=\"$url\"" "code=\"$code\"") || fail "keel ctl dns.primary.add did not add the primary at $url"
+  link=$(field data.peer <<<"$added")
+  remember link "$link"
+  remember primary_id "$(field data.id <<<"$added")"
   remember primary_url "$url"
+  check "the link to the primary is active" test "$(row peer.list "" id "$link" status)" = active
+  check "the primary is added for the link and has not synced yet" json_holds "$added" "doc['data'].get('syncedAt') is None and len(doc['data']['addresses']) >= 1"
   finish "on the primary run: hack/secondary-vm.sh secondary $(recall address) $(own_instance)"
-}
-
-resolution_proof() {
-  local link=$1 nameserver=$2 address=$3 created id
-  if [ ! -w "$HOSTS" ]; then
-    say "skipped: $HOSTS is not writable, so the name $nameserver cannot be made to resolve for the call"
-    return 0
-  fi
-  add_hosts_line "$nameserver" "$address"
-  created=$(call dns.secondary.create "peer=$link" "nameserver=\"$nameserver\"" 'addresses=[]') || {
-    drop_hosts_line
-    return 1
-  }
-  drop_hosts_line
-  json_holds "$created" "doc['data']['addresses'] == ['$address']" || return 1
-  id=$(field data.id <<<"$created")
-  called dns.secondary.delete "ids=[\"$id\"]" || return 1
-  eventually secondary_gone "$id"
 }
 
 secondary_gone() {
   ! exists dns.secondary.get "$1"
+}
+
+adopted_by() {
+  row dns.secondary.list "" peer "$1" id >/dev/null
 }
 
 secondary_active() {
@@ -649,21 +622,23 @@ secondary() {
   [ -n "$address" ] && [ -n "$instance" ] || { usage >&2; fail "the secondary's address and instance are required"; }
   need_keel
   role_is primary
-  local link nameserver created server zones zone serial serials keyfile
+  local link nameserver adopted named server zones zone serial serials keyfile
   link=$(row peer.list "" instanceId "$instance" id) || fail "no link of the instance $instance; pair the secondary first"
   check "the link of the secondary is active" test "$(row peer.list "" instanceId "$instance" status)" = active
   remember link "$link"
-  nameserver="ns2-$STAMP.keel-vm.test"
-  remember nameserver "$nameserver"
-  check "dns.secondary.create with no addresses takes the address $nameserver resolves to" resolution_proof "$link" "$nameserver" "$address"
-  zones=("$(recall zone_a)" "$(recall zone_b)" "$(recall zone_s)")
-  for zone in "${zones[@]}"; do
-    check "the NS records of $zone no longer name the throwaway server" eventually lacks_ns "$zone" "$nameserver"
-  done
-  created=$(call dns.secondary.create "peer=$link" "nameserver=\"$nameserver\"" "addresses=[\"$address\"]") || fail "keel ctl dns.secondary.create failed"
-  server=$(field data.id <<<"$created")
+  check "the tick adds the server of the link by itself" eventually adopted_by "$link"
+  server=$(row dns.secondary.list "" peer "$link" id) || fail "the primary did not add the server of the link $link"
   remember server "$server"
-  check "the server is active with the address $address" json_holds "$created" "doc['data']['state'] == 'active' and doc['data']['addresses'] == ['$address']"
+  adopted=$(call dns.secondary.get "id=$server") || fail "keel ctl dns.secondary.get failed"
+  check "the added server is active, has no name and takes the address $address of the link host" json_holds "$adopted" "doc['data']['state'] == 'active' and doc['data']['nameserver'] == '' and doc['data']['addresses'] == ['$address']"
+  zones=("$(recall zone_a)" "$(recall zone_b)" "$(recall zone_s)")
+  nameserver="ns2-$STAMP.keel-vm.test"
+  for zone in "${zones[@]}"; do
+    check "the NS records of $zone do not name the server added without a name" lacks_ns "$zone" "$nameserver"
+  done
+  named=$(call dns.secondary.edit "id=$server" "nameserver=\"$nameserver\"" "addresses=[\"$address\"]") || fail "keel ctl dns.secondary.edit failed"
+  remember nameserver "$nameserver"
+  check "the server takes the name $nameserver and keeps the address $address" json_holds "$named" "doc['data']['nameserver'] == '$nameserver' and doc['data']['addresses'] == ['$address']"
   keyfile=$(key_file_of "$server")
   check "the key file of the server is written" eventually test -f "$keyfile"
   for zone in "${zones[@]}"; do
@@ -721,9 +696,10 @@ primary_server() {
   [ -n "$nameserver" ] && [ "$#" -eq 3 ] || { usage >&2; fail "the name server and three zone=serial pairs are required"; }
   need_keel
   role_is secondary
-  local link created id pair zone serial zones=() serials=()
-  check "no problem dns.primary.failed is open before the primary is added" test "$(row notify.problem.list "" key dns.primary.failed open 2>/dev/null || echo none)" != True
+  local link shown id pair zone serial zones=() serials=()
+  check "no problem dns.primary.failed is open while the primary waited" test "$(row notify.problem.list "" key dns.primary.failed open 2>/dev/null || echo none)" != True
   link=$(recall link)
+  id=$(recall primary_id)
   for pair in "$@"; do
     zone=${pair%%=*}
     serial=${pair#*=}
@@ -731,12 +707,10 @@ primary_server() {
     zones+=("$zone")
     serials+=("$serial")
   done
-  created=$(call dns.primary.create "peer=$link") || fail "keel ctl dns.primary.create failed"
-  id=$(field data.id <<<"$created")
-  remember primary_id "$id"
+  shown=$(call dns.primary.get "id=$id") || fail "keel ctl dns.primary.get failed"
   remember nameserver "$nameserver"
   remember zones "${zones[*]}"
-  check "the primary is linked and its transfer address is the one of its link" json_holds "$created" "doc['data']['peer'] == '$link' and len(doc['data']['addresses']) >= 1"
+  check "the primary is linked and its transfer address is the one of its link" json_holds "$shown" "doc['data']['peer'] == '$link' and len(doc['data']['addresses']) >= 1"
   called dns.primary.sync "id=$id" || fail "keel ctl dns.primary.sync failed"
   local at=0
   for zone in "${zones[@]}"; do
@@ -1132,7 +1106,6 @@ cleanup() {
     fi
     delete_link
   fi
-  drop_hosts_line
   rm -f "$KEYCOPY" "$STATE"
   finish "what this script created on this machine is deleted; keel, bind and the trust anchors stay"
 }

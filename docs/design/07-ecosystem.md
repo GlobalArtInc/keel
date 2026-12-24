@@ -1057,15 +1057,30 @@ that calls: a secondary behind NAT or without `auth.shell_url` works, and the pr
 address of the secondary's Keel.
 
 ```
-On the primary:   keel ctl dns.secondary.pair_code
+On the primary:   keel ctl dns.secondary.add
                   (peer.pair_code scopes='["dns.secondary.pull"]' level=service onBehalf=false)
+On the secondary: keel ctl dns.primary.add url=https://panel.example:8443 code=PAIR-…
+```
+
+`dns.secondary.add` without `peer` invokes `peer.pair_code` with exactly that grant, keeps an invite
+naming the id of the code, and answers the address of this panel (`auth.shell_url`, or a text saying
+to type the address the panel is opened at), the code and the time it is valid until in the
+caller's time zone, all three `once`. `dns.primary.add` on the secondary pairs with `peer.create`
+and creates the primary for the new link with `dns.primary.create`, and the primary's tick adopts
+the link that consumed the code, below. Only a link created by consuming a code of an invite is
+adopted: not a link from an ordinary code, not an older link and not the link of a deleted server.
+The four steps of before keep working, and an older secondary that runs `peer.create` and
+`dns.primary.create` with a code of an invite is adopted as well:
+
+```
+On the primary:   keel ctl dns.secondary.pair_code
 On the secondary: keel ctl peer.create url=https://panel.example:8443 code=PAIR-…
 On the primary:   keel ctl dns.secondary.create peer=<link id>
 On the secondary: keel ctl dns.primary.create peer=<link id>
 ```
 
-`dns.secondary.pair_code { ttl }` invokes `peer.pair_code` with exactly that grant and answers its
-`{ code, expiresAt }`. One read at level `service` is the narrowest grant a link has, so none of the
+`dns.secondary.pair_code { ttl }` invokes `peer.pair_code` with the same grant and answers its
+`{ code, expiresAt }`; it keeps no invite, so its link is never adopted. One read at level `service` is the narrowest grant a link has, so none of the
 open points about the level of a link in "Threat model and review notes" widens, and the secondary
 grants nothing back. Two installations already paired the other way, a panel without `dns` and its
 neighbour, pair again, since one link joins two instances and its scopes are fixed at pairing. The
@@ -1084,10 +1099,40 @@ TSIG secret, 32 bytes from the operating system's generator sealed under the dat
 `active` or `removing`; and the stamps of its last pull. The key is named `keel-<id in lower case>`
 with the algorithm `hmac-sha256`, both fixed by the id and never stored or sent apart from it.
 
+`dns_secondary_invite(id, code_id, expires_at, created_by, created_at, used_by, error)` is a code
+`dns.secondary.add` issued and no server took yet: `code_id` is the id of the code in peers, unique,
+and neither the code nor its hash is kept; `used_by`, unique, and `error`,
+`dns.secondary.error.unresolved`, name the link that consumed the code while no address of it is
+known. An invite lives while it is pending: the adoption deletes it in the transaction that creates
+the server, and so do `dns.secondary.create` and `dns.secondary.add` with `peer` for its link; the
+tick prunes an invite unused a day after the code expired, one whose `used_by` link is gone and one
+whose link has a server, which also covers an invite a restore brought back.
+
+The tick `dns.secondary.tick` adopts between `drop_unlinked` and the settle, while the feature
+`dns.secondary` is licensed. Outside any transaction it lists the links whose code matches an
+invite and offer `dns`, and resolves the host of each link's address, the secondary's
+`auth.shell_url` sent at pairing: an IP literal stands for itself, a name is looked up with a 5 s
+timeout, sixteen links at a time, and the addresses the address rule of a server admits are kept,
+without repeats and at most eight. With addresses it calls the internal admin write
+`dns.secondary.adopt { peer, addresses }` as the owner of the job, which is audited and emits
+`dns.secondary.created`; in one transaction under the lock `dns.secondary.create` takes, it deletes
+the invite of the link's code with `DELETE … RETURNING` and finds the link still listed with that
+code and without a server, or does nothing, and inserts the server without a name, so it never
+reaches `NS`, with a fresh key, settled after commit. Two ticks or two processes adopt once: the
+second waits on the lock and finds no invite, and `peer_id` is unique. A link created in the last
+second of its code is adopted, since the match is by the code's id and the invite outlives the
+expiry by a day. Without an address, or without an address of the link at all, the invite records
+the link in `used_by` with `dns.secondary.error.unresolved`, the problem `dns.secondary.unaddressed`
+names the panel, and every run tries again until `dns.secondary.add` with `peer` and addresses ends
+it. A failing step of the tick, `drop_unlinked` or the adoption, does not stop the settle and the
+reapply: the run goes on and ends failed with the first error.
+
 | Function | Access | Does |
 |---|---|---|
-| `dns.secondary.list`, `dns.secondary.get` | admin | the servers with their link's address, their `panel` (the host of the link's address, else the nameserver, else the link's instance id), `seenAt` and `behind`; never the secret. The screen shows `panel`, `addresses`, `state`, `seenAt` and `createdAt`, the default sort |
-| `dns.secondary.pair_code { ttl }` | admin | the code above |
+| `dns.secondary.list`, `dns.secondary.get` | admin | the servers with their link's address, their `panel` (the host of the link's address, else the nameserver, else the link's instance id), `seenAt` and `behind`; never the secret. The screen shows `panel`, `addresses`, `state`, `seenAt` and `createdAt`, the default sort. The notes of the list name each pending invite: a code waiting until its expiry, a code a link used, and a link whose address is unknown; the list is invalidated by `dns.secondary.*` |
+| `dns.secondary.add { peer?, addresses }` | admin | the main button of the list. Without `peer` it issues a code and keeps an invite, above, and refuses `addresses` (`keel.schema.additionalProperties`); with `peer`, a select over `dns.secondary.peers`, it is `dns.secondary.create` without a name, emits `dns.secondary.created` and deletes the invite of the link |
+| `dns.secondary.adopt { peer, addresses }` | admin, internal | the adoption above; answers `{ server }`, the new id or null |
+| `dns.secondary.pair_code { ttl }` | admin | the code of the four steps, above; no button opens it |
 | `dns.secondary.peers { search }` | admin | the links a server can be created for, above |
 | `dns.secondary.create { peer, nameserver?, addresses }` | admin | refuses a link that is gone or does not offer `dns` (`dns.secondary.error.peer` on `peer`), a link with a server (`dns.secondary.error.exists`), a nameserver failing the `domain` check or equal to `dns.nameserver` or to another server's (`dns.secondary.error.nameserver`); without a nameserver the row stores `''` and the uniqueness check is skipped; empty `addresses` are what the nameserver resolves to at creation, or without a nameserver what the host of the link's address (the secondary's `auth.shell_url`) resolves to, and a name or a host resolving to nothing usable is refused (`dns.secondary.error.unresolved`, on `nameserver` or on `addresses`), a link without an address with `dns.secondary.error.no_address` on `addresses`; an address that is unspecified, loopback, multicast, broadcast or repeated, or a ninth one, is refused on its own index (`dns.secondary.error.address`), and a name that resolves only to such addresses is unresolved |
 | `dns.secondary.edit { id, nameserver?, addresses }` | admin | the same checks; without `nameserver` the stored one, a name or `''`, is kept, and empty `addresses` are what the stored name resolves to, or the host of the link for a server without a name. The forms show `peer` and `addresses` only |
@@ -1211,7 +1256,8 @@ rolling back to it, give every server without a name one through `dns.secondary.
 
 **The pull.** `dns.secondary.pull { digest, behind }` is a read that answers a call whose `via` is a
 link, as itself and not on behalf of anyone (`403 dns.secondary.error.link`), and whose link has a
-server in `active` (`404 dns.secondary.error.unknown`):
+server in `active` (`404 dns.secondary.error.unknown`), or, without one, whose link waits for the
+adoption, its code matching an invite (`409 dns.secondary.error.pending`, which stamps nothing):
 
 ```
 → { "digest": "9f2c…",
@@ -1300,8 +1346,9 @@ has no records, no template and no edit, and the `dns.zones` limit does not coun
 
 | Function | Access | Does |
 |---|---|---|
-| `dns.primary.list`, `dns.primary.get` | admin | the servers with their replica counts, `syncedAt` and `error`; never the secret |
-| `dns.primary.create { peer, label, addresses, key }` | admin | a linked primary from an active link offering `dns` (`dns.primary.error.peer`), one per link (`dns.primary.error.exists`); or a manual one from `addresses` and `label`, with an optional `key { name, algorithm, secret }`: a name of one label or more of lower-case letters, digits, `-` and `_` with dots between them, at most 63 characters a label and 253 in all, unused by another primary (`dns.primary.error.key_name`), `hmac-sha256` or `hmac-sha512`, a `secret` field of base64 for 16 to 64 bytes |
+| `dns.primary.list`, `dns.primary.get` | admin | the servers with their replica counts, `syncedAt` and `error`; never the secret. A linked primary that never synced and has no error shows `dns.primary.error.pending` |
+| `dns.primary.add { url?, code?, peer?, addresses }` | admin | the main button of the list, a read like `peer.create` that refuses a read-only token and a degraded module itself before it calls. With `url` and `code`, a `secret` field, it calls `peer.create` and then `dns.primary.create` for the new link through `Caller` as the caller; an already linked panel is refused on `code` (`dns.primary.error.paired`), and a pairing that passed with a creation that did not answers `409 dns.primary.error.partly` with the link's `url` and the reason, the link committed and offered under `peer`. With `peer`, a select over `dns.primary.peers` that hides `url` and `code`, it is `dns.primary.create`; `url` or `code` beside it are refused (`keel.schema.additionalProperties`), and without `peer` both are required (`keel.schema.required`) |
+| `dns.primary.create { peer, label, addresses, key }` | admin | the second button of the list and the API: a linked primary from an active link offering `dns` (`dns.primary.error.peer`), one per link (`dns.primary.error.exists`); or a manual one from `addresses` and `label`, with an optional `key { name, algorithm, secret }`: a name of one label or more of lower-case letters, digits, `-` and `_` with dots between them, at most 63 characters a label and 253 in all, unused by another primary (`dns.primary.error.key_name`), `hmac-sha256` or `hmac-sha512`, a `secret` field of base64 for 16 to 64 bytes |
 | `dns.primary.edit { id, label, addresses, key }` | admin | the same checks under the lock of the row alone; `key` for a manual primary alone |
 | `dns.primary.delete { ids }` | admin | remove with the replicas |
 | `dns.primary.sync { id }` | admin | sync now: a read that calls the primary outside any transaction and writes through `dns.primary.apply`, so it refuses a read-only token itself before the call (`403 keel.error.token_read_only`) |
@@ -1338,7 +1385,10 @@ with the module's own error on its field, `dns.primary.error.key_name` or `dns.p
 which the row keeps in `error`. An answer is taken whole or not at all: every name must pass
 the `domain` check in lower case, the key name must match `^keel-[0-9a-z]{26}$`, the algorithm must
 be `hmac-sha256` and the secret base64 of exactly 32 bytes, or the answer is refused with
-`dns.primary.error.answer` naming the value and nothing changes. A new name becomes a replica
+`dns.primary.error.answer` naming the value and nothing changes. A pull answering
+`dns.secondary.error.pending` is kept as `dns.primary.error.pending`, and `unknown` to a primary that
+never synced as `dns.primary.error.not_added`, so a primary waiting for the adoption, or an older
+primary where the server still has to be created under Existing connection, says so. A new name becomes a replica
 `pending`, or `held` with `dns.replica.error.taken` when a zone or a replica of another primary has
 that name, or `dns.replica.error.inside` when the name lies inside one; a held replica is judged again
 at every sync and served once the other is gone, so of two primaries naming one zone the first keeps
@@ -1476,9 +1526,10 @@ zones raises one warning:
 |---|---|---|
 | `dns.replica.behind` | warning | replicas of the primary have been behind for 15 minutes; `label`, `count` and the first five names by name |
 | `dns.replica.conflict` | warning | replicas of the primary are held; `label`, `count` and the first five names by name |
-| `dns.primary.failed` | critical | the last sync failed and the last success, or the creation when there was none, is older than 10 minutes; at once when the primary removed the server or the check refused the file; `label`, `error` and the parameters of the error from `error_params` |
+| `dns.primary.failed` | critical | the last sync failed and the last success, or the creation when there was none, is older than 10 minutes; at once when the primary removed the server after a sync or the check refused the file, while `pending` and `not_added` wait the 10 minutes; `label`, `error` and the parameters of the error from `error_params` |
 | `dns.secondary.unseen` | warning | an active server has not pulled for 10 minutes since its last pull or its creation; `nameserver`, which carries the server's panel |
 | `dns.secondary.behind` | warning | the last pull of an active server reported names behind; `nameserver`, the server's panel, `count` as a string, `100+` when the pull reported the 100 it may, and the first five names by name |
+| `dns.secondary.unaddressed` | warning | a link used the code of an invite and no address of it is known; `panel`, the host of the link's address or its instance id |
 
 A sync that succeeds after one that failed clears `error` and `error_params`, so an `error` without
 `failed_at` is the check's. The problems sit behind the feature like the rest: without it no source
