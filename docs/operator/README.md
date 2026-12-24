@@ -88,9 +88,18 @@ dig @127.0.0.1 example.test SOA
 
 The zone file is written after the transaction commits, checked with `named-checkconf`, and bind
 is reloaded. A zone whose check fails turns to `error` with the tool's output, raises a problem
-and leaves the previous file and the running bind as they were. Set `dns.nameserver` and
-`dns.hostmaster` in `/etc/keel/config.yaml` to the real names of your name server; the defaults
-are placeholders. The details are in "Running KeelDNS" of the manual.
+and leaves the previous file and the running bind as they were. Open DNS, Zones, Settings and enter
+the real names of your name servers and the address of the administrator: exactly these names go
+into the `NS` records of every zone, in that order, and the zones that exist are updated within
+minutes. The same by command:
+
+```
+runuser -u keel -- keel ctl dns.settings.edit nameservers='["ns1.example.net","ns2.example.net"]' hostmaster=admin@example.net
+```
+
+While nothing is entered, the names come from `dns.nameserver` and `dns.hostmaster` in
+`/etc/keel/config.yaml`, whose defaults are placeholders. The details are in "Running KeelDNS" of
+the manual.
 
 ## Install KeelPanel
 
@@ -141,20 +150,18 @@ update-ca-certificates
 systemctl restart keel
 ```
 
-- a name for the secondary, such as `ns2.example.net`, that is not the name server of the primary
-  (`dns.nameserver` in `/etc/keel/config.yaml`, which must be a real name by now) and resolves to
-  the secondary's address, and the license feature `dns.secondary`. Without the feature the
-  screens and calls below are refused; servers registered earlier keep transferring.
+- the names of both servers in DNS, Zones, Settings on the primary, such as `ns1.example.net` and
+  `ns2.example.net`, each resolving to its server, and the license feature `dns.secondary`. Without
+  the feature the screens and calls below are refused; servers registered earlier keep transferring.
 
 In the console, in this order:
 
-1. On the primary, open DNS, Name servers, Secondary servers and press Pairing code. The code
-   shows once.
+1. On the primary, open DNS, Zones, Secondary servers and press Pairing code. The code shows once.
 2. On the secondary, open System, Settings, Peers, press "Pair with an installation" and enter the
    address of the primary and the code.
-3. On the primary, press New server on Secondary servers, choose the Link of the secondary, enter
-   its Name server and, unless the name resolves from the primary, its Notify addresses.
-4. On the secondary, open DNS, Name servers, Primary servers, press New server and choose the Link.
+3. On the primary, press New server on Secondary servers and choose the Link of the secondary. Enter
+   its addresses when its bind does not answer on the address of its panel.
+4. On the secondary, open DNS, Zones, Primary servers, press New server and choose the Link.
    Transfer addresses stay empty when the address of the link is the one the primary's bind answers
    on.
 
@@ -164,25 +171,25 @@ The same by command, on the primary and the secondary as the user `keel`:
 runuser -u keel -- keel ctl dns.secondary.pair_code
 runuser -u keel -- keel ctl peer.create url=https://<primary>:1500 code=<code>
 runuser -u keel -- keel ctl peer.list
-runuser -u keel -- keel ctl dns.secondary.create peer=<link on the primary> nameserver=ns2.example.net
+runuser -u keel -- keel ctl dns.secondary.create peer=<link on the primary>
 runuser -u keel -- keel ctl dns.primary.create peer=<link on the secondary>
 ```
 
-The secondary copies the list of zones every minute, so the zones appear in DNS, Name servers,
-Secondary zones within about a minute and `dig @<secondary> <zone> SOA +norecurse` answers with the
+The secondary copies the list of zones every minute, so the zones appear in DNS, Zones, with the
+address of the primary's panel in the column Source, within about a minute and `dig @<secondary> <zone> SOA +norecurse` answers with the
 flag `aa` and the serial of the primary. At your registrar, set the name servers of each domain to
 the primary's name and the secondary's, with glue records when the names lie inside the domain.
 
-To see whether it keeps up: on the primary, Secondary servers shows Last pull and Behind for each
-server, and the problem `dns.secondary.unseen` or `dns.secondary.behind` is raised after ten or
-fifteen minutes; on the secondary, Secondary zones shows each zone's Serial next to its Loaded
-serial, and the problems `dns.replica.behind` and `dns.primary.failed` name a stuck primary. A
-zone is Waiting: the name is taken while a local zone or another primary's copy has its name, and
+To see whether it keeps up: on the primary, Secondary servers shows Last pull for each server, and
+the problem `dns.secondary.unseen` or `dns.secondary.behind` is raised after ten or
+fifteen minutes; on the secondary, the name of a zone opens its records with the serial on the
+primary next to the serial here, and the problems `dns.replica.behind` and `dns.primary.failed` name a stuck primary. A
+zone shows Name taken while a local zone or another primary's copy has its name, and
 is served once that is gone.
 
 Pressing Rotate key on the primary replaces the secret; the secondary takes it within a minute
-and answers throughout. Deleting the server on the primary stops its transfers at once and takes
-it out of the `NS` records. The secondary does not lose anything by that: it keeps serving the
+and answers throughout. Deleting the server on the primary stops its transfers at once; take its
+name out of DNS, Zones, Settings as well. The secondary does not lose anything by that: it keeps serving the
 copies it holds until their `SOA` expires, and raises `dns.primary.failed`. Its administrator ends
 the copy by deleting the primary on the secondary, which removes the zones, their files and the
 include, or by deleting the link.
@@ -194,9 +201,9 @@ panel installed in `/usr/local/mgr5`, both its hosting and its DNS edition. Site
 and FTP are not carried over in this release. The import only reads the old server; nothing there
 is changed, stopped or left behind.
 
-You need root on the old server over ssh and Python 3.6 or newer there. On Keel, set
-`dns.nameserver` and `dns.hostmaster` in `/etc/keel/config.yaml` to the real names first: every
-imported zone gets them, and the import refuses `localhost`.
+You need root on the old server over ssh and Python 3.6 or newer there. On Keel, enter the real
+name servers in DNS, Zones, Settings first: every imported zone gets them, and the import refuses
+`localhost`.
 
 1. Open Import in the menu, press "Add archive" and download the reader `read-mgr5.py` there. The
    same file is in the release archive as `share/import/read-mgr5.py`.

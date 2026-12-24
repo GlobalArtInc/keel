@@ -294,12 +294,14 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   (UTS 46, workspace crate) and the plan shows the Unicode form of the zone. An invalid
   zone name is a blocker; a record under an invalid name is left out with a warning, so that one
   damaged row does not hold back the zone.
-- **SOA.** Not carried as a record: Keel renders it from `dns.nameserver` and `dns.hostmaster`.
+- **SOA.** Not carried as a record: Keel renders it from the DNS settings (`dns.nameservers`,
+  `dns.soa_name`, `dns.hostmaster`), or from `dns.nameserver` and `dns.hostmaster` of the
+  configuration while they are empty.
   `refresh`, `retry`, `expire`, `minimum` are carried, clamped to the ranges of `dns.zone.create`
-  with warning. A blocker on every zone while `dns.nameserver` is still `localhost`.
+  with warning. A blocker on every zone while the first name server of the zones is still `localhost`.
 - **Serial.** Not carried: Keel starts its own serial. Info shows the source's. Only Keel
   secondaries transfer from Keel, so no secondary compares the two.
-- **NS.** Apex NS records are dropped; Keel renders `dns.nameserver` and its secondaries; the plan reads that list through the internal `dns.zone.nameservers`, which answers with the list the zone file gets. The intake stores no
+- **NS.** Apex NS records are dropped; Keel renders the name servers of the DNS settings, or, while that list is empty, `dns.nameserver` and the secondaries that have a name; the plan reads that list through the internal `dns.zone.nameservers`, which answers with the list the zone file gets. The intake stores no
   problem for the dropped records. The plan compares the set of the source (lowercased, without the final dot) with that list
   and, when they differ, shows on the zone the warning `import.plan.zone.nameservers` ("Name servers {old} become {new}.
   Change them at the registrar"); equal sets, or a source that names no server, show nothing. NS below the apex
