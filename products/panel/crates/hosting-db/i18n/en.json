@@ -1,9 +1,9 @@
 {
   "hosting": {
     "database": {
-      "access": "Database user",
-      "access.existing": "An existing one",
-      "access.new": "A new one",
+      "access": "User",
+      "access.existing": "Existing user",
+      "access.new": "New user",
       "access.none": "None",
       "action": {
         "create": "New database",
@@ -30,9 +30,14 @@
           "taken": "The name is already taken in the panel",
           "unalterable": "The login of the panel may not lock it, so a suspension would leave it open. The login of the panel needs CREATEROLE and, from PostgreSQL 16 on, GRANT \"{owner}\" TO \"{login}\" WITH ADMIN OPTION. Give that right, release its database and take it over again with its login"
         },
-        "title": "Take over databases"
+        "title": "Take over databases",
+        "hint": {
+          "owner": "The databases are given to this user",
+          "server": "Left empty, it is the server of the selected databases"
+        },
+        "submit": "Take over"
       },
-      "change": "Change the structure",
+      "change": " ",
       "column": {
         "accountId": "Account",
         "detail": "Detail",
@@ -43,10 +48,12 @@
         "sizeBytes": "Size",
         "state": "State",
         "users": "Users",
-        "version": "Version"
+        "version": "Version",
+        "owner": "Owner"
       },
       "create": {
-        "title": "New database"
+        "title": "New database",
+        "submit": "Create"
       },
       "empty": "No databases yet",
       "error": {
@@ -72,6 +79,7 @@
         "needed": "Fill this in",
         "no_hosts": "Give at least one address the database user may connect from",
         "not_failed": "{name} has not failed, so there is nothing to retry",
+        "one_server": "Choose databases of one server",
         "owner": "Choose one of your hosting users",
         "owner_name": "{name} names another hosting user than {owner}",
         "owner_rights": "{name} owns the database {database} on its server; the rights of an owner are not changed or sent",
@@ -96,15 +104,23 @@
         "user_pending": "The database user {name} is still being created; change its password and databases once it is ready",
         "user_release_rights": "{name} still has rights on {databases}, which it does not own. Take those rights away first, then release the database user"
       },
-      "existing": "Database user",
+      "existing": "Existing user",
       "hint": {
-        "name": "Lowercase letters, digits, _ and -; a server with strict names wants the hosting user and an underscore first, as in hp_alice_wp"
+        "name": "Lowercase letters, digits, _ and -, up to 63 characters; a server with strict names wants the owner and an underscore first, as in hp_alice_wp",
+        "hosts": "Empty takes the default of the server; a PostgreSQL server takes none",
+        "login": "Unique on the server",
+        "owned_by": "owned by {role}",
+        "owned_here": "owned by this login",
+        "owned_panel": "created by the panel, owner role {role}",
+        "owner": "The user the database belongs to",
+        "password": "A generated password is shown once; the panel does not store it",
+        "server": "Every server the administrator connected; This server is the local MariaDB"
       },
-      "hosts": "Addresses it connects from",
+      "hosts": "Allowed hosts",
       "list": {
         "title": "Databases"
       },
-      "login": "Name of the database user",
+      "login": "Login",
       "logins": "Also take over owner logins as database users",
       "menu": {
         "db": "Databases"
@@ -112,25 +128,27 @@
       "name": "Name",
       "names": "Databases",
       "note": {
-        "sizes": "Sizes as of {at}"
+        "sizes": "Sizes as of {at}",
+        "addresses": "Which addresses may connect to a PostgreSQL server is set on the server itself, in pg_hba.conf. Allowed hosts is for MariaDB and MySQL."
       },
       "origin": {
         "adopted": "Taken over",
         "created": "Created by the panel"
       },
-      "owner": "Hosting user",
+      "owner": "Owner",
       "page": {
         "main": "Database",
         "user": "Database user"
       },
       "password": "Password",
-      "read": "Read",
+      "read": "Access",
       "server": {
         "action": {
           "check": "Check",
           "create": "Add a server",
           "delete": "Delete",
-          "edit": "Edit"
+          "edit": "Edit",
+          "unassigned": "Unassigned databases"
         },
         "caPem": "CA certificate",
         "column": {
@@ -192,7 +210,8 @@
           "maintenanceDb": "The panel connects here to create and list databases",
           "name": "Shown in the lists",
           "password": "Stored encrypted, never shown again",
-          "tls": "Off is accepted only for private and loopback addresses; the password and the data then cross the network in the clear"
+          "tls": "Off is accepted only for private and loopback addresses",
+          "port": "Empty takes the default port of the type"
         },
         "host": "Address",
         "kind": "Type",
@@ -216,7 +235,8 @@
           "postgresql": "Create the login of the panel on the server once, as a superuser. To take over a login that already owns databases, first run GRANT <owner> TO <login of the panel> WITH ADMIN OPTION: from PostgreSQL 16 on the panel cannot lock that login without it. The panel changes nothing on the server when it takes a database over.",
           "public_schema": "{name}: every login may create objects in the public schema there, as PostgreSQL before 15 allows",
           "superuser": "{name}: the login of the panel is a superuser; it needs only the rights shown in the form",
-          "unidentified": "{name}: the server does not report its identity, so the panel cannot notice it added again under another address"
+          "unidentified": "{name}: the server does not report its identity, so the panel cannot notice it added again under another address",
+          "tls_off": "Without TLS the password of the login and the data cross the network in the clear. The panel marks such a server."
         },
         "notice": {
           "public_schema": "public schema open",
@@ -227,7 +247,8 @@
         "page": {
           "connection": "Connection",
           "mariadb": "On the server",
-          "postgresql": "On the server"
+          "postgresql": "On the server",
+          "encryption": "Encryption"
         },
         "password": "Password",
         "port": "Port",
@@ -238,7 +259,8 @@
         "tls": "TLS",
         "tls.ca": "Own CA",
         "tls.off": "Off",
-        "tls.verify": "Verify"
+        "tls.verify": "Verify",
+        "submit": "Check and save"
       },
       "shortcut": {
         "create": "New database"
@@ -262,10 +284,12 @@
         },
         "empty": "Every database of the servers is in the panel",
         "list": {
-          "title": "Unassigned databases"
+          "title": "Unassigned databases",
+          "heading": "Unassigned databases on {server}"
         },
         "note": {
-          "failed": "{name}: its databases could not be listed: {detail}"
+          "failed": "{name}: its databases could not be listed: {detail}",
+          "about": "Databases on the server that no user of the panel owns. Taking one over only records it in the panel: owners, grants and data on the server stay as they are. System databases, templates and the panel's own database are never listed."
         }
       },
       "user": {
@@ -281,9 +305,13 @@
           "accountId": "Account",
           "detail": "Detail",
           "error": "Error",
-          "name": "Name",
+          "name": "Login",
           "serverId": "Server",
-          "state": "State"
+          "state": "State",
+          "addresses": "Allowed hosts",
+          "count": "Count",
+          "databases": "Databases",
+          "owner": "Owner"
         },
         "create": {
           "title": "New database user"
@@ -294,23 +322,27 @@
         },
         "empty": "No database users yet",
         "hint": {
-          "name": "Lowercase letters, digits, _ and -; a server with strict names wants the hosting user and an underscore first, as in hp_alice_app"
+          "name": "Lowercase letters, digits, _ and -; a server with strict names wants the owner and an underscore first, as in hp_alice_app",
+          "hosts": "Addresses it connects from; MariaDB and MySQL only",
+          "newPassword": "Changes the password on the server",
+          "owner": "The user the login belongs to",
+          "rights": "R reads tables, W also inserts, updates and deletes rows, Ch also creates and changes tables. On a PostgreSQL server Ch makes the login a member of the database's owner role, so it is offered where the panel created that role or the login is that role."
         },
-        "hosts": "Addresses it connects from; MariaDB and MySQL only",
+        "hosts": "Allowed hosts",
         "list": {
           "title": "Database users"
         },
-        "name": "Name",
-        "owner": "Hosting user",
+        "name": "Login",
+        "owner": "Owner",
         "page": {
-          "grants": "Access",
+          "grants": "Databases",
           "main": "User"
         },
         "password": "Password",
         "repair": {
           "title": "Retry the database user"
         },
-        "rights": "Rights",
+        "rights": "Access",
         "rights.change": "Ch",
         "rights.change.full": "Change the structure",
         "rights.read": "R",
@@ -324,12 +356,26 @@
           "error": "Error",
           "pending": "Pending",
           "suspended": "Suspended"
-        }
+        },
+        "identity": "Login {name} on {server}, owner {owner}. These do not change.",
+        "none": "none",
+        "placeholder": {
+          "keep": "Leave empty to keep the password"
+        },
+        "reach": "Databases of {owner} on {server}."
       },
       "widget": {
         "title": "Databases"
       },
-      "write": "Write"
+      "write": " ",
+      "caption": {
+        "change": "Ch Change structure",
+        "read": "R Read",
+        "write": "W Write"
+      },
+      "placeholder": {
+        "password": "At least 8 characters"
+      }
     },
     "database.server": "Server"
   }

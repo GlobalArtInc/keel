@@ -379,14 +379,24 @@ async fn the_rights_of_an_owner_are_neither_changed_nor_sent() {
     let applied = harness.call(Who::A1, USER_APPLY, json!({ "id": id })).await;
     assert_eq!(refused(&applied), refusal("owner_rights", "id"));
     assert_eq!(grant_states(&harness, &id).await, ["active truetruetrue"]);
-    for (scope, locked) in [
-        (json!({ "id": id }), json!(["read", "write", "change"])),
-        (json!({}), json!(["change"])),
+    let own = scene.name("own");
+    for (scope, locked, hint) in [
+        (
+            json!({ "id": id }),
+            json!(["read", "write", "change"]),
+            "owned by this login".to_owned(),
+        ),
+        (
+            json!({}),
+            json!(["change"]),
+            format!("owner \u{b7} owned by {own}"),
+        ),
     ] {
         let choices = harness
             .call(Who::A1, OPTIONS, json!({ "scope": scope }))
             .await;
         assert_eq!(data(&choices)["data"][0]["locked"], locked);
+        assert_eq!(data(&choices)["data"][0]["hint"], json!(hint));
     }
     scene.clean(&harness).await;
     harness.finish().await;

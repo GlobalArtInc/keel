@@ -1,4 +1,5 @@
 pub mod api;
+mod choices;
 mod config;
 mod database;
 mod databases;
@@ -76,6 +77,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(databases::repair())
         .function(databases::delete())
         .function(databases::options())
+        .function(choices::recompute())
         .function(logins::list())
         .function(logins::get())
         .function(logins::create())

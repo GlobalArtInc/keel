@@ -1,0 +1,1773 @@
+{
+  "hosting.database.create": {
+    "keel": 1,
+    "name": "hosting.database.create",
+    "module": "hosting_database",
+    "kind": "form",
+    "mode": "write",
+    "access": {
+      "level": "user",
+      "permission": "hosting.database.manage",
+      "feature": "panel.databases"
+    },
+    "key": "id",
+    "params": {
+      "title": "DatabaseCreate",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "x-ui": {
+            "help": "hosting.database.hint.name"
+          }
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9A-Za-z_-]{1,32}$",
+          "default": null,
+          "x-keel": {
+            "options": "hosting.user.options"
+          },
+          "x-ui": {
+            "help": "hosting.database.hint.owner"
+          }
+        },
+        "server": {
+          "type": "string",
+          "default": "local",
+          "x-keel": {
+            "options": "hosting.database.server.options"
+          },
+          "x-ui": {
+            "help": "hosting.database.hint.server"
+          }
+        },
+        "access": {
+          "$ref": "#/$defs/WithUser",
+          "default": "none",
+          "x-ui": {
+            "control": "switcher"
+          }
+        },
+        "existing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-keel": {
+            "options": "hosting.database.user.options"
+          }
+        },
+        "login": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "default": null,
+          "x-ui": {
+            "help": "hosting.database.hint.login"
+          }
+        },
+        "password": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-keel": {
+            "secret": true
+          },
+          "x-ui": {
+            "control": "password",
+            "generate": true,
+            "placeholder": "hosting.database.placeholder.password",
+            "help": "hosting.database.hint.password"
+          },
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "hosts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32,
+          "default": null,
+          "x-ui": {
+            "control": "tags",
+            "help": "hosting.database.hint.hosts"
+          }
+        },
+        "read": {
+          "type": "boolean",
+          "default": true,
+          "x-ui": {
+            "control": "checkbox",
+            "caption": "hosting.database.caption.read"
+          }
+        },
+        "write": {
+          "type": "boolean",
+          "default": true,
+          "x-ui": {
+            "control": "checkbox",
+            "caption": "hosting.database.caption.write"
+          }
+        },
+        "change": {
+          "type": "boolean",
+          "default": true,
+          "x-ui": {
+            "control": "checkbox",
+            "caption": "hosting.database.caption.change"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "$defs": {
+        "WithUser": {
+          "type": "string",
+          "enum": [
+            "new",
+            "existing",
+            "none"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "minLength": 26,
+          "maxLength": 26
+        },
+        "Secret": {
+          "type": "string",
+          "writeOnly": true
+        }
+      }
+    },
+    "result": {
+      "title": "HostingDatabase",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "accountId": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        },
+        "serverId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "ownerRole": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "encoding": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sizeBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "sizeAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "accountId",
+        "userId",
+        "serverId",
+        "name",
+        "origin",
+        "state",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ui": {
+      "title": "hosting.database.create.title",
+      "pages": [
+        {
+          "id": "main",
+          "fields": [
+            "name",
+            "owner",
+            "server"
+          ]
+        },
+        {
+          "id": "user",
+          "fields": [
+            "access",
+            "existing",
+            "login",
+            "password",
+            "hosts",
+            "read",
+            "write",
+            "change"
+          ],
+          "note_after": [
+            {
+              "text": "hosting.database.note.addresses",
+              "show_if": {
+                "ne": [
+                  "access",
+                  "none"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "fields": {
+        "change": {
+          "show_if": {
+            "ne": [
+              "access",
+              "none"
+            ]
+          }
+        },
+        "existing": {
+          "show_if": {
+            "eq": [
+              "access",
+              "existing"
+            ]
+          },
+          "required_if": {
+            "eq": [
+              "access",
+              "existing"
+            ]
+          }
+        },
+        "hosts": {
+          "show_if": {
+            "eq": [
+              "access",
+              "new"
+            ]
+          }
+        },
+        "login": {
+          "show_if": {
+            "eq": [
+              "access",
+              "new"
+            ]
+          },
+          "required_if": {
+            "eq": [
+              "access",
+              "new"
+            ]
+          }
+        },
+        "owner": {
+          "recompute": "hosting.database.recompute"
+        },
+        "password": {
+          "show_if": {
+            "eq": [
+              "access",
+              "new"
+            ]
+          },
+          "required_if": {
+            "eq": [
+              "access",
+              "new"
+            ]
+          }
+        },
+        "read": {
+          "show_if": {
+            "ne": [
+              "access",
+              "none"
+            ]
+          }
+        },
+        "server": {
+          "recompute": "hosting.database.recompute"
+        },
+        "write": {
+          "show_if": {
+            "ne": [
+              "access",
+              "none"
+            ]
+          }
+        }
+      },
+      "submit": "hosting.database.create.submit"
+    }
+  },
+  "hosting.database.list": {
+    "keel": 1,
+    "name": "hosting.database.list",
+    "module": "hosting_database",
+    "kind": "list",
+    "mode": "read",
+    "access": {
+      "level": "user",
+      "permission": "hosting.database.read",
+      "feature": "panel.databases"
+    },
+    "key": "id",
+    "params": {
+      "$ref": "keel://ListQuery"
+    },
+    "result": {
+      "title": "Page_HostingDatabaseRow",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HostingDatabaseRow"
+          }
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "totals": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "heading": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "footer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data",
+        "total"
+      ],
+      "$defs": {
+        "HostingDatabaseRow": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "accountId": {
+              "type": "string"
+            },
+            "userId": {
+              "type": "string"
+            },
+            "serverId": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "ownerRole": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "encoding": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sizeBytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            },
+            "sizeAt": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "local": {
+              "type": "boolean"
+            },
+            "owner": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "users": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "accountId",
+            "userId",
+            "serverId",
+            "name",
+            "origin",
+            "state",
+            "createdAt",
+            "updatedAt",
+            "local",
+            "users"
+          ]
+        }
+      }
+    },
+    "ui": {
+      "title": "hosting.database.list.title",
+      "search": [
+        "name"
+      ],
+      "columns": [
+        {
+          "key": "name",
+          "type": "text",
+          "sortable": true,
+          "primary": true
+        },
+        {
+          "key": "owner",
+          "type": "text"
+        },
+        {
+          "key": "serverId",
+          "type": "text",
+          "filter": {
+            "remote": "hosting.database.server.options"
+          }
+        },
+        {
+          "key": "version",
+          "type": "text"
+        },
+        {
+          "key": "users",
+          "type": "number"
+        },
+        {
+          "key": "sizeBytes",
+          "type": "number",
+          "sortable": true,
+          "total": "sum"
+        },
+        {
+          "key": "state",
+          "type": "status",
+          "map": {
+            "active": "success",
+            "error": "danger",
+            "pending": "neutral"
+          },
+          "filter": {
+            "options": [
+              "pending",
+              "active",
+              "error"
+            ]
+          }
+        },
+        {
+          "key": "error",
+          "type": "text",
+          "message": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "create",
+          "role": "new",
+          "screen": "hosting.database.create",
+          "icon": "plus",
+          "params": {
+            "access": "new"
+          }
+        },
+        {
+          "id": "repair",
+          "role": "button",
+          "function": "hosting.database.repair",
+          "icon": "refresh-cw",
+          "params": {
+            "id": "$id"
+          },
+          "hidden_if": {
+            "ne": [
+              "state",
+              "error"
+            ]
+          }
+        },
+        {
+          "id": "delete",
+          "role": "delete",
+          "function": "hosting.database.delete",
+          "confirm": {
+            "destructive": true,
+            "items": "name",
+            "input": "count"
+          },
+          "hidden_if": {
+            "eq": [
+              "origin",
+              "adopted"
+            ]
+          }
+        }
+      ],
+      "row_actions": [
+        "repair",
+        "delete"
+      ],
+      "empty": {
+        "title": "hosting.database.empty",
+        "action": "create"
+      },
+      "invalidate_on": [
+        "hosting.database.*"
+      ]
+    }
+  },
+  "hosting.database.recompute": {
+    "keel": 1,
+    "name": "hosting.database.recompute",
+    "module": "hosting_database",
+    "kind": "action",
+    "mode": "read",
+    "access": {
+      "level": "user",
+      "permission": "hosting.database.manage",
+      "feature": "panel.databases"
+    },
+    "params": {
+      "title": "Changed",
+      "type": "object",
+      "properties": {
+        "values": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "changed": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "values",
+        "changed"
+      ]
+    },
+    "result": {
+      "title": "Narrowed",
+      "type": "object",
+      "properties": {
+        "values": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Choice"
+            }
+          }
+        }
+      },
+      "required": [
+        "values",
+        "options"
+      ],
+      "$defs": {
+        "Choice": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "hint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "icon": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "group": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "locked": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "value",
+            "label"
+          ]
+        }
+      }
+    }
+  },
+  "hosting.database.user.create": {
+    "keel": 1,
+    "name": "hosting.database.user.create",
+    "module": "hosting_database",
+    "kind": "form",
+    "mode": "write",
+    "access": {
+      "level": "user",
+      "permission": "hosting.database.manage",
+      "feature": "panel.databases"
+    },
+    "key": "id",
+    "params": {
+      "title": "DatabaseUserCreate",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "x-ui": {
+            "help": "hosting.database.user.hint.name"
+          }
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9A-Za-z_-]{1,32}$",
+          "default": null,
+          "x-keel": {
+            "options": "hosting.user.options"
+          },
+          "x-ui": {
+            "help": "hosting.database.user.hint.owner"
+          }
+        },
+        "server": {
+          "type": "string",
+          "default": "local",
+          "x-keel": {
+            "options": "hosting.database.server.options"
+          }
+        },
+        "password": {
+          "$ref": "#/$defs/Secret",
+          "x-keel": {
+            "secret": true
+          },
+          "x-ui": {
+            "control": "password",
+            "generate": true,
+            "placeholder": "hosting.database.placeholder.password",
+            "help": "hosting.database.hint.password"
+          },
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "hosts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32,
+          "default": null,
+          "x-ui": {
+            "control": "tags",
+            "help": "hosting.database.user.hint.hosts"
+          }
+        },
+        "databases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "default": [],
+          "x-keel": {
+            "options": "hosting.database.options"
+          },
+          "x-ui": {
+            "control": "transfer"
+          }
+        },
+        "rights": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RightRow"
+          },
+          "maxItems": 200,
+          "default": [],
+          "x-keel": {
+            "options": "hosting.database.options"
+          },
+          "x-ui": {
+            "control": "matrix",
+            "help": "hosting.database.user.hint.rights"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "password"
+      ],
+      "$defs": {
+        "Secret": {
+          "type": "string",
+          "writeOnly": true
+        },
+        "Id": {
+          "type": "string",
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "minLength": 26,
+          "maxLength": 26
+        },
+        "RightRow": {
+          "type": "object",
+          "properties": {
+            "database": {
+              "$ref": "#/$defs/Id",
+              "x-ui": {
+                "key": true
+              }
+            },
+            "read": {
+              "type": "boolean",
+              "default": false
+            },
+            "write": {
+              "type": "boolean",
+              "default": false,
+              "x-ui": {
+                "implies": [
+                  "read"
+                ]
+              }
+            },
+            "change": {
+              "type": "boolean",
+              "default": false,
+              "x-ui": {
+                "implies": [
+                  "write"
+                ]
+              }
+            }
+          },
+          "required": [
+            "database"
+          ]
+        }
+      }
+    },
+    "result": {
+      "title": "HostingDatabaseUser",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "accountId": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        },
+        "serverId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "origin": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "accountId",
+        "userId",
+        "serverId",
+        "name",
+        "hosts",
+        "origin",
+        "state",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ui": {
+      "title": "hosting.database.user.create.title",
+      "pages": [
+        {
+          "id": "main",
+          "fields": [
+            "server",
+            "name",
+            "owner",
+            "password",
+            "hosts"
+          ]
+        },
+        {
+          "id": "grants",
+          "fields": [
+            "rights"
+          ]
+        }
+      ],
+      "fields": {
+        "owner": {
+          "recompute": "hosting.database.recompute"
+        },
+        "server": {
+          "recompute": "hosting.database.recompute"
+        }
+      },
+      "submit": "hosting.database.create.submit"
+    }
+  },
+  "hosting.database.user.edit": {
+    "keel": 1,
+    "name": "hosting.database.user.edit",
+    "module": "hosting_database",
+    "kind": "form",
+    "mode": "write",
+    "access": {
+      "level": "user",
+      "permission": "hosting.database.manage",
+      "feature": "panel.databases"
+    },
+    "key": "id",
+    "params": {
+      "title": "DatabaseUserEdit",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "password": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-keel": {
+            "secret": true
+          },
+          "x-ui": {
+            "control": "password",
+            "generate": true,
+            "placeholder": "hosting.database.user.placeholder.keep",
+            "help": "hosting.database.user.hint.newPassword"
+          },
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "hosts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32,
+          "default": null,
+          "x-ui": {
+            "control": "tags",
+            "help": "hosting.database.user.hint.hosts"
+          }
+        },
+        "databases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "default": null,
+          "x-keel": {
+            "options": "hosting.database.options"
+          },
+          "x-ui": {
+            "control": "transfer"
+          }
+        },
+        "rights": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RightRow"
+          },
+          "maxItems": 200,
+          "default": null,
+          "x-keel": {
+            "options": "hosting.database.options"
+          },
+          "x-ui": {
+            "control": "matrix",
+            "help": "hosting.database.user.hint.rights"
+          }
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "$defs": {
+        "Id": {
+          "type": "string",
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "minLength": 26,
+          "maxLength": 26
+        },
+        "Secret": {
+          "type": "string",
+          "writeOnly": true
+        },
+        "RightRow": {
+          "type": "object",
+          "properties": {
+            "database": {
+              "$ref": "#/$defs/Id",
+              "x-ui": {
+                "key": true
+              }
+            },
+            "read": {
+              "type": "boolean",
+              "default": false
+            },
+            "write": {
+              "type": "boolean",
+              "default": false,
+              "x-ui": {
+                "implies": [
+                  "read"
+                ]
+              }
+            },
+            "change": {
+              "type": "boolean",
+              "default": false,
+              "x-ui": {
+                "implies": [
+                  "write"
+                ]
+              }
+            }
+          },
+          "required": [
+            "database"
+          ]
+        }
+      }
+    },
+    "result": {
+      "title": "HostingDatabaseUser",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "accountId": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        },
+        "serverId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "origin": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "accountId",
+        "userId",
+        "serverId",
+        "name",
+        "hosts",
+        "origin",
+        "state",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ui": {
+      "title": "hosting.database.user.edit.title",
+      "read": "hosting.database.user.get",
+      "pages": [
+        {
+          "id": "main",
+          "fields": [
+            "password",
+            "hosts"
+          ],
+          "hint_from": "identity"
+        },
+        {
+          "id": "grants",
+          "fields": [
+            "rights"
+          ],
+          "hint_from": "reach"
+        }
+      ]
+    }
+  },
+  "hosting.database.user.get": {
+    "keel": 1,
+    "name": "hosting.database.user.get",
+    "module": "hosting_database",
+    "kind": "get",
+    "mode": "read",
+    "access": {
+      "level": "user",
+      "permission": "hosting.database.read",
+      "feature": "panel.databases"
+    },
+    "key": "id",
+    "params": {
+      "title": "Pick",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "$defs": {
+        "Id": {
+          "type": "string",
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "minLength": 26,
+          "maxLength": 26
+        }
+      }
+    },
+    "result": {
+      "title": "DatabaseUserView",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "accountId": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        },
+        "serverId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "origin": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "databases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "rights": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RightRow"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GrantView"
+          }
+        },
+        "identity": {
+          "type": "string"
+        },
+        "reach": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "accountId",
+        "userId",
+        "serverId",
+        "name",
+        "hosts",
+        "origin",
+        "state",
+        "createdAt",
+        "updatedAt",
+        "databases",
+        "rights",
+        "grants",
+        "identity",
+        "reach"
+      ],
+      "$defs": {
+        "Id": {
+          "type": "string",
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "minLength": 26,
+          "maxLength": 26
+        },
+        "RightRow": {
+          "type": "object",
+          "properties": {
+            "database": {
+              "$ref": "#/$defs/Id",
+              "x-ui": {
+                "key": true
+              }
+            },
+            "read": {
+              "type": "boolean",
+              "default": false
+            },
+            "write": {
+              "type": "boolean",
+              "default": false,
+              "x-ui": {
+                "implies": [
+                  "read"
+                ]
+              }
+            },
+            "change": {
+              "type": "boolean",
+              "default": false,
+              "x-ui": {
+                "implies": [
+                  "write"
+                ]
+              }
+            }
+          },
+          "required": [
+            "database"
+          ]
+        },
+        "GrantView": {
+          "type": "object",
+          "properties": {
+            "database": {
+              "$ref": "#/$defs/Id"
+            },
+            "state": {
+              "type": "string"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "database",
+            "state"
+          ]
+        }
+      }
+    }
+  },
+  "hosting.database.user.list": {
+    "keel": 1,
+    "name": "hosting.database.user.list",
+    "module": "hosting_database",
+    "kind": "list",
+    "mode": "read",
+    "access": {
+      "level": "user",
+      "permission": "hosting.database.read",
+      "feature": "panel.databases"
+    },
+    "key": "id",
+    "params": {
+      "$ref": "keel://ListQuery"
+    },
+    "result": {
+      "title": "Page_LoginRow",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LoginRow"
+          }
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "totals": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "heading": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "footer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data",
+        "total"
+      ],
+      "$defs": {
+        "LoginRow": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "accountId": {
+              "type": "string"
+            },
+            "userId": {
+              "type": "string"
+            },
+            "serverId": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "hosts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "origin": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "owner": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "databases": {
+              "type": "string"
+            },
+            "count": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "addresses": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "accountId",
+            "userId",
+            "serverId",
+            "name",
+            "hosts",
+            "origin",
+            "state",
+            "createdAt",
+            "updatedAt",
+            "databases",
+            "count"
+          ]
+        }
+      }
+    },
+    "ui": {
+      "title": "hosting.database.user.list.title",
+      "search": [
+        "name"
+      ],
+      "columns": [
+        {
+          "key": "name",
+          "type": "link",
+          "to": {
+            "screen": "hosting.database.user.edit",
+            "params": {
+              "id": "$id"
+            }
+          },
+          "sortable": true,
+          "primary": true
+        },
+        {
+          "key": "owner",
+          "type": "text"
+        },
+        {
+          "key": "serverId",
+          "type": "text",
+          "filter": {
+            "remote": "hosting.database.server.options"
+          }
+        },
+        {
+          "key": "databases",
+          "type": "text"
+        },
+        {
+          "key": "count",
+          "type": "number"
+        },
+        {
+          "key": "addresses",
+          "type": "text"
+        },
+        {
+          "key": "state",
+          "type": "status",
+          "map": {
+            "active": "success",
+            "error": "danger",
+            "pending": "neutral",
+            "suspended": "warning"
+          },
+          "filter": {
+            "options": [
+              "pending",
+              "active",
+              "suspended",
+              "error"
+            ]
+          }
+        },
+        {
+          "key": "error",
+          "type": "text",
+          "message": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "create",
+          "role": "new",
+          "screen": "hosting.database.user.create",
+          "icon": "plus"
+        },
+        {
+          "id": "edit",
+          "role": "edit",
+          "screen": "hosting.database.user.edit",
+          "default": true
+        },
+        {
+          "id": "apply",
+          "role": "button",
+          "function": "hosting.database.user.apply",
+          "icon": "refresh-cw",
+          "params": {
+            "id": "$id"
+          },
+          "hidden_if": {
+            "or": [
+              {
+                "eq": [
+                  "state",
+                  "pending"
+                ]
+              },
+              {
+                "eq": [
+                  "state",
+                  "error"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "repair",
+          "role": "button",
+          "screen": "hosting.database.user.repair",
+          "icon": "refresh-cw",
+          "params": {
+            "id": "$id"
+          },
+          "hidden_if": {
+            "ne": [
+              "state",
+              "error"
+            ]
+          }
+        },
+        {
+          "id": "delete",
+          "role": "delete",
+          "function": "hosting.database.user.delete",
+          "confirm": {
+            "destructive": true,
+            "items": "name",
+            "input": "count"
+          },
+          "hidden_if": {
+            "eq": [
+              "origin",
+              "adopted"
+            ]
+          }
+        }
+      ],
+      "row_actions": [
+        "edit",
+        "apply",
+        "repair",
+        "delete"
+      ],
+      "empty": {
+        "title": "hosting.database.user.empty",
+        "action": "create"
+      },
+      "invalidate_on": [
+        "hosting.database.*"
+      ]
+    }
+  },
+  "hosting.database.widget": {
+    "keel": 1,
+    "name": "hosting.database.widget",
+    "module": "hosting_database",
+    "kind": "get",
+    "mode": "read",
+    "access": {
+      "level": "user",
+      "permission": "hosting.database.read",
+      "feature": "panel.databases"
+    },
+    "params": {
+      "title": "Nothing",
+      "type": "object"
+    },
+    "result": {
+      "title": "StatValue",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "number",
+          "format": "double"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "series": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "value",
+        "unit"
+      ],
+      "$defs": {
+        "Id": {
+          "type": "string",
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "minLength": 26,
+          "maxLength": 26
+        }
+      }
+    },
+    "ui": {
+      "title": "hosting.database.widget.title"
+    }
+  }
+}

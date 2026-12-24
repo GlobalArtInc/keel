@@ -1394,7 +1394,10 @@ the panel itself never appear (when the panel or the server cannot tell its iden
 the panel's name is hidden on every PostgreSQL), and a server that does not answer becomes a note.
 At most four servers are asked at a time.
 The databases of `local` are shown without "Take over": a request of the panel never writes into
-the journal of the agent. `hosting.database.adopt { server, names, owner, logins }` reads the server
+the journal of the agent. `hosting.database.adopt { server, names, owner, logins }` takes as `names`
+bare names or the keys of that list, `<server>/<name>`; `server` may be left out and is then the one
+of the keys, and keys of two servers are refused at `names` with `hosting.database.error.one_server`.
+It reads the server
 in a `before` hook within four seconds (probe, databases and, for `logins`, logins), the handler
 refuses to run without that finding, when the server row changed meanwhile or when another identity
 answered, and then only inserts rows: `origin = adopted`, `owner_role`, `encoding`, `size`,
@@ -1428,27 +1431,29 @@ role owns there, those taken before it included. A refusal carries the values it
 text needs in `params`. No login is taken over from MariaDB, whose databases have no owner. The limits of the account do not refuse an administrator; the answer names every
 limit the account is now over. `hosting.database.release` and `hosting.database.user.release`, for
 administrators, delete adopted rows with their grants and touch no server; a row the panel made is
-refused. A database is not released while any login but its owner (`owner_role`) has a right on it,
-one taken over as well as one the panel made, in any state of that right
+refused. A database is not released while any login but its owner (`owner_role`) has a right on it, one taken
+over as well as one the panel made, in any state of that right
 (`hosting.database.error.release_rights` names those logins), as the right would stay on the server
 with nobody to take it away. A login is not released either while it has a right, in any state, on a
 database it does not own (`.user_release_rights` names those databases). Taking such a right away
 ends when the server answers `not_found` and its own lists no longer hold the database or the login:
 the row of the right goes and the release is free. A taken-over login in `error` can still give
-rights up, by an edit that does nothing else. A login is not released while it is `suspended`, `behind` or
-its account is out of service (`.release_locked`), as nothing would unlock it. When an account is
-removed, its taken-over logins stay on their servers as they are, and the log of the task names them
-in three groups: locked ones, which an administrator of that server opens by hand with
+rights up, by an edit that does nothing else. A login is not released while it is `suspended`,
+`behind` or its account is out of service (`.release_locked`), as nothing would unlock it. When an
+account is removed, its taken-over logins stay on their servers as they are, and the log of the task
+names them in three groups: locked ones, which an administrator of that server opens by hand with
 `ALTER ROLE <login> LOGIN`, active ones, which can still sign in, and those whose lock no server
-confirmed. The rights of an adopted login on a database its role owns are those of
-an owner: an edit that changes or removes them, and "Apply again" on a login that has no other
-right, are refused with `.owner_rights`, "Apply again" passes over them otherwise, and the options
-of the matrix name all three as `locked` once the login holds them. "Delete" is not offered on adopted rows. `hosting.database.list` shows the server with its version, the size, the number of users and
-whether the row was taken over, filters by server and sums the sizes of the page, and its note
-"Sizes as of 11:00" names the oldest measurement of the page in the time zone of the reader, with
-the day when that is not today; administrators get the button "Unassigned databases". An adopted
-login is suspended as any other: the suspension of its account locks it on its server, its open
-sessions stay, and the form that takes databases over says so.
+confirmed. The rights of an adopted login on a database its role owns are those of an owner: an edit
+that changes or removes them, and "Apply again" on a login that has no other right, are refused with
+`.owner_rights`, "Apply again" passes over them otherwise, and the options of the matrix name all
+three as `locked` once the login holds them. "Delete" is not offered on adopted rows.
+`hosting.database.list` shows the owner, the server with its version, the number of users and the
+size, filters by server and sums the sizes of the page, and its note "Sizes as of 11:00" names the
+oldest measurement of the page in the time zone of the reader, with the day when that is not today;
+administrators get the button "Unassigned databases" with the number of them. In the list of them
+the rows that can be taken over are selected and "Take over N" opens the form with their keys. An
+adopted login is suspended as any other: the suspension of its account locks it on its server, its
+open sessions stay, and the form that takes databases over says so.
 
 **The hourly job.** `hosting_database.sizes` takes one server at a time, and a server that fails
 does not keep the next one waiting for more than its own limits. A network server is asked by the
@@ -1460,7 +1465,7 @@ moment. The databases that `hosting.database.unassigned.list` would show are cou
 `unassigned_count` of the server row, `NULL` until the first count; taking over and releasing
 correct it after their commit, never below zero, and the next hour counts again.
 `hosting.database.unassigned.count`, for administrators, answers `{ count }`, their sum over the
-rows or `null` when nothing was counted yet, and asks no server.
+rows or `null` when nothing was counted yet or the sum is zero, and asks no server.
 
 **A lock or an unlock that did not arrive.** What a login owes its server outlives a silent server
 and a restart of the panel in two steps. The kernel stores the state of the account in the
@@ -1522,6 +1527,11 @@ typed; a change of addresses sends the rights to the old ones, moves them and se
 again; PostgreSQL takes none. The agent sets the addresses of a local login only through its
 rights, so a local login without a right on a working database refuses a change of
 addresses with `hosting.database.error.hosts_alone`, whether the edit names its rights or not.
+
+The forms that create a database and a database user ask `hosting.database.recompute` when the server
+or the owner changes. It only reads: the database users and the databases of that server, of that
+owner and within the accounts of the caller. The form that edits a database user offers the databases
+of its owner on its server and those it already has rights on.
 
 `hosting.database.create` takes a server, the hosting user, the name and, at will, a new database
 user or an existing one with its three flags. Both limits are checked under the lock of the

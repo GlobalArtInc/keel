@@ -6,6 +6,7 @@ use keel::sdk::chrono_tz::Tz;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use keel::sdk::system::Texts;
 
+use crate::choices;
 use crate::server::{self, LOCAL};
 use crate::{database, grant, servers};
 
@@ -24,6 +25,7 @@ pub(crate) struct Listed {
     #[serde(flatten)]
     row: database::Model,
     local: bool,
+    owner: Option<String>,
     version: Option<String>,
     users: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,6 +77,8 @@ impl ListSource for Listing {
                 .into_iter()
                 .collect()
         };
+        let owners =
+            choices::owner_names(call, page.data.iter().map(|row| row.user_id.as_str())).await?;
         let mut notes = page.notes;
         if let Some(oldest) = page.data.iter().filter_map(|row| row.size_at).min() {
             let at = moment(oldest, call.require::<dyn Clock>()?.now(), call.tz());
@@ -91,6 +95,7 @@ impl ListSource for Listing {
             .into_iter()
             .map(|row| Listed {
                 local: row.server_id == LOCAL,
+                owner: owners.get(&row.user_id).cloned(),
                 version: versions.get(&row.server_id).cloned().flatten(),
                 users: users.get(&row.id).copied().unwrap_or(0),
                 detail: row.detail.clone().filter(|_| admin),
@@ -103,6 +108,7 @@ impl ListSource for Listing {
             totals: page.totals,
             heading: page.heading,
             notes,
+            footer: page.footer,
         })
     }
 }

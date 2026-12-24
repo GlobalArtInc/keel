@@ -18,7 +18,7 @@
       "create": {
         "title": "New FTP account"
       },
-      "directory": "Directory under the document root of the site, empty for the root itself",
+      "directory": "Directory",
       "edit": {
         "title": "FTP account"
       },

@@ -94,7 +94,7 @@
         "tls": "Certificate"
       },
       "php": "PHP version",
-      "root": "Document root, inside the user's home directory",
+      "root": "Document root",
       "service": {
         "title": "Sites"
       },

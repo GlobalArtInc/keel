@@ -11,6 +11,7 @@ mod db_network;
 mod db_races;
 mod db_remote;
 mod db_rules;
+mod db_screens;
 mod db_server_rules;
 mod db_ways_out;
 mod dns_peer;

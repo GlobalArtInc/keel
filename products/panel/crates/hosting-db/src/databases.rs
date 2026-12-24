@@ -10,16 +10,16 @@ use keel::sdk::sea_orm::{
     QuerySelect, Set, SqlErr,
 };
 
-use crate::grant::{ALL, completed};
+use crate::choices::{self, RECOMPUTE, SCOPE_SERVER};
+use crate::grant::completed;
 use crate::host::{Effects, Gone};
 use crate::listing::{Listed, Listing};
 use crate::logins::{self, Asked, Fresh};
 use crate::names::{DATABASE_MAX, NAME, NAME_MAX, OWNER, owner_on};
 use crate::place::Place;
 use crate::release::RELEASE;
-use crate::road::Engine;
 use crate::server::{self, LOCAL, VIA_NETWORK};
-use crate::unassigned::LIST as UNASSIGNED;
+use crate::unassigned::{COUNT as UNASSIGNED_COUNT, LIST as UNASSIGNED};
 use crate::{FEATURE, database, grant, limit, login};
 
 pub(crate) const READ: &str = "hosting.database.read";
@@ -36,19 +36,15 @@ const EXISTS: &str = "hosting.database.error.exists";
 const ADOPTED: &str = "hosting.database.error.adopted";
 const NOT_FAILED: &str = "hosting.database.error.not_failed";
 pub(crate) const NOT_ADMIN: &str = "$principal.level in ['guest', 'service', 'user', 'reseller']";
-const SCOPE_SERVER: &str = "server";
-const SCOPE_LOGIN: &str = "id";
-const RIGHTS: [&str; 3] = ["read", "write", "change"];
-const CHANGE: &str = "change";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
 #[schemars(crate = "keel::sdk::schemars")]
 enum WithUser {
-    #[default]
-    None,
     New,
     Existing,
+    #[default]
+    None,
 }
 
 fn local() -> String {
@@ -66,30 +62,34 @@ struct DatabaseCreate {
     #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME), extend("x-ui" = json!({ "help": "hosting.database.hint.name" })))]
     name: String,
     #[serde(default)]
-    #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS })))]
+    #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS }), "x-ui" = json!({ "help": "hosting.database.hint.owner" })))]
     owner: Option<String>,
     #[serde(default = "local")]
-    #[schemars(extend("x-keel" = json!({ "options": SERVERS })))]
+    #[schemars(extend("x-keel" = json!({ "options": SERVERS }), "x-ui" = json!({ "help": "hosting.database.hint.server" })))]
     server: String,
     #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "switcher" })))]
     access: WithUser,
-    #[serde(default)]
-    #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME))]
-    login: Option<String>,
-    #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true }), "minLength" = logins::PASSWORD_MIN, "maxLength" = logins::PASSWORD_MAX))]
-    password: Option<Secret>,
-    #[serde(default)]
-    #[schemars(length(max = 32), extend("x-ui" = json!({ "control": "tags" })))]
-    hosts: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(extend("x-keel" = json!({ "options": logins::LOGIN_OPTIONS })))]
     existing: Option<Id>,
+    #[serde(default)]
+    #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME), extend("x-ui" = json!({ "help": "hosting.database.hint.login" })))]
+    login: Option<String>,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "placeholder": "hosting.database.placeholder.password", "help": "hosting.database.hint.password" }), "minLength" = logins::PASSWORD_MIN, "maxLength" = logins::PASSWORD_MAX))]
+    password: Option<Secret>,
+    #[serde(default)]
+    #[schemars(length(max = 32), extend("x-ui" = json!({ "control": "tags", "help": "hosting.database.hint.hosts" })))]
+    hosts: Option<Vec<String>>,
     #[serde(default = "yes")]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.database.caption.read" })))]
     read: bool,
     #[serde(default = "yes")]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.database.caption.write" })))]
     write: bool,
     #[serde(default = "yes")]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.database.caption.change" })))]
     change: bool,
 }
 
@@ -124,21 +124,14 @@ pub(crate) fn list() -> FunctionDef {
         .ui(List::new("hosting.database.list.title")
             .search(["name"])
             .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(Column::new("owner", ColumnType::Text))
             .column(Column::new("serverId", ColumnType::Text).filter_remote(SERVERS))
             .column(Column::new("version", ColumnType::Text))
+            .column(Column::new("users", ColumnType::Number))
             .column(
                 Column::new("sizeBytes", ColumnType::Number)
                     .sortable()
                     .total(Total::Sum),
-            )
-            .column(Column::new("users", ColumnType::Number))
-            .column(
-                Column::new("origin", ColumnType::Status)
-                    .map([
-                        (database::ORIGIN_CREATED, Tone::Neutral),
-                        (database::ORIGIN_ADOPTED, Tone::Info),
-                    ])
-                    .filter_options([database::ORIGIN_CREATED, database::ORIGIN_ADOPTED]),
             )
             .column(
                 Column::new("state", ColumnType::Status)
@@ -153,7 +146,7 @@ pub(crate) fn list() -> FunctionDef {
                         database::STATE_ERROR,
                     ]),
             )
-            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("error", ColumnType::Text).message())
             .column(Column::new("detail", ColumnType::Text).level(Level::Admin))
             .column(
                 Column::new("accountId", ColumnType::Text)
@@ -163,6 +156,7 @@ pub(crate) fn list() -> FunctionDef {
             .action(
                 Action::new("create", ActionRole::New)
                     .screen(CREATE)
+                    .params([("access", "new")])
                     .icon("plus"),
             )
             .action(
@@ -176,6 +170,7 @@ pub(crate) fn list() -> FunctionDef {
                 Action::new("unassigned", ActionRole::Button)
                     .screen(UNASSIGNED)
                     .icon("inbox")
+                    .count_from(UNASSIGNED_COUNT)
                     .hidden_if(NOT_ADMIN),
             )
             .action(
@@ -216,13 +211,37 @@ pub(crate) fn create() -> FunctionDef {
         .feature(FEATURE)
         .owned::<database::Entity>()
         .ui(Form::new("hosting.database.create.title")
-            .page("main", ["server", "name", "owner"])
+            .submit("hosting.database.create.submit")
+            .page("main", ["name", "owner", "server"])
             .page(
                 "user",
                 [
-                    "access", "login", "password", "hosts", "existing", "read", "write", "change",
+                    "access", "existing", "login", "password", "hosts", "read", "write", "change",
                 ],
-            ))
+            )
+            .note_after("hosting.database.note.addresses")
+            .note_if("access != 'none'")
+            .field("server")
+            .recompute(RECOMPUTE)
+            .field("owner")
+            .recompute(RECOMPUTE)
+            .field("existing")
+            .show_if("access == 'existing'")
+            .required_if("access == 'existing'")
+            .field("login")
+            .show_if("access == 'new'")
+            .required_if("access == 'new'")
+            .field("password")
+            .show_if("access == 'new'")
+            .required_if("access == 'new'")
+            .field("hosts")
+            .show_if("access == 'new'")
+            .field("read")
+            .show_if("access != 'none'")
+            .field("write")
+            .show_if("access != 'none'")
+            .field("change")
+            .show_if("access != 'none'"))
         .handler(|call: Call<DatabaseCreate>| async move {
             let params = call.params();
             let tx = call.tx()?;
@@ -407,8 +426,13 @@ pub(crate) fn options() -> FunctionDef {
                 .apply(database::Entity::find())
                 .filter(database::Column::State.eq(database::STATE_ACTIVE))
                 .filter(database::not_refused());
-            if let Some(server) = query.scope.get(SCOPE_SERVER).and_then(Value::as_str) {
+            let server = query.scope.get(SCOPE_SERVER).and_then(Value::as_str);
+            if let Some(server) = server {
                 select = select.filter(database::Column::ServerId.eq(server));
+            }
+            let login = choices::scoped_login(&call, &query.scope).await?;
+            if let Some(login) = &login {
+                select = select.filter(choices::owners_databases(call.db(), login).await?);
             }
             if !query.values.is_empty() {
                 select = select.filter(database::Column::Id.is_in(query.values.iter().cloned()));
@@ -427,50 +451,9 @@ pub(crate) fn options() -> FunctionDef {
                 .await?;
             let more = rows.len() > limit as usize;
             rows.truncate(limit as usize);
-            let engines = logins::engines(call.db(), &rows).await?;
-            let login = match query.scope.get(SCOPE_LOGIN).and_then(Value::as_str) {
-                Some(id) => {
-                    call.account_scope()
-                        .apply(login::Entity::find())
-                        .filter(login::Column::Id.eq(id))
-                        .one(call.db())
-                        .await?
-                }
-                None => None,
-            };
-            let complete: BTreeSet<String> = match &login {
-                Some(login) => logins::grants_of(call.db(), &login.id)
-                    .await?
-                    .into_iter()
-                    .filter(|grant| grant.rights() == ALL)
-                    .map(|grant| grant.database_id)
-                    .collect(),
-                None => BTreeSet::new(),
-            };
-            Ok(Choices {
-                data: rows
-                    .into_iter()
-                    .map(|row| {
-                        let foreign = engines.get(&row.server_id) == Some(&Engine::Postgresql)
-                            && !database::owns_itself(&row);
-                        let owner = complete.contains(&row.id)
-                            && login
-                                .as_ref()
-                                .is_some_and(|login| logins::owns(login, &row));
-                        let mut choice = Choice::new(row.id, row.name);
-                        if row.server_id != LOCAL {
-                            choice = choice.hint(row.server_id);
-                        }
-                        if owner {
-                            choice = choice.locked(RIGHTS);
-                        } else if foreign {
-                            choice = choice.locked([CHANGE]);
-                        }
-                        choice
-                    })
-                    .collect(),
-                more,
-            })
+            let narrowed = server.is_some() || login.is_some();
+            let data = choices::database_choices(&call, rows, narrowed, login.as_ref()).await?;
+            Ok(Choices { data, more })
         })
 }
 

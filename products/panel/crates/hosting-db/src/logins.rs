@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
@@ -10,10 +10,12 @@ use keel::sdk::sea_orm::{
     QuerySelect, Set,
 };
 use keel::sdk::serde_json;
+use keel::sdk::system::Texts;
 use keel_dbclient::api::Rights;
 use keel_host::api::Origin;
 use keel_hosting_users::api::HostingUser;
 
+use crate::choices::{self, RECOMPUTE, SCOPE_SERVER};
 use crate::database::DROPPING;
 use crate::databases::{
     Batch, Deleted, MANAGE, NOT_ADMIN, OPTIONS, READ, SERVERS, USERS, networked, taken_or,
@@ -25,7 +27,7 @@ use crate::place::Place;
 use crate::release::USER_RELEASE;
 use crate::road::{Engine, Ways, gone};
 use crate::server::{self, LOCAL, VIA_NETWORK};
-use crate::{FEATURE, PRODUCT, database, grant, limit, login};
+use crate::{FEATURE, PRODUCT, database, grant, limit, login, servers};
 
 const LIST: &str = "hosting.database.user.list";
 const GET: &str = "hosting.database.user.get";
@@ -52,7 +54,10 @@ const HOSTS_ALONE: &str = "hosting.database.error.hosts_alone";
 pub(crate) const PASSWORD_MIN: u32 = 8;
 pub(crate) const PASSWORD_MAX: u32 = 128;
 const MAX_OPTIONS: u32 = 100;
-const SCOPE_SERVER: &str = "server";
+const NO_DATABASES: &str = "hosting.database.user.none";
+const IDENTITY: &str = "hosting.database.user.identity";
+const REACH: &str = "hosting.database.user.reach";
+const NAMES_SHOWN: usize = 4;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -84,21 +89,21 @@ struct DatabaseUserCreate {
     #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME), extend("x-ui" = json!({ "help": "hosting.database.user.hint.name" })))]
     name: String,
     #[serde(default)]
-    #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS })))]
+    #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS }), "x-ui" = json!({ "help": "hosting.database.user.hint.owner" })))]
     owner: Option<String>,
     #[serde(default = "local")]
     #[schemars(extend("x-keel" = json!({ "options": SERVERS })))]
     server: String,
-    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "placeholder": "hosting.database.placeholder.password", "help": "hosting.database.hint.password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     password: Secret,
     #[serde(default)]
-    #[schemars(length(max = 32), extend("x-ui" = json!({ "control": "tags" })))]
+    #[schemars(length(max = 32), extend("x-ui" = json!({ "control": "tags", "help": "hosting.database.user.hint.hosts" })))]
     hosts: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "transfer" })))]
     databases: Vec<Id>,
     #[serde(default)]
-    #[schemars(length(max = 200), extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "matrix" })))]
+    #[schemars(length(max = 200), extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "matrix", "help": "hosting.database.user.hint.rights" })))]
     rights: Vec<RightRow>,
 }
 
@@ -108,16 +113,16 @@ struct DatabaseUserCreate {
 struct DatabaseUserEdit {
     id: Id,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "placeholder": "hosting.database.user.placeholder.keep", "help": "hosting.database.user.hint.newPassword" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     password: Option<Secret>,
     #[serde(default)]
-    #[schemars(length(max = 32), extend("x-ui" = json!({ "control": "tags" })))]
+    #[schemars(length(max = 32), extend("x-ui" = json!({ "control": "tags", "help": "hosting.database.user.hint.hosts" })))]
     hosts: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(with = "Vec<Id>", extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "transfer" })))]
     databases: Option<Vec<Id>>,
     #[serde(default)]
-    #[schemars(with = "Vec<RightRow>", length(max = 200), extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "matrix" })))]
+    #[schemars(with = "Vec<RightRow>", length(max = 200), extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "matrix", "help": "hosting.database.user.hint.rights" })))]
     rights: Option<Vec<RightRow>>,
 }
 
@@ -154,6 +159,8 @@ struct DatabaseUserView {
     databases: Vec<Id>,
     rights: Vec<RightRow>,
     grants: Vec<GrantView>,
+    identity: String,
+    reach: String,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -162,6 +169,10 @@ struct DatabaseUserView {
 struct LoginRow {
     #[serde(flatten)]
     row: login::Model,
+    owner: Option<String>,
+    databases: String,
+    count: u64,
+    addresses: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
 }
@@ -232,21 +243,83 @@ impl ListSource for Listing {
         )
         .await?;
         let admin = admin(call);
+        let owners =
+            choices::owner_names(call, page.data.iter().map(|row| row.user_id.as_str())).await?;
+        let mut granted = granted_names(call.db(), &page.data).await?;
+        let none = servers::say(
+            call.require::<dyn Texts>()?.as_ref(),
+            call.principal().lang.as_str(),
+            NO_DATABASES,
+            json!({}),
+        );
         Ok(Page {
             data: page
                 .data
                 .into_iter()
-                .map(|row| LoginRow {
-                    detail: row.detail.clone().filter(|_| admin),
-                    row,
+                .map(|row| {
+                    let names = granted.remove(&row.id).unwrap_or_default();
+                    LoginRow {
+                        owner: owners.get(&row.user_id).cloned(),
+                        count: names.len() as u64,
+                        databases: preview(names).unwrap_or_else(|| none.clone()),
+                        addresses: (!row.hosts.is_empty()).then(|| row.hosts.join(", ")),
+                        detail: row.detail.clone().filter(|_| admin),
+                        row,
+                    }
                 })
                 .collect(),
             total: page.total,
             totals: page.totals,
             heading: page.heading,
             notes: page.notes,
+            footer: page.footer,
         })
     }
+}
+
+async fn granted_names(db: &Db, logins: &[login::Model]) -> Result<HashMap<String, Vec<String>>> {
+    if logins.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let grants = grant::Entity::find()
+        .filter(grant::Column::DatabaseUserId.is_in(logins.iter().map(|login| login.id.clone())))
+        .all(db)
+        .await?;
+    let databases: HashMap<String, String> = database::Entity::find()
+        .filter(database::Column::Id.is_in(grants.iter().map(|grant| grant.database_id.clone())))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row.name))
+        .collect();
+    let mut names: HashMap<String, Vec<String>> = HashMap::new();
+    for grant in grants {
+        if grant.rights() == Rights::NONE {
+            continue;
+        }
+        if let Some(name) = databases.get(&grant.database_id) {
+            names
+                .entry(grant.database_user_id)
+                .or_default()
+                .push(name.clone());
+        }
+    }
+    Ok(names)
+}
+
+fn preview(mut names: Vec<String>) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    names.sort();
+    let more = names.len().saturating_sub(NAMES_SHOWN);
+    names.truncate(NAMES_SHOWN);
+    let shown = names.join(", ");
+    Some(if more > 0 {
+        format!("{shown} +{more}")
+    } else {
+        shown
+    })
 }
 
 pub(crate) fn list() -> FunctionDef {
@@ -263,7 +336,11 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable()
                     .primary(),
             )
+            .column(Column::new("owner", ColumnType::Text))
             .column(Column::new("serverId", ColumnType::Text).filter_remote(SERVERS))
+            .column(Column::new("databases", ColumnType::Text))
+            .column(Column::new("count", ColumnType::Number))
+            .column(Column::new("addresses", ColumnType::Text))
             .column(
                 Column::new("state", ColumnType::Status)
                     .map([
@@ -279,7 +356,7 @@ pub(crate) fn list() -> FunctionDef {
                         login::STATE_ERROR,
                     ]),
             )
-            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("error", ColumnType::Text).message())
             .column(Column::new("detail", ColumnType::Text).level(Level::Admin))
             .column(
                 Column::new("accountId", ColumnType::Text)
@@ -371,7 +448,10 @@ pub(crate) fn get() -> FunctionDef {
                     detail: row.detail.filter(|_| admin),
                 });
             }
+            let (identity, reach) = described(&call, &login).await?;
             Ok(DatabaseUserView {
+                identity,
+                reach,
                 detail: login.detail.clone().filter(|_| admin),
                 login,
                 databases,
@@ -379,6 +459,25 @@ pub(crate) fn get() -> FunctionDef {
                 grants,
             })
         })
+}
+
+async fn described<P>(call: &Call<P>, login: &login::Model) -> Result<(String, String)> {
+    let owner = choices::owner_names(call, [login.user_id.as_str()])
+        .await?
+        .remove(&login.user_id)
+        .unwrap_or_default();
+    let server = choices::servers_of(call.db(), [login.server_id.clone()]).await?;
+    let texts = call.require::<dyn Texts>()?;
+    let lang = call.principal().lang.as_str();
+    let server = server
+        .get(&login.server_id)
+        .map(|server| servers::shown_name(texts.as_ref(), lang, server))
+        .unwrap_or_default();
+    let params = json!({ "name": login.name, "server": server, "owner": owner });
+    Ok((
+        servers::say(texts.as_ref(), lang, IDENTITY, params.clone()),
+        servers::say(texts.as_ref(), lang, REACH, params),
+    ))
 }
 
 pub(crate) struct Fresh {
@@ -450,8 +549,13 @@ pub(crate) fn create() -> FunctionDef {
         .feature(FEATURE)
         .owned::<login::Entity>()
         .ui(Form::new("hosting.database.user.create.title")
+            .submit("hosting.database.create.submit")
             .page("main", ["server", "name", "owner", "password", "hosts"])
-            .page("grants", ["rights"]))
+            .page("grants", ["rights"])
+            .field("server")
+            .recompute(RECOMPUTE)
+            .field("owner")
+            .recompute(RECOMPUTE))
         .handler(|call: Call<DatabaseUserCreate>| async move {
             let params = call.params();
             let tx = call.tx()?;
@@ -499,7 +603,9 @@ pub(crate) fn edit() -> FunctionDef {
         .ui(Form::new("hosting.database.user.edit.title")
             .read(GET)
             .page("main", ["password", "hosts"])
-            .page("grants", ["rights"]))
+            .hint_from("identity")
+            .page("grants", ["rights"])
+            .hint_from("reach"))
         .handler(|call: Call<DatabaseUserEdit>| async move {
             let params = call.params();
             if let Some(password) = &params.password {
@@ -808,7 +914,8 @@ pub(crate) fn options() -> FunctionDef {
                 .apply(login::Entity::find())
                 .filter(login::Column::State.is_in([login::STATE_ACTIVE, login::STATE_SUSPENDED]))
                 .filter(login::not_refused());
-            if let Some(server) = query.scope.get(SCOPE_SERVER).and_then(Value::as_str) {
+            let server = query.scope.get(SCOPE_SERVER).and_then(Value::as_str);
+            if let Some(server) = server {
                 select = select.filter(login::Column::ServerId.eq(server));
             }
             if !query.values.is_empty() {
@@ -828,20 +935,8 @@ pub(crate) fn options() -> FunctionDef {
                 .await?;
             let more = rows.len() > limit as usize;
             rows.truncate(limit as usize);
-            Ok(Choices {
-                data: rows
-                    .into_iter()
-                    .map(|row| {
-                        let choice = Choice::new(row.id, row.name);
-                        if row.server_id == LOCAL {
-                            choice
-                        } else {
-                            choice.hint(row.server_id)
-                        }
-                    })
-                    .collect(),
-                more,
-            })
+            let data = choices::login_choices(&call, rows, server.is_some()).await?;
+            Ok(Choices { data, more })
         })
 }
 
@@ -1184,24 +1279,6 @@ pub(crate) async fn grants_of<C: ConnectionTrait>(
         .await?)
 }
 
-pub(crate) async fn engines<C: ConnectionTrait>(
-    db: &C,
-    rows: &[database::Model],
-) -> Result<BTreeMap<String, Engine>> {
-    let ids: BTreeSet<String> = rows.iter().map(|row| row.server_id.clone()).collect();
-    if ids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    Ok(server::Entity::find()
-        .filter(server::Column::Id.is_in(ids))
-        .all(db)
-        .await?
-        .into_iter()
-        .filter(|row| row.via == VIA_NETWORK)
-        .filter_map(|row| Engine::of(&row.kind).map(|engine| (row.id, engine)))
-        .collect())
-}
-
 async fn refuse_taken<C: ConnectionTrait>(db: &C, server: &str, name: &str) -> Result<()> {
     let taken = login::Entity::find()
         .filter(login::Column::ServerId.eq(server))
@@ -1240,6 +1317,14 @@ async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<login::Model> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_list_of_databases_is_cut_to_the_first_names_in_order() {
+        let names = |count: usize| (0..count).rev().map(|i| format!("db{i}")).collect();
+        assert_eq!(preview(names(0)), None);
+        assert_eq!(preview(names(4)).as_deref(), Some("db0, db1, db2, db3"));
+        assert_eq!(preview(names(6)).as_deref(), Some("db0, db1, db2, db3 +2"));
+    }
 
     #[test]
     fn the_old_list_of_databases_means_every_right_and_rows_complete_their_flags() {

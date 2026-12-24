@@ -21,13 +21,13 @@ use crate::host::Effects;
 use crate::names::OWNER;
 use crate::place::Place;
 use crate::road::Ways;
-use crate::server::{self, VIA_AGENT};
+use crate::server::{self, LOCAL, VIA_AGENT};
 use crate::servers::{self, Own};
 use crate::survey::{self, bounded, detail_of, valid_name};
 use crate::{DATABASE_LIMIT, FEATURE, LOGIN_LIMIT, PRODUCT, database, grant, limit, login};
 
 pub(crate) const LIST: &str = "hosting.database.unassigned.list";
-const COUNT: &str = "hosting.database.unassigned.count";
+pub(crate) const COUNT: &str = "hosting.database.unassigned.count";
 pub(crate) const ADOPT: &str = "hosting.database.adopt";
 const SERVER_OPTIONS: &str = "hosting.database.server.options";
 const REASON_TAKEN: &str = "hosting.database.adopt.reason.taken";
@@ -51,6 +51,10 @@ const ERROR_UNKNOWN: &str = "keel.error.list.not_filterable";
 const ERROR_OP: &str = "keel.error.list.list_value_op";
 const OUT_OF_SERVICE: &str = "hosting.user.error.out_of_service";
 const LIST_WAIT: Duration = Duration::from_secs(8);
+const HEADING: &str = "hosting.database.unassigned.list.heading";
+const NOTE_ABOUT: &str = "hosting.database.unassigned.note.about";
+const ERROR_ONE_SERVER: &str = "hosting.database.error.one_server";
+const ERROR_REQUIRED: &str = "keel.schema.required";
 const ADOPT_WAIT: Duration = Duration::from_secs(4);
 const LIST_AT_ONCE: usize = 4;
 const ID_MAX: usize = 64;
@@ -87,11 +91,12 @@ struct Unassigned {
 )]
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct Adopt {
-    #[schemars(length(min = 1, max = ID_MAX), extend("x-keel" = json!({ "options": SERVER_OPTIONS })))]
-    server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = ID_MAX), extend("x-keel" = json!({ "options": SERVER_OPTIONS }), "x-ui" = json!({ "help": "hosting.database.adopt.hint.server" })))]
+    server: Option<String>,
     #[schemars(length(min = 1, max = MAX_NAMES))]
     names: Vec<String>,
-    #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS })))]
+    #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS }), "x-ui" = json!({ "help": "hosting.database.adopt.hint.owner" })))]
     owner: String,
     #[serde(default)]
     logins: bool,
@@ -272,9 +277,31 @@ impl ListSource for Listing {
         let total = rows.len() as u64;
         let size = query.page_size.max(1) as usize;
         let skip = (query.page.max(1) as usize - 1).saturating_mul(size);
+        let heading = sole_server(&rows).map(|server| {
+            let name = servers
+                .iter()
+                .find(|row| row.id == server)
+                .map(|row| servers::shown_name(texts.as_ref(), lang, row))
+                .unwrap_or_default();
+            servers::say(texts.as_ref(), lang, HEADING, json!({ "server": name }))
+        });
+        if !rows.is_empty() {
+            notes.insert(0, reason(NOTE_ABOUT));
+        }
         let data = rows.into_iter().skip(skip).take(size).collect();
-        Ok(Page::new(data, total).notes(notes))
+        let page = Page::new(data, total).notes(notes);
+        Ok(match heading {
+            Some(heading) => page.heading(heading),
+            None => page,
+        })
     }
+}
+
+fn sole_server(rows: &[Unassigned]) -> Option<String> {
+    let first = rows.first()?.server_id.as_str();
+    rows.iter()
+        .all(|row| row.server_id == first)
+        .then(|| first.to_owned())
 }
 
 pub(crate) fn list() -> FunctionDef {
@@ -287,11 +314,6 @@ pub(crate) fn list() -> FunctionDef {
         .ui(List::new("hosting.database.unassigned.list.title")
             .search([NAME, OWNER_KEY])
             .column(Column::new(NAME, ColumnType::Text).sortable().primary())
-            .column(
-                Column::new(SERVER_ID, ColumnType::Text)
-                    .sortable()
-                    .filter_remote(SERVER_OPTIONS),
-            )
             .column(Column::new(OWNER_KEY, ColumnType::Text).sortable())
             .column(
                 Column::new(SIZE, ColumnType::Number)
@@ -299,15 +321,19 @@ pub(crate) fn list() -> FunctionDef {
                     .total(Total::Sum),
             )
             .column(Column::new(ENCODING, ColumnType::Text))
+            .column(
+                Column::new(SERVER_ID, ColumnType::Text)
+                    .sortable()
+                    .filter_remote(SERVER_OPTIONS),
+            )
             .column(Column::new("reason", ColumnType::Text))
             .action(
                 Action::new("adopt", ActionRole::Button)
                     .screen(ADOPT)
-                    .params([("server", "$serverId")])
-                    .icon("inbox")
-                    .hidden_if("takeOver == false"),
+                    .params([("names", "$selected")])
+                    .icon("inbox"),
             )
-            .row_actions(["adopt"])
+            .fixed_if("takeOver == false")
             .empty("hosting.database.unassigned.empty", None)
             .invalidate_on(["hosting.database.*"]))
         .default_sort(NAME, SortDir::Asc)
@@ -321,9 +347,36 @@ pub(crate) fn adopt() -> FunctionDef {
         .feature(FEATURE)
         .unowned()
         .ui(Form::new("hosting.database.adopt.title")
+            .submit("hosting.database.adopt.submit")
+            .submit_icon("inbox")
             .page("main", ["server", "names", "owner", "logins"])
             .note("hosting.database.adopt.note"))
         .handler(|call: Call<Adopt>| async move { adopted(&call).await })
+}
+
+fn split_server(key: &str) -> (Option<&str>, &str) {
+    match key.split_once('/') {
+        Some((server, name)) if server == LOCAL || server.parse::<Id>().is_ok() => {
+            (Some(server), name)
+        }
+        _ => (None, key),
+    }
+}
+
+fn of_one_server(given: Option<&str>, keys: &[String]) -> Result<(String, Vec<String>)> {
+    let mut server = given.map(str::to_owned);
+    let mut names = Vec::with_capacity(keys.len());
+    for key in keys {
+        let (named, name) = split_server(key);
+        if let Some(named) = named
+            && server.get_or_insert_with(|| named.to_owned()) != named
+        {
+            return Err(KeelError::validation(ERROR_ONE_SERVER).field("names"));
+        }
+        names.push(name.to_owned());
+    }
+    let server = server.ok_or_else(|| KeelError::validation(ERROR_REQUIRED).field("server"))?;
+    Ok((server, names))
 }
 
 pub(crate) async fn probe_adopt(call: Call<Value>) -> Result<Before> {
@@ -331,7 +384,8 @@ pub(crate) async fn probe_adopt(call: Call<Value>) -> Result<Before> {
     if given.found.is_some() {
         return Err(servers::forged());
     }
-    let row = server::Entity::find_by_id(given.server.as_str())
+    let (server, names) = of_one_server(given.server.as_deref(), &given.names)?;
+    let row = server::Entity::find_by_id(server.as_str())
         .one(call.db())
         .await?
         .ok_or_else(servers::missing)?;
@@ -340,7 +394,7 @@ pub(crate) async fn probe_adopt(call: Call<Value>) -> Result<Before> {
     }
     let target = servers::target(&row, call.require::<dyn SecretCipher>()?.as_ref())?;
     let client = call.require::<dyn DbClient>()?;
-    let wanted: BTreeSet<&str> = given.names.iter().map(String::as_str).collect();
+    let wanted: BTreeSet<&str> = names.iter().map(String::as_str).collect();
     let (probe, databases, logins) = bounded(ADOPT_WAIT, async {
         let probe = client.probe(&target).await?;
         let databases = client.databases(&target).await?;
@@ -389,7 +443,9 @@ pub(crate) async fn probe_adopt(call: Call<Value>) -> Result<Before> {
         logins,
         owned,
     };
-    Ok(Before::Enrich(json!({ "found": found })))
+    Ok(Before::Enrich(
+        json!({ "server": server, "names": names, "found": found }),
+    ))
 }
 
 async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
@@ -404,7 +460,8 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
             .field("owner")
             .param("name", owner.name.as_str()));
     }
-    let row = server::Entity::find_by_id(params.server.as_str())
+    let server = params.server.as_deref().ok_or_else(servers::unchecked)?;
+    let row = server::Entity::find_by_id(server)
         .lock_shared()
         .one(tx)
         .await?
@@ -820,7 +877,8 @@ pub(crate) fn count() -> FunctionDef {
                 .into_tuple::<Option<i64>>()
                 .one(call.db())
                 .await?
-                .flatten();
+                .flatten()
+                .filter(|count| *count > 0);
             Ok(Counted { count })
         })
 }
@@ -949,6 +1007,28 @@ fn sort(rows: &mut [Unassigned], query: &ListQuery) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_keys_name_one_server_and_are_cut_to_the_names() {
+        let (one, other) = (Id::generate().to_string(), Id::generate().to_string());
+        let cut = of_one_server(None, &[format!("{one}/shop"), format!("{one}/blog")]);
+        assert_eq!(
+            cut.expect("one server"),
+            (one.clone(), vec!["shop".to_owned(), "blog".to_owned()])
+        );
+        let bare = of_one_server(Some(&one), &["shop".to_owned(), "a/b".to_owned()]);
+        assert_eq!(
+            bare.expect("bare names"),
+            (one.clone(), vec!["shop".to_owned(), "a/b".to_owned()])
+        );
+        for (given, list) in [
+            (None, vec![format!("{one}/shop"), format!("{other}/shop")]),
+            (Some(one.as_str()), vec![format!("{other}/shop")]),
+        ] {
+            assert!(of_one_server(given, &list).is_err(), "{given:?} {list:?}");
+        }
+        assert!(of_one_server(None, &["shop".to_owned()]).is_err());
+    }
 
     #[test]
     fn a_database_is_unassigned_when_it_is_neither_reserved_nor_of_the_panel_nor_in_its_rows() {

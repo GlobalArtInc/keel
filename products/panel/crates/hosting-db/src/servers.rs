@@ -13,6 +13,7 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher, Texts};
 use keel::sdk::{serde_json, tokio};
+use keel::types::NoteTone;
 use keel_dbclient::api::{DbClient, Flavor, Password, Probe, Server, ServerKind, Tls};
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
@@ -21,6 +22,7 @@ use crate::server::{
     self, KIND_MARIADB, KIND_POSTGRESQL, LOCAL, STATE_CONNECTED, STATE_ERROR, TLS_OFF, TLS_VERIFY,
     VIA_AGENT, VIA_NETWORK,
 };
+use crate::unassigned::{COUNT as UNASSIGNED_COUNT, LIST as UNASSIGNED};
 use crate::{FEATURE, database, grant, login};
 
 pub(crate) const LIST: &str = "hosting.database.server.list";
@@ -53,6 +55,8 @@ const ERROR_SEALED: &str = "hosting.database.server.error.sealed";
 const ERROR_AGENT: &str = "hosting.database.server.error.agent";
 const ERROR_REPLACED: &str = "hosting.database.server.error.replaced";
 const ERROR_OWN_LOGIN: &str = "hosting.database.server.error.own_login";
+const SUBMIT: &str = "hosting.database.server.submit";
+const NOTE_TLS_OFF: &str = "hosting.database.server.note.tls_off";
 const LOCAL_NAME: &str = "hosting.database.server.local_name";
 const LOCAL_ADDRESS: &str = "hosting.database.server.local_address";
 const NOTE_SUPERUSER: &str = "hosting.database.server.note.superuser";
@@ -197,7 +201,7 @@ struct ServerCreate {
     #[schemars(length(min = 1, max = HOST_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.host" })))]
     host: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1))]
+    #[schemars(range(min = 1), extend("x-ui" = json!({ "help": "hosting.database.server.help.port" })))]
     port: Option<u16>,
     #[schemars(length(min = 1, max = LOGIN_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.login" })))]
     login: String,
@@ -235,7 +239,7 @@ struct ServerEdit {
     #[schemars(length(min = 1, max = HOST_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.host" })))]
     host: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1))]
+    #[schemars(range(min = 1), extend("x-ui" = json!({ "help": "hosting.database.server.help.port" })))]
     port: Option<u16>,
     #[schemars(length(min = 1, max = LOGIN_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.login" })))]
     login: String,
@@ -555,6 +559,7 @@ impl ListSource for Listing {
             totals: page.totals,
             heading: page.heading,
             notes,
+            footer: page.footer,
         })
     }
 }
@@ -586,12 +591,6 @@ pub(crate) fn list() -> FunctionDef {
                 (ENCRYPTION_CA, Tone::Success),
                 (TLS_OFF, Tone::Warning),
             ]))
-            .column(Column::new("notice", ColumnType::Status).map([
-                (NOTICE_SUPERUSER, Tone::Warning),
-                (NOTICE_RIGHTS, Tone::Warning),
-                (NOTICE_PUBLIC, Tone::Warning),
-                (NOTICE_UNIDENTIFIED, Tone::Info),
-            ]))
             .column(Column::new("databases", ColumnType::Number))
             .column(
                 Column::new("state", ColumnType::Status)
@@ -601,11 +600,12 @@ pub(crate) fn list() -> FunctionDef {
                     ])
                     .filter_options([STATE_CONNECTED, STATE_ERROR]),
             )
-            .column(Column::new("error", ColumnType::Text))
             .column(Column::new("checkedAt", ColumnType::Datetime).sortable())
+            .column(Column::new("error", ColumnType::Text).message())
             .action(
                 Action::new("create", ActionRole::New)
                     .screen(CREATE)
+                    .params([("kind", KIND_POSTGRESQL)])
                     .icon("plus"),
             )
             .action(
@@ -630,6 +630,12 @@ pub(crate) fn list() -> FunctionDef {
                         items: Some("name".to_owned()),
                         input: Some(ConfirmInput::Count),
                     }),
+            )
+            .action(
+                Action::new("unassigned", ActionRole::Button)
+                    .screen(UNASSIGNED)
+                    .icon("inbox")
+                    .count_from(UNASSIGNED_COUNT),
             )
             .row_actions(["edit", "check", "delete"])
             .invalidate_on(["hosting.database.server.*"]))
@@ -1261,6 +1267,8 @@ pub(crate) async fn own<C: ConnectionTrait>(db: &C) -> Result<Own> {
 
 fn form(title: &str) -> Form {
     Form::new(title)
+        .submit(SUBMIT)
+        .submit_icon("plug")
         .page(
             "connection",
             [
@@ -1271,10 +1279,12 @@ fn form(title: &str) -> Form {
                 "login",
                 "password",
                 "maintenanceDb",
-                "tls",
-                "caPem",
             ],
         )
+        .page("encryption", ["tls", "caPem"])
+        .note_after(NOTE_TLS_OFF)
+        .note_tone(NoteTone::Warning)
+        .note_if("tls == 'off'")
         .page("postgresql", [] as [&str; 0])
         .show_if("kind == 'postgresql'")
         .note(NOTE_POSTGRESQL)
