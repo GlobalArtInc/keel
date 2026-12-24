@@ -13,7 +13,7 @@ pub(crate) const PROVISION: &str = "hosting.user.provision";
 const DEFAULTS: &str = "hosting.user.defaults";
 const ACCOUNT_MANAGE: &str = "keel.account.manage";
 const ACCOUNT_CREATE: &str = "keel.account.create";
-const RESET_REQUEST: &str = "auth.password.reset.request";
+const INVITE: &str = "auth.password.invite";
 const USER_KIND: &str = "user";
 const LINK_ADDRESS: &str = "hosting.user.error.link_address";
 const PASSWORD_OR_LINK: &str = "hosting.user.error.password_or_link";
@@ -195,7 +195,7 @@ async fn provide(call: &Call<UserProvision>, offered: &Offered) -> Result<user::
     let target = principal_of(call, principal, call.tx()?).await?;
     apply_grants(call, &target, &params.grants()).await?;
     if params.mail_link {
-        call.invoke(RESET_REQUEST, json!({ "login": params.login }))
+        call.invoke(INVITE, json!({ "principal": principal }))
             .await
             .map_err(|error| onto(error, "mailLink"))?;
     }
@@ -244,7 +244,8 @@ pub(crate) fn defaults(offered: Arc<Offered>) -> FunctionDef {
                     shell: false,
                     mail_link: false,
                     certificates: form::holds(&call, caller, CERTIFICATES.1)?,
-                    api_tokens: false,
+                    api_tokens: !form::holds(&call, caller, API_TOKENS.1)?
+                        && form::by_default(&call, caller, Level::User, API_TOKENS.1)?,
                     limits,
                 })
             }

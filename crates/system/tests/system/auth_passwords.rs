@@ -338,6 +338,7 @@ async fn the_password_descriptor_matches_its_snapshots_and_marks_both_passwords_
                 "auth.key.redeem",
                 "auth.login",
                 "auth.logout",
+                "auth.password.invite",
                 "auth.password.reset.confirm",
                 "auth.password.reset.request",
                 "auth.password.set",

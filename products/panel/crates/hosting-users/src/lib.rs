@@ -1,4 +1,6 @@
 pub mod api;
+mod asked;
+mod close;
 mod config;
 mod edit;
 mod files;
@@ -20,6 +22,7 @@ use keel::sdk::system::TaskRunner;
 use keel_host::api::HostExecutor;
 
 use api::{HostNaming, HostingUsers};
+use asked::Asked;
 use config::{HostingConfig, SECTION};
 use form::Offered;
 use lookup::Lookup;
@@ -46,6 +49,11 @@ fn init(r: &mut Registrar) -> Result<()> {
     let policy = Arc::new(Policy::default());
     let started = Arc::clone(&policy);
     let checking = Arc::clone(&policy);
+    let provisioning = Arc::clone(&policy);
+    let asked = Arc::new(Asked::default());
+    let asked_by_create = Arc::clone(&asked);
+    let asked_by_provision = Arc::clone(&asked);
+    let asked_by_repair = Arc::clone(&asked);
     let offered = Arc::new(Offered::default());
     let filling = Arc::clone(&offered);
     r.require::<dyn HostExecutor>()
@@ -59,7 +67,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(edit::values(Arc::clone(&offered)))
         .function(provision::provision(Arc::clone(&offered)))
         .function(provision::defaults(offered))
-        .function(repair::repair())
+        .function(repair::repair(asked))
+        .function(close::close())
         .function(functions::delete())
         .function(functions::options())
         .function(files::list())
@@ -92,7 +101,17 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .order(70),
         )
         .before(functions::CREATE, move |call| {
-            functions::check_name(call, Arc::clone(&checking))
+            functions::check_name(call, Arc::clone(&checking), Arc::clone(&asked_by_create))
+        })
+        .before(provision::PROVISION, move |call| {
+            functions::check_login(
+                call,
+                Arc::clone(&provisioning),
+                Arc::clone(&asked_by_provision),
+            )
+        })
+        .before(repair::REPAIR, move |call| {
+            repair::check(call, Arc::clone(&asked_by_repair))
         })
         .within(functions::CREATE, limit::enforce)
         .contribute(
@@ -105,6 +124,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
         .start(move |ctx| async move {
+            lifecycle::interrupted(&ctx).await?;
             filling.fill(ctx.contributions::<LimitDef>().map(LimitDef::key));
             started.attach(ctx.require::<dyn HostExecutor>()?);
             ctx.spawn(started.follow());

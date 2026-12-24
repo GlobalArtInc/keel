@@ -75,8 +75,13 @@ impl ResetLimit {
     }
 }
 
+pub enum Whom {
+    Login(String),
+    Principal(Id),
+}
+
 pub struct Request {
-    pub login: String,
+    pub whom: Whom,
     pub minutes: u32,
     pub base: Option<String>,
     pub principals: Arc<dyn PrincipalSource>,
@@ -85,9 +90,17 @@ pub struct Request {
 }
 
 pub async fn deliver(db: &Db, request: Request) -> Result<()> {
-    let Some(principal) = request.principals.by_login(&request.login, db).await? else {
+    let found = match &request.whom {
+        Whom::Login(login) => request.principals.by_login(login, db).await?,
+        Whom::Principal(id) => request.principals.by_id(*id, db).await?,
+    };
+    let Some(principal) = found else {
         return Ok(());
     };
+    mail_link(db, principal, request).await
+}
+
+async fn mail_link(db: &Db, principal: Principal, request: Request) -> Result<()> {
     if principal.level >= Level::Owner {
         return Ok(());
     }

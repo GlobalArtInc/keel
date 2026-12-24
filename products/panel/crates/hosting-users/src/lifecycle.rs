@@ -1,10 +1,32 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel::sdk::system::ContextExt;
 
 use crate::functions::{drop_rows, remove_after_commit};
 use crate::host::Effects;
 use crate::user;
+
+const INTERRUPTED: &str = "hosting.user.error.interrupted";
+
+pub(crate) async fn interrupted(ctx: &Context) -> Result<()> {
+    let now = ctx.require::<dyn Clock>()?.now();
+    let moved = user::Entity::update_many()
+        .col_expr(user::Column::State, Expr::value(user::STATE_ERROR))
+        .col_expr(user::Column::Error, Expr::value(INTERRUPTED))
+        .col_expr(user::Column::UpdatedAt, Expr::value(now))
+        .filter(user::Column::State.eq(user::STATE_PENDING))
+        .exec(&ctx.db())
+        .await?
+        .rows_affected;
+    if moved > 0 {
+        tracing::warn!(
+            rows = moved,
+            "hosting users were still pending when the panel started; the process that made them is gone and they wait for a retry"
+        );
+    }
+    Ok(())
+}
 
 pub(crate) fn contribution() -> AccountLifecycle {
     AccountLifecycle::new()

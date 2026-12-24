@@ -462,10 +462,14 @@ create may have made the thing. A row still `pending` sends nothing when it is d
 hook writes the answer only to a row that is still there, and when it finds none and the agent made
 the thing, it removes it with the ordinary deletion; the deletion locks its rows, so it either sees
 the answer or leaves the removal to the hook. Its `error` holds a key of the panel or of the agent, never the agent's
-detail. Under bare names a refusal turns into the key that the name is taken; on a strict host
-only `host.error.exists` does, and a refusal by policy keeps its key. A refusal by policy also
-asks `host.policy.get` once more, so a switched agent is followed at the next refusal rather than
-within the hour.
+detail. `host.error.exists` turns into the key that the name is taken, and a refusal by policy
+keeps `host.error.policy` in both modes: an administrator reads it as it is, since no free id in
+`uid_range` is not a taken name, while under bare names a reseller and a user read it as taken. A
+refusal by policy also asks `host.policy.get` once more, so a switched agent is followed at the
+next refusal rather than within the hour. One process makes the accounts of an installation and
+its after-commit hooks die with it, so when `hosting` starts, every row still `pending` moves to
+`error` with `hosting.user.error.interrupted` and `on_host` left `NULL`, and waits for "Retry". A
+shell changed while the account is being made is applied by the create hook once it has made it.
 A database or database user names its hosting user in the field `owner`, checked against the
 caller's accounts on the server, its limit counted on that user's account; FTP logins carry no
 prefix. The rows made before keep their names, homes and owners, which the panel reads from its

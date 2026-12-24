@@ -915,3 +915,195 @@ async fn a_row_deleted_while_the_agent_makes_it_is_undone_only_when_the_agent_ma
     );
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn the_agent_is_asked_once_per_request_and_never_while_a_row_is_locked() {
+    let site = Site::new();
+    let harness = composed_bare(&site)
+        .module(&keel_system::auth::MODULE)
+        .boot()
+        .await;
+    let settled = |id: &str| format!("SELECT state FROM hosting_user WHERE id = '{id}'");
+    let single = create(&harness, Who::A1, "single").await;
+    eventually("single is made or refused", async || {
+        rows(&harness, &settled(&single)).await != ["pending"]
+    })
+    .await;
+    let provisioned = harness
+        .call(
+            Who::Admin,
+            "hosting.user.provision",
+            json!({ "login": "nested", "password": "kV7r-p2Qx-9mTz-LwE4" }),
+        )
+        .await;
+    let nested = data(&provisioned)["id"].as_str().expect("an id").to_owned();
+    eventually("nested is made or refused", async || {
+        rows(&harness, &settled(&nested)).await != ["pending"]
+    })
+    .await;
+    assert!(site.lookups("single") > 0);
+    assert_eq!(site.lookups("nested"), site.lookups("single"));
+
+    let a2 = harness.fixtures().accounts.a2;
+    site.hold("getent");
+    let (late, taken) = tokio::join!(
+        harness.call(
+            Who::Admin,
+            "hosting.user.provision",
+            json!({ "login": "later", "password": "kV7r-p2Qx-9mTz-LwE4" }),
+        ),
+        async {
+            eventually("the agent is asked about later", async || {
+                site.held("getent")
+            })
+            .await;
+            let taken = tokio::time::timeout(
+                Duration::from_secs(5),
+                harness.call(
+                    Who::Admin,
+                    "keel.principal.create",
+                    json!({ "login": "later", "level": "user", "account": a2 }),
+                ),
+            )
+            .await;
+            site.release("getent");
+            taken
+        }
+    );
+    let taken =
+        taken.expect("no transaction of the provision holds the login while the agent is asked");
+    assert!(taken.data().is_some(), "{:?}", taken.error());
+    refused(&late, "login", "keel.principal.error.login_exists");
+
+    site.add_account("rex", FIRST_UID + 4, Path::new("/nonexistent"));
+    site.hide_once("passwd", "rex");
+    let rex = create(&harness, Who::A1, "rex").await;
+    state_becomes(&harness, &rex, "error").await;
+    for file in ["passwd", "group"] {
+        let kept: String = fs::read_to_string(site.path(file))
+            .expect("the account file")
+            .lines()
+            .filter(|line| !line.starts_with("rex:"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        fs::write(site.path(file), kept).expect("the account file is written");
+    }
+    site.hold("getent");
+    let (retried, edited) = tokio::join!(
+        harness.call(Who::A1, "hosting.user.repair", json!({ "id": rex })),
+        async {
+            eventually("the agent is asked about rex", async || site.held("getent")).await;
+            let edited = tokio::time::timeout(
+                Duration::from_secs(5),
+                harness.call(
+                    Who::A1,
+                    "hosting.user.edit",
+                    json!({ "id": rex, "shell": false, "fullName": "Rex" }),
+                ),
+            )
+            .await;
+            site.release("getent");
+            edited
+        }
+    );
+    let edited = edited.expect("the row is not locked while the agent is asked");
+    assert_eq!(data(&edited)["fullName"], json!("Rex"));
+    assert_eq!(data(&retried)["state"], json!("pending"));
+    eventually("rex is made or refused again", async || {
+        rows(&harness, &settled(&rex)).await != ["pending"]
+    })
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_policy_refusal_of_the_agent_keeps_its_key_for_an_administrator_and_reads_as_taken_below()
+{
+    let site = Site::new();
+    let harness = composed_bare(&site).boot().await;
+    let full: String = (FIRST_UID..=FIRST_UID + 9)
+        .map(|gid| format!("taken{gid}:x:{gid}:\n"))
+        .collect();
+    let mut group = fs::read_to_string(site.path("group")).expect("the group file");
+    group.push_str(&full);
+    fs::write(site.path("group"), group).expect("the group file is written");
+    let id = create(&harness, Who::A1, "full").await;
+    state_becomes(&harness, &id, "error").await;
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT error || ' ' || coalesce(on_host::text, 'unknown') FROM hosting_user WHERE id = '{id}'")
+        )
+        .await,
+        ["host.error.policy false"]
+    );
+    for (who, error, problem) in [
+        (Who::Admin, "host.error.policy", "policy"),
+        (Who::Reseller, TAKEN, "exists"),
+        (Who::A1, TAKEN, "exists"),
+    ] {
+        let listed = harness
+            .call(who, "hosting.user.list", json!({ "search": "full" }))
+            .await;
+        assert_eq!(data(&listed)["data"][0]["error"], json!(error), "{who}");
+        assert_eq!(data(&listed)["data"][0]["problem"], json!(problem), "{who}");
+        let got = harness
+            .call(who, "hosting.user.get", json!({ "id": id }))
+            .await;
+        assert_eq!(data(&got)["error"], json!(error), "{who}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_user_left_pending_by_a_stopped_panel_is_in_error_at_the_next_start() {
+    let site = Site::new();
+    let harness = composed(&site).boot().await;
+    let a1 = harness.fixtures().accounts.a1;
+    let id = Id::generate().to_string();
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO hosting_user (id, account_id, name, shell, state, created_at, updated_at) VALUES ($1, $2, 'hp_cut', false, 'pending', now(), now())",
+            [id.as_str().into(), a1.to_string().into()],
+        ))
+        .await
+        .expect("a row left pending");
+    let database = harness.stop().await;
+    let harness = composed(&site).database(database).boot().await;
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT state || ' ' || error || ' ' || coalesce(on_host::text, 'unknown') FROM hosting_user WHERE id = '{id}'")
+        )
+        .await,
+        ["error hosting.user.error.interrupted unknown"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_shell_changed_while_the_account_is_made_reaches_the_host() {
+    let site = Site::new();
+    let harness = composed(&site).boot().await;
+    site.hold("getent");
+    let id = create(&harness, Who::A1, "shelly").await;
+    eventually("the agent makes shelly", async || site.held("getent")).await;
+    let edited = harness
+        .call(
+            Who::A1,
+            "hosting.user.edit",
+            json!({ "id": id, "shell": true }),
+        )
+        .await;
+    assert_eq!(data(&edited)["shell"], json!(true));
+    site.release("getent");
+    state_becomes(&harness, &id, "active").await;
+    eventually("the late shell reaches the host", async || {
+        site.passwd_line("hp_shelly")
+            .is_some_and(|line| line.ends_with(":/bin/bash"))
+    })
+    .await;
+    harness.finish().await;
+}

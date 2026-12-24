@@ -4,6 +4,7 @@ use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::Condition;
 use keel::sdk::sea_orm::entity::prelude::*;
 use keel::sdk::serde::{Deserialize, Serialize};
+use keel::sdk::serde_json::json;
 
 pub(crate) const STATE_PENDING: &str = "pending";
 pub(crate) const STATE_ACTIVE: &str = "active";
@@ -33,6 +34,7 @@ pub struct Model {
     pub on_host: Option<bool>,
     pub principal_id: Option<String>,
     pub full_name: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
     pub comment: Option<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,

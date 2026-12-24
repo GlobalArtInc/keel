@@ -3,8 +3,12 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, UpdateMany};
+use keel::sdk::sea_orm::{
+    ColumnTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait, UpdateMany,
+};
+use keel::sdk::system::AccountSource;
 use keel::sdk::tokio;
+use keel::types::AccountState;
 use keel_host::api::{Dest, HostExecutor, Origin, Removed};
 
 use crate::api::{HostNaming, Naming};
@@ -19,12 +23,20 @@ const HOST_EXISTS: &str = "host.error.exists";
 const HOST_POLICY: &str = "host.error.policy";
 const DELETE_ATTEMPTS: usize = 6;
 const DELETE_PAUSE: Duration = Duration::from_secs(2);
+const MISSING: &str = "keel.error.service_missing";
+const SHARED: &str = "hosting.user.error.shared";
 pub(crate) const EXISTS: &str = "hosting.user.error.exists";
 
 pub(crate) struct Effects {
     host: Arc<dyn HostExecutor>,
     clock: Arc<dyn Clock>,
     naming: Arc<dyn HostNaming>,
+    accounts: Arc<dyn AccountSource>,
+}
+
+struct Made {
+    locked: bool,
+    shell: Option<bool>,
 }
 
 impl Effects {
@@ -33,6 +45,7 @@ impl Effects {
             host: call.require::<dyn HostExecutor>()?,
             clock: call.require::<dyn Clock>()?,
             naming: call.require::<dyn HostNaming>()?,
+            accounts: call.require::<dyn AccountSource>()?,
         })
     }
 
@@ -73,6 +86,19 @@ impl Effects {
                         "the hosting user was deleted while the host agent made its account; the account is removed again"
                     );
                     self.remove(ctx, std::slice::from_ref(&row.name)).await?;
+                    return Ok(());
+                }
+                let made = self.settle(db, id, row.shell).await?;
+                let name = std::slice::from_ref(&row.name);
+                if made.locked {
+                    tracing::info!(
+                        user = row.name.as_str(),
+                        "the account of the hosting user was suspended while the host agent made it; the new account is locked"
+                    );
+                    self.lock(ctx, name, true).await?;
+                }
+                if let Some(shell) = made.shell {
+                    self.shell(ctx, &row.name, shell).await?;
                 }
                 Ok(())
             }
@@ -90,7 +116,7 @@ impl Effects {
                 if error.key() == HOST_POLICY {
                     self.naming.recheck().await;
                 }
-                let Some(key) = refused_as(error.key(), naming.is_bare()) else {
+                let Some(key) = refused_as(error.key()) else {
                     failed(update, error.key(), None).exec(db).await?;
                     return Err(error);
                 };
@@ -108,6 +134,56 @@ impl Effects {
                 })
             }
         }
+    }
+
+    async fn settle(&self, db: &Db, id: &str, sent: bool) -> Result<Made> {
+        let pool = db
+            .connection()
+            .ok_or_else(|| KeelError::internal(MISSING).param("service", "database"))?;
+        let tx = Db::from_transaction(pool.begin().await?);
+        let made = self.settled(&tx, id, sent).await?;
+        tx.into_transaction()
+            .map_err(|holders| KeelError::internal(SHARED).param("holders", holders))?
+            .ok_or_else(|| KeelError::internal(MISSING).param("service", "transaction"))?
+            .commit()
+            .await?;
+        Ok(made)
+    }
+
+    async fn settled(&self, tx: &Db, id: &str, sent: bool) -> Result<Made> {
+        let Some(row) = user::Entity::find_by_id(id)
+            .lock_exclusive()
+            .one(tx)
+            .await?
+        else {
+            return Ok(Made {
+                locked: false,
+                shell: None,
+            });
+        };
+        let account: Id = row.account_id.parse().map_err(|_| {
+            KeelError::internal("hosting.user.error.account")
+                .param("account", row.account_id.as_str())
+        })?;
+        let serving = self
+            .accounts
+            .held_by_id(account, tx)
+            .await?
+            .is_some_and(|found| found.state == AccountState::Active);
+        let locked = !serving && row.state == user::STATE_ACTIVE;
+        if locked {
+            user::Entity::update_many()
+                .col_expr(user::Column::State, Expr::value(user::STATE_SUSPENDED))
+                .col_expr(user::Column::UpdatedAt, Expr::value(self.clock.now()))
+                .filter(user::Column::Id.eq(id))
+                .filter(user::Column::State.eq(user::STATE_ACTIVE))
+                .exec(tx)
+                .await?;
+        }
+        Ok(Made {
+            locked,
+            shell: (row.shell != sent).then_some(row.shell),
+        })
     }
 
     pub(crate) async fn shell(&self, ctx: &AfterContext, name: &str, shell: bool) -> Result<()> {
@@ -220,10 +296,9 @@ fn failed(
         .col_expr(user::Column::OnHost, Expr::value(on_host))
 }
 
-fn refused_as(key: &str, bare: bool) -> Option<&'static str> {
+fn refused_as(key: &str) -> Option<&'static str> {
     match key {
         HOST_EXISTS => Some(EXISTS),
-        HOST_POLICY if bare => Some(EXISTS),
         HOST_POLICY => Some(HOST_POLICY),
         _ => None,
     }
@@ -287,18 +362,15 @@ mod tests {
     }
 
     #[test]
-    fn only_exists_and_policy_are_refusals_and_a_strict_policy_refusal_keeps_its_key() {
-        assert_eq!(refused_as(HOST_EXISTS, false), Some(EXISTS));
-        assert_eq!(refused_as(HOST_EXISTS, true), Some(EXISTS));
-        assert_eq!(refused_as(HOST_POLICY, true), Some(EXISTS));
-        assert_eq!(refused_as(HOST_POLICY, false), Some(HOST_POLICY));
+    fn only_exists_and_policy_are_refusals_and_a_policy_refusal_keeps_its_key() {
+        assert_eq!(refused_as(HOST_EXISTS), Some(EXISTS));
+        assert_eq!(refused_as(HOST_POLICY), Some(HOST_POLICY));
         for key in [
             ERROR_EXEC_FAILED,
             "host.error.timeout",
             "host.error.unreachable",
         ] {
-            assert_eq!(refused_as(key, true), None, "{key}");
-            assert_eq!(refused_as(key, false), None, "{key}");
+            assert_eq!(refused_as(key), None, "{key}");
         }
     }
 

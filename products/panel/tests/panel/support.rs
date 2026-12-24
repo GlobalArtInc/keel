@@ -20,7 +20,7 @@ const BARE: &str = ", names: bare, home_roots: [www], home_group: www-data";
 const WEB_GID: u32 = 33;
 const BARE_UID_FLOOR: u32 = 1000;
 
-const GETENT: &str = "if [ -f ROOT/hold-getent ]; then : > ROOT/held-getent; while [ -f ROOT/hold-getent ]; do sleep 0.05; done; rm -f ROOT/held-getent; fi\nif [ -f ROOT/getent.broken ]; then echo \"getent: ROOT/passwd is unreadable\" >&2; exit 3; fi\ndb=$1; shift\n[ \"${1:-}\" = -- ] && shift\ncase $db in passwd) file=ROOT/passwd;; group) file=ROOT/group;; *) exit 1;; esac\nif [ $# -eq 0 ]; then cat \"$file\"; exit 0; fi\nif [ -f \"ROOT/hide-$db-$1\" ]; then rm \"ROOT/hide-$db-$1\"; exit 2; fi\nline=$(awk -F: -v k=\"$1\" '$1 == k || $3 == k' \"$file\")\n[ -n \"$line\" ] || exit 2\nprintf '%s\\n' \"$line\"\n";
+const GETENT: &str = "if [ -f ROOT/hold-getent ]; then : > ROOT/held-getent; while [ -f ROOT/hold-getent ]; do sleep 0.05; done; rm -f ROOT/held-getent; fi\necho \"$*\" >> ROOT/getent.log\nif [ -f ROOT/getent.broken ]; then echo \"getent: ROOT/passwd is unreadable\" >&2; exit 3; fi\ndb=$1; shift\n[ \"${1:-}\" = -- ] && shift\ncase $db in passwd) file=ROOT/passwd;; group) file=ROOT/group;; *) exit 1;; esac\nif [ $# -eq 0 ]; then cat \"$file\"; exit 0; fi\nif [ -f \"ROOT/hide-$db-$1\" ]; then rm \"ROOT/hide-$db-$1\"; exit 2; fi\nline=$(awk -F: -v k=\"$1\" '$1 == k || $3 == k' \"$file\")\n[ -n \"$line\" ] || exit 2\nprintf '%s\\n' \"$line\"\n";
 const USERADD: &str = "echo \"useradd $*\" >> LOG\nuid=; gid=; shell=; home=\nwhile [ $# -gt 1 ]; do\n  case $1 in\n    --uid) uid=$2; shift 2;;\n    --gid) gid=$2; shift 2;;\n    --shell) shell=$2; shift 2;;\n    --home-dir) home=$2; shift 2;;\n    --create-home) mkdir -p \"$home\"; shift;;\n    --no-create-home) shift;;\n    *) echo \"useradd: unexpected $1\" >&2; exit 3;;\n  esac\ndone\nprintf '%s:x:%s:%s::%s:%s\\n' \"$1\" \"$uid\" \"$gid\" \"$home\" \"$shell\" >> ROOT/passwd\n";
 const USERDEL: &str = "echo \"userdel $*\" >> LOG\nfor last; do :; done\nhome=$(awk -F: -v k=\"$last\" '$1 == k {print $6}' ROOT/passwd)\nif [ \"$1\" = --remove ] && [ -n \"$home\" ]; then rm -rf \"$home\"; fi\nawk -F: -v k=\"$last\" '$1 != k' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd\n";
 const GROUPADD: &str =
@@ -229,6 +229,14 @@ impl Site {
         append(&self.path("group"), &format!("{name}:x:{uid}:\n"));
     }
 
+    pub(crate) fn lookups(&self, name: &str) -> usize {
+        fs::read_to_string(self.path("getent.log"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.split_whitespace().any(|word| word == name))
+            .count()
+    }
+
     pub(crate) fn hide_once(&self, db: &str, name: &str) {
         fs::write(self.path(&format!("hide-{db}-{name}")), "")
             .expect("the marker of a hidden entry");
@@ -346,10 +354,9 @@ pub(crate) fn composed_bare_as_self(site: &Site) -> (Builder, Option<u32>) {
     if uid < BARE_UID_FLOOR {
         return (composed_bare(site), None);
     }
-    let web = ids("-G")
-        .into_iter()
-        .find(|gid| *gid != uid)
-        .expect("the test process belongs to a group other than its uid, and the web group of the homes takes it");
+    let Some(web) = ids("-G").into_iter().find(|gid| *gid != uid) else {
+        return (composed_bare(site), None);
+    };
     append(&site.path("group"), &format!("www-data:x:{web}:\n"));
     let policy = site.policy(BARE).replace(
         &format!("uid_range: {{ from: {FIRST_UID}, to: {LAST_UID} }}"),

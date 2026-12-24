@@ -46,7 +46,9 @@ pub use key::{KEY_PREFIX as LOGIN_KEY_PREFIX, LOGIN_PATH, MAX_TTL_SECONDS as LOG
 pub use limits::{GUEST_PER_MINUTE, LOCKOUT_MINUTES, LOCKOUT_THRESHOLD};
 pub use mail::{RESET_PREFIX, SETTING_SHELL_URL};
 pub use password::{HASH_PREFIX, MIN_LENGTH as PASSWORD_MIN_LENGTH};
-pub use reset::functions::{CONFIRM as RESET_CONFIRM, REQUEST as RESET_REQUEST};
+pub use reset::functions::{
+    CONFIRM as RESET_CONFIRM, INVITE as PASSWORD_INVITE, REQUEST as RESET_REQUEST,
+};
 pub use reset::{
     PER_CLIENT as RESET_PER_CLIENT, PER_LOGIN as RESET_PER_LOGIN, REASON_RESET,
     SETTING_MINUTES as SETTING_RESET_MINUTES,
@@ -176,6 +178,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(grant::functions::delete())
         .function(reset::functions::request(reset_limit))
         .function(reset::functions::confirm(passwords.clone()))
+        .function(reset::functions::invite())
         .function(address::functions::get())
         .function(address::functions::set(passwords.clone()))
         .function(address::functions::verify())
@@ -245,7 +248,7 @@ mod tests {
 
     use super::*;
 
-    const FUNCTIONS: [&str; 29] = [
+    const FUNCTIONS: [&str; 30] = [
         "auth.password.set",
         "auth.login",
         "auth.logout",
@@ -272,6 +275,7 @@ mod tests {
         "auth.grant.delete",
         RESET_REQUEST,
         RESET_CONFIRM,
+        PASSWORD_INVITE,
         address::functions::GET,
         ADDRESS_SET,
         address::functions::VERIFY,
@@ -333,6 +337,7 @@ mod tests {
                 ),
                 (RESET_REQUEST, Kind::Form, Mode::Write, Level::Guest),
                 (RESET_CONFIRM, Kind::Form, Mode::Write, Level::Guest),
+                (PASSWORD_INVITE, Kind::Action, Mode::Write, Level::Admin),
                 (address::functions::GET, Kind::Get, Mode::Read, Level::User),
                 (ADDRESS_SET, Kind::Form, Mode::Write, Level::User),
                 (

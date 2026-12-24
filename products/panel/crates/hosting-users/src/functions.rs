@@ -10,12 +10,14 @@ use keel::sdk::sea_orm::{
 use keel_host::api::{AccountState, HostExecutor, Origin, UserCheck};
 
 use crate::api::{HostNaming, Naming};
-use crate::form::{LINKED, PRINCIPAL_GET, onto, text};
+use crate::asked::{self, Asked};
+use crate::close::CLOSE;
+use crate::form::{LINKED, PRINCIPAL_GET, onto, renamed, text};
 use crate::host::{EXISTS, Effects};
 use crate::naming::Policy;
 use crate::provision::PROVISION;
 use crate::repair::REPAIR;
-use crate::rows::Rows;
+use crate::rows::{Rows, masks, shown};
 use crate::{FEATURE, PRODUCT, user};
 
 pub(crate) const READ: &str = "hosting.user.read";
@@ -27,11 +29,10 @@ pub(crate) const EDIT: &str = "hosting.user.edit";
 const DELETE: &str = "hosting.user.delete";
 const ACCOUNT_SUSPEND: &str = "keel.account.suspend";
 const ACCOUNT_RESUME: &str = "keel.account.resume";
-const ACCOUNT_DELETE: &str = "keel.account.delete";
 const PRINCIPAL_ACCOUNT: &str = "hosting.user.error.principal";
 const OPTIONS: &str = "hosting.user.options";
 const MAX_OPTIONS: u32 = 100;
-const NAME_ERROR: &str = "hosting.user.error.name";
+pub(crate) const NAME_ERROR: &str = "hosting.user.error.name";
 const ON_HOST: &str = "hosting.user.error.host";
 const RESERVED: &str = "hosting.user.error.reserved";
 const HOME_TAKEN: &str = "hosting.user.error.home";
@@ -62,7 +63,7 @@ struct UserCreate {
     #[serde(rename = "fullName")]
     #[schemars(length(max = 200))]
     full_name: Option<String>,
-    #[schemars(length(max = 2000))]
+    #[schemars(length(max = 2000), extend("x-keel" = json!({ "level": "reseller" })))]
     comment: Option<String>,
 }
 
@@ -160,8 +161,8 @@ pub(crate) fn list() -> FunctionDef {
             )
             .action(
                 Action::new("close", ActionRole::Button)
-                    .function(ACCOUNT_DELETE)
-                    .params([("id", "$accountId")])
+                    .function(CLOSE)
+                    .params([("id", "$id")])
                     .icon("trash")
                     .hidden_if("!ownAccount")
                     .confirm_with(whole),
@@ -189,7 +190,10 @@ pub(crate) fn get() -> FunctionDef {
         .access(Level::User, READ)
         .feature(FEATURE)
         .owned::<user::Entity>()
-        .handler(|call: Call<Pick>| async move { load(call.db(), &call.params().id).await })
+        .handler(|call: Call<Pick>| async move {
+            let row = load(call.db(), &call.params().id).await?;
+            Ok(shown(row, masks(&call).await?))
+        })
 }
 
 pub(crate) fn create() -> FunctionDef {
@@ -299,6 +303,7 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
     let condition = filter.into_condition();
     let rows = user::Entity::find()
         .filter(condition.clone())
+        .order_by_asc(user::Column::Id)
         .lock_exclusive()
         .all(db)
         .await?;
@@ -325,14 +330,17 @@ pub(crate) fn remove_after_commit<P>(call: &Call<P>, names: Vec<String>) -> Resu
     Ok(())
 }
 
-pub(crate) fn system_name(naming: &Naming, typed: &str) -> Result<String> {
+pub(crate) fn plain(typed: &str, max: usize) -> bool {
     let mut bytes = typed.bytes();
-    let plain = typed.len() <= naming.name_max
+    typed.len() <= max
         && bytes.next().is_some_and(|first| first.is_ascii_lowercase())
         && bytes.all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
-        });
-    if !plain {
+        })
+}
+
+pub(crate) fn system_name(naming: &Naming, typed: &str) -> Result<String> {
+    if !plain(typed, naming.name_max) {
         return Err(KeelError::validation(NAME_ERROR)
             .field("name")
             .param("name", typed)
@@ -345,20 +353,56 @@ pub(crate) fn system_name(naming: &Naming, typed: &str) -> Result<String> {
     }
 }
 
-pub(crate) async fn check_name(call: Call<Value>, policy: Arc<Policy>) -> Result<Before> {
+pub(crate) async fn check_name(
+    call: Call<Value>,
+    policy: Arc<Policy>,
+    asked: Arc<Asked>,
+) -> Result<Before> {
+    let Some(typed) = call.params()["name"].as_str() else {
+        return Ok(Before::Proceed);
+    };
+    let typed = typed.to_owned();
+    check_typed(&call, &policy, &asked, &typed, false).await
+}
+
+pub(crate) async fn check_login(
+    call: Call<Value>,
+    policy: Arc<Policy>,
+    asked: Arc<Asked>,
+) -> Result<Before> {
+    let Some(typed) = call.params()["login"].as_str() else {
+        return Ok(Before::Proceed);
+    };
+    let typed = typed.to_owned();
+    check_typed(&call, &policy, &asked, &typed, true)
+        .await
+        .map_err(|error| renamed(error, &[("name", "login")]))
+}
+
+async fn check_typed(
+    call: &Call<Value>,
+    policy: &Policy,
+    asked: &Asked,
+    typed: &str,
+    outer: bool,
+) -> Result<Before> {
     let naming = policy.naming().await;
     if !naming.is_bare() {
         return Ok(Before::Proceed);
     }
-    let Some(typed) = call.params()["name"].as_str() else {
-        return Ok(Before::Proceed);
-    };
     let name = system_name(&naming, typed)?;
-    let check = ask_host(&call, &name).await?;
-    match refusal(&check) {
-        None => Ok(Before::Proceed),
-        Some(reason) => Err(refused(&call, &check, &name, reason)),
+    let subject = asked::named(&name);
+    if !outer && asked.take(call, &subject) {
+        return Ok(Before::Proceed);
     }
+    let check = ask_host(call, &name).await?;
+    if let Some(reason) = refusal(&check) {
+        return Err(refused(call, &check, &name, reason));
+    }
+    if outer {
+        asked.note(call, &subject);
+    }
+    Ok(Before::Proceed)
 }
 
 pub(crate) async fn ask_host<P>(call: &Call<P>, name: &str) -> Result<UserCheck> {

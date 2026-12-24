@@ -1,8 +1,8 @@
 use keel_sdk::prelude::*;
 use keel_sdk::serde_json;
 use keel_system::auth::{
-    ADDRESS_SET, MODULE as AUTH, REASON_RESET, RESET_CONFIRM, RESET_PER_CLIENT, RESET_PER_LOGIN,
-    RESET_PREFIX, RESET_REQUEST, SETTING_SHELL_URL,
+    ADDRESS_SET, MODULE as AUTH, PASSWORD_INVITE, REASON_RESET, RESET_CONFIRM, RESET_PER_CLIENT,
+    RESET_PER_LOGIN, RESET_PREFIX, RESET_REQUEST, SETTING_SHELL_URL,
 };
 use keel_system::notify::{CHANNEL_SET, MODULE as NOTIFY};
 use keel_testkit::{Answer, Harness, TestHttp, Who, tokio};
@@ -523,5 +523,108 @@ async fn a_reset_link_of_a_principal_raised_to_owner_is_refused() {
         .await;
     assert_eq!(raised, vec!["owner".to_owned()]);
     refused_token(&http, &token).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_invitation_mails_a_reset_link_to_a_confirmed_address_below_the_caller_and_spends_no_guest_limit()
+ {
+    let harness = Harness::new()
+        .module(&AUTH)
+        .module(&keel_system::settings::MODULE)
+        .module(&keel_system::audit::MODULE)
+        .boot()
+        .await;
+    let a1 = harness.principal(Who::A1).id;
+    for (func, params) in [
+        (
+            "settings.set",
+            json!({ "key": SETTING_SHELL_URL, "value": SHELL }),
+        ),
+        (
+            ADDRESS_SET,
+            json!({ "principal": a1, "value": "invited@example.org" }),
+        ),
+    ] {
+        let reply = harness.call(Who::Admin, func, params).await;
+        assert!(reply.data().is_some(), "{func}: {:?}", reply.error());
+    }
+    for _ in 0..RESET_PER_LOGIN {
+        let reply = harness
+            .call(Who::Admin, PASSWORD_INVITE, json!({ "principal": a1 }))
+            .await;
+        assert!(reply.data().is_some(), "{:?}", reply.error());
+    }
+    let issued = format!(
+        "SELECT count(*)::text FROM auth_mail_token WHERE principal_id = '{a1}' AND purpose = 'reset'"
+    );
+    wait_until("the invitations issue their links", || async {
+        count(&harness, &issued).await != "0"
+    })
+    .await;
+    for _ in 0..RESET_PER_LOGIN {
+        let reply = harness
+            .call(
+                Who::Guest,
+                RESET_REQUEST,
+                json!({ "login": Who::A1.login() }),
+            )
+            .await;
+        assert!(reply.data().is_some(), "{:?}", reply.error());
+    }
+    let spent = harness
+        .call(
+            Who::Guest,
+            RESET_REQUEST,
+            json!({ "login": Who::A1.login() }),
+        )
+        .await;
+    assert_eq!(
+        spent.error().expect("limited").key,
+        "auth.error.reset_limited"
+    );
+
+    let unconfirmed = harness
+        .call(
+            Who::Admin,
+            PASSWORD_INVITE,
+            json!({ "principal": harness.principal(Who::A2).id }),
+        )
+        .await;
+    let error = unconfirmed.error().expect("refused");
+    assert_eq!(error.fields[0].path, "principal", "{error:?}");
+    assert_eq!(
+        error.fields[0].key.as_deref(),
+        Some("auth.error.invite_address")
+    );
+    for (target, key) in [
+        (Who::Admin, "auth.error.not_below"),
+        (Who::Owner, "keel.error.not_found"),
+    ] {
+        let above = harness
+            .call(
+                Who::Admin,
+                PASSWORD_INVITE,
+                json!({ "principal": harness.principal(target).id }),
+            )
+            .await;
+        assert_eq!(above.error().expect("refused").key, key, "{target}");
+    }
+    let reseller = harness
+        .call(Who::Reseller, PASSWORD_INVITE, json!({ "principal": a1 }))
+        .await;
+    assert_eq!(reseller.error().expect("refused").key, "keel.error.level");
+
+    let audited = format!(
+        "SELECT params_redacted::text FROM audit_call WHERE function = '{PASSWORD_INVITE}' AND status = 'committed'"
+    );
+    wait_until("the invitations are audited", || async {
+        harness.database().rows(&audited).await.len()
+            == usize::try_from(RESET_PER_LOGIN).expect("a count")
+    })
+    .await;
+    let trail = harness.database().rows(&audited).await.concat();
+    assert!(trail.contains(&a1.to_string()), "{trail}");
+    assert!(!trail.contains(RESET_PREFIX), "{trail}");
     harness.finish().await;
 }

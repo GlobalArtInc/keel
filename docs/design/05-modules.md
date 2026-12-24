@@ -661,6 +661,12 @@ function attribute ([06-host.md](06-host.md)).
   `auth.password.reset.confirm { token, password }` applies the password policy, uses up every
   open reset token of the principal and revokes every session it holds or acts in; API tokens
   stay. `auth.password.set` and `auth.address.set` also use up the open reset links.
+  `auth.password.invite { principal }`, an admin action under `auth.password.manage`, mails the
+  same reset link to a principal below the caller, as `auth.address.set` judges it, and only to a
+  confirmed address: one without answers `auth.error.invite_address` on `principal`, and an empty
+  `auth.shell_url` answers `auth.error.shell_url`. The token is issued and the mail sent after
+  commit, so a caller that rolls back sends and spends nothing, and the invitation counts against
+  neither limit of the guest request. It is audited like every write, the token never in it.
   `auth.password.set` for another principal revokes, with the reason `password_changed`, every
   session the target holds or acts in, and for the caller's own password every such session but
   the current one and its delegated child; API tokens stay. Every change of a password, the reset
@@ -1061,7 +1067,7 @@ its place and `on_host`, whether the agent made the thing ([06-host.md](06-host.
 
 | Crate | Module | Feature | What it keeps |
 |-------|--------|---------|---------------|
-| `hosting-users` | `hosting` | `panel.users` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which; `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` (see below); the limit `hosting.users`; the file manager's `hosting.file.*` |
+| `hosting-users` | `hosting` | `panel.users` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which; `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` (see below); `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the file manager's `hosting.file.*` |
 | `hosting-web` | `hosting_site` | `panel.web` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the limit `hosting.site.max`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats` |
 | `hosting-ssl` | `hosting_certificate` | `panel.web` | one certificate per site, issued over ACME HTTP-01 or uploaded, renewed thirty days before expiry, the problem `hosting.certificate.expiring` fourteen days before |
 | `hosting-db` | `hosting_database` | `panel.databases` | MariaDB databases, users and grants per account, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps` |
@@ -1078,9 +1084,11 @@ its place and `on_host`, whether the agent made the thing ([06-host.md](06-host.
 `keel.principal.create` (the typed login at level `user`), `auth.password.set`, `auth.address.set`
 (admin only, since its `principal` is an admin-level field), one `keel.limit.set` per limit that
 differs from the value in force for the new account, one `auth.grant.set` per grant that differs
-from what the new login holds by default, `auth.password.reset.request` when the link is to be
+from what the new login holds by default, `auth.password.invite` when the link is to be
 mailed, and last `hosting.user.create` with the login as the name and the new login as
-`principal`. A refusal of any step rolls back every row; the reset mail and the system user are
+`principal`. Under bare names its `before` hook asks `host.user.check` about the login once,
+before the transaction opens; the nested `hosting.user.create` of the same request and name does
+not ask again, and its create hook still treats `created: false` as a taken name. A refusal of any step rolls back every row; the reset mail and the system user are
 after-commit effects of the calls that queued them, so a rolled back provision sends nothing to
 the agent or the mailer. The password is a `secret` field: the audit masks it, the answer is the
 hosting user row, and no step puts it in a text. The limits of the form are those of `Sites`,
@@ -1088,16 +1096,45 @@ hosting user row, and no step puts it in a text. The limits of the form are thos
 installation declares; a field shows the value in force (`hosting.user.defaults` for a new user,
 `hosting.user.values` for the edit form), an untouched value stores nothing, `null` asks for
 unlimited, and `keel.limit.set` refuses a value above the caller's ceiling on the field. A key held
-only by the default of the `user` level counts as held: leaving it ticked calls nothing.
+only by the default of the `user` level counts as held: leaving it ticked calls nothing. The
+default of "API tokens" is off for a caller that holds `auth.token.manage` and the default of the
+`user` level otherwise, so an untouched form never asks for a grant the caller cannot give. The
+comment is the reseller's note: reading and writing it takes level `reseller`.
 
-"Retry" (`hosting.user.repair`) acts only on a row in `error` and never takes over an account the
-host already has: it asks `host.user.check` again and sets the row back to `pending` only when no
-account of that name is on the host and every home of it is free, whichever answer the failed
-attempt left in `on_host`; the create that follows treats `created: false` as a taken name, as a
-first create does. An account the host holds, even one the failed attempt itself may have made
-before its answer was lost, is refused: an administrator gets `hosting.user.error.held` with the
-name and the reason and removes the account on the host before retrying, everybody else the plain
-answer that the name is taken. Of an account of unknown origin nothing proves that its files are
+The edit form saved as `hosting.user.values` read it changes nothing. The login of a linked user
+is shown as it is, whatever its form; the rule of a system name applies only to a login the form
+creates, and it creates one only when a password is typed, so the proposed login of a user
+without one changes nothing by itself. An address, certificates or API tokens sent for a user
+that stays without a login are refused on their field with `hosting.user.error.no_sign_in`, not
+dropped.
+
+"Delete" of a user with its own login (`hosting.user.close`, reseller, `hosting.user.manage`)
+removes its account, and with it every site, database, mailbox, zone and backup of the account,
+which is what deleting such a user means. The server decides, not the list: it locks the rows of
+the account in the order of their ids and refuses, saying what else is there, the caller's own
+account, an account that is not of kind `user` or is the root, a user without a login, an account
+with another hosting user. It then calls `keel.account.delete` through `call.invoke`, which keeps
+its own permission and refuses an account with children, and under the lock of the account row
+that call took, checks again that the account holds this one row and that its only principal is
+the login of the row; anything else rolls back the whole call. `ownAccount` of the list is only the
+hint that picks the action, from one query per page. "Delete" of a single row leaves its login in
+the account, and its confirmation says so.
+
+"Retry" (`hosting.user.repair`) acts only on a row in `error` of an account in service and never
+takes over an account the host already has: its `before` hook asks `host.user.check` once, before
+the transaction and so never under the lock of the row, and the handler sets the row back to
+`pending` only when that answer found no account of that name on the host and every home of it
+free, whichever answer the failed attempt left in `on_host`; a row that changed meanwhile is
+refused with `hosting.user.error.unchecked`. The create that follows treats `created: false` as a
+taken name, as a first create does. An account the host holds, even one the failed attempt itself
+may have made before its answer was lost, is refused: an administrator gets
+`hosting.user.error.held` with the command that removes it when the agent calls the account its
+own, and the reason in words otherwise; everybody else gets the plain answer that the name is
+taken. A row of an account that is suspended or being deleted, itself or an ancestor, is refused
+with `hosting.user.error.out_of_service`; an account suspended while a row was `pending` is
+caught by the create hook, which, after it marked the row `active`, reads the account and, unless
+it is `active`, moves the row to `suspended` and locks the account on the host, as a suspension
+does, so that a resume finds it. Of an account of unknown origin nothing proves that its files are
 the customer's, so the panel adopts none.
 
 The editions `lite` and `pro` grant every feature of the bundle alike; `pro` has none of its own

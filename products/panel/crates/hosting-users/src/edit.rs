@@ -5,12 +5,13 @@ use keel::sdk::system::{AddressSource, PrincipalSource};
 
 use crate::api::{HostNaming, STRICT_PREFIX};
 use crate::form::{
-    ADDRESS_SET, API_TOKENS, CERTIFICATES, LIMIT_FIELDS, LimitValues, Offered, PASSWORD_REQUIRED,
-    PASSWORD_SET, PRINCIPAL_CREATE, PRINCIPAL_GET, Wanted, apply_grants, holds, id_in, onto,
-    present, principal_of, renamed, text,
+    ADDRESS_SET, API_TOKENS, CERTIFICATES, LIMIT_FIELDS, LimitValues, Offered, PASSWORD_SET,
+    PRINCIPAL_CREATE, PRINCIPAL_GET, Wanted, apply_grants, holds, id_in, onto, present,
+    principal_of, renamed, text,
 };
-use crate::functions::{EDIT, MANAGE, NAME, Pick, READ, inserted};
+use crate::functions::{EDIT, MANAGE, NAME_ERROR, Pick, READ, inserted, plain};
 use crate::host::Effects;
+use crate::rows::{masks, shown};
 use crate::{FEATURE, user};
 
 const VALUES: &str = "hosting.user.values";
@@ -19,6 +20,8 @@ const OWNER_ROLE: &str = "owner";
 const LOGIN_FIXED: &str = "hosting.user.error.login_fixed";
 const LOGIN_REQUIRED: &str = "hosting.user.error.login_required";
 const NO_OWNER: &str = "hosting.user.error.no_owner";
+const NO_SIGN_IN: &str = "hosting.user.error.no_sign_in";
+const LOGIN_MAX: usize = 32;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -31,13 +34,13 @@ struct UserEdit {
     #[schemars(with = "Option<String>", length(max = 200))]
     full_name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<String>", length(max = 2000))]
+    #[schemars(with = "Option<String>", length(max = 2000), extend("x-keel" = json!({ "level": "reseller" })))]
     comment: Option<Option<String>>,
     #[schemars(length(min = 3, max = 254), extend("x-keel" = json!({ "level": "admin", "check": "email" }), "x-ui" = json!({ "help": "hosting.user.hint.email" })))]
     email: Option<String>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.owner" })))]
     owner: Option<bool>,
-    #[schemars(length(min = 1, max = 32), pattern(NAME), extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.signIn" })))]
+    #[schemars(length(min = 1, max = 64), extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.signIn" })))]
     login: Option<String>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller", "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "placeholder": "hosting.user.placeholder.newPassword", "help": "hosting.user.hint.newPassword" })))]
     password: Option<Secret>,
@@ -114,6 +117,7 @@ struct Values {
     shell: bool,
     state: String,
     full_name: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
     comment: Option<String>,
     sign_in: bool,
     #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
@@ -165,6 +169,9 @@ async fn change(call: &Call<UserEdit>, offered: &Offered) -> Result<user::Model>
         Some(linked) => Some(signed_in(call, linked).await?),
         None => sign_in(call, account).await?,
     };
+    if principal.is_none() {
+        refuse_without_sign_in(params)?;
+    }
     let now = call.require::<dyn Clock>()?.now();
     let mut update = user::ActiveModel {
         id: Set(current.id.clone()),
@@ -207,7 +214,7 @@ async fn change(call: &Call<UserEdit>, offered: &Offered) -> Result<user::Model>
         let shell = row.shell;
         call.after_commit(move |ctx| async move { effects.shell(&ctx, &name, shell).await });
     }
-    Ok(row)
+    Ok(shown(row, masks(call).await?))
 }
 
 async fn signed_in(call: &Call<UserEdit>, linked: &str) -> Result<Id> {
@@ -237,14 +244,18 @@ async fn sign_in(call: &Call<UserEdit>, account: Id) -> Result<Option<Id>> {
             .map_err(|error| onto(error, "owner"))?;
         return Ok(Some(owner.id));
     }
-    let Some(login) = text(params.login.as_deref()) else {
-        if params.password().is_some() {
-            return Err(KeelError::validation(LOGIN_REQUIRED).field("login"));
-        }
-        return Ok(None);
-    };
+    let login = text(params.login.as_deref());
     if params.password().is_none() {
-        return Err(KeelError::validation(PASSWORD_REQUIRED).field("password"));
+        return Ok(None);
+    }
+    let Some(login) = login else {
+        return Err(KeelError::validation(LOGIN_REQUIRED).field("login"));
+    };
+    if !plain(&login, LOGIN_MAX) {
+        return Err(KeelError::validation(NAME_ERROR)
+            .field("login")
+            .param("name", login.as_str())
+            .param("max", LOGIN_MAX));
     }
     let made = call
         .invoke(
@@ -256,6 +267,18 @@ async fn sign_in(call: &Call<UserEdit>, account: Id) -> Result<Option<Id>> {
     id_in(&made, "id", PRINCIPAL_CREATE).map(Some)
 }
 
+fn refuse_without_sign_in(params: &UserEdit) -> Result<()> {
+    let typed = [
+        ("email", text(params.email.as_deref()).is_some()),
+        (CERTIFICATES.0, params.certificates.is_some()),
+        (API_TOKENS.0, params.api_tokens.is_some()),
+    ];
+    match typed.into_iter().find(|(_, typed)| *typed) {
+        Some((field, _)) => Err(KeelError::validation(NO_SIGN_IN).field(field)),
+        None => Ok(()),
+    }
+}
+
 async fn address(call: &Call<UserEdit>, principal: Id) -> Result<()> {
     let Some(email) = text(call.params().email.as_deref()) else {
         return Ok(());
@@ -264,7 +287,7 @@ async fn address(call: &Call<UserEdit>, principal: Id) -> Result<()> {
         .require::<dyn AddressSource>()?
         .email(principal, call.tx()?)
         .await?;
-    if known.is_some_and(|known| known.value == email && known.verified) {
+    if known.is_some_and(|known| known.value == email) {
         return Ok(());
     }
     call.invoke(

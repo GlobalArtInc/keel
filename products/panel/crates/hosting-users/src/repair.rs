@@ -1,6 +1,10 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ActiveModelTrait, EntityTrait, QuerySelect, Set};
+use keel::sdk::system::AccountSource;
+use keel::types::AccountState;
+use keel_host::api::{AccountState as Held, UserCheck};
 
+use crate::asked::{self, Asked};
 use crate::functions::{MANAGE, Pick, ask_host, refusal};
 use crate::host::{EXISTS, Effects};
 use crate::{FEATURE, user};
@@ -8,55 +12,116 @@ use crate::{FEATURE, user};
 pub(crate) const REPAIR: &str = "hosting.user.repair";
 const NOT_FAILED: &str = "hosting.user.error.not_failed";
 const HELD: &str = "hosting.user.error.held";
+const OUT_OF_SERVICE: &str = "hosting.user.error.out_of_service";
+const UNCHECKED: &str = "hosting.user.error.unchecked";
 
-pub(crate) fn repair() -> FunctionDef {
+pub(crate) fn repair(asked: Arc<Asked>) -> FunctionDef {
     function::<Pick, user::Model>(REPAIR)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
         .feature(FEATURE)
         .owned::<user::Entity>()
-        .handler(|call: Call<Pick>| async move {
-            let tx = call.tx()?;
-            let row = user::Entity::find_by_id(call.params().id.to_string())
-                .lock_exclusive()
-                .one(tx)
-                .await?
-                .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
-            if row.state != user::STATE_ERROR {
-                return Err(KeelError::conflict(NOT_FAILED)
-                    .param("name", row.name.as_str())
-                    .param("state", row.state.as_str()));
-            }
-            let check = ask_host(&call, &row.name).await?;
-            if let Some(reason) = refusal(&check) {
-                tracing::warn!(
-                    user = row.name.as_str(),
-                    reason,
-                    on_host = ?row.on_host,
-                    "a retry of a hosting user finds its name taken on the host and adopts nothing"
-                );
-                return Err(if call.principal().level >= Level::Admin {
-                    KeelError::conflict(HELD)
-                        .param("name", row.name.as_str())
-                        .param("reason", reason)
-                } else {
-                    KeelError::conflict(EXISTS).param("name", row.name.as_str())
-                });
-            }
-            let now = call.require::<dyn Clock>()?.now();
-            let retried = user::ActiveModel {
-                id: Set(row.id.clone()),
-                state: Set(user::STATE_PENDING.to_owned()),
-                error: Set(None),
-                on_host: Set(None),
-                updated_at: Set(now),
-                ..Default::default()
-            }
-            .update(tx)
-            .await?;
-            let effects = Effects::of(&call)?;
-            let id = retried.id.clone();
-            call.after_commit(move |ctx| async move { effects.create(&ctx, &id).await });
-            Ok(retried)
+        .handler(move |call: Call<Pick>| {
+            let asked = Arc::clone(&asked);
+            async move { retry(&call, &asked).await }
         })
+}
+
+pub(crate) async fn check(call: Call<Value>, asked: Arc<Asked>) -> Result<Before> {
+    let Some(id) = call.params()["id"].as_str() else {
+        return Ok(Before::Proceed);
+    };
+    let Some(row) = call
+        .account_scope()
+        .apply(user::Entity::find_by_id(id))
+        .one(call.db())
+        .await?
+    else {
+        return Ok(Before::Proceed);
+    };
+    if row.state != user::STATE_ERROR {
+        return Ok(Before::Proceed);
+    }
+    let check = ask_host(&call, &row.name).await?;
+    if let Some(reason) = refusal(&check) {
+        tracing::warn!(
+            user = row.name.as_str(),
+            reason,
+            on_host = ?row.on_host,
+            "a retry of a hosting user finds its name taken on the host and adopts nothing"
+        );
+        return Err(held(&call, &check, &row.name, reason));
+    }
+    asked.note(&call, &asked::row(&row.id));
+    Ok(Before::Proceed)
+}
+
+async fn retry(call: &Call<Pick>, asked: &Asked) -> Result<user::Model> {
+    let tx = call.tx()?;
+    let row = user::Entity::find_by_id(call.params().id.to_string())
+        .lock_exclusive()
+        .one(tx)
+        .await?
+        .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
+    if row.state != user::STATE_ERROR {
+        return Err(KeelError::conflict(NOT_FAILED)
+            .param("name", row.name.as_str())
+            .param("state", row.state.as_str()));
+    }
+    let account: Id = row.account_id.parse().map_err(|_| {
+        KeelError::internal("hosting.user.error.account").param("account", row.account_id.as_str())
+    })?;
+    if !in_service(call, account, tx).await? {
+        return Err(KeelError::conflict(OUT_OF_SERVICE).param("name", row.name.as_str()));
+    }
+    if !asked.take(call, &asked::row(&row.id)) {
+        return Err(KeelError::conflict(UNCHECKED).param("name", row.name.as_str()));
+    }
+    let now = call.require::<dyn Clock>()?.now();
+    let retried = user::ActiveModel {
+        id: Set(row.id.clone()),
+        state: Set(user::STATE_PENDING.to_owned()),
+        error: Set(None),
+        on_host: Set(None),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .update(tx)
+    .await?;
+    let effects = Effects::of(call)?;
+    let id = retried.id.clone();
+    call.after_commit(move |ctx| async move { effects.create(&ctx, &id).await });
+    Ok(retried)
+}
+
+async fn in_service<P>(call: &Call<P>, account: Id, tx: &Db) -> Result<bool> {
+    let accounts = call.require::<dyn AccountSource>()?;
+    let own = accounts.held_by_id(account, tx).await?;
+    if own.is_none_or(|found| found.state != AccountState::Active) {
+        return Ok(false);
+    }
+    for above in accounts.ancestry(account, tx).await? {
+        if above == account {
+            continue;
+        }
+        let standing = accounts.by_id(above, tx).await?;
+        if standing.is_none_or(|found| found.state != AccountState::Active) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn held<P>(call: &Call<P>, check: &UserCheck, name: &str, reason: &'static str) -> KeelError {
+    if call.principal().level < Level::Admin {
+        return KeelError::conflict(EXISTS).param("name", name);
+    }
+    if check.account == Some(Held::Ours) {
+        return KeelError::conflict(HELD).param("name", name);
+    }
+    let mut error = KeelError::conflict(reason).param("name", name);
+    if let Some(home) = check.homes.iter().find(|home| !home.free) {
+        error = error.param("path", home.path.as_str());
+    }
+    error
 }

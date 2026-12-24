@@ -191,6 +191,19 @@ pub(crate) fn holds<P>(call: &Call<P>, principal: &Principal, key: &str) -> Resu
         .holds(principal, key))
 }
 
+pub(crate) fn by_default<P>(
+    call: &Call<P>,
+    like: &Principal,
+    level: Level,
+    key: &str,
+) -> Result<bool> {
+    let mut fresh = like.clone();
+    fresh.level = level;
+    fresh.actor = None;
+    fresh.grants.clear();
+    holds(call, &fresh, key)
+}
+
 pub(crate) async fn apply_grants<P>(
     call: &Call<P>,
     target: &Principal,

@@ -3,14 +3,18 @@ use std::sync::Arc;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{CallExt, Caller, PrincipalSource};
 
-use super::super::functions::{Nothing, retire_password};
+use super::super::functions::{Nothing, below_caller, retire_password};
 use super::super::mail::{self, Purpose, SETTING_SHELL_URL};
 use super::super::password::{self, Passwords, check_policy};
-use super::super::{policy, standing};
-use super::{REASON_RESET, Request, ResetLimit, SETTING_MINUTES, deliver};
+use super::super::{address, policy, standing};
+use super::{REASON_RESET, Request, ResetLimit, SETTING_MINUTES, Whom, deliver};
 
 pub const REQUEST: &str = "auth.password.reset.request";
 pub const CONFIRM: &str = "auth.password.reset.confirm";
+pub const INVITE: &str = "auth.password.invite";
+const PERMISSION: &str = "auth.password.manage";
+const UNCONFIRMED: &str = "auth.error.invite_address";
+const SHELL_UNSET: &str = "auth.error.shell_url";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
@@ -37,6 +41,13 @@ struct ResetDone {
     login: String,
 }
 
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde")]
+#[schemars(crate = "keel_sdk::schemars")]
+struct Invite {
+    principal: Id,
+}
+
 fn token_refused() -> KeelError {
     KeelError::validation("auth.error.reset_token").field("token")
 }
@@ -59,7 +70,7 @@ pub fn request(limit: Arc<ResetLimit>) -> FunctionDef {
                 }
                 let url: String = call.setting(SETTING_SHELL_URL).await?;
                 let request = Request {
-                    login,
+                    whom: Whom::Login(login),
                     minutes: call.setting(SETTING_MINUTES).await?,
                     base: mail::shell_base(&url).map(str::to_owned),
                     principals: call.require::<dyn PrincipalSource>()?,
@@ -71,6 +82,37 @@ pub fn request(limit: Arc<ResetLimit>) -> FunctionDef {
                 );
                 Ok(Nothing {})
             }
+        })
+}
+
+pub fn invite() -> FunctionDef {
+    function::<Invite, Nothing>(INVITE)
+        .kind(Kind::Action)
+        .access(Level::Admin, PERMISSION)
+        .unowned()
+        .handler(|call: Call<Invite>| async move {
+            let target = below_caller(&call, call.params().principal).await?;
+            let tx = call.tx()?;
+            let confirmed = address::row(tx, target)
+                .await?
+                .is_some_and(|row| row.verified_at.is_some());
+            if !confirmed {
+                return Err(KeelError::validation(UNCONFIRMED).field("principal"));
+            }
+            let url: String = call.setting(SETTING_SHELL_URL).await?;
+            let base = mail::shell_base(&url)
+                .ok_or_else(|| KeelError::unavailable(SHELL_UNSET))?
+                .to_owned();
+            let request = Request {
+                whom: Whom::Principal(target),
+                minutes: call.setting(SETTING_MINUTES).await?,
+                base: Some(base),
+                principals: call.require::<dyn PrincipalSource>()?,
+                caller: call.require::<dyn Caller>()?,
+                now: call.require::<dyn Clock>()?.now(),
+            };
+            call.after_commit(move |context| async move { deliver(context.db()?, request).await });
+            Ok(Nothing {})
         })
 }
 
