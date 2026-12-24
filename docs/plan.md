@@ -9497,6 +9497,22 @@ named for M7 at the end.
 - [x] The candidate 0.7.0-rc.2 runs on the two linked servers since 2026-12-24, updated from 0.6.0 in
   place through the beta channel: 249 answers over 14 zones were the same before and after on both,
   and the name servers set in the panel reached the secondary within a minute.
+- [x] Port 53 of the first name server is answered by Keel since 2026-12-24, on the machine of the
+  secondary; the old service stays installed and stopped. The certificates of the cluster are issued
+  through the DNS-01 solver of `integrations/cert-manager`, which writes its records with an API token of
+  its own.
+- [x] The removal of records no longer asks to type their count: a plain confirmation is enough for
+  something that is entered again in a moment.
+- [x] Keel has no editions since 2026-12-24: the `license` module is gone, every installation has
+  every function, and the code is under the MIT License. The types the module left in the SDK
+  (`Features::edition`, `Degradation`, `LicenseKey`) go next, their place in the API in 0.8. Its keys
+  stay in the translation service, listed as `retired`, so that older versions can be rebuilt.
+- [x] Closed on 2026-12-24, by the owner's remarks: a section of the menu opens its first tab, so DNS
+  leads to the zones and not to the tab left open last; 16 px between the strip of tabs and any page;
+  an empty list shows its title without a round button that repeated the one in the panel.
+- [ ] The home screen, the servers and users of databases and the form of a hosting user after the
+  mock-ups approved on 2026-12-24: databases on a remote PostgreSQL or MariaDB, a user with rights
+  on several databases, names without the `hp_` prefix and homes under `/var/www/<login>`.
 - [ ] Found by the walk and left: settings are listed by
   their raw keys and the results of the health checks are in English only; a reseller sees the
   identifier of the root account as the owner of a value; the dialog of a removal does not say what
