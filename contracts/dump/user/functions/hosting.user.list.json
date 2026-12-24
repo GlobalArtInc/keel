@@ -14,13 +14,13 @@
     "$ref": "keel://ListQuery"
   },
   "result": {
-    "title": "Page_HostingUser",
+    "title": "Page_HostingUserRow",
     "type": "object",
     "properties": {
       "data": {
         "type": "array",
         "items": {
-          "$ref": "#/$defs/HostingUser"
+          "$ref": "#/$defs/HostingUserRow"
         }
       },
       "total": {
@@ -53,17 +53,28 @@
       "total"
     ],
     "$defs": {
-      "HostingUser": {
+      "HostingUserRow": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string"
           },
-          "accountId": {
-            "type": "string"
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
           },
           "name": {
             "type": "string"
+          },
+          "fullName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           },
           "uid": {
             "type": [
@@ -90,21 +101,48 @@
               "null"
             ]
           },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
+          "signIn": {
+            "type": "string"
+          },
+          "principalId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownAccount": {
+            "type": "boolean"
+          },
+          "siteCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "databaseCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
           }
         },
         "required": [
           "id",
-          "accountId",
           "name",
           "shell",
           "state",
+          "signIn",
+          "ownAccount",
           "createdAt",
           "updatedAt"
         ]
@@ -130,6 +168,30 @@
         "primary": true
       },
       {
+        "key": "fullName",
+        "type": "text"
+      },
+      {
+        "key": "home",
+        "type": "text"
+      },
+      {
+        "key": "signIn",
+        "type": "status",
+        "map": {
+          "login": "success",
+          "none": "neutral"
+        }
+      },
+      {
+        "key": "siteCount",
+        "type": "number"
+      },
+      {
+        "key": "databaseCount",
+        "type": "number"
+      },
+      {
         "key": "state",
         "type": "status",
         "map": {
@@ -148,34 +210,51 @@
         }
       },
       {
-        "key": "uid",
-        "type": "text"
-      },
-      {
-        "key": "home",
-        "type": "text"
-      },
-      {
-        "key": "shell",
-        "type": "boolean"
-      },
-      {
-        "key": "error",
-        "type": "text"
+        "key": "problem",
+        "type": "status",
+        "map": {
+          "exists": "danger",
+          "failed": "danger",
+          "policy": "danger"
+        }
       }
     ],
     "actions": [
-      {
-        "id": "create",
-        "role": "new",
-        "screen": "hosting.user.create",
-        "icon": "plus"
-      },
       {
         "id": "edit",
         "role": "edit",
         "screen": "hosting.user.edit",
         "default": true
+      },
+      {
+        "id": "password",
+        "role": "button",
+        "screen": "hosting.user.password",
+        "icon": "key",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "eq": [
+            "signIn",
+            "none"
+          ]
+        }
+      },
+      {
+        "id": "repair",
+        "role": "button",
+        "function": "hosting.user.repair",
+        "icon": "rotate-cw",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "ne": [
+            "state",
+            "error"
+          ]
+        }
       },
       {
         "id": "delete",
@@ -185,16 +264,20 @@
           "destructive": true,
           "items": "name",
           "input": "count"
+        },
+        "hidden_if": {
+          "truthy": "ownAccount"
         }
       }
     ],
     "row_actions": [
       "edit",
+      "password",
+      "repair",
       "delete"
     ],
     "empty": {
-      "title": "hosting.user.empty",
-      "action": "create"
+      "title": "hosting.user.empty"
     },
     "invalidate_on": [
       "hosting.user.*"

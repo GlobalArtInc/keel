@@ -18,7 +18,234 @@
         "$ref": "#/$defs/Id"
       },
       "shell": {
-        "type": "boolean"
+        "type": "boolean",
+        "x-ui": {
+          "help": "hosting.user.hint.shell"
+        }
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 200,
+        "default": null
+      },
+      "comment": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 2000,
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "control": "textarea"
+        }
+      },
+      "email": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 3,
+        "maxLength": 254,
+        "x-keel": {
+          "level": "admin",
+          "check": "email"
+        },
+        "x-ui": {
+          "help": "hosting.user.hint.email",
+          "helpFrom": "emailHint"
+        }
+      },
+      "owner": {
+        "type": [
+          "boolean",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "help": "hosting.user.hint.owner",
+          "helpFrom": "ownerHint"
+        }
+      },
+      "ownerLogin": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 64,
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "help": "hosting.user.hint.signIn"
+        }
+      },
+      "password": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "level": "reseller",
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password",
+          "generate": true,
+          "placeholder": "hosting.user.placeholder.newPassword",
+          "help": "hosting.user.hint.newPassword",
+          "helpFrom": "newPasswordHint"
+        }
+      },
+      "sites": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "helpFrom": "sitesHint"
+        }
+      },
+      "databases": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "helpFrom": "databasesHint"
+        }
+      },
+      "databaseUsers": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "helpFrom": "databaseUsersHint"
+        }
+      },
+      "ftpAccounts": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "helpFrom": "ftpAccountsHint"
+        }
+      },
+      "mailDomains": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "helpFrom": "mailDomainsHint"
+        }
+      },
+      "mailboxes": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "helpFrom": "mailboxesHint"
+        }
+      },
+      "dnsZones": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "helpFrom": "dnsZonesHint"
+        }
+      },
+      "certificates": {
+        "type": [
+          "boolean",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "help": "hosting.user.hint.certificates"
+        }
+      },
+      "apiTokens": {
+        "type": [
+          "boolean",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        },
+        "x-ui": {
+          "help": "hosting.user.hint.apiTokens"
+        }
       }
     },
     "required": [
@@ -31,6 +258,10 @@
         "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
         "minLength": 26,
         "maxLength": 26
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
       }
     }
   },
@@ -72,6 +303,27 @@
           "null"
         ]
       },
+      "principalId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "comment": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
       "createdAt": {
         "type": "string",
         "format": "date-time"
@@ -93,14 +345,71 @@
   },
   "ui": {
     "title": "hosting.user.edit.title",
-    "read": "hosting.user.get",
+    "read": "hosting.user.values",
     "pages": [
       {
         "id": "main",
         "fields": [
-          "shell"
+          "fullName",
+          "email",
+          "comment"
+        ]
+      },
+      {
+        "id": "password",
+        "fields": [
+          "owner",
+          "login",
+          "password"
+        ],
+        "note": {
+          "text": "hosting.user.hint.passwordChange"
+        }
+      },
+      {
+        "id": "limits",
+        "fields": [
+          "sites",
+          "databases",
+          "databaseUsers",
+          "ftpAccounts",
+          "mailDomains",
+          "mailboxes",
+          "dnsZones"
+        ],
+        "note": {
+          "text": "hosting.user.hint.limits"
+        }
+      },
+      {
+        "id": "access",
+        "fields": [
+          "shell",
+          "certificates",
+          "apiTokens"
         ]
       }
-    ]
+    ],
+    "fields": {
+      "login": {
+        "readonly_if": {
+          "truthy": "owner"
+        }
+      },
+      "owner": {
+        "show_if": {
+          "or": [
+            {
+              "truthy": "owner"
+            },
+            {
+              "not": {
+                "empty": "ownerLogin"
+              }
+            }
+          ]
+        }
+      }
+    }
   }
 }

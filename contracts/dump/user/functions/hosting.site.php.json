@@ -86,6 +86,12 @@
               "string",
               "null"
             ]
+          },
+          "locked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [

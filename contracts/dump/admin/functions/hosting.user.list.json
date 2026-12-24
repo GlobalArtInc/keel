@@ -14,13 +14,13 @@
     "$ref": "keel://ListQuery"
   },
   "result": {
-    "title": "Page_HostingUser",
+    "title": "Page_HostingUserRow",
     "type": "object",
     "properties": {
       "data": {
         "type": "array",
         "items": {
-          "$ref": "#/$defs/HostingUser"
+          "$ref": "#/$defs/HostingUserRow"
         }
       },
       "total": {
@@ -53,17 +53,35 @@
       "total"
     ],
     "$defs": {
-      "HostingUser": {
+      "HostingUserRow": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string"
           },
           "accountId": {
-            "type": "string"
+            "type": "string",
+            "x-keel": {
+              "level": "reseller"
+            }
           },
           "name": {
             "type": "string"
+          },
+          "fullName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-keel": {
+              "level": "reseller"
+            }
           },
           "uid": {
             "type": [
@@ -90,6 +108,40 @@
               "null"
             ]
           },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signIn": {
+            "type": "string"
+          },
+          "principalId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownAccount": {
+            "type": "boolean"
+          },
+          "siteCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "databaseCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -105,6 +157,8 @@
           "name",
           "shell",
           "state",
+          "signIn",
+          "ownAccount",
           "createdAt",
           "updatedAt"
         ]
@@ -130,6 +184,30 @@
         "primary": true
       },
       {
+        "key": "fullName",
+        "type": "text"
+      },
+      {
+        "key": "home",
+        "type": "text"
+      },
+      {
+        "key": "signIn",
+        "type": "status",
+        "map": {
+          "login": "success",
+          "none": "neutral"
+        }
+      },
+      {
+        "key": "siteCount",
+        "type": "number"
+      },
+      {
+        "key": "databaseCount",
+        "type": "number"
+      },
+      {
         "key": "state",
         "type": "status",
         "map": {
@@ -148,20 +226,13 @@
         }
       },
       {
-        "key": "uid",
-        "type": "text"
-      },
-      {
-        "key": "home",
-        "type": "text"
-      },
-      {
-        "key": "shell",
-        "type": "boolean"
-      },
-      {
-        "key": "error",
-        "type": "text"
+        "key": "problem",
+        "type": "status",
+        "map": {
+          "exists": "danger",
+          "failed": "danger",
+          "policy": "danger"
+        }
       },
       {
         "key": "accountId",
@@ -178,7 +249,7 @@
       {
         "id": "create",
         "role": "new",
-        "screen": "hosting.user.create",
+        "screen": "hosting.user.provision",
         "icon": "plus"
       },
       {
@@ -188,6 +259,103 @@
         "default": true
       },
       {
+        "id": "password",
+        "role": "button",
+        "screen": "hosting.user.password",
+        "icon": "key",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "eq": [
+            "signIn",
+            "none"
+          ]
+        }
+      },
+      {
+        "id": "suspend",
+        "role": "button",
+        "function": "keel.account.suspend",
+        "icon": "pause",
+        "params": {
+          "id": "$accountId"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "ne": [
+                "state",
+                "active"
+              ]
+            },
+            {
+              "not": {
+                "truthy": "ownAccount"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "resume",
+        "role": "button",
+        "function": "keel.account.resume",
+        "icon": "play",
+        "params": {
+          "id": "$accountId"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "ne": [
+                "state",
+                "suspended"
+              ]
+            },
+            {
+              "not": {
+                "truthy": "ownAccount"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "repair",
+        "role": "button",
+        "function": "hosting.user.repair",
+        "icon": "rotate-cw",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "ne": [
+            "state",
+            "error"
+          ]
+        }
+      },
+      {
+        "id": "close",
+        "role": "button",
+        "function": "hosting.user.close",
+        "icon": "trash",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "name",
+          "input": "name"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "ownAccount"
+          }
+        }
+      },
+      {
         "id": "delete",
         "role": "delete",
         "function": "hosting.user.delete",
@@ -195,11 +363,19 @@
           "destructive": true,
           "items": "name",
           "input": "count"
+        },
+        "hidden_if": {
+          "truthy": "ownAccount"
         }
       }
     ],
     "row_actions": [
       "edit",
+      "password",
+      "suspend",
+      "resume",
+      "repair",
+      "close",
       "delete"
     ],
     "empty": {

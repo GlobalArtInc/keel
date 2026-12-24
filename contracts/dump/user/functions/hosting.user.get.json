@@ -68,11 +68,23 @@
           "null"
         ]
       },
-      "createdAt": {
+      "principalId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "updatedAt": {
         "type": "string",
         "format": "date-time"
       },
-      "updatedAt": {
+      "createdAt": {
         "type": "string",
         "format": "date-time"
       }

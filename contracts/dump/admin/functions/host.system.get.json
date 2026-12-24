@@ -1,0 +1,250 @@
+{
+  "keel": 1,
+  "name": "host.system.get",
+  "module": "host",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "Snapshot",
+    "type": "object",
+    "properties": {
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "stale": {
+        "type": "boolean"
+      },
+      "system": {
+        "$ref": "#/$defs/SystemInfo"
+      }
+    },
+    "required": [
+      "at",
+      "stale",
+      "system"
+    ],
+    "$defs": {
+      "SystemInfo": {
+        "type": "object",
+        "properties": {
+          "cpu": {
+            "$ref": "#/$defs/Cpu",
+            "default": {
+              "model": null,
+              "cores": null
+            }
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Capacity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "swap": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Capacity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Disk"
+            },
+            "default": []
+          },
+          "load": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Load"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "uptime": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "processes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "os": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "kernel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "arch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "ticks": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Ticks"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        }
+      },
+      "Cpu": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "cores": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "Capacity": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "used": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "total",
+          "used"
+        ]
+      },
+      "Disk": {
+        "type": "object",
+        "properties": {
+          "mount": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "used": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "mount",
+          "total",
+          "used"
+        ]
+      },
+      "Load": {
+        "type": "object",
+        "properties": {
+          "one": {
+            "type": "number",
+            "format": "double"
+          },
+          "five": {
+            "type": "number",
+            "format": "double"
+          },
+          "fifteen": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "required": [
+          "one",
+          "five",
+          "fifteen"
+        ]
+      },
+      "Ticks": {
+        "type": "object",
+        "properties": {
+          "busy": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "busy",
+          "total"
+        ]
+      }
+    }
+  }
+}

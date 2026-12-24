@@ -1,0 +1,192 @@
+{
+  "keel": 1,
+  "name": "hosting.user.defaults",
+  "module": "hosting",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "reseller",
+    "permission": "keel.account.manage",
+    "feature": "panel.users"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "HostingUserDefaults",
+    "type": "object",
+    "properties": {
+      "shell": {
+        "type": "boolean"
+      },
+      "mailLink": {
+        "type": "boolean"
+      },
+      "certificates": {
+        "type": "boolean"
+      },
+      "apiTokens": {
+        "type": "boolean"
+      },
+      "loginHint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "mailLinkHint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "sites": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "databases": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "databaseUsers": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "ftpAccounts": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "mailDomains": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "mailboxes": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "dnsZones": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "sitesHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "databasesHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "databaseUsersHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "ftpAccountsHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "mailDomainsHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "mailboxesHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "dnsZonesHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      }
+    },
+    "required": [
+      "shell",
+      "mailLink",
+      "certificates",
+      "apiTokens"
+    ]
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "keel": 1,
+  "name": "update.about",
+  "module": "update",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "About",
+    "type": "object",
+    "properties": {
+      "version": {
+        "type": "string"
+      },
+      "channel": {
+        "$ref": "#/$defs/Channel"
+      },
+      "latest": {
+        "type": "string",
+        "x-ui": {
+          "badge": "tone"
+        }
+      },
+      "tone": {
+        "type": "string"
+      },
+      "lastCheck": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "version",
+      "channel",
+      "latest",
+      "tone"
+    ],
+    "$defs": {
+      "Channel": {
+        "type": "string",
+        "enum": [
+          "stable",
+          "beta"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "update.about.title",
+    "actions": [
+      {
+        "id": "apply",
+        "role": "new",
+        "screen": "update.apply",
+        "icon": "package",
+        "hidden_if": {
+          "not": {
+            "in": [
+              "tone",
+              [
+                "warning"
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "id": "check",
+        "role": "button",
+        "function": "update.check",
+        "icon": "refresh-cw"
+      }
+    ]
+  }
+}

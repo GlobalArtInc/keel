@@ -76,6 +76,33 @@
           "memo",
           "todo"
         ]
+      },
+      "Share": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "$ref": "#/$defs/Id",
+            "x-ui": {
+              "key": true
+            }
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "write": {
+            "type": "boolean",
+            "x-ui": {
+              "implies": [
+                "read"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "read",
+          "write"
+        ]
       }
     }
   },
@@ -111,11 +138,11 @@
         ],
         "format": "date"
       },
-      "createdAt": {
+      "updatedAt": {
         "type": "string",
         "format": "date-time"
       },
-      "updatedAt": {
+      "createdAt": {
         "type": "string",
         "format": "date-time"
       }
@@ -143,7 +170,8 @@
           "kind",
           "due",
           "tags"
-        ]
+        ],
+        "hint": "note.page.main.hint"
       },
       {
         "id": "owner",
@@ -152,7 +180,18 @@
             "$principal.level",
             "user"
           ]
-        }
+        },
+        "note_after": [
+          {
+            "text": "note.page.owner.note",
+            "tone": "warning",
+            "show_if": {
+              "not": {
+                "empty": "shares"
+              }
+            }
+          }
+        ]
       }
     ],
     "fields": {

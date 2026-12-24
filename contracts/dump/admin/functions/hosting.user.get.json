@@ -68,6 +68,27 @@
           "null"
         ]
       },
+      "principalId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "comment": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
       "createdAt": {
         "type": "string",
         "format": "date-time"

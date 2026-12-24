@@ -1588,6 +1588,73 @@
         }
       }
     },
+    "/api/v1/call/auth.password.invite": {
+      "post": {
+        "operationId": "auth.password.invite",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "auth.password.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Invite",
+                "type": "object",
+                "properties": {
+                  "principal": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "principal"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Nothing",
+                      "type": "object"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/auth.password.reset.confirm": {
       "post": {
         "operationId": "auth.password.reset.confirm",
@@ -1834,6 +1901,100 @@
                       },
                       "required": [
                         "principal"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.session.active": {
+      "post": {
+        "operationId": "auth.session.active",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "list",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "auth.session.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Page_ActiveRow",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ActiveRow"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "totals": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "total"
                       ]
                     },
                     "meta": {
@@ -9491,6 +9652,201 @@
         }
       }
     },
+    "/api/v1/call/host.system.get": {
+      "post": {
+        "operationId": "host.system.get",
+        "tags": [
+          "host"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Snapshot",
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "stale": {
+                          "type": "boolean"
+                        },
+                        "system": {
+                          "$ref": "#/components/schemas/SystemInfo"
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "stale",
+                        "system"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/host.system.summary": {
+      "post": {
+        "operationId": "host.system.summary",
+        "tags": [
+          "host"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Summary",
+                      "type": "object",
+                      "properties": {
+                        "cpu": {
+                          "type": "string"
+                        },
+                        "memory": {
+                          "type": "string",
+                          "x-ui": {
+                            "meter": "memoryShare"
+                          }
+                        },
+                        "memoryShare": {
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "format": "double"
+                        },
+                        "disk": {
+                          "type": "string",
+                          "x-ui": {
+                            "meter": "diskShare"
+                          }
+                        },
+                        "diskShare": {
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "format": "double"
+                        },
+                        "swap": {
+                          "type": "string",
+                          "x-ui": {
+                            "meter": "swapShare"
+                          }
+                        },
+                        "swapShare": {
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "format": "double"
+                        },
+                        "load": {
+                          "type": "string"
+                        },
+                        "uptime": {
+                          "type": "string"
+                        },
+                        "processes": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "cpu",
+                        "memory",
+                        "disk",
+                        "swap",
+                        "load",
+                        "uptime",
+                        "processes"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/hosting.backup.create": {
       "post": {
         "operationId": "hosting.backup.create",
@@ -11250,9 +11606,20 @@
                 "properties": {
                   "name": {
                     "type": "string",
-                    "minLength": 7,
+                    "minLength": 1,
                     "maxLength": 64,
-                    "pattern": "^hp_[a-z][a-z0-9_-]*_[a-z0-9]{1,16}$"
+                    "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                  },
+                  "owner": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[0-9A-Za-z_-]{1,32}$",
+                    "default": null,
+                    "x-keel": {
+                      "options": "hosting.user.options"
+                    }
                   }
                 },
                 "required": [
@@ -11641,9 +12008,20 @@
                 "properties": {
                   "name": {
                     "type": "string",
-                    "minLength": 7,
+                    "minLength": 1,
                     "maxLength": 64,
-                    "pattern": "^hp_[a-z][a-z0-9_-]*_[a-z0-9]{1,16}$"
+                    "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                  },
+                  "owner": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[0-9A-Za-z_-]{1,32}$",
+                    "default": null,
+                    "x-keel": {
+                      "options": "hosting.user.options"
+                    }
                   },
                   "password": {
                     "$ref": "#/components/schemas/Secret",
@@ -12163,6 +12541,101 @@
                       "required": [
                         "data",
                         "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.widget": {
+      "post": {
+        "operationId": "hosting.database.widget",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.database.read",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "StatValue",
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "unit": {
+                          "type": "string"
+                        },
+                        "series": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "subject": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Id"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "note": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "unit"
                       ]
                     },
                     "meta": {
@@ -12896,8 +13369,8 @@
                   "name": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 29,
-                    "pattern": "^[a-z][a-z0-9_-]{0,28}$"
+                    "maxLength": 32,
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$"
                   },
                   "password": {
                     "$ref": "#/components/schemas/Secret",
@@ -14892,6 +15365,114 @@
         }
       }
     },
+    "/api/v1/call/hosting.service.software": {
+      "post": {
+        "operationId": "hosting.service.software",
+        "tags": [
+          "hosting_service"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Software",
+                      "type": "object",
+                      "properties": {
+                        "kernel": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "nginx": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "php": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "mariadb": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "postfix": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "dovecot": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "vsftpd": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "bind": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/hosting.service.start": {
       "post": {
         "operationId": "hosting.service.start",
@@ -16099,6 +16680,177 @@
         }
       }
     },
+    "/api/v1/call/hosting.site.widget": {
+      "post": {
+        "operationId": "hosting.site.widget",
+        "tags": [
+          "hosting_site"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.site.read",
+            "feature": "panel.web"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "StatValue",
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "unit": {
+                          "type": "string"
+                        },
+                        "series": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "subject": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Id"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "note": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "unit"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.user.close": {
+      "post": {
+        "operationId": "hosting.user.close",
+        "tags": [
+          "hosting"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "reseller",
+            "permission": "hosting.user.manage",
+            "feature": "panel.users"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "TaskRef",
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        }
+                      },
+                      "required": [
+                        "task"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/hosting.user.create": {
       "post": {
         "operationId": "hosting.user.create",
@@ -16125,8 +16877,8 @@
                   "name": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 29,
-                    "pattern": "^[a-z][a-z0-9_-]{0,28}$"
+                    "maxLength": 32,
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$"
                   },
                   "shell": {
                     "type": "boolean",
@@ -16144,6 +16896,36 @@
                     "x-keel": {
                       "level": "reseller",
                       "options": "keel.account.options"
+                    }
+                  },
+                  "principal": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "level": "reseller"
+                    }
+                  },
+                  "fullName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 200
+                  },
+                  "comment": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 2000,
+                    "x-keel": {
+                      "level": "reseller"
                     }
                   }
                 },
@@ -16203,6 +16985,27 @@
                             "null"
                           ]
                         },
+                        "principalId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "fullName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "comment": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
                         "createdAt": {
                           "type": "string",
                           "format": "date-time"
@@ -16220,6 +17023,238 @@
                         "state",
                         "createdAt",
                         "updatedAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.user.defaults": {
+      "post": {
+        "operationId": "hosting.user.defaults",
+        "tags": [
+          "hosting"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "reseller",
+            "permission": "keel.account.manage",
+            "feature": "panel.users"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingUserDefaults",
+                      "type": "object",
+                      "properties": {
+                        "shell": {
+                          "type": "boolean"
+                        },
+                        "mailLink": {
+                          "type": "boolean"
+                        },
+                        "certificates": {
+                          "type": "boolean"
+                        },
+                        "apiTokens": {
+                          "type": "boolean"
+                        },
+                        "loginHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "mailLinkHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "sites": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "databases": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "databaseUsers": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "ftpAccounts": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "mailDomains": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "mailboxes": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "dnsZones": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "sitesHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "databasesHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "databaseUsersHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "ftpAccountsHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "mailDomainsHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "mailboxesHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "dnsZonesHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        }
+                      },
+                      "required": [
+                        "shell",
+                        "mailLink",
+                        "certificates",
+                        "apiTokens"
                       ]
                     },
                     "meta": {
@@ -16350,7 +17385,234 @@
                     "$ref": "#/components/schemas/Id"
                   },
                   "shell": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "x-ui": {
+                      "help": "hosting.user.hint.shell"
+                    }
+                  },
+                  "fullName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 200,
+                    "default": null
+                  },
+                  "comment": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 2000,
+                    "default": null,
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "control": "textarea"
+                    }
+                  },
+                  "email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 3,
+                    "maxLength": 254,
+                    "x-keel": {
+                      "level": "admin",
+                      "check": "email"
+                    },
+                    "x-ui": {
+                      "help": "hosting.user.hint.email",
+                      "helpFrom": "emailHint"
+                    }
+                  },
+                  "owner": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "help": "hosting.user.hint.owner",
+                      "helpFrom": "ownerHint"
+                    }
+                  },
+                  "ownerLogin": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "x-keel": {
+                      "level": "reseller"
+                    }
+                  },
+                  "login": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "help": "hosting.user.hint.signIn"
+                    }
+                  },
+                  "password": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "level": "reseller",
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "generate": true,
+                      "placeholder": "hosting.user.placeholder.newPassword",
+                      "help": "hosting.user.hint.newPassword",
+                      "helpFrom": "newPasswordHint"
+                    }
+                  },
+                  "sites": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "helpFrom": "sitesHint"
+                    }
+                  },
+                  "databases": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "helpFrom": "databasesHint"
+                    }
+                  },
+                  "databaseUsers": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "helpFrom": "databaseUsersHint"
+                    }
+                  },
+                  "ftpAccounts": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "helpFrom": "ftpAccountsHint"
+                    }
+                  },
+                  "mailDomains": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "helpFrom": "mailDomainsHint"
+                    }
+                  },
+                  "mailboxes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "helpFrom": "mailboxesHint"
+                    }
+                  },
+                  "dnsZones": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "helpFrom": "dnsZonesHint"
+                    }
+                  },
+                  "certificates": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "help": "hosting.user.hint.certificates"
+                    }
+                  },
+                  "apiTokens": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "x-keel": {
+                      "level": "reseller"
+                    },
+                    "x-ui": {
+                      "help": "hosting.user.hint.apiTokens"
+                    }
                   }
                 },
                 "required": [
@@ -16409,6 +17671,27 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "principalId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "fullName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "comment": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
                         },
                         "createdAt": {
                           "type": "string",
@@ -16531,6 +17814,27 @@
                             "null"
                           ]
                         },
+                        "principalId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "fullName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "comment": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
                         "createdAt": {
                           "type": "string",
                           "format": "date-time"
@@ -16606,13 +17910,13 @@
                       "const": true
                     },
                     "data": {
-                      "title": "Page_HostingUser",
+                      "title": "Page_HostingUserRow",
                       "type": "object",
                       "properties": {
                         "data": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/HostingUser"
+                            "$ref": "#/components/schemas/HostingUserRow"
                           }
                         },
                         "total": {
@@ -16746,6 +18050,972 @@
                       "required": [
                         "data",
                         "more"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.user.password": {
+      "post": {
+        "operationId": "hosting.user.password",
+        "tags": [
+          "hosting"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "hosting.user.manage",
+            "feature": "panel.users"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "UserPassword",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "password": {
+                    "$ref": "#/components/schemas/Secret",
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "generate": true,
+                      "help": "hosting.user.hint.newPassword",
+                      "helpFrom": "newPasswordHint"
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingUser",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "accountId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "uid": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "home": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "shell": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "principalId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "fullName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "comment": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "accountId",
+                        "name",
+                        "shell",
+                        "state",
+                        "createdAt",
+                        "updatedAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.user.provision": {
+      "post": {
+        "operationId": "hosting.user.provision",
+        "tags": [
+          "hosting"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "reseller",
+            "permission": "keel.account.manage",
+            "feature": "panel.users"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "UserProvision",
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32,
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                    "x-ui": {
+                      "help": "hosting.user.hint.login",
+                      "helpFrom": "loginHint"
+                    }
+                  },
+                  "fullName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 200,
+                    "x-ui": {
+                      "placeholder": "hosting.user.placeholder.fullName"
+                    }
+                  },
+                  "email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 3,
+                    "maxLength": 254,
+                    "x-keel": {
+                      "level": "admin",
+                      "check": "email"
+                    },
+                    "x-ui": {
+                      "placeholder": "hosting.user.placeholder.email",
+                      "help": "hosting.user.hint.email"
+                    }
+                  },
+                  "comment": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 2000,
+                    "x-ui": {
+                      "control": "textarea"
+                    }
+                  },
+                  "password": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "generate": true,
+                      "help": "hosting.user.hint.password"
+                    }
+                  },
+                  "mailLink": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-keel": {
+                      "level": "admin"
+                    },
+                    "x-ui": {
+                      "help": "hosting.user.hint.mailLink",
+                      "helpFrom": "mailLinkHint"
+                    }
+                  },
+                  "sites": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-ui": {
+                      "helpFrom": "sitesHint"
+                    }
+                  },
+                  "databases": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-ui": {
+                      "helpFrom": "databasesHint"
+                    }
+                  },
+                  "databaseUsers": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-ui": {
+                      "helpFrom": "databaseUsersHint"
+                    }
+                  },
+                  "ftpAccounts": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-ui": {
+                      "helpFrom": "ftpAccountsHint"
+                    }
+                  },
+                  "mailDomains": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-ui": {
+                      "helpFrom": "mailDomainsHint"
+                    }
+                  },
+                  "mailboxes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-ui": {
+                      "helpFrom": "mailboxesHint"
+                    }
+                  },
+                  "dnsZones": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0,
+                    "default": null,
+                    "x-ui": {
+                      "helpFrom": "dnsZonesHint"
+                    }
+                  },
+                  "shell": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "help": "hosting.user.hint.shell"
+                    }
+                  },
+                  "certificates": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "x-ui": {
+                      "help": "hosting.user.hint.certificates"
+                    }
+                  },
+                  "apiTokens": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "x-ui": {
+                      "help": "hosting.user.hint.apiTokens"
+                    }
+                  },
+                  "parent": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "level": "reseller",
+                      "options": "keel.account.options"
+                    }
+                  }
+                },
+                "required": [
+                  "login"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingUser",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "accountId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "uid": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "home": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "shell": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "principalId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "fullName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "comment": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "accountId",
+                        "name",
+                        "shell",
+                        "state",
+                        "createdAt",
+                        "updatedAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.user.repair": {
+      "post": {
+        "operationId": "hosting.user.repair",
+        "tags": [
+          "hosting"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "hosting.user.manage",
+            "feature": "panel.users"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingUser",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "accountId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "uid": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "home": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "shell": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "principalId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "fullName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "comment": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "accountId",
+                        "name",
+                        "shell",
+                        "state",
+                        "createdAt",
+                        "updatedAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.user.values": {
+      "post": {
+        "operationId": "hosting.user.values",
+        "tags": [
+          "hosting"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.user.read",
+            "feature": "panel.users"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingUserValues",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "home": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "shell": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "fullName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "comment": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "signIn": {
+                          "type": "boolean"
+                        },
+                        "owner": {
+                          "type": "boolean",
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "login": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "email": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "certificates": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "apiTokens": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "emailHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "newPasswordHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "ownerLogin": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "ownerHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "sites": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "databases": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "databaseUsers": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "ftpAccounts": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "mailDomains": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "mailboxes": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "dnsZones": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "sitesHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "databasesHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "databaseUsersHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "ftpAccountsHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "mailDomainsHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "mailboxesHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        },
+                        "dnsZonesHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "reseller"
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "shell",
+                        "state",
+                        "signIn",
+                        "owner"
                       ]
                     },
                     "meta": {
@@ -19785,6 +22055,225 @@
         }
       }
     },
+    "/api/v1/call/keel.limit.get": {
+      "post": {
+        "operationId": "keel.limit.get",
+        "tags": [
+          "keel"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "reseller",
+            "permission": "keel.account.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "LimitAccount",
+                "type": "object",
+                "properties": {
+                  "account": {
+                    "$ref": "#/components/schemas/Id",
+                    "x-keel": {
+                      "level": "reseller",
+                      "options": "keel.account.options"
+                    }
+                  }
+                },
+                "required": [
+                  "account"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "AccountLimits",
+                      "type": "object",
+                      "properties": {
+                        "account": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "limits": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AccountLimit"
+                          }
+                        }
+                      },
+                      "required": [
+                        "account",
+                        "limits"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/keel.limit.set": {
+      "post": {
+        "operationId": "keel.limit.set",
+        "tags": [
+          "keel"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "reseller",
+            "permission": "keel.account.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "LimitSet",
+                "type": "object",
+                "properties": {
+                  "account": {
+                    "$ref": "#/components/schemas/Id",
+                    "x-keel": {
+                      "level": "reseller",
+                      "options": "keel.account.options"
+                    }
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "value": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "unlimited": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "inherit": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "account",
+                  "key"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "AccountLimit",
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "unit": {
+                          "type": "string"
+                        },
+                        "own": {
+                          "$ref": "#/components/schemas/AccountLimitOwn"
+                        },
+                        "effective": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "max": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "unlimited": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "unit",
+                        "own",
+                        "unlimited"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/x/keel/logs.stream": {
       "get": {
         "operationId": "keel.logs.stream",
@@ -21161,6 +23650,20 @@
                       "level": "reseller",
                       "options": "keel.account.options"
                     }
+                  },
+                  "shares": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Share"
+                    },
+                    "default": [],
+                    "x-keel": {
+                      "level": "reseller",
+                      "options": "keel.account.options"
+                    },
+                    "x-ui": {
+                      "control": "matrix"
+                    }
                   }
                 },
                 "required": [
@@ -21212,6 +23715,12 @@
                             "null"
                           ],
                           "format": "date"
+                        },
+                        "shares": {
+                          "default": null,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
                         },
                         "createdAt": {
                           "type": "string",
@@ -21409,6 +23918,12 @@
                             "null"
                           ],
                           "format": "date"
+                        },
+                        "shares": {
+                          "default": null,
+                          "x-keel": {
+                            "level": "reseller"
+                          }
                         },
                         "createdAt": {
                           "type": "string",
@@ -27275,6 +29790,94 @@
         }
       }
     },
+    "/api/v1/call/update.about": {
+      "post": {
+        "operationId": "update.about",
+        "tags": [
+          "update"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "About",
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "$ref": "#/components/schemas/update.about.result.Channel"
+                        },
+                        "latest": {
+                          "type": "string",
+                          "x-ui": {
+                            "badge": "tone"
+                          }
+                        },
+                        "tone": {
+                          "type": "string"
+                        },
+                        "lastCheck": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "channel",
+                        "latest",
+                        "tone"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/update.apply": {
       "post": {
         "operationId": "update.apply",
@@ -27324,7 +29927,7 @@
                           "type": "string"
                         },
                         "channel": {
-                          "$ref": "#/components/schemas/update.apply.result.Channel"
+                          "$ref": "#/components/schemas/update.about.result.Channel"
                         },
                         "requestedBy": {
                           "type": "string"
@@ -27360,6 +29963,72 @@
                         "request",
                         "leftRunning",
                         "restart"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/update.badge": {
+      "post": {
+        "operationId": "update.badge",
+        "tags": [
+          "update"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Badge",
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "text"
                       ]
                     },
                     "meta": {
@@ -27432,7 +30101,7 @@
                           "minimum": 0
                         },
                         "channel": {
-                          "$ref": "#/components/schemas/update.apply.result.Channel"
+                          "$ref": "#/components/schemas/update.about.result.Channel"
                         },
                         "channelUrl": {
                           "type": "string"
@@ -27505,6 +30174,75 @@
         }
       }
     },
+    "/api/v1/call/update.notes": {
+      "post": {
+        "operationId": "update.notes",
+        "tags": [
+          "update"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Notes",
+                      "type": "object",
+                      "properties": {
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "notes"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/update.rollback": {
       "post": {
         "operationId": "update.rollback",
@@ -27554,7 +30292,7 @@
                           "type": "string"
                         },
                         "channel": {
-                          "$ref": "#/components/schemas/update.apply.result.Channel"
+                          "$ref": "#/components/schemas/update.about.result.Channel"
                         },
                         "requestedBy": {
                           "type": "string"
@@ -28598,6 +31336,91 @@
   },
   "components": {
     "schemas": {
+      "AccountLimit": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "own": {
+            "$ref": "#/components/schemas/AccountLimitOwn"
+          },
+          "effective": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "unlimited": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "unit",
+          "own",
+          "unlimited"
+        ]
+      },
+      "AccountLimitOwn": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "inherit"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "value"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "unlimited"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          }
+        ]
+      },
       "AccountRow": {
         "type": "object",
         "properties": {
@@ -28736,6 +31559,38 @@
           "accountId",
           "zones",
           "created"
+        ]
+      },
+      "ActiveRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastActivity": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "user",
+          "lastActivity"
         ]
       },
       "ActorVia": {
@@ -28975,6 +31830,25 @@
           "key"
         ]
       },
+      "Capacity": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "used": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "total",
+          "used"
+        ]
+      },
       "ChannelKind": {
         "type": "string",
         "enum": [
@@ -29028,12 +31902,39 @@
               "string",
               "null"
             ]
+          },
+          "locked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
           "value",
           "label"
         ]
+      },
+      "Cpu": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "cores": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          }
+        }
       },
       "Deleted": {
         "type": "object",
@@ -29051,6 +31952,29 @@
         "required": [
           "id",
           "modules"
+        ]
+      },
+      "Disk": {
+        "type": "object",
+        "properties": {
+          "mount": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "used": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "mount",
+          "total",
+          "used"
         ]
       },
       "DnsZonesParams": {
@@ -29941,17 +32865,35 @@
           "sitesUsed"
         ]
       },
-      "HostingUser": {
+      "HostingUserRow": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string"
           },
           "accountId": {
-            "type": "string"
+            "type": "string",
+            "x-keel": {
+              "level": "reseller"
+            }
           },
           "name": {
             "type": "string"
+          },
+          "fullName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-keel": {
+              "level": "reseller"
+            }
           },
           "uid": {
             "type": [
@@ -29978,6 +32920,40 @@
               "null"
             ]
           },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signIn": {
+            "type": "string"
+          },
+          "principalId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownAccount": {
+            "type": "boolean"
+          },
+          "siteCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "databaseCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -29993,6 +32969,8 @@
           "name",
           "shell",
           "state",
+          "signIn",
+          "ownAccount",
           "createdAt",
           "updatedAt"
         ]
@@ -30601,6 +33579,28 @@
             "additionalProperties": true
           }
         }
+      },
+      "Load": {
+        "type": "object",
+        "properties": {
+          "one": {
+            "type": "number",
+            "format": "double"
+          },
+          "five": {
+            "type": "number",
+            "format": "double"
+          },
+          "fifteen": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "required": [
+          "one",
+          "five",
+          "fifteen"
+        ]
       },
       "LogLevel": {
         "type": "string",
@@ -31700,6 +34700,9 @@
           "id": {
             "type": "string"
           },
+          "login": {
+            "type": "string"
+          },
           "kind": {
             "type": "string"
           },
@@ -31750,6 +34753,7 @@
         },
         "required": [
           "id",
+          "login",
           "kind",
           "createdAt",
           "idleUntil",
@@ -31795,6 +34799,33 @@
         "enum": [
           "warning",
           "critical"
+        ]
+      },
+      "Share": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/Id",
+            "x-ui": {
+              "key": true
+            }
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "write": {
+            "type": "boolean",
+            "x-ui": {
+              "implies": [
+                "read"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "read",
+          "write"
         ]
       },
       "Signing": {
@@ -31890,6 +34921,115 @@
           "accountId",
           "principalId"
         ]
+      },
+      "SystemInfo": {
+        "type": "object",
+        "properties": {
+          "cpu": {
+            "$ref": "#/components/schemas/Cpu",
+            "default": {
+              "model": null,
+              "cores": null
+            }
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Capacity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "swap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Capacity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Disk"
+            },
+            "default": []
+          },
+          "load": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Load"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "uptime": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "processes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "os": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "kernel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "arch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "ticks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Ticks"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        }
       },
       "TagCount": {
         "type": "object",
@@ -32180,6 +35320,25 @@
           "type",
           "name",
           "value"
+        ]
+      },
+      "Ticks": {
+        "type": "object",
+        "properties": {
+          "busy": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "busy",
+          "total"
         ]
       },
       "Token": {
@@ -32495,6 +35654,12 @@
             ],
             "format": "date"
           },
+          "shares": {
+            "default": null,
+            "x-keel": {
+              "level": "reseller"
+            }
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -32788,7 +35953,7 @@
           "functions"
         ]
       },
-      "update.apply.result.Channel": {
+      "update.about.result.Channel": {
         "type": "string",
         "enum": [
           "stable",

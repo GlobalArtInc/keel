@@ -1,0 +1,66 @@
+{
+  "keel": 1,
+  "name": "hosting.site.widget",
+  "module": "hosting_site",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.site.read",
+    "feature": "panel.web"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "StatValue",
+    "type": "object",
+    "properties": {
+      "value": {
+        "type": "number",
+        "format": "double"
+      },
+      "unit": {
+        "type": "string"
+      },
+      "series": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "subject": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "note": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "value",
+      "unit"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.site.widget.title"
+  }
+}

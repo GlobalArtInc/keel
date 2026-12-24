@@ -58,6 +58,9 @@
           "id": {
             "type": "string"
           },
+          "login": {
+            "type": "string"
+          },
           "kind": {
             "type": "string"
           },
@@ -108,6 +111,7 @@
         },
         "required": [
           "id",
+          "login",
           "kind",
           "createdAt",
           "idleUntil",
@@ -130,6 +134,10 @@
       "userAgent"
     ],
     "columns": [
+      {
+        "key": "login",
+        "type": "text"
+      },
       {
         "key": "kind",
         "type": "text",

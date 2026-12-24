@@ -1,0 +1,66 @@
+{
+  "keel": 1,
+  "name": "hosting.database.widget",
+  "module": "hosting_database",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.database.read",
+    "feature": "panel.databases"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "StatValue",
+    "type": "object",
+    "properties": {
+      "value": {
+        "type": "number",
+        "format": "double"
+      },
+      "unit": {
+        "type": "string"
+      },
+      "series": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "subject": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "note": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "value",
+      "unit"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.database.widget.title"
+  }
+}

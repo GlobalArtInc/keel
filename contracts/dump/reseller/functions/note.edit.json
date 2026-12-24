@@ -72,6 +72,20 @@
           "level": "reseller",
           "options": "keel.account.options"
         }
+      },
+      "shares": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Share"
+        },
+        "default": [],
+        "x-keel": {
+          "level": "reseller",
+          "options": "keel.account.options"
+        },
+        "x-ui": {
+          "control": "matrix"
+        }
       }
     },
     "required": [
@@ -89,6 +103,33 @@
         "enum": [
           "memo",
           "todo"
+        ]
+      },
+      "Share": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "$ref": "#/$defs/Id",
+            "x-ui": {
+              "key": true
+            }
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "write": {
+            "type": "boolean",
+            "x-ui": {
+              "implies": [
+                "read"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "read",
+          "write"
         ]
       }
     }
@@ -125,6 +166,12 @@
         ],
         "format": "date"
       },
+      "shares": {
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
       "createdAt": {
         "type": "string",
         "format": "date-time"
@@ -157,19 +204,32 @@
           "kind",
           "due",
           "tags"
-        ]
+        ],
+        "hint": "note.page.main.hint"
       },
       {
         "id": "owner",
         "fields": [
-          "account"
+          "account",
+          "shares"
         ],
         "show_if": {
           "ne": [
             "$principal.level",
             "user"
           ]
-        }
+        },
+        "note_after": [
+          {
+            "text": "note.page.owner.note",
+            "tone": "warning",
+            "show_if": {
+              "not": {
+                "empty": "shares"
+              }
+            }
+          }
+        ]
       }
     ],
     "fields": {

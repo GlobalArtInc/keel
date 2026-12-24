@@ -17,12 +17,19 @@
       "name": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 29,
-        "pattern": "^[a-z][a-z0-9_-]{0,28}$"
+        "maxLength": 32,
+        "pattern": "^[a-z][a-z0-9_-]{0,31}$"
       },
       "shell": {
         "type": "boolean",
         "default": false
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 200
       }
     },
     "required": [
@@ -75,11 +82,23 @@
           "null"
         ]
       },
-      "createdAt": {
+      "principalId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "updatedAt": {
         "type": "string",
         "format": "date-time"
       },
-      "updatedAt": {
+      "createdAt": {
         "type": "string",
         "format": "date-time"
       }

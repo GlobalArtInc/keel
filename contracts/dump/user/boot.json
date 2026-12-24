@@ -404,10 +404,6 @@
   ],
   "dashboard": [
     {
-      "kind": "stat",
-      "func": "dns.widget.zones"
-    },
-    {
       "kind": "props",
       "func": "note.summary"
     },
@@ -424,6 +420,43 @@
           }
         ]
       }
+    },
+    {
+      "kind": "stat",
+      "func": "hosting.site.widget"
+    },
+    {
+      "kind": "list",
+      "func": "auth.session.active",
+      "limit": 5,
+      "screen": "auth.session.list",
+      "columns": [
+        "user",
+        "ip",
+        "lastActivity",
+        "session"
+      ],
+      "row_action": "signout"
+    },
+    {
+      "kind": "stat",
+      "func": "hosting.database.widget"
+    },
+    {
+      "kind": "stat",
+      "func": "dns.widget.zones"
+    },
+    {
+      "kind": "list",
+      "func": "task.list",
+      "limit": 5,
+      "columns": [
+        "function",
+        "createdAt",
+        "finishedAt",
+        "state"
+      ],
+      "row_action": "open"
     }
   ],
   "shortcuts": [
@@ -431,6 +464,26 @@
       "screen": "note.edit",
       "label": "note.shortcut.create",
       "icon": "plus"
+    },
+    {
+      "screen": "hosting.database.create",
+      "label": "hosting.database.shortcut.create",
+      "icon": "database"
+    },
+    {
+      "screen": "hosting.user.create",
+      "label": "hosting.user.shortcut.create",
+      "icon": "user-plus"
+    },
+    {
+      "screen": "hosting.site.create",
+      "label": "hosting.site.shortcut.create",
+      "icon": "globe"
+    },
+    {
+      "screen": "dns.zone.create",
+      "label": "dns.zone.shortcut.create",
+      "icon": "network"
     }
   ],
   "dashboard_refresh": 60,

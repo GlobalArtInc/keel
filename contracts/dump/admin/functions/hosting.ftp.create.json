@@ -23,8 +23,8 @@
       "name": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 29,
-        "pattern": "^[a-z][a-z0-9_-]{0,28}$"
+        "maxLength": 32,
+        "pattern": "^[a-z][a-z0-9_-]{0,31}$"
       },
       "password": {
         "$ref": "#/$defs/Secret",

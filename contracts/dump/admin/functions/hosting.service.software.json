@@ -1,0 +1,71 @@
+{
+  "keel": 1,
+  "name": "hosting.service.software",
+  "module": "hosting_service",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "Software",
+    "type": "object",
+    "properties": {
+      "kernel": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "nginx": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "php": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "mariadb": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "postfix": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "dovecot": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "vsftpd": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "bind": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.service.software.title"
+  }
+}

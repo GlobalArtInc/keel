@@ -1,0 +1,83 @@
+{
+  "keel": 1,
+  "name": "host.system.summary",
+  "module": "host",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "Summary",
+    "type": "object",
+    "properties": {
+      "cpu": {
+        "type": "string"
+      },
+      "memory": {
+        "type": "string",
+        "x-ui": {
+          "meter": "memoryShare"
+        }
+      },
+      "memoryShare": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "format": "double"
+      },
+      "disk": {
+        "type": "string",
+        "x-ui": {
+          "meter": "diskShare"
+        }
+      },
+      "diskShare": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "format": "double"
+      },
+      "swap": {
+        "type": "string",
+        "x-ui": {
+          "meter": "swapShare"
+        }
+      },
+      "swapShare": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "format": "double"
+      },
+      "load": {
+        "type": "string"
+      },
+      "uptime": {
+        "type": "string"
+      },
+      "processes": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "cpu",
+      "memory",
+      "disk",
+      "swap",
+      "load",
+      "uptime",
+      "processes"
+    ]
+  },
+  "ui": {
+    "title": "host.system.summary.title"
+  }
+}

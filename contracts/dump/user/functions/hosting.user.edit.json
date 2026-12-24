@@ -18,7 +18,18 @@
         "$ref": "#/$defs/Id"
       },
       "shell": {
-        "type": "boolean"
+        "type": "boolean",
+        "x-ui": {
+          "help": "hosting.user.hint.shell"
+        }
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 200,
+        "default": null
       }
     },
     "required": [
@@ -31,6 +42,10 @@
         "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
         "minLength": 26,
         "maxLength": 26
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
       }
     }
   },
@@ -72,11 +87,23 @@
           "null"
         ]
       },
-      "createdAt": {
+      "principalId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "updatedAt": {
         "type": "string",
         "format": "date-time"
       },
-      "updatedAt": {
+      "createdAt": {
         "type": "string",
         "format": "date-time"
       }
@@ -93,10 +120,28 @@
   },
   "ui": {
     "title": "hosting.user.edit.title",
-    "read": "hosting.user.get",
+    "read": "hosting.user.values",
     "pages": [
       {
         "id": "main",
+        "fields": [
+          "fullName"
+        ]
+      },
+      {
+        "id": "password",
+        "note": {
+          "text": "hosting.user.hint.passwordChange"
+        }
+      },
+      {
+        "id": "limits",
+        "note": {
+          "text": "hosting.user.hint.limits"
+        }
+      },
+      {
+        "id": "access",
         "fields": [
           "shell"
         ]

@@ -16,9 +16,20 @@
     "properties": {
       "name": {
         "type": "string",
-        "minLength": 7,
+        "minLength": 1,
         "maxLength": 64,
-        "pattern": "^hp_[a-z][a-z0-9_-]*_[a-z0-9]{1,16}$"
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+      },
+      "owner": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[0-9A-Za-z_-]{1,32}$",
+        "default": null,
+        "x-keel": {
+          "options": "hosting.user.options"
+        }
       }
     },
     "required": [
@@ -75,7 +86,8 @@
       {
         "id": "main",
         "fields": [
-          "name"
+          "name",
+          "owner"
         ]
       }
     ]

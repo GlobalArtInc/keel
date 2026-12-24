@@ -1,0 +1,283 @@
+{
+  "keel": 1,
+  "name": "hosting.user.values",
+  "module": "hosting",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.user.read",
+    "feature": "panel.users"
+  },
+  "key": "id",
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "HostingUserValues",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "home": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "shell": {
+        "type": "boolean"
+      },
+      "state": {
+        "type": "string"
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "comment": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "signIn": {
+        "type": "boolean"
+      },
+      "owner": {
+        "type": "boolean",
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "dnsZonesHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "certificates": {
+        "type": [
+          "boolean",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "apiTokens": {
+        "type": [
+          "boolean",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "mailboxesHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "newPasswordHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "ownerLogin": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "ownerHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "sites": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "databases": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "databaseUsers": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "ftpAccounts": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "mailDomains": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "mailboxes": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "dnsZones": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "sitesHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "databasesHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "databaseUsersHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "ftpAccountsHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "mailDomainsHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "shell",
+      "state",
+      "signIn",
+      "owner"
+    ]
+  }
+}

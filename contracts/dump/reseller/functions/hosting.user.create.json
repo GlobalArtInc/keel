@@ -17,8 +17,8 @@
       "name": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 29,
-        "pattern": "^[a-z][a-z0-9_-]{0,28}$"
+        "maxLength": 32,
+        "pattern": "^[a-z][a-z0-9_-]{0,31}$"
       },
       "shell": {
         "type": "boolean",
@@ -36,6 +36,36 @@
         "x-keel": {
           "level": "reseller",
           "options": "keel.account.options"
+        }
+      },
+      "principal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 200
+      },
+      "comment": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 2000,
+        "x-keel": {
+          "level": "reseller"
         }
       }
     },
@@ -88,6 +118,27 @@
           "string",
           "null"
         ]
+      },
+      "principalId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "comment": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
       },
       "createdAt": {
         "type": "string",

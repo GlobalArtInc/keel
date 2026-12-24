@@ -216,7 +216,6 @@ export interface Column {
     [k: string]: number;
   } | null;
   links?: ColumnLink[];
-  relative?: boolean;
 }
 export interface Link {
   screen: string;
@@ -245,7 +244,6 @@ export interface Boot {
   dashboard: BootWidget[];
   shortcuts?: BootShortcut[];
   dashboard_refresh?: number | null;
-  dashboard_aside?: string[] | null;
   views: string[];
   meta: string;
   problems?: BootProblems | null;
@@ -312,10 +310,6 @@ export interface BootWidget {
   query?: WidgetQuery | null;
   screen?: string | null;
   headerless?: boolean;
-  aside?: boolean;
-  stacked?: boolean;
-  columns?: string[];
-  row_action?: string | null;
   hidden?: boolean;
   collapsed?: boolean;
 }
@@ -398,7 +392,6 @@ export interface DashboardLayout {
   collapsed?: string[];
   shortcuts_hidden?: string[];
   refresh?: number | null;
-  aside?: string[] | null;
 }
 export interface Descriptor {
   keel: number;
