@@ -1,7 +1,7 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 
-use keel::sdk::chrono::Duration;
+use keel::sdk::chrono::{Duration, DurationRound};
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel_system::cron::api::Outcome;
 use keel_testkit::{Harness, Who, tokio};
@@ -46,6 +46,15 @@ fn closed_include(site: &Site, zone: &str) -> String {
         "zone \"{zone}\" {{\n    type primary;\n    file \"{}\";\n    allow-transfer {{ none; }};\n}};\n",
         site.zone_file(zone).display()
     )
+}
+
+fn later_within_the_minute(harness: &Harness) {
+    let minute = harness
+        .clock()
+        .now()
+        .duration_trunc(Duration::minutes(1))
+        .expect("a whole minute");
+    harness.clock().set(minute + Duration::seconds(1));
 }
 
 fn nameservers(site: &Site, zone: &str) -> Vec<String> {
@@ -285,7 +294,7 @@ async fn a_failure_naming_no_zone_holds_it_pending_and_stops_the_run() {
     ] = <[(String, i64, Vec<String>); 2]>::try_from(zones).expect("two zones");
     execute(&harness, "UPDATE dns_zone SET transfer_digest = NULL").await;
     let second_row = row(&harness, &second).await;
-    harness.clock().advance(Duration::seconds(1));
+    later_within_the_minute(&harness);
     site.fail_checks(true);
 
     assert_eq!(job_ends(&harness, TICK).await, Outcome::Failed);
@@ -342,7 +351,7 @@ async fn a_check_that_loaded_the_zone_and_failed_on_another_holds_it_pending() {
     let kept_serial = serial(&harness, &kept).await;
     let history = logged(&harness, &kept).await;
     execute(&harness, "UPDATE dns_zone SET transfer_digest = NULL").await;
-    harness.clock().advance(Duration::seconds(1));
+    later_within_the_minute(&harness);
     site.fail_checks(true);
 
     assert_eq!(job_ends(&harness, TICK).await, Outcome::Failed);

@@ -1008,7 +1008,8 @@ function attribute ([06-host.md](06-host.md)).
   plain lines, markers and control characters stripped, at most twelve lines of four hundred
   characters) and `update.badge` (the text of the tile "Update", empty when the running version
   is current). A stored result of another channel or of another running version is ignored.
-  All three are admin only; the tile opens `update.apply`.
+  All three are admin only; the tile opens `update.check`, the screen that offers the update when
+  the channel allows one.
 - The module carries `backup.create` (a task whose archive `task.download` serves),
   `backup.list` (the screen "Backups", the archives with their manifests) and `backup.restore`
   (a task that checks the archive and writes the restore request the next start consumes).

@@ -54,8 +54,10 @@ export interface CompactAct {
                 <span [class.sr]="wordless(column, $index)">{{ column.label }}</span>
               </th>
             }
-            @if (action() !== null) {
-              <th scope="col" class="action"></th>
+            @if (action(); as single) {
+              <th scope="col" class="action">
+                <span class="sr">{{ single.label }}</span>
+              </th>
             }
           </tr>
         </thead>

@@ -83,7 +83,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .order(50),
         )
         .contribute(
-            DashboardShortcut::new(APPLY, "update.shortcut.apply", "arrow-up")
+            DashboardShortcut::new(CHECK, "update.shortcut.apply", "arrow-up")
                 .badge(BADGE)
                 .order(60),
         )
@@ -92,6 +92,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(about::notes())
         .function(about::badge())
         .function(apply::apply(pool.clone()))
+        .before(APPLY, apply::refuse_before_the_task)
         .function(apply::rollback(pool))
         .menu(MenuNode::new(MENU_PATH, CHECK).icon(MENU_ICON).order(30))
         .i18n("en", include_str!("../../i18n/update/en.json"))
@@ -184,7 +185,7 @@ mod tests {
             .of::<DashboardShortcut>()
             .map(|tile| (tile.screen(), tile.badge_value()))
             .collect();
-        assert_eq!(tiles, [(APPLY, Some(BADGE))]);
+        assert_eq!(tiles, [(CHECK, Some(BADGE))]);
         let sections: Vec<&str> = registrations
             .contributions
             .of::<ConfigSection>()

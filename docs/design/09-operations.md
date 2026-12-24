@@ -617,7 +617,11 @@ An update runs in two halves separated by the privilege boundary:
    and a written request lifts it after fifteen minutes should the service still run.
 3. The kernel writes `update.request` with the requested version, channel and the requesting
    principal; an unconsumed request is replaced. The whole of steps 1 to 3 is the task
-   `update.apply`, run from the button of the screen "Updates" or by `keel update apply`.
+   `update.apply`, run from the button of the screen "Updates" or by `keel update apply`. A call
+   that the channel does not allow (`update.error.up_to_date`, `update.error.min_upgrade_from`,
+   `update.error.contract`) or whose channel cannot be read is refused before the task is queued;
+   the task checks again when it runs. A channel that has not answered in four seconds does not
+   refuse the call: the task is queued and decides.
 4. `keel-update.path` fires. The root code path first reads the head of the channel and
    refuses it when its signature fails or it is expired or carries no `expires_at`, then
    downloads `versions/<ver>`, verifies the

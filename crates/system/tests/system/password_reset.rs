@@ -529,12 +529,12 @@ async fn a_reset_link_of_a_principal_raised_to_owner_is_refused() {
 #[tokio::test]
 async fn an_invitation_mails_a_reset_link_to_a_confirmed_address_below_the_caller_and_spends_no_guest_limit()
  {
-    let harness = Harness::new()
+    let builder = Harness::new()
         .module(&AUTH)
-        .module(&keel_system::settings::MODULE)
-        .module(&keel_system::audit::MODULE)
-        .boot()
-        .await;
+        .module(&keel_system::settings::MODULE);
+    #[cfg(feature = "audit")]
+    let builder = builder.module(&keel_system::audit::MODULE);
+    let harness = builder.boot().await;
     let a1 = harness.principal(Who::A1).id;
     for (func, params) in [
         (
@@ -615,16 +615,19 @@ async fn an_invitation_mails_a_reset_link_to_a_confirmed_address_below_the_calle
         .await;
     assert_eq!(reseller.error().expect("refused").key, "keel.error.level");
 
-    let audited = format!(
-        "SELECT params_redacted::text FROM audit_call WHERE function = '{PASSWORD_INVITE}' AND status = 'committed'"
-    );
-    wait_until("the invitations are audited", || async {
-        harness.database().rows(&audited).await.len()
-            == usize::try_from(RESET_PER_LOGIN).expect("a count")
-    })
-    .await;
-    let trail = harness.database().rows(&audited).await.concat();
-    assert!(trail.contains(&a1.to_string()), "{trail}");
-    assert!(!trail.contains(RESET_PREFIX), "{trail}");
+    #[cfg(feature = "audit")]
+    {
+        let audited = format!(
+            "SELECT params_redacted::text FROM audit_call WHERE function = '{PASSWORD_INVITE}' AND status = 'committed'"
+        );
+        wait_until("the invitations are audited", || async {
+            harness.database().rows(&audited).await.len()
+                == usize::try_from(RESET_PER_LOGIN).expect("a count")
+        })
+        .await;
+        let trail = harness.database().rows(&audited).await.concat();
+        assert!(trail.contains(&a1.to_string()), "{trail}");
+        assert!(!trail.contains(RESET_PREFIX), "{trail}");
+    }
     harness.finish().await;
 }

@@ -429,6 +429,7 @@ describe('the home dashboard', () => {
     expect(heads.filter((text) => text !== '' && text !== undefined)).toEqual([
       'task.column.state',
       'task.column.function',
+      list?.querySelector('button[data-action="open"]')?.textContent?.trim(),
     ]);
     expect(list?.querySelectorAll('button[data-action="open"]')).toHaveLength(2);
     expect(list?.querySelector('tbody .expand, [aria-expanded], .kebab')).toBeNull();

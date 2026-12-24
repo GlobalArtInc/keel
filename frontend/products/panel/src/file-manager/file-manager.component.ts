@@ -164,6 +164,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
                     <p class="truncated">{{ truncatedText() }}</p>
                   }
                   <phx-data-table
+                    appearance="sheet"
                     [columns]="columns()"
                     [fetch]="fetch"
                     rowKey="name"
@@ -222,7 +223,14 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
     }
     .crumbs {
       display: block;
+      padding: 0;
       margin-bottom: 8px;
+    }
+    phx-data-table {
+      --phx-ground: var(--phx-surface);
+    }
+    phx-data-table ::ng-deep .card {
+      box-shadow: inset 0 0 0 1px var(--phx-line);
     }
     .name {
       display: inline-flex;

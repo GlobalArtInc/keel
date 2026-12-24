@@ -52,6 +52,13 @@ keelTest.describe('the file manager', { tag: TAG }, () => {
         .setInputFiles({ name: UPLOADED, mimeType: 'text/html', buffer: Buffer.from(CONTENT) });
       await expect(entry(page, UPLOADED)).toBeVisible();
 
+      const panel = view(page)
+        .locator('phx-panel')
+        .filter({ has: page.locator('phx-data-table') });
+      const surface = await panel.evaluate((element) => getComputedStyle(element).backgroundColor);
+      await expect(panel.locator('phx-list-table .header')).toHaveCSS('background-color', surface);
+      await expect(panel.locator('phx-list-table .footer')).toHaveCSS('background-color', surface);
+
       await act(page, UPLOADED, 'Rename');
       const prompt = page.locator('panel-file-prompt');
       await prompt.getByRole('textbox').fill(RENAMED);

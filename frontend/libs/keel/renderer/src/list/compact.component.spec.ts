@@ -142,7 +142,7 @@ describe('a compact list drawn as a table', () => {
 
   it('keeps every named column and the word of a status when the card is wide', async () => {
     const fixture = await show(tasks(), await natural());
-    expect(heads(fixture)).toEqual(['Task', 'Started', 'Finished', 'State', '']);
+    expect(heads(fixture)).toEqual(['Task', 'Started', 'Finished', 'State', 'View']);
     expect(cells(fixture, 1)).toEqual([
       'Delete account 3F9K2',
       '9:00:00 AM',
@@ -166,7 +166,7 @@ describe('a compact list drawn as a table', () => {
   it('gives a status its dot alone before it lets a column go, and the dot still names itself', async () => {
     const nat = await natural();
     const fixture = await show(tasks(), nat - 1);
-    expect(heads(fixture)).toEqual(['Task', 'Started', 'Finished', 'State', '']);
+    expect(heads(fixture)).toEqual(['Task', 'Started', 'Finished', 'State', 'View']);
     expect(statuses(fixture)).toBe(0);
     expect(cells(fixture, 0)[3]).toBe('');
     expect(
@@ -187,7 +187,7 @@ describe('a compact list drawn as a table', () => {
       fixture.nativeElement as HTMLElement;
     const dotted = (await natural()) - 7;
     const shortened = await show(tasks(), dotted - 1);
-    expect(heads(shortened)).toEqual(['Task', 'Started', 'Finished', 'State', '']);
+    expect(heads(shortened)).toEqual(['Task', 'Started', 'Finished', 'State', 'View']);
     expect(cells(shortened, 0)[1]).toBe('Dec 20');
     expect(
       element(shortened).querySelector('td[data-column="started"] .text')?.getAttribute('title'),
@@ -200,11 +200,11 @@ describe('a compact list drawn as a table', () => {
     const table = element(shortened).querySelector('table') as HTMLTableElement;
     const small = widthOf(table);
     const one = await show(tasks(), small - 1);
-    expect(heads(one)).toEqual(['Task', 'Started', 'State', '']);
+    expect(heads(one)).toEqual(['Task', 'Started', 'State', 'View']);
     const two = await show(tasks(), small - 72 - 1);
-    expect(heads(two)).toEqual(['Task', 'State', '']);
+    expect(heads(two)).toEqual(['Task', 'State', 'View']);
     const none = await show(tasks(), 10);
-    expect(heads(none)).toEqual(['Task', 'State', '']);
+    expect(heads(none)).toEqual(['Task', 'State', 'View']);
     expect(element(none).querySelector('.table_clip')).not.toBeNull();
     expect(element(one).querySelector('.table_clip')).toBeNull();
   });

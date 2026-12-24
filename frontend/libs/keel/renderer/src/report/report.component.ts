@@ -154,6 +154,7 @@ const NO_CHARTS: readonly ChartState[] = [];
               </phx-dropdown>
             }
             <phx-list-table
+              appearance="sheet"
               [columns]="band.columns"
               [rows]="band.rows"
               [rowKey]="band.key"
@@ -231,6 +232,13 @@ const NO_CHARTS: readonly ChartState[] = [];
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
       gap: 16px;
+    }
+    phx-list-table {
+      margin-top: 8px;
+      --phx-ground: var(--phx-surface);
+    }
+    phx-list-table ::ng-deep .card {
+      box-shadow: inset 0 0 0 1px var(--phx-line);
     }
     .totals {
       display: contents;

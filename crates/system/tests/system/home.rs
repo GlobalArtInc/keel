@@ -88,7 +88,7 @@ async fn the_platform_cards_and_tiles_reach_an_administrator_and_the_account_car
         tiles(&admin),
         [
             ("backup.create".to_owned(), None),
-            ("update.apply".to_owned(), Some("update.badge".to_owned()))
+            ("update.check".to_owned(), Some("update.badge".to_owned()))
         ]
     );
     let left = [

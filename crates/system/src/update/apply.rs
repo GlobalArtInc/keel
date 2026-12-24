@@ -28,6 +28,7 @@ const PROGRESS_DUMP: &str = "update.progress.dump";
 const PROGRESS_REQUEST: &str = "update.progress.request";
 const STEPS: u64 = 3;
 const RESUME_AFTER: Duration = Duration::from_secs(15 * 60);
+const CHANNEL_WAIT: Duration = Duration::from_secs(4);
 
 pub(super) type Pool = Arc<OnceLock<Db>>;
 
@@ -71,6 +72,22 @@ pub(super) fn rollback(pool: Pool) -> FunctionDef {
             let pool = pool.clone();
             async move { run(&call, &pool, RunKind::Rollback).await }
         })
+}
+
+pub(super) async fn refuse_before_the_task(call: Call<Value>) -> Result<Before> {
+    if call.task().is_none() {
+        let site = status::site(&call).await?;
+        match tokio::time::timeout(CHANNEL_WAIT, apply_target(&site, call.db())).await {
+            Ok(target) => {
+                target?;
+            }
+            Err(_) => tracing::warn!(
+                "the channel did not answer in {}s; the task decides",
+                CHANNEL_WAIT.as_secs()
+            ),
+        }
+    }
+    Ok(Before::Proceed)
 }
 
 async fn run(call: &Call<Nothing>, pool: &Pool, kind: RunKind) -> Result<Requested> {

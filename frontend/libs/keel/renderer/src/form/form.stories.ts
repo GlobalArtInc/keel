@@ -82,7 +82,9 @@ export const Create: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByRole('group', { name: 'Title' });
-    await expect(canvas.getByRole('button', { name: 'Note', expanded: true })).toBeInTheDocument();
+    await expect(
+      canvas.getByRole('button', { name: /^Note Shown in the list/, expanded: true }),
+    ).toBeInTheDocument();
     await expect(canvas.getByRole('button', { name: 'Owner', expanded: true })).toBeInTheDocument();
     await expect(canvas.queryByRole('tab')).not.toBeInTheDocument();
     await expect(canvas.queryByRole('group', { name: 'Due' })).not.toBeInTheDocument();

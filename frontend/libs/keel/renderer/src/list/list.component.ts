@@ -572,6 +572,13 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
       min-height: 28px;
       padding-block: 0;
     }
+    :host ::ng-deep .cell_header[data-column='__action'] phx-sort-indicator {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
     :host ::ng-deep .row[data-idle] {
       cursor: default;
     }
@@ -932,14 +939,15 @@ export class KeelListComponent {
   readonly compactColumns = computed<PhxColumn<Row>[]>(() => {
     const columns = this.columns();
     const template = this.actionCell();
-    if (this.compactAction() === null || template === undefined) {
+    const action = this.compactAction();
+    if (action === null || template === undefined) {
       return columns;
     }
     return [
       ...columns,
       {
         key: COMPACT_ACTION_KEY,
-        label: '',
+        label: action.label,
         type: 'text',
         width: COMPACT_ACTION_WIDTH,
         minWidth: COMPACT_ACTION_WIDTH,

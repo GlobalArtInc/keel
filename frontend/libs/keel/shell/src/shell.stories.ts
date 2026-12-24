@@ -85,6 +85,7 @@ const ACCOUNT_ROWS = [
 ];
 
 const PROBLEM_KEY = 'note.overdue';
+const PROBLEM_TEXT = 'A note is overdue';
 const PROBLEM = {
   id: '01J8A0000000000000000000P1',
   key: PROBLEM_KEY,
@@ -159,7 +160,9 @@ const CALLS: Record<string, CannedAnswer> = {
   'task.list': pageEnvelope(JOBS),
   'task.get': okEnvelope({ ...JOBS[0], params: {}, logTail: ['exported Alpha', 'exported Beta'] }),
   'notify.message.list': pageEnvelope(MESSAGES_ROWS),
-  'notify.problem.list': pageEnvelope([PROBLEM]),
+  'notify.problem.list': pageEnvelope([{ ...PROBLEM, text: PROBLEM_TEXT }]),
+  'auth.session.active': pageEnvelope([]),
+  'audit.list': pageEnvelope([]),
   'keel.widget.accounts': okEnvelope({ value: 42, unit: 'count', series: 'keel.accounts' }),
   'dns.widget.zones': okEnvelope({ value: 7, unit: 'count' }),
   'stats.series': okEnvelope({
@@ -491,18 +494,18 @@ export const Home: Story = {
       'phx-widget-card[data-widget-func="notify.problem.list"]',
     );
     await expect(card).toHaveTextContent('Problems');
-    await expect(await canvas.findByText(PROBLEM_KEY)).toBeInTheDocument();
-    await expect(canvas.getByRole('link', { name: 'Open' })).toHaveAttribute(
+    await expect(await canvas.findByText(PROBLEM_TEXT)).toBeInTheDocument();
+    await expect(canvas.getByRole('link', { name: 'Open Problems' })).toHaveAttribute(
       'href',
       `/${SCREEN_PATH}/notify.problem.list`,
     );
     const accounts = canvasElement.querySelector(
-      'phx-widget-card[data-widget-func="keel.widget.accounts"]',
+      'keel-home-stat[data-widget-func="keel.widget.accounts"]',
     );
     await waitFor(() =>
       expect(accounts?.querySelector('keel-sparkline')).toHaveAttribute('data-points', '3'),
     );
-    await expect(accounts?.querySelector('phx-stat')).toHaveTextContent('42');
+    await expect(accounts?.querySelector('[data-stat-value]')).toHaveTextContent('42');
   },
 };
 

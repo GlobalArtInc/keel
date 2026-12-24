@@ -20,6 +20,9 @@ keelTest.describe('report', () => {
     await expect(band.locator('[data-total="zones"]')).toContainText(
       'Zones at the end of the period',
     );
+    const surface = await band.evaluate((element) => getComputedStyle(element).backgroundColor);
+    await expect(band.locator('phx-list-table .header')).toHaveCSS('background-color', surface);
+    await expect(band.locator('phx-list-table .footer')).toHaveCSS('background-color', surface);
 
     const chart = report.locator('[data-chart="zones"]');
     await expect(chart).toHaveAttribute('data-phase', 'loaded');

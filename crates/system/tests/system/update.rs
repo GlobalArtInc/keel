@@ -337,6 +337,11 @@ async fn run_task(harness: &Harness, func: &str) -> (Id, TaskState) {
     (id, state)
 }
 
+async fn apply_refused(harness: &Harness) -> Value {
+    let reply = harness.call(Who::Admin, APPLY, json!({})).await;
+    json!(reply.error().expect("refused before a task is queued"))
+}
+
 async fn tables_of(harness: &Harness) -> BTreeSet<String> {
     harness
         .database()
@@ -539,6 +544,34 @@ async fn a_redirect_of_a_rehearsal_channel_is_followed_on_the_same_host_and_refu
 }
 
 #[tokio::test]
+async fn apply_leaves_a_channel_that_does_not_answer_in_time_to_the_task() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a port is free");
+    let addr = silent.local_addr().expect("an address");
+    let harness = Harness::new()
+        .module(&keel_system::tasks::MODULE)
+        .module(&keel_system::cron::MODULE)
+        .module(&MODULE)
+        .module(&PROBE)
+        .section(
+            SECTION,
+            json!({ "channel_url": format!("http://{addr}/ch/"), "insecure_rehearsal_channel": true }),
+        )
+        .boot()
+        .await;
+
+    let accepted = harness.call(Who::Admin, APPLY, json!({})).await;
+    let task = task_of(&accepted);
+    drop(silent);
+
+    assert_eq!(wait_final(&harness, task).await, TaskState::Failed);
+    assert_eq!(
+        task_error(&harness, task).await["key"],
+        json!(ERROR_CHANNEL)
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn check_refuses_a_head_without_an_expiry_and_one_that_expired() {
     let channel = Channel::serve().await;
     channel.version(RUNNING, "0.0.1", 1);
@@ -690,9 +723,7 @@ async fn apply_refuses_a_version_below_min_upgrade_from_and_across_a_contract() 
     let drain = drain(&harness);
 
     channel.head("stable", &LATER, &NEXT, 1);
-    let (id, state) = run_task(&harness, APPLY).await;
-    assert_eq!(state, TaskState::Failed);
-    let error = task_error(&harness, id).await;
+    let error = apply_refused(&harness).await;
     assert_eq!(error["key"], json!(ERROR_MIN_UPGRADE_FROM));
     assert_eq!(error["code"], json!("conflict"));
     assert_eq!(error["params"]["running"], json!(RUNNING));
@@ -700,25 +731,30 @@ async fn apply_refuses_a_version_below_min_upgrade_from_and_across_a_contract() 
     assert_eq!(error["params"]["minUpgradeFrom"], json!(NEXT.as_str()));
 
     channel.head("stable", "1.0.0", RUNNING, 2);
-    let (id, state) = run_task(&harness, APPLY).await;
-    assert_eq!(state, TaskState::Failed);
-    let error = task_error(&harness, id).await;
+    let error = apply_refused(&harness).await;
     assert_eq!(error["key"], json!(ERROR_CONTRACT));
     assert_eq!(error["params"]["runningContract"], json!(1));
     assert_eq!(error["params"]["targetContract"], json!(2));
     assert_eq!(error["params"]["target"], json!("1.0.0"));
 
     channel.head("stable", RUNNING, "0.0.1", 1);
-    let (id, state) = run_task(&harness, APPLY).await;
-    assert_eq!(state, TaskState::Failed);
-    let error = task_error(&harness, id).await;
-    assert_eq!(error["key"], json!(ERROR_UP_TO_DATE));
+    assert_eq!(
+        apply_refused(&harness).await["key"],
+        json!(ERROR_UP_TO_DATE)
+    );
 
     channel.remove("stable/manifest.json");
-    let (id, state) = run_task(&harness, APPLY).await;
-    assert_eq!(state, TaskState::Failed);
-    assert_eq!(task_error(&harness, id).await["key"], json!(ERROR_CHANNEL));
+    assert_eq!(apply_refused(&harness).await["key"], json!(ERROR_CHANNEL));
 
+    assert_eq!(
+        harness
+            .database()
+            .rows(&format!(
+                "SELECT count(*)::text FROM task_job WHERE function = '{APPLY}'"
+            ))
+            .await,
+        ["0"]
+    );
     assert!(!harness.data_dir().join(REQUEST_FILE).exists());
     assert!(dumps_of(&harness).is_empty());
     assert_eq!(

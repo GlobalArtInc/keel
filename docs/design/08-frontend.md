@@ -780,6 +780,7 @@ Additions to phoenix-ui are delivered in batches tied to milestones:
 | M3        | `phx-datetime-field`; `select` and `number` types in `PhxCellEditService`; `columnOrder` on `phx-list-table`; a searchable remote mode of `phx-column-filter`; the accessible name of a control inside `phx-form-row`; the heading level of the table's empty state under a page title; `stopPropagation` of the native `search` event in `phx-searchbar` |
 | M5        | entry point `@globalart/phoenix-ui/code` (CodeMirror 6 with nginx, bind and ini modes); `phx-log-view` (tail, ANSI); `phx-key-value-field`; `phx-transfer-list`; time axis and tooltips on `phx-chart` |
 | 0.5.0     | the workspace chrome: `primary` and `menu` on `phxToolbarButton` with grouped overflow; `appearance="sheet"` and the column menu (`columnsMenu`, `hiddenColumns`) on `phx-list-table` and `phx-data-table`; the `phxTabBarStart` slot, the shortened breadcrumb chain and the context menu of `phx-tab-bar`; `density="compact"` on `phx-sidebar`; `badge` on `phxIconButton`; moving wave background of the full-screen layout; the 13 px secondary text token |
+| 0.5.2     | fixes: the mouse wheel scrolls the page over a `phx-form-sheet`; column headers line up with their cells; the buttons of the login screen do not wrap; descenders in field labels and tabs are not clipped |
 
 What does not go into phoenix-ui, because it depends on descriptors, preferences or the call
 protocol, is code of `/renderer` and `/forms`:
