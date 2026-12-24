@@ -1,14 +1,20 @@
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::process::Output;
 
 use nix::fcntl::OFlag;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use self::address::LOCALHOST;
+use self::journal::{Block, DATABASE, END, Journal, NOT_OURS, ROW, TAKEN, USER, account};
 use super::{Call, Dest, seal};
 use crate::process;
-use crate::protocol::Failure;
+use crate::protocol::{ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_POLICY, Failure};
+
+mod address;
+mod journal;
 
 const CLIENT: &str = "mariadb";
 const DUMP: &str = "mariadb-dump";
@@ -16,12 +22,45 @@ const DUMPS_ROOT: &str = "dumps";
 const SANDBOX: &str = "--sandbox";
 const CHARSET: &str = "--default-character-set=utf8mb4";
 const SKIP_COMMENTS: &str = "--skip-comments";
-const HOST: &str = "localhost";
+const HOST: &str = LOCALHOST;
 const NAME_LIMIT: usize = 64;
 const PASSWORD_LIMIT: usize = 256;
 const REDACTED: &str = "***";
+const ECHO: &str = "--------------";
 const SESSION: &str =
     "SET SESSION sql_mode = (SELECT REPLACE(@@SESSION.sql_mode, 'NO_BACKSLASH_ESCAPES', ''));";
+const RESERVED: [&str; 9] = [
+    "mysql",
+    "information_schema",
+    "performance_schema",
+    "sys",
+    "keel_agent",
+    "root",
+    "mariadb.sys",
+    "debian-sys-maint",
+    "PUBLIC",
+];
+const READ: [&str; 2] = ["SELECT", "SHOW VIEW"];
+const WRITE: [&str; 6] = [
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "LOCK TABLES",
+    "CREATE TEMPORARY TABLES",
+    "EXECUTE",
+];
+const CHANGE: [&str; 10] = [
+    "CREATE",
+    "ALTER",
+    "DROP",
+    "INDEX",
+    "REFERENCES",
+    "CREATE VIEW",
+    "CREATE ROUTINE",
+    "ALTER ROUTINE",
+    "EVENT",
+    "TRIGGER",
+];
 
 #[derive(Deserialize)]
 #[serde(tag = "statement", deny_unknown_fields)]
@@ -30,8 +69,15 @@ pub(super) enum Statement {
     DatabaseCreate { database: String },
     #[serde(rename = "database.drop")]
     DatabaseDrop { database: String },
+    #[serde(rename = "database.list")]
+    DatabaseList {},
     #[serde(rename = "user.create")]
-    UserCreate { user: String, password: String },
+    UserCreate {
+        user: String,
+        password: String,
+        #[serde(default)]
+        hosts: Option<Vec<String>>,
+    },
     #[serde(rename = "user.password")]
     UserPassword { user: String, password: String },
     #[serde(rename = "user.drop")]
@@ -40,106 +86,594 @@ pub(super) enum Statement {
     UserLock { user: String },
     #[serde(rename = "user.unlock")]
     UserUnlock { user: String },
+    #[serde(rename = "user.list")]
+    UserList {},
     #[serde(rename = "grant")]
     Grant { user: String, database: String },
     #[serde(rename = "revoke")]
     Revoke { user: String, database: String },
+    #[serde(rename = "privileges.set")]
+    PrivilegesSet {
+        user: String,
+        database: String,
+        read: bool,
+        write: bool,
+        change: bool,
+        hosts: Vec<String>,
+    },
     #[serde(rename = "dump")]
     Dump { database: String, dest: Dest },
     #[serde(rename = "import")]
     Import { database: String, source: Dest },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Privileges {
+    read: bool,
+    write: bool,
+    change: bool,
+}
+
+impl Privileges {
+    fn granted(self) -> Vec<&'static str> {
+        [
+            (self.read, &READ[..]),
+            (self.write, &WRITE[..]),
+            (self.change, &CHANGE[..]),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .flat_map(|(_, privileges)| privileges.iter().copied())
+        .collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    Strict(&'a str),
+    Bare,
+}
+
 pub(super) fn exec(call: &Call<'_>, statement: Statement) -> Result<Value, Failure> {
-    let prefix = call.user_prefix()?;
+    let scope = Scope::of(call)?;
     match statement {
-        Statement::DatabaseCreate { database } => run(
-            call,
-            &format!(
-                "CREATE DATABASE {} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
-                database_of(&database, prefix)?
-            ),
-            None,
+        Statement::DatabaseCreate { database } => scope.create_database(&database),
+        Statement::DatabaseDrop { database } => scope.drop_database(&database),
+        Statement::DatabaseList {} => scope.databases(),
+        Statement::UserCreate {
+            user,
+            password,
+            hosts,
+        } => scope.create_user(&user, &password, hosts.as_deref()),
+        Statement::UserPassword { user, password } => scope.password(&user, &password),
+        Statement::UserDrop { user } => scope.drop_user(&user),
+        Statement::UserLock { user } => scope.lock(&user, "LOCK"),
+        Statement::UserUnlock { user } => scope.lock(&user, "UNLOCK"),
+        Statement::UserList {} => scope.users(),
+        Statement::Grant { user, database } => scope.grant(&user, &database),
+        Statement::Revoke { user, database } => scope.revoke(&user, &database),
+        Statement::PrivilegesSet {
+            user,
+            database,
+            read,
+            write,
+            change,
+            hosts,
+        } => scope.privileges(
+            &user,
+            &database,
+            Privileges {
+                read,
+                write,
+                change,
+            },
+            &hosts,
         ),
-        Statement::DatabaseDrop { database } => run(
-            call,
-            &format!(
-                "DROP DATABASE IF EXISTS {};",
-                database_of(&database, prefix)?
-            ),
-            None,
-        ),
-        Statement::UserCreate { user, password } => run(
-            call,
-            &format!(
-                "CREATE USER {} IDENTIFIED BY {};",
-                account_of(&user, prefix)?,
-                password_of(&password)?
-            ),
-            Some(&password),
-        ),
-        Statement::UserPassword { user, password } => run(
-            call,
-            &format!(
-                "ALTER USER {} IDENTIFIED BY {};",
-                account_of(&user, prefix)?,
-                password_of(&password)?
-            ),
-            Some(&password),
-        ),
-        Statement::UserDrop { user } => run(
-            call,
-            &format!("DROP USER IF EXISTS {};", account_of(&user, prefix)?),
-            None,
-        ),
-        Statement::UserLock { user } => run(
-            call,
-            &format!("ALTER USER {} ACCOUNT LOCK;", account_of(&user, prefix)?),
-            None,
-        ),
-        Statement::UserUnlock { user } => run(
-            call,
-            &format!("ALTER USER {} ACCOUNT UNLOCK;", account_of(&user, prefix)?),
-            None,
-        ),
-        Statement::Grant { user, database } => run(
-            call,
-            &format!(
-                "GRANT ALL PRIVILEGES ON {}.* TO {};",
-                grant_scope(&database, prefix)?,
-                account_of(&user, prefix)?
-            ),
-            None,
-        ),
-        Statement::Revoke { user, database } => {
-            let database = grant_scope(&database, prefix)?;
-            let account = account_of(&user, prefix)?;
-            run(
-                call,
-                &format!(
-                    "GRANT SELECT ON {database}.* TO {account};\nREVOKE ALL PRIVILEGES ON {database}.* FROM {account};"
-                ),
-                None,
-            )
+        Statement::Dump { database, dest } => {
+            let database = scope.reachable(&database)?;
+            dump(call, database, &dest)
         }
-        Statement::Dump { database, dest } => dump(call, name_of(&database, prefix)?, &dest),
         Statement::Import { database, source } => {
-            import(call, name_of(&database, prefix)?, &source)
+            let database = scope.name(&database)?;
+            dumps_root(&source)?;
+            scope.reachable(database)?;
+            import(call, database, &source)
         }
     }
 }
 
+struct Scope<'a> {
+    call: &'a Call<'a>,
+    mode: Mode<'a>,
+    journal: Journal<'a>,
+}
+
+impl<'a> Scope<'a> {
+    fn of(call: &'a Call<'a>) -> Result<Self, Failure> {
+        let (mode, prefix) = if call.bare() {
+            (Mode::Bare, call.product.user_prefix.as_deref())
+        } else {
+            let prefix = call.user_prefix()?;
+            (Mode::Strict(prefix), Some(prefix))
+        };
+        Ok(Self {
+            call,
+            mode,
+            journal: Journal::new(call.product_id, prefix),
+        })
+    }
+
+    fn bare(&self) -> bool {
+        matches!(self.mode, Mode::Bare)
+    }
+
+    fn name<'v>(&self, value: &'v str) -> Result<&'v str, Failure> {
+        match self.mode {
+            Mode::Strict(prefix) => name_of(value, prefix),
+            Mode::Bare => bare_name_of(self.call, value),
+        }
+    }
+
+    fn addresses(&self, values: Option<&[String]>) -> Result<Vec<String>, Failure> {
+        let hosts = match values {
+            Some(values) => address::addresses(values)?,
+            None => vec![HOST.to_owned()],
+        };
+        if !self.bare() && hosts != [HOST] {
+            return Err(Failure::policy(format!(
+                "a login of the product {} has the address {HOST} alone until its section names its accounts bare",
+                self.call.product_id
+            )));
+        }
+        Ok(hosts)
+    }
+
+    fn not_ours(&self, what: &str) -> String {
+        format!(
+            "{what} is not one the agent made for the product {}",
+            self.call.product_id
+        )
+    }
+
+    fn create_database(&self, value: &str) -> Result<Value, Failure> {
+        let name = self.name(value)?;
+        let mut block = Block::default();
+        if self.bare() {
+            block
+                .refuse(
+                    &Journal::database_exists(name),
+                    TAKEN,
+                    &format!("the database {name} exists"),
+                )
+                .refuse(
+                    &Journal::database_named(name),
+                    NOT_OURS,
+                    &format!("privileges of the server already name the database {name}"),
+                );
+        }
+        block
+            .then(format!(
+                "CREATE DATABASE {} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
+                identifier(name)
+            ))
+            .then(self.journal.claim(DATABASE, name, ""));
+        self.apply(&block, None)
+    }
+
+    fn drop_database(&self, value: &str) -> Result<Value, Failure> {
+        let name = self.name(value)?;
+        let mut block = Block::default();
+        if self.bare() {
+            block
+                .refuse(
+                    &self.journal.not_owned(DATABASE, name, ""),
+                    NOT_OURS,
+                    &self.not_ours(&format!("the database {name}")),
+                )
+                .then(self.journal.revoke_on_drop(&escaped(name)));
+        }
+        block
+            .then(format!("DROP DATABASE IF EXISTS {};", identifier(name)))
+            .then(self.journal.release(DATABASE, name, None));
+        self.apply(&block, None)
+    }
+
+    fn reachable<'v>(&self, value: &'v str) -> Result<&'v str, Failure> {
+        let name = self.name(value)?;
+        if self.bare() {
+            let mut block = Block::default();
+            block.refuse(
+                &self.journal.not_owned(DATABASE, name, ""),
+                NOT_OURS,
+                &self.not_ours(&format!("the database {name}")),
+            );
+            self.apply(&block, None)?;
+        }
+        Ok(name)
+    }
+
+    fn create_user(
+        &self,
+        user: &str,
+        password: &str,
+        hosts: Option<&[String]>,
+    ) -> Result<Value, Failure> {
+        let name = self.name(user)?;
+        let hosts = self.addresses(hosts)?;
+        let secret = password_of(password)?;
+        let mut block = Block::default();
+        if self.bare() {
+            block
+                .refuse(
+                    &Journal::login_exists(name),
+                    TAKEN,
+                    &format!("the login {name} exists"),
+                )
+                .refuse(
+                    &Journal::login_named(name),
+                    NOT_OURS,
+                    &format!("privileges of the server already name the login {name}"),
+                )
+                .then(self.journal.release(USER, name, None));
+        }
+        block.then(format!(
+            "CREATE USER {};",
+            hosts
+                .iter()
+                .map(|host| format!("{} IDENTIFIED BY {secret}", account(name, host)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        for host in &hosts {
+            block.then(self.journal.claim(USER, name, host));
+        }
+        self.apply(&block, Some(password))
+    }
+
+    fn password(&self, user: &str, password: &str) -> Result<Value, Failure> {
+        let name = self.name(user)?;
+        let secret = password_of(password)?;
+        if !self.bare() {
+            return run(
+                self.call,
+                &format!("ALTER USER {} IDENTIFIED BY {secret};", account(name, HOST)),
+                Some(password),
+            );
+        }
+        let hosts = self.hosts_of(name)?;
+        let mut block = self.on_hosts(name, &hosts);
+        block.then(format!(
+            "ALTER USER {};",
+            hosts
+                .iter()
+                .map(|host| format!("{} IDENTIFIED BY {secret}", account(name, host)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        self.apply(&block, Some(password))
+    }
+
+    fn lock(&self, user: &str, state: &str) -> Result<Value, Failure> {
+        let name = self.name(user)?;
+        if !self.bare() {
+            return run(
+                self.call,
+                &format!("ALTER USER {} ACCOUNT {state};", account(name, HOST)),
+                None,
+            );
+        }
+        let hosts = self.hosts_of(name)?;
+        let mut block = self.on_hosts(name, &hosts);
+        block.then(format!(
+            "ALTER USER {} ACCOUNT {state};",
+            accounts(name, &hosts)
+        ));
+        self.apply(&block, None)
+    }
+
+    fn drop_user(&self, user: &str) -> Result<Value, Failure> {
+        let name = self.name(user)?;
+        let mut block = Block::default();
+        if self.bare() {
+            let hosts = self.hosts_of(name)?;
+            block = self.on_hosts(name, &hosts);
+            block
+                .then(format!("DROP USER IF EXISTS {};", accounts(name, &hosts)))
+                .then(self.journal.release(USER, name, Some(&hosts)));
+        } else {
+            let hosts = [HOST.to_owned()];
+            block
+                .then(format!("DROP USER IF EXISTS {};", account(name, HOST)))
+                .then(self.journal.release(USER, name, Some(&hosts)));
+        }
+        self.apply(&block, None)
+    }
+
+    fn grant(&self, user: &str, database: &str) -> Result<Value, Failure> {
+        let name = self.name(user)?;
+        let db = self.name(database)?;
+        let statement = format!(
+            "GRANT ALL PRIVILEGES ON {}.* TO {};",
+            identifier(&escaped(db)),
+            account(name, HOST)
+        );
+        if !self.bare() {
+            return run(self.call, &statement, None);
+        }
+        let mut block = self.on_pair(name, db);
+        block
+            .refuse(
+                &self.journal.foreign_login(name),
+                NOT_OURS,
+                &format!("the login {name} shares its name with accounts or privileges the agent did not make"),
+            )
+            .then(statement);
+        self.apply(&block, None)
+    }
+
+    fn revoke(&self, user: &str, database: &str) -> Result<Value, Failure> {
+        let name = self.name(user)?;
+        let db = self.name(database)?;
+        let scope = identifier(&escaped(db));
+        let login = account(name, HOST);
+        let grant = format!("GRANT SELECT ON {scope}.* TO {login};");
+        let revoke = format!("REVOKE ALL PRIVILEGES ON {scope}.* FROM {login};");
+        if !self.bare() {
+            return run(self.call, &format!("{grant}\n{revoke}"), None);
+        }
+        let mut block = self.on_pair(name, db);
+        block.then(grant).then(revoke);
+        self.apply(&block, None)
+    }
+
+    fn privileges(
+        &self,
+        user: &str,
+        database: &str,
+        privileges: Privileges,
+        hosts: &[String],
+    ) -> Result<Value, Failure> {
+        let name = self.name(user)?;
+        let db = self.name(database)?;
+        let hosts = self.addresses(Some(hosts))?;
+        let current = self.hosts_of(name)?;
+        let mut block = self.on_hosts(name, &current);
+        block
+            .refuse(
+                &self.journal.not_owned(DATABASE, db, ""),
+                NOT_OURS,
+                &self.not_ours(&format!("the database {db}")),
+            )
+            .refuse(
+                &self.journal.foreign_login(name),
+                NOT_OURS,
+                &format!("the login {name} shares its name with accounts or privileges the agent did not make"),
+            );
+        let added = hosts
+            .iter()
+            .filter(|host| !current.contains(host))
+            .cloned()
+            .collect::<Vec<_>>();
+        let removed = current
+            .iter()
+            .filter(|host| !hosts.contains(host))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !added.is_empty() {
+            Journal::copy_credentials(&mut block, name, &current);
+            for host in &added {
+                block
+                    .then(Journal::create_copy(name, host))
+                    .then(self.journal.claim(USER, name, host));
+            }
+        }
+        let scope = identifier(&escaped(db));
+        let granted = privileges.granted();
+        for host in &hosts {
+            let login = account(name, host);
+            block
+                .then(format!("GRANT SELECT ON {scope}.* TO {login};"))
+                .then(format!("REVOKE GRANT OPTION ON {scope}.* FROM {login};"))
+                .then(format!("REVOKE ALL PRIVILEGES ON {scope}.* FROM {login};"));
+            if !granted.is_empty() {
+                block.then(format!(
+                    "GRANT {} ON {scope}.* TO {login};",
+                    granted.join(", ")
+                ));
+            }
+        }
+        if !removed.is_empty() {
+            block
+                .then(format!("DROP USER IF EXISTS {};", accounts(name, &removed)))
+                .then(self.journal.release(USER, name, Some(&removed)));
+        }
+        self.apply(&block, None)
+    }
+
+    fn databases(&self) -> Result<Value, Failure> {
+        let output = self.read(&self.journal.databases_read())?;
+        let mut databases = Vec::new();
+        let mut unassigned = Vec::new();
+        for row in rows(&output, 3)? {
+            let name = unhex(&row[1])?;
+            let bytes = row[2].parse::<u64>().map_err(|_| unreadable())?;
+            match row[0].as_str() {
+                "unassigned" => unassigned.push(json!({ "name": name, "bytes": bytes })),
+                DATABASE => {
+                    databases.push(json!({ "name": name, "bytes": bytes, "present": true }));
+                }
+                "missing" => {
+                    databases.push(json!({ "name": name, "bytes": bytes, "present": false }));
+                }
+                _ => return Err(unreadable()),
+            }
+        }
+        Ok(json!({ "databases": databases, "unassigned": unassigned }))
+    }
+
+    fn users(&self) -> Result<Value, Failure> {
+        let output = self.read(&self.journal.users_read())?;
+        let mut users: Vec<(String, Vec<Value>)> = Vec::new();
+        for row in rows(&output, 3)? {
+            let name = unhex(&row[0])?;
+            let host = unhex(&row[1])?;
+            let present = match row[2].as_str() {
+                "1" => true,
+                "0" => false,
+                _ => return Err(unreadable()),
+            };
+            let entry = json!({ "host": host, "present": present });
+            match users.last_mut() {
+                Some((last, hosts)) if *last == name => hosts.push(entry),
+                _ => users.push((name, vec![entry])),
+            }
+        }
+        Ok(json!({
+            "users": users
+                .into_iter()
+                .map(|(name, hosts)| json!({ "name": name, "hosts": hosts }))
+                .collect::<Vec<_>>()
+        }))
+    }
+
+    fn hosts_of(&self, name: &str) -> Result<Vec<String>, Failure> {
+        let output = self.read(&self.journal.hosts_read(name))?;
+        let mut hosts = Vec::new();
+        for row in rows(&output, 1)? {
+            let host = unhex(&row[0])?;
+            if !address::valid(&host) {
+                return Err(Failure::new(
+                    ERROR_EXEC_FAILED,
+                    format!(
+                        "the journal holds the address {host} of the login {name}, which the agent does not accept"
+                    ),
+                ));
+            }
+            hosts.push(host);
+        }
+        if hosts.is_empty() {
+            return Err(Failure::policy(self.not_ours(&format!("the login {name}"))));
+        }
+        Ok(hosts)
+    }
+
+    fn on_hosts(&self, name: &str, hosts: &[String]) -> Block {
+        let mut block = Block::default();
+        block.refuse(
+            &self.journal.hosts_changed(name, hosts),
+            NOT_OURS,
+            &format!("the addresses of the login {name} changed while the agent read them"),
+        );
+        block
+    }
+
+    fn on_pair(&self, name: &str, db: &str) -> Block {
+        let mut block = Block::default();
+        block
+            .refuse(
+                &self.journal.not_owned(DATABASE, db, ""),
+                NOT_OURS,
+                &self.not_ours(&format!("the database {db}")),
+            )
+            .refuse(
+                &self.journal.not_owned(USER, name, HOST),
+                NOT_OURS,
+                &self.not_ours(&format!("the login {name}@{HOST}")),
+            );
+        block
+    }
+
+    fn apply(&self, block: &Block, secret: Option<&str>) -> Result<Value, Failure> {
+        feed(self.call, &self.journal.script(Some(block), &[]), secret)?;
+        Ok(json!({}))
+    }
+
+    fn read(&self, query: &str) -> Result<Output, Failure> {
+        feed(
+            self.call,
+            &self.journal.script(None, &[query.to_owned()]),
+            None,
+        )
+    }
+}
+
+fn accounts(name: &str, hosts: &[String]) -> String {
+    hosts
+        .iter()
+        .map(|host| account(name, host))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn rows(output: &Output, width: usize) -> Result<Vec<Vec<String>>, Failure> {
+    let text = process::stdout(output);
+    let mut rows = Vec::new();
+    let mut ended = false;
+    for line in text.lines() {
+        let mut fields = line.split('\t');
+        match fields.next() {
+            Some(ROW) if !ended => {
+                let row = fields.map(str::to_owned).collect::<Vec<_>>();
+                if row.len() != width {
+                    return Err(unreadable());
+                }
+                rows.push(row);
+            }
+            Some(END) if fields.next().is_none() => ended = true,
+            _ => {}
+        }
+    }
+    if ended { Ok(rows) } else { Err(unreadable()) }
+}
+
+fn unreadable() -> Failure {
+    Failure::new(
+        ERROR_EXEC_FAILED,
+        "the client answered in a form the agent does not read: the policy entry mariadb must print tab-separated rows, as --batch does",
+    )
+}
+
+fn unhex(value: &str) -> Result<String, Failure> {
+    if !value.len().is_multiple_of(2) {
+        return Err(unreadable());
+    }
+    let bytes = (0..value.len())
+        .step_by(2)
+        .map(|at| {
+            value
+                .get(at..at + 2)
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+        })
+        .collect::<Option<Vec<u8>>>()
+        .ok_or_else(unreadable)?;
+    String::from_utf8(bytes).map_err(|_| unreadable())
+}
+
+fn dumps_root(source: &Dest) -> Result<(), Failure> {
+    if source.root == DUMPS_ROOT {
+        Ok(())
+    } else {
+        Err(Failure::policy(format!(
+            "an import reads a dump of the root {DUMPS_ROOT}, not of {}",
+            source.root
+        )))
+    }
+}
+
 fn run(call: &Call<'_>, statement: &str, secret: Option<&str>) -> Result<Value, Failure> {
+    feed(call, &format!("{SESSION}\n{statement}\n"), secret)?;
+    Ok(json!({}))
+}
+
+fn feed(call: &Call<'_>, script: &str, secret: Option<&str>) -> Result<Output, Failure> {
     let (program, args) = client(call)?;
-    let script = format!("{SESSION}\n{statement}\n");
     process::feed(
         program,
         &args,
         script.as_bytes(),
         call.policy.timeout(CLIENT),
     )
-    .map_err(|failure| redact(failure, secret))?;
-    Ok(json!({}))
+    .map_err(|failure| redact(failure, secret))
 }
 
 fn dump(call: &Call<'_>, database: &str, dest: &Dest) -> Result<Value, Failure> {
@@ -151,12 +685,7 @@ fn dump(call: &Call<'_>, database: &str, dest: &Dest) -> Result<Value, Failure> 
 }
 
 fn import(call: &Call<'_>, database: &str, source: &Dest) -> Result<Value, Failure> {
-    if source.root != DUMPS_ROOT {
-        return Err(Failure::policy(format!(
-            "an import reads a dump of the root {DUMPS_ROOT}, not of {}",
-            source.root
-        )));
-    }
+    dumps_root(source)?;
     let (program, mut args) = client(call)?;
     let path = call.resolve(source)?;
     let mut file = OpenOptions::new()
@@ -215,20 +744,43 @@ fn valid_name(value: &str, prefix: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
-fn database_of(value: &str, prefix: &str) -> Result<String, Failure> {
-    Ok(identifier(name_of(value, prefix)?))
+fn bare_name_of<'a>(call: &Call<'_>, value: &'a str) -> Result<&'a str, Failure> {
+    if !valid_bare_name(value) {
+        return Err(Failure::policy(format!(
+            "the name {value} is not a database or database user name: 1 to {NAME_LIMIT} lowercase letters, digits, _ or -, not starting with -"
+        )));
+    }
+    if let Some(reserved) = RESERVED
+        .iter()
+        .find(|reserved| reserved.eq_ignore_ascii_case(value))
+    {
+        return Err(Failure::policy(format!(
+            "the name {value} is reserved: {reserved} belongs to the server or to the agent"
+        )));
+    }
+    if let Some((other, prefix)) = call
+        .policy
+        .user_prefixes()
+        .find(|(other, prefix)| *other != call.product_id && value.starts_with(prefix))
+    {
+        return Err(Failure::policy(format!(
+            "the name {value} starts with {prefix}, the prefix of the product {other}"
+        )));
+    }
+    Ok(value)
 }
 
-fn grant_scope(value: &str, prefix: &str) -> Result<String, Failure> {
-    Ok(identifier(&name_of(value, prefix)?.replace('_', "\\_")))
+fn valid_bare_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= NAME_LIMIT
+        && !value.starts_with('-')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
-fn account_of(value: &str, prefix: &str) -> Result<String, Failure> {
-    Ok(format!(
-        "{}@{}",
-        literal(name_of(value, prefix)?),
-        literal(HOST)
-    ))
+fn escaped(name: &str) -> String {
+    name.replace('_', "\\_")
 }
 
 fn password_of(value: &str) -> Result<String, Failure> {
@@ -264,17 +816,36 @@ fn literal(value: &str) -> String {
 }
 
 fn redact(failure: Failure, secret: Option<&str>) -> Failure {
-    let Some(secret) = secret else {
-        return failure;
-    };
-    let detail = failure
-        .detail
-        .lines()
-        .map(|line| line.split_once(" near ").map_or(line, |(head, _)| head))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .replace(&literal(secret), REDACTED)
-        .replace(secret, REDACTED);
+    let mut lines = Vec::new();
+    let mut echoed = false;
+    for line in failure.detail.lines() {
+        if line == ECHO {
+            echoed = !echoed;
+        } else if !echoed {
+            lines.push(match secret {
+                Some(_) => line.split_once(" near ").map_or(line, |(head, _)| head),
+                None => line,
+            });
+        }
+    }
+    let mut detail = lines.join("\n");
+    if let Some(secret) = secret {
+        detail = detail
+            .replace(&literal(secret), REDACTED)
+            .replace(secret, REDACTED);
+    }
+    for (state, key) in [(NOT_OURS, ERROR_POLICY), (TAKEN, ERROR_EXISTS)] {
+        let marker = format!("({state}) at line ");
+        if let Some(message) = detail
+            .lines()
+            .filter(|line| line.starts_with("ERROR "))
+            .find_map(|line| line.split_once(&marker))
+            .and_then(|(_, rest)| rest.split_once(": "))
+            .map(|(_, message)| message.to_owned())
+        {
+            return Failure::new(key, message);
+        }
+    }
     Failure::new(&failure.key, detail)
 }
 
@@ -282,8 +853,16 @@ fn redact(failure: Failure, secret: Option<&str>) -> Failure {
 mod fuzz;
 
 #[cfg(test)]
+mod live;
+
+#[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
+    use crate::policy::Policy;
+    use crate::protocol::ERROR_ARGS;
+    use crate::stub::write_tool;
 
     #[test]
     fn names_carry_the_prefix_and_only_the_characters_that_need_no_quoting() {
@@ -310,15 +889,12 @@ mod tests {
             literal("it's \"a\" \\ ;\n\r\0\u{1a}"),
             "'it\\'s \\\"a\\\" \\\\ ;\\n\\r\\0\\Z'"
         );
+        assert_eq!(account("hp_alice_app", HOST), "'hp_alice_app'@'localhost'");
         assert_eq!(
-            account_of("hp_alice_app", "hp_").unwrap(),
-            "'hp_alice_app'@'localhost'"
+            account("alice", "10.0.0.0/255.255.255.0"),
+            "'alice'@'10.0.0.0/255.255.255.0'"
         );
-        assert_eq!(database_of("hp_alice_wp", "hp_").unwrap(), "`hp_alice_wp`");
-        assert!(database_of("mysql", "hp_").is_err());
-        assert_eq!(grant_scope("hp_a_b_c", "hp_").unwrap(), "`hp\\_a\\_b\\_c`");
-        assert!(grant_scope("mysql", "hp_").is_err());
-        assert!(account_of("root", "hp_").is_err());
+        assert_eq!(identifier(&escaped("hp_a_b_c")), "`hp\\_a\\_b\\_c`");
     }
 
     #[test]
@@ -365,5 +941,502 @@ mod tests {
         );
         let kept = redact(Failure::new("host.error.exec_failed", "near 'x'"), None);
         assert_eq!(kept.detail, "near 'x'");
+    }
+
+    pub(super) const BARE: &str = "policy:\n  uid_range: { from: 100000, to: 100009 }\n  products:\n    panel: { user_prefix: hp_, names: bare }\n    demo: { user_prefix: kd_ }\n";
+
+    pub(super) fn policy(text: &str) -> Policy {
+        Policy::parse(text).unwrap()
+    }
+
+    pub(super) fn with_call<T>(
+        policy: &Policy,
+        product: &str,
+        body: impl FnOnce(&Call<'_>) -> T,
+    ) -> T {
+        let compiled = BTreeMap::new();
+        let call = Call {
+            policy,
+            admitted: 0,
+            templates: Path::new("/nonexistent"),
+            compiled: &compiled,
+            product: policy.product(product).unwrap(),
+            naming: policy.naming(product).unwrap(),
+            product_id: product,
+        };
+        body(&call)
+    }
+
+    struct Client {
+        dir: tempfile::TempDir,
+    }
+
+    impl Client {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().display().to_string();
+            write_tool(
+                &dir.path().join("mariadb"),
+                &format!(
+                    "#!/bin/sh\ninput=$(cat)\nprintf '=== %s\\n%s\\n' \"$*\" \"$input\" >> {root}/calls\nif [ -e {root}/fail ]; then cat {root}/fail >&2; rm -f {root}/fail; exit 1; fi\nif [ -e {root}/answer ]; then cat {root}/answer; fi\n"
+                ),
+            );
+            Self { dir }
+        }
+
+        fn policy(&self, products: &str) -> Policy {
+            policy(&format!(
+                "policy:\n  uid_range: {{ from: 100000, to: 100009 }}\n  exec_allow: [{{ mariadb: [{}, --batch] }}]\n  products:\n{products}",
+                self.dir.path().join("mariadb").display()
+            ))
+        }
+
+        fn answer(&self, rows: &[&str]) {
+            let mut text = String::from("k\th\n");
+            for row in rows {
+                text.push_str(&format!("{}\t{row}\n", journal::ROW));
+            }
+            text.push_str(&format!("{}\n", journal::END));
+            std::fs::write(self.dir.path().join("answer"), text).unwrap();
+        }
+
+        fn fail(&self, text: &str) {
+            std::fs::write(self.dir.path().join("fail"), text).unwrap();
+        }
+
+        fn calls(&self) -> Vec<String> {
+            std::fs::read_to_string(self.dir.path().join("calls"))
+                .unwrap_or_default()
+                .split("=== ")
+                .skip(1)
+                .map(str::to_owned)
+                .collect()
+        }
+    }
+
+    const PANEL_BARE: &str =
+        "    panel: { user_prefix: hp_, names: bare }\n    demo: { user_prefix: kd_ }\n";
+    const PANEL_STRICT: &str = "    panel: { user_prefix: hp_ }\n";
+
+    fn statement(value: Value) -> Statement {
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn hex(text: &str) -> String {
+        text.bytes().map(|b| format!("{b:02X}")).collect()
+    }
+
+    fn block_of(call: &str) -> &str {
+        let start = call.rfind("BEGIN NOT ATOMIC").unwrap();
+        &call[start..call[start..].find("END//").map(|end| start + end).unwrap()]
+    }
+
+    #[test]
+    fn a_bare_name_takes_the_characters_that_need_no_quoting_and_no_name_of_the_server() {
+        let policy = policy(BARE);
+        with_call(&policy, "panel", |call| {
+            for name in [
+                "shop",
+                "a",
+                "1st",
+                "_x",
+                "hp_old_wp",
+                "my-site_2",
+                &"a".repeat(64),
+            ] {
+                assert!(bare_name_of(call, name).is_ok(), "{name}");
+            }
+            for name in [
+                "",
+                "-x",
+                "--force",
+                "Shop",
+                "a.b",
+                "a b",
+                "a`b",
+                "a'b",
+                &"a".repeat(65),
+                "mysql",
+                "information_schema",
+                "performance_schema",
+                "sys",
+                "keel_agent",
+                "root",
+                "debian-sys-maint",
+                "public",
+                "kd_site",
+            ] {
+                assert!(bare_name_of(call, name).is_err(), "{name}");
+            }
+        });
+    }
+
+    #[test]
+    fn the_three_flags_grant_their_own_privileges_and_together_their_union() {
+        let all = [READ.as_slice(), &WRITE, &CHANGE].concat();
+        for bits in 0..8u8 {
+            let privileges = Privileges {
+                read: bits & 1 != 0,
+                write: bits & 2 != 0,
+                change: bits & 4 != 0,
+            };
+            let expected = all
+                .iter()
+                .copied()
+                .filter(|p| {
+                    (privileges.read && READ.contains(p))
+                        || (privileges.write && WRITE.contains(p))
+                        || (privileges.change && CHANGE.contains(p))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(privileges.granted(), expected, "{privileges:?}");
+        }
+        assert!(
+            Privileges {
+                read: false,
+                write: false,
+                change: false
+            }
+            .granted()
+            .is_empty()
+        );
+        assert!(!all.contains(&"GRANT OPTION") && !all.contains(&"ALL PRIVILEGES"));
+    }
+
+    #[test]
+    fn our_refusals_inside_the_server_answer_policy_and_exists_without_the_echoed_script() {
+        let echoed = "--------------\nBEGIN NOT ATOMIC\nALTER USER 'a'@'localhost' IDENTIFIED BY 'it\\'s';\nEND\n--------------\n\nERROR 1644 (KA001) at line 9: the login a is not one the agent made for the product panel";
+        let refused = redact(Failure::new(ERROR_EXEC_FAILED, echoed), Some("it's"));
+        assert_eq!(refused.key, ERROR_POLICY);
+        assert_eq!(
+            refused.detail,
+            "the login a is not one the agent made for the product panel"
+        );
+        let taken = redact(
+            Failure::new(
+                ERROR_EXEC_FAILED,
+                "ERROR 1644 (KA002) at line 7: the database shop exists",
+            ),
+            None,
+        );
+        assert_eq!(
+            (taken.key.as_str(), taken.detail.as_str()),
+            (ERROR_EXISTS, "the database shop exists")
+        );
+        let other = redact(
+            Failure::new(
+                ERROR_EXEC_FAILED,
+                "--------------\nCREATE USER 'a'@'localhost' IDENTIFIED BY 'it\\'s'\n--------------\nERROR 1396 (HY000) at line 3: Operation CREATE USER failed",
+            ),
+            Some("it's"),
+        );
+        assert_eq!(other.key, ERROR_EXEC_FAILED);
+        assert_eq!(
+            other.detail,
+            "ERROR 1396 (HY000) at line 3: Operation CREATE USER failed"
+        );
+    }
+
+    #[test]
+    fn a_strict_section_sends_the_statements_it_sent_before_and_journals_creates_and_drops() {
+        let client = Client::new();
+        let policy = client.policy(PANEL_STRICT);
+        with_call(&policy, "panel", |call| {
+            for args in [
+                json!({ "statement": "user.password", "user": "hp_a_app", "password": "pw" }),
+                json!({ "statement": "user.lock", "user": "hp_a_app" }),
+                json!({ "statement": "user.unlock", "user": "hp_a_app" }),
+                json!({ "statement": "grant", "user": "hp_a_app", "database": "hp_a_wp" }),
+                json!({ "statement": "revoke", "user": "hp_a_app", "database": "hp_a_wp" }),
+            ] {
+                exec(call, statement(args)).unwrap();
+            }
+            let calls = client.calls();
+            let old = [
+                "ALTER USER 'hp_a_app'@'localhost' IDENTIFIED BY 'pw';",
+                "ALTER USER 'hp_a_app'@'localhost' ACCOUNT LOCK;",
+                "ALTER USER 'hp_a_app'@'localhost' ACCOUNT UNLOCK;",
+                "GRANT ALL PRIVILEGES ON `hp\\_a\\_wp`.* TO 'hp_a_app'@'localhost';",
+                "GRANT SELECT ON `hp\\_a\\_wp`.* TO 'hp_a_app'@'localhost';\nREVOKE ALL PRIVILEGES ON `hp\\_a\\_wp`.* FROM 'hp_a_app'@'localhost';",
+            ];
+            assert_eq!(calls.len(), old.len());
+            for (call, statement) in calls.iter().zip(old) {
+                assert_eq!(
+                    call,
+                    &format!(
+                        "--batch --sandbox --default-character-set=utf8mb4\n{SESSION}\n{statement}\n"
+                    )
+                );
+            }
+            for (args, line, journal) in [
+                (
+                    json!({ "statement": "database.create", "database": "hp_a_wp" }),
+                    "CREATE DATABASE `hp_a_wp` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
+                    "REPLACE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) VALUES ('database', 'hp_a_wp', '', 'panel');",
+                ),
+                (
+                    json!({ "statement": "user.create", "user": "hp_a_app", "password": "pw" }),
+                    "CREATE USER 'hp_a_app'@'localhost' IDENTIFIED BY 'pw';",
+                    "REPLACE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) VALUES ('user', 'hp_a_app', 'localhost', 'panel');",
+                ),
+                (
+                    json!({ "statement": "user.drop", "user": "hp_a_app" }),
+                    "DROP USER IF EXISTS 'hp_a_app'@'localhost';",
+                    "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'user' AND `name` = 'hp_a_app' AND `host` IN ('localhost');",
+                ),
+                (
+                    json!({ "statement": "database.drop", "database": "hp_a_wp" }),
+                    "DROP DATABASE IF EXISTS `hp_a_wp`;",
+                    "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'hp_a_wp';",
+                ),
+            ] {
+                exec(call, statement(args)).unwrap();
+                let calls = client.calls();
+                let sent = calls.last().unwrap();
+                assert!(sent.contains("INSERT INTO `keel_agent`.`seeded` (`product`, `prefix`) VALUES ('panel', 'hp_');"), "{sent}");
+                assert!(sent.contains("LIKE 'hp\\\\__%'"), "{sent}");
+                assert_eq!(
+                    block_of(sent),
+                    format!("BEGIN NOT ATOMIC\n{line}\n{journal}\n")
+                );
+            }
+            let before = client.calls().len();
+            for args in [
+                json!({ "statement": "user.create", "user": "hp_a_app", "password": "pw", "hosts": ["%"] }),
+                json!({ "statement": "user.create", "user": "hp_a_app", "password": "pw", "hosts": ["localhost", "10.0.0.7"] }),
+                json!({ "statement": "privileges.set", "user": "hp_a_app", "database": "hp_a_wp", "read": true, "write": false, "change": false, "hosts": ["%"] }),
+                json!({ "statement": "database.create", "database": "shop" }),
+            ] {
+                let refused = exec(call, statement(args.clone())).unwrap_err();
+                assert_eq!(refused.key, ERROR_POLICY, "{args}");
+            }
+            assert_eq!(client.calls().len(), before);
+        });
+    }
+
+    #[test]
+    fn a_bare_name_the_rules_refuse_reaches_no_client() {
+        let client = Client::new();
+        let policy = client.policy(PANEL_BARE);
+        with_call(&policy, "panel", |call| {
+            for (args, key) in [
+                (
+                    json!({ "statement": "database.create", "database": "mysql" }),
+                    ERROR_POLICY,
+                ),
+                (
+                    json!({ "statement": "database.create", "database": "KEEL_AGENT" }),
+                    ERROR_POLICY,
+                ),
+                (
+                    json!({ "statement": "database.drop", "database": "-x" }),
+                    ERROR_POLICY,
+                ),
+                (
+                    json!({ "statement": "user.create", "user": "public", "password": "pw" }),
+                    ERROR_POLICY,
+                ),
+                (
+                    json!({ "statement": "user.create", "user": "kd_x", "password": "pw" }),
+                    ERROR_POLICY,
+                ),
+                (
+                    json!({ "statement": "user.create", "user": "alice", "password": "pw", "hosts": ["10.0.0.%"] }),
+                    ERROR_ARGS,
+                ),
+                (
+                    json!({ "statement": "user.create", "user": "alice", "password": "pw", "hosts": [] }),
+                    ERROR_ARGS,
+                ),
+                (
+                    json!({ "statement": "privileges.set", "user": "alice", "database": "shop", "read": true, "write": false, "change": false, "hosts": ["localhost", "localhost"] }),
+                    ERROR_ARGS,
+                ),
+                (
+                    json!({ "statement": "dump", "database": "root", "dest": { "root": "dumps", "name": "x.sql" } }),
+                    ERROR_POLICY,
+                ),
+                (
+                    json!({ "statement": "import", "database": "shop", "source": { "root": "notes", "name": "x.sql" } }),
+                    ERROR_POLICY,
+                ),
+            ] {
+                let refused = exec(call, statement(args.clone())).unwrap_err();
+                assert_eq!(refused.key, key, "{args}");
+            }
+            assert!(client.calls().is_empty(), "{:?}", client.calls());
+        });
+    }
+
+    #[test]
+    fn a_bare_statement_checks_the_journal_in_the_same_block_before_it_acts() {
+        let client = Client::new();
+        let policy = client.policy(PANEL_BARE);
+        with_call(&policy, "panel", |call| {
+            exec(
+                call,
+                statement(json!({ "statement": "database.drop", "database": "shop" })),
+            )
+            .unwrap();
+            exec(
+                call,
+                statement(json!({ "statement": "grant", "user": "alice", "database": "shop" })),
+            )
+            .unwrap();
+            exec(
+                call,
+                statement(json!({ "statement": "database.create", "database": "shop" })),
+            )
+            .unwrap();
+            exec(call, statement(json!({ "statement": "user.create", "user": "alice", "password": "pw", "hosts": ["localhost", "%"] }))).unwrap();
+            let calls = client.calls();
+            assert_eq!(calls.len(), 4);
+            let drop = block_of(&calls[0]);
+            let check = drop.find("IF NOT EXISTS (SELECT 1 FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'shop' AND `host` = '' AND `product` = 'panel') THEN SIGNAL SQLSTATE 'KA001'").unwrap();
+            assert!(check < drop.find("DROP DATABASE IF EXISTS `shop`;").unwrap());
+            assert!(drop.contains("REVOKE ALL PRIVILEGES ON `shop`.* FROM "));
+            let grant = block_of(&calls[1]);
+            let action = grant
+                .find("GRANT ALL PRIVILEGES ON `shop`.* TO 'alice'@'localhost';")
+                .unwrap();
+            for check in [
+                "`kind` = 'database' AND `name` = 'shop'",
+                "`kind` = 'user' AND `name` = 'alice' AND `host` = 'localhost'",
+                "FROM `mysql`.`global_priv` x WHERE x.`User` = 'alice' AND NOT EXISTS",
+            ] {
+                assert!(grant.find(check).unwrap() < action, "{check}");
+            }
+            let create = block_of(&calls[2]);
+            assert!(
+                create.find("SIGNAL SQLSTATE 'KA002'").unwrap()
+                    < create.find("CREATE DATABASE `shop`").unwrap()
+            );
+            assert!(create.contains("WHERE 'shop' LIKE x.`Db`"));
+            assert!(!create.contains("IF NOT EXISTS `shop`"));
+            let user = block_of(&calls[3]);
+            assert!(user.contains("CREATE USER 'alice'@'localhost' IDENTIFIED BY 'pw', 'alice'@'%' IDENTIFIED BY 'pw';"));
+            assert!(user.contains("VALUES ('user', 'alice', '%', 'panel');"));
+            assert!(
+                user.find("SIGNAL SQLSTATE 'KA002'").unwrap() < user.find("CREATE USER").unwrap()
+            );
+        });
+    }
+
+    #[test]
+    fn a_login_statement_reads_its_addresses_and_acts_only_if_the_journal_still_holds_them() {
+        let client = Client::new();
+        let policy = client.policy(PANEL_BARE);
+        with_call(&policy, "panel", |call| {
+            client.answer(&[&hex("10.0.0.7"), &hex("localhost")]);
+            exec(
+                call,
+                statement(
+                    json!({ "statement": "user.password", "user": "alice", "password": "it's" }),
+                ),
+            )
+            .unwrap();
+            exec(call, statement(json!({ "statement": "privileges.set", "user": "alice", "database": "shop", "read": true, "write": true, "change": false, "hosts": ["localhost", "%"] }))).unwrap();
+            let calls = client.calls();
+            assert_eq!(calls.len(), 4);
+            assert!(calls[0].contains("SELECT 'keel-row' AS `k`, HEX(`host`) AS `h` FROM `keel_agent`.`owned` WHERE `kind` = 'user' AND `name` = 'alice' AND `product` = 'panel'"));
+            let password = block_of(&calls[1]);
+            assert!(password.find("<> 2 OR").unwrap() < password.find("ALTER USER").unwrap());
+            assert!(password.contains("ALTER USER 'alice'@'10.0.0.7' IDENTIFIED BY 'it\\'s', 'alice'@'localhost' IDENTIFIED BY 'it\\'s';"));
+            let set = block_of(&calls[3]);
+            let first = [
+                "`host` IN ('10.0.0.7', 'localhost')",
+                "`kind` = 'database' AND `name` = 'shop'",
+                "x.`User` = 'alice' AND NOT EXISTS",
+            ]
+            .iter()
+            .map(|check| set.find(check).unwrap())
+            .max()
+            .unwrap();
+            assert!(first < set.find("EXECUTE IMMEDIATE CONCAT('CREATE USER ', QUOTE('alice'), '@', QUOTE('%')").unwrap());
+            assert!(!set.contains("QUOTE('localhost'), ' IDENTIFIED VIA"));
+            assert!(set.contains("REVOKE GRANT OPTION ON `shop`.* FROM 'alice'@'%';"));
+            assert!(set.contains("GRANT SELECT, SHOW VIEW, INSERT, UPDATE, DELETE, LOCK TABLES, CREATE TEMPORARY TABLES, EXECUTE ON `shop`.* TO 'alice'@'localhost';"));
+            assert!(set.contains("DROP USER IF EXISTS 'alice'@'10.0.0.7';"));
+            assert!(set.contains("AND `host` IN ('10.0.0.7');"));
+            assert!(set.find("DROP USER").unwrap() > set.rfind("GRANT SELECT, SHOW VIEW").unwrap());
+            client.answer(&[]);
+            let refused = exec(
+                call,
+                statement(json!({ "statement": "user.lock", "user": "bob" })),
+            )
+            .unwrap_err();
+            assert_eq!(refused.key, ERROR_POLICY);
+            assert_eq!(client.calls().len(), 5);
+            std::fs::remove_file(client.dir.path().join("answer")).unwrap();
+            let unread = exec(
+                call,
+                statement(json!({ "statement": "user.lock", "user": "bob" })),
+            )
+            .unwrap_err();
+            assert_eq!(unread.key, ERROR_EXEC_FAILED);
+        });
+    }
+
+    #[test]
+    fn a_password_never_leaves_in_a_failure_of_a_bare_statement() {
+        let client = Client::new();
+        let policy = client.policy(PANEL_BARE);
+        with_call(&policy, "panel", |call| {
+            client.fail("--------------\nCREATE USER 'alice'@'localhost' IDENTIFIED BY 'se\\'cret'\n--------------\nERROR 1396 (HY000) at line 9: Operation CREATE USER failed for 'alice'@'localhost' near 'se\\'cret'");
+            let failed = exec(
+                call,
+                statement(
+                    json!({ "statement": "user.create", "user": "alice", "password": "se'cret" }),
+                ),
+            )
+            .unwrap_err();
+            assert_eq!(failed.key, ERROR_EXEC_FAILED);
+            assert!(!failed.detail.contains("cret"), "{}", failed.detail);
+            let sent = client.calls().concat();
+            assert!(!sent.lines().next().unwrap().contains("cret"));
+        });
+    }
+
+    #[test]
+    fn the_lists_read_hex_rows_and_end_on_the_marker() {
+        let client = Client::new();
+        let policy = client.policy(PANEL_BARE);
+        with_call(&policy, "panel", |call| {
+            client.answer(&[
+                &format!("database\t{}\t2048", hex("shop")),
+                &format!("missing\t{}\t0", hex("gone")),
+                &format!("unassigned\t{}\t10", hex("Legacy DB")),
+            ]);
+            let listed = exec(call, statement(json!({ "statement": "database.list" }))).unwrap();
+            assert_eq!(
+                listed,
+                json!({
+                    "databases": [
+                        { "name": "shop", "bytes": 2048, "present": true },
+                        { "name": "gone", "bytes": 0, "present": false }
+                    ],
+                    "unassigned": [{ "name": "Legacy DB", "bytes": 10 }]
+                })
+            );
+            let sent = client.calls().concat();
+            assert!(sent.contains("LOWER(s.`SCHEMA_NAME`) NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys', 'keel_agent', 'root', 'mariadb.sys', 'debian-sys-maint', 'public')"));
+            client.answer(&[
+                &format!("{}\t{}\t1", hex("alice"), hex("%")),
+                &format!("{}\t{}\t0", hex("alice"), hex("localhost")),
+                &format!("{}\t{}\t1", hex("bob"), hex("localhost")),
+            ]);
+            let listed = exec(call, statement(json!({ "statement": "user.list" }))).unwrap();
+            assert_eq!(
+                listed,
+                json!({ "users": [
+                    { "name": "alice", "hosts": [{ "host": "%", "present": true }, { "host": "localhost", "present": false }] },
+                    { "name": "bob", "hosts": [{ "host": "localhost", "present": true }] }
+                ] })
+            );
+            client.answer(&[&format!("{}\tzz\t1", hex("alice"))]);
+            assert!(exec(call, statement(json!({ "statement": "user.list" }))).is_err());
+            client.answer(&[&format!("{}\t1", hex("alice"))]);
+            assert!(exec(call, statement(json!({ "statement": "user.list" }))).is_err());
+        });
     }
 }

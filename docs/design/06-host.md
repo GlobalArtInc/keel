@@ -210,7 +210,7 @@ and a policy that constrains it. There is no "run this command" operation with f
 | `host.exec` | run an external binary | only entries of `exec_allow`: a name runs without arguments, `name: [binary, arguments…]` with exactly that vector; with a `dest` the output goes into a fresh file of a root, created with `O_EXCL` and `O_NOFOLLOW`, owned by the calling uid with mode `0600` |
 | `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits |
 | `host.plugin.*` | the process of a plugin: `account`, `spawn` and `stop`, built-in operations under the `plugins` section of the policy, sent by the kernel with the product `plugin` and the installation as actor | `account` creates `kp_<id>` (the `user_prefix` of `plugins` and the plugin id) through the code of `host.user.create`, uid and gid inside `uid_range`, home `/nonexistent`, shell `nologin`, and answers the existing account when it is there; `spawn` takes the plugin id and the run command, at most 64 arguments of at most 4096 bytes without a NUL, resolves its first word as a relative path canonicalised inside `<root>/<id>` to a regular file (an absolute path, a parent or a link leaving the directory answering `host.error.policy`), and starts `keel agent-exec --uid <uid> --policy <file> -- <program> <arguments>` from the tool `keel`, with a cleared environment, `/` as its working directory and a process group of its own; one end of a socket pair is the process's stdin and stdout, the other travels back with the answer `{ pid }` as `SCM_RIGHTS`, and when that answer cannot be sent the agent stops the process at once; its stderr is read by the agent (see "Audit"); at most 16 running and 16 ended processes are kept per plugin; `stop` sends `SIGKILL` to the process group of one pid or of every process of the plugin and answers how many were running and, for one pid, the exit code; a stop without a pid also runs `kill -s KILL -- -1` from the tool `kill` as the account through `agent-exec`, so a process that left its group ends too, and answers `host.error.exec_failed` with the output when that run exits non-zero for any reason other than `No such process` (nothing was left to kill); when the leader of a group ends, the agent kills what is left of the group while the ended leader still holds the pid (`waitid` with `WNOWAIT` and `WNOHANG` on Linux, checked again on every `SIGCHLD` and once a second, so a running process holds no thread) and reaps it afterwards, so the signal never reaches a group that reuses the pid; stopping the agent kills every plugin process |
-| `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `user.create`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `grant`, `revoke`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'localhost'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script drops `NO_BACKSLASH_ESCAPES`, sent on stdin and redacted from a failure; the client always runs with `--sandbox` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed |
+| `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `database.list`, `user.create`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `user.list`, `grant`, `revoke`, `privileges.set`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, or by the rules of "MariaDB names and the journal" under `names: bare`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'host'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script drops `NO_BACKSLASH_ESCAPES`, sent on stdin and redacted from a failure, which also drops the statement the client echoes; the client always runs with `--sandbox` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed; the agent keeps the journal `keel_agent.owned` of what it made in both modes and, under `names: bare`, acts only on what the journal names |
 
 ### Resource identifiers instead of paths
 
@@ -326,7 +326,8 @@ installer keeps an `agent.yaml` it finds, so an installation that predates the k
 after an update, and a broader root policy needs a line written by the administrator and a restart
 of the privileged unit. The release ships `names: bare`, `home_roots: [www]` and
 `home_group: www-data` for `panel`, with
-`user_prefix: hp_` kept for the MariaDB names, which stay under the prefix in both modes.
+`user_prefix: hp_` kept as the prefix of the names made before, which the MariaDB journal takes in
+once (see "MariaDB names and the journal").
 
 Under `names: bare` an account name is what the customer typed: a lowercase letter followed by at
 most 31 lowercase letters, digits, `_` or `-`, and the section needs a `uid_range` that starts at
@@ -420,6 +421,111 @@ the mode of the home as they are.
 
 `host.policy.get` lets a product learn how its section names accounts before it sends a name, and
 `host.user.check` lets a form refuse a name before the transaction that records it; both only read.
+
+### MariaDB names and the journal
+
+The agent tells its own databases and logins from the others by a journal on the same server:
+`keel_agent.owned (kind, name, host, product, created_at)`, one row per database (`kind` is
+`database`, `host` empty) and one per address of a login (`kind` is `user`), and
+`keel_agent.seeded (product, prefix, seeded_at)`. Both are InnoDB tables the agent creates with
+`IF NOT EXISTS` at the head of every script that reads or writes them, and writes only with the
+fixed statements of `mariadb.exec`, as root over the socket. `keel_agent` is a reserved name and a
+login of a product holds privileges only on its own databases, each named exactly, so a client
+neither sees the journal nor writes it.
+
+The journal is seeded once per product. While `keel_agent.seeded` has no row for the product, the
+script inserts in one transaction the databases and the accounts `'<name>'@'localhost'` whose names
+pass the strict rule under that product's `user_prefix`, then the row; a failure inside rolls the
+whole transaction back, so the journal is untouched or complete, and the row makes every later
+script skip the seed. A database an administrator makes later under the prefix stays out of the
+journal. The mark lives with the data: a server restored from a copy without `keel_agent` is seeded
+again from what it holds then.
+
+A strict section sends every statement it sent before unchanged. `database.create`,
+`database.drop`, `user.create` and `user.drop` also write or delete their row inside the same
+compound statement, so a later switch to `names: bare` loses nothing; the other statements do not
+touch the journal. `privileges.set` and the lists read the journal in both modes, and a strict
+section takes the address `localhost` alone. A section switched back from `names: bare` to strict
+acts on `'<name>'@'localhost'` alone again; its other addresses stay in the journal and in
+`user.list` for the administrator.
+
+Under `names: bare` a database or login name is 1 to 64 bytes of `[a-z0-9_-]`, does not start with
+`-`, since a database name is also an argument of `mariadb-dump` and of the client, is none of
+`mysql`, `information_schema`, `performance_schema`, `sys`, `keel_agent`, `root`, `mariadb.sys`,
+`debian-sys-maint` and `PUBLIC`, compared without case, and does not start with the `user_prefix`
+of another product. `database.create` and `user.create` run `CREATE DATABASE` and `CREATE USER`
+without `IF NOT EXISTS` and answer `host.error.exists` for a database of that name or any account
+or role of that user name; they answer `host.error.policy` when privileges of the server already
+name it — a row of `mysql.db` whose pattern matches the database name or rows of `tables_priv`,
+`columns_priv` or `procs_priv` for it, and for a login rows of `db`, `tables_priv`,
+`columns_priv`, `procs_priv`, `proxies_priv` or `roles_mapping` for its user name — since MariaDB
+keeps the grants of a database after `DROP DATABASE` and finds database privileges by user name and
+client host, not by account, so such a row would hand the new object to someone else. Every other
+statement needs the rows of the same product: the database for `database.drop`, `grant`,
+`revoke`, `privileges.set`, `dump` and `import`, the login for `user.*`, `grant`, `revoke` and
+`privileges.set`. `grant` and `revoke` act on `'<name>'@'localhost'` as before and need that row;
+`grant` and `privileges.set` also refuse a login whose user name has an account or privileges at an
+address the journal does not hold for the product. A name the journal does not hold answers
+`host.error.policy` whatever it is.
+
+The check and the action are one compound statement, `BEGIN NOT ATOMIC ... END`, in one run of the
+client: a failed check raises `SQLSTATE 'KA001'` (`host.error.policy`) or `'KA002'`
+(`host.error.exists`), which ends the statement before anything changes, even under `--force`, and
+the answer carries the reason without the script the client echoes on a failure. A statement over
+every address of a login reads the addresses first, and its block checks that the journal still
+holds exactly those before it acts. `dump` and `import` check in one run and start `mariadb-dump`
+or the client in the next. Between two runs the agent's lock, which serialises every operation, and
+a journal only the agent writes leave nothing that can change the answer. Inside a block an object
+is made before its row and dropped before its row is deleted, so a stop of the server in between
+leaves at worst an object without a row or a row without an object, never a row for something the
+agent did not make. `database.drop` first revokes what the logins of the product's journal hold on
+the database, then drops it; grants other accounts hold on it stay, and a later create of that name is
+refused until the administrator removes them. Every script that reads or writes the journal sets
+`NO_AUTO_CREATE_USER`, so none of its `GRANT` statements makes an account.
+
+`privileges.set { user, database, read, write, change, hosts }` describes the end state of a login on
+one database: `read` grants `SELECT` and `SHOW VIEW`; `write` grants `INSERT`, `UPDATE`, `DELETE`,
+`LOCK TABLES`, `CREATE TEMPORARY TABLES` and `EXECUTE`; `change` grants `CREATE`, `ALTER`, `DROP`,
+`INDEX`, `REFERENCES`, `CREATE VIEW`, `CREATE ROUTINE`, `ALTER ROUTINE`, `EVENT` and `TRIGGER`; each
+on `` `db`.* `` with underscores escaped, at every address in `hosts`. The block first takes every
+privilege on that database away, `GRANT OPTION` given by hand included, then grants the flags, so a
+cleared flag removes its privileges and no flag leaves none. `hosts` is the address set of the
+login, 1 to 32 addresses each named once: an address it did not have gets an account with the
+password hash, the method and the lock of an existing address, copied inside the server for
+`mysql_native_password` and `ed25519` (another method or a chain of methods is refused), and an
+address left out loses its account. A new address holds privileges only on the database of the
+call; the panel sets the others for each of its databases. `user.create` takes `hosts` as well,
+`localhost` without it, and `user.password`, `user.lock`, `user.unlock` and `user.drop` act on
+every address of the journal.
+
+An address is `localhost`, `%`, an IPv4 or IPv6 address in the canonical form MariaDB prints for a
+client, an IPv4 network as `address/netmask` with a contiguous mask and no host bits, or a
+lowercase host name, and never carries `_` or `%` inside, which MariaDB reads as patterns. MariaDB
+11.8 reads neither the prefix form `10.0.0.0/24` nor a netmask for IPv6: such an account never
+matches. MariaDB sorts the accounts by host, the most specific first — a literal name or address,
+then patterns, `%` last — and for one host a named user before the anonymous one, and authenticates
+a connection as the first account that matches. An anonymous account such as `''@'localhost'`
+therefore takes a connection from `localhost` before `'alice'@'%'`: alice's password fails there,
+and an empty one signs in as the anonymous account with that account's privileges. `%` never
+widens anyone's access to the databases of a login; where an anonymous account exists it can only
+keep the login from signing in, and the administrator removes the anonymous account. The agent
+never names the anonymous user, and each database privilege names one database exactly.
+
+`database.list` answers `{ databases: [{ name, bytes, present }], unassigned: [{ name, bytes }] }`
+from one query under `max_statement_time` of 10 seconds: the databases of the product's journal
+with `data_length + index_length` summed over their tables, `present: false` for a row whose
+database is gone, and the databases no row of any product names, without the reserved ones. No
+statement acts on an unassigned database. `user.list` answers `{ users: [{ name, hosts: [{ host,
+present }] }] }`. Names travel as hexadecimal in the client's output, so no name of the server can
+forge a row.
+
+An orphan is an object a stop of the server left without its row between `CREATE` and the row. An
+orphan database shows among the unassigned ones; an orphan login makes a create of its name answer
+`host.error.exists`. The agent reaches neither: the administrator drops it, or gives it to the
+product with `INSERT INTO keel_agent.owned (kind, name, host, product) VALUES ('database',
+'<name>', '', '<product>')`, for a login one row `('user', '<name>', '<host>', '<product>')` per
+address. A row whose object is gone shows as `present: false` and gives way to the next create of
+that name.
 
 ### What `panel` places on the host
 

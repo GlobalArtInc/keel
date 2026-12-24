@@ -554,33 +554,89 @@ fn mariadb_exec_runs_a_fixed_statement_with_quoted_names_and_dumps_into_a_root()
     assert!(line.contains("op=mariadb.exec"), "{line}");
     assert!(line.contains("outcome=ok"), "{line}");
     let client = "mariadb|--batch|--sandbox|--default-character-set=utf8mb4|";
-    assert_eq!(
-        site.calls(),
-        [
-            client,
-            SESSION,
-            "CREATE DATABASE `kd_site_wp` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
-            client,
-            SESSION,
-            "CREATE USER 'kd_site_app'@'localhost' IDENTIFIED BY 'it\\'s \\\\ ok';",
-            client,
-            SESSION,
-            "GRANT ALL PRIVILEGES ON `kd\\_site\\_wp`.* TO 'kd_site_app'@'localhost';",
-            client,
-            SESSION,
-            "GRANT SELECT ON `kd\\_site\\_wp`.* TO 'kd_site_app'@'localhost';",
-            "REVOKE ALL PRIVILEGES ON `kd\\_site\\_wp`.* FROM 'kd_site_app'@'localhost';",
-            client,
-            SESSION,
-            "ALTER USER 'kd_site_app'@'localhost' ACCOUNT LOCK;",
-            client,
-            SESSION,
-            "DROP USER IF EXISTS 'kd_site_app'@'localhost';",
-            client,
-            SESSION,
-            "DROP DATABASE IF EXISTS `kd_site_wp`;",
-        ]
+    let calls = site.calls();
+    let invocations = calls
+        .split(|line| line == client)
+        .skip(1)
+        .collect::<Vec<_>>();
+    assert_eq!(calls.first().map(String::as_str), Some(client));
+    assert_eq!(invocations.len(), 7, "{calls:?}");
+    for (sent, statement) in [
+        (
+            invocations[2],
+            &["GRANT ALL PRIVILEGES ON `kd\\_site\\_wp`.* TO 'kd_site_app'@'localhost';"][..],
+        ),
+        (
+            invocations[3],
+            &[
+                "GRANT SELECT ON `kd\\_site\\_wp`.* TO 'kd_site_app'@'localhost';",
+                "REVOKE ALL PRIVILEGES ON `kd\\_site\\_wp`.* FROM 'kd_site_app'@'localhost';",
+            ],
+        ),
+        (
+            invocations[4],
+            &["ALTER USER 'kd_site_app'@'localhost' ACCOUNT LOCK;"],
+        ),
+    ] {
+        assert_eq!(sent[0], SESSION);
+        assert_eq!(&sent[1..], statement);
+    }
+    let header = invocations[0]
+        .iter()
+        .position(|line| line == "BEGIN NOT ATOMIC")
+        .map(|seed| &invocations[0][..seed])
+        .expect("the seed block");
+    assert_eq!(header[0], SESSION);
+    assert!(
+        header
+            .iter()
+            .any(|line| line.contains("CREATE TABLE IF NOT EXISTS `keel_agent`.`owned`"))
     );
+    for (sent, statement, journal) in [
+        (
+            invocations[0],
+            "CREATE DATABASE `kd_site_wp` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
+            "REPLACE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) VALUES ('database', 'kd_site_wp', '', 'demo');",
+        ),
+        (
+            invocations[1],
+            "CREATE USER 'kd_site_app'@'localhost' IDENTIFIED BY 'it\\'s \\\\ ok';",
+            "REPLACE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) VALUES ('user', 'kd_site_app', 'localhost', 'demo');",
+        ),
+        (
+            invocations[5],
+            "DROP USER IF EXISTS 'kd_site_app'@'localhost';",
+            "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'user' AND `name` = 'kd_site_app' AND `host` IN ('localhost');",
+        ),
+        (
+            invocations[6],
+            "DROP DATABASE IF EXISTS `kd_site_wp`;",
+            "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'kd_site_wp';",
+        ),
+    ] {
+        assert_eq!(&sent[..header.len()], header);
+        let seed = &sent[header.len()..];
+        let block = seed
+            .iter()
+            .rposition(|line| line == "BEGIN NOT ATOMIC")
+            .map(|at| &seed[at..])
+            .expect("the block of the statement");
+        assert_eq!(
+            block,
+            [
+                "BEGIN NOT ATOMIC",
+                statement,
+                journal,
+                "END//",
+                "DELIMITER ;"
+            ]
+        );
+        assert!(
+            seed.iter()
+                .any(|line| line.contains("VALUES ('demo', 'kd_');")),
+            "{seed:?}"
+        );
+    }
 
     let before = site.calls().len();
     for (product, args, key) in [
