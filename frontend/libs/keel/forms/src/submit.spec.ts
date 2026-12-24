@@ -21,7 +21,7 @@ import {
   type Saved,
 } from '@globalart/keel/forms';
 import type { Descriptor, Envelope } from '@globalart/keel/meta';
-import { KeelMockClient } from '@globalart/keel/testing';
+import { KeelMockClient, errorEnvelope } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import { throwError } from 'rxjs';
 
@@ -123,30 +123,37 @@ describe('submit', () => {
 
   it('a submit posts one Idempotency-Key and a 422 answer maps and leaves the key for the retry', async () => {
     const client = new KeelMockClient({
-      answers: { 'dns.zone.edit': [ENVELOPE_422, ENVELOPE_200, ENVELOPE_200] },
+      answers: {
+        'dns.zone.edit': [ENVELOPE_422, ENVELOPE_200, ENVELOPE_200],
+        'keel.account.options': {
+          ok: true,
+          data: { data: [], more: false },
+          meta: { requestId: 'req-options' },
+        },
+      },
     });
     const form = buildForm(EDIT, { client, values: { name: 'a.org', kind: 'master', ttl: 300 } });
 
     const refused = await form.submit();
     expect(refused?.ok).toBe(false);
-    expect(client.calls).toHaveLength(1);
-    const key = client.calls[0].options.idempotencyKey;
+    expect(client.callsOf('dns.zone.edit')).toHaveLength(1);
+    const key = client.callsOf('dns.zone.edit')[0].options.idempotencyKey;
     expect(key).toMatch(UUID);
     expect(findingsOf(form.group.controls['name'])).toHaveLength(1);
     expect(form.pending()).toBe(false);
 
     expect(await form.submit()).toBeNull();
-    expect(client.calls).toHaveLength(1);
+    expect(client.callsOf('dns.zone.edit')).toHaveLength(1);
 
     form.group.controls['name'].setValue('b.org');
     const saved = await form.submit();
     expect(saved?.ok).toBe(true);
-    expect(client.calls).toHaveLength(2);
-    expect(client.calls[1].options.idempotencyKey).toBe(key);
+    expect(client.callsOf('dns.zone.edit')).toHaveLength(2);
+    expect(client.callsOf('dns.zone.edit')[1].options.idempotencyKey).toBe(key);
 
     await form.submit();
-    expect(client.calls).toHaveLength(3);
-    const fresh = client.calls[2].options.idempotencyKey;
+    expect(client.callsOf('dns.zone.edit')).toHaveLength(3);
+    const fresh = client.callsOf('dns.zone.edit')[2].options.idempotencyKey;
     expect(fresh).toMatch(UUID);
     expect(fresh).not.toBe(key);
     form.destroy();
@@ -258,7 +265,16 @@ describe('submit', () => {
   });
 
   it('a transport failure lands on the banner as unavailable and keeps the key', async () => {
-    const client = new KeelMockClient({ answers: { 'dns.zone.edit': ENVELOPE_200 } });
+    const client = new KeelMockClient({
+      answers: {
+        'dns.zone.edit': ENVELOPE_200,
+        'keel.account.options': {
+          ok: true,
+          data: { data: [], more: false },
+          meta: { requestId: 'req-options' },
+        },
+      },
+    });
     const failing = jest
       .spyOn(client, 'call')
       .mockReturnValueOnce(throwError(() => new Error('connection refused')));
@@ -279,7 +295,57 @@ describe('submit', () => {
     const saved = await form.submit();
     expect(saved?.ok).toBe(true);
     expect(form.unmapped()).toEqual([]);
-    expect(client.calls[0].options.idempotencyKey).toBe(key);
+    expect(client.callsOf('dns.zone.edit')[0].options.idempotencyKey).toBe(key);
+    form.destroy();
+  });
+
+  it('a refused submit takes the options of a remote field anew and keeps what was typed and picked', async () => {
+    const connections = (labels: string[]): Envelope => ({
+      ok: true,
+      data: { data: labels.map((label) => ({ value: label, label })), more: false },
+      meta: { requestId: 'req-options' },
+    });
+    const client = new KeelMockClient({
+      answers: {
+        'demo.link.options': connections(['first']),
+        'demo.server.add': errorEnvelope({ code: 'peer', key: 'demo.server.error.partly' }),
+      },
+    });
+    const descriptor: Descriptor = {
+      ...TOKEN_CREATE,
+      name: 'demo.server.add',
+      params: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          link: { type: 'string', 'x-keel': { options: 'demo.link.options' } },
+        },
+        required: ['name'],
+      },
+      ui: { title: 'demo.server.add.title', pages: [{ id: 'main', fields: ['name', 'link'] }] },
+    };
+    const form = buildForm(descriptor, { client, values: { name: 'ns1', link: 'first' } });
+    const link = form.field('link')?.options;
+    link?.search('');
+    expect(link?.options().map((option) => option.value)).toEqual(['first']);
+
+    const asked = client.callsOf('demo.link.options').length;
+    client.answer('demo.link.options', connections(['first', 'second']));
+
+    const refused = await form.submit();
+    expect(refused?.ok).toBe(false);
+    expect(client.callsOf('demo.link.options')).toHaveLength(asked + 1);
+    expect(link?.options().map((option) => option.value)).toEqual(['first', 'second']);
+    expect(form.group.controls['name'].value).toBe('ns1');
+    expect(form.group.controls['link'].value).toBe('first');
+    form.destroy();
+  });
+
+  it('a refused submit of a form with no remote field makes no further request', async () => {
+    const client = new KeelMockClient({ answers: { 'auth.token.create': ENVELOPE_422 } });
+    const form = buildForm(TOKEN_CREATE, { client, values: { name: 'ci' } });
+    await form.submit();
+    expect(client.calls.map((call) => call.func)).toEqual(['auth.token.create']);
     form.destroy();
   });
 

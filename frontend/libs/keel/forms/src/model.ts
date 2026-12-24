@@ -215,6 +215,10 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
         const envelope = await submitForm<T>(form, client, idempotencyKey);
         if (envelope?.ok) {
           idempotencyKey = null;
+        } else if (envelope !== null) {
+          for (const field of fields) {
+            field.options?.refresh();
+          }
         }
         return envelope;
       } finally {

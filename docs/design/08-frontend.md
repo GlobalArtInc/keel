@@ -210,7 +210,12 @@ components, with the schema deciding what the descriptor leaves open:
   a copy control, since no replay and no later read answers it again.
 - Remote options. A field with `x-keel.options` names a `kind: options` function. The form calls it
   with `{ search, scope, limit, cursor }` and receives `{ data: [{ value, label, hint?, icon?,
-  group? }], more }`, which is exactly the remote mode of `phx-select`.
+  group? }], more }`, which is exactly the remote mode of `phx-select`. A submit the server answered
+  with an error asks every such field for its options again, with the search it holds, since the
+  failed call may have created what the list should now offer (a link made before a later step
+  failed); the typed values, the picked options and the errors stay as they are, and a form with
+  no such field makes no extra request. A submit the browser refused for an empty required field
+  never reached the server and asks for nothing.
 - Upload beside the options. A `select` whose field also carries `x-keel.upload` shows a secondary
   button "Upload a file" beside the select, below it on a narrow screen. The button opens the file
   picker with the types of the upload function's file field, refuses a file above its `maxBytes`
