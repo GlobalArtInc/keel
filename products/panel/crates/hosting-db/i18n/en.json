@@ -148,6 +148,7 @@
           "create": "Add a server",
           "delete": "Delete",
           "edit": "Edit",
+          "forget": "Forget a lost server",
           "unassigned": "Unassigned databases"
         },
         "caPem": "CA certificate",
@@ -164,7 +165,8 @@
           "version": "Version"
         },
         "confirm": {
-          "delete": "Databases, database users and rights taken over on a server that does not answer, or whose address now belongs to another server, are forgotten together with it, those that wait for a lock or an unlock as well; the audit names them. Nothing changes on that server: a login locked there stays locked. A server that answers is not deleted while it holds rows of the panel, and rows the panel made always keep it."
+          "delete": "Databases, database users and rights taken over on a server that does not answer, or whose address now belongs to another server, are forgotten together with it, those that wait for a lock or an unlock as well; the audit names them. Nothing changes on that server: a login locked there stays locked. A server that answers is not deleted while it holds rows of the panel, and rows the panel made always keep it.",
+          "forget": "Every database, database user and right of this server leaves the panel together with it, those the panel created as well; the audit names them. The panel asks the server first and does this only when it does not answer, another server answers at its address or it refuses the sign-in. Nothing changes on the server: what is still there keeps running, and its logins keep their passwords."
         },
         "create": {
           "title": "Add a database server"
@@ -185,6 +187,7 @@
           "changed": "The server {name} changed while it was being checked; check it again",
           "exists": "A database server named {name} already exists",
           "forged": "The result of a check comes from the panel, not from the caller",
+          "gone": "The panel cannot get into the server {name}: it does not answer or refuses the sign-in, and the panel created {databases} database(s) and {logins} login(s) on it. If it is gone for good, use \"Forget a lost server\", which takes them out of the panel together with it",
           "in_use": "The server {name} still holds {databases} database(s) and {logins} login(s) of the panel; delete them first",
           "kind": "The type of a database server does not change; add another server instead",
           "local": "This server is reached through the host agent; it cannot be changed, checked or deleted here",
@@ -201,6 +204,7 @@
           "stored": "The stored row of a database server is incomplete",
           "twin": "This address leads to the server {detail}, added before",
           "unchecked": "The server was not checked before it was saved",
+          "unfinished": "An operation on {name} has not finished yet; try again when it has",
           "unsupported": "This database server is not supported: {detail}"
         },
         "help": {

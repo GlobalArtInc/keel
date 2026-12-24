@@ -512,10 +512,12 @@ the databases its logins own, and the row of a login under its name. `hosting.da
 `hosting.database.user.release` take the names of their rows, server by server and in ascending
 order, before the rows themselves and wait for no account. The order is that of the bytes, sorted by
 the panel and never by the collation of its database. `hosting.database.server.delete` holds the row
-of the server `FOR UPDATE`, takes no name, and then the rows of databases before those of database
-users. No cycle closes: two adoptions meet their names in the same order, a hook that holds a name
-the adoption waits for needs nothing the adoption holds, since the names are taken before the rows
-they stand for, and whoever else takes the lock of an account, the forms, a suspension, a resumption
+of the server `FOR UPDATE`, then the names of the databases and after them of the logins on it, and
+then the rows of databases before those of database users; no hook that holds a name waits for the
+row of a server. No cycle closes: two adoptions meet their names in the same order, a hook that
+holds a name the adoption waits for needs nothing the adoption holds, since the names are taken
+before the rows they stand for, and whoever else takes the lock of an account, the forms, a
+suspension, a resumption
 and the end of a create hook, waits for no name while holding it. Every
 path takes the rows of databases before the rows of database users, the databases in the order
 of their names: the forms of a database user lock the databases they grant `FOR SHARE` before the

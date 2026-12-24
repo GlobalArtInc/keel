@@ -1,16 +1,19 @@
 use keel::prelude::*;
+use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use keel::types::ErrorCode;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::db_adopt::{RELEASE, USER_EDIT, USER_RELEASE, adopt, base, refusal, trusted, user};
 use crate::db_drops::{opens, turn};
 use crate::db_live::{Scene, postgres, reasons, server_of};
-use crate::db_network::{grant_states, login_named, refused};
-use crate::remote::{count, execute};
+use crate::db_network::{grant_states, login_named, made, refused, state_of};
+use crate::remote::{PASSWORD, count, execute};
 use crate::support::{Site, composed, data, eventually, panel, rows, run_job};
 
 const SERVER_DELETE: &str = "hosting.database.server.delete";
+const SERVER_FORGET: &str = "hosting.database.server.forget";
 const SIZES: &str = "hosting_database.sizes";
+const WAITING_NAMES: &str = "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'";
 const STATE: &str = "SELECT state || ' ' || behind::text FROM hosting_database_user";
 const HELD: &str =
     "SELECT name FROM hosting_database UNION ALL SELECT name FROM hosting_database_user ORDER BY 1";
@@ -22,6 +25,14 @@ async fn role(harness: &Harness, scene: &Scene, name: &str) {
     ] {
         scene.run(harness, &sql).await;
     }
+}
+
+fn conflict(key: &str) -> (ErrorCode, String, Option<String>) {
+    (
+        ErrorCode::Conflict,
+        format!("hosting.database.server.error.{key}"),
+        None,
+    )
 }
 
 async fn released(harness: &Harness, function: &str, id: &str) {
@@ -247,17 +258,15 @@ async fn a_server_that_is_gone_is_deleted_with_what_was_taken_over_there() {
     let owner = scene.name("own");
     let alice = user(&harness, Who::A1, "alice").await;
     let delete = async |params: Value| harness.call(Who::Admin, SERVER_DELETE, params).await;
-    let in_use = (
-        ErrorCode::Conflict,
-        "hosting.database.server.error.in_use".to_owned(),
-        None,
-    );
-
     let server = server_of(&harness, scene.server("gone", postgres().port)).await;
     let taken = adopt(&harness, &server, &alice, &[&a], true).await;
     assert_eq!(taken["logins"], json!([owner]));
     let ids = json!({ "ids": [server] });
-    assert_eq!(refused(&delete(ids.clone()).await), in_use, "it answers");
+    assert_eq!(
+        refused(&delete(ids.clone()).await),
+        conflict("in_use"),
+        "it answers"
+    );
     execute(
         &harness,
         &format!("UPDATE hosting_database_server SET port = 1 WHERE id = '{server}'"),
@@ -270,13 +279,13 @@ async fn a_server_that_is_gone_is_deleted_with_what_was_taken_over_there() {
     .await;
     let made = Id::generate();
     execute(&harness, &format!("INSERT INTO hosting_database (id, account_id, user_id, server_id, name, state, created_at, updated_at) VALUES ('{made}', '{}', '{alice}', '{server}', 'made', 'error', now(), now())", harness.fixtures().accounts.a1)).await;
-    assert_eq!(refused(&delete(ids.clone()).await), in_use, "a made row");
+    assert_eq!(refused(&delete(ids.clone()).await), conflict("gone"));
     execute(
         &harness,
         &format!("DELETE FROM hosting_database WHERE id = '{made}'"),
     )
     .await;
-    let forged = delete(json!({ "ids": [server], "silent": [] })).await;
+    let forged = delete(json!({ "ids": [server], "lost": [] })).await;
     assert_eq!(
         refused(&forged).1,
         "hosting.database.server.error.forged".to_owned()
@@ -315,6 +324,138 @@ async fn a_server_that_is_gone_is_deleted_with_what_was_taken_over_there() {
         data(&delete(json!({ "ids": [server] })).await)["deleted"],
         1
     );
+    assert!(rows(&harness, HELD).await.is_empty());
+    scene.clean(&harness).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_lost_server_leaves_with_what_the_panel_created_only_when_that_is_asked_for() {
+    let site = Site::new();
+    let harness = composed(&site)
+        .module(&keel_system::audit::MODULE)
+        .boot()
+        .await;
+    let scene = Scene::new(&harness).await;
+    let taken = scene.database(&harness, "a", "").await;
+    let (shop, app) = (scene.name("shop"), scene.name("app"));
+    let alice = user(&harness, Who::A1, "alice").await;
+    let server = server_of(&harness, scene.server("lost", postgres().port)).await;
+    adopt(&harness, &server, &alice, &[&taken], false).await;
+    let database = made(
+        &harness,
+        Who::A1,
+        "hosting.database.create",
+        json!({ "name": shop, "server": server }),
+    )
+    .await;
+    state_of(&harness, "hosting_database", &database, "active").await;
+    let rights = json!([{ "database": database, "read": true, "write": true, "change": false }]);
+    let login = made(
+        &harness,
+        Who::A1,
+        "hosting.database.user.create",
+        json!({ "name": app, "server": server, "password": PASSWORD, "rights": rights }),
+    )
+    .await;
+    state_of(&harness, "hosting_database_user", &login, "active").await;
+    let delete = async |forget: bool| {
+        let params = json!({ "ids": [server], "forget": forget });
+        harness.call(Who::Admin, SERVER_DELETE, params).await
+    };
+    for forget in [false, true] {
+        assert_eq!(refused(&delete(forget).await), conflict("in_use"));
+    }
+
+    execute(
+        &harness,
+        &format!("UPDATE hosting_database_server SET port = 1 WHERE id = '{server}'"),
+    )
+    .await;
+    let told = delete(false).await;
+    assert_eq!(refused(&told), conflict("gone"));
+    let params = &told.error().expect("a refusal").params;
+    assert_eq!(
+        (&params["databases"], &params["logins"]),
+        (&json!(1), &json!(1))
+    );
+    let turned = async |state: &str| {
+        let sql = format!("UPDATE hosting_database SET state = '{state}' WHERE id = '{database}'");
+        execute(&harness, &sql).await;
+    };
+    turned("pending").await;
+    assert_eq!(refused(&delete(true).await), conflict("unfinished"));
+    turned("active").await;
+    let hook = harness.db().begin().await.expect("a transaction");
+    hook.execute(Statement::from_string(
+        DbBackend::Postgres,
+        format!(
+            "SELECT pg_advisory_xact_lock(hashtextextended('hosting_database.database:{server}:{shop}', 0))"
+        ),
+    ))
+    .await
+    .expect("the hook holds the name");
+    let (forgotten, ()) = tokio::join!(delete(true), async {
+        eventually("the deletion waits for the hook of the name", async || {
+            count(&harness, WAITING_NAMES).await == "1"
+        })
+        .await;
+        assert!(!rows(&harness, HELD).await.is_empty());
+        hook.commit().await.expect("the hook ends");
+    });
+    assert_eq!(data(&forgotten)["deleted"], 1);
+    assert!(rows(&harness, HELD).await.is_empty());
+    let named = format!(
+        "SELECT (params_redacted->'forgotten')::text FROM audit_call WHERE function = '{SERVER_DELETE}' AND subject = '{server}' AND status = 'committed'"
+    );
+    eventually("the audit names what was forgotten", async || {
+        !rows(&harness, &named).await.is_empty()
+    })
+    .await;
+    let forgotten: Value =
+        keel::sdk::serde_json::from_str(&count(&harness, &named).await).expect("the audit row");
+    assert_eq!(forgotten["databases"], json!([taken, shop]));
+    assert_eq!(forgotten["logins"], json!([app]));
+    assert_eq!(
+        forgotten["rights"],
+        json!([{ "login": app, "database": shop }])
+    );
+    for sql in [
+        format!("DROP DATABASE \"{shop}\" WITH (FORCE)"),
+        format!("DROP ROLE \"{app}\""),
+        format!("DROP ROLE \"{shop}_owner\""),
+    ] {
+        scene.run(&harness, &sql).await;
+    }
+    scene.clean(&harness).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_the_panel_leaves_by_the_action_that_forgets_it() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let scene = Scene::new(&harness).await;
+    let taken = scene.database(&harness, "a", "").await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let server = server_of(&harness, scene.server("shut", postgres().port)).await;
+    adopt(&harness, &server, &alice, &[&taken], false).await;
+    let forget = async |who: Who| {
+        harness
+            .call(who, SERVER_FORGET, json!({ "id": server }))
+            .await
+    };
+    assert_eq!(
+        refused(&forget(Who::Reseller).await),
+        (ErrorCode::Forbidden, "keel.error.level".to_owned(), None)
+    );
+    assert_eq!(refused(&forget(Who::Admin).await), conflict("in_use"));
+    let password = format!("ALTER ROLE \"{}\" PASSWORD 'another one'", scene.prefix);
+    scene.run(&harness, &password).await;
+    let params = json!({ "ids": [server] });
+    let kept = harness.call(Who::Admin, SERVER_DELETE, params).await;
+    assert_eq!(refused(&kept), conflict("in_use"));
+    assert_eq!(data(&forget(Who::Admin).await)["deleted"], 1);
     assert!(rows(&harness, HELD).await.is_empty());
     scene.clean(&harness).await;
     harness.finish().await;

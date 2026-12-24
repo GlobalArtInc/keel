@@ -1925,6 +1925,25 @@
           }
         },
         {
+          "id": "forget",
+          "role": "button",
+          "function": "hosting.database.server.forget",
+          "icon": "eraser",
+          "params": {
+            "id": "$id"
+          },
+          "confirm": {
+            "destructive": true,
+            "input": "name"
+          },
+          "hidden_if": {
+            "eq": [
+              "via",
+              "agent"
+            ]
+          }
+        },
+        {
           "id": "unassigned",
           "role": "button",
           "screen": "hosting.database.unassigned.list",
@@ -1935,7 +1954,8 @@
       "row_actions": [
         "edit",
         "check",
-        "delete"
+        "delete",
+        "forget"
       ],
       "invalidate_on": [
         "hosting.database.server.*"
