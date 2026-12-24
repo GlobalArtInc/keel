@@ -73,7 +73,7 @@ info:
               "null"
             ]
           },
-          "createdAt": {
+          "lastActivity": {
             "type": "string",
             "format": "date-time"
           },
@@ -87,7 +87,7 @@ info:
         "required": [
           "id",
           "user",
-          "createdAt"
+          "lastActivity"
         ]
       }
     }
@@ -105,9 +105,9 @@ info:
         "primary": true
       },
       {
-        "key": "createdAt",
+        "key": "lastActivity",
         "type": "datetime",
-        "sortable": true
+        "relative": true
       },
       {
         "key": "session",

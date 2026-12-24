@@ -51,6 +51,16 @@ const NO_PARAMS: Record<string, unknown> = {};
     :host {
       display: block;
     }
+    keel-props ::ng-deep phx-prop:not(.stacked) {
+      --phx-prop-label-width: 36%;
+    }
+    @media (max-width: 640px) {
+      keel-props ::ng-deep phx-prop:not(.stacked) {
+        grid-template-columns: 36% minmax(0, 1fr);
+        gap: 10px;
+        padding: 0;
+      }
+    }
     keel-props ::ng-deep .value-text {
       overflow-wrap: anywhere;
       text-overflow: clip;

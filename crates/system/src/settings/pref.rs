@@ -122,6 +122,7 @@ fn check_dashboard(value: &Value) -> Result<()> {
         &layout.hidden,
         &layout.collapsed,
         &layout.shortcuts_hidden,
+        layout.aside.as_ref().unwrap_or(&Vec::new()),
     ]
     .into_iter()
     .all(|widgets| {
@@ -395,6 +396,12 @@ mod tests {
                 &json!({ "collapsed": ["update.about"], "shortcuts_hidden": ["hosting.site.create"], "refresh": 60 }),
             )
             .expect("the new members");
+        prefs
+            .check(DASHBOARD, &json!({ "aside": [] }))
+            .expect("an empty right column");
+        prefs
+            .check(DASHBOARD, &json!({ "aside": many }))
+            .expect("the aside cap is inclusive");
         for seconds in [0, 10, 3600] {
             prefs
                 .check(DASHBOARD, &json!({ "refresh": seconds }))
@@ -413,6 +420,9 @@ mod tests {
             json!({ "collapsed": vec!["w.f"; DASHBOARD_MAX_ENTRIES + 1] }),
             json!({ "shortcuts_hidden": vec!["w.f"; DASHBOARD_MAX_ENTRIES + 1] }),
             json!({ "shortcuts_hidden": ["Hosting.Site"] }),
+            json!({ "aside": vec!["w.f"; DASHBOARD_MAX_ENTRIES + 1] }),
+            json!({ "aside": ["Dns.Widget"] }),
+            json!({ "aside": "dns.widget.zones" }),
             json!({ "refresh": 9 }),
             json!({ "refresh": 3601 }),
             json!({ "refresh": -1 }),

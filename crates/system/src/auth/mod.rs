@@ -176,7 +176,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             DashboardWidget::list(session::functions::ACTIVE, 5)
                 .order(30)
                 .screen("auth.session.list")
-                .columns(["user", "ip", "createdAt", "session"])
+                .columns(["user", "ip", "lastActivity", "session"])
                 .row_action("signout"),
         )
         .function(session::functions::list())

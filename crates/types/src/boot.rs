@@ -27,6 +27,8 @@ pub struct Boot {
     pub shortcuts: Vec<BootShortcut>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dashboard_refresh: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dashboard_aside: Option<Vec<String>>,
     pub views: Vec<String>,
     pub meta: String,
     pub problems: Option<BootProblems>,
@@ -109,6 +111,8 @@ pub struct DashboardLayout {
     pub shortcuts_hidden: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<Vec<String>>,
 }
 
 impl DashboardLayout {
@@ -277,6 +281,7 @@ mod tests {
             dashboard: Vec::new(),
             shortcuts: Vec::new(),
             dashboard_refresh: None,
+            dashboard_aside: None,
             views: Vec::new(),
             meta: "m-7f3a2c0000000000".into(),
             problems: None,
@@ -411,6 +416,7 @@ mod tests {
         assert!(old.collapsed.is_empty());
         assert!(old.shortcuts_hidden.is_empty());
         assert_eq!(old.refresh, None);
+        assert_eq!(old.aside, None);
         assert!(old.refresh_in_bounds());
         for seconds in [0, 10, 60, 3600] {
             let layout = DashboardLayout {

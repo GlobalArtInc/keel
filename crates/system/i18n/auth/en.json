@@ -166,6 +166,7 @@
         "idleUntil": "Idle until",
         "ip": "Address",
         "kind": "Kind",
+        "lastActivity": "Last activity",
         "login": "User",
         "revokedAt": "Revoked",
         "session": "Session",

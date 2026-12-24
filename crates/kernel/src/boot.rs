@@ -210,6 +210,9 @@ fn arrange(mut widgets: Vec<BootWidget>, layout: &DashboardLayout) -> Vec<BootWi
     for widget in &mut widgets {
         widget.hidden = layout.hidden.contains(&widget.func);
         widget.collapsed = layout.collapsed.contains(&widget.func);
+        if let Some(aside) = &layout.aside {
+            widget.aside = aside.contains(&widget.func);
+        }
     }
     widgets
 }
@@ -313,6 +316,7 @@ pub(crate) async fn payload(
         dashboard,
         shortcuts,
         dashboard_refresh,
+        dashboard_aside: layout.aside,
         views: views(registry, principal),
         meta,
         problems,
@@ -457,6 +461,46 @@ mod tests {
                 ("notify.problem.list", true, false),
                 ("keel.widget.accounts", false, true),
                 ("dns.widget.records", false, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_saved_aside_decides_the_column_of_every_card_and_an_absent_one_leaves_the_flags() {
+        let mut flagged = widget(WidgetKind::List, "notify.problem.list");
+        flagged.aside = true;
+        let registered = vec![flagged, widget(WidgetKind::Props, "update.about")];
+        let asides = |layout: &DashboardLayout| -> Vec<(String, bool)> {
+            arrange(registered.clone(), layout)
+                .into_iter()
+                .map(|widget| (widget.func, widget.aside))
+                .collect()
+        };
+        assert_eq!(
+            asides(&DashboardLayout::default()),
+            [
+                ("notify.problem.list".to_owned(), true),
+                ("update.about".to_owned(), false)
+            ]
+        );
+        assert_eq!(
+            asides(&DashboardLayout {
+                aside: Some(vec!["update.about".into(), "gone.widget".into()]),
+                ..DashboardLayout::default()
+            }),
+            [
+                ("notify.problem.list".to_owned(), false),
+                ("update.about".to_owned(), true)
+            ]
+        );
+        assert_eq!(
+            asides(&DashboardLayout {
+                aside: Some(Vec::new()),
+                ..DashboardLayout::default()
+            }),
+            [
+                ("notify.problem.list".to_owned(), false),
+                ("update.about".to_owned(), false)
             ]
         );
     }

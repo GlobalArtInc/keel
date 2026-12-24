@@ -72,6 +72,8 @@ pub struct Column {
     pub hues: Option<BTreeMap<String, u8>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<ColumnLink>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub relative: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -374,6 +376,7 @@ mod tests {
             access: None,
             hues: None,
             links: Vec::new(),
+            relative: false,
         };
         assert_eq!(
             serde_json::to_value(&plain).unwrap(),
@@ -428,6 +431,38 @@ mod tests {
     }
 
     #[test]
+    fn a_relative_column_names_it_on_the_wire_and_is_absent_otherwise() {
+        let moment = |relative: bool| Column {
+            key: "seen".into(),
+            kind: ColumnType::Datetime,
+            to: None,
+            sortable: false,
+            primary: false,
+            total: None,
+            map: None,
+            filter: None,
+            edit: None,
+            access: None,
+            hues: None,
+            links: Vec::new(),
+            relative,
+        };
+        assert_eq!(
+            serde_json::to_value(moment(false)).unwrap(),
+            json!({ "key": "seen", "type": "datetime" })
+        );
+        let wire = serde_json::to_value(moment(true)).unwrap();
+        assert_eq!(
+            wire,
+            json!({ "key": "seen", "type": "datetime", "relative": true })
+        );
+        assert_eq!(
+            serde_json::from_value::<Column>(wire).unwrap(),
+            moment(true)
+        );
+    }
+
+    #[test]
     fn report_ui_round_trips() {
         let report = ScreenUi {
             title: "dns.report.zones.title".into(),
@@ -446,6 +481,7 @@ mod tests {
                     access: None,
                     hues: None,
                     links: Vec::new(),
+                    relative: false,
                 }],
                 formats: vec![ExportFormat::Csv],
             }],

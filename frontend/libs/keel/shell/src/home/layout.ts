@@ -9,9 +9,18 @@ export interface HomeLayout {
   widgets: readonly BootWidget[];
   tiles: readonly BootShortcut[];
   refresh: number;
+  aside?: boolean;
 }
 
 export function layoutOf(home: HomeLayout): DashboardLayout {
+  const aside =
+    home.aside === true
+      ? {
+          aside: home.widgets
+            .filter((widget) => widget.aside === true)
+            .map((widget) => widget.func),
+        }
+      : {};
   return {
     order: home.widgets.map((widget) => widget.func),
     hidden: home.widgets.filter((widget) => widget.hidden === true).map((widget) => widget.func),
@@ -20,7 +29,21 @@ export function layoutOf(home: HomeLayout): DashboardLayout {
       .map((widget) => widget.func),
     shortcuts_hidden: home.tiles.filter((tile) => tile.hidden === true).map((tile) => tile.screen),
     refresh: home.refresh,
+    ...aside,
   };
+}
+
+export function placed(
+  widgets: readonly BootWidget[],
+  main: readonly string[],
+  aside: readonly string[],
+): BootWidget[] {
+  const flagged = widgets.map((widget) =>
+    main.includes(widget.func) || aside.includes(widget.func)
+      ? { ...widget, aside: aside.includes(widget.func) }
+      : widget,
+  );
+  return reordered(flagged, [...main, ...aside]);
 }
 
 export function reordered(widgets: readonly BootWidget[], order: readonly string[]): BootWidget[] {

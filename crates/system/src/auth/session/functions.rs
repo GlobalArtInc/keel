@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 
-use keel_sdk::chrono::{DateTime, Utc};
+use keel_sdk::SettingsSource;
+use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Select};
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Select};
 use keel_sdk::system::{CallExt, PrincipalSource, SessionChange, Texts};
 
 use super::super::entity::session;
+use super::super::policy::idle_of;
 use super::{REASON_REVOKED, principal_id, revoke};
 
 pub const PERMISSION_READ: &str = "auth.session.read";
@@ -37,7 +39,7 @@ pub struct ActiveRow {
     pub id: String,
     pub user: String,
     pub ip: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub last_activity: DateTime<Utc>,
     pub session: Option<String>,
 }
 
@@ -130,10 +132,13 @@ impl ListSource for ActiveSource {
         let select = visible_sessions(call)
             .filter(session::Column::RevokedAt.is_null())
             .filter(session::Column::IdleUntil.gt(now))
-            .filter(session::Column::AbsoluteUntil.gt(now));
+            .filter(session::Column::AbsoluteUntil.gt(now))
+            .order_by_desc(session::Column::IdleUntil)
+            .order_by_asc(session::Column::IdHash);
         let page = fetch_page(select, call, spec).await?;
         let current = call.client().and_then(|client| client.session.as_deref());
         let logins = logins_of(call, &page.data).await?;
+        let idles = idles_of(call, &page.data).await?;
         let lang = call.principal().lang.as_str();
         let tag = call
             .require::<dyn Texts>()?
@@ -146,9 +151,9 @@ impl ListSource for ActiveSource {
                 .map(|row| ActiveRow {
                     session: (current == Some(row.id_hash.as_str())).then(|| tag.clone()),
                     user: logins.get(&row.principal_id).cloned().unwrap_or_default(),
+                    last_activity: last_activity(&row, idles.get(&row.account_id), now),
                     id: row.id_hash,
                     ip: row.ip,
-                    created_at: row.created_at,
                 })
                 .collect(),
             total: page.total,
@@ -157,6 +162,35 @@ impl ListSource for ActiveSource {
             notes: page.notes,
         })
     }
+}
+
+fn last_activity(
+    row: &session::Model,
+    idle: Option<&Duration>,
+    now: DateTime<Utc>,
+) -> DateTime<Utc> {
+    let touched = idle.map_or(row.created_at, |idle| row.idle_until - *idle);
+    touched.max(row.created_at).min(now)
+}
+
+async fn idles_of(
+    call: &Call<ListQuery>,
+    rows: &[session::Model],
+) -> Result<BTreeMap<String, Duration>> {
+    let settings = call.require::<dyn SettingsSource>()?;
+    let mut idles = BTreeMap::new();
+    for row in rows {
+        if idles.contains_key(&row.account_id) {
+            continue;
+        }
+        let account = row.account_id.parse().map_err(|_| {
+            KeelError::internal("auth.error.session_account")
+                .param("account", row.account_id.as_str())
+        })?;
+        let idle = idle_of(settings.as_ref(), account, call.db()).await?;
+        idles.insert(row.account_id.clone(), idle);
+    }
+    Ok(idles)
 }
 
 async fn logins_of(
@@ -219,7 +253,7 @@ pub fn active() -> FunctionDef {
         .ui(List::new("auth.session.active.title")
             .column(Column::new("user", ColumnType::Text))
             .column(Column::new("ip", ColumnType::Text).primary())
-            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
+            .column(Column::new("lastActivity", ColumnType::Datetime).relative())
             .column(Column::new("session", ColumnType::Tag))
             .action(
                 Action::new("signout", ActionRole::Button)
@@ -231,7 +265,6 @@ pub fn active() -> FunctionDef {
             .row_actions(["signout"])
             .empty("auth.session.empty", None)
             .invalidate_on(["auth.session.*", "auth.logout", "auth.su.*"]))
-        .default_sort("createdAt", SortDir::Desc)
         .source(ActiveSource)
 }
 

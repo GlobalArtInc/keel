@@ -42,6 +42,7 @@ impl PreferenceSource for ByLogin {
                 collapsed: vec!["zone.inner".into()],
                 shortcuts_hidden: vec!["zone.inner".into()],
                 refresh: Some(30),
+                aside: Some(vec!["zone.read".into()]),
             }),
         )
     }
@@ -168,9 +169,10 @@ async fn the_boot_dashboard_follows_the_preferred_layout_and_flags_the_hidden_co
         a1.json()["dashboard"],
         json!([
             { "kind": "stat", "func": "zone.inner", "collapsed": true },
-            { "kind": "stat", "func": "zone.read", "hidden": true }
+            { "kind": "stat", "func": "zone.read", "aside": true, "hidden": true }
         ])
     );
+    assert_eq!(a1.json()["dashboard_aside"], json!(["zone.read"]));
     assert_eq!(
         a1.json()["shortcuts"],
         json!([
@@ -189,6 +191,7 @@ async fn the_boot_dashboard_follows_the_preferred_layout_and_flags_the_hidden_co
     );
     assert_eq!(a2.json()["shortcuts"].as_array().map(Vec::len), Some(2));
     assert_eq!(a2.json()["dashboard_refresh"], json!(60));
+    assert!(a2.json().get("dashboard_aside").is_none());
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

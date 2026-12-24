@@ -8,6 +8,13 @@ import {
   signal,
   viewChildren,
 } from '@angular/core';
+import {
+  CdkDropList,
+  CdkDropListGroup,
+  moveItemInArray,
+  transferArrayItem,
+  type CdkDragDrop,
+} from '@angular/cdk/drag-drop';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
@@ -21,16 +28,16 @@ import {
   PhxTextButtonComponent,
   PhxWidgetCardComponent,
   PhxWidgetGridComponent,
-  type PhxWidgetReorderEvent,
 } from '@globalart/phoenix-ui';
 import { KeelNotFoundComponent } from '../not-found';
 import { plainClick } from '../layout/layout.component';
 import { map } from 'rxjs';
 import { DEFAULT_RANGE, type ChartRange, type ChartReading } from './chart';
 import { KeelHomeChartComponent } from './chart.component';
-import { FLOW, columnsOf, type CardColumn } from './columns';
+import { ASIDE, FLOW, MAIN, columnsOf, type CardColumn } from './columns';
 import { KeelDashboard, type StatReading, type WidgetBody, type WidgetState } from './dashboard';
 import {
+  placed,
   refreshOf,
   reordered,
   withCollapsed,
@@ -65,6 +72,7 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
 @Component({
   selector: 'keel-home',
   imports: [
+    CdkDropListGroup,
     PhxPageHeaderComponent,
     PhxWidgetGridComponent,
     PhxWidgetCardComponent,
@@ -121,7 +129,7 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
         </div>
       }
       @if (cards().length > 0) {
-        <div class="board" [class.board_split]="columnList().length > 1">
+        <div class="board" cdkDropListGroup [class.board_split]="columnList().length > 1">
           @for (column of columnList(); track column.id) {
             <phx-widget-grid
               class="cards"
@@ -129,7 +137,6 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
               [attr.data-column]="column.id"
               [columns]="column.id === flow ? columns : 1"
               [order]="orderOf(column)"
-              (reorder)="reorder($event)"
             >
               @for (widget of column.cards; track widget.func) {
                 @let state = stateOf(widget);
@@ -299,6 +306,8 @@ export class KeelHomeComponent {
   protected readonly busy = signal<ReadonlySet<string>>(new Set());
   protected readonly badges = signal<ReadonlyMap<string, string>>(new Map());
   private readonly lists = viewChildren(KeelHomeListComponent);
+  private readonly drops = viewChildren(PhxWidgetGridComponent, { read: CdkDropList });
+  private readonly custom = signal((this.boot.payload()?.dashboard_aside ?? null) !== null);
 
   readonly visible = computed(() => this.widgets().filter((widget) => widget.hidden !== true));
   readonly hidden = computed(() => this.widgets().filter((widget) => widget.hidden === true));
@@ -352,6 +361,12 @@ export class KeelHomeComponent {
       void this.reload(widget);
     }
     void this.loadBadges();
+    effect((onCleanup) => {
+      const subscriptions = this.drops().map((list) =>
+        list.dropped.subscribe((event) => this.drop(list, event)),
+      );
+      onCleanup(() => subscriptions.forEach((subscription) => subscription.unsubscribe()));
+    });
     effect((onCleanup) => {
       const seconds = this.refresh();
       const clock = this.zone.runOutsideAngular(() =>
@@ -485,8 +500,35 @@ export class KeelHomeComponent {
     }
   }
 
-  protected reorder(event: PhxWidgetReorderEvent): void {
-    this.change({ widgets: reordered(this.widgets(), event.order) });
+  private drop(list: CdkDropList, event: Partial<CdkDragDrop<unknown>>): void {
+    const target = this.columnList().find((column) => column.id === columnIdOf(list));
+    if (target === undefined) {
+      return;
+    }
+    const previous = event.previousContainer;
+    const source =
+      previous === undefined || previous === event.container
+        ? target
+        : this.columnList().find((column) => column.id === columnIdOf(previous));
+    const from = event.previousIndex ?? 0;
+    const to = event.currentIndex ?? 0;
+    if (source === undefined) {
+      return;
+    }
+    if (source === target) {
+      if (from !== to) {
+        const order = this.orderOf(target);
+        moveItemInArray(order, from, to);
+        this.change({ widgets: reordered(this.widgets(), order) });
+      }
+      return;
+    }
+    const moved = this.orderOf(source);
+    const received = this.orderOf(target);
+    transferArrayItem(moved, received, from, to);
+    const main = target.id === MAIN ? received : moved;
+    const aside = target.id === ASIDE ? received : moved;
+    this.change({ widgets: placed(this.widgets(), main, aside), aside: true });
   }
 
   protected collapse(widget: BootWidget, collapsed: boolean): void {
@@ -530,7 +572,11 @@ export class KeelHomeComponent {
     widgets?: readonly BootWidget[];
     tiles?: readonly BootShortcut[];
     refresh?: number;
+    aside?: boolean;
   }): void {
+    if (patch.aside === true) {
+      this.custom.set(true);
+    }
     if (patch.widgets !== undefined) {
       this.widgets.set(patch.widgets);
     }
@@ -544,6 +590,7 @@ export class KeelHomeComponent {
       widgets: this.widgets(),
       tiles: this.tiles(),
       refresh: this.refresh(),
+      aside: this.custom(),
     });
   }
 
@@ -568,6 +615,10 @@ export class KeelHomeComponent {
     }
     await Promise.all([...reloads, this.loadBadges()]);
   }
+}
+
+function columnIdOf(list: Pick<CdkDropList, 'element'>): string | null {
+  return list.element.nativeElement.getAttribute('data-column');
 }
 
 function without<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<string, V> {

@@ -40,6 +40,10 @@ export function limitOf(widget: BootWidget): number {
       display: none;
     }
 
+    :host(.headerless) ::ng-deep keel-compact-table thead {
+      display: none;
+    }
+
     :host ::ng-deep .compact .cell_header[data-column='__action']::before {
       display: none;
     }

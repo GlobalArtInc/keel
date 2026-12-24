@@ -297,7 +297,7 @@ async fn the_active_list_leaves_out_revoked_and_expired_sessions_keeps_the_reach
     ips.sort_unstable();
     assert_eq!(ips, [("a1", false), ("a1", true)], "{seen:?}");
     let keys: Vec<&String> = seen[0].as_object().expect("an object").keys().collect();
-    assert_eq!(keys, ["id", "user", "ip", "createdAt", "session"]);
+    assert_eq!(keys, ["id", "user", "ip", "lastActivity", "session"]);
     assert!(
         seen.iter()
             .all(|row| row["session"].is_null() || row["session"] == json!("this session"))
@@ -319,6 +319,59 @@ async fn the_active_list_leaves_out_revoked_and_expired_sessions_keeps_the_reach
     assert_eq!(of_member[0]["user"], json!("a1-member"));
     assert_eq!(active(&http, &reseller).await.len(), 4);
     assert_eq!(active(&http, &admin).await.len(), 5);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_last_activity_is_the_idle_end_less_the_idle_lifetime_and_never_a_moment_in_the_future()
+{
+    use keel_sdk::chrono::{DateTime, Duration, Utc};
+    let (harness, http) = boot().await;
+    let first = login(&http, "a1", "a1/first").await;
+    login(&http, "a1", "a1/quiet").await;
+    login(&http, "a1", "a1/ahead").await;
+    for (agent, created, idle_until) in [
+        (
+            "a1/quiet",
+            "now() - interval '3 hours'",
+            "now() + interval '10 minutes'",
+        ),
+        ("a1/ahead", "now()", "now() + interval '2 days'"),
+    ] {
+        let changed = harness
+            .database()
+            .rows(&format!(
+                "UPDATE auth_session SET created_at = {created}, idle_until = {idle_until} \
+                 WHERE user_agent = '{agent}' RETURNING id_hash"
+            ))
+            .await;
+        assert_eq!(changed.len(), 1);
+    }
+    let seen = active(&http, &first).await;
+    let now = Utc::now();
+    let mut ages: Vec<Duration> = seen
+        .iter()
+        .map(|row| {
+            let moment =
+                DateTime::parse_from_rfc3339(row["lastActivity"].as_str().expect("a moment"))
+                    .expect("an instant")
+                    .with_timezone(&Utc);
+            assert!(
+                moment <= now + Duration::seconds(2),
+                "{moment} is ahead of {now}"
+            );
+            now - moment
+        })
+        .collect();
+    ages.sort();
+    assert_eq!(ages.len(), 3, "{seen:?}");
+    assert!(ages[1] < Duration::minutes(1), "{ages:?}");
+    assert!(ages[0] < Duration::minutes(1), "{ages:?}");
+    assert!(
+        (Duration::minutes(19)..Duration::minutes(21)).contains(&ages[2]),
+        "{ages:?}"
+    );
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

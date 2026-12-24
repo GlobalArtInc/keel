@@ -739,9 +739,11 @@ function attribute ([06-host.md](06-host.md)).
 - Home card "Active sessions": the first five rows of `auth.session.active`, a list beside
   `auth.session.list` with the same access, the same owned entity and the same reach (a user its
   own sessions, a reseller its subtree, the administrator all) that returns only the sessions
-  neither revoked nor past their idle or absolute end: the user, the address, `createdAt` and
+  neither revoked nor past their idle or absolute end: the user, the address, `lastActivity` and
   `session`, the text of "this session" in the caller's language on the row of the current session
-  and `null` on the others. "Sign out" is hidden on the current row. The full screen
+  and `null` on the others; `lastActivity` is the idle end less the idle lifetime the session was
+  last touched with (the setting of its own account), never before its creation and never after now,
+  and the rows come most recently active first. "Sign out" is hidden on the current row. The full screen
   `auth.session.list` shows every session, its `login` first.
 
 ### settings

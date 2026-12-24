@@ -140,6 +140,8 @@ import {
 } from './actions';
 import { chipsOf, type ChipOptions } from './chips';
 import { withDot } from './dot';
+import { compactColumnsOf, type CompactColumn } from './compact';
+import { KeelCompactTableComponent, type CompactAct } from './compact.component';
 import { markFixedRows } from './fixed';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
 import { invalidations } from './invalidate';
@@ -196,6 +198,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     PhxButtonComponent,
     PhxIconButtonComponent,
     PhxListTableComponent,
+    KeelCompactTableComponent,
     PhxSearchbarComponent,
     PhxSortButtonComponent,
     PhxTableCellDirective,
@@ -220,28 +223,40 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
           </button>
         }
       </ng-template>
-      <phx-list-table
-        class="compact"
-        appearance="sheet"
-        [mode]="narrow() ? 'auto' : 'desktop'"
-        [columns]="compactColumns()"
-        [hiddenColumns]="shownHidden()"
-        [rows]="firstRowsOf(compactRows())"
-        [rowKey]="key()"
-        [loading]="compactRows().phase === 'loading'"
-        [skeletonRows]="compact() ?? 1"
-        [footer]="false"
-        [rowActions]="compactAction() === null ? rowActions() : []"
-        (rowAction)="onRowAction($event)"
-        [label]="title()"
-        [emptyTitle]="emptyTitle()"
-        [clickable]="clickable()"
-        (rowClick)="onRowClick($event)"
-      >
-        <ng-template phxTableEmpty>
-          <ng-container *ngTemplateOutlet="bareEmpty; context: { $implicit: null }" />
-        </ng-template>
-      </phx-list-table>
+      @if (compactLoaded()) {
+        <keel-compact-table
+          class="compact"
+          [columns]="compactTable()"
+          [rows]="firstRowsOf(compactRows())"
+          [rowKey]="key()"
+          [dotFirst]="compactDot()"
+          [action]="compactButton()"
+          [clickable]="clickable()"
+          [label]="title()"
+          [slotOf]="tagSlotOf"
+          (rowClick)="activate($event)"
+          (act)="onCompactAct($event)"
+        />
+      } @else {
+        <phx-list-table
+          class="compact"
+          appearance="sheet"
+          [mode]="narrow() ? 'auto' : 'desktop'"
+          [columns]="compactColumns()"
+          [hiddenColumns]="shownHidden()"
+          [rows]="firstRowsOf(compactRows())"
+          [rowKey]="key()"
+          [loading]="compactRows().phase === 'loading'"
+          [skeletonRows]="compact() ?? 1"
+          [footer]="false"
+          [rowActions]="compactAction() === null ? rowActions() : []"
+          (rowAction)="onRowAction($event)"
+          [label]="title()"
+          [emptyTitle]="emptyTitle()"
+          [clickable]="clickable()"
+          (rowClick)="onRowClick($event)"
+        />
+      }
     } @else {
       <phx-page-header
         [title]="heading()"
@@ -788,14 +803,25 @@ export class KeelListComponent {
       ),
     { equal: sameNeeds },
   );
-  readonly columns = computed<PhxColumn<Row>[]>(() => {
-    const all = columnsOf(this.descriptor(), { ...this.columnScope(), needs: this.needs() });
+  private readonly allColumns = computed<PhxColumn<Row>[]>(() =>
+    columnsOf(this.descriptor(), { ...this.columnScope(), needs: this.needs() }),
+  );
+  private readonly pickedColumns = computed<PhxColumn<Row>[]>(() => {
+    const all = this.allColumns();
     const shown = this.compactShow();
     if (this.compact() === null || shown.length === 0) {
       return all;
     }
-    const picked = shown.flatMap((key) => all.find((column) => column.key === key) ?? []);
-    return this.compactDot() ? withDot(picked) : picked;
+    return shown.flatMap((key) => all.find((column) => column.key === key) ?? []);
+  });
+  readonly columns = computed<PhxColumn<Row>[]>(() => {
+    const picked = this.pickedColumns();
+    const dotted = this.compact() !== null && this.compactShow().length > 0 && this.compactDot();
+    return dotted ? withDot(picked) : picked;
+  });
+  readonly compactTable = computed<CompactColumn[]>(() => {
+    const scope = this.columnScope();
+    return compactColumnsOf(this.pickedColumns(), this.descriptor(), scope);
   });
   readonly remoteKeys = computed(() =>
     remoteColumnsOf(this.descriptor()).map((column) => column.key),
@@ -918,6 +944,22 @@ export class KeelListComponent {
       },
     ];
   });
+  readonly compactButton = computed<PhxRowAction<Row> | null>(() => {
+    if (this.compact() === null) {
+      return null;
+    }
+    const open = this.compactOpen();
+    const actions = this.rowActions();
+    if (open !== null) {
+      return actions.find((action) => action.id === open) ?? null;
+    }
+    return actions.length === 1 ? (actions[0] ?? null) : null;
+  });
+  readonly compactLoaded = computed(() => {
+    const state = this.compactRows();
+    return state.phase === 'loaded' && state.rows.length > 0;
+  });
+  protected readonly tagSlotOf = (key: string, value: unknown): number => this.tagSlot(key, value);
   readonly defaultAction = computed(() => defaultActionOf(this.descriptor()));
   readonly primaryColumn = computed(
     () => (this.descriptor().ui?.columns ?? []).find((column) => column.primary) ?? null,
@@ -1399,21 +1441,29 @@ export class KeelListComponent {
   }
 
   protected onRowClick(event: PhxRowEvent<Row>): void {
-    const fixed = this.fixedRow(event.row);
+    this.activate(event.row);
+  }
+
+  protected activate(row: Row): void {
+    const fixed = this.fixedRow(row);
     if (this.picking()) {
       if (!fixed) {
-        this.picked.emit(String(event.row[this.key()]));
+        this.picked.emit(String(row[this.key()]));
       }
       return;
     }
     const action = this.defaultAction();
     if (action !== null && !fixed) {
-      if (!isHidden(action, event.row, this.rowScope())) {
-        this.run(action, [event.row]);
+      if (!isHidden(action, row, this.rowScope())) {
+        this.run(action, [row]);
       }
       return;
     }
-    this.openPrimary(event.row);
+    this.openPrimary(row);
+  }
+
+  protected onCompactAct(event: CompactAct): void {
+    this.onRowAction(event);
   }
 
   private primaryLink(row: Row): Link | null {

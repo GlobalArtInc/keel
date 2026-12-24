@@ -946,6 +946,7 @@ impl Column {
                 access: None,
                 hues: None,
                 links: Vec::new(),
+                relative: false,
             },
         }
     }
@@ -1005,6 +1006,17 @@ impl Column {
             map.insert(value.to_owned(), hue);
         }
         self.inner.hues = Some(map);
+        self
+    }
+
+    pub fn relative(mut self) -> Self {
+        if self.inner.kind != ColumnType::Datetime {
+            self.mistakes.push(format!(
+                "column {} is relative but is not a datetime column",
+                self.inner.key
+            ));
+        }
+        self.inner.relative = true;
         self
     }
 
@@ -1538,6 +1550,24 @@ mod tests {
             def.compile(&def.column_keys()),
             Err(UiError::Misuse(message)) if message.contains("not a tag column")
         ));
+    }
+
+    #[test]
+    fn a_relative_column_must_hold_moments() {
+        let def: UiDef = List::new("t")
+            .column(Column::new("seen", ColumnType::Datetime).relative())
+            .into();
+        let screen = def.compile(&def.column_keys()).unwrap();
+        assert!(screen.columns[0].relative);
+        for kind in [ColumnType::Date, ColumnType::Text, ColumnType::Number] {
+            let def: UiDef = List::new("t")
+                .column(Column::new("seen", kind).relative())
+                .into();
+            assert!(matches!(
+                def.compile(&def.column_keys()),
+                Err(UiError::Misuse(message)) if message.contains("not a datetime column")
+            ));
+        }
     }
 
     #[test]

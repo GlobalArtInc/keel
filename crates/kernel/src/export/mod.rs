@@ -145,6 +145,7 @@ mod tests {
                         }),
                         hues: None,
                         links: Vec::new(),
+                        relative: false,
                     })
                     .collect(),
                 ..ScreenUi::default()
