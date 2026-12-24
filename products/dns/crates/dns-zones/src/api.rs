@@ -32,6 +32,31 @@ pub trait Zones: Send + Sync {
     async fn nameservers(&self, db: &Db) -> Result<Vec<String>>;
 }
 
+pub const TYPE_HUES: [(&str, u8); 9] = [
+    ("A", 1),
+    ("CNAME", 2),
+    ("NS", 3),
+    ("MX", 4),
+    ("SOA", 5),
+    ("TXT", 6),
+    ("SRV", 7),
+    ("CAA", 8),
+    ("AAAA", 9),
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZoneHead {
+    pub name: String,
+    pub account: Id,
+    pub minimum: u32,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[async_trait]
+pub trait ZoneHeads: Send + Sync {
+    async fn head(&self, db: &Db, scope: &AccountScope, zone: &str) -> Result<Option<ZoneHead>>;
+}
+
 #[async_trait]
 pub trait ZoneRecords: Send + Sync {
     async fn lines(&self, db: &Db, zone: &Id) -> Result<Vec<RecordLine>>;

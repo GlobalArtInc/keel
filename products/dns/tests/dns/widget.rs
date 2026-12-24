@@ -78,10 +78,16 @@ async fn the_widget_counts_replicas_for_an_administrator_and_for_nobody_else() {
 
     let everyone = harness.call(Who::Admin, WIDGET, json!({})).await;
     assert_eq!(data(&everyone)["value"], json!(2.0));
+    assert_eq!(
+        data(&everyone)["note"],
+        json!("received from other servers: 1")
+    );
     let own = harness.call(Who::A1, WIDGET, json!({})).await;
     assert_eq!(data(&own)["value"], json!(1.0));
+    assert!(data(&own).get("note").is_none());
     let customers = harness.call(Who::Reseller, WIDGET, json!({})).await;
     assert_eq!(data(&customers)["value"], json!(1.0));
+    assert!(data(&customers).get("note").is_none());
 
     run_job(&harness, COLLECT_JOB).await;
     let series = harness

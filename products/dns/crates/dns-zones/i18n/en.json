@@ -176,9 +176,7 @@
       "list": {
         "title": "Secondary servers"
       },
-      "menu": {
-        "servers": "Name servers"
-      },
+      "menu": {},
       "nameserver": "Name server",
       "pair_code": {
         "title": "Pairing code for a secondary server"
@@ -221,6 +219,7 @@
     },
     "widget": {
       "zones": {
+        "received": "received from other servers: {count}",
         "title": "Zones"
       }
     },
@@ -232,7 +231,9 @@
         "dnssec": "DNSSEC",
         "edit": "Edit",
         "log": "History",
+        "primaries": "Primary servers",
         "records": "Records",
+        "secondaries": "Secondary servers",
         "settings": "Settings"
       },
       "browse": {
@@ -264,6 +265,9 @@
         "title": "Zone"
       },
       "empty": "No zones yet",
+      "empty_failed": "Linked to {panel}; the last check failed at {time}, see Problems.",
+      "empty_linked": "Linked to {panel}, last checked at {time}.",
+      "empty_soon": "Zones created there appear here within a minute.",
       "error": {
         "account": "The stored account {account} of a zone is not an identifier",
         "backup": "The zone file {file} could not be copied into the backup",

@@ -298,3 +298,42 @@ async fn an_address_or_soa_name_left_out_is_kept_and_an_empty_one_resets() {
     );
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn the_settings_form_reads_its_values_through_get_without_a_key() {
+    let site = Site::new();
+    let harness = booted(&site).await;
+
+    let http = harness.http().await;
+    let form = http
+        .get(Who::Admin, &format!("/api/v1/functions/{EDIT}"))
+        .await;
+    assert_eq!(form.status, 200, "{}", form.body);
+    assert_eq!(form.json()["ui"]["read"], json!(GET));
+    assert_eq!(form.json()["key"], Value::Null);
+    http.stop().await.expect("the server stops");
+
+    let shown = harness.call(Who::Admin, GET, json!({})).await;
+    let fields = &form_fields(&harness);
+    for field in data(&shown).as_object().expect("an answer").keys() {
+        if field != "warnings" {
+            assert!(fields.contains(field), "{field}");
+        }
+    }
+    harness.finish().await;
+}
+
+fn form_fields(harness: &Harness) -> Vec<String> {
+    let descriptor = harness
+        .registry()
+        .function(EDIT)
+        .expect("the form is registered")
+        .descriptor()
+        .clone();
+    descriptor.params.as_value()["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .cloned()
+        .collect()
+}

@@ -6,7 +6,8 @@ use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, Order, PaginatorTrait,
     QueryFilter, QueryOrder, Set,
 };
-use keel_dns_zones::api::{ZoneRef, Zones};
+use keel::sdk::system::Texts;
+use keel_dns_zones::api::{TYPE_HUES, ZoneHeads, ZoneRef, Zones};
 
 use crate::value::{Entry, RecordType, VALUE_MAX};
 use crate::{LIMIT, record};
@@ -21,6 +22,11 @@ const ZONE_PARAM: &str = "zone";
 const ZONE_CONTEXT: &str = "$screen.params.zone";
 const ZONE_FROM_LIST: &str = "$screen.params.zone_id";
 const DEFAULT_TTL: u32 = 3_600;
+const NAMESERVERS_SCOPE: &str = "nameservers";
+const NAMESERVERS_ON: &str = "1";
+const HEADING: &str = "dns.record.list.heading";
+const ORIGIN_SETTINGS: &str = "dns.record.origin_settings";
+const FIRST_PAGE: u32 = 1;
 const OWNER: &str = r"^(@|\*|(\*\.)?[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*)$";
 
 fn ttl() -> u32 {
@@ -107,21 +113,49 @@ struct Deleted {
     deleted: u64,
 }
 
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "RecordEntry",
+    rename_all = "camelCase"
+)]
+struct RecordEntry {
+    #[serde(flatten)]
+    record: record::Model,
+    fixed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
+}
+
 struct Records;
+
+fn says(texts: &dyn Texts, lang: &str, key: &str, params: Value) -> String {
+    texts
+        .text(lang, key, &params)
+        .unwrap_or_else(|| key.to_owned())
+}
 
 #[async_trait]
 impl ListSource for Records {
-    type Row = record::Model;
+    type Row = RecordEntry;
 
-    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<record::Model>> {
+    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<RecordEntry>> {
+        let params = call.params();
         let mut select = call.account_scope().apply(record::Entity::find());
-        if let Some(zone) = call.params().scope.get(PARENT) {
-            let zone = zone.as_str().ok_or_else(|| {
+        let mut zone = None;
+        if let Some(value) = params.scope.get(PARENT) {
+            let id = value.as_str().ok_or_else(|| {
                 KeelError::validation("dns.record.error.parent").field(format!("scope.{PARENT}"))
             })?;
-            select = select.filter(record::Column::ZoneId.eq(zone));
+            select = select.filter(record::Column::ZoneId.eq(id));
+            zone = call
+                .require::<dyn ZoneHeads>()?
+                .head(call.db(), call.account_scope(), id)
+                .await?
+                .map(|head| (id.to_owned(), head));
         }
-        if let Some(sort) = &call.params().sort {
+        if let Some(sort) = &params.sort {
             let column = record::Column::from_str(&sort.key).map_err(|_| {
                 KeelError::validation("keel.error.list.unknown_field")
                     .field("sort.key")
@@ -134,12 +168,72 @@ impl ListSource for Records {
             select = select.order_by(column, order);
         }
         select = select.order_by_asc(record::Column::Id);
-        fetch_page(select, call, spec).await
+        let page = fetch_page(select, call, spec).await?;
+        let mut rows: Vec<RecordEntry> = page
+            .data
+            .into_iter()
+            .map(|record| RecordEntry {
+                record,
+                fixed: false,
+                origin: None,
+            })
+            .collect();
+        let mut total = page.total;
+        let mut heading = None;
+        if let Some((id, head)) = zone {
+            let texts = call.require::<dyn Texts>()?;
+            let lang = call.principal().lang.as_str();
+            heading = Some(says(
+                texts.as_ref(),
+                lang,
+                HEADING,
+                json!({ "zone": head.name }),
+            ));
+            let wanted =
+                params.scope.get(NAMESERVERS_SCOPE).and_then(Value::as_str) == Some(NAMESERVERS_ON);
+            let untouched = params.search.is_empty() && params.filters.is_empty();
+            if wanted && untouched && params.page == FIRST_PAGE {
+                let origin = says(texts.as_ref(), lang, ORIGIN_SETTINGS, json!({}));
+                let names = call.require::<dyn Zones>()?.nameservers(call.db()).await?;
+                total += names.len() as u64;
+                let mut fixed: Vec<RecordEntry> = names
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, value)| RecordEntry {
+                        record: record::Model {
+                            id: format!("ns:{index}"),
+                            zone_id: id.clone(),
+                            account_id: head.account.to_string(),
+                            kind: RecordType::Ns.as_str().to_owned(),
+                            name: head.name.clone(),
+                            value,
+                            ttl: i32::try_from(head.minimum).unwrap_or(i32::MAX),
+                            priority: None,
+                            weight: None,
+                            port: None,
+                            created_at: head.updated_at,
+                            updated_at: head.updated_at,
+                        },
+                        fixed: true,
+                        origin: Some(origin.clone()),
+                    })
+                    .collect();
+                fixed.append(&mut rows);
+                rows = fixed;
+            }
+        }
+        Ok(Page {
+            data: rows,
+            total,
+            totals: page.totals,
+            heading,
+            notes: Vec::new(),
+        })
     }
 }
 
 pub(crate) fn list() -> FunctionDef {
-    function::<ListQuery, Page<record::Model>>("dns.record.list")
+    function::<ListQuery, Page<RecordEntry>>("dns.record.list")
         .kind(Kind::List)
         .access(Level::User, READ)
         .feature(FEATURE)
@@ -149,16 +243,19 @@ pub(crate) fn list() -> FunctionDef {
             .column(
                 Column::new("name", ColumnType::Link)
                     .to("dns.record.edit", [("id", "$id")])
+                    .plain_if("fixed")
                     .sortable()
                     .primary(),
             )
             .column(
-                Column::new("type", ColumnType::Text)
+                Column::new("type", ColumnType::Tag)
+                    .hues(TYPE_HUES)
                     .sortable()
                     .filter_options(RecordType::ALL.map(RecordType::as_str)),
             )
             .column(Column::new("value", ColumnType::Text))
             .column(Column::new("ttl", ColumnType::Number).sortable())
+            .column(Column::new("origin", ColumnType::Text))
             .column(Column::new("priority", ColumnType::Number))
             .column(Column::new("updatedAt", ColumnType::Datetime).sortable())
             .action(
@@ -182,6 +279,7 @@ pub(crate) fn list() -> FunctionDef {
                     }),
             )
             .row_actions(["edit", "delete"])
+            .fixed_if("fixed")
             .empty("dns.record.empty", Some("create"))
             .invalidate_on(["dns.record.*"]))
         .default_sort("name", SortDir::Asc)

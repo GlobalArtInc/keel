@@ -7,7 +7,11 @@ interface ZoneRow {
 }
 
 const ACCOUNTS = '/f/keel.account.list';
-const ZONES = '/f/dns.zone.list';
+const ZONES = '/f/dns.zone.browse';
+const SIZES = [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+];
 const CLI_ZONE_VARIABLE = 'KEEL_E2E_DNS_ZONE';
 const RECORD = { type: 'A', name: 'beside', value: '192.0.2.20' };
 
@@ -51,32 +55,37 @@ keelTest.describe('layouts', () => {
     },
   );
 
-  keelTest(
-    'a zone chosen beside the zone list shows its records and survives a reload',
-    async ({ page, keel, keelApi }) => {
-      const name = cliZone();
-      const alice = await keelApi.as('user');
-      const zone = zoneId(await alice.call<Page<ZoneRow>>('dns.zone.list', { search: name }), name);
-      const created = await alice.call('dns.record.create', { zone, ...RECORD });
-      await alice.logout();
-      expect(created.ok).toBe(true);
+  for (const size of SIZES) {
+    keelTest(
+      `a zone name opens its records and back returns to the list at ${size.width} px`,
+      async ({ page, keel, keelApi }) => {
+        const name = cliZone();
+        const record = `beside-${size.width}`;
+        const alice = await keelApi.as('user');
+        const zone = zoneId(
+          await alice.call<Page<ZoneRow>>('dns.zone.list', { search: name }),
+          name,
+        );
+        const created = await alice.call('dns.record.create', { zone, ...RECORD, name: record });
+        await alice.logout();
+        expect(created.ok).toBe(true);
 
-      await keel.asUser();
-      await page.goto(ZONES);
-      const split = page.locator('keel-master-detail[data-master="dns.zone.list"]');
-      const row = split
-        .locator('keel-list[data-list="dns.zone.list"] .body [role="row"]')
-        .filter({ has: page.locator('[data-column="name"]', { hasText: name }) });
-      await row.locator('[data-column="state"]').click();
-      await expect(page).toHaveURL(new RegExp(`\\?selected=${zone}$`));
+        await page.setViewportSize(size);
+        await keel.asUser();
+        await page.goto(ZONES);
+        const zones = page.locator('keel-list[data-list="dns.zone.browse"]');
+        await zones.locator('a.link', { hasText: name }).click();
+        await expect(page).toHaveURL(
+          new RegExp(`/f/dns\\.record\\.list\\?zone_id=${zone}&nameservers=1$`),
+        );
+        await expect(page.getByText(`DNS records: ${name}`)).toBeVisible();
+        const records = page.locator('keel-list[data-list="dns.record.list"]');
+        await expect(records.locator('a.link', { hasText: record })).toBeVisible();
 
-      const records = split.locator('.detail keel-list[data-list="dns.record.list"]');
-      const names = records.locator('.body [role="row"] [data-column="name"]');
-      await expect(names).toHaveText([RECORD.name]);
-
-      await page.reload();
-      await expect(split.locator('.detail')).toHaveAttribute('data-selected', zone);
-      await expect(names).toHaveText([RECORD.name]);
-    },
-  );
+        await page.goBack();
+        await expect(page).toHaveURL(new RegExp(`${ZONES.replace(/\./g, '\\.')}$`));
+        await expect(zones.locator('a.link', { hasText: name })).toBeVisible();
+      },
+    );
+  }
 });

@@ -12,10 +12,8 @@ use keel::types::ErrorCode;
 use crate::api::{Expansion, RecordSeed, ZoneTemplates};
 use crate::bind::BindProvider;
 use crate::changes::{bump, first_serial};
-use crate::history::LOG;
 use crate::provider::DnsProvider;
-use crate::settings::EDIT as SETTINGS;
-use crate::{EXISTS, LIMIT, account, replica, switch, zone};
+use crate::{EXISTS, LIMIT, account, listing, replica, switch, zone};
 
 const READ: &str = "dns.zone.read";
 const MANAGE: &str = "dns.zone.manage";
@@ -23,8 +21,6 @@ const FEATURE: &str = "dns.zones";
 const DNSSEC: &str = "dns.dnssec";
 const DNSSEC_GET: &str = "dns.zone.dnssec.get";
 const SUBJECT: &str = "dns.zone";
-const RECORDS: &str = "dns.record.list";
-const RECORDS_PARENT: &str = "zone_id";
 const RECORD_CREATE: &str = "dns.record.create";
 const TEMPLATES: &str = "dns.template.options";
 const TEMPLATE_RECORD: &str = "dns.zone.error.template";
@@ -186,78 +182,7 @@ pub(crate) fn list() -> FunctionDef {
         .access(Level::User, READ)
         .feature(FEATURE)
         .owned::<zone::Entity>()
-        .ui(List::new("dns.zone.list.title")
-            .search(["name"])
-            .column(
-                Column::new("name", ColumnType::Link)
-                    .to("dns.zone.edit", [("id", "$id")])
-                    .sortable()
-                    .primary(),
-            )
-            .column(
-                Column::new("state", ColumnType::Status)
-                    .map([
-                        (zone::STATE_PENDING, Tone::Neutral),
-                        (zone::STATE_ACTIVE, Tone::Success),
-                        (zone::STATE_ERROR, Tone::Danger),
-                    ])
-                    .filter_options([zone::STATE_PENDING, zone::STATE_ACTIVE, zone::STATE_ERROR]),
-            )
-            .column(Column::new("suspended", ColumnType::Boolean))
-            .column(Column::new("serial", ColumnType::Text))
-            .column(Column::new("error", ColumnType::Text))
-            .column(Column::new("updatedAt", ColumnType::Datetime).sortable())
-            .column(
-                Column::new("accountId", ColumnType::Text)
-                    .level(Level::Reseller)
-                    .filter_remote("keel.account.options"),
-            )
-            .action(
-                Action::new("create", ActionRole::New)
-                    .screen("dns.zone.create")
-                    .icon("plus"),
-            )
-            .action(
-                Action::new("settings", ActionRole::Button)
-                    .screen(SETTINGS)
-                    .icon("settings"),
-            )
-            .action(
-                Action::new("edit", ActionRole::Edit)
-                    .screen("dns.zone.edit")
-                    .default(),
-            )
-            .action(
-                Action::new("delete", ActionRole::Delete)
-                    .function("dns.zone.delete")
-                    .confirm_with(ConfirmDetails {
-                        destructive: true,
-                        items: Some("name".to_owned()),
-                        input: Some(ConfirmInput::Count),
-                    }),
-            )
-            .action(
-                Action::new("records", ActionRole::Child)
-                    .screen(RECORDS)
-                    .params([(RECORDS_PARENT, "$id")])
-                    .icon("list"),
-            )
-            .action(
-                Action::new("dnssec", ActionRole::Child)
-                    .screen(DNSSEC_GET)
-                    .params([("id", "$id")])
-                    .icon("shield-check"),
-            )
-            .action(
-                Action::new("log", ActionRole::Child)
-                    .screen(LOG)
-                    .params([("id", "$id")])
-                    .icon("history"),
-            )
-            .row_actions(["edit", "records", "dnssec", "log", "delete"])
-            .empty("dns.zone.empty", Some("create"))
-            .invalidate_on(["dns.zone.*", "dns.record.*"])
-            .master_detail(RECORDS, [(RECORDS_PARENT, "$id")]))
+        .ui(listing::zone_list("dns.zone.list.title", false))
         .default_sort("name", SortDir::Asc)
         .source(entity_source::<zone::Entity>())
 }

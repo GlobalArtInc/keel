@@ -9480,8 +9480,10 @@ named for M7 at the end.
   that said nothing and stayed open, the X of a form that did nothing, the raw key above a one-time
   value, a closed problem shown as a dash, texts of a list cut beside free room, and a candidate
   version refusing every plugin that names the platform it needs.
-- [ ] Found by the walk and left: the name of a zone opens the timers of its SOA record, not its
-  records; the values of records are cut at 1440 px beside the list of zones; settings are listed by
+- [x] Closed on 2026-12-24: the name of a zone opens its records on a page of its own, full width, so
+  their values are no longer cut beside the list of zones; the types are coloured and the name
+  servers of the settings show as the first rows.
+- [ ] Found by the walk and left: settings are listed by
   their raw keys and the results of the health checks are in English only; a reseller sees the
   identifier of the root account as the owner of a value; the dialog of a removal does not say what
   it takes with it; the button that issues a pairing code reads Save; a peer that unpaired is still

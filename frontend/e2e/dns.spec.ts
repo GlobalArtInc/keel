@@ -16,7 +16,7 @@ interface Revoked {
   revoked: boolean;
 }
 
-const ZONE_LIST = '/f/dns.zone.list';
+const ZONE_LIST = '/f/dns.zone.browse';
 const RECORD_LIST = '/f/dns.record.list';
 const PARENT = 'zone_id';
 const CLI_ZONE_VARIABLE = 'KEEL_E2E_DNS_ZONE';
@@ -63,12 +63,11 @@ async function openRecords(page: Page, zone: string): Promise<string> {
   await page.goto(ZONE_LIST);
   const row = rows(page).filter({ has: page.locator('[data-column="name"]', { hasText: zone }) });
   await expect(row).toHaveCount(1);
-  await row.locator('.cell_actions button').click();
-  await page.getByRole('menuitem', { name: 'Records' }).click();
+  await row.locator('[data-column="name"] a.link').click();
   await expect(page).toHaveURL(new RegExp(`${RECORD_LIST.replace(/\./g, '\\.')}\\?${PARENT}=`));
   const id = new URL(page.url()).searchParams.get(PARENT);
   if (id === null) {
-    throw new Error(`the Records action opened ${page.url()} without ${PARENT}`);
+    throw new Error(`the zone name opened ${page.url()} without ${PARENT}`);
   }
   return id;
 }
@@ -84,7 +83,7 @@ keelTest.describe('dns', () => {
       await expect(sidebar).toContainText(BRAND);
       await sidebar.getByRole('link', { name: 'Zones' }).click();
       await expect(page).toHaveURL(new RegExp(`${ZONE_LIST.replace(/\./g, '\\.')}$`));
-      const zones = page.locator('keel-list[data-list="dns.zone.list"]');
+      const zones = page.locator('keel-list[data-list="dns.zone.browse"]');
       await zones.locator('[data-action="create"]').click();
 
       const form = page.locator('keel-form[data-form="dns.zone.create"][data-mode="create"]');
@@ -98,8 +97,13 @@ keelTest.describe('dns', () => {
       const zone = await openRecords(page, BROWSER_ZONE);
       const records = page.locator('keel-list[data-list="dns.record.list"]');
       await expect(
-        records.getByRole('heading', { name: 'No records in this zone yet' }),
+        records.getByRole('heading', { name: `DNS records: ${BROWSER_ZONE}` }),
       ).toBeVisible();
+      const fixed = records.locator('.body [role="row"]');
+      await expect(fixed.locator('[data-column="type"]')).toHaveText(['NS']);
+      await expect(fixed.locator('[data-column="origin"]')).toHaveText(['from Settings']);
+      await expect(fixed).toHaveAttribute('data-fixed', '');
+      await expect(fixed.locator('.cell_check > *')).toHaveAttribute('inert', '');
       await records.locator('[data-action="create"]').click();
 
       const record = page.locator('keel-form[data-form="dns.record.create"][data-mode="create"]');

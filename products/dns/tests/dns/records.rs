@@ -491,8 +491,17 @@ async fn records_of_a_zone_over_the_limit_are_refused() {
     harness.finish().await;
 }
 
+fn column<'a>(ui: &'a Value, key: &str) -> &'a Value {
+    ui["columns"]
+        .as_array()
+        .expect("columns")
+        .iter()
+        .find(|column| column["key"] == json!(key))
+        .unwrap_or_else(|| panic!("the column {key}"))
+}
+
 #[tokio::test]
-async fn the_zone_list_shows_the_records_of_the_selected_zone_beside_it() {
+async fn a_zone_name_opens_its_records_page_and_the_type_is_a_tag() {
     let site = Site::new();
     let harness = dns(&site).await;
     let chosen = create(&harness, Who::A1, "chosen.example").await;
@@ -510,11 +519,23 @@ async fn the_zone_list_shows_the_records_of_the_selected_zone_beside_it() {
     let list = http.get(Who::A1, "/api/v1/functions/dns.zone.list").await;
     assert_eq!(list.status, 200, "{}", list.body);
     let ui = &list.json()["ui"];
-    assert_eq!(ui["layout"], json!("master-detail"));
+    assert_eq!(ui["layout"], Value::Null);
+    assert_eq!(ui["detail"], Value::Null);
     assert_eq!(
-        ui["detail"],
-        json!({ "screen": "dns.record.list", "params": { "zone_id": "$id" } })
+        column(ui, "name")["to"],
+        json!({ "screen": "dns.record.list", "params": { "zone_id": "$id", "nameservers": "1" } })
     );
+    let records = http.get(Who::A1, "/api/v1/functions/dns.record.list").await;
+    assert_eq!(records.status, 200, "{}", records.body);
+    let ui = &records.json()["ui"];
+    assert_eq!(column(ui, "type")["type"], json!("tag"));
+    assert_eq!(
+        column(ui, "type")["hues"],
+        json!({
+            "A": 1, "CNAME": 2, "NS": 3, "MX": 4, "SOA": 5, "TXT": 6, "SRV": 7, "CAA": 8, "AAAA": 9
+        })
+    );
+    assert_eq!(ui["fixed_if"], json!({ "truthy": "fixed" }));
     http.stop().await.expect("the server stops");
 
     let detail = harness
@@ -525,6 +546,99 @@ async fn the_zone_list_shows_the_records_of_the_selected_zone_beside_it() {
         )
         .await;
     assert_eq!(crate::support::names(&detail), ["mail", "www"]);
+    assert_eq!(
+        data(&detail)["heading"],
+        json!("DNS records: chosen.example")
+    );
+    assert_eq!(data(&detail)["data"][0]["fixed"], json!(false));
+    assert!(data(&detail)["data"][0].get("origin").is_none());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn ns_rows_come_only_with_the_nameservers_scope_on_page_one_and_are_fixed() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let chosen = create(&harness, Who::A1, "chosen.example").await;
+    let foreign = create(&harness, Who::Admin, "root.example").await;
+    for name in ["www", "mail"] {
+        record(
+            &harness,
+            Who::A1,
+            json!({ "zone": chosen, "type": "A", "name": name, "value": "192.0.2.7" }),
+        )
+        .await;
+    }
+    let scope = json!({ "zone_id": chosen, "nameservers": "1" });
+
+    let page = harness
+        .call(Who::A1, "dns.record.list", json!({ "scope": scope }))
+        .await;
+    let shown = data(&page)["data"].as_array().expect("a page");
+    let fixed: Vec<&Value> = shown
+        .iter()
+        .filter(|row| row["fixed"] == json!(true))
+        .collect();
+    assert!(!fixed.is_empty());
+    assert_eq!(data(&page)["total"], json!(fixed.len() + 2));
+    for (index, row) in fixed.iter().enumerate() {
+        assert_eq!(row["id"], json!(format!("ns:{index}")));
+        assert_eq!(row["type"], json!("NS"));
+        assert_eq!(row["name"], json!("chosen.example"));
+        assert_eq!(row["ttl"], json!(3_600));
+        assert_eq!(row["origin"], json!("from Settings"));
+    }
+    assert!(
+        shown[..fixed.len()]
+            .iter()
+            .all(|row| row["fixed"] == json!(true))
+    );
+    assert_eq!(data(&page)["heading"], json!("DNS records: chosen.example"));
+
+    let plain = harness
+        .call(
+            Who::A1,
+            "dns.record.list",
+            json!({ "scope": { "zone_id": chosen } }),
+        )
+        .await;
+    assert_eq!(data(&plain)["total"], json!(2));
+    assert!(
+        data(&plain)["data"]
+            .as_array()
+            .expect("a page")
+            .iter()
+            .all(|row| row["fixed"] == json!(false))
+    );
+
+    for params in [
+        json!({ "scope": scope, "search": "www" }),
+        json!({ "scope": scope, "filters": [{ "key": "type", "value": "A" }] }),
+        json!({ "scope": scope, "page": 2, "pageSize": 1 }),
+    ] {
+        let page = harness
+            .call(Who::A1, "dns.record.list", params.clone())
+            .await;
+        assert!(
+            data(&page)["data"]
+                .as_array()
+                .expect("a page")
+                .iter()
+                .all(|row| row["fixed"] == json!(false)),
+            "{params}"
+        );
+    }
+
+    let denied = harness
+        .call(
+            Who::A1,
+            "dns.record.list",
+            json!({ "scope": { "zone_id": foreign, "nameservers": "1" } }),
+        )
+        .await;
+    assert_eq!(data(&denied)["data"], json!([]));
+    assert_eq!(data(&denied)["total"], json!(0));
+    assert!(data(&denied).get("heading").is_none());
     harness.finish().await;
 }
 

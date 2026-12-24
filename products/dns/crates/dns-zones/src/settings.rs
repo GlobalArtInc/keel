@@ -170,6 +170,7 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
         .feature(FEATURE)
         .unowned()
         .ui(Form::new("dns.settings.edit.title")
+            .read(GET)
             .page("main", ["nameservers", "hostmaster", "soaName"])
             .note("dns.settings.note"))
         .handler(move |call: Call<SettingsEdit>| {

@@ -33,7 +33,7 @@ use keel::sdk::limit::Unit;
 use keel::sdk::system::{AccountSource, Features, PeerLinks, SecretCipher, Texts};
 use keel_host::api::HostExecutor;
 
-use api::{ZoneRecords, Zones};
+use api::{ZoneHeads, ZoneRecords, Zones};
 use bind::{BindProvider, Seams};
 use changes::ZoneChanges;
 use config::{DnsConfig, SECTION};
@@ -89,6 +89,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn SettingsSource>()
         .provide::<dyn DnsProvider>(bind)
         .provide::<dyn Zones>(Arc::new(changes))
+        .provide::<dyn ZoneHeads>(Arc::new(listing::Heads))
         .function(functions::list())
         .function(listing::browse())
         .function(functions::get())
@@ -138,7 +139,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission("dns.zone.read", &[Level::User, Level::Reseller])
         .permission("dns.zone.manage", &[Level::User, Level::Reseller])
         .menu(
-            MenuNode::new("dns/zones/list", "dns.zone.list")
+            MenuNode::new("dns/zones/list", listing::BROWSE)
                 .icon("globe")
                 .order(10),
         )
@@ -147,23 +148,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .icon("chart-line")
                 .order(20),
         )
-        .menu(
-            MenuNode::new("dns/servers/secondaries", secondary::LIST)
-                .icon("server")
-                .order(10),
-        )
-        .menu(
-            MenuNode::new("dns/servers/primaries", primary::LIST)
-                .icon("download")
-                .order(20),
-        )
-        .menu(
-            MenuNode::new("dns/servers/replicas", replica::LIST)
-                .icon("copy")
-                .order(30),
-        )
         .section(MenuSection::new("dns/zones", "dns.zone.menu.zones", "globe").order(10))
-        .section(MenuSection::new("dns/servers", "dns.secondary.menu.servers", "server").order(30))
         .within("dns.zone.create", hooks::enforce_limit)
         .within("dns.zone.adopt", hooks::enforce_limit)
         .contribute(ConfigSection::new::<DnsConfig>(SECTION))

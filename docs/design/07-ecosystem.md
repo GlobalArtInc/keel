@@ -1477,11 +1477,31 @@ A sync that succeeds after one that failed clears `error` and `error_params`, so
 `failed_at` is the check's. The problems sit behind the feature like the rest: without it no source
 raises anything, and the next poll clears what is open.
 
-The menu group `dns` reads as two sections and the templates: the section `dns/zones` ("Zones")
-holds the tabs `dns/zones/list` and `dns/zones/report`, and the section `dns/servers` ("Name
-servers") holds the tabs `dns/servers/secondaries` ("Secondary servers"), `dns/servers/primaries`
-("Primary servers") and `dns/servers/replicas` ("Secondary zones"). A level that sees one tab of a
-section gets a plain item without the tab strip.
+The menu group `dns` reads as one section and the templates: the section `dns/zones` ("Zones")
+holds the tabs `dns/zones/list`, which opens `dns.zone.browse`, and `dns/zones/report`. A level that
+sees one tab of a section gets a plain item without the tab strip. There is no section for servers:
+the Zones list carries the buttons Settings (`dns.settings.edit`), Secondary servers
+(`dns.secondary.list`) and Primary servers (`dns.primary.list`) above the table, each opening its
+screen as a child with a back arrow, and the projection drops the ones the caller cannot call, so a
+user and a reseller see none. `dns.replica.list` and `dns.replica.get` stay as API without a menu
+node; the received zones are rows of the Zones list.
+
+**The Zones and records screens.** The list is full width, without a detail panel. The name of an own
+zone links to `dns.record.list` with the scope `zone_id` and `nameservers = "1"`; the name of a
+received zone is plain text until its records page exists, and a received row is fixed: no checkbox,
+no row actions. `dns.zone.list` carries the same layout, so a deep link looks like the menu screen,
+with `suspended` and `error` columns left in. The records page answers a `heading` ("DNS records:
+{zone}") whenever its scope names a zone the caller may see, and its `type` column is a tag with one
+hue per type (A 1, CNAME 2, NS 3, MX 4, SOA 5, TXT 6, SRV 7, CAA 8, AAAA 9, one constant of the
+`dns` crate). With `nameservers = "1"`, on the first page and without a search or a filter, it
+puts one fixed row first for every name of `Zones::nameservers()`: `type` `NS`, the name of the zone,
+the `minimum` of the zone as TTL, id `ns:<i>`, `fixed` true and the origin "from Settings"; the total
+counts them. A call without that scope returns the stored records alone, with `fixed` false on each,
+so the API keeps its rows. The caller's reach over the zone is checked through the module trait
+`ZoneHeads`, so a zone of another account gives neither a heading nor an `NS` row. An empty Zones
+list of an administrator with a linked primary says in `notes` when the link was last checked, or that
+the last check failed, and that zones created there appear within a minute. The zones widget notes
+"received from other servers: {count}" when an administrator has received zones.
 
 **Threats.** A server that is not a registered secondary gets no zone: a transfer needs a key that
 only the link of a server row received, the pull needs that link, its scope and the row, and every

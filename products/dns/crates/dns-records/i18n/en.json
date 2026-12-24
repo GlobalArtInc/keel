@@ -8,6 +8,7 @@
       },
       "column": {
         "name": "Name",
+        "origin": "Origin",
         "priority": "Priority",
         "ttl": "TTL",
         "type": "Type",
@@ -27,9 +28,11 @@
         "zone": "The stored zone {zone} of a record is not an identifier"
       },
       "list": {
+        "heading": "DNS records: {zone}",
         "title": "Records"
       },
       "name": "Name, @ for the zone itself",
+      "origin_settings": "from Settings",
       "page": {
         "main": "Record"
       },

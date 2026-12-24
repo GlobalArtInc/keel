@@ -6,7 +6,8 @@ mod value;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
-use keel_dns_zones::api::{ZoneRecords, Zones};
+use keel::sdk::system::Texts;
+use keel_dns_zones::api::{ZoneHeads, ZoneRecords, Zones};
 
 use lines::Lines;
 
@@ -27,6 +28,8 @@ pub static MODULE: ModuleDef = ModuleDef {
 
 fn init(r: &mut Registrar) -> Result<()> {
     r.require::<dyn Zones>()
+        .require::<dyn ZoneHeads>()
+        .require::<dyn Texts>()
         .provide::<dyn ZoneRecords>(Arc::new(Lines))
         .function(functions::list())
         .function(functions::get())

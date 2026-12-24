@@ -270,3 +270,110 @@ async fn dns_zone_list_answers_only_zones_as_before() {
     );
     harness.finish().await;
 }
+
+async fn linked(harness: &Harness, label: &str, synced: &str, failed: Option<&str>) {
+    let id = Id::generate().to_string();
+    let peer = Id::generate().to_string();
+    let failed = failed.map_or_else(|| "NULL".to_owned(), |at| format!("'{at}'"));
+    harness
+        .db()
+        .execute_unprepared(&format!(
+            "INSERT INTO dns_primary (id, label, peer_id, addresses, synced_at, failed_at, created_at, updated_at) \
+             VALUES ('{id}', '{label}', '{peer}', ARRAY['192.0.2.1'], '{synced}', {failed}, now(), now())"
+        ))
+        .await
+        .expect("a linked primary server");
+}
+
+#[tokio::test]
+async fn an_empty_zone_list_of_a_linked_secondary_says_when_it_last_checked() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    linked(&harness, "main", "2026-09-25T10:15:00Z", None).await;
+
+    let empty = harness.call(Who::Admin, BROWSE, json!({})).await;
+    assert_eq!(
+        data(&empty)["notes"],
+        json!([
+            "Linked to main, last checked at 2026-09-25 10:15.",
+            "Zones created there appear here within a minute."
+        ])
+    );
+
+    harness
+        .db()
+        .execute_unprepared("UPDATE dns_primary SET failed_at = '2026-09-25T10:20:00Z'")
+        .await
+        .expect("a failed check");
+    let failed = harness.call(Who::Admin, BROWSE, json!({})).await;
+    assert_eq!(
+        data(&failed)["notes"],
+        json!(["Linked to main; the last check failed at 2026-09-25 10:20, see Problems."])
+    );
+
+    let searched = harness
+        .call(Who::Admin, BROWSE, json!({ "search": "nothing" }))
+        .await;
+    assert!(data(&searched).get("notes").is_none());
+    let reseller = harness.call(Who::Reseller, BROWSE, json!({})).await;
+    assert!(data(&reseller).get("notes").is_none());
+    create(&harness, Who::A1, "first.example").await;
+    let filled = harness.call(Who::Admin, BROWSE, json!({})).await;
+    assert!(data(&filled).get("notes").is_none());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_browse_screen_is_full_width_with_plain_received_names_and_admin_buttons() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+
+    let http = harness.http().await;
+    let admin = http
+        .get(Who::Admin, &format!("/api/v1/functions/{BROWSE}"))
+        .await;
+    assert_eq!(admin.status, 200, "{}", admin.body);
+    let ui = &admin.json()["ui"];
+    assert_eq!(ui["layout"], Value::Null);
+    assert_eq!(ui["fixed_if"], json!({ "truthy": "received" }));
+    let name = ui["columns"]
+        .as_array()
+        .expect("columns")
+        .iter()
+        .find(|column| column["key"] == json!("name"))
+        .expect("the name column");
+    assert_eq!(
+        name["to"],
+        json!({ "screen": "dns.record.list", "params": { "zone_id": "$id", "nameservers": "1" } })
+    );
+    assert_eq!(name["links"], json!([{ "when": { "truthy": "received" } }]));
+    let buttons = |ui: &Value| -> Vec<(String, String)> {
+        ui["actions"]
+            .as_array()
+            .expect("actions")
+            .iter()
+            .filter(|action| action["role"] == json!("button"))
+            .map(|action| {
+                (
+                    action["id"].as_str().expect("an id").to_owned(),
+                    action["screen"].as_str().expect("a screen").to_owned(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        buttons(ui),
+        [
+            ("settings".to_owned(), "dns.settings.edit".to_owned()),
+            ("secondaries".to_owned(), "dns.secondary.list".to_owned()),
+            ("primaries".to_owned(), "dns.primary.list".to_owned()),
+        ]
+    );
+    let user = http
+        .get(Who::A1, &format!("/api/v1/functions/{BROWSE}"))
+        .await;
+    assert_eq!(user.status, 200, "{}", user.body);
+    assert!(buttons(&user.json()["ui"]).is_empty());
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
