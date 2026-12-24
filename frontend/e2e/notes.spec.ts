@@ -175,7 +175,6 @@ keelTest.describe('notes', () => {
     await page.goto(NOTE_EDIT);
     await expect(page.locator('keel-page[data-page="main"]')).toBeVisible();
     await expect(page.locator('keel-page[data-page="owner"]')).toHaveCount(1);
-    await page.getByRole('tab', { name: 'Owner' }).click();
     await expect(field(page, 'Account').getByRole('combobox')).toBeVisible();
   });
 

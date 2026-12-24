@@ -42,7 +42,7 @@ keelTest.describe('login', () => {
     await keel.asUser();
     await expect(page).toHaveURL(/\/$/);
     await expect(
-      page.locator(`keel-home phx-widget-card[data-widget-func="${ZONES_WIDGET}"]`),
+      page.locator(`keel-home keel-home-stat[data-widget-func="${ZONES_WIDGET}"]`),
     ).toBeVisible();
     await page.locator('keel-rail [data-rail="user"] button').click();
     const menu = page.locator('phx-user-menu');
