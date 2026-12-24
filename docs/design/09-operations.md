@@ -61,8 +61,10 @@ every first-party product, with the one shell build embedded:
   the `demo` bundle and fails at 40,000,000 bytes. The M2 closing build measures 19.8 MB,
   19,822,864 bytes, as a stripped `x86_64-unknown-linux-musl` release with thin LTO
   ([11-decisions.md](11-decisions.md)). M5 set the cap for the release binary carrying `dns` and
-  `panel` at its start, 42,000,000 bytes, and the secondary DNS servers raised it: `hack/size-cap`
-  holds 45,000,000 bytes, and `hack/check-size.sh` measures
+  `panel` at its start, 42,000,000 bytes; the secondary DNS servers raised it to 45,000,000, and
+  0.7.0 to the 48,000,000 bytes `hack/size-cap` holds: its candidates grew by about 0.3 MB each,
+  from 42,757,392 bytes at rc.5 to 45,150,928 at rc.8, with databases on servers of their own, the
+  home page and the workspace tabs and without a new dependency. `hack/check-size.sh` measures
   the stripped musl binary against it with `wc -c`, in the Build workflow after
   `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a cap given as an
   argument and a cap file without a number, and in the release workflow in place of its 40 MB
