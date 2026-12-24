@@ -777,7 +777,7 @@ login; then the real server's mailbox.
   table, never into a guess.
 - **Binary size.** The import brought the release binary from 43,269,392 to 46,710,128 bytes, over the
   cap of 45,000,000. The crates of the products are therefore compiled for size (`opt-level = "s"` in
-  the root `Cargo.toml`), which gives 42,327,408 bytes; the cap stays.
+  the root `Cargo.toml`), which gives 42,327,408 bytes; the import left the cap as it was.
 - **Reading a live sqlite** without touching it relies on two equal copies; a busy panel may need a
   quiet minute.
 - **Long transactions are avoided** by one object per call; a zone of 10 000 records is one call.
