@@ -486,7 +486,7 @@ export const Home: Story = {
   ],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+    await expect(await canvas.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
     const card = canvasElement.querySelector(
       'phx-widget-card[data-widget-func="notify.problem.list"]',
     );

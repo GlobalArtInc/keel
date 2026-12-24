@@ -257,7 +257,7 @@ mod tests {
 
     use super::*;
 
-    const FUNCTIONS: [&str; 30] = [
+    const FUNCTIONS: [&str; 31] = [
         "auth.password.set",
         "auth.login",
         "auth.logout",
