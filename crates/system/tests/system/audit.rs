@@ -137,7 +137,7 @@ async fn the_su_sequence_records_both_sides_of_su_and_the_calls_made_inside_it()
     assert_eq!(
         rows(&harness, TRAIL).await,
         [
-            "auth.login guest - http committed",
+            "auth.login admin - http committed",
             "auth.su admin - http committed",
             "auth.su.exit a1 admin http committed",
             "auth.token.create a1 admin http committed",
@@ -286,15 +286,15 @@ async fn logins_and_password_changes_are_masked_and_no_session_token_key_or_fact
                 a1.id, a1.account_id
             ),
             format!(
-                "auth.login committed - guest - {} {{\"login\": \"a1\", \"password\": \"***\"}}",
+                "auth.login committed - a1 - {} {{\"login\": \"a1\", \"password\": \"***\"}}",
                 Id::ROOT_ACCOUNT
             ),
             format!(
-                "auth.login committed - guest - {} {{\"login\": \"a1\", \"password\": \"***\"}}",
+                "auth.login committed - a1 - {} {{\"login\": \"a1\", \"password\": \"***\"}}",
                 Id::ROOT_ACCOUNT
             ),
             format!(
-                "auth.login failed auth.error.credentials guest - {} {{\"login\": \"a1\", \"password\": \"***\"}}",
+                "auth.login failed auth.error.credentials a1 - {} {{\"login\": \"a1\", \"password\": \"***\"}}",
                 Id::ROOT_ACCOUNT
             ),
         ]
@@ -652,7 +652,7 @@ async fn audit_list_filters_by_function_principal_status_request_and_time_within
     assert_eq!(
         everything,
         [
-            "auth.login guest",
+            "auth.login a1",
             "auth.token.create a1",
             "auth.token.create a1",
             "auth.token.create a2",
@@ -672,7 +672,7 @@ async fn audit_list_filters_by_function_principal_status_request_and_time_within
             CallOptions::default()
         )
         .await,
-        ["auth.login guest"]
+        ["auth.login a1"]
     );
     assert_eq!(
         listed(

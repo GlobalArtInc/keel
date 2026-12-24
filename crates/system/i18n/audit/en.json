@@ -22,7 +22,7 @@
       "title": "Audit trail"
     },
     "status": {
-      "committed": "Committed",
+      "committed": "Done",
       "failed": "Failed"
     },
     "widget": {

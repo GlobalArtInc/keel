@@ -17,6 +17,7 @@ pub const BATCH_ROWS: usize = 200;
 pub const BATCH_WAIT: Duration = Duration::from_millis(250);
 pub const STATUS_COMMITTED: &str = "committed";
 pub const STATUS_FAILED: &str = "failed";
+const CLAIMED_LOGIN_CHARS: usize = 64;
 
 enum Message {
     Event(Box<AuditEvent>),
@@ -167,6 +168,8 @@ pub fn row_of(event: AuditEvent) -> call::ActiveModel {
         ),
     };
     let actor = principal.actor.as_deref();
+    let login = claimed_login(&event.function, &principal, &event.params)
+        .unwrap_or_else(|| principal.login.clone());
     call::ActiveModel {
         id: Set(Id::generate().to_string()),
         at: Set(event.at),
@@ -174,7 +177,7 @@ pub fn row_of(event: AuditEvent) -> call::ActiveModel {
         function: Set(event.function),
         module: Set(event.module),
         principal_id: Set((principal.level != Level::Guest).then(|| principal.id.to_string())),
-        principal_login: Set(principal.login.clone()),
+        principal_login: Set(login),
         account_id: Set(principal.account_id.to_string()),
         actor_principal_id: Set(actor.map(|actor| actor.id.to_string())),
         actor_login: Set(actor.map(|actor| actor.login.clone())),
@@ -191,6 +194,14 @@ pub fn row_of(event: AuditEvent) -> call::ActiveModel {
         error_key: Set(error_key),
         elapsed_ms: Set(i64::try_from(event.elapsed.as_millis()).unwrap_or(i64::MAX)),
     }
+}
+
+fn claimed_login(function: &str, principal: &Principal, params: &Value) -> Option<String> {
+    if function != super::SIGN_IN || principal.level != Level::Guest {
+        return None;
+    }
+    let claimed = params.get("login")?.as_str()?;
+    (!claimed.is_empty()).then(|| claimed.chars().take(CLAIMED_LOGIN_CHARS).collect())
 }
 
 pub fn via_text(via: &Via) -> String {
@@ -308,6 +319,38 @@ mod tests {
             set(&row.error_key).as_deref(),
             Some("auth.error.credentials")
         );
+    }
+
+    #[test]
+    fn a_guest_sign_in_names_the_claimed_login_cut_to_64_characters_and_other_calls_keep_the_guest()
+    {
+        let mut claim = event(principal(Level::Guest, "guest"), AuditOutcome::Committed);
+        claim.function = "auth.login".into();
+        claim.params = json!({ "login": "alice", "password": "***" });
+        let row = row_of(claim.clone());
+        assert_eq!(set(&row.principal_login), "alice");
+        assert_eq!(set(&row.principal_id), None);
+
+        claim.params = json!({ "login": "é".repeat(80), "password": "***" });
+        assert_eq!(set(&row_of(claim.clone()).principal_login), "é".repeat(64));
+
+        for params in [
+            json!({ "password": "***" }),
+            json!({ "login": 7 }),
+            json!({ "login": "" }),
+        ] {
+            claim.params = params;
+            assert_eq!(set(&row_of(claim.clone()).principal_login), "guest");
+        }
+
+        let mut other = event(principal(Level::Guest, "guest"), AuditOutcome::Committed);
+        other.params = json!({ "login": "alice" });
+        assert_eq!(set(&row_of(other).principal_login), "guest");
+
+        let mut known = event(principal(Level::User, "a1"), AuditOutcome::Committed);
+        known.function = "auth.login".into();
+        known.params = json!({ "login": "alice" });
+        assert_eq!(set(&row_of(known).principal_login), "a1");
     }
 
     #[test]

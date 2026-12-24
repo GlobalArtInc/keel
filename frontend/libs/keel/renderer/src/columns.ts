@@ -42,6 +42,8 @@ export const TONES: Readonly<Record<Tone, PhxTableStatus>> = {
   neutral: 'default',
 };
 
+export const NO_STATUS = 'none' as string as PhxTableStatus;
+
 export const CELL_EDIT_TYPES: readonly ColumnType[] = ['status', 'number', 'text'];
 
 export const PRIMARY_MIN_WIDTH = 220;
@@ -499,7 +501,7 @@ export function statusOf(
   messages: Messages,
 ): PhxStatusValue {
   if (value === null || value === undefined || value === '') {
-    return { status: 'default', label: '' };
+    return { status: NO_STATUS, label: '' };
   }
   const text = String(value);
   const tone = Object.hasOwn(map, text) ? map[text] : null;

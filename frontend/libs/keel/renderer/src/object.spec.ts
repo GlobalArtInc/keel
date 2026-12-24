@@ -64,6 +64,7 @@ const MESSAGES = {
   update: {
     action: { apply: 'Update', refresh: 'Check again', rollback: 'Roll back' },
     check: { title: 'Updates' },
+    available: 'Version {available} is available on the {channel} channel',
     channel: { stable: 'Stable', beta: 'Beta' },
     column: {
       running: 'Running version',
@@ -230,6 +231,7 @@ describe('keel-object', () => {
       ['update.runningContract', '1'],
       ['Channel', 'Stable'],
     ]);
+    expect(props(element).map(([label]) => label)).toContain('Available version');
 
     const router = TestBed.inject(Router);
     const navigated = jest.spyOn(router, 'navigateByUrl').mockResolvedValue(true);

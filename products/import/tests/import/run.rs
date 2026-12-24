@@ -694,17 +694,53 @@ async fn new_passwords_log_in() {
     assert_eq!(answer.status, 200, "{}", answer.body);
     let issued = passwords(&answer.body);
     assert_eq!(issued.len(), 2, "{issued:?}");
-    for (login, password) in &issued {
-        let logged = http
-            .post(
+    let sign_in = |login: String, password: String| {
+        let http = &http;
+        async move {
+            http.post(
                 Who::Guest,
                 "/api/v1/call/auth.login",
                 &json!({ "login": login, "password": password }),
             )
-            .await;
-        assert_eq!(logged.status, 200, "{login}: {}", logged.body);
-        assert!(logged.body.contains("\"authenticated\""), "{}", logged.body);
-    }
+            .await
+        }
+    };
+    let password_of = |name: &str| {
+        issued
+            .iter()
+            .find(|(login, _)| login == name)
+            .unwrap_or_else(|| panic!("no password for {name}"))
+            .1
+            .clone()
+    };
+    let logged = sign_in("alice".to_owned(), password_of("alice")).await;
+    assert_eq!(logged.status, 200, "alice: {}", logged.body);
+    assert!(logged.body.contains("\"authenticated\""), "{}", logged.body);
+    let refused = sign_in("bob".to_owned(), password_of("bob")).await;
+    assert_eq!(refused.status, 403, "bob: {}", refused.body);
+    assert!(
+        refused.body.contains("auth.error.account_inactive"),
+        "{}",
+        refused.body
+    );
+    let bob = rows(
+        &harness,
+        &format!("SELECT id FROM keel_account WHERE origin = '{ORIGIN}' AND external_id = 'bob'"),
+    )
+    .await[0]["id"]
+        .as_str()
+        .expect("an account")
+        .to_owned();
+    harness
+        .call(Who::Admin, "keel.account.resume", json!({ "id": bob }))
+        .await;
+    let resumed = sign_in("bob".to_owned(), password_of("bob")).await;
+    assert_eq!(resumed.status, 200, "bob: {}", resumed.body);
+    assert!(
+        resumed.body.contains("\"authenticated\""),
+        "{}",
+        resumed.body
+    );
     let wrong = http
         .post(
             Who::Guest,

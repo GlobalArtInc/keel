@@ -239,12 +239,22 @@ async fn an_overdue_todo_raises_note_overdue_for_its_account_after_the_poll_and_
     assert_eq!(
         admin.json()["dashboard"],
         json!([
-            { "kind": "stat", "func": "keel.widget.accounts" },
-            { "kind": "list", "func": PROBLEM_LIST, "limit": 5, "headerless": true },
             { "kind": "props", "func": "note.summary" },
             {
                 "kind": "list", "func": "note.list", "title": "note.widget.todo", "limit": 5,
                 "query": { "filters": [{ "key": "kind", "value": "todo" }] }
+            },
+            { "kind": "stat", "func": "keel.widget.accounts" },
+            {
+                "kind": "list", "func": "task.list", "limit": 5,
+                "columns": ["function", "createdAt", "finishedAt", "state"],
+                "row_action": "open"
+            },
+            {
+                "kind": "list", "func": PROBLEM_LIST, "limit": 5,
+                "query": { "filters": [{ "key": "open", "value": "true" }] },
+                "headerless": true, "aside": true,
+                "columns": ["severity", "text", "raisedAt"]
             }
         ])
     );

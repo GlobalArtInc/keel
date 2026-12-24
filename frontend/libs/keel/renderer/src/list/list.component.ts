@@ -574,6 +574,9 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     :host ::ng-deep .row[data-idle] {
       cursor: default;
     }
+    :host ::ng-deep .status__dot_none {
+      display: none;
+    }
     :host ::ng-deep [data-fixed] .cell_check > *,
     :host ::ng-deep [data-fixed] .card__check > *,
     :host ::ng-deep [data-fixed] .kebab {

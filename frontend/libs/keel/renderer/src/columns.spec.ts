@@ -261,7 +261,7 @@ describe('the boolean columns with their own words', () => {
     expect(worded.type).toBe('status');
     expect(worded.value?.({ open: true })).toEqual({ status: 'default', label: 'Open' });
     expect(worded.value?.({ open: false })).toEqual({ status: 'default', label: 'Resolved' });
-    expect(worded.value?.({ open: null })).toEqual({ status: 'default', label: '' });
+    expect(worded.value?.({ open: null })).toEqual({ status: 'none', label: '' });
     expect(worded.minWidth).toBe(Math.ceil(16 + 8 * 7.2 + 24));
 
     const half = {

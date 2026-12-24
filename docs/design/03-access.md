@@ -212,6 +212,11 @@ Rules for `su`:
   scope answers `not_found`, one at or above the caller's level `auth.error.not_below`, and a
   caller already delegated `auth.error.su_nested`.
 - The audit record contains both sides: the effective principal and the actor.
+- A guest has no principal, so `audit_call.principal_id` is `NULL` and `principal_login` is
+  `guest`, except for `auth.login`: its row carries the text of `params.login` cut to 64
+  characters as `principal_login`, so the list of sign-ins shows who tried. The name is a claim,
+  never a known principal: `principal_id` stays `NULL`. A call without a string `login` keeps
+  `guest`, and rows written earlier stay as they are.
 - Metadata is keyed by the effective principal, so entering a user in the same browser shows that
   user's menu, not the admin's (see `acl_gen` below).
 

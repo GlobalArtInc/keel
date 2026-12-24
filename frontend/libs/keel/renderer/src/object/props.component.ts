@@ -148,7 +148,7 @@ export class KeelPropsComponent {
 
   private labelOf(row: ObjectRow): string {
     const messages = this.i18n.messages();
-    return lookup(messages, row.labelKey) ?? lookup(messages, row.columnKey) ?? row.labelKey;
+    return lookup(messages, row.columnKey) ?? lookup(messages, row.labelKey) ?? row.labelKey;
   }
 
   private valueOf(value: ObjectValue): string {

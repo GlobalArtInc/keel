@@ -20,6 +20,7 @@ import {
 } from '@angular/core';
 import { PhxButtonComponent, type PhxRowAction, type PhxStatusValue } from '@globalart/phoenix-ui';
 import type { Row } from '../action/runner';
+import { NO_STATUS } from '../columns';
 import { restOf, stagesOf, type CompactColumn, type CompactStage } from './compact';
 import { RELATIVE_TICK_MS, relativeText } from './relative';
 import { tagTextOf } from './tag';
@@ -76,18 +77,20 @@ export interface CompactAct {
                     @case ('status') {
                       @let status = statusOf(column, row);
                       @let dot = wordless(column, $index);
-                      <span [class.status]="!dot">
-                        <span
-                          class="mark"
-                          [attr.role]="dot ? 'img' : null"
-                          [attr.data-status]="status.status"
-                          [attr.aria-label]="dot ? status.label : null"
-                          [attr.title]="dot ? status.label : null"
-                        ></span>
-                        @if (!dot) {
-                          <span class="text">{{ status.label }}</span>
-                        }
-                      </span>
+                      @if (status.status !== none) {
+                        <span [class.status]="!dot">
+                          <span
+                            class="mark"
+                            [attr.role]="dot ? 'img' : null"
+                            [attr.data-status]="status.status"
+                            [attr.aria-label]="dot ? status.label : null"
+                            [attr.title]="dot ? status.label : null"
+                          ></span>
+                          @if (!dot) {
+                            <span class="text">{{ status.label }}</span>
+                          }
+                        </span>
+                      }
                     }
                     @case ('tag') {
                       <ng-container
@@ -278,6 +281,7 @@ export class KeelCompactTableComponent {
   private readonly epoch = signal(0);
   private readonly now = signal(Date.now());
 
+  protected readonly none = NO_STATUS;
   protected readonly rest = computed(() => restOf(this.columns()));
   protected readonly stages = computed<CompactStage[]>(() =>
     stagesOf(this.columns(), this.dotFirst()),
@@ -355,7 +359,10 @@ export class KeelCompactTableComponent {
     if (value !== null && typeof value === 'object' && 'status' in value) {
       return value as PhxStatusValue;
     }
-    return { status: 'default', label: value === null || value === undefined ? '' : String(value) };
+    if (value === null || value === undefined) {
+      return { status: NO_STATUS, label: '' };
+    }
+    return { status: 'default', label: String(value) };
   }
 
   protected textOf(column: CompactColumn, row: Row): string {

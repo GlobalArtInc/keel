@@ -430,9 +430,10 @@ The object renderer shows a `get` from its result schema on `phx-prop-list`: the
 schema order, nested objects flattened to dotted paths, a date-time in the principal's language
 and zone, a plain date as the wire text, a boolean through the shared value labels, an enum through
 `<module>.<entity>.<field>.<value>`, an absent value as a dash and anything without a shape as
-JSON. A row is labelled by `<module>.<entity>.<path>` and, when that key has no entry, by the
-column key `<module>.<entity>.column.<path>`, since a `get`'s result mirrors the row of its list
-and the dictionaries already carry the column headers.
+JSON. A row is labelled by the column key `<module>.<entity>.column.<path>`, since a `get`'s result
+mirrors the row of its list and the dictionaries already carry the column headers, and, when that
+key has no entry, by `<module>.<entity>.<path>`, which is the label of a form field and often a
+longer sentence or the text of a problem.
 
 The report renderer draws the report's parameters form above the bands, maps each band to
 `phx-list-table` with footer totals computed from its rows and each chart to `phx-chart` fed by

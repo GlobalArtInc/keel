@@ -153,6 +153,16 @@ describe('a compact list drawn as a table', () => {
     expect(statuses(fixture)).toBe(2);
   });
 
+  it('draws nothing for a status without a value, as a word and as a dot', async () => {
+    const blank = TASKS.map((row, index) => (index === 0 ? { ...row, state: null } : row));
+    const wide = await show({ ...tasks(), rows: blank }, await natural());
+    expect(statuses(wide)).toBe(1);
+    expect((wide.nativeElement as HTMLElement).querySelectorAll('tbody .mark')).toHaveLength(1);
+    expect(cells(wide, 0)[3]).toBe('');
+    const narrow = await show({ ...tasks(), rows: blank }, (await natural()) - 1);
+    expect((narrow.nativeElement as HTMLElement).querySelectorAll('tbody .mark')).toHaveLength(1);
+  });
+
   it('gives a status its dot alone before it lets a column go, and the dot still names itself', async () => {
     const nat = await natural();
     const fixture = await show(tasks(), nat - 1);

@@ -1300,7 +1300,7 @@ describe('the column mapping', () => {
     expect(status.value?.({ status: 'active' })).toEqual({ status: 'success', label: 'active' });
     expect(status.value?.({ status: 'gone' })).toEqual({ status: 'default', label: 'gone' });
     expect(status.value?.({ status: 'odd' })).toEqual({ status: 'default', label: 'odd' });
-    expect(status.value?.({ status: null })).toEqual({ status: 'default', label: '' });
+    expect(status.value?.({ status: null })).toEqual({ status: 'none', label: '' });
   });
 });
 
