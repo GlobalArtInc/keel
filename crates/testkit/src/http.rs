@@ -19,12 +19,13 @@ use tokio::task::JoinHandle;
 use crate::auth::PRINCIPAL_HEADER;
 use crate::events::EventStream;
 use crate::fixtures::Who;
+use crate::pipe::{PIPE_PROTOCOL, TestPipe, within};
 
 pub const EVENTS_PATH: &str = "/api/v1/events";
 pub const UPLOAD_BOUNDARY: &str = "keel-testkit-boundary-7f3a2c";
 
-const HOST: &str = "keel.test";
-const READ_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const HOST: &str = "keel.test";
+pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UploadPart<'a> {
@@ -170,6 +171,33 @@ impl TestHttp {
         match EventStream::open(self.addr, path, headers).await {
             Ok(stream) => stream,
             Err(error) => panic!("{error}"),
+        }
+    }
+
+    pub async fn pipe(&self, who: Who, ticket: &Value) -> Result<TestPipe, Answer> {
+        let (Some(path), Some(secret)) = (ticket["path"].as_str(), ticket["ticket"].as_str())
+        else {
+            panic!("the ticket carries no `path` and `ticket` strings");
+        };
+        let offered = format!("{PIPE_PROTOCOL}, {secret}");
+        self.pipe_with(
+            path,
+            &[
+                (PRINCIPAL_HEADER, who.login()),
+                ("sec-websocket-protocol", &offered),
+            ],
+        )
+        .await
+    }
+
+    pub async fn pipe_with(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<TestPipe, Answer> {
+        match within("connecting", TcpStream::connect(self.addr)).await {
+            Ok(stream) => TestPipe::connect_over(stream, path, headers).await,
+            Err(error) => panic!("connecting for {path} failed: {error}"),
         }
     }
 
@@ -329,7 +357,7 @@ impl Answer {
     }
 }
 
-fn parse(raw: &[u8]) -> Result<Answer, String> {
+pub(crate) fn parse(raw: &[u8]) -> Result<Answer, String> {
     let split = raw
         .windows(4)
         .position(|window| window == b"\r\n\r\n")

@@ -3,10 +3,18 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use axum::Router;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use keel_sdk::Registrar;
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::ConnectionTrait;
-use keel_testkit::{ErrorCode, Fixture, Harness, Server, TestDatabase, Who, database};
+use keel_testkit::{
+    ErrorCode, Fixture, Harness, PIPE_PROTOCOL, PipeFrame, Server, TestDatabase, TestHttp, Who,
+    database,
+};
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
@@ -684,4 +692,130 @@ async fn more_harnesses_than_boot_at_once_all_boot() {
         booted += 1;
     }
     assert_eq!(booted, keel_testkit::harness::BOOTS_AT_ONCE + 2);
+}
+
+fn upgraded<F>(upgrade: WebSocketUpgrade, serve: fn(WebSocket) -> F) -> Response
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    upgrade.protocols([PIPE_PROTOCOL]).on_upgrade(serve)
+}
+
+async fn echo(mut socket: WebSocket) {
+    while let Some(Ok(message)) = socket.recv().await {
+        if let Message::Binary(bytes) = message {
+            socket.send(Message::Binary(bytes)).await.expect("echoed");
+        }
+    }
+}
+
+async fn ping_then_report(mut socket: WebSocket) {
+    socket
+        .send(Message::Ping("alive".into()))
+        .await
+        .expect("pinged");
+    while let Some(Ok(message)) = socket.recv().await {
+        if let Message::Pong(payload) = message {
+            socket
+                .send(Message::Binary(payload))
+                .await
+                .expect("reported");
+        }
+    }
+}
+
+async fn expire(mut socket: WebSocket) {
+    let frame = CloseFrame {
+        code: 4001,
+        reason: "expired".into(),
+    };
+    socket
+        .send(Message::Close(Some(frame)))
+        .await
+        .expect("closed");
+    while let Some(Ok(_)) = socket.recv().await {}
+}
+
+async fn vanish(_: WebSocket) {}
+
+async fn refuse(headers: HeaderMap) -> Response {
+    let sent = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    let body = json!({
+        "offered": sent("sec-websocket-protocol"),
+        "principal": sent(keel_testkit::PRINCIPAL_HEADER),
+        "padding": "x".repeat(256 * 1024),
+    });
+    (StatusCode::FORBIDDEN, axum::Json(body)).into_response()
+}
+
+async fn pipes() -> TestHttp {
+    let router = Router::new()
+        .route(
+            "/echo",
+            get(async |upgrade: WebSocketUpgrade| upgraded(upgrade, echo)),
+        )
+        .route(
+            "/ping",
+            get(async |upgrade: WebSocketUpgrade| upgraded(upgrade, ping_then_report)),
+        )
+        .route(
+            "/expire",
+            get(async |upgrade: WebSocketUpgrade| upgraded(upgrade, expire)),
+        )
+        .route(
+            "/vanish",
+            get(async |upgrade: WebSocketUpgrade| upgraded(upgrade, vanish)),
+        )
+        .route("/refuse", get(refuse));
+    TestHttp::bind(router).await.expect("the server binds")
+}
+
+#[tokio::test]
+async fn a_pipe_carries_binary_frames_and_names_the_chosen_protocol() {
+    let server = pipes().await;
+    let headers = [("sec-websocket-protocol", PIPE_PROTOCOL)];
+    let mut pipe = server.pipe_with("/echo", &headers).await.expect("accepted");
+    assert_eq!(pipe.protocol(), Some(PIPE_PROTOCOL));
+    pipe.send(&[0, 159, 255]).await;
+    assert_eq!(pipe.next().await, PipeFrame::Bytes(vec![0, 159, 255]));
+    pipe.close().await;
+    server.stop().await.expect("the server stops");
+}
+
+#[tokio::test]
+async fn a_pipe_answers_a_ping_and_does_not_report_it() {
+    let server = pipes().await;
+    let mut pipe = server.pipe_with("/ping", &[]).await.expect("accepted");
+    assert_eq!(pipe.next().await, PipeFrame::Bytes(b"alive".to_vec()));
+    pipe.close().await;
+    server.stop().await.expect("the server stops");
+}
+
+#[tokio::test]
+async fn a_pipe_tells_a_close_frame_from_a_dropped_connection() {
+    let server = pipes().await;
+    let mut pipe = server.pipe_with("/expire", &[]).await.expect("accepted");
+    let expired = PipeFrame::Closed {
+        code: 4001,
+        reason: "expired".to_owned(),
+    };
+    assert_eq!(pipe.next().await, expired);
+    assert_eq!(pipe.next().await, PipeFrame::Gone);
+    pipe.close().await;
+    let mut dropped = server.pipe_with("/vanish", &[]).await.expect("accepted");
+    assert_eq!(dropped.next().await, PipeFrame::Gone);
+    server.stop().await.expect("the server stops");
+}
+
+#[tokio::test]
+async fn a_refused_pipe_returns_the_whole_answer_to_what_the_ticket_sent() {
+    let server = pipes().await;
+    let ticket = json!({ "ticket": "0f1e", "path": "/refuse" });
+    let answer = server.pipe(Who::Admin, &ticket).await.unwrap_err();
+    assert_eq!(answer.status, 403);
+    let body = answer.json();
+    assert_eq!(body["offered"], json!(format!("{PIPE_PROTOCOL}, 0f1e")));
+    assert_eq!(body["principal"], json!(Who::Admin.login()));
+    assert_eq!(body["padding"].as_str().map(str::len), Some(256 * 1024));
+    server.stop().await.expect("the server stops");
 }

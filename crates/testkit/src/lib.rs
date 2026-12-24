@@ -7,6 +7,7 @@ pub mod fixtures;
 pub mod harness;
 pub mod http;
 pub mod invariants;
+pub mod pipe;
 pub mod snapshots;
 pub mod socket;
 
@@ -24,6 +25,7 @@ pub use fixtures::{Accounts, Fixtures, Principals, Who};
 pub use harness::{AttachedDatabase, Builder, Error, Harness};
 pub use http::{Answer, EVENTS_PATH, TestHttp, UPLOAD_BOUNDARY, UploadPart, multipart_body};
 pub use invariants::Fixture;
+pub use pipe::{PIPE_PROTOCOL, PipeFrame, TestPipe};
 pub use socket::{CtlOutput, SocketTestError, TestSocket};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
