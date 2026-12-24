@@ -67,9 +67,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Free disk space
-        uses: ./.github/actions/free-disk-space
-
       - name: Install Rust toolchain
         run: |
           rustup toolchain install
@@ -371,9 +368,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Free disk space
-        uses: ./.github/actions/free-disk-space
-
       - name: Install Rust toolchain
         run: |
           rustup toolchain install
@@ -572,9 +566,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Free disk space
-        uses: ./.github/actions/free-disk-space
 
       - name: Install Rust toolchain
         run: |
