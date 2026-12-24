@@ -17,6 +17,7 @@ keel-hosting-db = { workspace = true }
 keel-hosting-mail = { workspace = true }
 keel-hosting-web = { workspace = true }
 keel-system = { workspace = true, features = ["cron"] }
+nix = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 sha2 = { workspace = true }
 subtle = { workspace = true }

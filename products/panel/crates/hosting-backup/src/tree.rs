@@ -33,6 +33,19 @@ impl Placement {
             mode,
         })
     }
+
+    pub(crate) fn of_account(
+        home: &OwnedFd,
+        mode: u32,
+        primary_group: impl FnOnce(u32) -> io::Result<u32>,
+    ) -> io::Result<Self> {
+        let uid = at::fstat(home)?.st_uid;
+        Ok(Self {
+            uid,
+            gid: primary_group(uid)?,
+            mode,
+        })
+    }
 }
 
 fn directory() -> OFlags {
@@ -377,6 +390,33 @@ mod tests {
                 (path, kind, content)
             })
             .collect()
+    }
+
+    #[test]
+    fn a_home_places_what_is_restored_in_the_primary_group_of_its_owner_whatever_its_own_group() {
+        let site = tempfile::tempdir().unwrap();
+        let home = open_dir(site.path()).unwrap();
+        let owner = uid(site.path());
+        let own_group = fs::metadata(site.path()).unwrap().gid();
+        let primary = own_group + 1;
+        let placement = Placement::of_account(&home, 0o755, |uid| {
+            assert_eq!(uid, owner);
+            Ok(primary)
+        })
+        .unwrap();
+        assert_eq!(
+            placement,
+            Placement {
+                uid: owner,
+                gid: primary,
+                mode: 0o755
+            }
+        );
+        let unknown = Placement::of_account(&home, 0o755, |uid| {
+            Err(io::Error::other(format!("{uid} is no account")))
+        })
+        .unwrap_err();
+        assert!(unknown.to_string().contains("no account"), "{unknown}");
     }
 
     #[test]

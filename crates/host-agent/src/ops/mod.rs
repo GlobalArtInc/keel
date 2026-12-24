@@ -350,6 +350,18 @@ impl Call<'_> {
                 names::BARE_NAME_LIMIT - 1
             )));
         }
+        match names::claimed(self.policy, self.product_id, name) {
+            Some(reason) => Err(Failure::policy(format!(
+                "the account name is reserved: {reason}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    fn new_account_name(&self, name: &str) -> Result<(), Failure> {
+        if !self.bare() {
+            return Ok(());
+        }
         match self.reserved(name) {
             Some(reason) => Err(Failure::policy(format!(
                 "the account name is reserved: {reason}"
@@ -360,6 +372,14 @@ impl Call<'_> {
 
     fn reserved(&self, name: &str) -> Option<String> {
         names::reserved(self.policy, self.product_id, name)
+    }
+
+    fn existing_account(&self, name: &str) -> Result<bool, Failure> {
+        let range = self.uid_range()?;
+        Ok(self
+            .accounts()
+            .user(name)?
+            .is_some_and(|user| user.name == name && self.ours(range, &user, name).is_ok()))
     }
 
     fn valid_name(&self, name: &str) -> Result<bool, Failure> {
@@ -449,6 +469,9 @@ impl Call<'_> {
         let canonical = self.root_dir(&dest.root)?;
         if self.names_accounts(&dest.root) {
             self.bare_name(&dest.name)?;
+            if !self.existing_account(&dest.name)? {
+                self.new_account_name(&dest.name)?;
+            }
         } else if !self.naming.is_home_root(&dest.root) {
             let prefix = self.drop_in_prefix()?;
             if !valid_file_name(&dest.name, prefix) {

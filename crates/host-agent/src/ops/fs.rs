@@ -103,6 +103,9 @@ pub(super) fn read(call: &Call<'_>, args: Read) -> Result<Value, Failure> {
 
 pub(super) fn remove(call: &Call<'_>, args: Remove) -> Result<Value, Failure> {
     let target = call.resolve(&args.dest)?;
+    if call.naming.is_home_root(&args.dest.root) {
+        live_home(call, &args.dest)?;
+    }
     let meta = match fs::symlink_metadata(&target) {
         Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -124,6 +127,26 @@ pub(super) fn remove(call: &Call<'_>, args: Remove) -> Result<Value, Failure> {
         seal::discard(&target)?;
     }
     Ok(json!({ "removed": true }))
+}
+
+fn live_home(call: &Call<'_>, dest: &Dest) -> Result<(), Failure> {
+    let dir = call.root_dir(&dest.root)?;
+    let owner = call.accounts().users()?.into_iter().find(|user| {
+        let home = Path::new(&user.home);
+        home.file_name()
+            .is_some_and(|name| name == dest.name.as_str())
+            && home
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok())
+                .is_some_and(|parent| parent == dir)
+    });
+    match owner {
+        Some(user) => Err(Failure::policy(format!(
+            "{} in the home root {} is the home of the account {}, which host.user.delete removes",
+            dest.name, dest.root, user.name
+        ))),
+        None => Ok(()),
+    }
 }
 
 pub(super) fn mkdir(call: &Call<'_>, args: Mkdir) -> Result<Value, Failure> {

@@ -1,9 +1,10 @@
+use std::collections::BTreeSet;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 use nix::unistd::geteuid;
-use rustix::fs::{self as at, AtFlags, FileType, Gid, Mode, OFlags, Stat, Uid};
+use rustix::fs::{self as at, AtFlags, Dir, FileType, Gid, Mode, OFlags, Stat, Uid};
 use rustix::io::Errno;
 
 use crate::protocol::Failure;
@@ -22,22 +23,38 @@ pub(super) struct Root {
 
 impl Root {
     pub(super) fn open(path: &Path) -> Result<Self, Failure> {
-        let fd = at::open(path, directory(), Mode::empty())
-            .map_err(|errno| Failure::io(path.display(), &io::Error::from(errno)))?;
+        Self::attempt(path)?.map_err(Failure::policy)
+    }
+
+    pub(super) fn open_if_safe(path: &Path) -> Result<Option<Self>, Failure> {
+        Ok(Self::attempt(path)?.ok())
+    }
+
+    fn attempt(path: &Path) -> Result<Result<Self, String>, Failure> {
+        let fd = match at::open(path, directory(), Mode::empty()) {
+            Ok(fd) => fd,
+            Err(Errno::NOENT) => {
+                return Ok(Err(format!(
+                    "the home root {} does not exist",
+                    path.display()
+                )));
+            }
+            Err(errno) => return Err(Failure::io(path.display(), &io::Error::from(errno))),
+        };
         let stat =
             at::fstat(&fd).map_err(|errno| Failure::io(path.display(), &io::Error::from(errno)))?;
         let shared = Mode::from_raw_mode(stat.st_mode).intersects(Mode::WGRP | Mode::WOTH);
         if stat.st_uid != geteuid().as_raw() || shared {
-            return Err(Failure::policy(format!(
+            return Ok(Err(format!(
                 "the home root {} belongs to the uid {} or lets others write to it, and the agent places homes only in a root that it alone writes",
                 path.display(),
                 stat.st_uid
             )));
         }
-        Ok(Self {
+        Ok(Ok(Self {
             path: path.to_owned(),
             fd,
-        })
+        }))
     }
 
     pub(super) fn path_of(&self, name: &str) -> PathBuf {
@@ -66,6 +83,42 @@ impl Root {
     }
 }
 
+pub(super) fn entry_owners(path: &Path) -> Result<BTreeSet<u32>, Failure> {
+    match at::open(path, directory(), Mode::empty()) {
+        Ok(fd) => owners_of(&fd, path),
+        Err(Errno::NOENT) => Ok(BTreeSet::new()),
+        Err(errno) => Err(Failure::io(path.display(), &io::Error::from(errno))),
+    }
+}
+
+fn owners_of(fd: &OwnedFd, path: &Path) -> Result<BTreeSet<u32>, Failure> {
+    let failed = |errno: Errno| Failure::io(path.display(), &io::Error::from(errno));
+    let mut owners = BTreeSet::new();
+    for entry in Dir::read_from(fd).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        let name = entry.file_name();
+        if name.to_bytes() == b"." || name.to_bytes() == b".." {
+            continue;
+        }
+        match at::statat(fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => {
+                owners.insert(stat.st_uid);
+            }
+            Err(Errno::NOENT) => {}
+            Err(errno) => return Err(failed(errno)),
+        }
+    }
+    Ok(owners)
+}
+
+type Opener = fn(&OwnedFd, &str) -> Result<(OwnedFd, Stat), Errno>;
+
+fn open_made(root: &OwnedFd, name: &str) -> Result<(OwnedFd, Stat), Errno> {
+    let dir = at::openat(root, name, directory(), Mode::empty())?;
+    let made = at::fstat(&dir)?;
+    Ok((dir, made))
+}
+
 pub(super) struct Fresh {
     root: Root,
     name: String,
@@ -75,6 +128,10 @@ pub(super) struct Fresh {
 
 impl Fresh {
     pub(super) fn make(root: Root, name: &str) -> Result<Self, Failure> {
+        Self::make_with(root, name, open_made)
+    }
+
+    fn make_with(root: Root, name: &str, open: Opener) -> Result<Self, Failure> {
         let path = root.path_of(name);
         match at::mkdirat(&root.fd, name, Mode::RWXU) {
             Ok(()) => {}
@@ -86,10 +143,23 @@ impl Fresh {
             }
             Err(errno) => return Err(Failure::io(path.display(), &io::Error::from(errno))),
         }
-        let dir = at::openat(&root.fd, name, directory(), Mode::empty())
-            .map_err(|errno| Failure::io(path.display(), &io::Error::from(errno)))?;
-        let made = at::fstat(&dir)
-            .map_err(|errno| Failure::io(path.display(), &io::Error::from(errno)))?;
+        let (dir, made) = match open(&root.fd, name) {
+            Ok(opened) => opened,
+            Err(errno) => {
+                let failure = Failure::io(path.display(), &io::Error::from(errno));
+                return Err(match at::unlinkat(&root.fd, name, AtFlags::REMOVEDIR) {
+                    Ok(()) => failure,
+                    Err(kept) => Failure::new(
+                        &failure.key,
+                        format!(
+                            "{}; the directory it made stays: {}",
+                            failure.detail,
+                            io::Error::from(kept)
+                        ),
+                    ),
+                });
+            }
+        };
         if made.st_uid != geteuid().as_raw() {
             return Err(Failure::policy(format!(
                 "{} was replaced before the agent could settle it",
@@ -227,6 +297,33 @@ mod tests {
     }
 
     #[test]
+    fn a_home_the_agent_cannot_open_after_making_it_is_removed_again() {
+        let (_dir, www) = root();
+        let refuse: Opener = |_, _| Err(Errno::ACCESS);
+        let failure = Fresh::make_with(Root::open(&www).unwrap(), "erin", refuse)
+            .err()
+            .unwrap();
+        assert_eq!(failure.key(), crate::protocol::ERROR_IO);
+        assert!(!www.join("erin").exists());
+        assert!(Root::open(&www).unwrap().free("erin").unwrap());
+    }
+
+    #[test]
+    fn the_owners_of_the_entries_of_a_root_are_read_without_following_links() {
+        let (dir, www) = root();
+        let uid = fs::metadata(&www).unwrap().uid();
+        assert!(entry_owners(&www).unwrap().is_empty());
+        fs::create_dir(www.join("old")).unwrap();
+        symlink("/", www.join("link")).unwrap();
+        assert_eq!(entry_owners(&www).unwrap(), BTreeSet::from([uid]));
+        assert!(
+            entry_owners(&dir.path().join("missing"))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn a_root_others_may_write_to_holds_no_home() {
         let (_dir, www) = root();
         fs::set_permissions(&www, fs::Permissions::from_mode(0o777)).unwrap();
@@ -237,6 +334,8 @@ mod tests {
             "{}",
             failure.detail()
         );
+        assert!(Root::open_if_safe(&www).unwrap().is_none());
+        assert!(Root::open_if_safe(&www.join("missing")).unwrap().is_none());
     }
 
     #[test]

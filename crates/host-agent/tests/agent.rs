@@ -98,7 +98,7 @@ impl Site {
         )
         .expect("group");
         let policy = format!(
-            "policy:\n  uid_range: {{ from: 4000000000, to: 4000000003 }}\n  file_roots: {{ zones: {root}/zones, www: {root}/www, accounts: {root}/accounts, transfer: {root}/transfer }}\n  services: [named, php*-fpm]\n  checks: {{ named.check: [\"{root}/bin/named-checkconf\", \"-z\"] }}\n  exec_allow: [certbot]\n  products:\n    dns: {{ drop_in_prefix: keel-dns- }}\n    panel: {{ user_prefix: hp_, drop_in_prefix: keel-panel-, account_roots: [accounts] }}\n  tools:\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    useradd: {root}/bin/useradd\n    userdel: {root}/bin/userdel\n    usermod: {root}/bin/usermod\n    groupadd: {root}/bin/groupadd\n    groupdel: {root}/bin/groupdel\n    shells: {root}/shells\n    keel: {root}/bin/keel\n",
+            "policy:\n  uid_range: {{ from: 4000000000, to: 4000000003 }}\n  file_roots: {{ zones: {root}/zones, www: {root}/www, accounts: {root}/accounts, transfer: {root}/transfer }}\n  services: [named, php*-fpm]\n  checks: {{ named.check: [\"{root}/bin/named-checkconf\", \"-z\"] }}\n  exec_allow: [certbot]\n  products:\n    dns: {{ drop_in_prefix: keel-dns- }}\n    panel: {{ user_prefix: hp_, drop_in_prefix: keel-panel-, account_roots: [accounts] }}\n  tools:\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    useradd: {root}/bin/useradd\n    userdel: {root}/bin/userdel\n    usermod: {root}/bin/usermod\n    groupadd: {root}/bin/groupadd\n    groupdel: {root}/bin/groupdel\n    shells: {root}/shells\n    cron_spool: {root}/spool\n    keel: {root}/bin/keel\n",
             root = root.display()
         );
         Self::launch(dir, &policy, prefix, admitted)
@@ -114,19 +114,12 @@ impl Site {
         fs::create_dir(root.join("cron")).expect("the cron directory");
         fs::write(
             root.join("passwd"),
-            format!(
-                "root:x:0:0:root:/root:/bin/sh\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nkeel:x:990:990::/var/lib/keel:/usr/sbin/nologin\n{}",
-                ids.filler
-            ),
+            "root:x:0:0:root:/root:/bin/sh\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nkeel:x:990:990::/var/lib/keel:/usr/sbin/nologin\n",
         )
         .expect("passwd");
-        fs::write(
-            root.join("group"),
-            format!("root:x:0:\nwww-data:x:33:\n{}", ids.group),
-        )
-        .expect("group");
+        fs::write(root.join("group"), "root:x:0:\nwww-data:x:33:\n").expect("group");
         let policy = format!(
-            "policy:\n  uid_range: {{ from: {from}, to: {to} }}\n  file_roots: {{ zones: {root}/zones, www: {root}/www, accounts: {root}/accounts, transfer: {root}/transfer }}\n  exec_allow: [certbot]\n  plugins: {{ root: {root}/plugins, user_prefix: kp_ }}\n  products:\n    dns: {{ drop_in_prefix: keel-dns- }}\n    panel: {{ user_prefix: hp_, names: bare, home_roots: [www], drop_in_prefix: keel-panel-, account_roots: [accounts]{panel} }}\n  tools:\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    useradd: {root}/bin/useradd\n    userdel: {root}/bin/userdel\n    usermod: {root}/bin/usermod\n    groupadd: {root}/bin/groupadd\n    groupdel: {root}/bin/groupdel\n    shells: {root}/shells\n    cron_dir: {root}/cron\n    keel: {root}/bin/keel\n",
+            "policy:\n  uid_range: {{ from: {from}, to: {to} }}\n  reserved: [acme]\n  file_roots: {{ zones: {root}/zones, www: {root}/www, accounts: {root}/accounts, transfer: {root}/transfer }}\n  exec_allow: [certbot]\n  plugins: {{ root: {root}/plugins, user_prefix: kp_ }}\n  products:\n    dns: {{ drop_in_prefix: keel-dns- }}\n    mail: {{ user_prefix: mx_ }}\n    panel: {{ user_prefix: hp_, names: bare, home_roots: [www], drop_in_prefix: keel-panel-, account_roots: [accounts]{panel} }}\n  tools:\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    useradd: {root}/bin/useradd\n    userdel: {root}/bin/userdel\n    usermod: {root}/bin/usermod\n    groupadd: {root}/bin/groupadd\n    groupdel: {root}/bin/groupdel\n    shells: {root}/shells\n    cron_dir: {root}/cron\n    cron_spool: {root}/spool\n    keel: {root}/bin/keel\n",
             from = ids.from,
             to = ids.to,
             root = root.display()
@@ -144,6 +137,7 @@ impl Site {
             "accounts",
             "transfer",
             "bin",
+            "spool",
             "templates/bind",
         ] {
             fs::create_dir_all(root.join(sub)).expect("the tree");
@@ -312,86 +306,22 @@ fn own_uid() -> u32 {
     })
 }
 
-fn own_gid() -> u32 {
-    static GID: OnceLock<u32> = OnceLock::new();
-    *GID.get_or_init(|| {
-        let dir = tempfile::tempdir().expect("a temporary directory");
-        fs::metadata(dir.path()).expect("metadata").gid()
-    })
-}
-
 struct Ids {
     from: u32,
     to: u32,
     uid: u32,
     gid: u32,
-    group: String,
-    filler: String,
     outside: u32,
 }
 
-fn ids(account: &str) -> Ids {
-    let (uid, gid) = (own_uid(), own_gid());
-    if uid == 0 {
-        return Ids {
-            from: 4_000_000_000,
-            to: 4_000_000_009,
-            uid: 4_000_000_000,
-            gid: 4_000_000_000,
-            group: String::new(),
-            filler: String::new(),
-            outside: 3_999_999_000,
-        };
-    }
-    let (from, to) = (uid.min(gid), uid.max(gid) + 3);
-    let group = if gid == uid {
-        String::new()
-    } else {
-        format!("{account}:x:{gid}:\n")
-    };
-    let filler = (from..uid)
-        .filter(|id| ![0, 33, 990, gid].contains(id))
-        .map(|id| format!("keel-fill{id}:x:{id}:{id}::/nonexistent:/usr/sbin/nologin\n"))
-        .collect();
+fn ids() -> Ids {
     Ids {
-        from,
-        to,
-        uid,
-        gid,
-        group,
-        filler,
-        outside: to + 1000,
+        from: 4_000_000_000,
+        to: 4_000_000_009,
+        uid: 4_000_000_000,
+        gid: 4_000_000_000,
+        outside: 3_999_999_000,
     }
-}
-
-fn apart_ids() -> Ids {
-    let from = if own_uid() == 0 {
-        4_000_000_000
-    } else {
-        own_uid()
-    };
-    Ids {
-        from,
-        to: from + 3,
-        uid: from,
-        gid: from,
-        group: String::new(),
-        filler: String::new(),
-        outside: from + 1000,
-    }
-}
-
-fn own_group_outside(ids: &Ids) -> Option<u32> {
-    let output = std::process::Command::new("id")
-        .arg("-G")
-        .output()
-        .expect("id -G runs");
-    assert!(output.status.success(), "id -G fails");
-    String::from_utf8(output.stdout)
-        .expect("id -G prints text")
-        .split_whitespace()
-        .map(|gid| gid.parse::<u32>().expect("id -G prints numbers"))
-        .find(|gid| !(ids.from..=ids.to).contains(gid))
 }
 
 impl Site {
@@ -450,7 +380,7 @@ fn write_stubs(root: &Path) {
     stub(
         root,
         "usermod",
-        "echo \"usermod $*\" >> LOG\nshell=\nwhile [ $# -gt 1 ]; do\n  case $1 in\n    --shell) shell=$2; shift 2;;\n    --expiredate) shift 2;;\n    --lock|--unlock) shift;;\n    *) echo \"usermod: unexpected $1\" >&2; exit 3;;\n  esac\ndone\nif [ -n \"$shell\" ]; then awk -F: -v OFS=: -v k=\"$1\" -v s=\"$shell\" '$1 == k { $7 = s } { print }' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd; fi\n",
+        "echo \"usermod $*\" >> LOG\nif [ -e ROOT/fail-usermod ]; then rm -f ROOT/fail-usermod; echo 'usermod: cannot lock /etc/passwd; try again later.' >&2; exit 1; fi\nshell=\nwhile [ $# -gt 1 ]; do\n  case $1 in\n    --shell) shell=$2; shift 2;;\n    --expiredate) shift 2;;\n    --lock|--unlock) shift;;\n    *) echo \"usermod: unexpected $1\" >&2; exit 3;;\n  esac\ndone\nif [ -n \"$shell\" ]; then awk -F: -v OFS=: -v k=\"$1\" -v s=\"$shell\" '$1 == k { $7 = s } { print }' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd; fi\n",
     );
     stub(
         root,
@@ -1055,7 +985,11 @@ fn users_and_groups_are_created_inside_the_uid_range_under_the_product_prefix() 
     assert_eq!(removed["data"], json!({ "removed": true }));
     assert_eq!(
         site.calls()[calls_before..],
-        ["userdel --remove hp_web", "groupdel hp_web"]
+        [
+            "usermod --lock --expiredate 1 hp_web",
+            "userdel --remove hp_web",
+            "groupdel hp_web"
+        ]
     );
     assert!(!site.passwd().contains("hp_web:"));
     assert!(!site.group().contains("hp_web:"));
@@ -2019,7 +1953,7 @@ fn account_operations(name: &str) -> Vec<(&'static str, Value)> {
 
 #[test]
 fn bare_names_refuse_reserved_names_and_foreign_accounts_on_every_account_operation() {
-    let ids = ids("alice");
+    let ids = ids();
     let mut site = Site::start_bare("bare-refused", &ids);
     site.add_accounts(&[
         ("kp_acme", ids.to, ids.to, "/nonexistent"),
@@ -2062,7 +1996,7 @@ fn bare_names_refuse_reserved_names_and_foreign_accounts_on_every_account_operat
 
 #[test]
 fn a_bare_account_needs_both_its_uid_and_its_gid_inside_the_range() {
-    let ids = ids("alice");
+    let ids = ids();
     let mut site = Site::start_bare("bare-ids", &ids);
     let www = site.www();
     site.add_accounts(&[
@@ -2098,14 +2032,16 @@ fn a_bare_account_needs_both_its_uid_and_its_gid_inside_the_range() {
 
 #[test]
 fn a_bare_home_is_refused_wherever_something_already_is_and_that_thing_stays_as_it_was() {
-    let ids = ids("alice");
+    let ids = ids();
     let mut site = Site::start_bare("bare-taken", &ids);
     let root = site.root().to_owned();
     let www = site.www();
     fs::create_dir(root.join("other")).unwrap();
     fs::write(root.join("other/secret"), "theirs").unwrap();
-    fs::create_dir(www.join("html")).unwrap();
-    fs::write(www.join("html/index.html"), "site").unwrap();
+    for dir in ["html", "sites"] {
+        fs::create_dir(www.join(dir)).unwrap();
+        fs::write(www.join(dir).join("index.html"), "site").unwrap();
+    }
     fs::write(www.join("file"), "data").unwrap();
     std::os::unix::fs::symlink(root.join("other"), www.join("link")).unwrap();
     std::os::unix::fs::symlink(root.join("missing"), www.join("dangling")).unwrap();
@@ -2113,9 +2049,16 @@ fn a_bare_home_is_refused_wherever_something_already_is_and_that_thing_stays_as_
         let meta = fs::symlink_metadata(www.join(name)).unwrap();
         (meta.uid(), meta.gid(), meta.mode(), meta.len())
     };
-    let names = ["html", "file", "link", "dangling"];
+    let names = ["html", "sites", "file", "link", "dangling"];
     let before: Vec<_> = names.iter().map(|name| state(name)).collect();
-    for name in names {
+    let html = site.call(
+        "host.user.create",
+        "panel",
+        json!({ "name": "html", "home": { "root": "www", "name": "html" } }),
+    );
+    let detail = refused(&html, "host.error.policy");
+    assert!(detail.contains("reserved"), "{detail}");
+    for name in &names[1..] {
         let answer = site.call(
             "host.user.create",
             "panel",
@@ -2136,10 +2079,12 @@ fn a_bare_home_is_refused_wherever_something_already_is_and_that_thing_stays_as_
     assert!(site.calls().is_empty(), "{:?}", site.calls());
     let after: Vec<_> = names.iter().map(|name| state(name)).collect();
     assert_eq!(before, after);
-    assert_eq!(
-        fs::read_to_string(www.join("html/index.html")).unwrap(),
-        "site"
-    );
+    for dir in ["html", "sites"] {
+        assert_eq!(
+            fs::read_to_string(www.join(dir).join("index.html")).unwrap(),
+            "site"
+        );
+    }
     assert_eq!(fs::read_to_string(www.join("file")).unwrap(), "data");
     assert_eq!(fs::read_link(www.join("link")).unwrap(), root.join("other"));
     assert_eq!(
@@ -2151,42 +2096,29 @@ fn a_bare_home_is_refused_wherever_something_already_is_and_that_thing_stays_as_
 }
 
 #[test]
-fn a_bare_account_gets_the_home_the_agent_made_and_a_second_create_changes_nothing() {
-    let ids = ids("alice");
+fn a_bare_create_rolls_back_a_failed_groupadd_and_answers_an_account_that_is_already_there() {
+    let ids = ids();
     let mut site = Site::start_bare("bare-create", &ids);
     let www = site.www();
     let request =
         json!({ "name": "alice", "shell": "/bin/sh", "home": { "root": "www", "name": "alice" } });
-    site.fail_next("useradd");
+    site.fail_next("groupadd");
     let failed = site.call("host.user.create", "panel", request.clone());
     assert!(refused(&failed, "host.error.exec_failed").contains("cannot lock"));
     assert!(!www.join("alice").exists());
     assert!(!site.passwd().contains("alice:"));
-    assert_eq!(site.group().contains("alice:"), !ids.group.is_empty());
-    let created = site.call("host.user.create", "panel", request.clone());
+    assert!(!site.group().contains("alice:"));
+    assert_eq!(site.calls(), [format!("groupadd --gid {} alice", ids.gid)]);
+    fs::create_dir(www.join("alice")).unwrap();
     let home = www.join("alice").display().to_string();
-    assert_eq!(
-        created["data"],
-        json!({ "name": "alice", "uid": ids.uid, "gid": ids.gid, "home": home, "shell": "/bin/sh", "created": true }),
-        "{created}"
-    );
-    assert_eq!(
-        site.calls().last().unwrap(),
-        &format!(
-            "useradd --uid {} --gid {} --shell /bin/sh --home-dir {home} --no-create-home alice",
-            ids.uid, ids.gid
-        )
-    );
-    let meta = fs::symlink_metadata(www.join("alice")).unwrap();
-    assert!(meta.is_dir());
-    assert_eq!(
-        (meta.uid(), meta.gid(), meta.mode() & 0o7777),
-        (ids.uid, ids.gid, 0o700)
-    );
+    site.add_accounts(&[("alice", ids.uid, ids.gid, &home)]);
     let calls = site.calls().len();
     let again = site.call("host.user.create", "panel", request);
-    assert_eq!(again["data"]["created"], false, "{again}");
-    assert_eq!(again["data"]["uid"], ids.uid);
+    assert_eq!(
+        again["data"],
+        json!({ "name": "alice", "uid": ids.uid, "gid": ids.gid, "home": home, "shell": "/bin/sh", "created": false }),
+        "{again}"
+    );
     assert_eq!(site.calls().len(), calls);
 
     let ours = site.call("host.user.check", "panel", json!({ "name": "alice" }));
@@ -2220,7 +2152,7 @@ fn a_bare_account_gets_the_home_the_agent_made_and_a_second_create_changes_nothi
 #[test]
 fn a_home_group_is_refused_unknown_inside_the_range_or_listing_the_account_before_anything_is_made()
 {
-    let ids = apart_ids();
+    let ids = ids();
     let mut site = Site::start_bare_with("bare-group-refused", &ids, ", home_group: web");
     let www = site.www();
     let request = json!({ "name": "alice", "home": { "root": "www", "name": "alice" } });
@@ -2240,47 +2172,200 @@ fn a_home_group_is_refused_unknown_inside_the_range_or_listing_the_account_befor
     }
 }
 
+const WEB_GID: u32 = 3_999_999_500;
+
 #[test]
-fn a_served_home_belongs_to_its_account_and_lets_only_the_home_group_search_it() {
-    let ids = apart_ids();
-    let Some(server) = own_group_outside(&ids) else {
-        eprintln!(
-            "skipped: fchown to a home group needs root or a group of this user outside {}..{}",
-            ids.from, ids.to
-        );
-        return;
-    };
-    let mut site = Site::start_bare_with("bare-group-served", &ids, ", home_group: web");
-    let www = site.www();
-    site.set_group(&format!("web:x:{server}:\n"));
-    let created = site.call(
+fn a_bare_home_is_given_to_its_account_and_the_home_group_or_removed_with_the_group_made_for_it() {
+    let ids = ids();
+    let mut site = Site::start_bare_with("bare-settle", &ids, ", home_group: web");
+    site.set_group(&format!("web:x:{WEB_GID}:\n"));
+    let home = site.www().join("alice");
+    let answer = site.call(
         "host.user.create",
         "panel",
         json!({ "name": "alice", "home": { "root": "www", "name": "alice" } }),
     );
-    assert_eq!(created["data"]["created"], true, "{created}");
-    assert_eq!(created["data"]["gid"], ids.gid, "{created}");
-    let home = www.join("alice");
-    assert_eq!(
-        site.calls().last().unwrap(),
-        &format!(
-            "useradd --uid {} --gid {} --shell /usr/sbin/nologin --home-dir {} --no-create-home alice",
-            ids.uid,
-            ids.gid,
-            home.display()
-        )
+    let groupadd = format!("groupadd --gid {} alice", ids.gid);
+    if own_uid() == 0 {
+        assert_eq!(answer["data"]["created"], true, "{answer}");
+        let meta = fs::symlink_metadata(&home).unwrap();
+        assert_eq!(
+            (meta.uid(), meta.gid(), meta.mode() & 0o7777),
+            (ids.uid, WEB_GID, 0o710)
+        );
+        assert_eq!(
+            site.calls(),
+            [
+                groupadd,
+                format!(
+                    "useradd --uid {} --gid {} --shell /usr/sbin/nologin --home-dir {} --no-create-home alice",
+                    ids.uid,
+                    ids.gid,
+                    home.display()
+                )
+            ]
+        );
+    } else {
+        refused(&answer, "host.error.io");
+        assert!(!home.exists());
+        assert!(!site.passwd().contains("alice:"));
+        assert!(!site.group().contains("alice:"));
+        assert_eq!(site.calls(), [groupadd, "groupdel alice".to_owned()]);
+    }
+    assert!(site.group().contains(&format!("\nweb:x:{WEB_GID}:\n")));
+}
+
+#[test]
+fn a_reserved_name_stops_a_new_account_while_an_account_of_the_range_stays_managed() {
+    let ids = ids();
+    let mut site = Site::start_bare("bare-reserved", &ids);
+    site.add_accounts(&[
+        ("nginx", ids.to, ids.to, "/nonexistent"),
+        ("keel-x", ids.to - 1, ids.to - 1, "/nonexistent"),
+        ("mx_box", ids.to - 2, ids.to - 2, "/nonexistent"),
+    ]);
+    for (name, reason) in [
+        ("html", "an account of the system"),
+        ("memcached", "an account of the system"),
+        ("acme", "reserved by the policy"),
+    ] {
+        let detail = refused(
+            &site.call(
+                "host.user.create",
+                "panel",
+                json!({ "name": name, "home": { "root": "www", "name": name } }),
+            ),
+            "host.error.policy",
+        );
+        assert!(detail.contains(reason), "{name}: {detail}");
+        let checked = site.call("host.user.check", "panel", json!({ "name": name }));
+        assert_eq!(checked["data"]["reserved"], true, "{checked}");
+    }
+    assert!(site.calls().is_empty(), "{:?}", site.calls());
+    let listed = site.call("host.user.list", "panel", json!({}));
+    let names: Vec<&str> = listed["data"]["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|user| user["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["nginx"], "{listed}");
+    let checked = site.call("host.user.check", "panel", json!({ "name": "nginx" }));
+    assert_eq!(checked["data"]["reserved"], true, "{checked}");
+    assert_eq!(checked["data"]["available"], false, "{checked}");
+    for name in ["keel-x", "mx_box"] {
+        for op in ["host.user.get", "host.user.delete"] {
+            let detail = refused(
+                &site.call(op, "panel", json!({ "name": name })),
+                "host.error.policy",
+            );
+            assert!(detail.contains("reserved"), "{op} {name}: {detail}");
+        }
+    }
+    let got = site.call("host.user.get", "panel", json!({ "name": "nginx" }));
+    assert_eq!(got["data"]["uid"], ids.to, "{got}");
+    let locked = site.call(
+        "host.user.modify",
+        "panel",
+        json!({ "name": "nginx", "locked": true }),
     );
-    assert!(site.group().contains(&format!("\nweb:x:{server}:\n")));
-    let meta = fs::symlink_metadata(&home).unwrap();
+    assert_eq!(locked["data"]["locked"], true, "{locked}");
+    let removed = site.call("host.user.delete", "panel", json!({ "name": "nginx" }));
+    assert_eq!(removed["data"], json!({ "removed": true }), "{removed}");
     assert_eq!(
-        (meta.uid(), meta.gid(), meta.mode() & 0o7777),
-        (ids.uid, server, 0o710)
+        site.calls(),
+        [
+            "usermod --lock --expiredate 1 nginx",
+            "usermod --lock --expiredate 1 nginx",
+            "userdel nginx",
+            "groupdel nginx"
+        ]
     );
 }
 
 #[test]
-fn a_bare_delete_leaves_a_home_that_its_account_does_not_own() {
-    let ids = ids("alice");
+fn a_delete_locks_the_account_and_drops_its_crontab_first_and_stops_when_the_lock_fails() {
+    let ids = ids();
+    let mut site = Site::start_bare("bare-lock", &ids);
+    let spool = site.root().join("spool");
+    for name in ["hana", "ivan"] {
+        fs::write(spool.join(name), "* * * * * true\n").unwrap();
+    }
+    site.add_accounts(&[("hana", ids.to, ids.to, "/nonexistent")]);
+    site.fail_next("usermod");
+    let failed = site.call("host.user.delete", "panel", json!({ "name": "hana" }));
+    assert!(refused(&failed, "host.error.exec_failed").contains("cannot lock"));
+    assert!(site.passwd().contains("hana:"));
+    assert!(spool.join("hana").exists());
+    assert_eq!(site.calls(), ["usermod --lock --expiredate 1 hana"]);
+    let removed = site.call("host.user.delete", "panel", json!({ "name": "hana" }));
+    assert_eq!(removed["data"], json!({ "removed": true }), "{removed}");
+    assert!(!spool.join("hana").exists());
+    assert!(spool.join("ivan").exists());
+    assert_eq!(
+        site.calls()[1..],
+        [
+            "usermod --lock --expiredate 1 hana",
+            "userdel hana",
+            "groupdel hana"
+        ]
+    );
+}
+
+#[test]
+fn a_live_home_is_never_removed_by_a_file_operation_and_its_account_runs_cron_jobs() {
+    let ids = ids();
+    let mut site = Site::start_bare("bare-live", &ids);
+    let www = site.www();
+    for dir in ["jack/site", "keel-panel-old/site", "keel-panel-gone/site"] {
+        fs::create_dir_all(www.join(dir)).unwrap();
+    }
+    site.add_accounts(&[
+        (
+            "jack",
+            ids.to,
+            ids.to,
+            &www.join("jack").display().to_string(),
+        ),
+        (
+            "hp_old",
+            ids.to - 1,
+            ids.to - 1,
+            &www.join("keel-panel-old").display().to_string(),
+        ),
+    ]);
+    for name in ["jack", "keel-panel-old"] {
+        let detail = refused(
+            &site.call(
+                "host.fs.remove",
+                "panel",
+                json!({ "dest": { "root": "www", "name": name }, "recursive": true }),
+            ),
+            "host.error.policy",
+        );
+        assert!(detail.contains("host.user.delete"), "{name}: {detail}");
+        assert!(www.join(name).join("site").is_dir(), "{name}");
+    }
+    let removed = site.call(
+        "host.fs.remove",
+        "panel",
+        json!({ "dest": { "root": "www", "name": "keel-panel-gone" }, "recursive": true }),
+    );
+    assert_eq!(removed["data"], json!({ "removed": true }), "{removed}");
+    assert!(!www.join("keel-panel-gone").exists());
+    let written = site.call(
+        "host.cron.write",
+        "panel",
+        json!({ "name": "keel-panel-jack", "jobs": [{ "schedule": "@daily", "user": "jack", "exec": "certbot" }] }),
+    );
+    assert_eq!(written["data"]["changed"], true, "{written}");
+    let drop_in = fs::read_to_string(site.root().join("cron/keel-panel-jack")).unwrap();
+    assert!(drop_in.starts_with("@daily jack "), "{drop_in}");
+}
+
+#[test]
+fn a_bare_delete_leaves_a_home_its_account_does_not_own_or_that_lies_in_a_root_others_write() {
+    let ids = ids();
     let mut site = Site::start_bare("bare-delete", &ids);
     let www = site.www();
     fs::create_dir(www.join("dave")).unwrap();
@@ -2293,7 +2378,14 @@ fn a_bare_delete_leaves_a_home_that_its_account_does_not_own() {
             &www.join("dave").display().to_string(),
         ),
         ("erin", ids.to - 1, ids.to - 1, "/nonexistent"),
+        (
+            "fred",
+            ids.to - 2,
+            ids.to - 2,
+            &www.join("fred").display().to_string(),
+        ),
     ]);
+    fs::create_dir(www.join("fred")).unwrap();
     for name in ["dave", "erin"] {
         let removed = site.call(
             "host.user.delete",
@@ -2310,18 +2402,39 @@ fn a_bare_delete_leaves_a_home_that_its_account_does_not_own() {
     assert_eq!(
         site.calls(),
         [
+            "usermod --lock --expiredate 1 dave",
             "userdel dave",
             "groupdel dave",
+            "usermod --lock --expiredate 1 erin",
             "userdel erin",
             "groupdel erin"
         ]
     );
     assert_eq!(fs::read_to_string(www.join("dave/kept")).unwrap(), "x");
+
+    fs::set_permissions(&www, fs::Permissions::from_mode(0o777)).unwrap();
+    let checked = site.call("host.user.check", "panel", json!({ "name": "zed" }));
+    assert_eq!(checked["data"]["homes"][0]["free"], false, "{checked}");
+    assert_eq!(checked["data"]["available"], false, "{checked}");
+    let removed = site.call(
+        "host.user.delete",
+        "panel",
+        json!({ "name": "fred", "remove_home": true }),
+    );
+    assert_eq!(
+        removed["data"],
+        json!({ "removed": true, "home_removed": false }),
+        "{removed}"
+    );
+    assert!(!site.passwd().contains("fred:"));
+    assert!(www.join("fred").is_dir());
+    assert_eq!(site.calls().last().unwrap(), "groupdel fred");
+    fs::set_permissions(&www, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]
 fn an_old_home_and_the_home_of_a_bare_account_stay_reachable_by_the_file_operations() {
-    let ids = ids("alice");
+    let ids = ids();
     let mut site = Site::start_bare("bare-files", &ids);
     let www = site.www();
     for dir in ["keel-panel-old/site", "frank", "gina", "html"] {

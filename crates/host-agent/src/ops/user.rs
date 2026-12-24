@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
+use nix::unistd::geteuid;
+use rustix::fs::{self as at, AtFlags, Mode, OFlags};
+use rustix::io::Errno;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::homedir::{Fresh, Root};
+use super::homedir::{Fresh, Root, entry_owners};
 use super::reap::{self, Stopped};
 use super::{Call, Dest, OP_USER_DELETE};
 use crate::accounts::{Accounts, User};
@@ -95,13 +98,15 @@ pub(super) fn create(call: &Call<'_>, args: Create) -> Result<Value, Failure> {
         call.ours(range, &user, &args.name)?;
         return Ok(describe(&user, false));
     }
+    call.new_account_name(&args.name)?;
     let server = home_group(call, &accounts, range, &args.name)?;
-    let taken: BTreeSet<u32> = accounts
+    let mut taken: BTreeSet<u32> = accounts
         .users()?
         .iter()
         .map(|user| user.uid)
         .chain(accounts.groups()?.iter().map(|group| group.gid))
         .collect();
+    taken.extend(home_owners(call, args.home.as_ref())?);
     let id = free_id(range, &taken).ok_or_else(|| {
         Failure::policy(format!(
             "no free id is left in the uid_range {}..{}",
@@ -138,6 +143,20 @@ pub(super) fn create(call: &Call<'_>, args: Create) -> Result<Value, Failure> {
             ),
         )),
     }
+}
+
+fn home_owners(call: &Call<'_>, dest: Option<&Dest>) -> Result<BTreeSet<u32>, Failure> {
+    let mut roots: Vec<&str> = call.naming.home_roots.iter().map(String::as_str).collect();
+    if let Some(dest) = dest
+        && !roots.contains(&dest.root.as_str())
+    {
+        roots.push(&dest.root);
+    }
+    let mut owners = BTreeSet::new();
+    for root in roots {
+        owners.extend(entry_owners(&call.root_dir(root)?)?);
+    }
+    Ok(owners)
 }
 
 fn home_for(call: &Call<'_>, dest: &Dest, account: &str) -> Result<Home, Failure> {
@@ -307,6 +326,17 @@ pub(super) fn delete(call: &Call<'_>, who: Who<'_>, args: Delete) -> Result<Valu
         args.remove_home
     };
     let tools = call.policy.tools();
+    process::succeed(
+        &tools.usermod,
+        [
+            "--lock",
+            "--expiredate",
+            EXPIRED_SINCE_EPOCH_DAY,
+            args.name.as_str(),
+        ],
+        call.policy.timeout(tool::USERMOD),
+    )?;
+    drop_crontab(call, &args.name)?;
     let mut argv = Vec::new();
     if remove_home {
         argv.push("--remove");
@@ -338,6 +368,32 @@ pub(super) fn delete(call: &Call<'_>, who: Who<'_>, args: Delete) -> Result<Valu
     Ok(json!({ "removed": true }))
 }
 
+fn drop_crontab(call: &Call<'_>, name: &str) -> Result<(), Failure> {
+    let spool = &call.policy.tools().cron_spool;
+    let failed = |errno: Errno| Failure::io(spool.join(name).display(), &io::Error::from(errno));
+    let dir = match at::open(
+        spool,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(dir) => dir,
+        Err(Errno::NOENT) => return Ok(()),
+        Err(Errno::ACCESS) if !geteuid().is_root() => {
+            tracing::warn!(
+                path = %spool.display(),
+                account = name,
+                "the agent does not run as root and cannot read the crontabs, so no crontab of the account is removed"
+            );
+            return Ok(());
+        }
+        Err(errno) => return Err(failed(errno)),
+    };
+    match at::unlinkat(&dir, name, AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(errno) => Err(failed(errno)),
+    }
+}
+
 fn removable_home(call: &Call<'_>, user: &User) -> Result<bool, Failure> {
     let home = Path::new(&user.home);
     let (Some(parent), Some(name)) = (
@@ -349,7 +405,10 @@ fn removable_home(call: &Call<'_>, user: &User) -> Result<bool, Failure> {
     for root in &call.naming.home_roots {
         let dir = call.root_dir(root)?;
         if parent == dir && dir.join(name) == home {
-            return Root::open(&dir)?.owned_by(name, user.uid);
+            return match Root::open_if_safe(&dir)? {
+                Some(root) => root.owned_by(name, user.uid),
+                None => Ok(false),
+            };
         }
     }
     Ok(false)
@@ -498,7 +557,10 @@ pub(super) fn check(call: &Call<'_>, args: Check) -> Result<Value, Failure> {
     let mut homes_free = true;
     for root in &call.naming.home_roots {
         let dir = call.root_dir(root)?;
-        let free = Root::open(&dir)?.free(&args.name)?;
+        let free = match Root::open_if_safe(&dir)? {
+            Some(root) => root.free(&args.name)?,
+            None => false,
+        };
         homes_free &= free;
         homes.push(json!({
             "root": root,

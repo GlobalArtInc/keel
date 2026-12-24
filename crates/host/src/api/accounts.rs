@@ -78,10 +78,12 @@ pub struct UserCheck {
     pub available: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(crate = "keel_sdk::serde")]
-struct Removed {
-    removed: bool,
+pub struct Removed {
+    pub removed: bool,
+    #[serde(default)]
+    pub home_removed: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -120,14 +122,16 @@ impl<'a> Users<'a> {
     }
 
     pub async fn delete(&self, name: &str, remove_home: bool) -> Result<bool> {
-        let answer: Removed = self
-            .host
+        Ok(self.remove(name, remove_home).await?.removed)
+    }
+
+    pub async fn remove(&self, name: &str, remove_home: bool) -> Result<Removed> {
+        self.host
             .call(
                 "host.user.delete",
                 json!({ "name": name, "remove_home": remove_home }),
             )
-            .await?;
-        Ok(answer.removed)
+            .await
     }
 
     pub async fn get(&self, name: &str) -> Result<User> {
@@ -296,12 +300,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_policy_and_the_check_of_a_name_are_read_from_the_agent() {
+    async fn the_policy_the_check_of_a_name_and_the_removal_of_a_home_are_read_from_the_agent() {
         let recorder = Recorder::answering(vec![
             json!({ "names": "bare", "user_prefix": "hp_", "uid_range": { "from": 100000, "to": 165535 }, "home_roots": ["www"] }),
             json!({ "names": "strict", "user_prefix": null, "uid_range": null, "home_roots": [] }),
             json!({ "name": "alice", "valid": true, "reserved": false, "account": "free", "homes": [{ "root": "www", "path": "/var/www/alice", "free": true }], "available": true }),
             json!({ "name": "root", "valid": true, "reserved": true, "account": null, "homes": [], "available": false }),
+            json!({ "removed": true, "home_removed": false }),
+            json!({ "removed": true }),
         ]);
         let executor: &dyn HostExecutor = &recorder;
         let host = executor.on(origin());
@@ -334,12 +340,34 @@ mod tests {
         assert!(reserved.reserved && !reserved.available);
         assert_eq!(reserved.account, None);
         assert_eq!(
+            host.users().remove("alice", true).await.unwrap(),
+            Removed {
+                removed: true,
+                home_removed: Some(false)
+            }
+        );
+        assert_eq!(
+            host.users().remove("bob", false).await.unwrap(),
+            Removed {
+                removed: true,
+                home_removed: None
+            }
+        );
+        assert_eq!(
             recorder.calls(),
             [
                 ("host.policy.get".to_owned(), json!({})),
                 ("host.policy.get".to_owned(), json!({})),
                 ("host.user.check".to_owned(), json!({ "name": "alice" })),
                 ("host.user.check".to_owned(), json!({ "name": "root" })),
+                (
+                    "host.user.delete".to_owned(),
+                    json!({ "name": "alice", "remove_home": true })
+                ),
+                (
+                    "host.user.delete".to_owned(),
+                    json!({ "name": "bob", "remove_home": false })
+                ),
             ]
         );
     }

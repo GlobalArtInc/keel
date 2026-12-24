@@ -134,7 +134,7 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
 - two implementations of the trait: `Local`, which speaks over the unix socket `agent.sock`, and
   later `Remote`, which speaks the same protocol over mTLS gRPC to a node. The module code is
   identical for both.
-- the typed client API: `users()` (with `check(name)`), `fs()`, `services()`, `pkg()`, `cron()`,
+- the typed client API: `users()` (with `check(name)` and `remove(name, remove_home)`, which answers `home_removed`), `fs()`, `services()`, `pkg()`, `cron()`,
   `quota()`, `template()`, `exec()` (allowlisted), `policy()`, and `op::<A, R>(name)` for
   product-defined operations;
   propagation of `request_id` and mapping of agent errors to i18n keys (`host.error.*`). A call
@@ -197,8 +197,8 @@ and a policy that constrains it. There is no "run this command" operation with f
 
 | Family | What it does | Constraint |
 |--------|--------------|------------|
-| `host.user.*` | operating-system users: create, delete, which first ends every process the user's real uid owns (SIGTERM, then SIGKILL after 3 seconds, never pid 1, the agent or a uid outside the range) so `userdel` does not fail on a worker that outlives its reload; a `userdel` that still finds the user busy is tried again after 200 ms, up to five rounds in all (each round ends the processes first), and any other failure ends at once; the kernel side of the panel retries the whole `host.user.delete` up to six times with a pause of two seconds when it answers `host.error.exec_failed`, so that a concurrent reload of the user's pool gets the agent's lock in between, and since M5 `modify`, which runs `usermod` with a fixed vector to set one of the shells the policy admits, to lock (`--lock --expiredate 1`, so no key opens the account either) or to unlock | names under `user_prefix`; uid from the range allotted to the installation at install, named under the calling product's `user_prefix`; under `names: bare` the rules of "Account names and homes" instead of the prefix |
-| `host.user.check` | whether a name can be given to a new account: `{ name }` answers `valid`, `reserved`, `account` (`free`, `ours` when its uid, and under `names: bare` its gid, lie in the range, `foreign` otherwise or when a group of that name lies outside it, `null` for a name that is not valid or reserved), `homes`, one `{ root, path, free }` per home root, and `available`, true for an account that is ours or free with every home path free | reads `getent` and the home roots, changes nothing |
+| `host.user.*` | operating-system users: create, delete, which first locks the account and removes its crontab, then ends every process the user's real uid owns (SIGTERM, then SIGKILL after 3 seconds, never pid 1, the agent or a uid outside the range) so `userdel` does not fail on a worker that outlives its reload; a `userdel` that still finds the user busy is tried again after 200 ms, up to five rounds in all (each round ends the processes first), and any other failure ends at once; the kernel side of the panel retries the whole `host.user.delete` up to six times with a pause of two seconds when it answers `host.error.exec_failed`, so that a concurrent reload of the user's pool gets the agent's lock in between, and since M5 `modify`, which runs `usermod` with a fixed vector to set one of the shells the policy admits, to lock (`--lock --expiredate 1`, so no key opens the account either) or to unlock | names under `user_prefix`; uid from the range allotted to the installation at install, named under the calling product's `user_prefix`; under `names: bare` the rules of "Account names and homes" instead of the prefix |
+| `host.user.check` | whether a name can be given to a new account: `{ name }` answers `valid`, `reserved`, `account` (`free`, `ours` when its uid, and under `names: bare` its gid, lie in the range, `foreign` otherwise or when a group of that name lies outside it, `null` for a name that is not valid or reserved), `homes`, one `{ root, path, free }` per home root, `free` false as well for a home root that another uid owns or that others may write to, and `available`, true for an account that is ours or free with every home path free | reads `getent` and the home roots, changes nothing |
 | `host.group.*` | groups | as for users |
 | `host.fs.*` | files and directories | path policy from `file_roots`; writes go through a temporary file and rename |
 | `host.template.apply` | render a configuration file from a `ConfigTemplate` | render → swap → validate → reload → rollback, the check running with the file in place; see "Configuration templates" |
@@ -293,9 +293,10 @@ over `uid_range`.
 | `services` | units the service operations may act on, an entry carrying at most one `*` for a version |
 | `checks` | named validation commands with a fixed argument vector; `validate` in a request refers to a check by name |
 | `exec_allow` | entries `host.exec` and cron jobs may run: a binary name, or `name: [binary, arguments…]`; a name appearing twice fails the policy |
-| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, and `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default; the tests point them at stubs |
+| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` clears, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, and `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default; the tests point them at stubs |
 | `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; the `host.plugin.*` operations alone take the `plugins` section in its place, under the product `plugin`, which has no section. |
 | `timeouts` | `{ default_seconds, tools }`: the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
+| `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
 | `packages` | `{ allow }`: the package names `host.pkg.install`, `remove` and `get` accept, each a valid package name; a request naming another package is refused with `host.error.policy` before any tool runs, and without the section no package is allowed |
 | `plugins` | `{ root, user_prefix }`: `root`, the directory holding one directory per plugin, `/var/lib/keel/plugins` as shipped; `user_prefix`, the prefix of the plugin accounts, `kp_` as shipped, refused when it is a prefix of the `user_prefix` of a product or that one of it, so a plugin account is never a product's account; a plugin id longer than 29 characters gives no account name and its start fails; without the section every `host.plugin.*` operation answers `host.error.policy` |
 
@@ -328,19 +329,30 @@ of the privileged unit. The release ships `names: bare`, `home_roots: [www]` and
 `user_prefix: hp_` kept for the MariaDB names, which stay under the prefix in both modes.
 
 Under `names: bare` an account name is what the customer typed: a lowercase letter followed by at
-most 31 lowercase letters, digits, `_` or `-`. A name is refused, whatever its uid, when it is one
-of the reserved names (the base accounts and groups of Debian such as `root`, `adm`, `sudo` and
-`nogroup`, the accounts of the packages the policy may install such as `www-data`, `postfix`,
-`dovecot`, `dovenull`, `vmail`, `mysql`, `bind`, `ftp` and `postgres`) or starts with `keel`,
-`systemd-`, `debian-`, `_`, `kp_`, the `user_prefix` of `plugins` or the `user_prefix` of another
-product. Every operation on an existing account — `host.user.create` answering an account that is
+most 31 lowercase letters, digits, `_` or `-`, and the section needs a `uid_range` that starts at
+1000 or above and leaves out 65534 and 65535, the ids of `nobody` and of the error value, so that no
+system account and no overflow id is ever taken for an account. Two lists keep names away from the
+customer. A name that starts with `keel` or `kp_`, with the `user_prefix` of `plugins` or with the
+`user_prefix` of another product belongs to Keel, a plugin or that product, and every account
+operation refuses it, whatever its uid. The second list holds the names of the system: the base
+accounts and groups of Debian such as `root`, `adm`, `sudo` and `nogroup`, the accounts of the
+packages `packages.allow` may install (`www-data`, `postfix`, `postdrop`, `dovecot`, `dovenull`,
+`mysql`, `bind`, `ftp`, `postgres`, `ssl-cert`) and of the packages a host commonly carries besides
+(`nginx`, `apache`, `caddy`, `haproxy`, `redis`, `memcached`, `unbound`, `docker`, `plocate`),
+`debian`, `ubuntu`, `html`, `anonymous`, the mail roles `postmaster`, `hostmaster`, `webmaster` and
+`abuse`, the names under `systemd-`, `debian-` and `_`, and the names the top-level key
+`reserved: [..]` of the policy adds. Only `host.user.create`, when it is about to make an account, and
+`host.user.check` consult it: an account that is already in the range keeps being changed, locked
+and deleted when its name lands on the list later. A test of the agent holds a table of the
+accounts each package of the shipped `packages.allow` installs, and a package without a row there
+fails it. Every operation on an existing account — `host.user.create` answering an account that is
 there, `modify`, `delete`, `get`, `host.home.*`, the uid a cron job runs as, `host.quota.set` —
 accepts it only when both its uid and its primary gid lie inside `uid_range`; a name of
 `/etc/passwd` outside the range answers `host.error.policy`. The lists of users, groups and quotas
 show the accounts that pass these rules. The file names of an account root are checked by the same
-rules, without the prefix. `agent-exec` already admits a uid by the range and the primary group of
-its account alone, so it is the same in both modes, and plugin accounts stay under the prefix of
-`plugins`.
+rules, without the prefix, and a name of the second list only when it is an account of the range.
+`agent-exec` already admits a uid by the range and the primary group of its account alone, so it is
+the same in both modes, and plugin accounts stay under the prefix of `plugins`.
 
 A home root holds the homes of the accounts, one directory per account named after it. A
 `host.user.create` whose `home` names a home root must name the directory after the account. The
@@ -349,8 +361,9 @@ agent's uid and nobody else may write to it, creates the directory with `mkdirat
 descriptor, which fails on anything already there — a directory such as `html`, a file, a link or a
 dangling link — so an existing entry is refused and never changes owner, opens it with
 `O_DIRECTORY` and `O_NOFOLLOW`, checks that it is the agent's own, settles its owner and mode on that
-descriptor, and only then runs `useradd --no-create-home --home-dir`; nothing is copied from
-`/etc/skel`. Without `home_group` the home gets the account's uid and gid with `fchown` and mode
+descriptor, and only then runs `useradd --no-create-home --home-dir`. A new home is made without
+`/etc/skel`, so it starts empty; the homes `useradd --create-home` made before keep their `0700`
+and their files, since the agent never changes a home it did not make. Without `home_group` the home gets the account's uid and gid with `fchown` and mode
 `0700` with `fchmod`, what `useradd --create-home` gave a home before from `HOME_MODE` of Debian's
 `login.defs`, which no worker of nginx can enter. With `home_group` it gets the account's uid and
 that group with `fchown`, then mode `0710` with `fchmod`: the account owns it, the web server, whose
@@ -368,23 +381,42 @@ its shell, PHP or FTP, may change the mode of the home itself; `host.home.chmod`
 entries below the home, and a link inside the home that points at the home is refused by the worker
 as leaving it. When `groupadd`,
 the settlement or `useradd` fails, the directory this call made is removed if the root still holds
-that same directory and it is empty, and left otherwise with the reason in the detail. A process
+that same directory and it is empty, and left otherwise with the reason in the detail; when the
+directory cannot be opened right after `mkdirat`, it is removed by name, which is safe because
+nobody but the agent writes to the root. A process
 that stops between the directory and `useradd` leaves an empty directory owned by an unused uid,
-which a later create of that name refuses until the administrator removes it. A home in a root
+which a later create of that name refuses until the administrator removes it. A new account never
+gets a uid that owns an entry directly in a home root or in the root its home is placed in, so a
+home left behind by an earlier account, whether a bare home or a `keel-panel-<name>` one, is not
+handed to a stranger with its files. A home in a root
 that is not a home root follows the strict rules, a name under `drop_in_prefix` and
 `useradd --create-home`.
 
-`host.user.delete` with `remove_home` removes the home under `names: bare` only when the home that
+`host.user.delete` first locks the account with `usermod --lock --expiredate 1` and removes its
+crontab from `tools.cron_spool` (`/var/spool/cron/crontabs` by default), so nothing of it starts
+between the end of its processes and `userdel`; a missing spool means no crontab, and an agent that
+does not run as root and may not read the spool, as in a test run, logs a warning and skips it; a lock that fails refuses the delete before anything
+else changes, and an account whose `userdel` fails afterwards stays locked until the delete is
+repeated. With `remove_home` it removes the home under `names: bare` only when the home that
 `passwd` names lies directly in a home root and is, read without following a link from the
 descriptor of that root, a directory the account's uid owns; then `userdel --remove` runs, and
 otherwise `userdel` alone, the answer carrying `home_removed`. The root belongs to the agent and
-nobody else writes to it, so the entry checked is the one `userdel` removes.
+nobody else writes to it, so the entry checked is the one `userdel` removes. A home root that
+another uid owns or that its group or others may write to does not stop the delete: the account is
+removed, the home stays and the answer carries `home_removed: false`, and `host.user.check` answers
+`free: false` for every home in such a root. `Users::remove` of `keel-host` hands `home_removed`
+to the caller.
 
 In a home root the file operations, the archives of `hosting-backup` and the per-file listing
 accept, besides the names under the product's `drop_in_prefix`, the home of an account of the
 product: a name that passes the account rules of an account whose uid and gid lie in the range and
 whose home in `passwd` is that path. The homes `keel-panel-<name>` of earlier accounts stay
-reachable in both modes, and every other root keeps its rules.
+reachable in both modes, and every other root keeps its rules. `host.fs.remove` in a home root
+refuses the home of any account of `passwd`, under either form of name, since only
+`host.user.delete` removes a home. A restore by `hosting.backup.unpack` gives every file and
+directory it makes the uid that owns the home and the primary group of that uid in `passwd`, never
+the group of the home itself, which is the web server's under `home_group`, and leaves the owner and
+the mode of the home as they are.
 
 `host.policy.get` lets a product learn how its section names accounts before it sends a name, and
 `host.user.check` lets a form refuse a name before the transaction that records it; both only read.

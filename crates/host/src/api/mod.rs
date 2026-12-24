@@ -11,7 +11,7 @@ use crate::frame::{ERROR_ARGS, ERROR_FRAME, failure};
 const INSTALLATION: &str = "keel";
 
 pub use accounts::{
-    AccountState, Created, Group, Groups, HomeCheck, HostPolicy, IdRange, NameMode, User,
+    AccountState, Created, Group, Groups, HomeCheck, HostPolicy, IdRange, NameMode, Removed, User,
     UserCheck, Users,
 };
 pub use files::{Attributes, Dest, Entry, FileContent, Files, Template};

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use keel::prelude::*;
 use keel::sdk::serde_json;
+use nix::unistd::{Uid, User};
 use tar::{Archive, Builder};
 
 use crate::seal::{self, Hashing};
@@ -216,7 +217,7 @@ fn verified(file: File, archive: &Path, name: &str) -> io::Result<File> {
 
 fn read(file: File, resolved: &Resolved) -> io::Result<Contents> {
     let home = tree::open_dir(&resolved.home)?;
-    let placement = Placement::of(&home, DOCUMENT_MODE)?;
+    let placement = Placement::of_account(&home, DOCUMENT_MODE, primary_group)?;
     let root = tree::descend(&home, &resolved.root, Some(placement))?
         .ok_or_else(|| io::Error::other("the document root could not be created"))?;
     let dumps: BTreeMap<&str, &Path> = resolved
@@ -291,6 +292,16 @@ fn read(file: File, resolved: &Resolved) -> io::Result<Contents> {
         }
     }
     Ok(contents)
+}
+
+fn primary_group(uid: u32) -> io::Result<u32> {
+    match User::from_uid(Uid::from_raw(uid)) {
+        Ok(Some(user)) => Ok(user.gid.as_raw()),
+        Ok(None) => Err(io::Error::other(format!(
+            "the uid {uid} that owns the home is not an account of this host"
+        ))),
+        Err(errno) => Err(io::Error::from(errno)),
+    }
 }
 
 fn resolve(scope: &dyn AgentScope, args: &SiteArchive) -> Result<Resolved, AgentOpError> {
@@ -509,6 +520,8 @@ mod tests {
         assert_eq!(meta.uid(), rustix::process::geteuid().as_raw());
         assert_eq!(fs::read_to_string(&archive_seal).unwrap().len(), 64);
 
+        let home = scope.path("www/keel-panel-alice");
+        let home_before = fs::metadata(&home).unwrap();
         fs::remove_dir_all(scope.path("www/keel-panel-alice/public_html")).unwrap();
         fs::remove_file(scope.path("dumps/keel-panel-b1-0.sql")).unwrap();
         fs::remove_dir_all(scope.path("maildirs/keel-panel-m1")).unwrap();
@@ -519,6 +532,23 @@ mod tests {
         assert_eq!(
             fs::read_to_string(scope.path("www/keel-panel-alice/public_html/index.php")).unwrap(),
             "<?php echo 1;"
+        );
+        let primary = User::from_uid(Uid::effective())
+            .unwrap()
+            .unwrap()
+            .gid
+            .as_raw();
+        for restored in ["public_html", "public_html/index.php"] {
+            assert_eq!(
+                fs::metadata(home.join(restored)).unwrap().gid(),
+                primary,
+                "{restored}"
+            );
+        }
+        let home_after = fs::metadata(&home).unwrap();
+        assert_eq!(
+            (home_after.mode(), home_after.uid(), home_after.gid()),
+            (home_before.mode(), home_before.uid(), home_before.gid())
         );
         let dump = scope.path("dumps/keel-panel-b1-0.sql");
         assert_eq!(fs::read_to_string(&dump).unwrap(), "-- dump\n");

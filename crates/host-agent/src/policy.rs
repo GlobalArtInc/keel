@@ -22,6 +22,10 @@ const DEFAULT_APT_CACHE: &str = "apt-cache";
 const DEFAULT_SETQUOTA: &str = "setquota";
 const DEFAULT_REPQUOTA: &str = "repquota";
 const DEFAULT_CRON_DIR: &str = "/etc/cron.d";
+const DEFAULT_CRON_SPOOL: &str = "/var/spool/cron/crontabs";
+const BARE_FROM: u32 = 1000;
+const ACCOUNT_NAME_LIMIT: usize = 32;
+const OVERFLOW_IDS: [u32; 2] = [65534, 65535];
 const DEFAULT_KILL: &str = "kill";
 const DEFAULT_KEEL: &str = "/proc/self/exe";
 const VERSION_WILDCARD: char = '*';
@@ -73,10 +77,12 @@ pub enum PolicyError {
     EmptyPrefix { product: String, prefix: String },
     #[error("the user_prefix {prefix} of the product {product} is not a prefix of an account name")]
     UserPrefix { product: String, prefix: String },
-    #[error(
-        "the account root {root} of the product {product} is not a file root, or the product has no user_prefix to name its files"
-    )]
+    #[error("the account root {root} of the product {product} is not a file root")]
     AccountRoot { product: String, root: String },
+    #[error(
+        "the product {product} names account_roots but no user_prefix, and the files of an account root are named after the accounts that the user_prefix names"
+    )]
+    AccountRootsWithoutPrefix { product: String },
     #[error("uid_range {from}..{to} is not a range above 0 that stays below {max}", max = u32::MAX)]
     UidRange { from: u32, to: u32 },
     #[error("the tool {tool} has an empty path")]
@@ -112,6 +118,16 @@ pub enum PolicyError {
     HomeRoot { product: String, root: String },
     #[error("the product {product} names a home_group, which only home_roots admit")]
     HomeGroupWithoutRoots { product: String },
+    #[error(
+        "the product {product} names its accounts bare, which needs a uid_range from {BARE_FROM} that leaves out 65534 and 65535, not {from}..{to}"
+    )]
+    BareRange { product: String, from: u32, to: u32 },
+    #[error(
+        "the home group {group:?} of the product {product} is not the name of a group other than root"
+    )]
+    HomeGroup { product: String, group: String },
+    #[error("reserved carries {0:?}, which is not a user or group name")]
+    ReservedName(String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -143,6 +159,8 @@ pub struct Policy {
     timeouts: Timeouts,
     #[serde(default)]
     packages: Packages,
+    #[serde(default)]
+    reserved: Vec<String>,
     #[serde(skip)]
     source: Option<PathBuf>,
 }
@@ -373,6 +391,8 @@ pub(crate) struct Tools {
     pub(crate) repquota: PathBuf,
     #[serde(default = "default_cron_dir")]
     pub(crate) cron_dir: PathBuf,
+    #[serde(default = "default_cron_spool")]
+    pub(crate) cron_spool: PathBuf,
     #[serde(default = "default_kill")]
     pub(crate) kill: PathBuf,
     #[serde(default = "default_keel")]
@@ -431,6 +451,10 @@ fn default_repquota() -> PathBuf {
     PathBuf::from(DEFAULT_REPQUOTA)
 }
 
+fn default_cron_spool() -> PathBuf {
+    PathBuf::from(DEFAULT_CRON_SPOOL)
+}
+
 fn default_cron_dir() -> PathBuf {
     PathBuf::from(DEFAULT_CRON_DIR)
 }
@@ -460,6 +484,7 @@ impl Default for Tools {
             setquota: default_setquota(),
             repquota: default_repquota(),
             cron_dir: default_cron_dir(),
+            cron_spool: default_cron_spool(),
             kill: default_kill(),
             keel: default_keel(),
         }
@@ -542,18 +567,34 @@ impl Policy {
                     prefix: prefix.clone(),
                 });
             }
-            if let Some(root) = section.account_roots.iter().find(|root| {
-                section.user_prefix.is_none() || !policy.file_roots.contains_key(root.as_str())
-            }) {
+            if !section.account_roots.is_empty() && section.user_prefix.is_none() {
+                return Err(PolicyError::AccountRootsWithoutPrefix {
+                    product: product.clone(),
+                });
+            }
+            if let Some(root) = section
+                .account_roots
+                .iter()
+                .find(|root| !policy.file_roots.contains_key(root.as_str()))
+            {
                 return Err(PolicyError::AccountRoot {
                     product: product.clone(),
                     root: root.clone(),
                 });
             }
-            if naming.bare() && policy.uid_range.is_none() {
-                return Err(PolicyError::BareWithoutRange {
-                    product: product.clone(),
-                });
+            if naming.bare() {
+                let Some(range) = policy.uid_range else {
+                    return Err(PolicyError::BareWithoutRange {
+                        product: product.clone(),
+                    });
+                };
+                if range.from < BARE_FROM || OVERFLOW_IDS.iter().any(|id| range.contains(*id)) {
+                    return Err(PolicyError::BareRange {
+                        product: product.clone(),
+                        from: range.from,
+                        to: range.to,
+                    });
+                }
             }
             if !naming.home_roots.is_empty() && !naming.bare() {
                 return Err(PolicyError::HomeRootsStrict {
@@ -565,6 +606,14 @@ impl Policy {
                     product: product.clone(),
                 });
             }
+            if let Some(group) = &naming.home_group
+                && (!valid_account_name(group) || group == "root")
+            {
+                return Err(PolicyError::HomeGroup {
+                    product: product.clone(),
+                    group: group.clone(),
+                });
+            }
             if let Some(root) = naming.home_roots.iter().find(|root| {
                 !policy.file_roots.contains_key(root.as_str())
                     || section.account_roots.contains(root)
@@ -574,6 +623,13 @@ impl Policy {
                     root: root.clone(),
                 });
             }
+        }
+        if let Some(name) = policy
+            .reserved
+            .iter()
+            .find(|name| !valid_account_name(name))
+        {
+            return Err(PolicyError::ReservedName(name.clone()));
         }
         let mut bare = policy
             .products
@@ -653,6 +709,7 @@ impl Policy {
             ("setquota", &policy.tools.setquota),
             ("repquota", &policy.tools.repquota),
             ("cron_dir", &policy.tools.cron_dir),
+            ("cron_spool", &policy.tools.cron_spool),
             ("kill", &policy.tools.kill),
             ("keel", &policy.tools.keel),
         ] {
@@ -732,6 +789,15 @@ impl Policy {
     pub(crate) fn allows_package(&self, name: &str) -> bool {
         self.packages.allow.iter().any(|allowed| allowed == name)
     }
+
+    pub(crate) fn reserved(&self) -> &[String] {
+        &self.reserved
+    }
+
+    #[cfg(test)]
+    pub(crate) fn allowed_packages(&self) -> &[String] {
+        &self.packages.allow
+    }
 }
 
 pub(crate) fn valid_package(name: &str) -> bool {
@@ -779,6 +845,15 @@ pub(crate) fn service_matches(entry: &str, name: &str) -> bool {
                 !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.')
             }),
     }
+}
+
+pub(crate) fn valid_account_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= ACCOUNT_NAME_LIMIT
+        && chars
+            .next()
+            .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
 fn valid_user_prefix(prefix: &str) -> bool {
@@ -1186,9 +1261,14 @@ policy:
             Policy::parse("policy:\n  file_roots: { ftp: /etc/ftp }\n  products: { panel: { user_prefix: hp_, account_roots: [users] } }\n").unwrap_err(),
             PolicyError::AccountRoot { product, root } if product == "panel" && root == "users"
         ));
+        let without_prefix = Policy::parse("policy:\n  file_roots: { ftp: /etc/ftp }\n  products: { dns: { drop_in_prefix: keel-dns-, account_roots: [ftp] } }\n").unwrap_err();
+        assert!(
+            without_prefix.to_string().contains("no user_prefix"),
+            "{without_prefix}"
+        );
         assert!(matches!(
-            Policy::parse("policy:\n  file_roots: { ftp: /etc/ftp }\n  products: { dns: { drop_in_prefix: keel-dns-, account_roots: [ftp] } }\n").unwrap_err(),
-            PolicyError::AccountRoot { product, root } if product == "dns" && root == "ftp"
+            without_prefix,
+            PolicyError::AccountRootsWithoutPrefix { product } if product == "dns"
         ));
         assert_eq!(
             Policy::parse("policy:\n  file_roots: { ftp: /etc/ftp }\n  products: { panel: { user_prefix: hp_, account_roots: [ftp] } }\n")
@@ -1329,6 +1409,22 @@ policy:
     }
 
     #[test]
+    fn the_reserved_key_carries_user_or_group_names() {
+        let policy = Policy::parse("policy:\n  reserved: [acme, _ops, web-1]\n").unwrap();
+        assert_eq!(policy.reserved(), ["acme", "_ops", "web-1"]);
+        assert!(Policy::parse("policy:\n").unwrap().reserved().is_empty());
+        for name in ["\"\"", "Acme", "a/b", "1acme"] {
+            assert!(
+                matches!(
+                    Policy::parse(&format!("policy:\n  reserved: [{name}]\n")).unwrap_err(),
+                    PolicyError::ReservedName(_)
+                ),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn a_section_names_its_accounts_bare_with_home_roots_and_without_the_keys_stays_strict() {
         let policy = Policy::parse(
             "policy:\n  uid_range: { from: 100000, to: 100009 }\n  file_roots: { www: /var/www, ftp-users: /etc/vsftpd/keel-users }\n  products:\n    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users] }\n    dns: { drop_in_prefix: keel-dns- }\n",
@@ -1364,31 +1460,61 @@ policy:
             PolicyError::BareWithoutRange { product } if product == "panel"
         ));
         assert!(matches!(
-            refused("policy:\n  uid_range: { from: 10, to: 20 }\n  products: { panel: { names: bare, home_roots: [www] } }\n"),
+            refused("policy:\n  uid_range: { from: 1000, to: 2000 }\n  products: { panel: { names: bare, home_roots: [www] } }\n"),
             PolicyError::HomeRoot { product, root } if product == "panel" && root == "www"
         ));
         assert!(matches!(
-            refused("policy:\n  uid_range: { from: 10, to: 20 }\n  file_roots: { ftp: /etc/ftp }\n  products: { panel: { user_prefix: hp_, names: bare, account_roots: [ftp], home_roots: [ftp] } }\n"),
+            refused("policy:\n  uid_range: { from: 1000, to: 2000 }\n  file_roots: { ftp: /etc/ftp }\n  products: { panel: { user_prefix: hp_, names: bare, account_roots: [ftp], home_roots: [ftp] } }\n"),
             PolicyError::HomeRoot { root, .. } if root == "ftp"
         ));
         assert!(matches!(
-            refused("policy:\n  uid_range: { from: 10, to: 20 }\n  file_roots: { www: /var/www }\n  products: { panel: { home_roots: [www] } }\n"),
+            refused("policy:\n  uid_range: { from: 1000, to: 2000 }\n  file_roots: { www: /var/www }\n  products: { panel: { home_roots: [www] } }\n"),
             PolicyError::HomeRootsStrict { product } if product == "panel"
         ));
         assert!(matches!(
-            refused("policy:\n  uid_range: { from: 10, to: 20 }\n  products: { panel: { names: bare, home_group: www-data } }\n"),
+            refused("policy:\n  uid_range: { from: 1000, to: 2000 }\n  products: { panel: { names: bare, home_group: www-data } }\n"),
             PolicyError::HomeGroupWithoutRoots { product } if product == "panel"
         ));
         assert!(matches!(
-            refused("policy:\n  uid_range: { from: 10, to: 20 }\n  products: { mail: { names: bare }, panel: { names: bare } }\n"),
+            refused("policy:\n  uid_range: { from: 1000, to: 2000 }\n  products: { mail: { names: bare }, panel: { names: bare } }\n"),
             PolicyError::BareTwice { first, second } if first == "mail" && second == "panel"
         ));
         assert!(matches!(
             refused(
-                "policy:\n  uid_range: { from: 10, to: 20 }\n  products: { panel: { names: loose } }\n"
+                "policy:\n  uid_range: { from: 1000, to: 2000 }\n  products: { panel: { names: loose } }\n"
             ),
             PolicyError::Parse(_)
         ));
+        for range in [
+            "{ from: 999, to: 2000 }",
+            "{ from: 60000, to: 65534 }",
+            "{ from: 65535, to: 70000 }",
+        ] {
+            assert!(
+                matches!(
+                    refused(&format!("policy:\n  uid_range: {range}\n  products: {{ panel: {{ names: bare }} }}\n")),
+                    PolicyError::BareRange { product, .. } if product == "panel"
+                ),
+                "{range}"
+            );
+        }
+        assert!(
+            Policy::parse("policy:\n  uid_range: { from: 1000, to: 65533 }\n  products: { panel: { names: bare } }\n")
+                .is_ok()
+        );
+        assert!(
+            Policy::parse("policy:\n  uid_range: { from: 10, to: 20 }\n  products: { panel: { user_prefix: hp_ } }\n")
+                .is_ok()
+        );
+        for group in ["\"\"", "root", "Www", "www data", "1www", "\"a:b\""] {
+            assert!(
+                matches!(
+                    refused(&format!("policy:\n  uid_range: {{ from: 1000, to: 2000 }}\n  file_roots: {{ www: /var/www }}\n  products: {{ panel: {{ names: bare, home_roots: [www], home_group: {group} }} }}\n")),
+                    PolicyError::HomeGroup { product, .. } if product == "panel"
+                ),
+                "{group}"
+            );
+        }
     }
 
     #[test]
