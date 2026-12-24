@@ -454,6 +454,7 @@
         "chart_summary": "{label}: {last} now, from {min} to {max}",
         "drag": "Drag to reorder",
         "empty": "Every card is hidden",
+        "hide": "Hide",
         "open": "Open {title}",
         "range": {
           "month": "30 days",

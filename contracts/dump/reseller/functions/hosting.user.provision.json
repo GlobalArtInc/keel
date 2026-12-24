@@ -76,12 +76,11 @@
         }
       },
       "apiTokens": {
-        "type": [
-          "boolean",
-          "null"
-        ],
+        "type": "boolean",
+        "default": null,
         "x-ui": {
-          "help": "hosting.user.hint.apiTokens"
+          "control": "checkbox",
+          "caption": "hosting.user.caption.apiTokens"
         }
       },
       "sites": {
@@ -172,16 +171,17 @@
         "type": "boolean",
         "default": false,
         "x-ui": {
+          "control": "checkbox",
+          "caption": "hosting.user.caption.shell",
           "help": "hosting.user.hint.shell"
         }
       },
       "certificates": {
-        "type": [
-          "boolean",
-          "null"
-        ],
+        "type": "boolean",
+        "default": null,
         "x-ui": {
-          "help": "hosting.user.hint.certificates"
+          "control": "checkbox",
+          "caption": "hosting.user.caption.certificates"
         }
       }
     },
@@ -309,9 +309,7 @@
           "mailboxes",
           "dnsZones"
         ],
-        "note": {
-          "text": "hosting.user.hint.limits"
-        }
+        "hint": "hosting.user.hint.limits"
       },
       {
         "id": "access",
@@ -335,6 +333,7 @@
           }
         }
       }
-    }
+    },
+    "submit": "hosting.user.provision.submit"
   }
 }

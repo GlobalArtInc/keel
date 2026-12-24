@@ -20,6 +20,8 @@
       "shell": {
         "type": "boolean",
         "x-ui": {
+          "control": "checkbox",
+          "caption": "hosting.user.caption.shell",
           "help": "hosting.user.hint.shell"
         }
       },
@@ -46,15 +48,14 @@
         }
       },
       "apiTokens": {
-        "type": [
-          "boolean",
-          "null"
-        ],
+        "type": "boolean",
+        "default": null,
         "x-keel": {
           "level": "reseller"
         },
         "x-ui": {
-          "help": "hosting.user.hint.apiTokens"
+          "control": "checkbox",
+          "caption": "hosting.user.caption.apiTokens"
         }
       },
       "owner": {
@@ -90,7 +91,25 @@
           "level": "reseller"
         },
         "x-ui": {
-          "help": "hosting.user.hint.signIn"
+          "help": "hosting.user.hint.signIn",
+          "helpFrom": "loginHint"
+        }
+      },
+      "home": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 4096
+      },
+      "passwordSet": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 200,
+        "x-keel": {
+          "level": "reseller"
         }
       },
       "password": {
@@ -220,15 +239,14 @@
         }
       },
       "certificates": {
-        "type": [
-          "boolean",
-          "null"
-        ],
+        "type": "boolean",
+        "default": null,
         "x-keel": {
           "level": "reseller"
         },
         "x-ui": {
-          "help": "hosting.user.hint.certificates"
+          "control": "checkbox",
+          "caption": "hosting.user.caption.certificates"
         }
       }
     },
@@ -334,7 +352,9 @@
       {
         "id": "main",
         "fields": [
+          "login",
           "fullName",
+          "home",
           "comment"
         ]
       },
@@ -342,12 +362,15 @@
         "id": "password",
         "fields": [
           "owner",
-          "login",
+          "passwordSet",
           "password"
         ],
-        "note": {
-          "text": "hosting.user.hint.passwordChange"
-        }
+        "note_after": [
+          {
+            "text": "hosting.user.hint.passwordChange",
+            "tone": "info"
+          }
+        ]
       },
       {
         "id": "limits",
@@ -360,9 +383,7 @@
           "mailboxes",
           "dnsZones"
         ],
-        "note": {
-          "text": "hosting.user.hint.limits"
-        }
+        "hint": "hosting.user.hint.limits"
       },
       {
         "id": "access",
@@ -374,6 +395,14 @@
       }
     ],
     "fields": {
+      "home": {
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      },
       "login": {
         "readonly_if": {
           "truthy": "owner"
@@ -390,6 +419,19 @@
                 "empty": "ownerLogin"
               }
             }
+          ]
+        }
+      },
+      "passwordSet": {
+        "show_if": {
+          "not": {
+            "empty": "passwordSet"
+          }
+        },
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
           ]
         }
       }

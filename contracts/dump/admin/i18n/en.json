@@ -456,23 +456,24 @@
           "chart_summary": "{label}: {last} now, from {min} to {max}",
           "drag": "Drag to reorder",
           "empty": "Every card is hidden",
+          "hide": "Hide",
           "open": "Open {title}",
           "range": {
+            "month": "30 days",
             "today": "Today",
-            "week": "Week",
-            "month": "30 days"
+            "week": "Week"
           },
           "range_label": "Period",
           "refresh": {
-            "title": "Refresh",
-            "off": "Do not refresh",
             "every": "Every {seconds} seconds",
+            "off": "Do not refresh",
             "s10": "Every 10 seconds",
             "s30": "Every 30 seconds",
-            "s60": "Every minute",
             "s300": "Every 5 minutes",
+            "s3600": "Every hour",
+            "s60": "Every minute",
             "s900": "Every 15 minutes",
-            "s3600": "Every hour"
+            "title": "Refresh"
           },
           "restore": "Show all hidden cards",
           "settings": "Home settings",
@@ -785,7 +786,7 @@
         "title": "Audit trail"
       },
       "status": {
-        "committed": "Committed",
+        "committed": "Done",
         "failed": "Failed"
       },
       "widget": {
@@ -1100,8 +1101,8 @@
         "exec_failed": "The program allowed on the host failed: {detail}",
         "frame": "The host agent and the kernel did not understand each other: {detail}",
         "io": "The host could not read or write a file: {detail}",
-        "not_started": "The host module has not started yet",
         "not_found": "The host has no such resource: {detail}",
+        "not_started": "The host module has not started yet",
         "policy": "The host policy does not allow this operation: {detail}",
         "reload_failed": "The service did not accept the new configuration and was reloaded with the previous one: {detail}",
         "render_failed": "The configuration template could not be rendered: {detail}",
@@ -1118,6 +1119,9 @@
         "memory": "Memory",
         "month": {
           "1": "Jan",
+          "10": "Oct",
+          "11": "Nov",
+          "12": "Dec",
           "2": "Feb",
           "3": "Mar",
           "4": "Apr",
@@ -1125,10 +1129,7 @@
           "6": "Jun",
           "7": "Jul",
           "8": "Aug",
-          "9": "Sep",
-          "10": "Oct",
-          "11": "Nov",
-          "12": "Dec"
+          "9": "Sep"
         },
         "processes": "Processes",
         "summary": {
@@ -1150,9 +1151,9 @@
         },
         "unit": {
           "b": "B",
+          "gib": "GiB",
           "kib": "KiB",
           "mib": "MiB",
-          "gib": "GiB",
           "tib": "TiB"
         },
         "uptime": "Up"
@@ -1959,30 +1960,41 @@
       "user": {
         "account": "Account",
         "action": {
-          "close": "Delete",
+          "close": "Delete with all data",
           "create": "New user",
           "delete": "Delete",
           "edit": "Edit",
+          "enter": "Sign in as the user",
           "password": "Change password",
           "repair": "Retry",
           "resume": "Resume",
           "suspend": "Suspend"
         },
         "apiTokens": "API tokens",
+        "caption": {
+          "apiTokens": "May create API tokens",
+          "certificates": "May issue and upload certificates",
+          "mailLink": "Mail a link to set the password instead",
+          "shell": "Allow SSH sign-in with bash"
+        },
         "certificates": "Certificates",
         "changePassword": {
+          "submit": "Change password",
           "title": "Change password"
         },
         "column": {
           "accountId": "Account",
           "databaseCount": "Databases",
+          "error": "Error",
           "fullName": "Name",
           "home": "Home",
           "name": "Login",
           "problem": "Problem",
+          "shell": "Shell access",
           "signIn": "Sign-in",
           "siteCount": "Sites",
-          "state": "State"
+          "state": "State",
+          "uid": "UID"
         },
         "comment": "Comment",
         "confirm": {
@@ -1992,8 +2004,8 @@
         "create": {
           "title": "New hosting user"
         },
-        "databases": "Databases",
         "databaseUsers": "Database users",
+        "databases": "Databases",
         "dnsZones": "DNS zones",
         "edit": {
           "title": "User"
@@ -2038,8 +2050,6 @@
         "ftpAccounts": "FTP accounts",
         "fullName": "Name",
         "hint": {
-          "apiTokens": "May create API tokens",
-          "certificates": "May issue and upload certificates",
           "confirmed": "Confirmed",
           "default": "Default {value}",
           "email": "Set by an administrator, it counts as confirmed",
@@ -2047,27 +2057,46 @@
           "limits": "∞ removes the limit",
           "login": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to 32",
           "loginBare": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to {max}. Home: {home}, sites go to {home}/<domain>",
+          "loginFixed": "The login cannot be changed",
           "loginStrict": "Signs in to the panel; the system user is {user}, lowercase letters, digits, _ and -, up to {max}. Home: {home}, sites go to {home}/<domain>",
           "mailLink": "Sends a link to set the password to the email above",
           "mailLinkValid": "Sends a link valid for {minutes} minutes to the email above",
           "minLength": "At least {count} characters",
+          "name": "Lowercase letters, digits, _ and -; a server with strict names puts hp_ before it",
           "newPassword": "The password rules of the panel apply",
           "owner": "Ticked, the user signs in with the login the account already has, when it has one of its own",
           "ownerLogin": "Signs in with the login {login}, which the account already has",
           "password": "Generated; copy it now, the panel shows it only once",
           "passwordChange": "Saving a new password signs the user out of every session. API tokens keep working. FTP, SFTP and database passwords are separate.",
-          "shell": "Allow SSH sign-in with bash; otherwise the system user has nologin",
+          "passwordNever": "Never",
+          "passwordSet": "{month} {day}, {year}",
+          "shell": "Otherwise the system user has nologin",
           "signIn": "Signs in to the panel; the login cannot be changed once it is set",
           "unconfirmed": "Not confirmed"
         },
+        "home": "Home",
         "list": {
           "title": "Users"
         },
         "login": "Login",
-        "mailboxes": "Mailboxes",
         "mailDomains": "Mail domains",
-        "mailLink": "Mail a link to set the password instead",
-        "name": "Name; a host with the strict names puts hp_ before it",
+        "mailLink": "Mail a link",
+        "mailboxes": "Mailboxes",
+        "month": {
+          "apr": "Apr",
+          "aug": "Aug",
+          "dec": "Dec",
+          "feb": "Feb",
+          "jan": "Jan",
+          "jul": "Jul",
+          "jun": "Jun",
+          "mar": "Mar",
+          "may": "May",
+          "nov": "Nov",
+          "oct": "Oct",
+          "sep": "Sep"
+        },
+        "name": "Name",
         "owner": "Existing login",
         "page": {
           "access": "Access",
@@ -2078,6 +2107,7 @@
         },
         "parent": "Parent account",
         "password": "Password",
+        "passwordSet": "Password set",
         "placeholder": {
           "email": "For password reset links",
           "fullName": "Shown in lists",
@@ -2090,6 +2120,7 @@
           "policy": "Refused by the server"
         },
         "provision": {
+          "submit": "Create",
           "title": "New user"
         },
         "shell": "Shell",
@@ -2141,13 +2172,16 @@
           "user_exists": "The database user {name} already exists",
           "user_pending": "The database user {name} is still being created; change its password and databases once it is ready"
         },
+        "hint": {
+          "name": "Lowercase letters, digits, _ and -; a server with strict names wants the hosting user and an underscore first, as in hp_alice_wp"
+        },
         "list": {
           "title": "Databases"
         },
         "menu": {
           "db": "Databases"
         },
-        "name": "Name; a host with the strict names wants a hosting user, an underscore and up to 16 lowercase letters or digits, as in hp_alice_wp",
+        "name": "Name",
         "owner": "Hosting user",
         "page": {
           "main": "Database"
@@ -2180,10 +2214,13 @@
             "title": "Database user"
           },
           "empty": "No database users yet",
+          "hint": {
+            "name": "Lowercase letters, digits, _ and -; a server with strict names wants the hosting user and an underscore first, as in hp_alice_app"
+          },
           "list": {
             "title": "Database users"
           },
-          "name": "Name; a host with the strict names wants a hosting user, an underscore and up to 16 lowercase letters or digits, as in hp_alice_app",
+          "name": "Name",
           "owner": "Hosting user",
           "page": {
             "grants": "Access",
@@ -2403,10 +2440,13 @@
           "site_gone": "The site {site} of the FTP account is gone",
           "site_row": "The site {site} could not be read"
         },
+        "hint": {
+          "name": "Lowercase letters, digits, _ and -, starting with a letter; a server with strict names puts hp_ before it"
+        },
         "list": {
           "title": "FTP accounts"
         },
-        "name": "Login; a host with the strict names puts hp_ before it",
+        "name": "Login",
         "page": {
           "main": "FTP account"
         },

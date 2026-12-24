@@ -95,13 +95,16 @@
       "column": {
         "accountId": "Аккаунт",
         "databaseCount": "Базы данных",
+        "error": "Ошибка",
         "fullName": "Имя",
         "home": "Домашний каталог",
         "name": "Логин",
         "problem": "Проблема",
+        "shell": "Доступ к оболочке",
         "signIn": "Вход",
         "siteCount": "Сайты",
-        "state": "Состояние"
+        "state": "Состояние",
+        "uid": "UID"
       },
       "comment": "Комментарий",
       "confirm": {
@@ -111,8 +114,8 @@
       "create": {
         "title": "Новый пользователь хостинга"
       },
-      "databases": "Базы данных",
       "databaseUsers": "Пользователи баз данных",
+      "databases": "Базы данных",
       "dnsZones": "DNS-зоны",
       "edit": {
         "title": "Пользователь"
@@ -186,9 +189,9 @@
         "title": "Пользователи"
       },
       "login": "Логин",
-      "mailboxes": "Почтовые ящики",
       "mailDomains": "Почтовые домены",
       "mailLink": "Ссылка на почту",
+      "mailboxes": "Почтовые ящики",
       "month": {
         "apr": "апреля",
         "aug": "августа",

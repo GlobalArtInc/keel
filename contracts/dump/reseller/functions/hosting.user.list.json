@@ -123,6 +123,12 @@
               "null"
             ]
           },
+          "canSetPassword": {
+            "type": "boolean"
+          },
+          "canEnter": {
+            "type": "boolean"
+          },
           "ownAccount": {
             "type": "boolean"
           },
@@ -158,6 +164,8 @@
           "shell",
           "state",
           "signIn",
+          "canSetPassword",
+          "canEnter",
           "ownAccount",
           "createdAt",
           "updatedAt"
@@ -259,6 +267,20 @@
         "default": true
       },
       {
+        "id": "enter",
+        "role": "button",
+        "function": "auth.su",
+        "icon": "log-in",
+        "params": {
+          "principal": "$principalId"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canEnter"
+          }
+        }
+      },
+      {
         "id": "password",
         "role": "button",
         "screen": "hosting.user.password",
@@ -267,10 +289,9 @@
           "id": "$id"
         },
         "hidden_if": {
-          "eq": [
-            "signIn",
-            "none"
-          ]
+          "not": {
+            "truthy": "canSetPassword"
+          }
         }
       },
       {
@@ -340,7 +361,7 @@
         "id": "close",
         "role": "button",
         "function": "hosting.user.close",
-        "icon": "trash",
+        "icon": "user-minus",
         "params": {
           "id": "$id"
         },
@@ -370,6 +391,7 @@
       }
     ],
     "row_actions": [
+      "enter",
       "edit",
       "password",
       "suspend",

@@ -20,6 +20,8 @@
       "shell": {
         "type": "boolean",
         "x-ui": {
+          "control": "checkbox",
+          "caption": "hosting.user.caption.shell",
           "help": "hosting.user.hint.shell"
         }
       },
@@ -30,6 +32,13 @@
         ],
         "maxLength": 200,
         "default": null
+      },
+      "home": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 4096
       }
     },
     "required": [
@@ -125,20 +134,22 @@
       {
         "id": "main",
         "fields": [
-          "fullName"
+          "fullName",
+          "home"
         ]
       },
       {
         "id": "password",
-        "note": {
-          "text": "hosting.user.hint.passwordChange"
-        }
+        "note_after": [
+          {
+            "text": "hosting.user.hint.passwordChange",
+            "tone": "info"
+          }
+        ]
       },
       {
         "id": "limits",
-        "note": {
-          "text": "hosting.user.hint.limits"
-        }
+        "hint": "hosting.user.hint.limits"
       },
       {
         "id": "access",
@@ -146,6 +157,16 @@
           "shell"
         ]
       }
-    ]
+    ],
+    "fields": {
+      "home": {
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      }
+    }
   }
 }

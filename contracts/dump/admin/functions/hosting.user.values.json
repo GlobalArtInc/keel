@@ -85,6 +85,24 @@
           "level": "reseller"
         }
       },
+      "loginHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "passwordSet": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
       "email": {
         "type": [
           "string",

@@ -95,13 +95,16 @@
       "column": {
         "accountId": "Account",
         "databaseCount": "Databases",
+        "error": "Error",
         "fullName": "Name",
         "home": "Home",
         "name": "Login",
         "problem": "Problem",
+        "shell": "Shell access",
         "signIn": "Sign-in",
         "siteCount": "Sites",
-        "state": "State"
+        "state": "State",
+        "uid": "UID"
       },
       "comment": "Comment",
       "confirm": {
@@ -111,8 +114,8 @@
       "create": {
         "title": "New hosting user"
       },
-      "databases": "Databases",
       "databaseUsers": "Database users",
+      "databases": "Databases",
       "dnsZones": "DNS zones",
       "edit": {
         "title": "User"
@@ -186,9 +189,9 @@
         "title": "Users"
       },
       "login": "Login",
-      "mailboxes": "Mailboxes",
       "mailDomains": "Mail domains",
       "mailLink": "Mail a link",
+      "mailboxes": "Mailboxes",
       "month": {
         "apr": "Apr",
         "aug": "Aug",

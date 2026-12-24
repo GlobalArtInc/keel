@@ -24,7 +24,10 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 32,
-        "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+        "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+        "x-ui": {
+          "help": "hosting.ftp.hint.name"
+        }
       },
       "password": {
         "$ref": "#/$defs/Secret",

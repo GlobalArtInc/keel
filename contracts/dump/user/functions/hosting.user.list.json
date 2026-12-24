@@ -116,6 +116,12 @@
               "null"
             ]
           },
+          "canSetPassword": {
+            "type": "boolean"
+          },
+          "canEnter": {
+            "type": "boolean"
+          },
           "ownAccount": {
             "type": "boolean"
           },
@@ -142,6 +148,8 @@
           "shell",
           "state",
           "signIn",
+          "canSetPassword",
+          "canEnter",
           "ownAccount",
           "createdAt",
           "updatedAt"
@@ -235,10 +243,9 @@
           "id": "$id"
         },
         "hidden_if": {
-          "eq": [
-            "signIn",
-            "none"
-          ]
+          "not": {
+            "truthy": "canSetPassword"
+          }
         }
       },
       {

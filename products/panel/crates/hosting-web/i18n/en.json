@@ -18,22 +18,6 @@
         "suspended": "Suspended",
         "zoneError": "DNS zone error"
       },
-      "config": {
-        "error": {
-          "block": "The block opened on line {line} is never closed",
-          "directive": "Line {line} is not an override the panel allows: a listed directive ending in a semicolon, a location or if block, a closing brace or a comment",
-          "setting": "Line {line} is not a pool setting the panel allows: a process manager setting or a PHP value, flag or admin value",
-          "text": "Only printable text, line breaks and tabs are allowed"
-        },
-        "page": {
-          "main": "Configuration"
-        },
-        "pool": "PHP pool overrides",
-        "server": "Server block overrides",
-        "set": {
-          "title": "Server configuration"
-        }
-      },
       "config-editor": {
         "noPool": "The site runs no PHP, so no pool is rendered",
         "none": "No sites yet",
@@ -49,6 +33,22 @@
         "serverHint": "Directives placed inside the server block of {domain}; nginx -t checks them before they are kept",
         "site": "Site",
         "title": "Site configuration"
+      },
+      "config": {
+        "error": {
+          "block": "The block opened on line {line} is never closed",
+          "directive": "Line {line} is not an override the panel allows: a listed directive ending in a semicolon, a location or if block, a closing brace or a comment",
+          "setting": "Line {line} is not a pool setting the panel allows: a process manager setting or a PHP value, flag or admin value",
+          "text": "Only printable text, line breaks and tabs are allowed"
+        },
+        "page": {
+          "main": "Configuration"
+        },
+        "pool": "PHP pool overrides",
+        "server": "Server block overrides",
+        "set": {
+          "title": "Server configuration"
+        }
       },
       "create": {
         "title": "New site"
