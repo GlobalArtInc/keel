@@ -7,6 +7,7 @@ import {
   Injector,
   booleanAttribute,
   afterNextRender,
+  afterRenderEffect,
   computed,
   effect,
   inject,
@@ -28,7 +29,7 @@ import {
   listFetch,
   type KeelListFetch,
 } from '@globalart/keel/client';
-import { RemoteOptions, newIdempotencyKey, unreachable } from '@globalart/keel/forms';
+import { RemoteOptions, isObject, newIdempotencyKey, unreachable } from '@globalart/keel/forms';
 import type {
   Action,
   Column,
@@ -36,9 +37,11 @@ import type {
   Envelope,
   ExportFormat,
   InlineEdit,
+  Link,
 } from '@globalart/keel/meta';
 import {
   PHX_LABELS,
+  PhxBannerComponent,
   PhxDataTableComponent,
   PhxFilterChipListComponent,
   PhxIconButtonComponent,
@@ -115,6 +118,7 @@ import {
   defaultActionOf,
   emptyActionOf,
   iconOf,
+  isFixed,
   isHidden,
   isSelectionBulk,
   rowActionsOf,
@@ -124,12 +128,15 @@ import {
   type RowScope,
 } from './actions';
 import { chipsOf, type ChipOptions } from './chips';
+import { markFixedRows } from './fixed';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
 import { menuIconOf, NEUTRAL_EMPTY_ICON } from './empty';
 import { invalidations } from './invalidate';
+import { hasAlternatives, linkOf } from './links';
 import { RemoteLabels, remoteColumnsOf, valuesOf } from './labels';
 import { type ColumnPref, KeelColumnOrders, reordered } from './order';
 import { scopeOf, searchOf } from './scope';
+import { tagSlotOf, tagTextOf, tagTokensCss, TAG_HEIGHT, TAG_MIN_WIDTH } from './tag';
 
 export interface ReadonlyToggle {
   key: string;
@@ -164,6 +171,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
 @Component({
   selector: 'keel-list',
   imports: [
+    PhxBannerComponent,
     PhxPageHeaderComponent,
     PhxDataTableComponent,
     PhxFilterChipListComponent,
@@ -194,7 +202,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
       />
     } @else {
       <phx-page-header
-        [title]="title()"
+        [title]="heading()"
         [menuItems]="menuItems()"
         [attached]="depth === 0 && (workspace?.visible() ?? false)"
         (menuSelect)="runMenu($event)"
@@ -294,6 +302,13 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
         }
       </phx-page-header>
       @for (fetch of [fetch()]; track fetch) {
+        @if (noteLines().length > 0 && !emptyNotes()) {
+          <phx-banner class="notes" status="info" role="note">
+            @for (line of noteLines(); track $index) {
+              <p class="note">{{ line }}</p>
+            }
+          </phx-banner>
+        }
         <phx-data-table
           appearance="sheet"
           columnsMenu
@@ -311,14 +326,16 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
           (columnOrderChange)="reorder($event)"
           [selectable]="selectable()"
           [selection]="selection()"
-          (selectionChange)="selection.set($event)"
+          (selectionChange)="onSelection($event)"
           [rowActions]="rowActions()"
           [clickable]="clickable()"
           [reload]="reload"
           [emptyTitle]="emptyTitle()"
+          [emptyText]="emptyText()"
           [emptyIcon]="emptyIcon()"
           [emptyActionLabel]="emptyActionLabel()"
           (rowClick)="onRowClick($event)"
+          (contextMenu)="onContextMenu($event)"
           (rowAction)="onRowAction($event)"
           (cellChange)="onCellChange($event)"
           (linkClick)="onLink($event)"
@@ -333,6 +350,35 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
           @for (key of wrappedKeys(); track key) {
             <ng-template [phxTableCell]="key" let-value>
               <span class="wrapped" [attr.title]="value">{{ value }}</span>
+            </ng-template>
+          }
+          @for (key of tagKeys(); track key) {
+            <ng-template [phxTableCell]="key" let-value>
+              @if (tagText(value); as text) {
+                <span
+                  class="tag"
+                  [attr.data-hue]="tagSlot(key, value)"
+                  [style.color]="tagInk(key, value)"
+                  [style.background-color]="tagGround(key, value)"
+                  [attr.title]="text"
+                  >{{ text }}</span
+                >
+              }
+            </ng-template>
+          }
+          @for (key of linkedKeys(); track key) {
+            <ng-template [phxTableCell]="key" let-value let-row="row">
+              @if (linkTarget(key, row) !== null) {
+                <a
+                  class="link"
+                  href="#"
+                  [attr.title]="value"
+                  (click)="followLink($event, key, row, value)"
+                  >{{ value }}</a
+                >
+              } @else {
+                <span class="plain" [attr.title]="value">{{ value }}</span>
+              }
             </ng-template>
           }
           @for (toggle of readonlyToggles(); track toggle.key) {
@@ -357,6 +403,64 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
       flex-direction: column;
       gap: 16px;
       min-height: 0;
+    }
+    .notes {
+      display: block;
+    }
+    .note {
+      margin: 0;
+      font: var(--phx-text-14);
+      overflow-wrap: anywhere;
+    }
+    .note + .note {
+      margin-top: 4px;
+    }
+    .tag {
+      display: inline-flex;
+      box-sizing: border-box;
+      align-items: center;
+      justify-content: center;
+      min-width: ${TAG_MIN_WIDTH}px;
+      max-width: 100%;
+      height: ${TAG_HEIGHT}px;
+      padding: 0 10px;
+      overflow: hidden;
+      font: var(--phx-heading-14);
+      line-height: ${TAG_HEIGHT}px;
+      color: var(--keel-tag-10-fg);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      background-color: var(--keel-tag-10-bg);
+      border-radius: var(--phx-radius-compact);
+    }
+    .link,
+    .plain {
+      min-width: 0;
+      overflow: hidden;
+      font: var(--phx-text-14);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .plain {
+      color: var(--phx-ink);
+    }
+    .link {
+      color: var(--phx-accent-text);
+      text-decoration: none;
+    }
+    .link:hover,
+    .link:focus-visible {
+      text-decoration: underline;
+    }
+    .link:focus-visible {
+      outline: var(--phx-focus-ring);
+      border-radius: var(--phx-radius-tiny);
+    }
+    :host ::ng-deep [data-fixed] .cell_check > *,
+    :host ::ng-deep [data-fixed] .card__check > *,
+    :host ::ng-deep [data-fixed] .kebab {
+      visibility: hidden;
+      pointer-events: none;
     }
     .header-tools {
       display: flex;
@@ -401,12 +505,14 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     }
   `,
   host: {
+    '[style]': 'tagTokens',
     '[attr.data-list]': 'descriptor().name',
     '[attr.data-compact]': 'compact()',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KeelListComponent {
+  protected readonly tagTokens = tagTokensCss();
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
   readonly compact = input<number | null>(null);
@@ -456,6 +562,10 @@ export class KeelListComponent {
     const descriptor = this.descriptor();
     return descriptor.ui ? this.i18n.t(descriptor.ui.title) : descriptor.name;
   });
+  readonly heading = computed(() => this.fetch().heading() ?? this.title());
+  readonly noteLines = computed(() => this.fetch().notes());
+  readonly emptyNotes = computed(() => this.fetch().total() === 0 && this.noteLines().length > 0);
+  readonly emptyText = computed(() => (this.emptyNotes() ? this.noteLines().join(' ') : null));
   readonly scope = computed(() => scopeOf(this.params()));
   readonly search = computed(() => searchOf(this.params()));
   readonly tableSearch = linkedSignal(() => this.search());
@@ -564,6 +674,14 @@ export class KeelListComponent {
   readonly remoteKeys = computed(() =>
     remoteColumnsOf(this.descriptor()).map((column) => column.key),
   );
+  readonly tagKeys = computed(() =>
+    (this.descriptor().ui?.columns ?? [])
+      .filter((column) => column.type === 'tag')
+      .map((column) => column.key),
+  );
+  readonly linkedKeys = computed(() =>
+    (this.descriptor().ui?.columns ?? []).filter(hasAlternatives).map((column) => column.key),
+  );
   readonly wrappedKeys = computed(() =>
     (this.descriptor().ui?.columns ?? []).filter(wrapsOf).map((column) => column.key),
   );
@@ -639,7 +757,8 @@ export class KeelListComponent {
       id: action.id,
       label: this.labelOf(action),
       appearance: action.role === 'delete' ? 'danger' : 'default',
-      hidden: (row: Row) => this.unresolved(action) || isHidden(action, row, scope),
+      hidden: (row: Row) =>
+        this.unresolved(action) || isHidden(action, row, scope) || this.fixedRow(row),
     }));
   });
   readonly defaultAction = computed(() => defaultActionOf(this.descriptor()));
@@ -683,6 +802,12 @@ export class KeelListComponent {
       });
       observer.observe(this.host.nativeElement);
       this.destroyRef.onDestroy(() => observer.disconnect());
+      if (typeof MutationObserver === 'undefined') {
+        return;
+      }
+      const mutations = new MutationObserver(() => this.markFixed());
+      mutations.observe(this.host.nativeElement, { childList: true, subtree: true });
+      this.destroyRef.onDestroy(() => mutations.disconnect());
     });
     effect((onCleanup) => {
       const descriptor = this.descriptor();
@@ -724,6 +849,13 @@ export class KeelListComponent {
         this.restoreState(name);
         void this.loadPref(name);
       });
+    });
+    afterRenderEffect(() => {
+      this.shownRows();
+      this.rowScope();
+      this.columns();
+      this.narrow();
+      untracked(() => this.markFixed());
     });
     effect(() => {
       const state: WorkspaceListState = {
@@ -1009,7 +1141,71 @@ export class KeelListComponent {
     }
   }
 
+  protected fixedRow(row: Row): boolean {
+    return isFixed(this.descriptor(), row, this.rowScope());
+  }
+
+  private markFixed(): void {
+    if (this.descriptor().ui?.fixed_if) {
+      markFixedRows(this.host.nativeElement, this.shownRows(), (row) => this.fixedRow(row));
+    }
+  }
+
+  protected onSelection(next: Set<RowKey>): void {
+    if (this.descriptor().ui?.fixed_if) {
+      const kept = new Set<RowKey>();
+      for (const key of next) {
+        const row = this.known.get(key);
+        if (row === undefined || !this.fixedRow(row)) {
+          kept.add(key);
+        }
+      }
+      this.selection.set(kept);
+      return;
+    }
+    this.selection.set(next);
+  }
+
+  protected onContextMenu(event: PhxRowEvent<Row>): void {
+    if (this.fixedRow(event.row)) {
+      event.event.preventDefault();
+    }
+  }
+
+  protected tagText(value: unknown): string {
+    return tagTextOf(value);
+  }
+
+  protected tagSlot(key: string, value: unknown): number {
+    const column = this.columnOf(key);
+    return column === null ? tagSlotOf({ key, type: 'tag' }, value) : tagSlotOf(column, value);
+  }
+
+  protected tagInk(key: string, value: unknown): string {
+    return `var(--keel-tag-${this.tagSlot(key, value)}-fg)`;
+  }
+
+  protected tagGround(key: string, value: unknown): string {
+    return `var(--keel-tag-${this.tagSlot(key, value)}-bg)`;
+  }
+
+  protected linkTarget(key: string, row: unknown): Link | null {
+    const column = this.columnOf(key);
+    return column === null || !isObject(row) ? null : linkOf(column, row, this.rowScope());
+  }
+
+  protected followLink(event: Event, key: string, row: unknown, value: unknown): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (isObject(row)) {
+      this.open(this.linkTarget(key, row), row, value);
+    }
+  }
+
   protected onRowClick(event: PhxRowEvent<Row>): void {
+    if (this.fixedRow(event.row)) {
+      return;
+    }
     if (this.picking()) {
       this.picked.emit(String(event.row[this.key()]));
       return;
@@ -1028,14 +1224,19 @@ export class KeelListComponent {
   }
 
   protected onLink(change: PhxCellChange<Row>): void {
-    const to = this.columnOf(change.column.key)?.to ?? null;
+    const column = this.columnOf(change.column.key);
+    const to = column === null ? null : linkOf(column, change.row, this.rowScope());
+    this.open(to, change.row, change.value);
+  }
+
+  private open(to: Link | null, row: Row, value: unknown): void {
     if (to === null) {
       return;
     }
-    const id = String(change.row[this.key()]);
+    const id = String(row[this.key()]);
     void this.navigation.object(
       { screen: to.screen, params: substitute(to.params ?? {}, id) },
-      String(change.value ?? id),
+      String(value ?? id),
     );
   }
 

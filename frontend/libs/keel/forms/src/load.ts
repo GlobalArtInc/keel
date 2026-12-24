@@ -14,10 +14,11 @@ export async function loadValues(
 ): Promise<Record<string, unknown>> {
   const read = descriptor.ui?.read ?? null;
   const key = descriptor.key ?? null;
-  if (read === null || key === null || isEmptyValue(params[key])) {
+  if (read === null || (key !== null && isEmptyValue(params[key]))) {
     return {};
   }
-  const envelope = await firstValueFrom(client.call(read, { [key]: params[key] }));
+  const body = key === null ? {} : { [key]: params[key] };
+  const envelope = await firstValueFrom(client.call(read, body));
   if (!envelope.ok) {
     throw new KeelCallError(envelope.error);
   }

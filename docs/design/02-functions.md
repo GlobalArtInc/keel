@@ -100,13 +100,13 @@ What the `ui` block carries, as seen in the two examples in this document set:
 
 | Screen kind | Members                                                                                               |
 |-------------|-------------------------------------------------------------------------------------------------------|
-| list        | `title`, `search` (fields), `columns[]` (`key`, `type`, `to`, `sortable`, `primary`, `total`, `map`, `filter` with `options` or `remote`, inline `edit` naming a function, per-column `access`), `actions[]` (`id`, `role`, `screen` or `function`, `icon`, `default`, `params`, `confirm` incl. `destructive` / `items` / `input`, `hidden_if`, `formats`), `row_actions`, `empty` (`title`, `action`), `invalidate_on` (event patterns) |
+| list        | `title`, `search` (fields), `columns[]` (`key`, `type`, `to`, `links`, `hues`, `sortable`, `primary`, `total`, `map`, `filter` with `options` or `remote`, inline `edit` naming a function, per-column `access`), `fixed_if`, `actions[]` (`id`, `role`, `screen` or `function`, `icon`, `default`, `params`, `confirm` incl. `destructive` / `items` / `input`, `hidden_if`, `formats`), `row_actions`, `empty` (`title`, `action`), `invalidate_on` (event patterns) |
 | form        | `title`, `read` (the `get` function that supplies current values), `pages[]` with field lists and `show_if`, per-field `readonly_if` / `required_if` / `recompute`, `multi` (fields allowed in group editing) |
 | wizard      | `pages[]`, each with `validate` naming the function that checks the step on the server and an optional `note` (`text` an i18n key, `command` literal text that is not translated and is shown with a copy button, `download` a `kind: download` function without parameters with `download_label` its i18n key, required with it), shown above the fields of the page; `result` after the final step: `redirect`, `task` or `download` |
 | action      | `title`; `result` when the call does not answer inline: `task` opens the progress modal on the `TaskRef` the dispatcher answers ([10-contracts.md](10-contracts.md)) |
 
 A form is therefore a pair: the `get` function named in `ui.read` supplies the values, and the
-form function itself performs the write. Parameters that the screen needs from the URL
+form function itself performs the write. A form with a key is read by that key. A form without a key may still name a `ui.read`, when that `get` has no required parameters (the settings form of a server, one per installation): the screen then calls it once, without parameters, when it opens, and the freeze refuses a keyless form whose reader is not a `get` or has required parameters, with the same message as a missing key. Parameters that the screen needs from the URL
 (`zone_id` of a child list) arrive through `params` of the action and are visible to conditions
 as `$screen.params.*`.
 
@@ -172,6 +172,29 @@ drifting apart — is covered by the shared fixtures from M0 and by a conformanc
 field is shown if and only if the server accepts it (see [11-decisions.md](11-decisions.md)).
 
 The operator and variable sets above are the whole language in descriptor v1.
+
+Conditions of a list may name any field of the row, not only the columns and parameters: a
+`hidden_if` of an action, the `fixed_if` of the list and the `when` of a link alternative are
+checked against the parameters, the column keys and the fields of the row type, which is what the
+browser evaluates for each row. A condition of a form page or field still sees the form's fields
+only.
+
+### List capabilities
+
+Four members of the list builder, all optional and left out of the descriptor while unused, so a
+list that does not use them has the descriptor it had before:
+
+| Builder | Wire | What it does |
+|---------|------|--------------|
+| `Column::new(key, ColumnType::Tag).hues([(value, 1..=10)])` | `type: "tag"`, `hues` | a coloured pill with the value as its text; a hue outside 1 to 10, or `hues` on a column of another type, fails the registration |
+| `Column::to_if(condition, screen, params)` and `Column::plain_if(condition)` | `links: [{ when, screen?, params? }]` | ordered alternatives to `to`: the first whose condition holds for the row wins, `plain_if` shows the cell as text, none holding falls back to `to`; the screen names are checked when the registries are frozen like `to`, and `params` admit the same `$id` token as `to` |
+| `List::fixed_if(condition)` | `ui.fixed_if` | a row for which it holds has no checkbox, no row actions and no default action, and the group actions never receive it |
+| `Page::new(rows, total).heading(text).notes(lines)` | `heading`, `notes` of the page | `heading` replaces the title of the screen, `notes` are plain text lines shown above the table, or under the empty title when there is no row; both are absent from the answer when empty |
+
+`StatValue` carries an optional `note`, a line under the number of a stat widget. The projection
+for a caller drops the screen of a link alternative the caller cannot call and leaves the
+alternative in place, so the cell is plain text for the rows it covers and never falls through to
+`to`.
 
 ### How a function is written
 

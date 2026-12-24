@@ -43,6 +43,8 @@ pub struct ScreenUi {
     pub parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<Link>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_if: Option<Expr>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -66,7 +68,23 @@ pub struct Column {
     pub edit: Option<InlineEdit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<MemberAccess>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hues: Option<BTreeMap<String, u8>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<ColumnLink>,
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ColumnLink {
+    pub when: Expr,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub params: Map<String, Value>,
+}
+
+pub const HUE_MIN: u8 = 1;
+pub const HUE_MAX: u8 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -79,6 +97,7 @@ pub enum ColumnType {
     Date,
     Datetime,
     Boolean,
+    Tag,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -339,6 +358,75 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_column_with_link_alternatives_and_a_fixed_condition_round_trips_and_is_absent_otherwise()
+     {
+        let plain = Column {
+            key: "name".into(),
+            kind: ColumnType::Text,
+            to: None,
+            sortable: false,
+            primary: false,
+            total: None,
+            map: None,
+            filter: None,
+            edit: None,
+            access: None,
+            hues: None,
+            links: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            json!({ "key": "name", "type": "text" })
+        );
+        let rich = Column {
+            kind: ColumnType::Tag,
+            hues: Some(BTreeMap::from([("A".to_owned(), 1), ("NS".to_owned(), 6)])),
+            links: vec![
+                ColumnLink {
+                    when: Expr::parse("received == true").unwrap(),
+                    screen: Some("dns.replica.records".into()),
+                    params: Map::from_iter([("id".to_owned(), json!("$id"))]),
+                },
+                ColumnLink {
+                    when: Expr::parse("fixed == true").unwrap(),
+                    screen: None,
+                    params: Map::new(),
+                },
+            ],
+            ..plain
+        };
+        let wire = serde_json::to_value(&rich).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "key": "name",
+                "type": "tag",
+                "hues": { "A": 1, "NS": 6 },
+                "links": [
+                    {
+                        "when": { "eq": ["received", true] },
+                        "screen": "dns.replica.records",
+                        "params": { "id": "$id" }
+                    },
+                    { "when": { "eq": ["fixed", true] } }
+                ]
+            })
+        );
+        assert_eq!(serde_json::from_value::<Column>(wire).unwrap(), rich);
+        let fixed = ScreenUi {
+            title: "t".into(),
+            fixed_if: Some(Expr::parse("received == true").unwrap()),
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&fixed).unwrap();
+        assert_eq!(
+            wire,
+            json!({ "title": "t", "fixed_if": { "eq": ["received", true] } })
+        );
+        assert_eq!(serde_json::from_value::<ScreenUi>(wire).unwrap(), fixed);
+    }
+
+    #[test]
     fn report_ui_round_trips() {
         let report = ScreenUi {
             title: "dns.report.zones.title".into(),
@@ -355,6 +443,8 @@ mod tests {
                     filter: None,
                     edit: None,
                     access: None,
+                    hues: None,
+                    links: Vec::new(),
                 }],
                 formats: vec![ExportFormat::Csv],
             }],

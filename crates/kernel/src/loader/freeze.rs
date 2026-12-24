@@ -1624,11 +1624,26 @@ impl References<'_> {
         }
     }
 
+    fn reads_without_params(&self, read: Option<&str>) -> bool {
+        read.and_then(|name| self.functions.get(name))
+            .is_some_and(|function| {
+                function.descriptor.kind == Kind::Get
+                    && function
+                        .descriptor
+                        .params
+                        .as_object()
+                        .and_then(|schema| schema.get("required"))
+                        .and_then(Value::as_array)
+                        .is_none_or(Vec::is_empty)
+            })
+    }
+
     fn read_key(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
         if ui.read.is_none() || self.function == READ_BY_ITS_VIEW {
             return;
         }
         let problem = match descriptor.key.as_deref() {
+            None if self.reads_without_params(ui.read.as_deref()) => return,
             None => "a key, which the function does not name".to_owned(),
             Some(key)
                 if descriptor
@@ -1935,6 +1950,15 @@ impl References<'_> {
         }
         if let Some(link) = &column.to {
             self.function(&format!("{member} {} to", column.key), &link.screen, None);
+        }
+        for (index, link) in column.links.iter().enumerate() {
+            if let Some(screen) = &link.screen {
+                self.function(
+                    &format!("{member} {} links[{index}]", column.key),
+                    screen,
+                    None,
+                );
+            }
         }
         if let Some(permission) = column
             .access
@@ -3201,7 +3225,7 @@ mod tests {
                 .access(Level::User, "dangling.item.read")
                 .unowned()
                 .ui(List::new("dangling.item.list.title")
-                    .column(Column::new("title", ColumnType::Link).to("dangling.item.open", []))
+                    .column(Column::new("title", ColumnType::Link).to("dangling.item.open", []).to_if("weight == 1", "dangling.item.gone", []))
                     .column(Column::new("kind", ColumnType::Text).filter_remote("dangling.item.edit"))
                     .column(Column::new("weight", ColumnType::Number).edit("dangling.item.bump").permission("dangling.item.write"))
                     .action(Action::new("new", ActionRole::New).screen("dangling.item.create"))
@@ -3258,6 +3282,7 @@ mod tests {
                 "function dangling.item.list: action new screen names dangling.item.create, which is not registered",
                 "function dangling.item.list: action drop function names dangling.item.delete, which is not registered",
                 "function dangling.item.list: column title to names dangling.item.open, which is not registered",
+                "function dangling.item.list: column title links[0] names dangling.item.gone, which is not registered",
                 "function dangling.item.list: column kind filter names dangling.item.edit, which is a form function, not options",
                 "function dangling.item.list: column weight edit names dangling.item.bump, which is not registered",
                 "function dangling.item.list: column weight access.permission names the permission dangling.item.write, which no module registers",
@@ -3271,6 +3296,48 @@ mod tests {
                 "function dangling.report.sums: chart trend series names dangling.report.series, which is not registered",
                 "function dangling.report.sums: chart share series names dangling.item.list, which is a list function, not get",
                 "module dangling: menu node system/dangling points at dangling.item.nowhere, which is not registered",
+            ]
+        );
+    }
+
+    fn keyless_init(r: &mut Registrar) -> Result<()> {
+        r.function(get("keyless.settings.get"))
+            .function(
+                function::<Item, Nothing>("keyless.item.get")
+                    .kind(Kind::Get)
+                    .handler(|_: Call<Item>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Nothing, Nothing>("keyless.settings.edit")
+                    .kind(Kind::Form)
+                    .level(Level::User)
+                    .unowned()
+                    .ui(Form::new("keyless.settings.edit.title").read("keyless.settings.get"))
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Nothing, Nothing>("keyless.item.edit")
+                    .kind(Kind::Form)
+                    .level(Level::User)
+                    .unowned()
+                    .ui(Form::new("keyless.item.edit.title").read("keyless.item.get"))
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .i18n(
+                "en",
+                r#"{ "keyless": { "settings": { "edit": { "title": "S" } }, "item": { "edit": { "title": "I" } } } }"#,
+            );
+        Ok(())
+    }
+
+    module!(KEYLESS, "keyless", [], keyless_init);
+
+    #[test]
+    fn a_form_without_a_key_may_read_through_a_get_without_required_parameters_and_no_other() {
+        assert_eq!(
+            problems(&[&KEYLESS], &[]),
+            [
+                "function keyless.item.edit: ui.read loads the form by a key, which the function does not name"
             ]
         );
     }
@@ -3853,6 +3920,85 @@ mod tests {
         assert_eq!(
             attrs(Level::Admin),
             json!({ "options": "base.item.options", "upload": "valid.file.put" })
+        );
+    }
+
+    fn linking_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Nothing, Nothing>("linking.item.open")
+                .kind(Kind::Form)
+                .level(Level::Admin)
+                .key("id")
+                .unowned()
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .function(
+            function::<Nothing, Nothing>("linking.item.view")
+                .kind(Kind::Form)
+                .level(Level::User)
+                .key("id")
+                .unowned()
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .function(
+            function::<ListQuery, Page<Item>>("linking.item.list")
+                .kind(Kind::List)
+                .level(Level::User)
+                .unowned()
+                .ui(List::new("linking.item.list.title")
+                    .column(
+                        Column::new("title", ColumnType::Link)
+                            .to("linking.item.view", [("id", "$id")])
+                            .to_if("kind == 'a'", "linking.item.open", [("id", "$id")])
+                            .plain_if("weight > 5"),
+                    )
+                    .fixed_if("weight > 9"))
+                .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
+        )
+        .i18n(
+            "en",
+            r#"{ "linking": { "item": { "list": { "title": "L" }, "view": { "title": "V" }, "column": { "title": "T" } } } }"#,
+        );
+        Ok(())
+    }
+
+    module!(LINKING, "linking", ["base"], linking_init);
+
+    #[test]
+    fn a_link_alternative_whose_screen_the_caller_cannot_call_is_plain_not_the_default_link() {
+        let frozen = freeze(&[&BASE, &LINKING], &[&BASE_BUNDLE]).unwrap();
+        let registry = frozen.registry();
+        let function = registry.function("linking.item.list").unwrap();
+        let links = |level: Level| {
+            let principal = someone(level);
+            let descriptor = Projection::new(registry, &principal).project(function);
+            let ui = descriptor.ui.unwrap();
+            let column = ui.columns.into_iter().next().unwrap();
+            (
+                column.to.map(|link| link.screen),
+                column
+                    .links
+                    .into_iter()
+                    .map(|link| (link.screen, link.params.len()))
+                    .collect::<Vec<_>>(),
+                ui.fixed_if.is_some(),
+            )
+        };
+        assert_eq!(
+            links(Level::Admin),
+            (
+                Some("linking.item.view".to_owned()),
+                vec![(Some("linking.item.open".to_owned()), 1), (None, 0)],
+                true
+            )
+        );
+        assert_eq!(
+            links(Level::User),
+            (
+                Some("linking.item.view".to_owned()),
+                vec![(None, 0), (None, 0)],
+                true
+            )
         );
     }
 

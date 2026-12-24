@@ -52,7 +52,7 @@ export type Expr =
 export type ExportFormat = 'csv' | 'json';
 export type ActorVia = 'su' | 'socket' | 'peer';
 export type ColumnType =
-  'text' | 'number' | 'link' | 'status' | 'toggle' | 'date' | 'datetime' | 'boolean';
+  'text' | 'number' | 'link' | 'status' | 'toggle' | 'date' | 'datetime' | 'boolean' | 'tag';
 export type Total = 'sum' | 'avg' | 'min' | 'max' | 'count';
 export type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 export type ColumnFilter =
@@ -208,6 +208,10 @@ export interface Column {
   filter?: ColumnFilter | null;
   edit?: InlineEdit | null;
   access?: MemberAccess | null;
+  hues?: {
+    [k: string]: number;
+  } | null;
+  links?: ColumnLink[];
 }
 export interface Link {
   screen: string;
@@ -219,6 +223,11 @@ export interface InlineEdit {
 export interface MemberAccess {
   level?: Level | null;
   permission?: string | null;
+}
+export interface ColumnLink {
+  when: Expr;
+  screen?: string | null;
+  params?: Record<string, unknown>;
 }
 export interface Boot {
   keel: Platform;
@@ -381,6 +390,7 @@ export interface ScreenUi {
   layout?: Layout | null;
   parent?: string | null;
   detail?: Link | null;
+  fixed_if?: Expr | null;
 }
 export interface Empty {
   title: string;
@@ -514,6 +524,8 @@ export interface Page {
   data: unknown[];
   total: number;
   totals?: Record<string, unknown> | null;
+  heading?: string | null;
+  notes?: string[];
 }
 export interface PeerScope {
   functions: string[];
@@ -548,6 +560,7 @@ export interface StatValue {
   unit: string;
   series?: string | null;
   subject?: Id | null;
+  note?: string | null;
 }
 export interface TaskLink {
   id: Id;

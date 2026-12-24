@@ -179,6 +179,8 @@ impl ListSource for JobSource {
             data,
             total,
             totals: None,
+            heading: None,
+            notes: Vec::new(),
         })
     }
 }
@@ -272,6 +274,8 @@ impl ListSource for RunSource {
                 .collect::<Result<Vec<_>>>()?,
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

@@ -768,6 +768,24 @@
               "type": "null"
             }
           ]
+        },
+        "hues": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255
+          }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ColumnLink"
+          }
         }
       },
       "required": [
@@ -804,6 +822,27 @@
         }
       ]
     },
+    "ColumnLink": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "$ref": "#/$defs/Expr"
+        },
+        "screen": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "when"
+      ]
+    },
     "ColumnType": {
       "type": "string",
       "enum": [
@@ -814,7 +853,8 @@
         "toggle",
         "date",
         "datetime",
-        "boolean"
+        "boolean",
+        "tag"
       ]
     },
     "Confirm": {
@@ -2037,6 +2077,18 @@
             "null"
           ],
           "additionalProperties": true
+        },
+        "heading": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -2429,6 +2481,16 @@
               "type": "null"
             }
           ]
+        },
+        "fixed_if": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2481,6 +2543,12 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },

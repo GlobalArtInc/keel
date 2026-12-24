@@ -106,6 +106,7 @@ export {
   emptyActionOf,
   iconOf,
   isBulk,
+  isFixed,
   isHidden,
   rowActionsOf,
   rowContext,
@@ -121,6 +122,19 @@ export {
   matchesAny,
 } from './list/invalidate';
 export { SEARCH_PARAM, scopeOf, searchOf } from './list/scope';
+export { hasAlternatives, linkOf } from './list/links';
+export { FIXED_ATTRIBUTE, markFixedRows } from './list/fixed';
+export {
+  NEUTRAL_SLOT,
+  TAG_CONTRAST,
+  TAG_MIN_WIDTH,
+  TAG_SLOTS,
+  TAG_TOKENS,
+  tagSlotOf,
+  tagTextOf,
+  tagTokensCss,
+} from './list/tag';
+export type { Oklch, TagPair, TagToken } from './list/tag';
 export { KeelListComponent } from './list/list.component';
 export { KeelTreeComponent } from './tree/tree.component';
 export { KeelMasterDetailComponent } from './master-detail/master-detail.component';

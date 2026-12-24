@@ -128,6 +128,8 @@ impl ListSource for SubscriptionSource {
             data: page.data.into_iter().map(subscription_of).collect(),
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

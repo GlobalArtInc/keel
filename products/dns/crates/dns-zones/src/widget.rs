@@ -34,6 +34,7 @@ pub(crate) fn zones(per_account: &'static str, total: &'static str) -> FunctionD
                 unit: Unit::Count.as_str().to_owned(),
                 series: series.map(str::to_owned),
                 subject,
+                note: None,
             })
         })
 }

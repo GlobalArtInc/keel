@@ -6,6 +6,7 @@ use keel_types::ui::{
     ColumnFilter, ColumnType, Confirm, ConfirmDetails, Empty, ExportFormat, FieldUi, InlineEdit,
     Layout, Link, PageNote, ScreenPage, ScreenResult, ScreenUi, Tone, Total,
 };
+use keel_types::ui::{ColumnLink, HUE_MAX, HUE_MIN};
 use keel_types::{Access, Expr, Level, MemberAccess};
 use serde_json::{Map, Value};
 
@@ -15,7 +16,16 @@ use crate::registrar::MenuNode;
 pub struct UiDef {
     screen: ScreenUi,
     conditions: Vec<ConditionSource>,
+    links: Vec<LinkSource>,
     mistakes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LinkSource {
+    column: String,
+    when: String,
+    screen: Option<String>,
+    params: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +39,8 @@ pub enum ConditionTarget {
     Page(String),
     Field(String, FieldCondition),
     Action(String),
+    Link(String, usize),
+    Fixed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +90,8 @@ impl std::fmt::Display for ConditionTarget {
             ConditionTarget::Page(id) => write!(f, "page {id}"),
             ConditionTarget::Field(name, slot) => write!(f, "field {name} {slot}"),
             ConditionTarget::Action(id) => write!(f, "action {id}"),
+            ConditionTarget::Link(column, index) => write!(f, "column {column} link {index}"),
+            ConditionTarget::Fixed => f.write_str("fixed_if"),
         }
     }
 }
@@ -97,6 +111,7 @@ impl UiDef {
         Self {
             screen,
             conditions: Vec::new(),
+            links: Vec::new(),
             mistakes: Vec::new(),
         }
     }
@@ -144,6 +159,37 @@ impl UiDef {
             return Err(UiError::Misuse(mistake.clone()));
         }
         let mut screen = self.screen.clone();
+        let row_known: BTreeSet<String> = known.union(row_fields).cloned().collect();
+        for source in &self.links {
+            let target = ConditionTarget::Link(
+                source.column.clone(),
+                screen
+                    .columns
+                    .iter()
+                    .find(|column| column.key == source.column)
+                    .map_or(0, |column| column.links.len()),
+            );
+            let label = target.to_string();
+            let when = Expr::parse(&source.when).map_err(|error| UiError::Condition {
+                target: label.clone(),
+                source_text: source.when.clone(),
+                error,
+            })?;
+            let column = screen
+                .columns
+                .iter_mut()
+                .find(|column| column.key == source.column)
+                .ok_or_else(|| UiError::Detached {
+                    target: label,
+                    source_text: source.when.clone(),
+                    target_kind: "column",
+                })?;
+            column.links.push(ColumnLink {
+                when,
+                screen: source.screen.clone(),
+                params: source.params.clone(),
+            });
+        }
         for action in &screen.actions {
             for (key, value) in &action.params {
                 check_token(
@@ -165,6 +211,16 @@ impl UiDef {
                     )?;
                 }
             }
+            for (index, link) in column.links.iter().enumerate() {
+                for (key, value) in &link.params {
+                    check_token(
+                        &format!("column {} link {index} param {key}", column.key),
+                        value,
+                        LINK_VARIABLES,
+                        |token| token == "$id",
+                    )?;
+                }
+            }
         }
         if let Some(link) = &screen.detail {
             for (key, value) in &link.params {
@@ -178,7 +234,12 @@ impl UiDef {
         }
         for (target, expr) in attached(&screen) {
             let source_text = serde_json::to_string(expr).unwrap_or_default();
-            check(known, &target.to_string(), &source_text, expr)?;
+            check(
+                scope_of(&target, known, &row_known),
+                &target.to_string(),
+                &source_text,
+                expr,
+            )?;
         }
         for condition in &self.conditions {
             let target = condition.target.to_string();
@@ -187,7 +248,12 @@ impl UiDef {
                 source_text: condition.source.clone(),
                 error,
             })?;
-            check(known, &target, &condition.source, &expr)?;
+            check(
+                scope_of(&condition.target, known, &row_known),
+                &target,
+                &condition.source,
+                &expr,
+            )?;
             attach(&mut screen, &condition.target, expr).map_err(|target_kind| {
                 UiError::Detached {
                     target: target.clone(),
@@ -242,8 +308,29 @@ fn check(
     Ok(())
 }
 
+fn scope_of<'a>(
+    target: &ConditionTarget,
+    known: &'a BTreeSet<String>,
+    row_known: &'a BTreeSet<String>,
+) -> &'a BTreeSet<String> {
+    match target {
+        ConditionTarget::Action(_) | ConditionTarget::Link(..) | ConditionTarget::Fixed => {
+            row_known
+        }
+        ConditionTarget::Page(_) | ConditionTarget::Field(..) => known,
+    }
+}
+
 fn attached(screen: &ScreenUi) -> Vec<(ConditionTarget, &Expr)> {
     let mut found = Vec::new();
+    for column in &screen.columns {
+        for (index, link) in column.links.iter().enumerate() {
+            found.push((ConditionTarget::Link(column.key.clone(), index), &link.when));
+        }
+    }
+    if let Some(expr) = &screen.fixed_if {
+        found.push((ConditionTarget::Fixed, expr));
+    }
     for page in &screen.pages {
         if let Some(expr) = &page.show_if {
             found.push((ConditionTarget::Page(page.id.clone()), expr));
@@ -294,6 +381,8 @@ fn attach(screen: &mut ScreenUi, target: &ConditionTarget, expr: Expr) -> Result
                 .ok_or("action")?;
             action.hidden_if = Some(expr);
         }
+        ConditionTarget::Link(..) => return Err("link"),
+        ConditionTarget::Fixed => screen.fixed_if = Some(expr),
     }
     Ok(())
 }
@@ -662,6 +751,13 @@ impl List {
 
     pub fn column(mut self, column: Column) -> Self {
         self.def.screen.columns.push(column.inner);
+        self.def.links.extend(column.links);
+        self.def.mistakes.extend(column.mistakes);
+        self
+    }
+
+    pub fn fixed_if(mut self, source: &str) -> Self {
+        self.def.condition(ConditionTarget::Fixed, source);
         self
     }
 
@@ -740,6 +836,13 @@ impl Report {
     }
 
     pub fn band(mut self, band: Band) -> Self {
+        if !band.links.is_empty() {
+            self.def.mistakes.push(format!(
+                "band {} has link alternatives, which only a list column carries",
+                band.inner.id
+            ));
+        }
+        self.def.mistakes.extend(band.mistakes);
         self.def.screen.bands.push(band.inner);
         self
     }
@@ -759,11 +862,15 @@ impl From<Report> for UiDef {
 #[derive(Clone, Debug)]
 pub struct Band {
     inner: WireBand,
+    links: Vec<LinkSource>,
+    mistakes: Vec<String>,
 }
 
 impl Band {
     pub fn new(id: &str) -> Self {
         Self {
+            links: Vec::new(),
+            mistakes: Vec::new(),
             inner: WireBand {
                 id: id.to_owned(),
                 columns: Vec::new(),
@@ -774,6 +881,8 @@ impl Band {
 
     pub fn column(mut self, column: Column) -> Self {
         self.inner.columns.push(column.inner);
+        self.links.extend(column.links);
+        self.mistakes.extend(column.mistakes);
         self
     }
 
@@ -815,11 +924,15 @@ impl Chart {
 #[derive(Clone, Debug)]
 pub struct Column {
     inner: WireColumn,
+    links: Vec<LinkSource>,
+    mistakes: Vec<String>,
 }
 
 impl Column {
     pub fn new(key: &str, kind: ColumnType) -> Self {
         Self {
+            links: Vec::new(),
+            mistakes: Vec::new(),
             inner: WireColumn {
                 key: key.to_owned(),
                 kind,
@@ -831,6 +944,8 @@ impl Column {
                 filter: None,
                 edit: None,
                 access: None,
+                hues: None,
+                links: Vec::new(),
             },
         }
     }
@@ -843,6 +958,53 @@ impl Column {
             screen: screen.to_owned(),
             params: string_map(params),
         });
+        self
+    }
+
+    pub fn to_if<'a, I>(mut self, condition: &str, screen: &str, params: I) -> Self
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        self.links.push(LinkSource {
+            column: self.inner.key.clone(),
+            when: condition.to_owned(),
+            screen: Some(screen.to_owned()),
+            params: string_map(params),
+        });
+        self
+    }
+
+    pub fn plain_if(mut self, condition: &str) -> Self {
+        self.links.push(LinkSource {
+            column: self.inner.key.clone(),
+            when: condition.to_owned(),
+            screen: None,
+            params: Map::new(),
+        });
+        self
+    }
+
+    pub fn hues<'a, I>(mut self, hues: I) -> Self
+    where
+        I: IntoIterator<Item = (&'a str, u8)>,
+    {
+        if self.inner.kind != ColumnType::Tag {
+            self.mistakes.push(format!(
+                "column {} has hues but is not a tag column",
+                self.inner.key
+            ));
+        }
+        let mut map = BTreeMap::new();
+        for (value, hue) in hues {
+            if !(HUE_MIN..=HUE_MAX).contains(&hue) {
+                self.mistakes.push(format!(
+                    "column {} gives {value:?} hue {hue}, outside {HUE_MIN} to {HUE_MAX}",
+                    self.inner.key
+                ));
+            }
+            map.insert(value.to_owned(), hue);
+        }
+        self.inner.hues = Some(map);
         self
     }
 
@@ -1276,6 +1438,106 @@ mod tests {
                 other => panic!("{source}: {other}"),
             }
         }
+    }
+
+    #[test]
+    fn a_list_condition_may_name_a_row_field() {
+        let list = |action: &str, fixed: &str, link: &str| -> UiDef {
+            List::new("t")
+                .column(
+                    Column::new("name", ColumnType::Text)
+                        .to_if(link, "m.r.list", [("id", "$id")])
+                        .plain_if(link),
+                )
+                .action(
+                    Action::new("edit", ActionRole::Edit)
+                        .screen("m.e.edit")
+                        .hidden_if(action),
+                )
+                .fixed_if(fixed)
+                .into()
+        };
+        let def = list("received", "received", "received");
+        let row = known(["id", "name", "received"]);
+        let screen = def.compile_in(&def.column_keys(), &row).unwrap();
+        assert!(screen.fixed_if.is_some());
+        assert!(screen.actions[0].hidden_if.is_some());
+        assert_eq!(screen.columns[0].links.len(), 2);
+        for (def, target) in [
+            (list("ghost", "received", "received"), "action edit"),
+            (list("received", "ghost", "received"), "fixed_if"),
+            (list("received", "received", "ghost"), "column name link 0"),
+        ] {
+            match def.compile_in(&def.column_keys(), &row).unwrap_err() {
+                UiError::UnknownField {
+                    field, target: at, ..
+                } => {
+                    assert_eq!(field, "ghost");
+                    assert_eq!(at, target);
+                }
+                other => panic!("{target}: {other}"),
+            }
+        }
+        let form: UiDef = Form::new("t").page("p", ["a"]).show_if("received").into();
+        assert!(matches!(
+            form.compile_in(&known(["a"]), &row),
+            Err(UiError::UnknownField { field, .. }) if field == "received"
+        ));
+    }
+
+    #[test]
+    fn link_alternatives_keep_their_order_and_take_only_the_row_id_as_a_token() {
+        let list = |value: &str| -> UiDef {
+            List::new("t")
+                .column(
+                    Column::new("name", ColumnType::Text)
+                        .to("m.a.list", [("id", "$id")])
+                        .to_if("kind == 'x'", "m.b.list", [("id", value)])
+                        .plain_if("kind == 'y'"),
+                )
+                .column(Column::new("kind", ColumnType::Text))
+                .into()
+        };
+        let def = list("$id");
+        let screen = def.compile(&def.column_keys()).unwrap();
+        let links = &screen.columns[0].links;
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].screen.as_deref(), Some("m.b.list"));
+        assert_eq!(links[0].when, Expr::parse("kind == 'x'").unwrap());
+        assert_eq!(links[1].screen, None);
+        assert!(links[1].params.is_empty());
+        assert_eq!(screen.columns[1].links.len(), 0);
+        let def = list("$name");
+        assert!(matches!(
+            def.compile(&def.column_keys()),
+            Err(UiError::UnknownVariable { target, .. }) if target == "column name link 0 param id"
+        ));
+    }
+
+    #[test]
+    fn a_hue_outside_one_to_ten_fails_registration() {
+        let tags = |hues: [(&str, u8); 2]| -> UiDef {
+            List::new("t")
+                .column(Column::new("type", ColumnType::Tag).hues(hues))
+                .into()
+        };
+        let def = tags([("A", 1), ("other", 10)]);
+        let screen = def.compile(&def.column_keys()).unwrap();
+        assert_eq!(screen.columns[0].hues.as_ref().unwrap()["other"], 10);
+        for hues in [[("A", 0), ("B", 1)], [("A", 1), ("B", 11)]] {
+            let def = tags(hues);
+            assert!(matches!(
+                def.compile(&def.column_keys()),
+                Err(UiError::Misuse(message)) if message.contains("outside 1 to 10")
+            ));
+        }
+        let def: UiDef = List::new("t")
+            .column(Column::new("type", ColumnType::Text).hues([("A", 1)]))
+            .into();
+        assert!(matches!(
+            def.compile(&def.column_keys()),
+            Err(UiError::Misuse(message)) if message.contains("not a tag column")
+        ));
     }
 
     #[test]

@@ -143,6 +143,8 @@ mod tests {
                             level: Some(level),
                             permission: None,
                         }),
+                        hues: None,
+                        links: Vec::new(),
                     })
                     .collect(),
                 ..ScreenUi::default()

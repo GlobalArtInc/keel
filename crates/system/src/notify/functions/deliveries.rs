@@ -53,6 +53,8 @@ impl ListSource for DeliverySource {
             data: page.data.into_iter().map(delivery_of).collect(),
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

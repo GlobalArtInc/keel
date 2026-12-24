@@ -173,6 +173,31 @@ describe('the home dashboard', () => {
     expect(harness.fixture.nativeElement.querySelector('keel-home')).toBeNull();
   });
 
+  it('a_stat_widget_prints_its_note_under_the_number_and_nothing_without_one', async () => {
+    const boot = withWidgets(KEEL_BOOT.one, [{ kind: 'stat', func: ZONES_WIDGET }]);
+    const noteOf = async (stat: Record<string, unknown>): Promise<string | null | undefined> => {
+      const client = new KeelMockClient({
+        boot,
+        descriptors: [descriptor(ZONES_WIDGET)],
+        catalogue: { lang: 'en', messages: EN },
+        answers: { [ZONES_WIDGET]: okEnvelope(stat) },
+      });
+      const harness = await render(boot, client);
+      const element: HTMLElement = harness.fixture.nativeElement;
+      const card = element.querySelector(`phx-widget-card[data-widget-func="${ZONES_WIDGET}"]`);
+      expect(card?.querySelector('phx-stat .value__number')?.textContent?.trim()).toBe('14');
+      const note = card?.querySelector('[data-stat-note]');
+      harness.fixture.destroy();
+      TestBed.resetTestingModule();
+      return note === null ? null : note?.textContent?.trim();
+    };
+    expect(await noteOf({ value: 14, unit: 'count', note: 'received from other servers: 3' })).toBe(
+      'received from other servers: 3',
+    );
+    expect(await noteOf({ value: 14, unit: 'count' })).toBeNull();
+    expect(await noteOf({ value: 14, unit: 'count', note: '' })).toBeNull();
+  });
+
   it('a_stat_widget_shows_its_value_and_sparkline', async () => {
     const boot = withWidgets(KEEL_BOOT.one, [{ kind: 'stat', func: ZONES_WIDGET }]);
     const points = [9, 10, 12].map((value, day) => ({

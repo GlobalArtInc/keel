@@ -30,6 +30,7 @@ pub(super) fn accounts() -> FunctionDef {
                 unit: Unit::Count.as_str().to_owned(),
                 series: (*scope == AccountScope::All).then(|| ACCOUNTS.to_owned()),
                 subject: None,
+                note: None,
             })
         })
 }

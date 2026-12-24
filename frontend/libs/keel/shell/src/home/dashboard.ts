@@ -29,6 +29,7 @@ export interface StatReading {
   value: number;
   unit: string;
   points: number[];
+  note: string | null;
 }
 
 export type WidgetState =
@@ -109,7 +110,13 @@ export class KeelDashboard {
       throw new KeelCallError(envelope.error);
     }
     const stat = envelope.data;
-    return { value: stat.value, unit: stat.unit, points: await this.points(stat) };
+    const note = stat.note ?? '';
+    return {
+      value: stat.value,
+      unit: stat.unit,
+      points: await this.points(stat),
+      note: note === '' ? null : note,
+    };
   }
 
   private async points(stat: StatValue): Promise<number[]> {

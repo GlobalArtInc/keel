@@ -88,6 +88,8 @@ impl ListSource for SessionSource {
                 .collect::<Result<Vec<_>>>()?,
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

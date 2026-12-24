@@ -314,6 +314,35 @@ describe('submit', () => {
     form.destroy();
   });
 
+  it('a form with ui.read and no key reads once without parameters and fills its fields', async () => {
+    const settings = { name: 'ns1.a.org', ttl: 120 };
+    const client = new KeelMockClient({
+      answers: { 'dns.zone.get': { ok: true, data: settings, meta: { requestId: 'req-get' } } },
+    });
+    const keyless: Descriptor = { ...EDIT, key: null };
+    expect(await loadValues(keyless, {}, client)).toEqual(settings);
+    expect(client.calls).toEqual([{ func: 'dns.zone.get', params: {}, options: {} }]);
+
+    const form = await loadForm(keyless, { client, params: {} });
+    expect(client.calls).toHaveLength(2);
+    expect(form.group.getRawValue()).toMatchObject(settings);
+    form.destroy();
+
+    const unread: Descriptor = { ...keyless, ui: { ...EDIT.ui, title: 't', read: null } };
+    expect(await loadValues(unread, {}, client)).toEqual({});
+    expect(client.calls).toHaveLength(2);
+
+    const failing = new KeelMockClient({
+      answers: {
+        'dns.zone.get': {
+          ok: false,
+          error: { code: 'forbidden', key: 'keel.error.forbidden', requestId: 'req-get' },
+        },
+      },
+    });
+    await expect(loadValues(keyless, {}, failing)).rejects.toBeInstanceOf(KeelCallError);
+  });
+
   it('the edit form of a secondary server opens with the values dns.secondary.get answers', async () => {
     const secondary = { id: ZONE_ID, nameserver: 'ns2.a.org', addresses: ['10.0.0.2'] };
     const client = new KeelMockClient({

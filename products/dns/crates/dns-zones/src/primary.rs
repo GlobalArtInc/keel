@@ -280,6 +280,8 @@ impl ListSource for Listing {
             data: page.data.into_iter().map(|row| shown.of(row)).collect(),
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

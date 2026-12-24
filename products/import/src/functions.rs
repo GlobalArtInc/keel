@@ -702,6 +702,8 @@ impl ListSource for Sources {
                 .collect(),
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

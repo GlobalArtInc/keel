@@ -8,7 +8,14 @@ export type Totals = Record<string, unknown>;
 
 export type Scope = Record<string, unknown>;
 
-export type KeelListFetch<Row> = PhxDataTableFetch<Row> & { totals: Signal<Totals | null> };
+export interface KeelListSignals {
+  totals: Signal<Totals | null>;
+  heading: Signal<string | null>;
+  notes: Signal<readonly string[]>;
+  total: Signal<number | null>;
+}
+
+export type KeelListFetch<Row> = PhxDataTableFetch<Row> & KeelListSignals;
 
 export function toListQuery(query: PhxDataTableQuery, scope?: Scope): ListQuery {
   const body: ListQuery = { page: query.page, pageSize: query.pageSize };
@@ -33,6 +40,9 @@ export function listFetch<Row>(
   client: KeelClient = inject(KeelClient),
 ): KeelListFetch<Row> {
   const totals = signal<Totals | null>(null);
+  const heading = signal<string | null>(null);
+  const notes = signal<readonly string[]>([]);
+  const total = signal<number | null>(null);
   const fetch: PhxDataTableFetch<Row> = (query) =>
     client.call<Page<Row>>(func, toListQuery(query, scope)).pipe(
       map((envelope) => {
@@ -40,8 +50,16 @@ export function listFetch<Row>(
           throw new KeelCallError(envelope.error);
         }
         totals.set(envelope.data.totals ?? null);
+        heading.set(envelope.data.heading ?? null);
+        notes.set(envelope.data.notes ?? []);
+        total.set(envelope.data.total);
         return { data: envelope.data.data, total: envelope.data.total };
       }),
     );
-  return Object.assign(fetch, { totals: totals.asReadonly() });
+  return Object.assign(fetch, {
+    totals: totals.asReadonly(),
+    heading: heading.asReadonly(),
+    notes: notes.asReadonly(),
+    total: total.asReadonly(),
+  });
 }

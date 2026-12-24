@@ -134,6 +134,16 @@ impl<'a> Projection<'a> {
             {
                 column.edit = None;
             }
+            for link in &mut column.links {
+                if link
+                    .screen
+                    .as_deref()
+                    .is_some_and(|screen| !self.callable(screen))
+                {
+                    link.screen = None;
+                    link.params.clear();
+                }
+            }
         }
     }
 

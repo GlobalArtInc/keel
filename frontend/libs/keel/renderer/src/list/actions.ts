@@ -104,6 +104,10 @@ export function isHidden(action: Action, row: Row, scope: RowScope): boolean {
   return holds(action.hidden_if, rowContext(row, scope), false);
 }
 
+export function isFixed(descriptor: Descriptor, row: Row, scope: RowScope): boolean {
+  return holds(descriptor.ui?.fixed_if, rowContext(row, scope), false);
+}
+
 export function screenParamsOf(
   descriptor: Descriptor,
   action: Action,

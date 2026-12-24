@@ -171,6 +171,8 @@ impl ListSource for Listing {
                 .collect(),
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

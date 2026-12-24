@@ -185,6 +185,8 @@ impl ListSource for Runs {
             data,
             total,
             totals: None,
+            heading: None,
+            notes: Vec::new(),
         })
     }
 }

@@ -66,6 +66,8 @@ impl ListSource for ChannelSource {
                 .collect::<Result<Vec<_>>>()?,
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

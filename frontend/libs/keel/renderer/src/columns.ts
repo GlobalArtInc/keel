@@ -20,6 +20,7 @@ import type {
 } from '@globalart/phoenix-ui';
 import type { Row } from './action/runner';
 import { FALSE_KEY, TRUE_KEY } from './messages';
+import { TAG_MIN_WIDTH, TAG_PADDING } from './list/tag';
 
 export const COLUMN_TYPES: Readonly<Record<ColumnType, PhxColumnType>> = {
   text: 'text',
@@ -30,6 +31,7 @@ export const COLUMN_TYPES: Readonly<Record<ColumnType, PhxColumnType>> = {
   date: 'date',
   datetime: 'date',
   boolean: 'icon',
+  tag: 'text',
 };
 
 export const TONES: Readonly<Record<Tone, PhxTableStatus>> = {
@@ -110,6 +112,9 @@ export function toColumn(
   if (words !== null) {
     mapped.type = 'status';
   }
+  if (column.links !== undefined && column.links.length > 0) {
+    mapped.type = 'text';
+  }
   if (column.sortable) {
     mapped.sortable = true;
   }
@@ -145,6 +150,9 @@ export function toColumn(
     case 'text':
     case 'link':
       mapped.value = textValueOf(column, prefix, scope.messages, scope.label?.bind(scope));
+      break;
+    case 'tag':
+      mapped.value = (row) => shownOf(row[column.key]);
       break;
     default:
       break;
@@ -240,10 +248,27 @@ function contentWidthOf(descriptor: Descriptor, column: Column, scope: ColumnSco
             CELL_PADDING +
             editing;
     }
+    case 'tag':
+      return tagWidthOf(column) + editing;
     case 'text':
     case 'link':
       return TEXT_MIN_WIDTH;
   }
+}
+
+function tagWidthOf(column: Column): number {
+  const values = new Set(Object.keys(column.hues ?? {}));
+  const filter = column.filter ?? null;
+  if (filter !== null && 'options' in filter) {
+    for (const value of filter.options) {
+      values.add(value);
+    }
+  }
+  let longest = 0;
+  for (const value of values) {
+    longest = Math.max(longest, textWidthOf(value));
+  }
+  return Math.max(TAG_MIN_WIDTH, Math.ceil(longest) + TAG_PADDING) + CELL_PADDING;
 }
 
 function sampleWidthOf(locale: string, format: Intl.DateTimeFormatOptions): number {

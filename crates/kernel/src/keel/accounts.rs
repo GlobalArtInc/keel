@@ -317,6 +317,8 @@ impl ListSource for Accounts {
                 .collect(),
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

@@ -86,6 +86,10 @@ pub struct Page<T> {
     pub data: Vec<T>,
     pub total: u64,
     pub totals: Option<Map<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 impl<T> Page<T> {
@@ -94,7 +98,23 @@ impl<T> Page<T> {
             data,
             total,
             totals: None,
+            heading: None,
+            notes: Vec::new(),
         }
+    }
+
+    pub fn heading(mut self, heading: impl Into<String>) -> Self {
+        self.heading = Some(heading.into());
+        self
+    }
+
+    pub fn notes<I, S>(mut self, notes: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.notes = notes.into_iter().map(Into::into).collect();
+        self
     }
 }
 
@@ -168,5 +188,28 @@ mod tests {
             serde_json::to_value(&page).unwrap(),
             json!({ "data": [ { "id": 1 } ], "total": 7, "totals": null })
         );
+    }
+
+    #[test]
+    fn a_page_names_its_heading_and_notes_only_when_it_has_them() {
+        let page = Page::new(vec![json!({ "id": 1 })], 1)
+            .heading("DNS records: a.org")
+            .notes(["Comes from the primary.", "Serial 7."]);
+        let wire = serde_json::to_value(&page).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "data": [ { "id": 1 } ],
+                "total": 1,
+                "totals": null,
+                "heading": "DNS records: a.org",
+                "notes": ["Comes from the primary.", "Serial 7."]
+            })
+        );
+        assert_eq!(serde_json::from_value::<Page<Value>>(wire).unwrap(), page);
+        let old: Page<Value> =
+            serde_json::from_value(json!({ "data": [], "total": 0, "totals": null })).unwrap();
+        assert_eq!(old.heading, None);
+        assert!(old.notes.is_empty());
     }
 }

@@ -98,6 +98,8 @@ impl ListSource for GrantSource {
                 .collect::<Result<Vec<_>>>()?,
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

@@ -57,6 +57,8 @@ pub struct StatValue {
     pub series: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -287,10 +289,19 @@ mod tests {
             unit: "count".into(),
             series: None,
             subject: None,
+            note: None,
         };
         assert_eq!(
             serde_json::to_value(&bare).unwrap(),
             json!({ "value": 12.0, "unit": "count" })
+        );
+        let noted = StatValue {
+            note: Some("received from other servers: 3".into()),
+            ..bare.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&noted).unwrap(),
+            json!({ "value": 12.0, "unit": "count", "note": "received from other servers: 3" })
         );
         let subject: Id = "01J8A0000000000000000000A2".parse().unwrap();
         let charted = StatValue {

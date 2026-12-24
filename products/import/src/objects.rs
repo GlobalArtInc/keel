@@ -355,6 +355,8 @@ impl ListSource for Plans {
                 .collect(),
             total,
             totals: None,
+            heading: None,
+            notes: Vec::new(),
         })
     }
 }

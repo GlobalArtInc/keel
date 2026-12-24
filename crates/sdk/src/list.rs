@@ -181,6 +181,8 @@ where
         data,
         total,
         totals: None,
+        heading: None,
+        notes: Vec::new(),
     })
 }
 

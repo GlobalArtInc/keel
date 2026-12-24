@@ -112,6 +112,8 @@ impl ListSource for PeerSource {
             data: page.data.into_iter().map(peer_of).collect::<Result<_>>()?,
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

@@ -164,6 +164,8 @@ An optional number is offered with the switch that sets it to unlimited, null; `
 says that the number is plain and the field draws no switch (the priority, weight and port of a
 record).
 
+A form with a `ui.read` loads its values when it opens: by its key when it has one, and, when it has none, by calling the reader once without parameters (`loadValues` in `forms/src/load.ts`); the form is not shown, and so not savable, until the answer arrives, and a failed read lands on the same error state in both cases. A form without a `ui.read` loads nothing.
+
 A form opened to create something takes the initial value of every field whose name is a parameter
 of its screen, not only the key, unless the form already has a value for it, so a link such as
 `/f/dns.record.create?zone=<id>` opens the form with the zone set; the field may be read-only by
@@ -328,9 +330,52 @@ The column mapping is `COLUMN_TYPES` in `columns.ts`: `text`, `number`, `link`, 
 `toggle` map onto the `PhxColumn.type` of the same name; `date` onto `date`, formatted in UTC so
 the calendar day stays as written; `datetime` onto `date`, formatted in the principal's zone and
 language; `boolean` onto `icon`, labelled through the shared `keel.value.true` and
-`keel.value.false`. A `status` value is mapped through `map` onto the tone and labelled through
+`keel.value.false`; `tag` onto `text`, drawn through its own cell template. A `status` value is mapped through `map` onto the tone and labelled through
 `<module>.<entity>.<column>.<value>`, a `link` column opens its target as an object tab through
 `PhxTabsService`, and a column with a `total` shows the page's footer aggregate.
+
+A `tag` column prints its value, always the value itself and never a translation, in a coloured
+pill. The `hues` of the column map a value onto a slot from 1 to 10 and a value without a hue, or
+with one outside the slots, wears the neutral slot 10. The pill is a cell template of the list
+(`phxTableCell`) on a `text` column of phoenix-ui: 14 px text in the heading weight, a height of
+22 px that sits inside the 34 px row, the same minimum width of 62 px for every pill so the column
+does not jump, an ellipsis with the whole value in the `title` when the column is narrower than
+the text, and the colours from the theme tokens `--keel-tag-<n>-bg` and `--keel-tag-<n>-fg`. The
+tokens are written once, in `list/tag.ts`, as OKLCH values (light background `L 94% C .04`,
+foreground `L 40% C .12`; dark background `L 38% C .085`, foreground `L 90% C .07`; a per-slot hue,
+slate and neutral with a lower chroma), and the component styles take them from there as
+`light-dark(light, dark)` pairs, so the pill follows the `color-scheme` that phoenix-ui sets for
+the theme. The spec `list-capabilities.spec.ts` computes the contrast of every pair of the
+same table in both themes and requires 4.5 : 1. `Status` is a different thing: its dot means
+health and has five tones.
+
+A `link` column may carry `links`, an ordered list of alternatives `{ when, screen?, params? }`.
+For each row the list takes the first alternative whose `when` holds against the row (`linkOf` in
+`list/links.ts`, the same evaluator as `hidden_if`, with the row fields, the screen params and the
+principal level in scope); an alternative with a `screen` opens that screen, one without a `screen`
+makes the cell plain text, and when none holds the column's own `to` applies, or plain text without
+one. The cell of such a column is a template of the list: an anchor where the row links and a text
+span where it does not, both with the whole value in the `title`. The server already cut an
+alternative whose screen the caller cannot call down to a plain one, so the browser never has to
+guess permissions.
+
+A list that declares `fixed_if` has rows the user cannot act on. A row for which the condition
+holds has no checkbox, no row menu (and no context menu), no default action and no part in a
+selection: the list drops its key from every change of the selection, so "select all" takes the
+other rows and a toolbar action never receives it. phoenix-ui has no per-row switch for the
+checkbox and the kebab yet, so the list marks the row element with `data-fixed` after each render
+(`markFixedRows` in `list/fixed.ts`, run after every render of the list and on every change of the
+table's DOM), sets `inert` on the checkbox and on the menu button and hides both with a style; a
+`rowSelectable` input in phoenix-ui would replace the marking, and the header checkbox stays
+unchecked while a fixed row is on the page.
+
+The list takes two more things from the page it fetched, through `listFetch`: `heading`, which
+replaces the title of the descriptor in the page header, and `notes`, plain text lines (never
+HTML) shown as an information block (`phx-banner`, `info`) between the header and the table; when
+the page has no row, the notes go under the title of the empty state instead and the block stays
+away. Both are absent from a page that does not carry them, and then nothing changes. The `stat`
+widget of the home screen prints the `note` of a `StatValue` under its number when it is not
+empty.
 
 The object renderer shows a `get` from its result schema on `phx-prop-list`: the properties in
 schema order, nested objects flattened to dotted paths, a date-time in the principal's language

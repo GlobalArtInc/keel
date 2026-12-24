@@ -94,6 +94,8 @@ impl ListSource for BrandSource {
             data: page.data.into_iter().map(BrandRow::from).collect(),
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

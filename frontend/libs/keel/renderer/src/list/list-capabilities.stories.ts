@@ -1,0 +1,172 @@
+import { KeelClient } from '@globalart/keel/client';
+import type { Descriptor, Messages } from '@globalart/keel/meta';
+import {
+  KeelMockClient,
+  catalogueOf,
+  keelDump,
+  mergeMessages,
+  okEnvelope,
+  withKeel,
+  type KeelDecorator,
+} from '@globalart/keel/testing';
+import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
+import { expect, within } from 'storybook/test';
+import { KeelScreenComponent } from '../screen';
+
+interface ListArgs {
+  func: string;
+  params: Record<string, unknown> | null;
+}
+
+const FUNC = 'story.record.list';
+
+const MESSAGES: Messages = {
+  story: {
+    record: {
+      list: { title: 'DNS records' },
+      empty: 'No records yet',
+      column: { name: 'Name', type: 'Type', value: 'Value', ttl: 'TTL' },
+      action: { delete: 'Delete' },
+    },
+  },
+};
+
+const HUES = { A: 1, AAAA: 2, CNAME: 3, MX: 4, TXT: 5, NS: 6, SRV: 7, CAA: 8, SOA: 9 };
+
+const DESCRIPTOR: Descriptor = {
+  keel: 1,
+  name: FUNC,
+  module: 'story',
+  kind: 'list',
+  mode: 'read',
+  access: { level: 'user' },
+  params: true,
+  result: true,
+  ui: {
+    title: 'story.record.list.title',
+    columns: [
+      {
+        key: 'name',
+        type: 'link',
+        primary: true,
+        to: { screen: 'story.record.edit', params: { id: '$id' } },
+        links: [{ when: { eq: ['fixed', true] } }],
+      },
+      { key: 'type', type: 'tag', hues: HUES },
+      { key: 'value', type: 'text' },
+      { key: 'ttl', type: 'number' },
+    ],
+    actions: [{ id: 'delete', role: 'delete', function: 'story.record.delete', confirm: true }],
+    row_actions: ['delete'],
+    fixed_if: { eq: ['fixed', true] },
+    empty: { title: 'story.record.empty' },
+  },
+};
+
+function row(id: string, name: string, type: string, value: string, fixed = false) {
+  return { id, name, type, value, ttl: 300, fixed };
+}
+
+const RECORDS = [
+  row('ns:0', 'webhooks.live', 'NS', 'ns1.globalart.dev', true),
+  row('ns:1', 'webhooks.live', 'NS', 'ns2.globalart.dev', true),
+  row('r1', 'webhooks.live', 'A', '89.235.182.84'),
+  row('r2', 'webhooks.live', 'AAAA', '2001:db8::84'),
+  row('r3', 'docs', 'CNAME', 'globalartinc.github.io'),
+  row('r4', 'webhooks.live', 'MX', '10 mail.globalart.dev'),
+  row('r5', 'webhooks.live', 'TXT', 'v=spf1 -all'),
+  row('r6', '_sip._tcp', 'SRV', '10 5 5060 sip.globalart.dev'),
+  row('r7', 'webhooks.live', 'CAA', '0 issue "letsencrypt.org"'),
+  row('r8', 'webhooks.live', 'SOA', 'ns1.globalart.dev tech.globalart.dev 2026122401'),
+  row('r9', '_tlsa', 'TLSA', '3 1 1 abcdef'),
+];
+
+function withStoryList(answer: unknown): KeelDecorator {
+  return (story) => {
+    const dump = keelDump('admin');
+    const base = catalogueOf(dump);
+    const client = new KeelMockClient({
+      boot: dump.boot,
+      descriptors: [...dump.descriptors, DESCRIPTOR],
+      catalogue: { lang: base.lang, messages: mergeMessages(base.messages, MESSAGES) },
+      answers: { [FUNC]: answer as never },
+    });
+    const rendered = withKeel()(story);
+    return {
+      ...rendered,
+      applicationConfig: {
+        ...rendered.applicationConfig,
+        providers: [
+          ...(rendered.applicationConfig?.providers ?? []),
+          { provide: KeelClient, useValue: client },
+        ],
+      },
+    };
+  };
+}
+
+const meta: Meta<ListArgs> = {
+  title: 'Renderer/List capabilities',
+  decorators: [moduleMetadata({ imports: [KeelScreenComponent] })],
+  parameters: { layout: 'padded' },
+  argTypes: { func: { control: false }, params: { control: 'object' } },
+  args: { func: FUNC, params: null },
+  render: (args) => ({
+    props: args,
+    template: '<keel-screen [func]="func" [params]="params" />',
+  }),
+};
+
+export default meta;
+type Story = StoryObj<ListArgs>;
+
+export const TagsFixedRowsHeadingAndNotes: Story = {
+  name: 'Tags of every hue, fixed rows, heading and notes',
+  decorators: [
+    withStoryList(
+      okEnvelope({
+        data: RECORDS,
+        total: RECORDS.length,
+        totals: null,
+        heading: 'DNS records: webhooks.live',
+        notes: [
+          'This zone comes from keel-panel.globalart.hu.',
+          'Serial here: 2026122401, up to date',
+        ],
+      }),
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('DNS records: webhooks.live')).toBeInTheDocument();
+    const tags = [...canvasElement.querySelectorAll<HTMLElement>('.tag')];
+    await expect(tags.map((tag) => tag.getAttribute('data-hue'))).toEqual(
+      expect.arrayContaining(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']),
+    );
+    await expect(canvasElement.querySelectorAll('[data-fixed]')).toHaveLength(2);
+    await expect(canvas.getByText(/This zone comes from/)).toBeInTheDocument();
+  },
+};
+
+export const EmptyWithNotes: Story = {
+  name: 'Empty list with notes under the title',
+  parameters: { a11y: { config: { rules: [{ id: 'heading-order', enabled: false }] } } },
+  decorators: [
+    withStoryList(
+      okEnvelope({
+        data: [],
+        total: 0,
+        totals: null,
+        notes: [
+          'Linked to keel-panel, last checked at 2026-12-24 03:16.',
+          'Zones created there appear here within a minute.',
+        ],
+      }),
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('No records yet')).toBeInTheDocument();
+    await expect(canvas.getByText(/Zones created there appear here/)).toBeInTheDocument();
+  },
+};

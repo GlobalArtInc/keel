@@ -124,6 +124,9 @@ export function limitOf(widget: BootWidget): number {
                     [value]="stat.value"
                     [locale]="locale()"
                   />
+                  @if (stat.note !== null) {
+                    <p class="stat-note" data-stat-note>{{ stat.note }}</p>
+                  }
                   @if (stat.points.length > 1) {
                     <keel-sparkline [points]="stat.points" [label]="sparklineLabel()" />
                   }
@@ -160,6 +163,12 @@ export function limitOf(widget: BootWidget): number {
       margin: 0;
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
+    }
+    .stat-note {
+      margin: 4px 0 0;
+      font: var(--phx-text-14);
+      color: var(--phx-ink-muted);
+      overflow-wrap: anywhere;
     }
     keel-sparkline {
       margin-top: 8px;

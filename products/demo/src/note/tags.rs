@@ -101,6 +101,8 @@ impl ListSource for TagSource {
             data,
             total: u64::try_from(total).unwrap_or_default(),
             totals: None,
+            heading: None,
+            notes: Vec::new(),
         })
     }
 }

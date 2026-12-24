@@ -85,6 +85,8 @@ impl ListSource for MessageSource {
                 .collect::<Result<Vec<_>>>()?,
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }
@@ -198,6 +200,8 @@ impl ListSource for ProblemSource {
                 .collect::<Result<Vec<_>>>()?,
             total: page.total,
             totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
         })
     }
 }

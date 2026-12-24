@@ -67,6 +67,30 @@ describe('listFetch', () => {
     expect(fetch.totals()).toBeNull();
   });
 
+  it('the heading and the notes of the page follow each answer and fall back to none', async () => {
+    const http = TestBed.inject(HttpTestingController);
+    const fetch = TestBed.runInInjectionContext(() => listFetch<{ id: string }>('dns.record.list'));
+    expect([fetch.heading(), fetch.notes(), fetch.total()]).toEqual([null, [], null]);
+
+    const first = firstValueFrom(fetch(TABLE_QUERY));
+    http.expectOne('/api/v1/call/dns.record.list').flush({
+      ok: true,
+      data: { data: [], total: 0, heading: 'DNS records: a.org', notes: ['From the primary.'] },
+      meta: {},
+    });
+    await first;
+    expect([fetch.heading(), fetch.notes(), fetch.total()]).toEqual([
+      'DNS records: a.org',
+      ['From the primary.'],
+      0,
+    ]);
+
+    const second = firstValueFrom(fetch(TABLE_QUERY));
+    http.expectOne('/api/v1/call/dns.record.list').flush({ ok: true, data: PAGE, meta: {} });
+    await second;
+    expect([fetch.heading(), fetch.notes(), fetch.total()]).toEqual([null, [], PAGE.total]);
+  });
+
   it('an empty search, sort, filters and scope are left out of the body', () => {
     const query: PhxDataTableQuery = {
       page: 1,
