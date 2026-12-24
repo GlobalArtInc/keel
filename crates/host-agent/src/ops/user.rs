@@ -1,15 +1,17 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::homedir::{Fresh, Root};
 use super::reap::{self, Stopped};
 use super::{Call, Dest, OP_USER_DELETE};
-use crate::accounts::User;
+use crate::accounts::{Accounts, User};
 use crate::journal::{self, Stop};
 use crate::policy::{UidRange, tool};
 use crate::process;
@@ -57,6 +59,17 @@ pub(super) struct Get {
     name: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Check {
+    name: String,
+}
+
+enum Home {
+    Placed(PathBuf),
+    Made(PathBuf),
+}
+
 impl Create {
     pub(super) fn plain(name: String) -> Self {
         Self {
@@ -74,14 +87,15 @@ pub(super) fn create(call: &Call<'_>, args: Create) -> Result<Value, Failure> {
         allowed_shell(call, shell)?;
     }
     let home = match &args.home {
-        Some(dest) => Some(call.resolve(dest)?),
+        Some(dest) => Some(home_for(call, dest, &args.name)?),
         None => None,
     };
     let accounts = call.accounts();
     if let Some(user) = accounts.user(&args.name)? {
-        inside(range, user.uid, &args.name)?;
+        call.ours(range, &user, &args.name)?;
         return Ok(describe(&user, false));
     }
+    let server = home_group(call, &accounts, range, &args.name)?;
     let taken: BTreeSet<u32> = accounts
         .users()?
         .iter()
@@ -94,6 +108,89 @@ pub(super) fn create(call: &Call<'_>, args: Create) -> Result<Value, Failure> {
             range.from, range.to
         ))
     })?;
+    let made = match &home {
+        Some(Home::Made(root)) => Some(Fresh::make(Root::open(root)?, &args.name)?),
+        _ => None,
+    };
+    let tools = call.policy.tools();
+    if let Err(failure) = add(
+        call,
+        &accounts,
+        &args,
+        id,
+        home.as_ref(),
+        made.as_ref(),
+        server,
+    ) {
+        return Err(match made {
+            Some(made) => left_behind(failure, made),
+            None => failure,
+        });
+    }
+    match accounts.user(&args.name)? {
+        Some(user) => Ok(describe(&user, true)),
+        None => Err(Failure::new(
+            ERROR_EXEC_FAILED,
+            format!(
+                "{} exited 0 but {} is not an account afterwards",
+                tools.useradd.display(),
+                args.name
+            ),
+        )),
+    }
+}
+
+fn home_for(call: &Call<'_>, dest: &Dest, account: &str) -> Result<Home, Failure> {
+    if !call.naming.is_home_root(&dest.root) {
+        return call.resolve(dest).map(Home::Placed);
+    }
+    if dest.name != account {
+        return Err(Failure::policy(format!(
+            "a home in the home root {} carries the name of its account {account}, not {}",
+            dest.root, dest.name
+        )));
+    }
+    call.root_dir(&dest.root).map(Home::Made)
+}
+
+fn home_group(
+    call: &Call<'_>,
+    accounts: &Accounts<'_>,
+    range: UidRange,
+    account: &str,
+) -> Result<Option<u32>, Failure> {
+    let Some(name) = call.naming.home_group.as_deref() else {
+        return Ok(None);
+    };
+    let group = accounts.group(name)?.ok_or_else(|| {
+        Failure::policy(format!(
+            "the home group {name} of the policy is not a group of this host, and the agent makes no home the web server cannot enter"
+        ))
+    })?;
+    if range.contains(group.gid) {
+        return Err(Failure::policy(format!(
+            "the home group {name} has the gid {}, inside the uid_range {}..{} of the accounts",
+            group.gid, range.from, range.to
+        )));
+    }
+    if group.members.iter().any(|member| member == account) {
+        return Err(Failure::policy(format!(
+            "the home group {name} lists {account} as a member, and a member of it enters every home"
+        )));
+    }
+    Ok(Some(group.gid))
+}
+
+fn add(
+    call: &Call<'_>,
+    accounts: &Accounts<'_>,
+    args: &Create,
+    id: u32,
+    home: Option<&Home>,
+    made: Option<&Fresh>,
+    server: Option<u32>,
+) -> Result<(), Failure> {
+    let range = call.uid_range()?;
     let id_text = id.to_string();
     let tools = call.policy.tools();
     let (gid, group_created) = match accounts.group(&args.name)? {
@@ -110,18 +207,7 @@ pub(super) fn create(call: &Call<'_>, args: Create) -> Result<Value, Failure> {
             (id, true)
         }
     };
-    let gid_text = gid.to_string();
-    let shell = args.shell.as_deref().unwrap_or(DEFAULT_SHELL);
-    let mut argv: Vec<&str> = vec!["--uid", &id_text, "--gid", &gid_text, "--shell", shell];
-    let home_text = home.as_ref().map(|path| path.display().to_string());
-    match &home_text {
-        Some(path) => argv.extend(["--home-dir", path, "--create-home"]),
-        None => argv.extend(["--home-dir", NO_HOME, "--no-create-home"]),
-    }
-    argv.push(&args.name);
-    if let Err(failure) =
-        process::succeed(&tools.useradd, &argv, call.policy.timeout(tool::USERADD))
-    {
+    let drop_group = || {
         if group_created {
             let _ = process::run(
                 &tools.groupdel,
@@ -129,18 +215,46 @@ pub(super) fn create(call: &Call<'_>, args: Create) -> Result<Value, Failure> {
                 call.policy.timeout(tool::GROUPDEL),
             );
         }
+    };
+    if let Some(made) = made
+        && let Err(failure) = made.settle(id, gid, server)
+    {
+        drop_group();
         return Err(failure);
     }
-    match accounts.user(&args.name)? {
-        Some(user) => Ok(describe(&user, true)),
-        None => Err(Failure::new(
-            ERROR_EXEC_FAILED,
-            format!(
-                "{} exited 0 but {} is not an account afterwards",
-                tools.useradd.display(),
-                args.name
-            ),
-        )),
+    let gid_text = gid.to_string();
+    let shell = args.shell.as_deref().unwrap_or(DEFAULT_SHELL);
+    let (home_dir, create_home) = match (home, made) {
+        (Some(Home::Placed(path)), _) => (path.display().to_string(), "--create-home"),
+        (Some(Home::Made(_)), Some(made)) => {
+            (made.path().display().to_string(), "--no-create-home")
+        }
+        _ => (NO_HOME.to_owned(), "--no-create-home"),
+    };
+    let argv: [&str; 10] = [
+        "--uid",
+        &id_text,
+        "--gid",
+        &gid_text,
+        "--shell",
+        shell,
+        "--home-dir",
+        &home_dir,
+        create_home,
+        &args.name,
+    ];
+    if let Err(failure) = process::succeed(&tools.useradd, argv, call.policy.timeout(tool::USERADD))
+    {
+        drop_group();
+        return Err(failure);
+    }
+    Ok(())
+}
+
+fn left_behind(failure: Failure, made: Fresh) -> Failure {
+    match made.discard() {
+        Ok(()) => failure,
+        Err(kept) => Failure::new(&failure.key, format!("{}; {}", failure.detail, kept.detail)),
     }
 }
 
@@ -186,10 +300,15 @@ pub(super) fn delete(call: &Call<'_>, who: Who<'_>, args: Delete) -> Result<Valu
     let Some(user) = accounts.user(&args.name)? else {
         return Ok(json!({ "removed": false }));
     };
-    inside(range, user.uid, &args.name)?;
+    call.ours(range, &user, &args.name)?;
+    let remove_home = if call.bare() {
+        args.remove_home && removable_home(call, &user)?
+    } else {
+        args.remove_home
+    };
     let tools = call.policy.tools();
     let mut argv = Vec::new();
-    if args.remove_home {
+    if remove_home {
         argv.push("--remove");
     }
     argv.push(&args.name);
@@ -213,7 +332,27 @@ pub(super) fn delete(call: &Call<'_>, who: Who<'_>, args: Delete) -> Result<Valu
             call.policy.timeout(tool::GROUPDEL),
         )?;
     }
+    if call.bare() && args.remove_home {
+        return Ok(json!({ "removed": true, "home_removed": remove_home }));
+    }
     Ok(json!({ "removed": true }))
+}
+
+fn removable_home(call: &Call<'_>, user: &User) -> Result<bool, Failure> {
+    let home = Path::new(&user.home);
+    let (Some(parent), Some(name)) = (
+        home.parent(),
+        home.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return Ok(false);
+    };
+    for root in &call.naming.home_roots {
+        let dir = call.root_dir(root)?;
+        if parent == dir && dir.join(name) == home {
+            return Root::open(&dir)?.owned_by(name, user.uid);
+        }
+    }
+    Ok(false)
 }
 
 fn stop_then_delete<S, D>(
@@ -276,7 +415,7 @@ pub(super) fn modify(call: &Call<'_>, args: Modify) -> Result<Value, Failure> {
     let user = accounts
         .user(&args.name)?
         .ok_or_else(|| absent(&args.name))?;
-    inside(range, user.uid, &args.name)?;
+    call.ours(range, &user, &args.name)?;
     let mut argv: Vec<&str> = Vec::new();
     if let Some(shell) = &args.shell {
         argv.extend(["--shell", shell.as_str()]);
@@ -316,21 +455,70 @@ pub(super) fn get(call: &Call<'_>, args: Get) -> Result<Value, Failure> {
         .accounts()
         .user(&args.name)?
         .ok_or_else(|| absent(&args.name))?;
-    inside(range, user.uid, &args.name)?;
+    call.ours(range, &user, &args.name)?;
     Ok(describe_fields(&user))
 }
 
 pub(super) fn list(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
-    let prefix = call.user_prefix()?;
-    let range = call.uid_range()?;
+    let listing = call.listing()?;
     let users: Vec<Value> = call
         .accounts()
         .users()?
         .iter()
-        .filter(|user| user.name.starts_with(prefix) && range.contains(user.uid))
+        .filter(|user| listing.admits_user(user))
         .map(describe_fields)
         .collect();
     Ok(json!({ "users": users }))
+}
+
+pub(super) fn check(call: &Call<'_>, args: Check) -> Result<Value, Failure> {
+    let range = call.uid_range()?;
+    let valid = call.valid_name(&args.name)?;
+    let reserved = valid && call.bare() && call.reserved(&args.name).is_some();
+    if !valid || reserved {
+        return Ok(json!({
+            "name": args.name,
+            "valid": valid,
+            "reserved": reserved,
+            "account": null,
+            "homes": [],
+            "available": false,
+        }));
+    }
+    let accounts = call.accounts();
+    let account = match accounts.user(&args.name)? {
+        Some(user) if call.ours(range, &user, &args.name).is_ok() => "ours",
+        Some(_) => "foreign",
+        None => match accounts.group(&args.name)? {
+            Some(group) if !range.contains(group.gid) => "foreign",
+            _ => "free",
+        },
+    };
+    let mut homes = Vec::new();
+    let mut homes_free = true;
+    for root in &call.naming.home_roots {
+        let dir = call.root_dir(root)?;
+        let free = Root::open(&dir)?.free(&args.name)?;
+        homes_free &= free;
+        homes.push(json!({
+            "root": root,
+            "path": dir.join(&args.name).display().to_string(),
+            "free": free,
+        }));
+    }
+    let available = match account {
+        "ours" => true,
+        "free" => homes_free,
+        _ => false,
+    };
+    Ok(json!({
+        "name": args.name,
+        "valid": true,
+        "reserved": false,
+        "account": account,
+        "homes": homes,
+        "available": available,
+    }))
 }
 
 fn describe(user: &User, created: bool) -> Value {

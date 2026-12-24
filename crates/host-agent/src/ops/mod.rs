@@ -5,7 +5,9 @@ mod files;
 mod fs;
 mod group;
 mod home;
+mod homedir;
 mod mariadb;
+mod names;
 mod pkg;
 pub(crate) mod plugin;
 mod quota;
@@ -21,11 +23,11 @@ use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::accounts::Accounts;
+use crate::accounts::{Accounts, User};
 use crate::agent::AgentError;
-use crate::policy::{Policy, Product, UidRange};
+use crate::policy::{Naming, Policy, Product, UidRange};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
 
 pub use extension::{Operation, OperationCall, Template};
@@ -35,6 +37,8 @@ const OP_USER_DELETE: &str = "host.user.delete";
 const OP_USER_GET: &str = "host.user.get";
 const OP_USER_LIST: &str = "host.user.list";
 const OP_USER_MODIFY: &str = "host.user.modify";
+const OP_USER_CHECK: &str = "host.user.check";
+const OP_POLICY_GET: &str = "host.policy.get";
 const OP_GROUP_CREATE: &str = "host.group.create";
 const OP_GROUP_DELETE: &str = "host.group.delete";
 const OP_GROUP_GET: &str = "host.group.get";
@@ -89,7 +93,32 @@ struct Call<'a> {
     templates: &'a Path,
     compiled: &'a BTreeMap<String, Template>,
     product: &'a Product,
+    naming: &'a Naming,
     product_id: &'a str,
+}
+
+struct Listing<'c> {
+    call: &'c Call<'c>,
+    prefix: Option<&'c str>,
+    range: UidRange,
+}
+
+impl Listing<'_> {
+    fn admits(&self, name: &str, ids: &[u32]) -> bool {
+        let named = match self.prefix {
+            Some(prefix) => name.starts_with(prefix),
+            None => self.call.bare_name(name).is_ok(),
+        };
+        named && ids.iter().all(|id| self.range.contains(*id))
+    }
+
+    fn admits_user(&self, user: &User) -> bool {
+        if self.prefix.is_some() {
+            self.admits(&user.name, &[user.uid])
+        } else {
+            self.admits(&user.name, &[user.uid, user.gid])
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -164,18 +193,22 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         return plugin::account(context, parse(&request.args)?);
     }
-    let product = context.policy.product(&request.product).ok_or_else(|| {
-        Failure::policy(format!(
+    let (Some(product), Some(naming)) = (
+        context.policy.product(&request.product),
+        context.policy.naming(&request.product),
+    ) else {
+        return Err(Failure::policy(format!(
             "the product {} has no section in the policy",
             request.product
-        ))
-    })?;
+        )));
+    };
     let call = Call {
         policy: &context.policy,
         admitted: context.admitted,
         templates: &context.templates,
         compiled: &context.compiled,
         product,
+        naming,
         product_id: &request.product,
     };
     let _serial = context
@@ -196,6 +229,8 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         OP_USER_GET => user::get(&call, parse(args)?),
         OP_USER_LIST => user::list(&call, parse::<Empty>(args).map(drop)?),
         OP_USER_MODIFY => user::modify(&call, parse(args)?),
+        OP_USER_CHECK => user::check(&call, parse(args)?),
+        OP_POLICY_GET => policy_get(&call, parse::<Empty>(args).map(drop)?),
         OP_GROUP_CREATE => group::create(&call, parse(args)?),
         OP_GROUP_DELETE => group::delete(&call, parse(args)?),
         OP_GROUP_GET => group::get(&call, parse(args)?),
@@ -240,6 +275,18 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
     }
 }
 
+fn policy_get(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
+    Ok(json!({
+        "names": call.naming.names.as_str(),
+        "user_prefix": call.product.user_prefix,
+        "uid_range": call
+            .policy
+            .uid_range()
+            .map(|range| json!({ "from": range.from, "to": range.to })),
+        "home_roots": call.naming.home_roots,
+    }))
+}
+
 fn parse<T: DeserializeOwned>(value: &Value) -> Result<T, Failure> {
     let value = if value.is_null() {
         Value::Object(Default::default())
@@ -278,7 +325,14 @@ impl Call<'_> {
         })
     }
 
+    fn bare(&self) -> bool {
+        self.naming.bare()
+    }
+
     fn account_name(&self, name: &str) -> Result<(), Failure> {
+        if self.bare() {
+            return self.bare_name(name);
+        }
         let prefix = self.user_prefix()?;
         if valid_account_name(name, prefix) {
             Ok(())
@@ -287,6 +341,67 @@ impl Call<'_> {
                 "the name {name} is not an account name under the prefix {prefix}"
             )))
         }
+    }
+
+    fn bare_name(&self, name: &str) -> Result<(), Failure> {
+        if !names::bare(name) {
+            return Err(Failure::policy(format!(
+                "the name {name} is not an account name: a lowercase letter, then at most {} lowercase letters, digits, _ or -",
+                names::BARE_NAME_LIMIT - 1
+            )));
+        }
+        match self.reserved(name) {
+            Some(reason) => Err(Failure::policy(format!(
+                "the account name is reserved: {reason}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    fn reserved(&self, name: &str) -> Option<String> {
+        names::reserved(self.policy, self.product_id, name)
+    }
+
+    fn valid_name(&self, name: &str) -> Result<bool, Failure> {
+        if self.bare() {
+            Ok(names::bare(name))
+        } else {
+            Ok(valid_account_name(name, self.user_prefix()?))
+        }
+    }
+
+    fn ours(&self, range: UidRange, user: &User, name: &str) -> Result<(), Failure> {
+        user::inside(range, user.uid, name)?;
+        if self.bare() {
+            user::inside(range, user.gid, name)?;
+        }
+        Ok(())
+    }
+
+    fn listing(&self) -> Result<Listing<'_>, Failure> {
+        let prefix = if self.bare() {
+            None
+        } else {
+            Some(self.user_prefix()?)
+        };
+        Ok(Listing {
+            call: self,
+            prefix,
+            range: self.uid_range()?,
+        })
+    }
+
+    fn home_of_account(&self, root: &Path, name: &str) -> Result<bool, Failure> {
+        if self.bare_name(name).is_err() {
+            return Ok(false);
+        }
+        let range = self.uid_range()?;
+        Ok(self.accounts().user(name)?.is_some_and(|user| {
+            user.name == name
+                && range.contains(user.uid)
+                && range.contains(user.gid)
+                && Path::new(&user.home) == root.join(name)
+        }))
     }
 
     fn names_accounts(&self, root: &str) -> bool {
@@ -302,6 +417,9 @@ impl Call<'_> {
     }
 
     fn resolve(&self, dest: &Dest) -> Result<PathBuf, Failure> {
+        if self.bare() {
+            return self.resolve_bare(dest);
+        }
         let prefix = self.file_prefix(&dest.root)?;
         let root = self.policy.root(&dest.root).ok_or_else(|| {
             Failure::policy(format!("{} is not a file root of the policy", dest.root))
@@ -324,6 +442,33 @@ impl Call<'_> {
                 root.display()
             ))
         })?;
+        plain_target(&canonical, &dest.name)
+    }
+
+    fn resolve_bare(&self, dest: &Dest) -> Result<PathBuf, Failure> {
+        let canonical = self.root_dir(&dest.root)?;
+        if self.names_accounts(&dest.root) {
+            self.bare_name(&dest.name)?;
+        } else if !self.naming.is_home_root(&dest.root) {
+            let prefix = self.drop_in_prefix()?;
+            if !valid_file_name(&dest.name, prefix) {
+                return Err(Failure::policy(format!(
+                    "the name {} is not a file name under the prefix {prefix}",
+                    dest.name
+                )));
+            }
+        } else if !self
+            .product
+            .drop_in_prefix
+            .as_deref()
+            .is_some_and(|prefix| valid_file_name(&dest.name, prefix))
+            && !self.home_of_account(&canonical, &dest.name)?
+        {
+            return Err(Failure::policy(format!(
+                "the name {} in the home root {} is neither under the prefix of the product nor the home of one of its accounts",
+                dest.name, dest.root
+            )));
+        }
         plain_target(&canonical, &dest.name)
     }
 

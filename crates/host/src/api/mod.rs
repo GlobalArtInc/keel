@@ -10,7 +10,10 @@ use crate::frame::{ERROR_ARGS, ERROR_FRAME, failure};
 
 const INSTALLATION: &str = "keel";
 
-pub use accounts::{Created, Group, Groups, User, Users};
+pub use accounts::{
+    AccountState, Created, Group, Groups, HomeCheck, HostPolicy, IdRange, NameMode, User,
+    UserCheck, Users,
+};
 pub use files::{Attributes, Dest, Entry, FileContent, Files, Template};
 pub use system::{
     Cron, CronJob, Limits, PackageChange, PackageChanges, Packages, Quota, QuotaReport,
@@ -107,6 +110,10 @@ impl Host<'_> {
 
     pub fn template(&self, id: &str) -> Template<'_> {
         Template::new(self, id)
+    }
+
+    pub async fn policy(&self) -> Result<HostPolicy> {
+        self.call("host.policy.get", json!({})).await
     }
 
     pub async fn exec(&self, name: &str) -> Result<String> {

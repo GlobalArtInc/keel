@@ -81,20 +81,8 @@ impl Site {
     }
 
     fn start_for(prefix: &str, admitted: u32) -> Self {
-        capture_journal();
-        let dir = tempfile::tempdir().expect("a temporary directory");
+        let dir = Self::tree();
         let root = dir.path();
-        for sub in [
-            "zones",
-            "www",
-            "accounts",
-            "transfer",
-            "bin",
-            "templates/bind",
-        ] {
-            fs::create_dir_all(root.join(sub)).expect("the tree");
-        }
-        fs::write(root.join("templates/bind/zone.j2"), ZONE_TEMPLATE).expect("the template");
         let uid = own_uid();
         let gid = fs::metadata(root).expect("metadata").gid();
         fs::write(
@@ -109,12 +97,65 @@ impl Site {
             format!("root:x:0:\nbind:x:110:\ntester:x:{gid}:\n"),
         )
         .expect("group");
-        fs::write(root.join("shells"), "# login shells\n/bin/sh\n/bin/bash\n").expect("shells");
-        write_stubs(root);
         let policy = format!(
             "policy:\n  uid_range: {{ from: 4000000000, to: 4000000003 }}\n  file_roots: {{ zones: {root}/zones, www: {root}/www, accounts: {root}/accounts, transfer: {root}/transfer }}\n  services: [named, php*-fpm]\n  checks: {{ named.check: [\"{root}/bin/named-checkconf\", \"-z\"] }}\n  exec_allow: [certbot]\n  products:\n    dns: {{ drop_in_prefix: keel-dns- }}\n    panel: {{ user_prefix: hp_, drop_in_prefix: keel-panel-, account_roots: [accounts] }}\n  tools:\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    useradd: {root}/bin/useradd\n    userdel: {root}/bin/userdel\n    usermod: {root}/bin/usermod\n    groupadd: {root}/bin/groupadd\n    groupdel: {root}/bin/groupdel\n    shells: {root}/shells\n    keel: {root}/bin/keel\n",
             root = root.display()
         );
+        Self::launch(dir, &policy, prefix, admitted)
+    }
+
+    fn start_bare(prefix: &str, ids: &Ids) -> Self {
+        Self::start_bare_with(prefix, ids, "")
+    }
+
+    fn start_bare_with(prefix: &str, ids: &Ids, panel: &str) -> Self {
+        let dir = Self::tree();
+        let root = dir.path();
+        fs::create_dir(root.join("cron")).expect("the cron directory");
+        fs::write(
+            root.join("passwd"),
+            format!(
+                "root:x:0:0:root:/root:/bin/sh\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nkeel:x:990:990::/var/lib/keel:/usr/sbin/nologin\n{}",
+                ids.filler
+            ),
+        )
+        .expect("passwd");
+        fs::write(
+            root.join("group"),
+            format!("root:x:0:\nwww-data:x:33:\n{}", ids.group),
+        )
+        .expect("group");
+        let policy = format!(
+            "policy:\n  uid_range: {{ from: {from}, to: {to} }}\n  file_roots: {{ zones: {root}/zones, www: {root}/www, accounts: {root}/accounts, transfer: {root}/transfer }}\n  exec_allow: [certbot]\n  plugins: {{ root: {root}/plugins, user_prefix: kp_ }}\n  products:\n    dns: {{ drop_in_prefix: keel-dns- }}\n    panel: {{ user_prefix: hp_, names: bare, home_roots: [www], drop_in_prefix: keel-panel-, account_roots: [accounts]{panel} }}\n  tools:\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    useradd: {root}/bin/useradd\n    userdel: {root}/bin/userdel\n    usermod: {root}/bin/usermod\n    groupadd: {root}/bin/groupadd\n    groupdel: {root}/bin/groupdel\n    shells: {root}/shells\n    cron_dir: {root}/cron\n    keel: {root}/bin/keel\n",
+            from = ids.from,
+            to = ids.to,
+            root = root.display()
+        );
+        Self::launch(dir, &policy, prefix, own_uid())
+    }
+
+    fn tree() -> tempfile::TempDir {
+        capture_journal();
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root = dir.path();
+        for sub in [
+            "zones",
+            "www",
+            "accounts",
+            "transfer",
+            "bin",
+            "templates/bind",
+        ] {
+            fs::create_dir_all(root.join(sub)).expect("the tree");
+        }
+        fs::write(root.join("templates/bind/zone.j2"), ZONE_TEMPLATE).expect("the template");
+        fs::write(root.join("shells"), "# login shells\n/bin/sh\n/bin/bash\n").expect("shells");
+        write_stubs(root);
+        dir
+    }
+
+    fn launch(dir: tempfile::TempDir, policy: &str, prefix: &str, admitted: u32) -> Self {
+        let root = dir.path();
         fs::write(root.join("agent.yaml"), policy).expect("the policy");
         let policy = Policy::load(&root.join("agent.yaml")).expect("the policy parses");
         let socket = root.join("run/agent.sock");
@@ -269,6 +310,116 @@ fn own_uid() -> u32 {
         let dir = tempfile::tempdir().expect("a temporary directory");
         fs::metadata(dir.path()).expect("metadata").uid()
     })
+}
+
+fn own_gid() -> u32 {
+    static GID: OnceLock<u32> = OnceLock::new();
+    *GID.get_or_init(|| {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        fs::metadata(dir.path()).expect("metadata").gid()
+    })
+}
+
+struct Ids {
+    from: u32,
+    to: u32,
+    uid: u32,
+    gid: u32,
+    group: String,
+    filler: String,
+    outside: u32,
+}
+
+fn ids(account: &str) -> Ids {
+    let (uid, gid) = (own_uid(), own_gid());
+    if uid == 0 {
+        return Ids {
+            from: 4_000_000_000,
+            to: 4_000_000_009,
+            uid: 4_000_000_000,
+            gid: 4_000_000_000,
+            group: String::new(),
+            filler: String::new(),
+            outside: 3_999_999_000,
+        };
+    }
+    let (from, to) = (uid.min(gid), uid.max(gid) + 3);
+    let group = if gid == uid {
+        String::new()
+    } else {
+        format!("{account}:x:{gid}:\n")
+    };
+    let filler = (from..uid)
+        .filter(|id| ![0, 33, 990, gid].contains(id))
+        .map(|id| format!("keel-fill{id}:x:{id}:{id}::/nonexistent:/usr/sbin/nologin\n"))
+        .collect();
+    Ids {
+        from,
+        to,
+        uid,
+        gid,
+        group,
+        filler,
+        outside: to + 1000,
+    }
+}
+
+fn apart_ids() -> Ids {
+    let from = if own_uid() == 0 {
+        4_000_000_000
+    } else {
+        own_uid()
+    };
+    Ids {
+        from,
+        to: from + 3,
+        uid: from,
+        gid: from,
+        group: String::new(),
+        filler: String::new(),
+        outside: from + 1000,
+    }
+}
+
+fn own_group_outside(ids: &Ids) -> Option<u32> {
+    let output = std::process::Command::new("id")
+        .arg("-G")
+        .output()
+        .expect("id -G runs");
+    assert!(output.status.success(), "id -G fails");
+    String::from_utf8(output.stdout)
+        .expect("id -G prints text")
+        .split_whitespace()
+        .map(|gid| gid.parse::<u32>().expect("id -G prints numbers"))
+        .find(|gid| !(ids.from..=ids.to).contains(gid))
+}
+
+impl Site {
+    fn set_group(&self, lines: &str) {
+        fs::write(
+            self.root().join("group"),
+            format!("root:x:0:\nwww-data:x:33:\n{lines}"),
+        )
+        .expect("group");
+    }
+
+    fn add_accounts(&self, accounts: &[(&str, u32, u32, &str)]) {
+        let mut passwd = self.passwd();
+        let mut group = self.group();
+        for (name, uid, gid, home) in accounts {
+            passwd.push_str(&format!("{name}:x:{uid}:{gid}::{home}:/bin/sh\n"));
+            group.push_str(&format!("{name}:x:{gid}:\n"));
+        }
+        fs::write(self.root().join("passwd"), passwd).expect("passwd");
+        fs::write(self.root().join("group"), group).expect("group");
+    }
+
+    fn www(&self) -> PathBuf {
+        self.root()
+            .join("www")
+            .canonicalize()
+            .expect("the home root")
+    }
 }
 
 fn stub(root: &Path, name: &str, body: &str) {
@@ -1837,5 +1988,404 @@ fn a_home_operation_runs_the_worker_as_the_account_and_never_leaves_its_home() {
             .expect("outside")
             .next()
             .is_none()
+    );
+}
+
+fn account_operations(name: &str) -> Vec<(&'static str, Value)> {
+    let limits = json!({ "soft": 0, "hard": 0 });
+    vec![
+        (
+            "host.user.create",
+            json!({ "name": name, "home": { "root": "www", "name": name } }),
+        ),
+        ("host.user.create", json!({ "name": name })),
+        ("host.user.modify", json!({ "name": name, "locked": true })),
+        (
+            "host.user.delete",
+            json!({ "name": name, "remove_home": true }),
+        ),
+        ("host.user.get", json!({ "name": name })),
+        ("host.home.list", json!({ "user": name, "path": "" })),
+        (
+            "host.quota.set",
+            json!({ "user": name, "root": "www", "blocks": limits, "inodes": limits }),
+        ),
+        (
+            "host.cron.write",
+            json!({ "name": "keel-panel-job", "jobs": [{ "schedule": "@daily", "user": name, "exec": "certbot" }] }),
+        ),
+    ]
+}
+
+#[test]
+fn bare_names_refuse_reserved_names_and_foreign_accounts_on_every_account_operation() {
+    let ids = ids("alice");
+    let mut site = Site::start_bare("bare-refused", &ids);
+    site.add_accounts(&[
+        ("kp_acme", ids.to, ids.to, "/nonexistent"),
+        ("sam", ids.outside, ids.outside, "/home/sam"),
+    ]);
+    for name in ["root", "www-data", "keel", "kp_acme", "../x", "sam"] {
+        for (op, args) in account_operations(name) {
+            let answer = site.call(op, "panel", args);
+            let detail = refused(&answer, "host.error.policy");
+            assert!(!detail.is_empty(), "{op} {name}");
+        }
+        for op in ["host.group.create", "host.group.delete"] {
+            refused(
+                &site.call(op, "panel", json!({ "name": name })),
+                "host.error.policy",
+            );
+        }
+    }
+    let detail = refused(
+        &site.call("host.user.get", "panel", json!({ "name": "kp_acme" })),
+        "host.error.policy",
+    );
+    assert!(detail.contains("plugin"), "{detail}");
+    assert!(site.calls().is_empty(), "{:?}", site.calls());
+    assert!(
+        fs::read_dir(site.root().join("cron"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    assert!(
+        fs::read_dir(site.root().join("www"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    let listed = site.call("host.user.list", "panel", json!({}));
+    assert_eq!(listed["data"]["users"], json!([]), "{listed}");
+}
+
+#[test]
+fn a_bare_account_needs_both_its_uid_and_its_gid_inside_the_range() {
+    let ids = ids("alice");
+    let mut site = Site::start_bare("bare-ids", &ids);
+    let www = site.www();
+    site.add_accounts(&[
+        (
+            "mixa",
+            ids.to,
+            ids.outside,
+            &www.join("mixa").display().to_string(),
+        ),
+        (
+            "mixb",
+            ids.outside,
+            ids.to - 1,
+            &www.join("mixb").display().to_string(),
+        ),
+    ]);
+    for name in ["mixa", "mixb"] {
+        for (op, args) in account_operations(name) {
+            let detail = refused(&site.call(op, "panel", args), "host.error.policy");
+            assert!(
+                detail.contains("outside the uid_range"),
+                "{op} {name}: {detail}"
+            );
+        }
+        let checked = site.call("host.user.check", "panel", json!({ "name": name }));
+        assert_eq!(checked["data"]["account"], "foreign", "{checked}");
+        assert_eq!(checked["data"]["available"], false, "{checked}");
+    }
+    assert!(site.calls().is_empty(), "{:?}", site.calls());
+    let listed = site.call("host.user.list", "panel", json!({}));
+    assert_eq!(listed["data"]["users"], json!([]), "{listed}");
+}
+
+#[test]
+fn a_bare_home_is_refused_wherever_something_already_is_and_that_thing_stays_as_it_was() {
+    let ids = ids("alice");
+    let mut site = Site::start_bare("bare-taken", &ids);
+    let root = site.root().to_owned();
+    let www = site.www();
+    fs::create_dir(root.join("other")).unwrap();
+    fs::write(root.join("other/secret"), "theirs").unwrap();
+    fs::create_dir(www.join("html")).unwrap();
+    fs::write(www.join("html/index.html"), "site").unwrap();
+    fs::write(www.join("file"), "data").unwrap();
+    std::os::unix::fs::symlink(root.join("other"), www.join("link")).unwrap();
+    std::os::unix::fs::symlink(root.join("missing"), www.join("dangling")).unwrap();
+    let state = |name: &str| {
+        let meta = fs::symlink_metadata(www.join(name)).unwrap();
+        (meta.uid(), meta.gid(), meta.mode(), meta.len())
+    };
+    let names = ["html", "file", "link", "dangling"];
+    let before: Vec<_> = names.iter().map(|name| state(name)).collect();
+    for name in names {
+        let answer = site.call(
+            "host.user.create",
+            "panel",
+            json!({ "name": name, "home": { "root": "www", "name": name } }),
+        );
+        let detail = refused(&answer, "host.error.policy");
+        assert!(detail.contains("exists"), "{name}: {detail}");
+        let checked = site.call("host.user.check", "panel", json!({ "name": name }));
+        assert_eq!(checked["data"]["homes"][0]["free"], false, "{checked}");
+        assert_eq!(checked["data"]["available"], false, "{checked}");
+    }
+    let renamed = site.call(
+        "host.user.create",
+        "panel",
+        json!({ "name": "alice", "home": { "root": "www", "name": "keel-panel-alice" } }),
+    );
+    refused(&renamed, "host.error.policy");
+    assert!(site.calls().is_empty(), "{:?}", site.calls());
+    let after: Vec<_> = names.iter().map(|name| state(name)).collect();
+    assert_eq!(before, after);
+    assert_eq!(
+        fs::read_to_string(www.join("html/index.html")).unwrap(),
+        "site"
+    );
+    assert_eq!(fs::read_to_string(www.join("file")).unwrap(), "data");
+    assert_eq!(fs::read_link(www.join("link")).unwrap(), root.join("other"));
+    assert_eq!(
+        fs::read_to_string(root.join("other/secret")).unwrap(),
+        "theirs"
+    );
+    assert!(!root.join("missing").exists());
+    assert!(!www.join("keel-panel-alice").exists());
+}
+
+#[test]
+fn a_bare_account_gets_the_home_the_agent_made_and_a_second_create_changes_nothing() {
+    let ids = ids("alice");
+    let mut site = Site::start_bare("bare-create", &ids);
+    let www = site.www();
+    let request =
+        json!({ "name": "alice", "shell": "/bin/sh", "home": { "root": "www", "name": "alice" } });
+    site.fail_next("useradd");
+    let failed = site.call("host.user.create", "panel", request.clone());
+    assert!(refused(&failed, "host.error.exec_failed").contains("cannot lock"));
+    assert!(!www.join("alice").exists());
+    assert!(!site.passwd().contains("alice:"));
+    assert_eq!(site.group().contains("alice:"), !ids.group.is_empty());
+    let created = site.call("host.user.create", "panel", request.clone());
+    let home = www.join("alice").display().to_string();
+    assert_eq!(
+        created["data"],
+        json!({ "name": "alice", "uid": ids.uid, "gid": ids.gid, "home": home, "shell": "/bin/sh", "created": true }),
+        "{created}"
+    );
+    assert_eq!(
+        site.calls().last().unwrap(),
+        &format!(
+            "useradd --uid {} --gid {} --shell /bin/sh --home-dir {home} --no-create-home alice",
+            ids.uid, ids.gid
+        )
+    );
+    let meta = fs::symlink_metadata(www.join("alice")).unwrap();
+    assert!(meta.is_dir());
+    assert_eq!(
+        (meta.uid(), meta.gid(), meta.mode() & 0o7777),
+        (ids.uid, ids.gid, 0o700)
+    );
+    let calls = site.calls().len();
+    let again = site.call("host.user.create", "panel", request);
+    assert_eq!(again["data"]["created"], false, "{again}");
+    assert_eq!(again["data"]["uid"], ids.uid);
+    assert_eq!(site.calls().len(), calls);
+
+    let ours = site.call("host.user.check", "panel", json!({ "name": "alice" }));
+    assert_eq!(
+        ours["data"],
+        json!({ "name": "alice", "valid": true, "reserved": false, "account": "ours", "homes": [{ "root": "www", "path": home, "free": false }], "available": true })
+    );
+    let free = site.call("host.user.check", "panel", json!({ "name": "bob" }));
+    assert_eq!(free["data"]["account"], "free", "{free}");
+    assert_eq!(free["data"]["homes"][0]["free"], true, "{free}");
+    assert_eq!(free["data"]["available"], true, "{free}");
+    let reserved = site.call("host.user.check", "panel", json!({ "name": "root" }));
+    assert_eq!(
+        reserved["data"],
+        json!({ "name": "root", "valid": true, "reserved": true, "account": null, "homes": [], "available": false })
+    );
+    let invalid = site.call("host.user.check", "panel", json!({ "name": "../x" }));
+    assert_eq!(invalid["data"]["valid"], false, "{invalid}");
+    assert_eq!(site.calls().len(), calls);
+
+    let policy = site.call("host.policy.get", "panel", json!({}));
+    assert_eq!(
+        policy["data"],
+        json!({ "names": "bare", "user_prefix": "hp_", "uid_range": { "from": ids.from, "to": ids.to }, "home_roots": ["www"] })
+    );
+    let dns = site.call("host.policy.get", "dns", json!({}));
+    assert_eq!(dns["data"]["names"], "strict", "{dns}");
+    assert_eq!(dns["data"]["user_prefix"], Value::Null, "{dns}");
+}
+
+#[test]
+fn a_home_group_is_refused_unknown_inside_the_range_or_listing_the_account_before_anything_is_made()
+{
+    let ids = apart_ids();
+    let mut site = Site::start_bare_with("bare-group-refused", &ids, ", home_group: web");
+    let www = site.www();
+    let request = json!({ "name": "alice", "home": { "root": "www", "name": "alice" } });
+    let cases = [
+        (String::new(), "is not a group of this host"),
+        (format!("web:x:{}:\n", ids.to), "inside the uid_range"),
+        (format!("web:x:{}:sam,alice\n", ids.outside), "lists alice"),
+    ];
+    for (lines, reason) in cases {
+        site.set_group(&lines);
+        let answer = site.call("host.user.create", "panel", request.clone());
+        let detail = refused(&answer, "host.error.policy");
+        assert!(detail.contains(reason), "{reason}: {detail}");
+        assert!(!www.join("alice").exists(), "{reason}");
+        assert!(!site.passwd().contains("alice:"), "{reason}");
+        assert!(site.calls().is_empty(), "{reason}: {:?}", site.calls());
+    }
+}
+
+#[test]
+fn a_served_home_belongs_to_its_account_and_lets_only_the_home_group_search_it() {
+    let ids = apart_ids();
+    let Some(server) = own_group_outside(&ids) else {
+        eprintln!(
+            "skipped: fchown to a home group needs root or a group of this user outside {}..{}",
+            ids.from, ids.to
+        );
+        return;
+    };
+    let mut site = Site::start_bare_with("bare-group-served", &ids, ", home_group: web");
+    let www = site.www();
+    site.set_group(&format!("web:x:{server}:\n"));
+    let created = site.call(
+        "host.user.create",
+        "panel",
+        json!({ "name": "alice", "home": { "root": "www", "name": "alice" } }),
+    );
+    assert_eq!(created["data"]["created"], true, "{created}");
+    assert_eq!(created["data"]["gid"], ids.gid, "{created}");
+    let home = www.join("alice");
+    assert_eq!(
+        site.calls().last().unwrap(),
+        &format!(
+            "useradd --uid {} --gid {} --shell /usr/sbin/nologin --home-dir {} --no-create-home alice",
+            ids.uid,
+            ids.gid,
+            home.display()
+        )
+    );
+    assert!(site.group().contains(&format!("\nweb:x:{server}:\n")));
+    let meta = fs::symlink_metadata(&home).unwrap();
+    assert_eq!(
+        (meta.uid(), meta.gid(), meta.mode() & 0o7777),
+        (ids.uid, server, 0o710)
+    );
+}
+
+#[test]
+fn a_bare_delete_leaves_a_home_that_its_account_does_not_own() {
+    let ids = ids("alice");
+    let mut site = Site::start_bare("bare-delete", &ids);
+    let www = site.www();
+    fs::create_dir(www.join("dave")).unwrap();
+    fs::write(www.join("dave/kept"), "x").unwrap();
+    site.add_accounts(&[
+        (
+            "dave",
+            ids.to,
+            ids.to,
+            &www.join("dave").display().to_string(),
+        ),
+        ("erin", ids.to - 1, ids.to - 1, "/nonexistent"),
+    ]);
+    for name in ["dave", "erin"] {
+        let removed = site.call(
+            "host.user.delete",
+            "panel",
+            json!({ "name": name, "remove_home": true }),
+        );
+        assert_eq!(
+            removed["data"],
+            json!({ "removed": true, "home_removed": false }),
+            "{removed}"
+        );
+        assert!(!site.passwd().contains(&format!("{name}:")));
+    }
+    assert_eq!(
+        site.calls(),
+        [
+            "userdel dave",
+            "groupdel dave",
+            "userdel erin",
+            "groupdel erin"
+        ]
+    );
+    assert_eq!(fs::read_to_string(www.join("dave/kept")).unwrap(), "x");
+}
+
+#[test]
+fn an_old_home_and_the_home_of_a_bare_account_stay_reachable_by_the_file_operations() {
+    let ids = ids("alice");
+    let mut site = Site::start_bare("bare-files", &ids);
+    let www = site.www();
+    for dir in ["keel-panel-old/site", "frank", "gina", "html"] {
+        fs::create_dir_all(www.join(dir)).unwrap();
+    }
+    site.add_accounts(&[
+        (
+            "hp_old",
+            ids.to,
+            ids.to,
+            &www.join("keel-panel-old").display().to_string(),
+        ),
+        (
+            "frank",
+            ids.to - 1,
+            ids.to - 1,
+            &www.join("frank").display().to_string(),
+        ),
+        ("gina", ids.to - 2, ids.to - 2, "/home/gina"),
+    ]);
+    let listed = site.call("host.fs.list", "panel", json!({ "root": "www" }));
+    let names: Vec<&str> = listed["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["frank", "keel-panel-old"], "{listed}");
+    for name in ["frank", "keel-panel-old"] {
+        let made = site.call(
+            "host.fs.mkdir",
+            "panel",
+            json!({ "dest": { "root": "www", "name": name } }),
+        );
+        assert_eq!(made["data"], json!({ "created": false }), "{name}: {made}");
+    }
+    for name in ["gina", "html", "kp_x", "../x"] {
+        refused(
+            &site.call(
+                "host.fs.mkdir",
+                "panel",
+                json!({ "dest": { "root": "www", "name": name } }),
+            ),
+            "host.error.policy",
+        );
+    }
+    let home = site.call(
+        "host.home.list",
+        "panel",
+        json!({ "user": "hp_old", "path": "site" }),
+    );
+    assert_eq!(home["data"]["entries"], json!([]), "{home}");
+    let written = site.call(
+        "host.fs.write",
+        "panel",
+        json!({ "dest": { "root": "accounts", "name": "frank" }, "content": "x\n" }),
+    );
+    assert_eq!(written["data"]["changed"], true, "{written}");
+    refused(
+        &site.call(
+            "host.fs.write",
+            "panel",
+            json!({ "dest": { "root": "accounts", "name": "root" }, "content": "x\n" }),
+        ),
+        "host.error.policy",
     );
 }

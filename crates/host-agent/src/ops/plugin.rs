@@ -19,7 +19,7 @@ use super::home::{AGENT_EXEC, text};
 use super::user::{self, Create, inside};
 use super::{Call, Context, parse, valid_account_name};
 use crate::accounts::{Accounts, User};
-use crate::policy::{Plugins, Product, tool};
+use crate::policy::{Naming, Plugins, Product, tool};
 use crate::process;
 use crate::protocol::{ERROR_EXEC_FAILED, ERROR_NOT_FOUND, Failure, Request};
 
@@ -107,12 +107,14 @@ pub(super) fn account(context: &Context, args: Account) -> Result<Value, Failure
         user_prefix: Some(plugins.user_prefix.clone()),
         ..Product::default()
     };
+    let naming = Naming::default();
     let call = Call {
         policy: &context.policy,
         admitted: context.admitted,
         templates: &context.templates,
         compiled: &context.compiled,
         product: &product,
+        naming: &naming,
         product_id: SECTION,
     };
     user::create(&call, Create::plain(name))

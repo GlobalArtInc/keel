@@ -6,7 +6,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::files::{Previous, place};
-use super::user::inside;
 use super::{Call, plain_target, valid_file_name};
 use crate::protocol::Failure;
 
@@ -131,7 +130,7 @@ fn runs_as(call: &Call<'_>, name: &str) -> Result<(), Failure> {
         return Ok(());
     }
     call.account_name(name)?;
-    inside(call.uid_range()?, user.uid, name)
+    call.ours(call.uid_range()?, &user, name)
 }
 
 fn schedule(text: &str) -> Result<String, Failure> {

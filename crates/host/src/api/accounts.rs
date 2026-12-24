@@ -28,6 +28,56 @@ pub struct Created<T> {
     pub created: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(crate = "keel_sdk::serde", rename_all = "lowercase")]
+pub enum NameMode {
+    Strict,
+    Bare,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(crate = "keel_sdk::serde")]
+pub struct IdRange {
+    pub from: u32,
+    pub to: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(crate = "keel_sdk::serde")]
+pub struct HostPolicy {
+    pub names: NameMode,
+    pub user_prefix: Option<String>,
+    pub uid_range: Option<IdRange>,
+    pub home_roots: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(crate = "keel_sdk::serde", rename_all = "lowercase")]
+pub enum AccountState {
+    Free,
+    Ours,
+    Foreign,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(crate = "keel_sdk::serde")]
+pub struct HomeCheck {
+    pub root: String,
+    pub path: String,
+    pub free: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(crate = "keel_sdk::serde")]
+pub struct UserCheck {
+    pub name: String,
+    pub valid: bool,
+    pub reserved: bool,
+    pub account: Option<AccountState>,
+    pub homes: Vec<HomeCheck>,
+    pub available: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(crate = "keel_sdk::serde")]
 struct Removed {
@@ -89,6 +139,12 @@ impl<'a> Users<'a> {
     pub async fn list(&self) -> Result<Vec<User>> {
         let answer: UserList = self.host.call("host.user.list", json!({})).await?;
         Ok(answer.users)
+    }
+
+    pub async fn check(&self, name: &str) -> Result<UserCheck> {
+        self.host
+            .call("host.user.check", json!({ "name": name }))
+            .await
     }
 
     pub async fn lock(&self, name: &str) -> Result<User> {
@@ -235,6 +291,55 @@ mod tests {
                     "host.user.modify".to_owned(),
                     json!({ "name": "hp_site", "shell": "/bin/bash" })
                 ),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_policy_and_the_check_of_a_name_are_read_from_the_agent() {
+        let recorder = Recorder::answering(vec![
+            json!({ "names": "bare", "user_prefix": "hp_", "uid_range": { "from": 100000, "to": 165535 }, "home_roots": ["www"] }),
+            json!({ "names": "strict", "user_prefix": null, "uid_range": null, "home_roots": [] }),
+            json!({ "name": "alice", "valid": true, "reserved": false, "account": "free", "homes": [{ "root": "www", "path": "/var/www/alice", "free": true }], "available": true }),
+            json!({ "name": "root", "valid": true, "reserved": true, "account": null, "homes": [], "available": false }),
+        ]);
+        let executor: &dyn HostExecutor = &recorder;
+        let host = executor.on(origin());
+        assert_eq!(
+            host.policy().await.unwrap(),
+            HostPolicy {
+                names: NameMode::Bare,
+                user_prefix: Some("hp_".to_owned()),
+                uid_range: Some(IdRange {
+                    from: 100000,
+                    to: 165535
+                }),
+                home_roots: vec!["www".to_owned()],
+            }
+        );
+        let strict = host.policy().await.unwrap();
+        assert_eq!((strict.names, strict.uid_range), (NameMode::Strict, None));
+        let free = host.users().check("alice").await.unwrap();
+        assert_eq!(free.account, Some(AccountState::Free));
+        assert_eq!(
+            free.homes,
+            [HomeCheck {
+                root: "www".to_owned(),
+                path: "/var/www/alice".to_owned(),
+                free: true
+            }]
+        );
+        assert!(free.available);
+        let reserved = host.users().check("root").await.unwrap();
+        assert!(reserved.reserved && !reserved.available);
+        assert_eq!(reserved.account, None);
+        assert_eq!(
+            recorder.calls(),
+            [
+                ("host.policy.get".to_owned(), json!({})),
+                ("host.policy.get".to_owned(), json!({})),
+                ("host.user.check".to_owned(), json!({ "name": "alice" })),
+                ("host.user.check".to_owned(), json!({ "name": "root" })),
             ]
         );
     }

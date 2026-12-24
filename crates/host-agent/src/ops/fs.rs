@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::Path;
 
 use nix::fcntl::OFlag;
 use nix::unistd::geteuid;
@@ -8,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::files::{Kind, Placement, Previous, place, settle};
-use super::{Call, Dest, seal};
+use super::{Call, Dest, seal, valid_file_name};
 use crate::protocol::{ERROR_IO, ERROR_NOT_FOUND, Failure};
 
 #[derive(Debug, Deserialize)]
@@ -167,14 +169,57 @@ pub(super) fn mkdir(call: &Call<'_>, args: Mkdir) -> Result<Value, Failure> {
     Ok(json!({ "created": true }))
 }
 
+enum Shown<'a> {
+    Prefixed(&'a str),
+    Accounts,
+    Homes(Option<&'a str>, BTreeSet<String>),
+}
+
+impl Shown<'_> {
+    fn bare<'a>(call: &'a Call<'_>, root: &str, dir: &Path) -> Result<Shown<'a>, Failure> {
+        if call.names_accounts(root) {
+            return Ok(Shown::Accounts);
+        }
+        if !call.naming.is_home_root(root) {
+            return call.drop_in_prefix().map(Shown::Prefixed);
+        }
+        let listing = call.listing()?;
+        let homes = call
+            .accounts()
+            .users()?
+            .into_iter()
+            .filter(|user| {
+                listing.admits_user(user) && Path::new(&user.home) == dir.join(&user.name)
+            })
+            .map(|user| user.name)
+            .collect();
+        Ok(Shown::Homes(call.product.drop_in_prefix.as_deref(), homes))
+    }
+
+    fn admits(&self, call: &Call<'_>, name: &str) -> bool {
+        match self {
+            Self::Prefixed(prefix) => name.starts_with(prefix),
+            Self::Accounts => call.bare_name(name).is_ok(),
+            Self::Homes(prefix, homes) => {
+                prefix.is_some_and(|prefix| valid_file_name(name, prefix)) || homes.contains(name)
+            }
+        }
+    }
+}
+
 pub(super) fn list(call: &Call<'_>, args: List) -> Result<Value, Failure> {
-    let prefix = call.file_prefix(&args.root)?;
-    let dir = call.root_dir(&args.root)?;
+    let (shown, dir) = if call.bare() {
+        let dir = call.root_dir(&args.root)?;
+        (Shown::bare(call, &args.root, &dir)?, dir)
+    } else {
+        let shown = Shown::Prefixed(call.file_prefix(&args.root)?);
+        (shown, call.root_dir(&args.root)?)
+    };
     let mut entries = Vec::new();
     for entry in fs::read_dir(&dir).map_err(|error| Failure::io(dir.display(), &error))? {
         let entry = entry.map_err(|error| Failure::io(dir.display(), &error))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with(prefix) {
+        if !shown.admits(call, &name) {
             continue;
         }
         let meta = fs::symlink_metadata(entry.path())

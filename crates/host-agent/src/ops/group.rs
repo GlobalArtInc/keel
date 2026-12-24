@@ -84,13 +84,12 @@ pub(super) fn get(call: &Call<'_>, args: Named) -> Result<Value, Failure> {
 }
 
 pub(super) fn list(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
-    let prefix = call.user_prefix()?;
-    let range = call.uid_range()?;
+    let listing = call.listing()?;
     let groups: Vec<Value> = call
         .accounts()
         .groups()?
         .iter()
-        .filter(|group| group.name.starts_with(prefix) && range.contains(group.gid))
+        .filter(|group| listing.admits(&group.name, &[group.gid]))
         .map(describe_fields)
         .collect();
     Ok(json!({ "groups": groups }))

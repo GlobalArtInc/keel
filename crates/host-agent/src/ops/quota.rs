@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -7,7 +8,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Call;
-use super::user::inside;
 use crate::policy::tool;
 use crate::process;
 use crate::protocol::Failure;
@@ -42,7 +42,7 @@ pub(super) fn set(call: &Call<'_>, args: Set) -> Result<Value, Failure> {
         .user(&args.user)?
         .filter(|user| user.name == args.user)
         .ok_or_else(|| Failure::policy(format!("{} is not a user of this host", args.user)))?;
-    inside(range, user.uid, &args.user)?;
+    call.ours(range, &user, &args.user)?;
     for limits in [&args.blocks, &args.inodes] {
         if limits.hard != 0 && limits.soft > limits.hard {
             return Err(Failure::args("a soft limit is above its hard limit"));
@@ -67,7 +67,7 @@ pub(super) fn set(call: &Call<'_>, args: Set) -> Result<Value, Failure> {
 }
 
 pub(super) fn list(call: &Call<'_>, args: List) -> Result<Value, Failure> {
-    let prefix = call.user_prefix()?;
+    let owned = owned(call)?;
     let filesystem = filesystem(call, &args.root)?;
     let repquota = &call.policy.tools().repquota;
     let output = process::checked(
@@ -85,10 +85,39 @@ pub(super) fn list(call: &Call<'_>, args: List) -> Result<Value, Failure> {
         .filter(|quota| {
             quota["user"]
                 .as_str()
-                .is_some_and(|user| user.starts_with(prefix))
+                .is_some_and(|user| owned.admits(user))
         })
         .collect();
     Ok(json!({ "filesystem": filesystem.display().to_string(), "quotas": quotas }))
+}
+
+enum Owned<'a> {
+    Prefixed(&'a str),
+    Named(BTreeSet<String>),
+}
+
+impl Owned<'_> {
+    fn admits(&self, user: &str) -> bool {
+        match self {
+            Self::Prefixed(prefix) => user.starts_with(prefix),
+            Self::Named(names) => names.contains(user),
+        }
+    }
+}
+
+fn owned<'a>(call: &'a Call<'_>) -> Result<Owned<'a>, Failure> {
+    if !call.bare() {
+        return call.user_prefix().map(Owned::Prefixed);
+    }
+    let listing = call.listing()?;
+    Ok(Owned::Named(
+        call.accounts()
+            .users()?
+            .into_iter()
+            .filter(|user| listing.admits_user(user))
+            .map(|user| user.name)
+            .collect(),
+    ))
 }
 
 fn filesystem(call: &Call<'_>, root: &str) -> Result<PathBuf, Failure> {

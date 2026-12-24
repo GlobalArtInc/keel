@@ -454,8 +454,8 @@ run_proof() {
   check "the pool $pool runs as $USER_NAME" grep -qxF "user = $USER_NAME" "$pool"
   check "nginx accepts the configuration" nginx -t
   check "php-fpm$php accepts the configuration" "php-fpm$php" -t
-  say "  the home $HOME_DIR has mode $(stat -c %a "$HOME_DIR"); the panel does not create the document root, so the proof writes it as $USER_NAME and lets nginx search the home"
-  chmod o+x "$HOME_DIR"
+  check "the home $HOME_DIR has mode 710 and the group www-data, so nginx searches it and other accounts do not" eval 'mode_is "$HOME_DIR" 710 && [ "$(stat -c %G "$HOME_DIR")" = www-data ]'
+  say "  the panel does not create the document root, so the proof writes it as $USER_NAME"
   runuser -u "$USER_NAME" -- /bin/sh -c "mkdir -p '$DOC_ROOT' && chmod 0755 '$DOC_ROOT' && printf '%s' '<?php echo \"keel-\" . \"panel\";' > '$DOC_ROOT/index.php' && chmod 0644 '$DOC_ROOT/index.php'"
   check "nginx serves the index.php of $DOMAIN through the pool" eventually serves_index "$DOMAIN"
   check "nginx serves it under the alias $ALIAS" serves_index "$ALIAS"

@@ -98,6 +98,20 @@ pub enum PolicyError {
     TimeoutTool(String),
     #[error("packages.allow carries {0}, which is not a package name")]
     PackageName(String),
+    #[error("the product {product} names its accounts bare, which needs a uid_range")]
+    BareWithoutRange { product: String },
+    #[error(
+        "the products {first} and {second} both name their accounts bare, and one uid_range cannot tell their accounts apart"
+    )]
+    BareTwice { first: String, second: String },
+    #[error("the product {product} names home_roots, which only names: bare admits")]
+    HomeRootsStrict { product: String },
+    #[error(
+        "the home root {root} of the product {product} is not a file root, or is one of its account roots"
+    )]
+    HomeRoot { product: String, root: String },
+    #[error("the product {product} names a home_group, which only home_roots admit")]
+    HomeGroupWithoutRoots { product: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,7 +134,7 @@ pub struct Policy {
     #[serde(default, deserialize_with = "exec_entries")]
     exec_allow: BTreeMap<String, Vec<String>>,
     #[serde(default)]
-    products: BTreeMap<String, Product>,
+    products: BTreeMap<String, Section>,
     #[serde(default)]
     plugins: Option<Plugins>,
     #[serde(default)]
@@ -213,6 +227,84 @@ pub(crate) struct Product {
     pub(crate) account_roots: Vec<String>,
     #[serde(default)]
     pub(crate) classes: BTreeMap<String, Value>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Names {
+    #[default]
+    Strict,
+    Bare,
+}
+
+impl Names {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Strict => "strict",
+            Self::Bare => "bare",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Naming {
+    pub(crate) names: Names,
+    pub(crate) home_roots: Vec<String>,
+    pub(crate) home_group: Option<String>,
+}
+
+impl Naming {
+    pub(crate) fn bare(&self) -> bool {
+        self.names == Names::Bare
+    }
+
+    pub(crate) fn is_home_root(&self, root: &str) -> bool {
+        self.home_roots.iter().any(|home| home == root)
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(from = "RawSection")]
+struct Section {
+    product: Product,
+    naming: Naming,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSection {
+    #[serde(default)]
+    user_prefix: Option<String>,
+    #[serde(default)]
+    drop_in_prefix: Option<String>,
+    #[serde(default)]
+    account_roots: Vec<String>,
+    #[serde(default)]
+    classes: BTreeMap<String, Value>,
+    #[serde(default)]
+    names: Names,
+    #[serde(default)]
+    home_roots: Vec<String>,
+    #[serde(default)]
+    home_group: Option<String>,
+}
+
+impl From<RawSection> for Section {
+    fn from(raw: RawSection) -> Self {
+        Self {
+            product: Product {
+                user_prefix: raw.user_prefix,
+                drop_in_prefix: raw.drop_in_prefix,
+                account_roots: raw.account_roots,
+                classes: raw.classes,
+            },
+            naming: Naming {
+                names: raw.names,
+                home_roots: raw.home_roots,
+                home_group: raw.home_group,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -423,7 +515,14 @@ impl Policy {
         {
             return Err(PolicyError::EmptyExecAllow);
         }
-        for (product, section) in &policy.products {
+        for (
+            product,
+            Section {
+                product: section,
+                naming,
+            },
+        ) in &policy.products
+        {
             for (prefix, value) in [
                 ("user_prefix", &section.user_prefix),
                 ("drop_in_prefix", &section.drop_in_prefix),
@@ -451,6 +550,41 @@ impl Policy {
                     root: root.clone(),
                 });
             }
+            if naming.bare() && policy.uid_range.is_none() {
+                return Err(PolicyError::BareWithoutRange {
+                    product: product.clone(),
+                });
+            }
+            if !naming.home_roots.is_empty() && !naming.bare() {
+                return Err(PolicyError::HomeRootsStrict {
+                    product: product.clone(),
+                });
+            }
+            if naming.home_group.is_some() && naming.home_roots.is_empty() {
+                return Err(PolicyError::HomeGroupWithoutRoots {
+                    product: product.clone(),
+                });
+            }
+            if let Some(root) = naming.home_roots.iter().find(|root| {
+                !policy.file_roots.contains_key(root.as_str())
+                    || section.account_roots.contains(root)
+            }) {
+                return Err(PolicyError::HomeRoot {
+                    product: product.clone(),
+                    root: root.clone(),
+                });
+            }
+        }
+        let mut bare = policy
+            .products
+            .iter()
+            .filter(|(_, section)| section.naming.bare())
+            .map(|(product, _)| product);
+        if let (Some(first), Some(second)) = (bare.next(), bare.next()) {
+            return Err(PolicyError::BareTwice {
+                first: first.clone(),
+                second: second.clone(),
+            });
         }
         if let Some(plugins) = &policy.plugins {
             if !plugins.root.is_absolute() {
@@ -462,6 +596,7 @@ impl Policy {
             let own = plugins.user_prefix.as_str();
             if let Some(product) = policy.products.iter().find_map(|(product, section)| {
                 section
+                    .product
                     .user_prefix
                     .as_deref()
                     .is_some_and(|prefix| prefix.starts_with(own) || own.starts_with(prefix))
@@ -533,7 +668,21 @@ impl Policy {
     }
 
     pub(crate) fn product(&self, id: &str) -> Option<&Product> {
-        self.products.get(id)
+        self.products.get(id).map(|section| &section.product)
+    }
+
+    pub(crate) fn naming(&self, id: &str) -> Option<&Naming> {
+        self.products.get(id).map(|section| &section.naming)
+    }
+
+    pub(crate) fn user_prefixes(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.products.iter().filter_map(|(id, section)| {
+            section
+                .product
+                .user_prefix
+                .as_deref()
+                .map(|prefix| (id.as_str(), prefix))
+        })
     }
 
     pub(crate) fn plugins(&self) -> Option<&Plugins> {
@@ -1177,5 +1326,99 @@ policy:
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn a_section_names_its_accounts_bare_with_home_roots_and_without_the_keys_stays_strict() {
+        let policy = Policy::parse(
+            "policy:\n  uid_range: { from: 100000, to: 100009 }\n  file_roots: { www: /var/www, ftp-users: /etc/vsftpd/keel-users }\n  products:\n    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users] }\n    dns: { drop_in_prefix: keel-dns- }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            policy.naming("panel"),
+            Some(&Naming {
+                names: Names::Bare,
+                home_roots: vec!["www".to_owned()],
+                home_group: Some("www-data".to_owned()),
+            })
+        );
+        assert_eq!(policy.naming("dns"), Some(&Naming::default()));
+        assert_eq!(policy.naming("dns").unwrap().names, Names::Strict);
+        assert_eq!(policy.naming("bill"), None);
+        assert_eq!(
+            policy.product("panel").unwrap().user_prefix.as_deref(),
+            Some("hp_")
+        );
+        let strict =
+            Policy::parse("policy:\n  products: { panel: { user_prefix: hp_, names: strict } }\n")
+                .unwrap();
+        assert!(!strict.naming("panel").unwrap().bare());
+    }
+
+    #[test]
+    fn bare_names_need_a_uid_range_one_bare_product_plain_file_roots_as_homes_and_those_beside_a_home_group()
+     {
+        let refused = |text: &str| Policy::parse(text).unwrap_err();
+        assert!(matches!(
+            refused("policy:\n  products: { panel: { names: bare } }\n"),
+            PolicyError::BareWithoutRange { product } if product == "panel"
+        ));
+        assert!(matches!(
+            refused("policy:\n  uid_range: { from: 10, to: 20 }\n  products: { panel: { names: bare, home_roots: [www] } }\n"),
+            PolicyError::HomeRoot { product, root } if product == "panel" && root == "www"
+        ));
+        assert!(matches!(
+            refused("policy:\n  uid_range: { from: 10, to: 20 }\n  file_roots: { ftp: /etc/ftp }\n  products: { panel: { user_prefix: hp_, names: bare, account_roots: [ftp], home_roots: [ftp] } }\n"),
+            PolicyError::HomeRoot { root, .. } if root == "ftp"
+        ));
+        assert!(matches!(
+            refused("policy:\n  uid_range: { from: 10, to: 20 }\n  file_roots: { www: /var/www }\n  products: { panel: { home_roots: [www] } }\n"),
+            PolicyError::HomeRootsStrict { product } if product == "panel"
+        ));
+        assert!(matches!(
+            refused("policy:\n  uid_range: { from: 10, to: 20 }\n  products: { panel: { names: bare, home_group: www-data } }\n"),
+            PolicyError::HomeGroupWithoutRoots { product } if product == "panel"
+        ));
+        assert!(matches!(
+            refused("policy:\n  uid_range: { from: 10, to: 20 }\n  products: { mail: { names: bare }, panel: { names: bare } }\n"),
+            PolicyError::BareTwice { first, second } if first == "mail" && second == "panel"
+        ));
+        assert!(matches!(
+            refused(
+                "policy:\n  uid_range: { from: 10, to: 20 }\n  products: { panel: { names: loose } }\n"
+            ),
+            PolicyError::Parse(_)
+        ));
+    }
+
+    #[test]
+    fn the_shipped_policy_names_the_panel_accounts_bare_and_keeps_its_prefix_after_the_installer_writes_the_range()
+     {
+        let shipped = include_str!("../../../deploy/agent.yaml");
+        let lines: Vec<&str> = shipped
+            .lines()
+            .filter(|line| line.starts_with("  uid_range:"))
+            .collect();
+        assert_eq!(lines.len(), 1);
+        let installed = shipped.replace(lines[0], "  uid_range: { from: 296608, to: 362143 }");
+        let policy = Policy::parse(&installed).unwrap();
+        assert_eq!(
+            policy.uid_range(),
+            Some(UidRange {
+                from: 296_608,
+                to: 362_143
+            })
+        );
+        let panel = policy.naming("panel").unwrap();
+        assert!(panel.bare());
+        assert_eq!(panel.home_roots, ["www"]);
+        assert_eq!(panel.home_group.as_deref(), Some("www-data"));
+        assert_eq!(
+            policy.product("panel").unwrap().user_prefix.as_deref(),
+            Some("hp_")
+        );
+        for product in ["bill", "dns"] {
+            assert!(!policy.naming(product).unwrap().bare(), "{product}");
+        }
     }
 }
