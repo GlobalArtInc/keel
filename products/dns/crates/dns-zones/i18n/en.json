@@ -62,7 +62,10 @@
         "name": "Zone",
         "serial": "Serial",
         "state": "State",
-        "updatedAt": "Updated"
+        "ttl": "TTL",
+        "type": "Type",
+        "updatedAt": "Updated",
+        "value": "Value"
       },
       "conflict": "Zones of the primary server {label} not served because the name is taken here: {count} ({names}); remove the local zone or the other copy if this primary should serve them",
       "create": {
@@ -75,6 +78,7 @@
         "linked": "The zones of a primary server with a link come from its link alone",
         "name": "The name {name} is not a domain name in lower case",
         "query": "The local name server could not be asked: {reason}",
+        "records": "The primary sent records out of contract.",
         "refused": "The name server refused the file of this primary server; the error of the primary server has the details",
         "stored": "The stored secondary zone {id} is not well formed",
         "taken": "A zone or a secondary zone of another primary server has this name"
@@ -84,6 +88,19 @@
       },
       "name": "Zone name",
       "primary": "Primary server",
+      "records": {
+        "changed": "Last change: {time}",
+        "failed": "{panel} did not answer: {reason}",
+        "from": "This zone comes from {panel}. Change its records there: they arrive here by themselves.",
+        "heading": "DNS records: {zone}",
+        "manual": "{panel} is not a Keel server, so its records are not shown here.",
+        "old": "{panel} runs an older Keel; update it to see the records here.",
+        "serial_behind": "Serial here: {serial}, behind",
+        "serial_current": "Serial here: {serial}, up to date",
+        "serial_none": "Serial here: not loaded",
+        "serial_primary": "Serial on the primary: {serial}",
+        "title": "DNS records"
+      },
       "state": {
         "active": "Active",
         "error": "Error",
@@ -153,7 +170,8 @@
         "stored": "The stored secondary server {id} is not well formed",
         "too_many": "More than {limit} zones cannot be listed to a secondary server",
         "unknown": "No active secondary server is registered for this link",
-        "unresolved": "The name {name} resolves to no address a notify can reach"
+        "unresolved": "The name {name} resolves to no address a notify can reach",
+        "zone": "This server is not given that zone."
       },
       "list": {
         "title": "Secondary servers"

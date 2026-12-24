@@ -42,7 +42,7 @@ impl Copy {
         Self::boot(|builder| builder, |builder| builder).await
     }
 
-    async fn boot(
+    pub(crate) async fn boot(
         primary: impl FnOnce(Builder) -> Builder,
         secondary: impl FnOnce(Builder) -> Builder,
     ) -> Self {

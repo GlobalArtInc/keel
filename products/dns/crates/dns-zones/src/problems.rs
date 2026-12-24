@@ -21,16 +21,16 @@ const FAILING_FOR: Duration = Duration::minutes(10);
 const UNSEEN_FOR: Duration = Duration::minutes(10);
 const SHOWN: u8 = 5;
 const UNKNOWN: &str = "dns.secondary.error.unknown";
-const BEHIND: &str = "SELECT p.id, p.label, count(*) AS count, \
+const BEHIND: &str = "SELECT p.id, coalesce(p.panel, p.label) AS label, count(*) AS count, \
      (array_agg(r.name ORDER BY r.name))[1:$1] AS names \
      FROM dns_replica r JOIN dns_primary p ON p.id = r.primary_id \
      WHERE r.state = 'active' AND r.behind_since <= $2 \
-     GROUP BY p.id, p.label ORDER BY p.id";
-const HELD: &str = "SELECT p.id, p.label, count(*) AS count, \
+     GROUP BY p.id, p.label, p.panel ORDER BY p.id";
+const HELD: &str = "SELECT p.id, coalesce(p.panel, p.label) AS label, count(*) AS count, \
      (array_agg(r.name ORDER BY r.name))[1:$1] AS names \
      FROM dns_replica r JOIN dns_primary p ON p.id = r.primary_id \
-     WHERE r.state = 'held' GROUP BY p.id, p.label ORDER BY p.id";
-const FAILING: &str = "SELECT id, label, error, error_params FROM dns_primary \
+     WHERE r.state = 'held' GROUP BY p.id, p.label, p.panel ORDER BY p.id";
+const FAILING: &str = "SELECT id, coalesce(panel, label) AS label, error, error_params FROM dns_primary \
      WHERE error IS NOT NULL \
      AND (failed_at IS NULL OR error = $2 OR coalesce(synced_at, created_at) <= $1) ORDER BY id";
 

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use keel::client::{Client, Credential, Error};
+use keel::client::{ANSWER_LIMIT, Client, Credential, Error};
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::futures::{StreamExt, stream};
@@ -18,21 +18,21 @@ use crate::bind::BindProvider;
 use crate::primary::{self, APPLY, ApplyKey, ApplyZone, Change, PrimaryApply};
 use crate::problems::BEHIND_FOR;
 use crate::replica;
-use crate::secondary::{FEATURE, MAX_BEHIND};
+use crate::secondary::{self, FEATURE, MAX_BEHIND};
 use crate::soa::{self, Question, Reply};
 use crate::transfer::{EVERY_MINUTE, KeyName};
 use crate::tsig::{ALGORITHM, LINKED, TsigSecret};
 
 pub(crate) const JOB: &str = "dns.primary.sync";
 
-const PULL: &str = "dns.secondary.pull";
+pub(crate) const PULL: &str = "dns.secondary.pull";
 const UNKNOWN: &str = "dns.secondary.error.unknown";
 const ERROR_ANSWER: &str = "dns.primary.error.answer";
 const ERROR_UNREACHABLE: &str = "dns.primary.error.unreachable";
 pub(crate) const ERROR_REFUSED: &str = "dns.primary.error.refused";
 const ERROR_CLIENT: &str = "dns.primary.error.client";
 const NOT_FOUND: &str = "keel.error.not_found";
-const TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const PARALLEL: usize = 4;
 const MAX_ZONES: usize = 10_000;
@@ -40,7 +40,7 @@ const DIGEST_LEN: usize = 64;
 const SERIAL_MAX: i64 = u32::MAX as i64;
 const VALUE_CAP: usize = 256;
 const KEY_CAP: usize = 100;
-const TIMED_OUT: &str = "the primary did not answer in time";
+pub(crate) const TIMED_OUT: &str = "the primary did not answer in time";
 const NO_ADDRESS: &str = "the link has no address";
 const STAMP_SYNCED: &str = "UPDATE dns_primary SET synced_at = $2, failed_at = NULL, \
      error = CASE WHEN failed_at IS NULL THEN error END, \
@@ -65,6 +65,7 @@ pub(crate) struct Full {
 pub(crate) struct Answer {
     pub(crate) digest: String,
     pub(crate) full: Option<Full>,
+    pub(crate) panel: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +76,8 @@ struct Wire {
     key: Option<ApplyKey>,
     #[serde(default)]
     zones: Option<Vec<ApplyZone>>,
+    #[serde(default)]
+    panel: Option<String>,
 }
 
 pub(crate) enum Fetched {
@@ -291,12 +294,19 @@ pub(crate) async fn fetch(link: &PeerLink, digest: Option<&str>, behind: &[Strin
         Ok(Err(error)) => Fetched::Failed(mapped(client.base(), error)),
         Ok(Ok(answer)) => {
             let wire = answer.data;
-            match accept(
+            let accepted = accept(
                 wire.digest.as_deref(),
                 wire.key.as_ref(),
                 wire.zones.as_deref(),
                 digest,
-            ) {
+            )
+            .and_then(|accepted| {
+                Ok(Answer {
+                    panel: panel_of(wire.panel.as_deref())?,
+                    ..accepted
+                })
+            });
+            match accepted {
                 Ok(answer) => Fetched::Answer(answer),
                 Err(error) => Fetched::Failed(error),
             }
@@ -315,10 +325,18 @@ pub(crate) async fn settle(
         Fetched::Answer(Answer {
             digest,
             full: Some(full),
-        }) => applier.apply(&pulled(row, digest, full)?).await,
-        Fetched::Answer(Answer { full: None, .. }) => {
-            if primary::releasable(db, &row.id).await? {
-                applier.apply(&change(row, Change::Judged)?).await
+            panel,
+        }) => applier.apply(&pulled(row, digest, full, panel)?).await,
+        Fetched::Answer(Answer {
+            full: None, panel, ..
+        }) => {
+            if row.panel != panel || primary::releasable(db, &row.id).await? {
+                applier
+                    .apply(&PrimaryApply {
+                        panel,
+                        ..change(row, Change::Judged)?
+                    })
+                    .await
             } else {
                 Ok(())
             }
@@ -347,7 +365,11 @@ pub(crate) fn accept(
     };
     let (key, zones) = match (key, zones) {
         (None, None) if sent == Some(digest.as_str()) => {
-            return Ok(Answer { digest, full: None });
+            return Ok(Answer {
+                digest,
+                full: None,
+                panel: None,
+            });
         }
         (None, None) => return Err(refused("digest", &digest)),
         (None, Some(_)) => return Err(refused("key", "")),
@@ -390,10 +412,24 @@ pub(crate) fn accept(
             secret,
             zones: kept,
         }),
+        panel: None,
     })
 }
 
-fn pulled(row: &primary::row::Model, digest: String, full: Full) -> Result<PrimaryApply> {
+pub(crate) fn panel_of(panel: Option<&str>) -> Result<Option<String>> {
+    match panel {
+        None => Ok(None),
+        Some(panel) if secondary::is_panel(panel) => Ok(Some(panel.to_owned())),
+        Some(panel) => Err(refused("panel", panel)),
+    }
+}
+
+fn pulled(
+    row: &primary::row::Model,
+    digest: String,
+    full: Full,
+    panel: Option<String>,
+) -> Result<PrimaryApply> {
     Ok(PrimaryApply {
         asked: row.digest.clone(),
         count: Some(full.zones.len()),
@@ -409,6 +445,7 @@ fn pulled(row: &primary::row::Model, digest: String, full: Full) -> Result<Prima
                 .map(|(name, serial)| ApplyZone { name, serial })
                 .collect(),
         ),
+        panel,
         ..change(row, Change::Pulled)?
     })
 }
@@ -422,6 +459,7 @@ fn change(row: &primary::row::Model, change: Change) -> Result<PrimaryApply> {
         digest: None,
         key: None,
         zones: None,
+        panel: None,
     })
 }
 
@@ -433,17 +471,22 @@ fn linked_of(row: &primary::row::Model) -> Result<Id> {
 }
 
 fn client_of(link: &PeerLink) -> Result<Client> {
+    client_within(link, ANSWER_LIMIT)
+}
+
+pub(crate) fn client_within(link: &PeerLink, answer_limit: usize) -> Result<Client> {
     let credential = Credential::peer(link.token.expose()).map_err(invalid)?;
     Client::builder(&link.url)
         .credential(credential)
         .timeout(TIMEOUT)
         .connect_timeout(CONNECT_TIMEOUT)
         .attempts(1)
+        .answer_limit(answer_limit)
         .build()
         .map_err(invalid)
 }
 
-fn mapped(base: &str, error: Error) -> KeelError {
+pub(crate) fn mapped(base: &str, error: Error) -> KeelError {
     match error {
         Error::Refused(refusal) => KeelError::peer(ERROR_REFUSED)
             .param("url", base)
@@ -494,7 +537,7 @@ fn refused(field: &str, value: &str) -> KeelError {
         .param("value", cap(value, VALUE_CAP))
 }
 
-fn unreachable(base: &str, reason: &str) -> KeelError {
+pub(crate) fn unreachable(base: &str, reason: &str) -> KeelError {
     KeelError::peer(ERROR_UNREACHABLE)
         .param("url", base)
         .param("reason", cap(reason, VALUE_CAP))
@@ -696,6 +739,46 @@ mod tests {
             changes(&asked, &replies),
             [json!({ "id": "S", "serial": 7, "loaded": null, "behind": true })]
         );
+    }
+
+    #[test]
+    fn a_panel_is_a_lower_case_host_or_an_address_and_anything_else_refuses_the_answer() {
+        for kept in [
+            "keel-panel.globalart.hu",
+            "203.0.113.5",
+            "2001:db8::5",
+            &format!(
+                "{}.{}.{}.{}",
+                "a".repeat(63),
+                "b".repeat(63),
+                "c".repeat(63),
+                "d".repeat(61)
+            ),
+        ] {
+            assert_eq!(panel_of(Some(kept)).expect(kept).as_deref(), Some(kept));
+        }
+        assert_eq!(panel_of(None).expect("no panel"), None);
+        for refused in [
+            "Keel-Panel.globalart.hu",
+            "localhost",
+            "https://keel-panel.globalart.hu",
+            "keel-panel.globalart.hu:8443",
+            "fe80::1%eth0",
+            "keel panel.example",
+            "<b>x</b>.example",
+            "",
+            &format!(
+                "{}.{}.{}.{}",
+                "a".repeat(63),
+                "b".repeat(63),
+                "c".repeat(63),
+                "d".repeat(62)
+            ),
+        ] {
+            let error = panel_of(Some(refused)).expect_err(refused);
+            assert_eq!(error.key(), ERROR_ANSWER);
+            assert_eq!(error.params()["field"], json!("panel"));
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, Set, Statement,
 };
 use keel::sdk::system::{ListedLink, PeerLinks, SecretCipher};
@@ -15,11 +15,12 @@ use keel::sdk::{serde_json, tokio};
 use keel::types::{Check, Scope, Via};
 use sha2::{Digest, Sha256};
 
+use crate::api::RecordLine;
 use crate::bind::BindProvider;
 use crate::config::DnsConfig;
-use crate::transfer::KeyName;
+use crate::transfer::{KeyName, Transfers};
 use crate::tsig::{ALGORITHM, TsigSecret, hex};
-use crate::{PRODUCT, replica};
+use crate::{PRODUCT, replica, zone};
 
 pub(crate) const FEATURE: &str = "dns.secondary";
 pub(crate) const LIST: &str = "dns.secondary.list";
@@ -53,6 +54,15 @@ const ERROR_UNKNOWN: &str = "dns.secondary.error.unknown";
 const ERROR_TOO_MANY: &str = "dns.secondary.error.too_many";
 const ERROR_STORED: &str = "dns.secondary.error.stored";
 const ERROR_BEHIND: &str = "dns.secondary.error.behind";
+const ERROR_ZONE: &str = "dns.secondary.error.zone";
+const ERROR_PAGE: &str = "keel.error.list.page";
+const ERROR_PAGE_SIZE: &str = "keel.error.list.page_size";
+pub(crate) const MAX_RECORDS: u32 = 200;
+const PANEL_MAX: usize = 253;
+const SHELL_URL: &str = "auth.shell_url";
+const APEX: &str = "@";
+const SOA: &str = "SOA";
+const NS: &str = "NS";
 const SERIALISE: &str = "LOCK TABLE dns_secondary IN SHARE ROW EXCLUSIVE MODE";
 const PULLED: &str = "SELECT s.id, s.key_enc, \
      (SELECT coalesce(json_agg(json_build_array(z.name, z.serial)), '[]'::json) FROM \
@@ -205,17 +215,57 @@ struct PullRequest {
     #[serde(default)]
     #[schemars(length(max = MAX_BEHIND), extend("x-keel" = json!({ "check": "domain" })))]
     behind: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    records: Option<PullRecords>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+pub(crate) struct PullRecords {
+    #[schemars(length(min = 1, max = 253))]
+    pub(crate) zone: String,
+    #[schemars(range(min = 1))]
+    pub(crate) page: u32,
+    #[schemars(range(min = 1, max = MAX_RECORDS))]
+    pub(crate) page_size: u32,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 struct Pulled {
-    digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<PulledKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     zones: Option<Vec<PulledZone>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    records: Option<PulledRecords>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    panel: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+pub(crate) struct PulledRecords {
+    pub(crate) zone: String,
+    pub(crate) serial: i64,
+    pub(crate) total: u64,
+    pub(crate) data: Vec<PulledRecord>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+pub(crate) struct PulledRecord {
+    pub(crate) name: String,
+    #[serde(rename = "type")]
+    pub(crate) kind: String,
+    pub(crate) value: String,
+    pub(crate) ttl: i64,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -507,62 +557,202 @@ pub(crate) fn delete(bind: Arc<BindProvider>) -> FunctionDef {
         })
 }
 
-pub(crate) fn pull() -> FunctionDef {
+pub(crate) fn pull(bind: Arc<BindProvider>) -> FunctionDef {
     function::<PullRequest, Pulled>(PULL)
         .kind(Kind::Action)
         .mode(Mode::Read)
         .level(Level::Service)
         .feature(FEATURE)
         .unowned()
-        .handler(|call: Call<PullRequest>| async move {
-            let link = linked(call.principal())?;
-            let behind = reported(&call.params().behind)?;
-            let limit = i64::try_from(MAX_ZONES + 1).unwrap_or(i64::MAX);
-            let found = call
-                .db()
-                .query_one(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    PULLED,
-                    [link.to_string().into(), limit.into()],
-                ))
-                .await?
-                .ok_or_else(|| KeelError::not_found(ERROR_UNKNOWN))?;
-            let id: String = found.try_get("", "id")?;
-            let sealed: String = found.try_get("", "key_enc")?;
-            let listed: Value = found.try_get("", "zones")?;
-            let mut zones: Vec<(String, Option<i64>)> = serde_json::from_value(listed)?;
-            if zones.len() > MAX_ZONES {
-                return Err(KeelError::conflict(ERROR_TOO_MANY).param("limit", MAX_ZONES));
-            }
-            zones.sort();
-            let key = KeyName::from(id.parse::<Id>().map_err(|_| stored(&id))?);
-            let cipher = call.require::<dyn SecretCipher>()?;
-            let secret = TsigSecret::open(cipher.as_ref(), &sealed, &id)?;
-            let digest = digest(&key, &secret, &zones);
-            let now = call.require::<dyn Clock>()?.now();
-            stamp(call.db(), &id, now, behind).await?;
-            if call.params().digest.as_deref() == Some(digest.as_str()) {
-                return Ok(Pulled {
-                    digest,
-                    key: None,
-                    zones: None,
-                });
-            }
-            Ok(Pulled {
-                digest,
-                key: Some(PulledKey {
-                    name: key.as_str().to_owned(),
-                    algorithm: ALGORITHM.to_owned(),
-                    secret: secret.text(),
-                }),
-                zones: Some(
-                    zones
-                        .into_iter()
-                        .map(|(name, serial)| PulledZone { name, serial })
-                        .collect(),
-                ),
-            })
+        .handler(move |call: Call<PullRequest>| {
+            let bind = Arc::clone(&bind);
+            async move { pulled(&call, &bind).await }
         })
+}
+
+async fn pulled(call: &Call<PullRequest>, bind: &BindProvider) -> Result<Pulled> {
+    let link = linked(call.principal())?;
+    let behind = reported(&call.params().behind)?;
+    if let Some(asked) = &call.params().records {
+        let records = records_of(call, bind, link, asked).await?;
+        return Ok(Pulled {
+            digest: None,
+            key: None,
+            zones: None,
+            records: Some(records),
+            panel: own_panel(call).await?,
+        });
+    }
+    listed_to(call, link, behind).await
+}
+
+async fn listed_to(call: &Call<PullRequest>, link: Id, behind: Vec<String>) -> Result<Pulled> {
+    let limit = i64::try_from(MAX_ZONES + 1).unwrap_or(i64::MAX);
+    let found = call
+        .db()
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            PULLED,
+            [link.to_string().into(), limit.into()],
+        ))
+        .await?
+        .ok_or_else(|| KeelError::not_found(ERROR_UNKNOWN))?;
+    let id: String = found.try_get("", "id")?;
+    let sealed: String = found.try_get("", "key_enc")?;
+    let listed: Value = found.try_get("", "zones")?;
+    let mut zones: Vec<(String, Option<i64>)> = serde_json::from_value(listed)?;
+    if zones.len() > MAX_ZONES {
+        return Err(KeelError::conflict(ERROR_TOO_MANY).param("limit", MAX_ZONES));
+    }
+    zones.sort();
+    let key = KeyName::from(id.parse::<Id>().map_err(|_| stored(&id))?);
+    let cipher = call.require::<dyn SecretCipher>()?;
+    let secret = TsigSecret::open(cipher.as_ref(), &sealed, &id)?;
+    let digest = digest(&key, &secret, &zones);
+    let now = call.require::<dyn Clock>()?.now();
+    stamp(call.db(), &id, now, behind).await?;
+    let panel = own_panel(call).await?;
+    if call.params().digest.as_deref() == Some(digest.as_str()) {
+        return Ok(Pulled {
+            digest: Some(digest),
+            key: None,
+            zones: None,
+            records: None,
+            panel,
+        });
+    }
+    Ok(Pulled {
+        digest: Some(digest),
+        key: Some(PulledKey {
+            name: key.as_str().to_owned(),
+            algorithm: ALGORITHM.to_owned(),
+            secret: secret.text(),
+        }),
+        zones: Some(
+            zones
+                .into_iter()
+                .map(|(name, serial)| PulledZone { name, serial })
+                .collect(),
+        ),
+        records: None,
+        panel,
+    })
+}
+
+async fn records_of(
+    call: &Call<PullRequest>,
+    bind: &BindProvider,
+    link: Id,
+    asked: &PullRecords,
+) -> Result<PulledRecords> {
+    let (skip, size) = paged(asked)?;
+    let db = call.db();
+    row::Entity::find()
+        .filter(row::Column::PeerId.eq(link.to_string()))
+        .filter(row::Column::State.eq(ACTIVE))
+        .one(db)
+        .await?
+        .ok_or_else(|| KeelError::not_found(ERROR_UNKNOWN))?;
+    let zone = given_zone(db, &asked.zone)
+        .await?
+        .ok_or_else(|| KeelError::not_found(ERROR_ZONE))?;
+    let (_, transfers) = bind.settled_transfers(db).await?;
+    let lines = bind.zone_lines(db, &zone).await?;
+    let rendered = rendered(&zone, &transfers, lines);
+    let total = rendered.len() as u64;
+    Ok(PulledRecords {
+        zone: zone.name,
+        serial: zone.serial,
+        total,
+        data: rendered.into_iter().skip(skip).take(size).collect(),
+    })
+}
+
+fn paged(asked: &PullRecords) -> Result<(usize, usize)> {
+    if asked.page == 0 {
+        return Err(KeelError::validation(ERROR_PAGE).field("records.page"));
+    }
+    if asked.page_size == 0 || asked.page_size > MAX_RECORDS {
+        return Err(KeelError::validation(ERROR_PAGE_SIZE).field("records.pageSize"));
+    }
+    let skip = (u64::from(asked.page) - 1) * u64::from(asked.page_size);
+    Ok((
+        usize::try_from(skip).unwrap_or(usize::MAX),
+        asked.page_size as usize,
+    ))
+}
+
+async fn given_zone(db: &Db, name: &str) -> Result<Option<zone::Model>> {
+    if !replica::is_name(name) {
+        return Ok(None);
+    }
+    Ok(zone::Entity::find()
+        .filter(zone::Column::Name.eq(name))
+        .filter(zone::Column::Kind.eq(zone::KIND_PRIMARY))
+        .filter(zone::Column::Suspended.eq(false))
+        .filter(
+            Condition::any()
+                .add(zone::Column::Served.eq(true))
+                .add(zone::Column::TransferSerial.is_not_null()),
+        )
+        .one(db)
+        .await?)
+}
+
+fn rendered(
+    zone: &zone::Model,
+    transfers: &Transfers,
+    lines: Vec<RecordLine>,
+) -> Vec<PulledRecord> {
+    let ttl = i64::from(zone.minimum);
+    let apex = |kind: &str, value: String| PulledRecord {
+        name: APEX.to_owned(),
+        kind: kind.to_owned(),
+        value,
+        ttl,
+    };
+    let mut rendered = Vec::with_capacity(1 + transfers.nameservers().len() + lines.len());
+    rendered.push(apex(
+        SOA,
+        format!(
+            "{}. {}. {} {} {} {} {}",
+            transfers.mname(),
+            transfers.hostmaster(),
+            zone.serial,
+            zone.refresh,
+            zone.retry,
+            zone.expire,
+            zone.minimum
+        ),
+    ));
+    for nameserver in transfers.nameservers() {
+        rendered.push(apex(NS, format!("{nameserver}.")));
+    }
+    rendered.extend(lines.into_iter().map(|line| PulledRecord {
+        name: line.name,
+        kind: line.kind,
+        value: line.data,
+        ttl: i64::from(line.ttl),
+    }));
+    rendered
+}
+
+async fn own_panel<P>(call: &Call<P>) -> Result<Option<String>> {
+    let settings = call.require::<dyn SettingsSource>()?;
+    let stored = settings
+        .resolve(SHELL_URL, Id::ROOT_ACCOUNT, call.db())
+        .await?;
+    Ok(stored
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(host_of)
+        .filter(|host| is_panel(host)))
+}
+
+pub(crate) fn is_panel(host: &str) -> bool {
+    host.len() <= PANEL_MAX
+        && !host.bytes().any(|byte| byte.is_ascii_uppercase())
+        && (Check::Domain.matches(host) || host.parse::<IpAddr>().is_ok())
 }
 
 pub(crate) fn peers() -> FunctionDef {

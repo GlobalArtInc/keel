@@ -4,6 +4,7 @@ mod editions;
 mod health;
 mod history;
 mod named;
+mod received;
 mod records;
 mod replicas;
 mod report;

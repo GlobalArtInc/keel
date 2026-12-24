@@ -1093,7 +1093,7 @@ with the algorithm `hmac-sha256`, both fixed by the id and never stored or sent 
 | `dns.secondary.edit { id, nameserver?, addresses }` | admin | the same checks; without `nameserver` the stored one, a name or `''`, is kept, and empty `addresses` are what the stored name resolves to, or the host of the link for a server without a name. The forms show `peer` and `addresses` only |
 | `dns.secondary.rotate { id }` | admin | a new secret under the same name |
 | `dns.secondary.delete { ids }` | admin | `removing` in one transaction; the key leaves bind after commit |
-| `dns.secondary.pull { digest, behind }` | `service`, a link alone | the read the secondary syncs from, below |
+| `dns.secondary.pull { digest, behind, records? }` | `service`, a link alone | the read the secondary syncs from and, with `records`, reads one page of a zone's records from, below |
 
 A primary zone's include never names a key or an address: while at least one server is active it
 names the one list `keel-secondaries` the index defines, and `allow-transfer { none; }` without the
@@ -1238,9 +1238,42 @@ takes at most 100 names passing the `domain` check, and the handler, before it r
 anything, refuses more than 100 or a name that is not in lower case as a validation error on
 `behind` or `behind[i]` (`dns.secondary.error.behind`); a refused pull stamps nothing.
 
+Every answer carries `panel` too, `{ digest }` alone included, so the name reaches an existing pair
+without a new digest: the host of the primary's own `auth.shell_url` (`keel-panel.globalart.hu`), in
+lower case, a domain or an IP literal of at most 253 characters, and no `panel` while the setting is
+unset or holds no such host. It is a name to show and nothing else: no one follows it.
+
+With `records { zone, page, pageSize }` the pull reads one page of the records of one zone and does
+nothing else: no stamp, no digest, no key, no list, and no write of any kind, so a page asked from a
+screen leaves the bookkeeping of the sync as it was.
+
+```
+→ { "records": { "zone": "a.org", "serial": 2026122401, "total": 8,
+                 "data": [ { "name": "@", "type": "SOA", "ttl": 3600,
+                             "value": "ns1.example.net. hostmaster.example.net. 2026122401 3600 600 1209600 3600" },
+                           { "name": "@", "type": "NS", "ttl": 3600, "value": "ns1.example.net." },
+                           { "name": "www", "type": "A", "ttl": 3600, "value": "192.0.2.1" } ] },
+    "panel": "keel-panel.globalart.hu" }
+```
+
+`data` is what the zone file renders, line by line and in its order: the `SOA` of the zone with the
+MNAME and RNAME of the name server settings and the five numbers of the zone, the `NS` of
+`Transfers::nameservers()`, both at the apex `@` with the zone's `minimum` as TTL, then the records
+as the zone file writes them, ordered by name, type, creation and id, so pages neither lose nor
+repeat a row; `total` counts all of them and a page past the end is empty. `page` is 1 or more and
+`pageSize` 1 to 200 (`422`). The zone is found as the list names it: a primary zone, served or
+published once, not suspended, by its name exactly as sent; any other name, a zone deleted,
+suspended, still unpublished, of another case or not a domain at all, answers the same
+`404 dns.secondary.error.zone`, so the answer tells nothing the list does not. The grant is the one
+of the list, the link with a server in `active` (`404 dns.secondary.error.unknown`): the same token
+already receives the key that transfers every listed zone, so the page reveals nothing new.
+
 **On the secondary.** `dns_primary(id, label, peer_id, addresses, key_name, key_algorithm, key_enc,
-digest, synced_at, failed_at, error, error_params, created_at, updated_at)` is a server this
-installation copies from. A
+digest, synced_at, failed_at, error, error_params, created_at, updated_at, panel)` is a server this
+installation copies from. `panel` is the name the primary sent, written by `dns.primary.apply` when
+it differs and cleared when an answer comes without one; the shown name of a primary, in the source
+of the list of zones, in the explanations of a received zone and in problems, is `panel`, else
+`label`, so an older primary and a manual one show their `label`. A
 linked primary has `peer_id`, unique, and takes its key from the pull; a manual primary, a primary
 server that is not Keel, has no `peer_id` and the key an administrator entered, or none. `addresses`
 are where bind transfers from, one to eight IP addresses under the address rule of a secondary
@@ -1272,6 +1305,7 @@ has no records, no template and no edit, and the `dns.zones` limit does not coun
 | `dns.primary.peers` | admin | the options of `peer` in the creation: the active links offering `dns` without a primary |
 | `dns.primary.options` | admin | the options of `primary` in the creation of a replica: the manual primaries by label |
 | `dns.replica.list`, `dns.replica.get` | admin | name, primary, `serial`, `loaded`, state, error; the list has no actions, because the zones of a linked primary come by themselves, and a replica of a manual primary is created and deleted through the API or the CLI |
+| `dns.replica.records { scope: { id } }` | admin, feature `dns.secondary` | one page of the records of a received zone, read from its primary, below; no search, sort or filter (`422 keel.error.list.not_filterable`, `not_sortable`), since the order is the primary's; an id that is not a replica answers `404 keel.error.not_found` |
 | `dns.replica.create { primary, name }`, `dns.replica.delete { ids }` | admin | for a manual primary alone (`409 dns.replica.error.linked`); a name equal to or inside a zone or a served replica of another primary is refused on `name` (`dns.replica.error.taken`, `dns.replica.error.inside`) rather than held |
 
 **The zones of the server in one list.** `dns.zone.browse` (user, feature `dns.zones`) lists the own
@@ -1282,8 +1316,8 @@ entity. The view is read-only, carries no secret and is rebuilt by the migration
 dumps tables alone, and a restore leave it as it is. Replicas show to an administrator alone, guarded
 twice: the account filter never matches a null account, and a scope below `All` adds `kind = 'zone'`.
 The order ends in the id, so rows of one name keep their place from page to page. A row is
-`{ id, name, received, state, source, accountId, serial, error, updatedAt }`; `source` is the label of
-the primary for a replica and "This server" otherwise. The zone functions keep their ownership guard
+`{ id, name, received, state, source, accountId, serial, error, updatedAt }`; `source` is the shown
+name of the primary for a replica and "This server" otherwise. The zone functions keep their ownership guard
 over `dns_zone` and answer `404` to the id of a replica, and `dns.zone.list` answers the zones alone
 as before. The zones widget and the series `dns.zones.total` count zones and replicas for an
 administrator; the series per account count zones.
@@ -1308,6 +1342,31 @@ at every sync and served once the other is gone, so of two primaries naming one 
 it. A name gone from the answer, deleted, suspended or of an account gone on the primary, loses its
 replica: the primary is the authority on its list, and an answer with fewer zones, even with none, is
 followed.
+
+**The records of a received zone.** `dns.replica.records` reads one page from the primary of the
+replica: a read on the pool, outside any transaction, through `PeerLinks::link` and `keel-client`
+with the 10 s and the one attempt of the sync, its answer cut at 4 MiB before it is parsed (200 rows
+of a 255-character name and a 4096-character value at four bytes a character come to 3.5 MB). It sends the primary's
+current `digest` and the same `behind` the sync would, with `records { zone, page, pageSize }` of
+the list's own page. The answer is untrusted and taken whole or not at all: `zone` must be the one
+asked, `serial` a `u32`, `total` at most 1 000 000, `data` at most `pageSize` rows and no more than
+`total`, every `name` at most 255 and `value` at most 4096 characters with no control character,
+`type` matching `^[A-Z][A-Z0-9]{0,9}$`, `ttl` a `u32`; anything else refuses the page with
+`502 dns.replica.error.records` naming the field and never its value. The rows are shown as text
+only, and the `panel` of this answer is not read: the name changes through the sync alone. A manual
+primary answers an empty page; so does an answer without `records`, which is an older Keel; a link
+that is gone answers `409 dns.primary.error.peer`, and a primary that refuses or does not answer the
+error of the sync, `dns.primary.error.refused` with the key it sent or `dns.primary.error.unreachable`
+with the reason, never the token. The texts of the page, where the zone comes from, the serial on the
+primary and here, the last change and why no row shows, are written by `notes` and `heading` of
+`replica.rs` and reach the screen with `Page.notes` and `Page.heading`.
+
+**Versions in a pair.** Every new field is optional both ways. An older primary ignores `records` and
+answers the pull as before; since the call carries the digest and `behind` of the sync, it answers
+`{ digest }` and stamps what it already had, and the missing `records` reads "an older Keel". An older
+primary sends no `panel`, so its primaries show their `label`. An older secondary never asks for
+`records` and ignores `panel`. Before rolling the secondary back to a version without the column, the
+migration's down drops `dns_primary.panel`; nothing else depends on it.
 
 Every run then renders `bind/replicas.conf.j2` into `keel-dns-primary-<id>.conf` of `named`, mode
 `0640`, owner `root`, group `bind`: the key and one statement per replica that is not held, in name
@@ -1442,7 +1501,10 @@ template touches the options of named, so recursion stays as the installer left 
 host and its local networks. Secrets are sealed in the database, readable by root and bind alone on
 the host, answered only as the `once` field of a pull whose digest differs and never by a list or a
 get. The pull rides the link and its open point: a server relaying at the primary's address learns
-the key and the names of the zones, as it learns the token.
+the key and the names of the zones, as it learns the token. The records of a zone over the pull need
+no new grant and give nothing beyond what the transfer key gives; their answer is bounded before it
+is parsed, validated whole and shown as text. `panel` from the primary is a validated host to show,
+never a URL that is followed.
 
 Not designed here: paging past 10 000 zones, a secondary that is not
 Keel pulling from a primary by key alone, removing the copies of removed replicas, a list of suffixes

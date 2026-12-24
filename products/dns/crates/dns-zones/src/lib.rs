@@ -70,6 +70,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let rotated = Arc::clone(&bind);
     let deleted = Arc::clone(&bind);
     let synced = Arc::clone(&bind);
+    let pulled = Arc::clone(&bind);
     let primary_created = Arc::clone(&bind);
     let primary_edited = Arc::clone(&bind);
     let primary_deleted = Arc::clone(&bind);
@@ -110,7 +111,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(secondary::edit(edited))
         .function(secondary::rotate(rotated))
         .function(secondary::delete(deleted))
-        .function(secondary::pull())
+        .function(secondary::pull(pulled))
         .function(secondary::peers())
         .function(primary::list())
         .function(primary::get())
@@ -124,6 +125,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(primary::apply(primary_applied))
         .function(replica::list())
         .function(replica::get())
+        .function(replica::records())
         .function(replica::create(replica_created))
         .function(replica::delete(replica_deleted))
         .function(settings::get(settings_read))

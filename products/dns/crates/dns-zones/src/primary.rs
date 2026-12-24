@@ -81,6 +81,7 @@ pub(crate) mod row {
         pub error_params: Option<Json>,
         pub created_at: DateTimeUtc,
         pub updated_at: DateTimeUtc,
+        pub panel: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -258,6 +259,9 @@ pub(crate) struct PrimaryApply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-keel" = json!({ "secret": true })))]
     pub(crate) zones: Option<Vec<ApplyZone>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 253))]
+    pub(crate) panel: Option<String>,
 }
 
 fn present<'de, D>(deserializer: D) -> std::result::Result<Option<Option<KeyInput>>, D::Error>
@@ -510,6 +514,7 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
                     error_params: Set(None),
                     created_at: Set(now),
                     updated_at: Set(now),
+                    panel: Set(None),
                 }
                 .insert(tx)
                 .await
@@ -747,7 +752,9 @@ pub(crate) fn apply(bind: Arc<BindProvider>) -> FunctionDef {
                             .map(|row| row.name)
                             .collect();
                         replica::lock_names(tx, &names).await?;
-                        rejudge(&call, tx, &id, now).await?
+                        let changed = rejudge(&call, tx, &id, now).await?;
+                        named(tx, &current, params.panel.as_deref()).await?;
+                        changed
                     }
                     Change::Pulled if current.digest != params.asked => {
                         current.peer_id.as_deref().ok_or_else(not_linked)?;
@@ -762,6 +769,7 @@ pub(crate) fn apply(bind: Arc<BindProvider>) -> FunctionDef {
                             None,
                         )?;
                         pulled(&call, tx, &current, answer, now).await?;
+                        named(tx, &current, params.panel.as_deref()).await?;
                         true
                     }
                 };
@@ -847,8 +855,25 @@ pub(crate) async fn labels(db: &Db) -> Result<HashMap<String, String>> {
         .all(db)
         .await?
         .into_iter()
-        .map(|row| (row.id, row.label))
+        .map(|row| (row.id.clone(), shown_name(&row)))
         .collect())
+}
+
+pub(crate) fn shown_name(row: &row::Model) -> String {
+    row.panel.clone().unwrap_or_else(|| row.label.clone())
+}
+
+async fn named(tx: &Db, current: &row::Model, panel: Option<&str>) -> Result<()> {
+    let panel = sync::panel_of(panel)?;
+    if current.panel == panel {
+        return Ok(());
+    }
+    row::Entity::update_many()
+        .col_expr(row::Column::Panel, Expr::value(panel))
+        .filter(row::Column::Id.eq(current.id.as_str()))
+        .exec(tx)
+        .await?;
+    Ok(())
 }
 
 pub(crate) async fn locked<C: ConnectionTrait>(db: &C, id: &str) -> Result<Option<row::Model>> {
