@@ -845,15 +845,56 @@ function attribute ([06-host.md](06-host.md)).
   per progress report or checkpoint; the log is `<data_dir>/tasks/<id>.log`. The module provides
   the hidden `TaskRunner`, behind which the dispatcher turns a call into a job, and requires the
   kernel's `Caller`, `AdvisoryLock` and `LiveEvents`. The worker is single per installation on
-  the session lock `keeltask`, runs jobs of distinct classes concurrently and jobs of one class in
-  creation order, and claims a queued row with a conditional update that repeats the standing of
-  the account ([03-access.md](03-access.md)); it starts in the ready hook, once the caller is
-  filled. Jobs found running when a worker takes the lock are requeued with their checkpoint when
-  resumable and marked `interrupted` otherwise; `stop` drains, no queued job starts, a running job sees
-  `is_cancelled()` at its next checkpoint and what still runs after the grace is `interrupted`,
-  so the next start resumes it. Cancellation is cooperative: `task.cancel` flags a running job
-  and ends a queued one at once. U+0000 in the message or checkpoint of a step, in a result or in an
-  error is stored as U+FFFD, as it is in the error of a `cron_run`, so a job or a run always ends.
+  the session lock `keeltask` and claims a queued row with a conditional update that repeats the
+  standing of the account ([03-access.md](03-access.md)); it starts in the ready hook, once the
+  caller is filled. Jobs found running when a worker takes the lock are requeued with their
+  checkpoint when resumable and marked `interrupted` otherwise.
+- What may run beside what follows from the class of the function and from its sequence keys. A
+  job without keys has its class to itself: nothing of that class runs beside it, keyed or not. With
+  `FunctionBuilder::sequence(|params| keys)` a job names the objects it works on: jobs of one class
+  that share a key run in creation order, the others side by side, and a job of several keys waits
+  for all of them. Functions that work on the same objects share a class, so that starting, moving
+  and backing up one machine follow each other:
+
+  ```rust
+  function::<MoveMachine, Moved>("vm.machine.move")
+      .class("vm.machine")
+      .sequence(|params| vec![params.id.to_string()])
+  ```
+
+  The keys come from the decoded parameters when the job is made and are kept in its row
+  (`task_job.sequence`, `NULL` for a job without any); at most 1024 of 1 to 256 bytes, otherwise the
+  call is refused as a validation error and nothing is queued. A waiting job reserves its keys, so a
+  later one never overtakes it.
+- At most `max_running` jobs run at once (the section `task` of `config.yaml`, 4 to 1024, 32 by
+  default), and those of one class take at most half of that, so a product with a thousand objects
+  leaves room for an export or a backup. The classes `update` and `restart` are outside the ceiling:
+  they drain the others, so they must not wait for them; the two names are the core's, and no module
+  gives them to a function of its own. A job that waits for another it spawned keeps its place while
+  it waits. Only a function without keys may do that, so that each such class holds one place at
+  most; the one there is, `import`, leaves room under the lowest ceiling.
+- A handler stops at its next checkpoint when `task.stop()` answers a reason, and returns
+  `task.stopped(reason)`. `Cancelled` is the button, `Interrupted` a drain for an update, a restart
+  or a shutdown; when both hold it is the button. The two differ in what is left behind: a cancelled
+  job cleans up after itself, an interrupted one that is resumable leaves its work as it stands and
+  goes on from its checkpoint. `is_cancelled()` is true for the button only and `is_stopping()` for
+  either. The job ends as the handler answered, so one that said `Interrupted` is `interrupted` even
+  when the button was pressed a moment later.
+- Cancellation is cooperative. `task.cancel` ends a job that never began at once. A job that began,
+  running or queued again after an interruption, is marked in its row (`cancel_requested`) and ends
+  through its handler, which sees `Cancelled` at its first look; the mark survives a restart, so a
+  press is not lost in an update. A resumable job that a drain has interrupted takes the mark as
+  well. Until then the job shows the state it is in. `task.error.not_local` is the answer for a job
+  that no worker of this process runs; the mark stays, so the job ends cancelled if it is taken up
+  again. The deletion of an account does not wait for handlers: it ends the queued jobs of the
+  account at once, also those that began.
+- A drain starts no queued job and gives the running ones a grace to stop at a checkpoint. What still
+  runs after it goes on until the process stops, and is `interrupted` then. The next start queues the
+  resumable ones again, and so does the end of a drain without a restart, as when an update was
+  refused. A handler that panics ends its job as `failed` with `keel.error.internal`; the text of
+  the panic goes to the log of the process only.
+- U+0000 in the message or checkpoint of a step, in a result or in an error is stored as U+FFFD, as
+  it is in the error of a `cron_run`, so a job or a run always ends.
 - Functions: `task.list`, owned under `task.read`, `task.get` with the prop list, the progress,
   the log tail and the checkpoint, `task.cancel` under `task.manage`, and `task.download`, the
   `download` function that serves a job's stored file to its owner; the menu node `monitor/tasks/queue`.

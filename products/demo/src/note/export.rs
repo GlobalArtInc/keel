@@ -67,8 +67,8 @@ pub fn export() -> FunctionDef {
                 writeln!(output, "{CSV_HEADER}").map_err(output_failed)?;
             }
             for note in notes {
-                if task.is_cancelled() {
-                    return Err(task.cancelled());
+                if let Some(stop) = task.stop() {
+                    return Err(task.stopped(stop));
                 }
                 writeln!(output, "{}", record(format, &note)?).map_err(output_failed)?;
                 output.flush().map_err(output_failed)?;

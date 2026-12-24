@@ -35,6 +35,8 @@ pub mod job {
         pub finished_at: Option<DateTimeUtc>,
         pub file_name: Option<String>,
         pub file_type: Option<String>,
+        pub sequence: Option<Vec<String>>,
+        pub cancel_requested: bool,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

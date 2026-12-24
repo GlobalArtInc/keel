@@ -77,7 +77,7 @@ pub use settings::{SettingDef, SettingsSource};
 pub use stat::StatCollector;
 pub use stream::Lines;
 pub use svc::{ServiceKind, ServiceKindDef};
-pub use task::{TaskHandle, TaskOutput};
+pub use task::{TaskHandle, TaskOutput, TaskStop};
 pub use ui::{Action, ActionScreen, Column, Form, List, ObjectScreen, ViewSpec};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

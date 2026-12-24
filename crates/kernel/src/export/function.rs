@@ -250,8 +250,8 @@ async fn write_all<W: Write>(
         if let Some(task) = task {
             out.flush().map_err(output_failed)?;
             task.progress(written, Some(total), None).await?;
-            if task.is_cancelled() {
-                return Err(task.cancelled());
+            if let Some(stop) = task.stop() {
+                return Err(task.stopped(stop));
             }
         }
         if count == 0 || count < page_size as usize || written >= total {

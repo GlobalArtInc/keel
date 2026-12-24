@@ -15,6 +15,7 @@ use crate::access::AccountScope;
 use crate::db::Db;
 use crate::download::Download;
 use crate::error::{KeelError, Result};
+use crate::function::Sequence;
 use crate::services::Services;
 use crate::settings::SettingsSource;
 use crate::stream::Lines;
@@ -55,11 +56,12 @@ pub(crate) struct CallState {
     invoked: Mutex<Option<Invoked>>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Invoked {
     pub function: String,
     pub params: Value,
     pub class: String,
+    pub sequence: Sequence,
     pub resumable: bool,
 }
 
@@ -271,6 +273,7 @@ impl<P> Call<P> {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .ok_or_else(|| KeelError::internal("keel.error.invocation_unknown"))?;
+        let sequence = invoked.sequence.keys(&invoked.params)?;
         let mut params = invoked.params;
         if let Value::Object(object) = &mut params {
             object.extend(self.state.extra.clone());
@@ -280,6 +283,7 @@ impl<P> Call<P> {
             params,
             principal: self.state.principal.clone(),
             class: invoked.class,
+            sequence,
             resumable: invoked.resumable,
             request_id: Some(self.state.request_id.clone()),
         };

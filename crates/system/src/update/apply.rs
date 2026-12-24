@@ -327,6 +327,7 @@ fn across(
 mod tests {
     use keel_sdk::serde_json::{self, json};
 
+    use super::super::super::tasks::OUTSIDE_CEILING;
     use super::*;
 
     #[test]
@@ -340,6 +341,7 @@ mod tests {
             assert_eq!(def.mode(), Mode::Write);
             assert_eq!(def.access().level, Level::Admin);
             assert_eq!(def.class(), CLASS);
+            assert!(OUTSIDE_CEILING.contains(&def.class()));
             assert!(!def.is_resumable());
             let descriptor = serde_json::to_value(def.descriptor().expect("compiles")).unwrap();
             assert_eq!(

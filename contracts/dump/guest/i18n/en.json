@@ -1149,6 +1149,7 @@
     "host": {
       "error": {
         "args": "The host operation does not accept these arguments: {detail}",
+        "busy": "The host is busy with another operation and this one did not start. Try again later.",
         "exec_failed": "The program allowed on the host failed: {detail}",
         "frame": "The host agent and the kernel did not understand each other: {detail}",
         "io": "The host could not read or write a file: {detail}",

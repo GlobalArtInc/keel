@@ -8,8 +8,8 @@ use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, QueryResult, Statement, Val
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, CallerOptions};
-use keel::sdk::task::{CANCELLED_KEY, TaskHandle};
-use keel::sdk::tokio;
+use keel::sdk::task::{CANCELLED_KEY, INTERRUPTED_KEY, TaskHandle};
+use keel::sdk::{TaskStop, tokio};
 use keel::types::TaskState;
 
 use crate::apply::{
@@ -756,7 +756,7 @@ impl Undoer<'_> {
             .await?;
         match self.work(&run, pending).await {
             Ok(ran) => Ok(ran),
-            Err(error) if error.key() == CANCELLED_KEY => Err(error),
+            Err(error) if matches!(error.key(), CANCELLED_KEY | INTERRUPTED_KEY) => Err(error),
             Err(error) => Err(self.interrupted(&run, error).await),
         }
     }
@@ -792,11 +792,14 @@ impl Undoer<'_> {
         }
     }
 
-    async fn cancelled(&self, run: &str) -> KeelError {
-        let cancelled = self.task.cancelled();
+    async fn stopped(&self, run: &str, stop: TaskStop) -> KeelError {
+        let error = self.task.stopped(stop);
+        if stop == TaskStop::Interrupted {
+            return error;
+        }
         match self.close(run, Ending::Cancelled, None).await {
-            Ok(_) => cancelled,
-            Err(closing) => cancelled.source(closing),
+            Ok(_) => error,
+            Err(closing) => error.source(closing),
         }
     }
 
@@ -850,8 +853,8 @@ impl Undoer<'_> {
 
     async fn waited(&self, run: &str, task: Id) -> Result<TaskSeen> {
         loop {
-            if self.task.is_cancelled() {
-                return Err(self.cancelled(run).await);
+            if let Some(stop) = self.task.stop() {
+                return Err(self.stopped(run, stop).await);
             }
             let Some(seen) = run::task_state(self.call, task).await? else {
                 return Ok(TaskSeen {
@@ -939,8 +942,8 @@ impl Undoer<'_> {
                 done += 1;
                 continue;
             }
-            if self.task.is_cancelled() {
-                return Err(self.cancelled(run).await);
+            if let Some(stop) = self.task.stop() {
+                return Err(self.stopped(run, stop).await);
             }
             let settled = self.settle(run, item, pending.as_ref()).await?;
             done += 1;

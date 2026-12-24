@@ -11,6 +11,7 @@ use keel_kernel::backup::DUMP_MANIFEST;
 use keel_kernel::dispatcher::CallOptions;
 use keel_kernel::restart::EXIT_STATUS;
 use keel_kernel::socket::{Client, OWNER_LOGIN};
+use keel_system::tasks::OUTSIDE_CEILING;
 use keel_testkit::TestDatabase;
 use tempfile::TempDir;
 
@@ -314,6 +315,7 @@ async fn disable_leaves_the_tables_and_enable_reruns_no_applied_migration() {
     let task = restart_task_ends(&running, 0).await;
     assert_eq!(task["function"], json!(keel_kernel::keel::RESTART));
     assert_eq!(task["class"], json!("restart"));
+    assert!(OUTSIDE_CEILING.iter().any(|class| task["class"] == *class));
     assert_eq!(task["progress"], json!("3/3"));
     let dumps = site.dumps();
     assert_eq!(dumps.len(), 1, "{dumps:?}");

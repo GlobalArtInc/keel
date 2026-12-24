@@ -76,6 +76,7 @@ impl Inner {
             params: stored,
             principal: principal.clone(),
             class: def.class().to_owned(),
+            sequence: def.sequence().keys(params)?,
             resumable: def.is_resumable(),
             request_id: Some(pool.request_id().to_owned()),
         };
@@ -153,8 +154,8 @@ impl Inner {
             .enumerate()
             .skip(resumed.done)
         {
-            if task.is_cancelled() {
-                return Err(task.cancelled());
+            if let Some(stop) = task.stop() {
+                return Err(task.stopped(stop));
             }
             let mut chunk_params = params.clone();
             if let Value::Object(object) = &mut chunk_params {

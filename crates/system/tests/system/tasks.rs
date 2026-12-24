@@ -4,11 +4,14 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::ConnectionTrait;
 use keel_sdk::system::{Frame, TaskRunner, TaskSpec};
 use keel_sdk::types::{TaskProgress, TaskState, Via};
-use keel_sdk::{Registrar, TaskHandle};
-use keel_system::tasks::api::Drain;
-use keel_system::tasks::{ERROR_FINISHED, ERROR_INTERRUPTED, FRAME_KIND, MODULE, log_path};
+use keel_sdk::{Registrar, TaskHandle, TaskStop};
+use keel_system::tasks::api::{Drain, Quiesced};
+use keel_system::tasks::{
+    ERROR_FINISHED, ERROR_INTERRUPTED, FRAME_KIND, MODULE, SECTION, log_path,
+};
 use keel_testkit::{EventStream, Harness, Who, tokio};
 use tokio::sync::broadcast::Receiver;
 
@@ -102,6 +105,15 @@ fn moment(id: Id, what: &str) -> Instant {
         .unwrap_or_else(|| panic!("no {what} mark for {id}"))
 }
 
+fn moments(id: Id, what: &str) -> usize {
+    TIMELINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(task, mark, _)| *task == id.to_string() && *mark == what)
+        .count()
+}
+
 static RELEASED: Mutex<BTreeSet<Id>> = Mutex::new(BTreeSet::new());
 
 fn release(id: Id) {
@@ -116,6 +128,34 @@ fn released(task: &TaskHandle) -> bool {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .contains(&task.id())
+}
+
+type Sight = (Option<TaskStop>, bool, bool);
+
+const UNDISTURBED: Sight = (None, false, false);
+const PRESSED: Sight = (Some(TaskStop::Cancelled), true, true);
+const DRAINED: Sight = (Some(TaskStop::Interrupted), false, true);
+
+static WATCHED: Mutex<Vec<(Id, Sight)>> = Mutex::new(Vec::new());
+
+fn sights(id: Id) -> Vec<Sight> {
+    WATCHED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(task, _)| *task == id)
+        .map(|(_, sight)| *sight)
+        .collect()
+}
+
+async fn wait_sight(id: Id, sight: Sight) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while sights(id).last() != Some(&sight) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the job {id} saw {:?}, not {sight:?}", sights(id)));
 }
 
 static PROBE: ModuleDef = ModuleDef {
@@ -178,6 +218,17 @@ fn init(r: &mut Registrar) -> Result<()> {
     .function(paced("probe.paced", "slow", true))
     .function(paced("probe.stubborn", "stubborn", false))
     .function(paced("probe.quick", "quick", true))
+    .function(watch())
+    .function(
+        function::<Nothing, Nothing>("probe.fragile")
+            .kind(Kind::Action)
+            .level(Level::User)
+            .unowned()
+            .handler(|call: Call<Nothing>| async move {
+                assert!(call.task().is_none(), "the glass broke");
+                Ok(Nothing {})
+            }),
+    )
     .function(
         function::<Sealed, Unsealed>("probe.sealed")
             .kind(Kind::Action)
@@ -232,6 +283,33 @@ fn init(r: &mut Registrar) -> Result<()> {
     Ok(())
 }
 
+fn watch() -> FunctionDef {
+    function::<Nothing, Nothing>("probe.watch")
+        .kind(Kind::Action)
+        .level(Level::User)
+        .unowned()
+        .handler(|call: Call<Nothing>| async move {
+            let task = call
+                .task()
+                .ok_or_else(|| KeelError::internal("probe.error.inline"))?;
+            let mut chosen = None;
+            loop {
+                let stop = task.stop();
+                chosen = chosen.or(stop);
+                let sight = (stop, task.is_cancelled(), task.is_stopping());
+                WATCHED
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((task.id(), sight));
+                if released(task) {
+                    mark(task, "stopped");
+                    return Err(task.stopped(chosen.unwrap_or(TaskStop::Interrupted)));
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+}
+
 fn paced(name: &str, class: &str, resumable: bool) -> FunctionDef {
     let builder = function::<Paced, Stepped>(name)
         .kind(Kind::Action)
@@ -257,17 +335,17 @@ fn paced(name: &str, class: &str, resumable: bool) -> FunctionDef {
         mark(task, "start");
         for step in from..steps {
             tokio::time::sleep(pace).await;
-            if task.is_cancelled() {
+            if let Some(stop) = task.stop() {
                 task.checkpoint(&Cursor { next: step }).await?;
                 mark(task, "stopped");
-                return Err(task.cancelled());
+                return Err(task.stopped(stop));
             }
             task.progress(step + 1, Some(steps), Some(&format!("step {step}")))
                 .await?;
             task.log(&format!("step {step}")).await?;
             task.checkpoint(&Cursor { next: step + 1 }).await?;
             if hold == Some(step + 1) {
-                while !released(task) && !task.is_cancelled() {
+                while !released(task) && !task.is_stopping() {
                     tokio::time::sleep(pace).await;
                 }
             }
@@ -303,12 +381,44 @@ fn spec(harness: &Harness, who: Who, function: &str, params: Value, class: &str)
         params,
         principal: harness.principal(who).clone(),
         class: class.to_owned(),
+        sequence: Vec::new(),
         resumable: !matches!(
             function,
             "probe.stubborn" | "probe.count" | "probe.sealed" | "probe.guarded" | "probe.garbled"
         ),
         request_id: Some(format!("req-{function}")),
     }
+}
+
+async fn spawn(harness: &Harness, spec: TaskSpec) -> Id {
+    runner(harness).spawn(spec).await.expect("spawned")
+}
+
+async fn spawn_held(harness: &Harness, class: &str, keys: &[&str]) -> Id {
+    let params = json!({ "steps": 1, "pace": 10, "hold": 1 });
+    let spec = TaskSpec {
+        sequence: keys.iter().map(|key| (*key).to_owned()).collect(),
+        ..spec(harness, Who::A1, "probe.paced", params, class)
+    };
+    spawn(harness, spec).await
+}
+
+async fn states(harness: &Harness, ids: &[Id]) -> Vec<String> {
+    let mut states = Vec::new();
+    for id in ids {
+        states.push(column(harness, *id, "state").await);
+    }
+    states
+}
+
+async fn wait_state(harness: &Harness, id: Id, state: TaskState) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while column(harness, id, "state").await != state.as_str() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the job {id} did not become {state}"));
 }
 
 async fn wait_final(harness: &Harness, id: Id) -> TaskState {
@@ -871,6 +981,11 @@ async fn jobs_of_one_class_spawned_within_one_clock_tick_run_in_spawn_order() {
         .rows("SELECT DISTINCT created_at::text FROM task_job")
         .await;
     assert_eq!(created.len(), 1, "{created:?}");
+    let keyed = harness
+        .database()
+        .rows("SELECT id FROM task_job WHERE sequence IS NOT NULL")
+        .await;
+    assert!(keyed.is_empty(), "{keyed:?}");
     for pair in ids.windows(2) {
         assert!(
             moment(pair[0], "end") <= moment(pair[1], "start"),
@@ -884,6 +999,329 @@ async fn jobs_of_one_class_spawned_within_one_clock_tick_run_in_spawn_order() {
         .expect("the queue drains")
         .expect("the drain is read");
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_button_reads_as_cancelled_a_drain_as_interrupted_and_both_as_cancelled() {
+    let harness = boot().await;
+    let runner = runner(&harness);
+    let watch = |class| spec(&harness, Who::A1, "probe.watch", json!({}), class);
+    let pressed = spawn(&harness, watch("pressed")).await;
+    let drained = spawn(&harness, watch("drained")).await;
+    wait_sight(pressed, UNDISTURBED).await;
+    wait_sight(drained, UNDISTURBED).await;
+    runner.cancel(pressed).await.expect("the button is pressed");
+    wait_sight(pressed, PRESSED).await;
+    let quiescing = quiescing(&harness);
+    wait_sight(drained, DRAINED).await;
+    runner.cancel(drained).await.expect("the button is pressed");
+    wait_sight(drained, PRESSED).await;
+    release(pressed);
+    release(drained);
+    let quiesced = quiescing.await.expect("the drain ends");
+    assert!(quiesced.still_running.is_empty(), "{quiesced:?}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_button_pressed_after_the_job_chose_interrupted_ends_it_cancelled_when_the_queue_resumes()
+{
+    let harness = boot().await;
+    let watch = spec(&harness, Who::A1, "probe.watch", json!({}), "watch");
+    let id = spawn(&harness, watch).await;
+    wait_sight(id, UNDISTURBED).await;
+    let quiescing = quiescing(&harness);
+    wait_sight(id, DRAINED).await;
+    runner(&harness)
+        .cancel(id)
+        .await
+        .expect("the button is pressed");
+    wait_sight(id, PRESSED).await;
+    release(id);
+    let quiesced = quiescing.await.expect("the drain ends");
+    assert!(quiesced.still_running.is_empty(), "{quiesced:?}");
+    assert_eq!(column(&harness, id, "state").await, "interrupted");
+    let error = column(&harness, id, "error_json->>'key'").await;
+    assert_eq!(error, ERROR_INTERRUPTED);
+
+    let seen = sights(id).len();
+    drain(&harness).resume().expect("the runner started");
+    wait_state(&harness, id, TaskState::Cancelled).await;
+    assert_eq!(sights(id)[seen..], [PRESSED]);
+    assert_eq!(column(&harness, id, "error_json").await, "null");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_button_pressed_on_an_interrupted_job_is_kept_for_the_resume_unless_the_job_has_ended() {
+    let harness = boot().await;
+    let runner = runner(&harness);
+    let params = json!({ "steps": 3, "pace": 10, "hold": 2 });
+    let paced = |func, class| spec(&harness, Who::A1, func, params.clone(), class);
+    let resumable = spawn(&harness, paced("probe.paced", "slow")).await;
+    let stubborn = spawn(&harness, paced("probe.stubborn", "stubborn")).await;
+    wait_progress(&harness, resumable, 2).await;
+    wait_progress(&harness, stubborn, 2).await;
+    let quiesced = quiescing(&harness).await.expect("the drain ends");
+    assert!(quiesced.still_running.is_empty(), "{quiesced:?}");
+
+    runner
+        .cancel(resumable)
+        .await
+        .expect("the button is pressed");
+    let ended = runner.cancel(stubborn).await.expect_err("it has ended");
+    assert_eq!(ended.key(), ERROR_FINISHED);
+    let both = [resumable, stubborn];
+    assert_eq!(states(&harness, &both).await, ["interrupted"; 2]);
+
+    drain(&harness).resume().expect("the runner started");
+    wait_state(&harness, resumable, TaskState::Cancelled).await;
+    assert_eq!(moments(resumable, "stopped"), 2);
+    assert_eq!(column(&harness, resumable, "progress_done").await, "2");
+    assert_eq!(column(&harness, stubborn, "state").await, "interrupted");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_queued_job_that_began_is_cancelled_through_its_handler_after_a_restart_too() {
+    let first = boot().await;
+    let params = json!({ "steps": 3, "pace": 10, "hold": 2 });
+    let id = spawn(&first, spec(&first, Who::A1, "probe.paced", params, "slow")).await;
+    wait_progress(&first, id, 2).await;
+    let quiesced = quiescing(&first).await.expect("the drain ends");
+    assert!(quiesced.still_running.is_empty(), "{quiesced:?}");
+    let queued = first
+        .database()
+        .rows(&format!(
+            "UPDATE task_job SET state = 'queued', error_json = NULL, finished_at = NULL WHERE id = '{id}' AND state = 'interrupted' RETURNING id"
+        ))
+        .await;
+    assert_eq!(queued, [id.to_string()]);
+    runner(&first)
+        .cancel(id)
+        .await
+        .expect("the button is pressed");
+    assert_eq!(column(&first, id, "state").await, "queued");
+    let database = first.stop().await;
+
+    let second = Harness::new()
+        .module(&MODULE)
+        .module(&PROBE)
+        .database(database)
+        .boot()
+        .await;
+    wait_state(&second, id, TaskState::Cancelled).await;
+    assert_eq!((moments(id, "start"), moments(id, "stopped")), (2, 2));
+    assert_eq!(column(&second, id, "progress_done").await, "2");
+    second.finish().await;
+}
+
+#[tokio::test]
+async fn a_job_whose_handler_panics_fails_and_leaves_its_class_to_the_next() {
+    let harness = boot().await;
+    let of_class = |func| spec(&harness, Who::A1, func, json!({}), "fragile");
+    let broken = spawn(&harness, of_class("probe.fragile")).await;
+    let next = spawn(&harness, of_class("probe.count")).await;
+    assert_eq!(wait_final(&harness, next).await, TaskState::Done);
+    assert_eq!(column(&harness, broken, "state").await, "failed");
+    let error = column(&harness, broken, "error_json").await;
+    assert!(error.contains("keel.error.internal"), "{error}");
+    assert!(!error.contains("the glass broke"), "{error}");
+    harness.finish().await;
+}
+
+fn quiescing(harness: &Harness) -> tokio::task::JoinHandle<Quiesced> {
+    let drain = drain(harness);
+    tokio::spawn(async move {
+        drain
+            .quiesce(Id::generate())
+            .await
+            .expect("the runner started")
+    })
+}
+
+#[tokio::test]
+async fn after_a_resume_a_resumable_job_goes_on_from_its_checkpoint_and_another_stays_interrupted()
+{
+    let harness = boot().await;
+    let params = json!({ "steps": 3, "pace": 10, "hold": 2 });
+    let paced = |func, class| spec(&harness, Who::A1, func, params.clone(), class);
+    let resumable = spawn(&harness, paced("probe.paced", "slow")).await;
+    let stubborn = spawn(&harness, paced("probe.stubborn", "stubborn")).await;
+    wait_progress(&harness, resumable, 2).await;
+    wait_progress(&harness, stubborn, 2).await;
+    let quiesced = quiescing(&harness).await.expect("the drain ends");
+    assert!(quiesced.still_running.is_empty(), "{quiesced:?}");
+    let both = [resumable, stubborn];
+    assert_eq!(states(&harness, &both).await, ["interrupted"; 2]);
+
+    let drain = drain(&harness);
+    drain.resume().expect("the runner started");
+    wait_state(&harness, resumable, TaskState::Done).await;
+    assert_eq!(
+        column(&harness, resumable, "result_json->>'from'").await,
+        "2"
+    );
+    assert_eq!(column(&harness, resumable, "error_json").await, "null");
+    assert_eq!(column(&harness, stubborn, "state").await, "interrupted");
+
+    let database = harness.stop().await;
+    drain.resume().expect("the runner started");
+    assert!(
+        drain.is_quiesced().expect("the runner started"),
+        "a shutdown is not lifted"
+    );
+    database.finish().await;
+}
+
+#[tokio::test]
+async fn a_resumable_job_that_returns_after_the_resume_is_queued_again_once() {
+    let harness = boot().await;
+    let watch = spec(&harness, Who::A1, "probe.watch", json!({}), "watch");
+    let late = spawn(&harness, watch).await;
+    wait_sight(late, UNDISTURBED).await;
+    let quiescing = quiescing(&harness);
+    wait_sight(late, DRAINED).await;
+    drain(&harness).resume().expect("the runner started");
+    quiescing.abort();
+    let pass = spawn_as(&harness, harness.principal(Who::Admin).clone()).await;
+    assert_eq!(wait_final(&harness, pass).await, TaskState::Done);
+    assert_eq!(column(&harness, late, "state").await, "running");
+
+    release(late);
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while moments(late, "stopped") < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the job runs again");
+    wait_state(&harness, late, TaskState::Interrupted).await;
+    let pass = spawn_as(&harness, harness.principal(Who::Admin).clone()).await;
+    assert_eq!(wait_final(&harness, pass).await, TaskState::Done);
+    assert_eq!(column(&harness, late, "state").await, "interrupted");
+    assert_eq!(moments(late, "stopped"), 2, "no drain stopped it again");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_ceiling_holds_the_queue_a_class_takes_half_of_it_and_an_update_starts_regardless() {
+    let harness = Harness::new()
+        .module(&MODULE)
+        .module(&PROBE)
+        .section(SECTION, json!({ "max_running": 4 }))
+        .boot()
+        .await;
+    let mut ids = Vec::new();
+    for class in ["a", "a", "a", "b", "b", "c", "update"] {
+        let key = ids.len().to_string();
+        ids.push(spawn_held(&harness, class, &[&key]).await);
+    }
+    wait_progress(&harness, ids[6], 1).await;
+    assert_eq!(
+        states(&harness, &ids).await,
+        [
+            "running", "running", "queued", "running", "running", "queued", "running"
+        ]
+    );
+    release(ids[0]);
+    wait_progress(&harness, ids[2], 1).await;
+    assert_eq!(column(&harness, ids[5], "state").await, "queued");
+    release(ids[3]);
+    wait_progress(&harness, ids[5], 1).await;
+    for id in &ids {
+        release(*id);
+    }
+    for id in &ids {
+        assert_eq!(wait_final(&harness, *id).await, TaskState::Done);
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn jobs_of_one_class_overlap_by_key_and_a_job_of_two_keys_waits_for_both_unovertaken() {
+    let harness = boot().await;
+    let one = spawn_held(&harness, "machine", &["1"]).await;
+    let two = spawn_held(&harness, "machine", &["2"]).await;
+    let both = spawn_held(&harness, "machine", &["1", "2"]).await;
+    let after = spawn_held(&harness, "machine", &["2"]).await;
+    let other = spawn_held(&harness, "machine", &["3"]).await;
+    wait_progress(&harness, other, 1).await;
+    assert_eq!(
+        states(&harness, &[one, two, both, after]).await,
+        ["running", "running", "queued", "queued"]
+    );
+    release(two);
+    assert_eq!(wait_final(&harness, two).await, TaskState::Done);
+    let pass = spawn_held(&harness, "machine", &["4"]).await;
+    wait_progress(&harness, pass, 1).await;
+    assert_eq!(states(&harness, &[both, after]).await, ["queued"; 2]);
+    release(one);
+    wait_progress(&harness, both, 1).await;
+    assert_eq!(column(&harness, after, "state").await, "queued");
+    release(both);
+    wait_progress(&harness, after, 1).await;
+    for id in [after, other, pass] {
+        release(id);
+        assert_eq!(wait_final(&harness, id).await, TaskState::Done);
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_claim_the_database_refuses_is_tried_once_a_poll_until_it_is_accepted() {
+    let harness = boot().await;
+    harness
+        .db()
+        .execute_unprepared(
+            "CREATE SEQUENCE refused; \
+             CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ \
+             BEGIN PERFORM nextval('refused'); RAISE EXCEPTION 'no claim today'; END $$; \
+             CREATE TRIGGER refuse BEFORE UPDATE ON task_job FOR EACH ROW \
+             WHEN (NEW.state = 'running') EXECUTE FUNCTION refuse()",
+        )
+        .await
+        .expect("the trigger is made");
+    let id = spawn_as(&harness, harness.principal(Who::Admin).clone()).await;
+    let before = refusals(&harness).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let tried = refusals(&harness).await - before;
+    assert!((1..=10).contains(&tried), "{tried} claims in three seconds");
+    assert_eq!(column(&harness, id, "state").await, "queued");
+    harness
+        .db()
+        .execute_unprepared("DROP TRIGGER refuse ON task_job")
+        .await
+        .expect("the trigger is dropped");
+    assert_eq!(wait_final(&harness, id).await, TaskState::Done);
+    harness.finish().await;
+}
+
+async fn refusals(harness: &Harness) -> i64 {
+    let rows = harness
+        .database()
+        .rows("SELECT (CASE WHEN is_called THEN last_value ELSE 0 END)::text FROM refused")
+        .await;
+    rows[0].parse().expect("a number")
+}
+
+#[tokio::test]
+async fn a_section_out_of_its_bounds_or_with_an_unknown_field_fails_the_start() {
+    for (section, named) in [
+        (json!({ "max_running": 3 }), "task.max_running"),
+        (json!({ "max_running": 1025 }), "task.max_running"),
+        (json!({ "max_runing": 4 }), "max_runing"),
+    ] {
+        let Err(error) = Harness::new()
+            .module(&MODULE)
+            .section(SECTION, section)
+            .try_boot()
+            .await
+        else {
+            panic!("the composition booted with a wrong section: {named}");
+        };
+        assert!(error.to_string().contains(named), "{error}");
+    }
 }
 
 #[tokio::test]
@@ -1462,7 +1900,7 @@ async fn a_job_that_began_before_a_suspension_finishes_after_a_restart() {
     let fresh = spawn_as(&second, second.principal(Who::A1).clone()).await;
     let sentinel = spawn_as(&second, second.principal(Who::Admin).clone()).await;
     assert_eq!(wait_final(&second, sentinel).await, TaskState::Done);
-    assert_eq!(wait_final(&second, begun).await, TaskState::Done);
+    wait_state(&second, begun, TaskState::Done).await;
     assert_eq!(column(&second, fresh, "state").await, "queued");
     second.finish().await;
 }

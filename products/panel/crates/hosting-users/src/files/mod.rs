@@ -301,6 +301,7 @@ async fn spawn<P>(call: &Call<P>, apply: &Apply) -> Result<TaskRef> {
             params: keel::sdk::serde_json::to_value(apply)?,
             principal: call.principal().clone(),
             class: CLASS.to_owned(),
+            sequence: Vec::new(),
             resumable: false,
             request_id: Some(call.request_id().to_owned()),
         })

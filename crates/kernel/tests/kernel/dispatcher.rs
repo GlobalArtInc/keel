@@ -10,7 +10,7 @@ use keel_sdk::system::{
     AuditEvent, AuditOutcome, AuditSink, Caller, CallerOptions, Client, ExternalHook, Frame,
     LiveEvents, TaskSink,
 };
-use keel_sdk::{Registrar, TaskHandle, migrator};
+use keel_sdk::{Registrar, TaskHandle, TaskStop, migrator};
 use keel_testkit::{FixedClock, TestDatabase};
 use keel_types::{Check, ErrorCode, Scope, Via};
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
@@ -2525,8 +2525,8 @@ impl TaskSink for SinkDouble {
         self.checkpoint.clone()
     }
 
-    fn is_cancelled(&self) -> bool {
-        false
+    fn stop(&self) -> Option<TaskStop> {
+        None
     }
 
     fn output_path(&self) -> PathBuf {

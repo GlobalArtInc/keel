@@ -1,10 +1,12 @@
 pub mod api;
 
+mod config;
 mod download;
 mod entity;
 mod functions;
 mod leader;
 mod log;
+mod order;
 mod runner;
 mod sink;
 mod worker;
@@ -12,6 +14,7 @@ mod worker;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{AdvisoryLock, Caller, ContextExt, LiveEvents, ParamMasker, TaskRunner};
 
+pub use config::SECTION;
 pub use download::{ERROR_NO_FILE, FUNCTION as DOWNLOAD_FUNCTION};
 pub use functions::{LOG_TAIL, PERMISSION_MANAGE as MANAGE, PERMISSION_READ as READ};
 pub use leader::LOCK_KEY;
@@ -19,6 +22,7 @@ pub use log::{
     DIRECTORY as LOG_DIRECTORY, LOG_EXTENSION, OUTPUT_EXTENSION, log_path, output_path,
     tail as log_tail,
 };
+pub use order::OUTSIDE_CEILING;
 pub use runner::{
     ERROR_FINISHED, ERROR_INTERRUPTED, ERROR_NOT_FOUND, ERROR_NOT_LOCAL, ERROR_NOT_RUNNING,
     FRAME_KIND,
@@ -52,6 +56,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn AdvisoryLock>()
         .require::<dyn LiveEvents>()
         .require::<dyn ParamMasker>()
+        .contribute(ConfigSection::new::<config::TaskConfig>(SECTION))
         .contribute(
             DashboardWidget::list("task.list", 5)
                 .order(40)
@@ -79,6 +84,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 ctx.require::<dyn LiveEvents>()?,
                 ctx.require::<dyn ParamMasker>()?,
                 ctx.data_dir(),
+                usize::from(ctx.config::<config::TaskConfig>()?.max_running),
             );
             Ok(())
         })
@@ -154,6 +160,12 @@ mod tests {
                 (MANAGE, &[Level::User, Level::Reseller][..]),
             ]
         );
+        let sections: Vec<&str> = registrations
+            .contributions
+            .of::<ConfigSection>()
+            .map(ConfigSection::key)
+            .collect();
+        assert_eq!(sections, [SECTION]);
         assert_eq!(registrations.menu.len(), 1);
         assert_eq!(registrations.menu[0].path(), MENU_PATH);
         assert_eq!(registrations.menu[0].func(), "task.list");

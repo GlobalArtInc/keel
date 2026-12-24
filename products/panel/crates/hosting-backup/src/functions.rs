@@ -294,6 +294,7 @@ fn spawn_after_commit<P>(call: &Call<P>, sites: Vec<String>) -> Result<()> {
                     params: json!({ "site": site }),
                     principal: ctx.principal().clone(),
                     class: CLASS.to_owned(),
+                    sequence: Vec::new(),
                     resumable: false,
                     request_id: Some(ctx.request_id().to_owned()),
                 })

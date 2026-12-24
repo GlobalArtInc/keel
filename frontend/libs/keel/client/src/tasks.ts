@@ -60,6 +60,10 @@ export function isActive(state: TaskState): boolean {
   return ACTIVE_STATES.includes(state);
 }
 
+export function isCancellable(row: TaskRow): boolean {
+  return isActive(row.state) || (row.state === 'interrupted' && row.resumable);
+}
+
 export function recentTasks(pageSize = TASK_PAGE_SIZE): ListQuery {
   return { page: 1, pageSize, sort: { key: 'createdAt', dir: 'desc' } };
 }

@@ -232,12 +232,29 @@ info:
         "confirm": true,
         "hidden_if": {
           "not": {
-            "in": [
-              "state",
-              [
-                "queued",
-                "running"
-              ]
+            "or": [
+              {
+                "in": [
+                  "state",
+                  [
+                    "queued",
+                    "running"
+                  ]
+                ]
+              },
+              {
+                "and": [
+                  {
+                    "eq": [
+                      "state",
+                      "interrupted"
+                    ]
+                  },
+                  {
+                    "truthy": "resumable"
+                  }
+                ]
+              }
             ]
           }
         }

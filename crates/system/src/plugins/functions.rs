@@ -352,6 +352,7 @@ fn request_restart(call: &Call<PluginPick>, id: &str, enabled: bool) -> Result<(
                 params: json!({ "reason": reason, "requestedAt": requested_at }),
                 principal: context.principal().clone(),
                 class: RESTART_CLASS.to_owned(),
+                sequence: Vec::new(),
                 resumable: false,
                 request_id: Some(context.request_id().to_owned()),
             })
@@ -449,4 +450,15 @@ fn manifest_error(id: &str, reason: &str) -> KeelError {
         .field("id")
         .param("id", id)
         .param("reason", reason)
+}
+
+#[cfg(all(test, feature = "tasks"))]
+mod tests {
+    use super::super::super::tasks::OUTSIDE_CEILING;
+    use super::*;
+
+    #[test]
+    fn the_restart_a_plugin_asks_for_is_outside_the_ceiling() {
+        assert!(OUTSIDE_CEILING.contains(&RESTART_CLASS));
+    }
 }

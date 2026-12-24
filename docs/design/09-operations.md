@@ -447,8 +447,9 @@ Every key is optional. `database` may instead be a TCP URL such as
 certificate under `<data_dir>/tls`. The values above for `log` are also its defaults. The defaults
 of `socket`, `data_dir` and `database` are fixed by the kernel, not by a product bundle. The
 enabled products are not a configuration key: they live in the database. Sections of modules
-(`host`, `update`, `plugin`) are added by their `ConfigSection` contributions; their keys are not
-fixed by this revision ([06-host.md](06-host.md)), except those of `plugin`: `timeout_ms` (10000,
+(`host`, `update`, `task`, `plugin`) are added by their `ConfigSection` contributions; their keys are
+not fixed by this revision ([06-host.md](06-host.md)), except `max_running` of `task` (32, the jobs
+that run at once, 4 to 1024, [05-modules.md](05-modules.md)) and those of `plugin`: `timeout_ms` (10000,
 the answer time of every frame), `failures` (5, the failures that open the breaker), `quiet_ms`
 (60000, the quiet period before the trial and the uptime after which a daemon's count of failures
 starts again), `liveness_ms` (30000) and `backoff_ms` (1000, the first pause before a restart,
@@ -614,9 +615,11 @@ An update runs in two halves separated by the privilege boundary:
    the database: `COPY … TO STDOUT` over its own connection into
    `backups/pre-update-<version>-<instant>/`, one file per base table of the schema, loaded or
    orphaned, so the unprivileged process does not need to invoke `pg_dump`. This dump is taken
-   before every update. Draining stops the task worker from starting a queued job and lets running
-   jobs see the cancellation at their next checkpoint; a refused update lifts the drain at once,
-   and a written request lifts it after fifteen minutes should the service still run.
+   before every update. Draining stops the task worker from starting a queued job and tells running
+   jobs at their next checkpoint that they are interrupted, which is not a cancellation: a resumable
+   one leaves its work as it stands. A refused update lifts the drain at once, and a written request
+   lifts it after fifteen minutes should the service still run; the resumable jobs that
+   had stopped for it then go on from their checkpoints without a restart.
 3. The kernel writes `update.request` with the requested version, channel and the requesting
    principal; an unconsumed request is replaced. The whole of steps 1 to 3 is the task
    `update.apply`, run from the button of the screen "Updates" or by `keel update apply`. A call

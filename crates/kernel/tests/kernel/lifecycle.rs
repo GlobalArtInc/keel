@@ -8,7 +8,7 @@ use keel_kernel::{Composition, Kernel, Storage};
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Caller, CallerOptions, TaskRunner, TaskSink, TaskSpec};
 use keel_sdk::types::TaskState;
-use keel_sdk::{Registrar, TaskHandle};
+use keel_sdk::{Registrar, TaskHandle, TaskStop};
 use keel_testkit::TestDatabase;
 use keel_types::{ErrorCode, Scope, Via};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
@@ -247,8 +247,8 @@ impl TaskSink for SinkDouble {
             .clone()
     }
 
-    fn is_cancelled(&self) -> bool {
-        false
+    fn stop(&self) -> Option<TaskStop> {
+        None
     }
 
     fn output_path(&self) -> PathBuf {

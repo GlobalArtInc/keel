@@ -7,7 +7,7 @@ use keel_kernel::{Composition, Kernel, Storage};
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Caller, CallerOptions, TaskRunner, TaskSink, TaskSpec};
 use keel_sdk::types::TaskState;
-use keel_sdk::{Registrar, TaskHandle, migrator};
+use keel_sdk::{Registrar, TaskHandle, TaskStop, migrator};
 use keel_testkit::TestDatabase;
 use keel_types::{ErrorCode, Scope, Via};
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
@@ -239,8 +239,8 @@ impl TaskSink for SinkDouble {
             .clone()
     }
 
-    fn is_cancelled(&self) -> bool {
-        false
+    fn stop(&self) -> Option<TaskStop> {
+        None
     }
 
     fn output_path(&self) -> PathBuf {
@@ -366,6 +366,7 @@ fn run(name: &str) -> FunctionDef {
         .access(Level::User, "rack.item.manage")
         .unowned()
         .class("heavy")
+        .sequence(|params| vec![params.label.clone()])
         .resumable()
         .ui(ActionScreen::new(&format!("{name}.title")).result(ScreenResult::Task))
         .handler(|call: Call<Run>| async move {
@@ -595,6 +596,7 @@ async fn a_ui_result_task_function_answers_a_task_ref_and_its_handler_runs_in_th
     assert_eq!(spec.principal.id, caller.id);
     assert_eq!(spec.principal.account_id, caller.account_id);
     assert_eq!(spec.class, "heavy");
+    assert_eq!(spec.sequence, ["first"]);
     assert!(spec.resumable);
     assert_eq!(spec.request_id.as_deref(), Some("req-run"));
 
@@ -609,6 +611,18 @@ async fn a_ui_result_task_function_answers_a_task_ref_and_its_handler_runs_in_th
         sink.seen(),
         ["progress 1/Some(1) Some(\"ran\")", "log ran first"]
     );
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_call_with_an_empty_sequence_key_is_refused_before_a_job_is_spawned() {
+    let bench = bench().await;
+    let caller = principal(Level::User, CUSTOMER);
+    let reply = bench
+        .call(&caller, "rack.item.run", json!({ "label": "" }))
+        .await;
+    assert_eq!(code(&reply), ErrorCode::Validation);
+    assert!(RUNNER.spawned_for(&caller).is_empty());
     bench.finish().await;
 }
 
@@ -761,6 +775,7 @@ async fn a_batch_above_the_threshold_becomes_a_job_of_chunks_and_one_at_the_thre
     assert_eq!(spec.function, "rack.item.finish");
     assert_eq!(spec.params, json!({ "ids": ids[3..] }));
     assert_eq!(spec.class, "default");
+    assert!(spec.sequence.is_empty());
     assert!(!spec.resumable);
 
     let (outcome, sink) = bench.run_job(id, spec).await;

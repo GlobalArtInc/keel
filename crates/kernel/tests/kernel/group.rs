@@ -10,7 +10,7 @@ use keel_sdk::system::{
     AuditEvent, AuditSink, Caller, CallerOptions, ExternalHook, ParamMasker, TaskRunner, TaskSink,
     TaskSpec,
 };
-use keel_sdk::{Registrar, TaskHandle, migrator};
+use keel_sdk::{Registrar, TaskHandle, TaskStop, migrator};
 use keel_testkit::{Harness, Reply, TestDatabase, Who};
 use keel_types::{ErrorCode, TaskState};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
@@ -245,8 +245,8 @@ impl TaskSink for SinkDouble {
         None
     }
 
-    fn is_cancelled(&self) -> bool {
-        false
+    fn stop(&self) -> Option<TaskStop> {
+        None
     }
 
     fn output_path(&self) -> PathBuf {

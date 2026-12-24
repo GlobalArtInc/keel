@@ -26,7 +26,7 @@ use crate::error::Result;
 use crate::product::ProductManifest;
 use crate::registrar::{Before, BeforeHook, Registrar};
 use crate::secret::Secret;
-use crate::task::TaskHandle;
+use crate::task::{TaskHandle, TaskStop};
 
 #[derive(Clone, Debug)]
 pub enum Credential {
@@ -417,6 +417,7 @@ pub struct TaskSpec {
     pub params: Value,
     pub principal: Principal,
     pub class: String,
+    pub sequence: Vec<String>,
     pub resumable: bool,
     pub request_id: Option<String>,
 }
@@ -453,7 +454,7 @@ pub trait TaskSink: Send + Sync {
     async fn log(&self, line: &str) -> Result<()>;
     async fn checkpoint(&self, state: Value) -> Result<()>;
     fn resume_from(&self) -> Option<Value>;
-    fn is_cancelled(&self) -> bool;
+    fn stop(&self) -> Option<TaskStop>;
     fn output_path(&self) -> PathBuf;
     fn stored(&self, file: DownloadFile);
 }

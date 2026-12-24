@@ -56,6 +56,7 @@ pub(crate) async fn spawn(runner: &dyn TaskRunner, ctx: &AfterContext, site: Id)
             params: json!({ "site": site }),
             principal,
             class: CLASS.to_owned(),
+            sequence: Vec::new(),
             resumable: false,
             request_id: Some(ctx.request_id().to_owned()),
         })

@@ -1052,6 +1052,7 @@ impl Inner {
             function: def.name().to_owned(),
             params: params.clone(),
             class: def.class().to_owned(),
+            sequence: def.sequence().clone(),
             resumable: def.is_resumable(),
         });
         shared.entered(def.name());

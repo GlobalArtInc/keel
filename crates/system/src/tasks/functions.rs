@@ -167,7 +167,9 @@ pub fn list() -> FunctionDef {
                     .params([("id", "$id")])
                     .icon("x")
                     .confirm()
-                    .hidden_if("!(state in ['queued', 'running'])"),
+                    .hidden_if(
+                        "!(state in ['queued', 'running'] || state == 'interrupted' && resumable)",
+                    ),
             )
             .row_actions(["open", "cancel"])
             .empty("task.empty", None)

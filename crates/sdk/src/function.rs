@@ -31,6 +31,8 @@ pub type ErasedHandler =
 
 pub const LIST_QUERY_REF: &str = "keel://ListQuery";
 pub const DEFAULT_CLASS: &str = "default";
+pub const SEQUENCE_KEYS: usize = 1024;
+pub const SEQUENCE_KEY_BYTES: usize = 256;
 pub const STORED_INLINE_KEY: &str = "keel.error.download_stored_inline";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +69,46 @@ pub struct Limits {
     pub batch_threshold: Option<u32>,
 }
 
+type SequenceKeys = Arc<dyn Fn(&Value) -> Result<Vec<String>> + Send + Sync>;
+
+#[doc(hidden)]
+#[derive(Clone, Default)]
+pub struct Sequence(Option<SequenceKeys>);
+
+impl Sequence {
+    fn typed<P, F>(keys: F) -> Self
+    where
+        P: DeserializeOwned,
+        F: Fn(&P) -> Vec<String> + Send + Sync + 'static,
+    {
+        Self(Some(Arc::new(move |raw| {
+            let params: P = serde_json::from_value(raw.clone())
+                .map_err(|error| KeelError::validation("keel.error.validation").source(error))?;
+            Ok(keys(&params))
+        })))
+    }
+
+    pub fn keys(&self, params: &Value) -> Result<Vec<String>> {
+        let Some(keys) = &self.0 else {
+            return Ok(Vec::new());
+        };
+        let keys = keys(params)?;
+        let fits = |key: &String| (1..=SEQUENCE_KEY_BYTES).contains(&key.len());
+        if keys.len() > SEQUENCE_KEYS || !keys.iter().all(fits) {
+            return Err(
+                KeelError::validation("keel.error.validation").param("sequence", keys.len())
+            );
+        }
+        Ok(keys)
+    }
+}
+
+impl fmt::Debug for Sequence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Sequence").field(&self.0.is_some()).finish()
+    }
+}
+
 struct Definition {
     name: String,
     kind: Kind,
@@ -77,6 +119,7 @@ struct Definition {
     ui: Option<UiDef>,
     limits: Limits,
     class: String,
+    sequence: Sequence,
     resumable: bool,
     internal: bool,
     exempt_from_read_only: bool,
@@ -105,6 +148,7 @@ pub fn function<P, R>(name: &str) -> FunctionBuilder<P, R> {
             ui: None,
             limits: Limits::default(),
             class: DEFAULT_CLASS.to_owned(),
+            sequence: Sequence::default(),
             resumable: false,
             internal: false,
             exempt_from_read_only: false,
@@ -207,6 +251,14 @@ where
         self
     }
 
+    pub fn sequence<F>(mut self, keys: F) -> Self
+    where
+        F: Fn(&P) -> Vec<String> + Send + Sync + 'static,
+    {
+        self.def.sequence = Sequence::typed(keys);
+        self
+    }
+
     pub fn resumable(mut self) -> Self {
         self.def.resumable = true;
         self
@@ -276,6 +328,7 @@ where
             ui: def.ui,
             limits: def.limits,
             class: def.class,
+            sequence: def.sequence,
             resumable: def.resumable,
             internal: def.internal,
             exempt_from_read_only: def.exempt_from_read_only,
@@ -407,6 +460,7 @@ pub struct FunctionDef {
     ui: Option<UiDef>,
     limits: Limits,
     class: String,
+    sequence: Sequence,
     resumable: bool,
     internal: bool,
     exempt_from_read_only: bool,
@@ -432,6 +486,7 @@ impl FunctionDef {
             ui: descriptor.ui.map(UiDef::compiled),
             limits: Limits::default(),
             class: DEFAULT_CLASS.to_owned(),
+            sequence: Sequence::default(),
             resumable: false,
             internal: false,
             exempt_from_read_only: false,
@@ -511,6 +566,11 @@ impl FunctionDef {
 
     pub fn class(&self) -> &str {
         &self.class
+    }
+
+    #[doc(hidden)]
+    pub fn sequence(&self) -> &Sequence {
+        &self.sequence
     }
 
     pub fn is_resumable(&self) -> bool {
@@ -852,6 +912,43 @@ mod tests {
         assert!(session.is_exempt_from_read_only());
         let descriptor = serde_json::to_value(session.descriptor().unwrap()).unwrap();
         assert!(descriptor.get("exempt_from_read_only").is_none());
+    }
+
+    #[test]
+    fn the_sequence_keys_come_from_the_decoded_params_within_their_bounds() {
+        #[derive(Deserialize, JsonSchema)]
+        struct Hosts {
+            addresses: Vec<std::net::IpAddr>,
+            tag: Option<String>,
+        }
+        let plain = function::<Ping, Pong>("m.e.run")
+            .handler(|_: Call<Ping>| async { Ok(Pong { text: "x".into() }) });
+        assert!(plain.sequence().keys(&json!({})).unwrap().is_empty());
+        let ordered = function::<Hosts, Pong>("m.e.move")
+            .sequence(|params| {
+                let addresses = params.addresses.iter().map(ToString::to_string);
+                addresses.chain(params.tag.clone()).collect()
+            })
+            .handler(|_: Call<Hosts>| async { Ok(Pong { text: "x".into() }) });
+        let spelled = json!({ "addresses": ["::1", "0:0:0:0:0:0:0:1"] });
+        assert_eq!(ordered.sequence().keys(&spelled).unwrap(), ["::1", "::1"]);
+        let longest = "k".repeat(SEQUENCE_KEY_BYTES);
+        let keys = |count: usize, tag: &str| {
+            let params = json!({ "addresses": vec!["::1"; count - 1], "tag": tag });
+            ordered.sequence().keys(&params)
+        };
+        assert_eq!(keys(SEQUENCE_KEYS, &longest).unwrap().len(), SEQUENCE_KEYS);
+        for refused in [
+            keys(SEQUENCE_KEYS + 1, "tag"),
+            keys(2, &format!("{longest}k")),
+            keys(2, ""),
+            ordered.sequence().keys(&json!({ "addresses": "one" })),
+        ] {
+            assert_eq!(
+                refused.unwrap_err().code(),
+                keel_types::ErrorCode::Validation
+            );
+        }
     }
 
     #[test]

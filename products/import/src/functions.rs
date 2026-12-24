@@ -7,7 +7,7 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions, Texts};
-use keel::sdk::task::CANCELLED_KEY;
+use keel::sdk::task::{CANCELLED_KEY, INTERRUPTED_KEY};
 
 use crate::drop::{self, DropDir};
 use crate::entity::{snapshot, source};
@@ -475,8 +475,8 @@ pub(crate) fn add(shared: Shared) -> FunctionDef {
                 let mut receiver = started(&shared, &params.name).await?;
                 let head = intake::head(&mut receiver).await?;
                 head.refuse_absent(&params.parts)?;
-                if task.is_cancelled() {
-                    return Err(task.cancelled());
+                if let Some(stop) = task.stop() {
+                    return Err(task.stopped(stop));
                 }
                 let run = Run {
                     call: &call,
@@ -502,13 +502,10 @@ pub(crate) fn add(shared: Shared) -> FunctionDef {
                     Ok(added) => Ok(added),
                     Err(error) => {
                         drop(receiver);
-                        let (key, params) = if error.key() == CANCELLED_KEY {
-                            (ERROR_CANCELLED.to_owned(), json!({}))
-                        } else {
-                            (
-                                error.key().to_owned(),
-                                Value::Object(error.params().clone()),
-                            )
+                        let (key, params) = match error.key() {
+                            CANCELLED_KEY => (ERROR_CANCELLED.to_owned(), json!({})),
+                            INTERRUPTED_KEY => (store::ERROR_INTERRUPTED.to_owned(), json!({})),
+                            key => (key.to_owned(), Value::Object(error.params().clone())),
                         };
                         let marked = run
                             .invoke::<Marked>(
@@ -575,8 +572,8 @@ async fn store_objects(
     };
     let mut objects: u64 = 0;
     let counts = loop {
-        if task.is_cancelled() {
-            return Err(task.cancelled());
+        if let Some(stop) = task.stop() {
+            return Err(task.stopped(stop));
         }
         match intake::next(receiver).await? {
             Next::Batch(batch) => {
@@ -586,8 +583,8 @@ async fn store_objects(
             Next::Done(counts) => break counts,
         }
     };
-    if task.is_cancelled() {
-        return Err(task.cancelled());
+    if let Some(stop) = task.stop() {
+        return Err(task.stopped(stop));
     }
     let gone = store::mark_gone(tx, &target, &head.complete).await?;
     store::analyse(tx).await?;

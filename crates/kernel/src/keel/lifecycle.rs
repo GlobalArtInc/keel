@@ -91,8 +91,8 @@ pub(super) async fn delete_modules<P>(
             step += 1;
             continue;
         }
-        if task.is_cancelled() {
-            return Err(task.cancelled());
+        if let Some(stop) = task.stop() {
+            return Err(task.stopped(stop));
         }
         task.progress(step, Some(total), Some(PROGRESS_MODULES))
             .await?;

@@ -481,6 +481,8 @@ async fn a_resumed_run_skips_what_it_applied() {
         .rows(&format!("SELECT state FROM task_job WHERE id = '{task}'"))
         .await;
     assert_eq!(before, ["interrupted"]);
+    let open = database.rows("SELECT state FROM import_run").await;
+    assert_eq!(open, ["running"]);
 
     let second = run_builder()
         .data_dir(dir.path())
@@ -529,6 +531,92 @@ async fn a_resumed_run_skips_what_it_applied() {
         ]
     );
     second.finish().await;
+}
+
+#[tokio::test]
+async fn a_run_a_drain_stopped_stays_open_and_goes_on_or_is_cancelled_when_the_queue_resumes() {
+    for (pressed, ending, run) in [
+        (false, TaskState::Done, "done"),
+        (true, TaskState::Cancelled, "cancelled"),
+    ] {
+        let harness = boot_run().await;
+        planned(&harness, &full(), json!(["dns", "users"])).await;
+        let gate = held(&harness, "example.org").await;
+        let task = started(&harness).await;
+        waiting(&harness, APPLYING).await;
+        let drain = harness
+            .registry()
+            .services()
+            .get::<keel_system::tasks::api::Drain>()
+            .expect("the tasks module provides the drain");
+        let quiescing = tokio::spawn({
+            let drain = drain.clone();
+            async move { drain.quiesce(Id::generate()).await }
+        });
+        tokio::time::timeout(WAIT, async {
+            while !drain.is_quiesced().expect("the runner is up") {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the runner drains");
+        gate.commit().await.expect("the row is released");
+        let quiesced = quiescing
+            .await
+            .expect("the drain ends")
+            .expect("the runner is up");
+        assert!(quiesced.still_running.is_empty(), "{quiesced:?}");
+        assert_eq!(wait(&harness, task).await, TaskState::Interrupted);
+        assert_eq!(
+            rows(&harness, "SELECT state, finished_at FROM import_run").await,
+            [json!({ "state": "running", "finished_at": null })]
+        );
+
+        let source = source_of(&harness).await;
+        let refused = harness
+            .call(
+                Who::Admin,
+                "import.source.delete",
+                json!({ "ids": [source] }),
+            )
+            .await;
+        assert_eq!(
+            refused.error().map(|error| error.key.as_str()),
+            Some("import.error.running")
+        );
+
+        if pressed {
+            let reply = harness
+                .call(Who::Admin, "task.cancel", json!({ "id": task }))
+                .await;
+            assert_eq!(data(&reply)["state"], json!("interrupted"));
+        }
+        drain.resume().expect("the runner is up");
+        let state = tokio::time::timeout(WAIT, async {
+            loop {
+                let state = wait(&harness, task).await;
+                if state != TaskState::Interrupted {
+                    return state;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the job goes on");
+        let (_, detail) = ended(&harness, task).await;
+        assert_eq!(state, ending, "{detail}");
+        assert_eq!(
+            rows(
+                &harness,
+                "SELECT state, finished_at IS NOT NULL AS finished FROM import_run"
+            )
+            .await,
+            [json!({ "state": run, "finished": true })]
+        );
+        let replicas = count(&harness, "SELECT count(*) AS count FROM dns_replica").await;
+        assert_eq!(replicas, i64::from(!pressed));
+        harness.finish().await;
+    }
 }
 
 async fn refused_task(harness: &Harness, func: &str, params: Value) {
