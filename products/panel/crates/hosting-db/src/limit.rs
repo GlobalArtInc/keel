@@ -30,14 +30,18 @@ pub(crate) async fn logins<P>(call: &Call<P>, account: &Id) -> Result<()> {
 
 async fn serialised<P>(call: &Call<P>, account: &Id) -> Result<String> {
     let account = account.to_string();
-    call.tx()?
-        .execute(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            SERIALISE,
-            [account.as_str().into()],
-        ))
-        .await?;
+    serialise(call.tx()?, &account).await?;
     Ok(account)
+}
+
+pub(crate) async fn serialise<C: ConnectionTrait>(db: &C, account: &str) -> Result<()> {
+    db.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        SERIALISE,
+        [account.into()],
+    ))
+    .await?;
+    Ok(())
 }
 
 pub(crate) async fn refuse_busy_users(call: Call<Value>) -> Result<()> {

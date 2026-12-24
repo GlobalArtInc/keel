@@ -48,6 +48,14 @@ pub(crate) fn exists(state: &str) -> bool {
     state == STATE_ACTIVE || state == STATE_SUSPENDED
 }
 
+pub(crate) fn usable(row: &Model) -> bool {
+    exists(&row.state) && row.on_host != Some(false)
+}
+
+pub(crate) fn making(row: &Model) -> bool {
+    row.state == STATE_PENDING
+}
+
 pub(crate) fn not_refused() -> Condition {
     Condition::any()
         .add(Column::OnHost.is_null())

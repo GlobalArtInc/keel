@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
@@ -17,7 +16,6 @@ const TAKEN: &str = "hosting.user.error.exists";
 const NO_OWNER: &str = "hosting.database.error.owner";
 const PASSWORD: &str = "long enough";
 const UNREADY: &str = "hosting.database.error.unready";
-const SETTLE: Duration = Duration::from_millis(500);
 
 fn refused(reply: &Reply, field: &str, key: &str) {
     let error = reply.error().expect("the call is refused");
@@ -582,6 +580,131 @@ async fn a_database_left_behind_by_one_client_gives_another_no_right_and_survive
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn a_login_made_while_its_database_changes_hands_gets_no_right_on_the_new_one() {
+    let site = Site::new();
+    let harness = composed_bare(&site).boot().await;
+    let (a1, a2) = (
+        harness.fixtures().accounts.a1,
+        harness.fixtures().accounts.a2,
+    );
+    seed_user(&harness, &site, a1, "shop", FIRST_UID, "shop").await;
+    let bob = seed_user(&harness, &site, a2, "bob", FIRST_UID + 1, "bob").await;
+    let first = made(
+        &harness,
+        Who::A1,
+        "hosting.database.create",
+        json!({ "name": "shared", "owner": "shop" }),
+    )
+    .await;
+    state_of(&harness, "hosting_database", &first, "active").await;
+
+    site.hold("mariadb");
+    let login = made(
+        &harness,
+        Who::A1,
+        "hosting.database.user.create",
+        json!({ "name": "lg", "owner": "shop", "password": PASSWORD, "databases": [first] }),
+    )
+    .await;
+    eventually("the agent makes lg", async || site.held("mariadb")).await;
+    let deleted = harness
+        .call(
+            Who::A1,
+            "hosting.database.delete",
+            json!({ "ids": [first] }),
+        )
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    let second = made(
+        &harness,
+        Who::A2,
+        "hosting.database.create",
+        json!({ "name": "shared", "owner": bob }),
+    )
+    .await;
+    site.release("mariadb");
+
+    state_of(&harness, "hosting_database_user", &login, "active").await;
+    state_of(&harness, "hosting_database", &second, "active").await;
+
+    let mut mine = Vec::new();
+    for name in ["aaa", "again", "zzz"] {
+        let id = made(
+            &harness,
+            Who::A1,
+            "hosting.database.create",
+            json!({ "name": name, "owner": "shop" }),
+        )
+        .await;
+        state_of(&harness, "hosting_database", &id, "active").await;
+        mine.push(id);
+    }
+    let [aaa, again, zzz] = <[String; 3]>::try_from(mine).expect("three databases");
+    site.hold("mariadb");
+    data(
+        &harness
+            .call(
+                Who::A1,
+                "hosting.database.user.edit",
+                json!({ "id": login, "databases": [aaa, again] }),
+            )
+            .await,
+    );
+    eventually("the agent grants aaa to lg", async || site.held("mariadb")).await;
+    let deleted = harness
+        .call(
+            Who::A1,
+            "hosting.database.delete",
+            json!({ "ids": [again] }),
+        )
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    let theirs = made(
+        &harness,
+        Who::A2,
+        "hosting.database.create",
+        json!({ "name": "again", "owner": bob }),
+    )
+    .await;
+    site.release("mariadb");
+    state_of(&harness, "hosting_database", &theirs, "active").await;
+    data(
+        &harness
+            .call(
+                Who::A1,
+                "hosting.database.user.edit",
+                json!({ "id": login, "databases": [aaa, zzz] }),
+            )
+            .await,
+    );
+    eventually("a later grant reaches the agent", async || {
+        site.calls()
+            .iter()
+            .any(|line| line.starts_with("GRANT ALL ") && line.contains("`zzz`"))
+    })
+    .await;
+
+    let granted: Vec<String> = site
+        .calls()
+        .into_iter()
+        .filter(|line| {
+            line.starts_with("GRANT ALL ")
+                && (line.contains("`shared`") || line.contains("`again`"))
+        })
+        .collect();
+    assert!(granted.is_empty(), "{granted:#?}");
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT state FROM hosting_database_user WHERE id = '{login}'")
+        )
+        .await,
+        ["active"]
+    );
+    harness.finish().await;
+}
+
 async fn seed_unmade(
     harness: &Harness,
     account: Id,
@@ -867,7 +990,7 @@ async fn a_row_deleted_while_the_agent_makes_it_is_undone_only_when_the_agent_ma
             Some("DROP USER IF EXISTS 'hp_keep_lgmade'@'localhost';"),
         ),
     ];
-    for (tool, refusal, functions, params, name, undone) in cases {
+    for (step, (tool, refusal, functions, params, name, undone)) in cases.into_iter().enumerate() {
         site.hold(tool);
         if let Some(answer) = &refusal {
             site.refuse_mariadb_once(answer);
@@ -902,7 +1025,14 @@ async fn a_row_deleted_while_the_agent_makes_it_is_undone_only_when_the_agent_ma
                 .await;
             }
             None => {
-                tokio::time::sleep(SETTLE).await;
+                let mark = made(
+                    &harness,
+                    Who::A1,
+                    "hosting.database.create",
+                    json!({ "name": format!("hp_keep_mark{step}"), "owner": keep }),
+                )
+                .await;
+                state_of(&harness, "hosting_database", &mark, "active").await;
                 assert!(!dropped(&site), "{name}: {:#?}", site.calls());
             }
         }

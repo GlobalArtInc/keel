@@ -461,22 +461,32 @@ alone or with its account; a row in `error` with `NULL` still sends the drop, si
 create may have made the thing. A row still `pending` sends nothing when it is deleted: the create
 hook writes the answer only to a row that is still there, and when it finds none and the agent made
 the thing, it removes it with the ordinary deletion; the deletion locks its rows, so it either sees
-the answer or leaves the removal to the hook. Its `error` holds a key of the panel or of the agent, never the agent's
-detail. `host.error.exists` turns into the key that the name is taken, and a refusal by policy
-keeps `host.error.policy` in both modes: an administrator reads it as it is, since no free id in
-`uid_range` is not a taken name, while under bare names a reseller and a user read it as taken. A
-refusal by policy also asks `host.policy.get` once more, so a switched agent is followed at the
-next refusal rather than within the hour. One process makes the accounts of an installation and
-its after-commit hooks die with it, so when `hosting` starts, every row still `pending` moves to
-`error` with `hosting.user.error.interrupted` and `on_host` left `NULL`, and waits for "Retry". A
-shell changed while the account is being made is applied by the create hook once it has made it.
-The create hook holds a transaction advisory lock on the name, `hosting_user.name:` and the name,
-from its call to the agent until it records `on_host`, and a removal holds the same lock while it
-looks and while it calls: when another row of that name has made its account by then, the removal
-sends nothing and leaves a warning, and a create that finds its row deleted removes the account
-only after it has let the lock go. A lock, an unlock and a shell leave by the id of the row, each
-in a short transaction holding the row `FOR SHARE`, and send what the row says at that moment: a
-suspended row is locked, an active one unlocked, and its shell is the one it holds.
+the answer or leaves the removal to the hook. KeelPanel runs one process per installation, so a
+database or database user still `pending` when `hosting-db` starts lost the hook that would have
+finished it with the process before: the start of the module turns every such row into `error`
+with `hosting.database.error.interrupted` and leaves `on_host` `NULL`, so its deletion sends the
+drop. Its `error` holds a key of the panel or of the agent, never the agent's
+detail. Under bare names a refusal turns into the key that the name is taken; on a strict host
+only `host.error.exists` does, and a refusal by policy keeps its key. A refusal by policy also
+asks `host.policy.get` once more, so a switched agent is followed at the next refusal rather than
+within the hour.
+Database names are shared by every client of the server and only the rows of the panel say whose
+a name is, so `hosting-db` never sends a right by a name it read earlier. Right before each
+`grant` and `revoke` the hook takes the row of the database by its id and then the row of the
+database user `FOR SHARE` in a short transaction of its own, checks that both are still there,
+of one account and usable, sends the statement and commits. A row that is gone is skipped: the
+deletion of a database user drops it with its rights, and the agent revokes what the logins of
+the journal hold on a database before it drops it under bare names. The deletions take these rows
+`FOR UPDATE`, so a name is not freed while a right on it is on its way, and the transaction lasts
+no longer than one call of the agent, which `timeout_seconds` of the host client bounds. Every
+path takes the rows of databases before the rows of database users, the databases in the order
+of their names: the forms of a database user lock the databases they grant `FOR SHARE` before the
+foreign keys of the new grant rows reach the database user, and the removal of an account locks
+its databases before it deletes its database users. The create hook of a database user writes its
+answer under the advisory lock of the account that the suspension and the resumption of the
+module take as well, then reads the state of the account; when the account is not active it turns
+the row `suspended` in the same transaction and sends `user.lock` after the commit, as a
+suspension does, so a database user made while its account is suspended is never left open.
 A database or database user names its hosting user in the field `owner`, checked against the
 caller's accounts on the server, its limit counted on that user's account; FTP logins carry no
 prefix. The rows made before keep their names, homes and owners, which the panel reads from its

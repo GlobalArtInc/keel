@@ -212,10 +212,10 @@ pub(crate) fn edit() -> FunctionDef {
             let granted: Vec<String> = wanted
                 .iter()
                 .filter(|(id, _)| !held.contains(id))
-                .map(|(_, name)| name.clone())
+                .map(|(id, _)| id.clone())
                 .collect();
             let revoked_ids: Vec<String> = held.difference(&wanted_ids).cloned().collect();
-            let revoked = names_of(tx, &revoked_ids).await?;
+            let revoked = by_name(tx, &revoked_ids).await?;
             if !revoked_ids.is_empty() {
                 grant::Entity::delete_many()
                     .filter(grant::Column::DatabaseUserId.eq(current.id.as_str()))
@@ -311,6 +311,7 @@ async fn own_databases<C: ConnectionTrait>(
         .filter(database::Column::Id.is_in(ids.iter().cloned()))
         .filter(database::Column::AccountId.eq(account.to_string()))
         .order_by_asc(database::Column::Name)
+        .lock_shared()
         .all(db)
         .await?;
     if rows.len() != ids.len() {
@@ -352,7 +353,7 @@ async fn granted_ids<C: ConnectionTrait>(db: &C, login: &str) -> Result<Vec<Stri
         .collect())
 }
 
-async fn names_of<C: ConnectionTrait>(db: &C, ids: &[String]) -> Result<Vec<String>> {
+async fn by_name<C: ConnectionTrait>(db: &C, ids: &[String]) -> Result<Vec<String>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -362,7 +363,7 @@ async fn names_of<C: ConnectionTrait>(db: &C, ids: &[String]) -> Result<Vec<Stri
         .all(db)
         .await?
         .into_iter()
-        .map(|row| row.name)
+        .map(|row| row.id)
         .collect())
 }
 

@@ -4,13 +4,18 @@ use std::sync::OnceLock;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
+};
+use keel::sdk::system::AccountSource;
 use keel::sdk::tokio;
+use keel::types::AccountState;
 use keel_host::api::{Dest, HostExecutor, Origin};
 use keel_hosting_users::api::HostNaming;
 
 use crate::config::DatabaseConfig;
-use crate::{PRODUCT, database, grant, login};
+use crate::{PRODUCT, database, grant, limit, login};
 
 const OP: &str = "mariadb.exec";
 const DUMP_ROOT: &str = "dumps";
@@ -21,6 +26,9 @@ const DATABASE_TAKEN: &str = "hosting.database.error.exists";
 const LOGIN_TAKEN: &str = "hosting.database.error.user_exists";
 const HOST_EXISTS: &str = "host.error.exists";
 const HOST_POLICY: &str = "host.error.policy";
+const FOREIGN: &str = "hosting.database.error.foreign";
+const ACCOUNT: &str = "hosting.database.error.account";
+const MISSING: &str = "keel.error.service_missing";
 
 #[derive(Serialize)]
 #[serde(crate = "keel::sdk::serde", tag = "statement")]
@@ -58,10 +66,17 @@ pub(crate) struct Change {
     pub(crate) revoked: Vec<String>,
 }
 
+#[derive(Clone, Copy)]
+enum Right {
+    Grant,
+    Revoke,
+}
+
 pub(crate) struct Effects {
     host: Arc<dyn HostExecutor>,
     clock: Arc<dyn Clock>,
     naming: Arc<dyn HostNaming>,
+    accounts: Arc<dyn AccountSource>,
 }
 
 impl Effects {
@@ -70,6 +85,7 @@ impl Effects {
             host: call.require::<dyn HostExecutor>()?,
             clock: call.require::<dyn Clock>()?,
             naming: call.require::<dyn HostNaming>()?,
+            accounts: call.require::<dyn AccountSource>()?,
         })
     }
 
@@ -188,7 +204,6 @@ impl Effects {
         if row.state != login::STATE_PENDING {
             return Ok(());
         }
-        let databases = granted(db, id).await?;
         let created = self
             .run(
                 ctx,
@@ -200,27 +215,12 @@ impl Effects {
             .await;
         let (on_host, created) = self.answer(created, LOGIN_TAKEN, &row.name).await;
         let made = match created {
-            Ok(()) => {
-                let mut granting = Ok(());
-                for database in &databases {
-                    granting = self
-                        .run(
-                            ctx,
-                            &Statement::Grant {
-                                user: &row.name,
-                                database,
-                            },
-                        )
-                        .await;
-                    if granting.is_err() {
-                        break;
-                    }
-                }
-                granting
-            }
+            Ok(()) => self.grant_all(ctx, id).await,
             Err(error) => Err(error),
         };
         let (state, error) = outcome(&made, login::STATE_ACTIVE, login::STATE_ERROR);
+        let tx = begin(db).await?;
+        limit::serialise(&tx, &row.account_id).await?;
         let updated = login::Entity::update_many()
             .col_expr(login::Column::State, Expr::value(state))
             .col_expr(login::Column::Error, Expr::value(error))
@@ -228,9 +228,18 @@ impl Effects {
             .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(login::Column::Id.eq(id))
             .filter(login::Column::State.eq(login::STATE_PENDING))
-            .exec(db)
+            .exec(&tx)
             .await?
             .rows_affected;
+        let locked = updated > 0 && made.is_ok() && !self.in_service(db, &row.account_id).await?;
+        if locked {
+            login::Entity::update_many()
+                .col_expr(login::Column::State, Expr::value(login::STATE_SUSPENDED))
+                .filter(login::Column::Id.eq(id))
+                .exec(&tx)
+                .await?;
+        }
+        tx.commit().await?;
         if updated == 0 && on_host == Some(true) {
             tracing::warn!(
                 login = row.name.as_str(),
@@ -239,7 +248,80 @@ impl Effects {
             self.drop_logins(ctx, std::slice::from_ref(&row.name))
                 .await?;
         }
+        if locked {
+            self.lock(ctx, std::slice::from_ref(&row.name), true)
+                .await?;
+        }
         made
+    }
+
+    async fn grant_all(&self, ctx: &AfterContext, login: &str) -> Result<()> {
+        for database in granted(ctx.db()?, login).await? {
+            self.send_right(ctx, login, &database, Right::Grant, login::making)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn in_service(&self, db: &Db, account: &str) -> Result<bool> {
+        let id: Id = account
+            .parse()
+            .map_err(|_| KeelError::internal(ACCOUNT).param("account", account))?;
+        Ok(self
+            .accounts
+            .by_id(id, db)
+            .await?
+            .is_some_and(|found| found.state == AccountState::Active))
+    }
+
+    async fn send_right(
+        &self,
+        ctx: &AfterContext,
+        login: &str,
+        database: &str,
+        right: Right,
+        ready: fn(&login::Model) -> bool,
+    ) -> Result<()> {
+        let tx = begin(ctx.db()?).await?;
+        let base = database::Entity::find_by_id(database)
+            .lock_shared()
+            .one(&tx)
+            .await?;
+        let user = login::Entity::find_by_id(login)
+            .lock_shared()
+            .one(&tx)
+            .await?;
+        let (Some(base), Some(user)) = (base, user) else {
+            tx.commit().await?;
+            return Ok(());
+        };
+        if base.account_id != user.account_id {
+            tx.commit().await?;
+            return Err(KeelError::internal(FOREIGN)
+                .param("database", base.id.as_str())
+                .param("login", user.id.as_str()));
+        }
+        if !database::usable(&base) || !ready(&user) {
+            tx.commit().await?;
+            return Ok(());
+        }
+        let (user, database) = (user.name.as_str(), base.name.as_str());
+        let statement = match right {
+            Right::Grant => Statement::Grant { user, database },
+            Right::Revoke => Statement::Revoke { user, database },
+        };
+        let sent = self.run(ctx, &statement).await;
+        match (sent, tx.commit().await) {
+            (Ok(()), released) => Ok(released?),
+            (Err(error), Ok(())) => Err(error),
+            (Err(error), Err(released)) => {
+                tracing::warn!(
+                    error = %released,
+                    "the rows held for a refused statement were let go with their connection"
+                );
+                Err(error)
+            }
+        }
     }
 
     pub(crate) async fn change_login(
@@ -252,26 +334,27 @@ impl Effects {
         let Some(row) = login::Entity::find_by_id(id).one(db).await? else {
             return Ok(());
         };
-        if !login::exists(&row.state) || row.on_host == Some(false) {
+        if !login::usable(&row) {
             return Ok(());
         }
-        let user = row.name.as_str();
         let changed: Result<()> = async {
             if let Some(password) = &change.password {
                 self.run(
                     ctx,
                     &Statement::UserPassword {
-                        user,
+                        user: &row.name,
                         password: password.expose(),
                     },
                 )
                 .await?;
             }
             for database in &change.granted {
-                self.run(ctx, &Statement::Grant { user, database }).await?;
+                self.send_right(ctx, id, database, Right::Grant, login::usable)
+                    .await?;
             }
             for database in &change.revoked {
-                self.run(ctx, &Statement::Revoke { user, database }).await?;
+                self.send_right(ctx, id, database, Right::Revoke, login::usable)
+                    .await?;
             }
             Ok(())
         }
@@ -381,6 +464,13 @@ async fn copy(source: &Path, target: &Path) -> io::Result<()> {
     tokio::fs::copy(source, target).await.map(drop)
 }
 
+async fn begin(db: &Db) -> Result<DatabaseTransaction> {
+    let pool = db
+        .connection()
+        .ok_or_else(|| KeelError::internal(MISSING).param("service", "database"))?;
+    Ok(pool.begin().await?)
+}
+
 async fn granted(db: &Db, login: &str) -> Result<Vec<String>> {
     let ids: Vec<String> = grant::Entity::find()
         .filter(grant::Column::DatabaseUserId.eq(login))
@@ -394,13 +484,11 @@ async fn granted(db: &Db, login: &str) -> Result<Vec<String>> {
     }
     Ok(database::Entity::find()
         .filter(database::Column::Id.is_in(ids))
-        .filter(database::Column::State.eq(database::STATE_ACTIVE))
-        .filter(database::not_refused())
         .order_by_asc(database::Column::Name)
         .all(db)
         .await?
         .into_iter()
-        .map(|row| row.name)
+        .map(|row| row.id)
         .collect())
 }
 

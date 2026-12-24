@@ -1,6 +1,7 @@
 use std::fs;
 
 use keel::prelude::*;
+use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use keel::types::{ErrorCode, TaskState};
 use keel_host::api::{HostExecutor, Origin};
 use keel_system::tasks::api::Drain;
@@ -547,5 +548,214 @@ async fn deleting_the_account_drops_its_databases() {
             .await
             .is_empty()
     );
+    harness.finish().await;
+}
+
+async fn seed(harness: &Harness, table: &str, owner: &str, name: &str, state: &str) -> String {
+    let id = Id::generate().to_string();
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!("INSERT INTO {table} (id, account_id, user_id, name, state, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, now(), now())"),
+            [
+                id.as_str().into(),
+                harness.fixtures().accounts.a1.to_string().into(),
+                owner.into(),
+                name.into(),
+                state.into(),
+            ],
+        ))
+        .await
+        .expect("a row made before on_host");
+    id
+}
+
+#[tokio::test]
+async fn a_row_left_pending_by_a_restart_becomes_an_interrupted_error_and_others_stay() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    for (table, name, state) in [
+        ("hosting_database", "hp_alice_wp", "pending"),
+        ("hosting_database", "hp_alice_kept", "active"),
+        ("hosting_database_user", "hp_alice_app", "pending"),
+        ("hosting_database_user", "hp_alice_old", "suspended"),
+    ] {
+        seed(&harness, table, &alice, name, state).await;
+    }
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    let stored = "SELECT name || ' ' || state || ' ' || coalesce(error, '-') || ' ' || coalesce(on_host::text, 'unknown') FROM (SELECT name, state, error, on_host FROM hosting_database UNION ALL SELECT name, state, error, on_host FROM hosting_database_user) AS r ORDER BY name";
+    assert_eq!(
+        rows(&harness, stored).await,
+        [
+            "hp_alice_app error hosting.database.error.interrupted unknown",
+            "hp_alice_kept active - unknown",
+            "hp_alice_old suspended - unknown",
+            "hp_alice_wp error hosting.database.error.interrupted unknown",
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_login_made_while_its_account_is_suspended_is_locked_by_its_own_hook() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let a1 = harness.fixtures().accounts.a1;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let one = created(
+        &harness,
+        Who::A1,
+        "hosting.database.user.create",
+        json!({ "name": "hp_alice_one", "password": PASSWORD }),
+    )
+    .await;
+    state_of(&harness, "hosting_database_user", &one, "active").await;
+
+    site.hold("mariadb");
+    let two = created(
+        &harness,
+        Who::A1,
+        "hosting.database.user.create",
+        json!({ "name": "hp_alice_two", "password": PASSWORD }),
+    )
+    .await;
+    eventually("the agent makes hp_alice_two", async || {
+        site.held("mariadb")
+    })
+    .await;
+    assert_eq!(
+        account(&harness, "suspend", a1).await["changed"],
+        json!(true)
+    );
+    state_of(&harness, "hosting_database_user", &one, "suspended").await;
+    site.release("mariadb");
+
+    state_of(&harness, "hosting_database_user", &two, "suspended").await;
+    eventually("hp_alice_two is locked", async || {
+        statements(&site)
+            .contains(&"ALTER USER 'hp_alice_two'@'localhost' ACCOUNT LOCK;".to_owned())
+    })
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_row_made_before_on_host_sends_the_drop_in_active_and_in_error() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let mut databases = Vec::new();
+    let mut logins = Vec::new();
+    for state in ["active", "error"] {
+        databases.push(
+            seed(
+                &harness,
+                "hosting_database",
+                &alice,
+                &format!("hp_alice_d{state}"),
+                state,
+            )
+            .await,
+        );
+        logins.push(
+            seed(
+                &harness,
+                "hosting_database_user",
+                &alice,
+                &format!("hp_alice_l{state}"),
+                state,
+            )
+            .await,
+        );
+    }
+    for (function, ids) in [
+        ("hosting.database.delete", &databases),
+        ("hosting.database.user.delete", &logins),
+    ] {
+        let deleted = harness.call(Who::A1, function, json!({ "ids": ids })).await;
+        assert_eq!(data(&deleted)["deleted"], json!(2), "{function}");
+    }
+    eventually("every row of unknown answer is dropped", async || {
+        let lines = statements(&site);
+        ["active", "error"].iter().all(|state| {
+            lines.contains(&format!("DROP DATABASE IF EXISTS `hp_alice_d{state}`;"))
+                && lines.contains(&format!(
+                    "DROP USER IF EXISTS 'hp_alice_l{state}'@'localhost';"
+                ))
+        })
+    })
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn two_deletions_of_one_database_at_once_send_one_drop() {
+    const WAITING: &str = "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple')";
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let wp = created(
+        &harness,
+        Who::A1,
+        "hosting.database.create",
+        json!({ "name": "hp_alice_wp" }),
+    )
+    .await;
+    state_of(&harness, "hosting_database", &wp, "active").await;
+    let app = created(
+        &harness,
+        Who::A1,
+        "hosting.database.user.create",
+        json!({ "name": "hp_alice_app", "password": PASSWORD, "databases": [wp] }),
+    )
+    .await;
+    state_of(&harness, "hosting_database_user", &app, "active").await;
+
+    let held = harness
+        .db()
+        .begin()
+        .await
+        .expect("a transaction of the test");
+    held.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT 1 FROM hosting_database_grant WHERE database_id = $1 FOR UPDATE",
+        [wp.as_str().into()],
+    ))
+    .await
+    .expect("the grant row is held");
+    let delete = || harness.call(Who::A1, "hosting.database.delete", json!({ "ids": [wp] }));
+    let watched = &harness;
+    let (first, second, ()) = tokio::join!(delete(), delete(), async move {
+        eventually("both deletions wait for a row", async || {
+            rows(watched, WAITING).await == ["2"]
+        })
+        .await;
+        held.commit().await.expect("the grant row is let go");
+    });
+    let total = data(&first)["deleted"].as_u64().expect("a count")
+        + data(&second)["deleted"].as_u64().expect("a count");
+    assert_eq!(total, 1);
+
+    let after = created(
+        &harness,
+        Who::A1,
+        "hosting.database.create",
+        json!({ "name": "hp_alice_after" }),
+    )
+    .await;
+    state_of(&harness, "hosting_database", &after, "active").await;
+    let drops = statements(&site)
+        .into_iter()
+        .filter(|line| line == "DROP DATABASE IF EXISTS `hp_alice_wp`;")
+        .count();
+    assert_eq!(drops, 1, "{:#?}", site.calls());
     harness.finish().await;
 }

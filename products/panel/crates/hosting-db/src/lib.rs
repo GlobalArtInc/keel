@@ -13,6 +13,7 @@ mod names;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
+use keel::sdk::system::{AccountSource, ContextExt};
 use keel_host::api::HostExecutor;
 use keel_hosting_users::api::{HostNaming, HostingUsers};
 
@@ -45,6 +46,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.require::<dyn HostExecutor>()
         .require::<dyn HostingUsers>()
         .require::<dyn HostNaming>()
+        .require::<dyn AccountSource>()
         .provide::<dyn api::Databases>(Arc::new(Lookup))
         .function(databases::list())
         .function(databases::create())
@@ -87,6 +89,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         }))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
-        .attach(move |ctx| async move { attached.attach(&ctx) });
+        .attach(move |ctx| async move { attached.attach(&ctx) })
+        .start(|ctx| async move {
+            lifecycle::interrupt(&ctx.db(), ctx.require::<dyn Clock>()?.now()).await
+        });
     Ok(())
 }

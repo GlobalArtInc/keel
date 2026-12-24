@@ -185,6 +185,22 @@ pub(crate) fn options() -> FunctionDef {
         })
 }
 
+pub(crate) async fn hold_rows<C: ConnectionTrait>(
+    db: &C,
+    filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,
+) -> Result<()> {
+    database::Entity::find()
+        .select_only()
+        .column(database::Column::Id)
+        .filter(filter.into_condition())
+        .order_by_asc(database::Column::Name)
+        .lock_exclusive()
+        .into_tuple::<String>()
+        .all(db)
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn drop_rows<C: ConnectionTrait>(
     db: &C,
     filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,

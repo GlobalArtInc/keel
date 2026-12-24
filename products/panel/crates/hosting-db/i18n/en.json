@@ -21,6 +21,7 @@
         "detached": "The database module is not attached to its host or configuration",
         "exists": "The database {name} already exists",
         "foreign": "Only databases of the same account can be granted",
+        "interrupted": "The panel restarted before the server answered; delete it and create it again",
         "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
         "owner": "Choose one of your hosting users",
         "owner_name": "{name} names another hosting user than {owner}",
