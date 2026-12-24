@@ -16,8 +16,8 @@ keelTest.describe('notifications', { tag: '@polled' }, () => {
     await page.goto(HOME);
     const card = page.locator('keel-home phx-widget-card[data-widget-func="notify.problem.list"]');
     await expect(card).toBeVisible();
-    await expect(card.locator('phx-list-table .body [role="row"]')).toHaveCount(1);
-    await expect(card.locator('[role="cell"][data-column="key"]')).toHaveText(PROBLEM_KEY);
+    await expect(card.locator('table tbody tr')).toHaveCount(1);
+    await expect(card.getByRole('cell', { name: PROBLEM_KEY, exact: true })).toBeVisible();
     await rail(page, 'notifications').click();
     const centre = page.locator('keel-notification-centre');
     await expect(centre.locator('phx-notification-center .row__main').first()).toContainText(
