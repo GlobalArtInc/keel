@@ -27,7 +27,8 @@ pub(crate) fn password() -> FunctionDef {
         .ui(Form::new("hosting.user.changePassword.title")
             .read(VALUES)
             .page("password", ["password"])
-            .note("hosting.user.hint.passwordChange"))
+            .note_after("hosting.user.hint.passwordChange")
+            .submit("hosting.user.changePassword.submit"))
         .handler(|call: Call<UserPassword>| async move {
             let params = call.params();
             let tx = call.tx()?;

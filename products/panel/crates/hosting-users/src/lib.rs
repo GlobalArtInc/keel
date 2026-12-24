@@ -43,7 +43,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "hosting",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["host", "task"],
+    requires: &["auth", "host", "task"],
     migrations: Some(&MIGRATIONS),
     init,
 };

@@ -395,6 +395,7 @@ fn composed_with(site: &Site, panel: &str) -> Builder {
 fn composed_with_policy(site: &Site, policy: &str) -> Builder {
     Harness::new()
         .product(&keel_panel::MANIFEST)
+        .module(&keel_system::auth::MODULE)
         .module(&keel_system::tasks::MODULE)
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::notify::MODULE)

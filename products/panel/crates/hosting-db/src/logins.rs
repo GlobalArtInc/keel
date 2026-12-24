@@ -34,7 +34,7 @@ struct Pick {
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 struct DatabaseUserCreate {
-    #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME))]
+    #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME), extend("x-ui" = json!({ "help": "hosting.database.user.hint.name" })))]
     name: String,
     #[serde(default)]
     #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS })))]

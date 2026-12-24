@@ -70,7 +70,7 @@
     "user": {
       "account": "Account",
       "action": {
-        "close": "Delete",
+        "close": "Delete with all data",
         "create": "New user",
         "delete": "Delete",
         "edit": "Edit",
@@ -81,8 +81,15 @@
         "suspend": "Suspend"
       },
       "apiTokens": "API tokens",
+      "caption": {
+        "apiTokens": "May create API tokens",
+        "certificates": "May issue and upload certificates",
+        "mailLink": "Mail a link to set the password instead",
+        "shell": "Allow SSH sign-in with bash"
+      },
       "certificates": "Certificates",
       "changePassword": {
+        "submit": "Change password",
         "title": "Change password"
       },
       "column": {
@@ -150,8 +157,6 @@
       "ftpAccounts": "FTP accounts",
       "fullName": "Name",
       "hint": {
-        "apiTokens": "May create API tokens",
-        "certificates": "May issue and upload certificates",
         "confirmed": "Confirmed",
         "default": "Default {value}",
         "email": "Set by an administrator, it counts as confirmed",
@@ -164,14 +169,15 @@
         "mailLink": "Sends a link to set the password to the email above",
         "mailLinkValid": "Sends a link valid for {minutes} minutes to the email above",
         "minLength": "At least {count} characters",
+        "name": "Lowercase letters, digits, _ and -; a server with strict names puts hp_ before it",
         "newPassword": "The password rules of the panel apply",
         "owner": "Ticked, the user signs in with the login the account already has, when it has one of its own",
         "ownerLogin": "Signs in with the login {login}, which the account already has",
         "password": "Generated; copy it now, the panel shows it only once",
         "passwordChange": "Saving a new password signs the user out of every session. API tokens keep working. FTP, SFTP and database passwords are separate.",
-        "passwordNever": "Never set",
-        "passwordSet": "Set on {month} {day}, {year}",
-        "shell": "Allow SSH sign-in with bash; otherwise the system user has nologin",
+        "passwordNever": "Never",
+        "passwordSet": "{month} {day}, {year}",
+        "shell": "Otherwise the system user has nologin",
         "signIn": "Signs in to the panel; the login cannot be changed once it is set",
         "unconfirmed": "Not confirmed"
       },
@@ -182,7 +188,7 @@
       "login": "Login",
       "mailboxes": "Mailboxes",
       "mailDomains": "Mail domains",
-      "mailLink": "Mail a link to set the password instead",
+      "mailLink": "Mail a link",
       "month": {
         "apr": "Apr",
         "aug": "Aug",
@@ -197,7 +203,7 @@
         "oct": "Oct",
         "sep": "Sep"
       },
-      "name": "Name; a host with the strict names puts hp_ before it",
+      "name": "Name",
       "owner": "Existing login",
       "page": {
         "access": "Access",
@@ -208,12 +214,31 @@
       },
       "parent": "Parent account",
       "password": "Password",
-      "passwordSet": "Password",
+      "passwordSet": "Password set",
       "placeholder": {
         "email": "For password reset links",
         "fullName": "Shown in lists",
         "newPassword": "Leave empty to keep the password"
       },
+      "principal": "Login",
+      "problem": {
+        "exists": "Name taken on the server",
+        "failed": "Not created on the server",
+        "policy": "Refused by the server"
+      },
+      "provision": {
+        "submit": "Create",
+        "title": "New user"
+      },
+      "shell": "Shell",
+      "shortcut": {
+        "create": "New user"
+      },
+      "signIn": {
+        "login": "Has a login",
+        "none": "No sign-in"
+      },
+      "sites": "Sites",
       "state": {
         "active": "Active",
         "error": "Error",

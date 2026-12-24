@@ -25,7 +25,7 @@ const EXISTS: &str = "hosting.database.error.exists";
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 struct DatabaseCreate {
-    #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME))]
+    #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME), extend("x-ui" = json!({ "help": "hosting.database.hint.name" })))]
     name: String,
     #[serde(default)]
     #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS })))]

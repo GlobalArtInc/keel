@@ -39,7 +39,6 @@ fn probe(r: &mut Registrar) -> Result<()> {
 
 async fn boot(site: &Site) -> Harness {
     composed(site)
-        .module(&keel_system::auth::MODULE)
         .module(&keel_system::svc::MODULE)
         .module(&PROBE)
         .clock("2026-10-04T12:00:00Z".parse().expect("an instant"))

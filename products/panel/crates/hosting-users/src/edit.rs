@@ -2,6 +2,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ActiveModelTrait, QuerySelect, Set};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::system::{AddressSource, PrincipalSource};
+use keel::types::NoteTone;
 
 use crate::api::{HostNaming, STRICT_PREFIX};
 use crate::form::{
@@ -29,7 +30,7 @@ const LOGIN_MAX: usize = 32;
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct UserEdit {
     id: Id,
-    #[schemars(extend("x-ui" = json!({ "help": "hosting.user.hint.shell" })))]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.shell", "help": "hosting.user.hint.shell" })))]
     shell: bool,
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "Option<String>", length(max = 200))]
@@ -72,9 +73,11 @@ struct UserEdit {
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "dnsZonesHint" })))]
     dns_zones: Option<Option<u64>>,
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.certificates" })))]
+    #[serde(default)]
+    #[schemars(with = "bool", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.certificates" })))]
     certificates: Option<bool>,
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.apiTokens" })))]
+    #[serde(default)]
+    #[schemars(with = "bool", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.apiTokens" })))]
     api_tokens: Option<bool>,
 }
 
@@ -165,7 +168,8 @@ pub(crate) fn edit(offered: Arc<Offered>) -> FunctionDef {
             .read(VALUES)
             .page("main", ["login", "fullName", "email", "home", "comment"])
             .page("password", ["owner", "passwordSet", "password"])
-            .note("hosting.user.hint.passwordChange")
+            .note_after("hosting.user.hint.passwordChange")
+            .note_tone(NoteTone::Info)
             .field("owner")
             .show_if("owner || !empty(ownerLogin)")
             .field("login")
@@ -176,7 +180,7 @@ pub(crate) fn edit(offered: Arc<Offered>) -> FunctionDef {
             .readonly_if("$mode == 'edit'")
             .show_if("!empty(passwordSet)")
             .page("limits", LIMIT_FIELDS.map(|(field, _)| field))
-            .note("hosting.user.hint.limits")
+            .hint("hosting.user.hint.limits")
             .page("access", ["shell", "certificates", "apiTokens"]))
         .handler(move |call: Call<UserEdit>| {
             let offered = Arc::clone(&offered);
@@ -437,6 +441,8 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
                 .or_else(|| row.name.strip_prefix(STRICT_PREFIX))
                 .unwrap_or(&row.name);
             values.login = Some(bare.to_owned());
+            values.certificates = Some(false);
+            values.api_tokens = Some(false);
             if let Some(owner) = owner_of(call, account, db).await? {
                 values.owner_hint = Some(hint::owner_login(call, &owner.login)?);
                 values.owner_login = Some(owner.login);

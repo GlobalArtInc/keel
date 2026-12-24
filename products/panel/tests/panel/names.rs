@@ -1121,10 +1121,7 @@ async fn a_row_deleted_while_the_agent_makes_it_is_undone_only_when_the_agent_ma
 #[tokio::test]
 async fn the_agent_is_asked_once_per_request_and_never_while_a_row_is_locked() {
     let site = Site::new();
-    let harness = composed_bare(&site)
-        .module(&keel_system::auth::MODULE)
-        .boot()
-        .await;
+    let harness = composed_bare(&site).boot().await;
     let settled = |id: &str| format!("SELECT state FROM hosting_user WHERE id = '{id}'");
     let single = create(&harness, Who::A1, "single").await;
     eventually("single is made or refused", async || {

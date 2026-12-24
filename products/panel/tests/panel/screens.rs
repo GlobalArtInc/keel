@@ -40,10 +40,7 @@ fn quiet(reply: &Reply) {
 }
 
 async fn panel_with(site: &Site) -> Harness {
-    composed(site)
-        .module(&keel_system::auth::MODULE)
-        .boot()
-        .await
+    composed(site).boot().await
 }
 
 async fn live(harness: &Harness, who: Who, name: &str) -> String {
@@ -90,10 +87,7 @@ async fn used(harness: &Harness, key: &str, account: Id) -> u64 {
 #[tokio::test]
 async fn a_usage_counts_what_the_enforcement_of_its_limit_counts() {
     let site = Site::new();
-    let harness = mail(&site, with_dns(&site))
-        .module(&keel_system::auth::MODULE)
-        .boot()
-        .await;
+    let harness = mail(&site, with_dns(&site)).boot().await;
     let (a1, a2) = (
         harness.fixtures().accounts.a1,
         harness.fixtures().accounts.a2,
@@ -389,10 +383,7 @@ async fn hashes(harness: &Harness) -> Vec<String> {
 #[tokio::test]
 async fn a_host_with_bare_names_words_the_home_without_a_prefix() {
     let site = Site::new();
-    let harness = composed_bare(&site)
-        .module(&keel_system::auth::MODULE)
-        .boot()
-        .await;
+    let harness = composed_bare(&site).boot().await;
     let defaults = harness
         .call(Who::Reseller, "hosting.user.defaults", json!({}))
         .await;
@@ -609,5 +600,77 @@ async fn the_password_form_refuses_a_row_without_a_sign_in_a_row_that_is_not_bel
     assert!(foreign.error().is_some(), "{:?}", foreign.data());
     quiet(&foreign);
     assert_eq!(hashes(&harness).await, before);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_user_forms_word_their_sections_notes_buttons_and_boxes_with_the_vocabulary() {
+    let site = Site::new();
+    let harness = panel_with(&site).await;
+    let http = harness.http().await;
+    let form = async |name: &str| {
+        let served = http
+            .get(Who::Admin, &format!("/api/v1/functions/{name}"))
+            .await;
+        assert_eq!(served.status, 200, "{name}: {}", served.body);
+        served.json()
+    };
+    let page = |descriptor: &Value, id: &str| {
+        descriptor["ui"]["pages"]
+            .as_array()
+            .expect("pages")
+            .iter()
+            .find(|page| page["id"] == json!(id))
+            .unwrap_or_else(|| panic!("the page {id}"))
+            .clone()
+    };
+    let boxed = |descriptor: &Value, field: &str, caption: &str| {
+        let ui = &descriptor["params"]["properties"][field]["x-ui"];
+        assert_eq!(ui["control"], json!("checkbox"), "{field}");
+        assert_eq!(ui["caption"], json!(caption), "{field}");
+    };
+
+    let provision = form(PROVISION).await;
+    assert_eq!(
+        provision["ui"]["submit"],
+        json!("hosting.user.provision.submit")
+    );
+    assert_eq!(
+        page(&provision, "limits")["hint"],
+        json!("hosting.user.hint.limits")
+    );
+    assert!(page(&provision, "limits").get("note").is_none());
+    boxed(&provision, "shell", "hosting.user.caption.shell");
+    boxed(
+        &provision,
+        "certificates",
+        "hosting.user.caption.certificates",
+    );
+    boxed(&provision, "apiTokens", "hosting.user.caption.apiTokens");
+    boxed(&provision, "mailLink", "hosting.user.caption.mailLink");
+
+    let edit = form("hosting.user.edit").await;
+    assert!(edit["ui"].get("submit").is_none());
+    assert_eq!(
+        page(&edit, "limits")["hint"],
+        json!("hosting.user.hint.limits")
+    );
+    let note = page(&edit, "password")["note_after"][0].clone();
+    assert_eq!(note["text"], json!("hosting.user.hint.passwordChange"));
+    assert_eq!(note["tone"], json!("info"));
+    assert!(page(&edit, "password").get("note").is_none());
+    boxed(&edit, "shell", "hosting.user.caption.shell");
+    boxed(&edit, "certificates", "hosting.user.caption.certificates");
+    boxed(&edit, "apiTokens", "hosting.user.caption.apiTokens");
+
+    let password = form(PASSWORD_FORM).await;
+    assert_eq!(
+        password["ui"]["submit"],
+        json!("hosting.user.changePassword.submit")
+    );
+    let note = page(&password, "password")["note_after"][0].clone();
+    assert_eq!(note["text"], json!("hosting.user.hint.passwordChange"));
+    assert!(page(&password, "password").get("note").is_none());
+    http.stop().await.expect("the server stops");
     harness.finish().await;
 }

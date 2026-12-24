@@ -33,13 +33,16 @@
         "user_exists": "The database user {name} already exists",
         "user_pending": "The database user {name} is still being created; change its password and databases once it is ready"
       },
+      "hint": {
+        "name": "Lowercase letters, digits, _ and -; a server with strict names wants the hosting user and an underscore first, as in hp_alice_wp"
+      },
       "list": {
         "title": "Databases"
       },
       "menu": {
         "db": "Databases"
       },
-      "name": "Name; a host with the strict names wants a hosting user, an underscore and up to 16 lowercase letters or digits, as in hp_alice_wp",
+      "name": "Name",
       "owner": "Hosting user",
       "page": {
         "main": "Database"
@@ -72,10 +75,13 @@
           "title": "Database user"
         },
         "empty": "No database users yet",
+        "hint": {
+          "name": "Lowercase letters, digits, _ and -; a server with strict names wants the hosting user and an underscore first, as in hp_alice_app"
+        },
         "list": {
           "title": "Database users"
         },
-        "name": "Name; a host with the strict names wants a hosting user, an underscore and up to 16 lowercase letters or digits, as in hp_alice_app",
+        "name": "Name",
         "owner": "Hosting user",
         "page": {
           "grants": "Access",

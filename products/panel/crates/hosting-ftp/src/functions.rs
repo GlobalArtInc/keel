@@ -42,7 +42,7 @@ struct Pick {
 struct FtpCreate {
     #[schemars(extend("x-keel" = json!({ "options": SITES })))]
     site: Id,
-    #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME))]
+    #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME), extend("x-ui" = json!({ "help": "hosting.ftp.hint.name" })))]
     name: String,
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     password: Secret,

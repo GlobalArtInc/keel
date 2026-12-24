@@ -107,10 +107,7 @@ async fn answers(http: &TestHttp, caller: &Caller, principal: &str) -> (bool, bo
 #[tokio::test]
 async fn the_list_offers_what_auth_su_and_auth_password_set_would_do_for_every_kind_of_caller() {
     let site = Site::new();
-    let harness = composed(&site)
-        .module(&keel_system::auth::MODULE)
-        .boot()
-        .await;
+    let harness = composed(&site).boot().await;
     let accounts = harness.fixtures().accounts.clone();
     for who in [Who::Admin, Who::Reseller, Who::A1] {
         let id = harness.principal(who).id;
@@ -141,10 +138,7 @@ async fn the_list_offers_what_auth_su_and_auth_password_set_would_do_for_every_k
     let linked = read(Who::Reseller, &alice).await;
     assert_eq!(
         linked["passwordSet"],
-        json!(format!(
-            "Set on {}",
-            harness.clock().now().format("%b %-d, %Y")
-        ))
+        json!(harness.clock().now().format("%b %-d, %Y").to_string())
     );
     assert_eq!(linked["loginHint"], json!("The login cannot be changed"));
     assert_eq!(linked["home"], json!("/var/www/alice"));
@@ -312,10 +306,7 @@ async fn check(http: &TestHttp, caller: &Caller, rows: &[(&str, bool, bool)]) {
 #[tokio::test]
 async fn a_page_of_principals_is_answered_by_one_statement_and_an_unknown_one_as_out_of_reach() {
     let site = Site::new();
-    let harness = composed(&site)
-        .module(&keel_system::auth::MODULE)
-        .boot()
-        .await;
+    let harness = composed(&site).boot().await;
     let reach = harness
         .registry()
         .services()
@@ -370,5 +361,89 @@ async fn a_page_of_principals_is_answered_by_one_statement_and_an_unknown_one_as
             .expect("an unknown principal"),
         None
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_list_names_auth_su_first_in_the_row_and_it_answers_with_a_delegation_for_that_login() {
+    let site = Site::new();
+    let harness = composed(&site).boot().await;
+    let accounts = harness.fixtures().accounts.clone();
+    data(
+        &harness
+            .call(
+                Who::Owner,
+                "auth.password.set",
+                json!({ "principal": harness.principal(Who::Admin).id, "password": PASSWORD }),
+            )
+            .await,
+    );
+    data(
+        &harness
+            .call(
+                Who::Owner,
+                "auth.password.set",
+                json!({ "principal": harness.principal(Who::A1).id, "password": PASSWORD }),
+            )
+            .await,
+    );
+    let alice_login = harness.principal(Who::A1).id;
+    seed(&harness, accounts.a1, "alice", Some(alice_login)).await;
+    let http = harness.http().await;
+    let admin = Caller {
+        name: "admin",
+        header: login(&http, Who::Admin).await,
+        nested: false,
+    };
+    let served = http
+        .request(
+            "GET",
+            "/api/v1/functions/hosting.user.list",
+            &[(admin.header.0, admin.header.1.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(served.status, 200, "{}", served.body);
+    let descriptor = served.json();
+    let ui = &descriptor["ui"];
+    assert_eq!(ui["row_actions"][0], json!("enter"));
+    let action = ui["actions"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .find(|action| action["id"] == json!("enter"))
+        .expect("the action enter");
+    assert_eq!(action["function"], json!("auth.su"));
+    assert_eq!(action["params"], json!({ "principal": "$principalId" }));
+    assert_eq!(action["icon"], json!("log-in"));
+    assert_eq!(
+        action["hidden_if"],
+        json!({ "not": { "truthy": "canEnter" } })
+    );
+    assert!(action.get("confirm").is_none(), "{action}");
+    let listed = flags(&http, &admin).await;
+    let (_, enter, principal) = &listed["alice"];
+    assert!(*enter);
+    let entered = post(
+        &http,
+        &admin.header,
+        "auth.su",
+        json!({ "principal": principal }),
+    )
+    .await;
+    assert_eq!(entered.status, 200, "{}", entered.body);
+    let delegation = &entered.json()["data"]["principal"];
+    assert_eq!(delegation["id"], json!(principal));
+    assert_eq!(delegation["actor"]["login"], json!("admin"));
+    assert_eq!(delegation["actor"]["via"], json!("su"));
+
+    let client = Caller {
+        name: "client",
+        header: login(&http, Who::A1).await,
+        nested: false,
+    };
+    let listed = flags(&http, &client).await;
+    assert!(!listed["alice"].1, "a client is not offered the sign-in");
+    http.stop().await.expect("the server stops");
     harness.finish().await;
 }

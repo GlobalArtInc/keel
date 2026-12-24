@@ -19,10 +19,7 @@ const SETTLE: Duration = Duration::from_millis(500);
 const FOOTPRINT: &str = "SELECT (SELECT count(*) FROM keel_account) || ' ' || (SELECT count(*) FROM keel_principal) || ' ' || (SELECT count(*) FROM auth_password) || ' ' || (SELECT count(*) FROM auth_principal_address) || ' ' || (SELECT count(*) FROM keel_limit) || ' ' || (SELECT count(*) FROM auth_grant) || ' ' || (SELECT count(*) FROM hosting_user) || ' ' || (SELECT count(*) FROM auth_mail_token)";
 
 async fn panel(site: &Site) -> Harness {
-    composed(site)
-        .module(&keel_system::auth::MODULE)
-        .boot()
-        .await
+    composed(site).boot().await
 }
 
 fn refused(reply: &Reply, field: &str, key: &str) {
@@ -61,7 +58,6 @@ async fn login_row(harness: &Harness, login: &str) -> Vec<String> {
 async fn one_call_makes_the_account_the_login_the_limits_the_grants_and_the_strict_system_user() {
     let site = Site::new();
     let harness = composed(&site)
-        .module(&keel_system::auth::MODULE)
         .module(&keel_system::audit::MODULE)
         .boot()
         .await;

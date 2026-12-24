@@ -478,6 +478,7 @@ async fn a_panel_backup_taken_without_the_service_started_carries_the_database_d
     config.file = config_path.clone();
 
     let runtime = Runtime::new()
+        .module(&keel_system::auth::MODULE)
         .module(&keel_system::tasks::MODULE)
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::notify::MODULE)

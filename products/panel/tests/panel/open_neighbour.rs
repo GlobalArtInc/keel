@@ -403,10 +403,7 @@ async fn without_a_neighbour_a_zone_does_not_open() {
 #[tokio::test]
 async fn with_dns_on_this_installation_a_zone_opens_on_its_own_zone_list() {
     let site_dir = Site::new();
-    let harness = with_dns(&site_dir)
-        .module(&keel_system::auth::MODULE)
-        .boot()
-        .await;
+    let harness = with_dns(&site_dir).boot().await;
     assert!(harness.modules().contains(&"dns_local".to_owned()));
     let alice = user(&harness, Who::A1, "alice").await;
     let id = site(&harness, Who::A1, &alice, ZONE, true).await;

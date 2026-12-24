@@ -687,6 +687,7 @@ async fn the_support_bundle_carries_no_secret_value() {
     ];
     args.extend(bundle_layout(&site));
     let runtime = Runtime::new()
+        .module(&keel_system::auth::MODULE)
         .module(&keel_system::settings::MODULE)
         .module(&keel_system::audit::MODULE)
         .module(&keel_system::tasks::MODULE)

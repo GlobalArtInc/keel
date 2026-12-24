@@ -36,7 +36,7 @@ struct UserProvision {
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "help": "hosting.user.hint.password" })))]
     password: Option<Secret>,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "level": "admin" }), "x-ui" = json!({ "help": "hosting.user.hint.mailLink", "helpFrom": "mailLinkHint" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" }), "x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.mailLink", "help": "hosting.user.hint.mailLink", "helpFrom": "mailLinkHint" })))]
     mail_link: bool,
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "sitesHint" })))]
@@ -60,11 +60,13 @@ struct UserProvision {
     #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "dnsZonesHint" })))]
     dns_zones: Option<Option<u64>>,
     #[serde(default)]
-    #[schemars(extend("x-ui" = json!({ "help": "hosting.user.hint.shell" })))]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.shell", "help": "hosting.user.hint.shell" })))]
     shell: bool,
-    #[schemars(extend("x-ui" = json!({ "help": "hosting.user.hint.certificates" })))]
+    #[serde(default)]
+    #[schemars(with = "bool", extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.certificates" })))]
     certificates: Option<bool>,
-    #[schemars(extend("x-ui" = json!({ "help": "hosting.user.hint.apiTokens" })))]
+    #[serde(default)]
+    #[schemars(with = "bool", extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.apiTokens" })))]
     api_tokens: Option<bool>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": "keel.account.options" })))]
     parent: Option<Id>,
@@ -135,8 +137,9 @@ pub(crate) fn provision(offered: Arc<Offered>) -> FunctionDef {
             .show_if("!mailLink")
             .required_if("!mailLink")
             .page("limits", LIMIT_FIELDS.map(|(field, _)| field))
-            .note("hosting.user.hint.limits")
-            .page("access", ["shell", "certificates", "apiTokens"]))
+            .hint("hosting.user.hint.limits")
+            .page("access", ["shell", "certificates", "apiTokens"])
+            .submit("hosting.user.provision.submit"))
         .handler(move |call: Call<UserProvision>| {
             let offered = Arc::clone(&offered);
             async move { provide(&call, &offered).await }

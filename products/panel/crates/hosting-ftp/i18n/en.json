@@ -35,10 +35,13 @@
         "site_gone": "The site {site} of the FTP account is gone",
         "site_row": "The site {site} could not be read"
       },
+      "hint": {
+        "name": "Lowercase letters, digits, _ and -, starting with a letter; a server with strict names puts hp_ before it"
+      },
       "list": {
         "title": "FTP accounts"
       },
-      "name": "Login; a host with the strict names puts hp_ before it",
+      "name": "Login",
       "page": {
         "main": "FTP account"
       },

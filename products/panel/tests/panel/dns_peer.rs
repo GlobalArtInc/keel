@@ -41,7 +41,6 @@ fn probe(r: &mut Registrar) -> Result<()> {
 
 pub(crate) fn peered(builder: Builder) -> Builder {
     builder
-        .module(&keel_system::auth::MODULE)
         .module(&keel_system::audit::MODULE)
         .module(&keel_system::webhooks::MODULE)
         .module(&keel_system::peers::MODULE)
@@ -619,6 +618,7 @@ async fn a_neighbour_without_dns_leaves_the_zone_unpaired() {
     let panel = panel_side(&panel_site).boot().await;
     let other = peered(
         Harness::new()
+            .module(&keel_system::auth::MODULE)
             .module(&keel_system::cron::MODULE)
             .module(&keel_system::notify::MODULE),
     )

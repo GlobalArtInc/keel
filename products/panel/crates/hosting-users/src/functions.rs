@@ -24,6 +24,7 @@ use crate::{FEATURE, PRODUCT, user};
 pub(crate) const READ: &str = "hosting.user.read";
 pub(crate) const MANAGE: &str = "hosting.user.manage";
 const LIST: &str = "hosting.user.list";
+const SIGN_IN_AS: &str = "auth.su";
 const GET: &str = "hosting.user.get";
 pub(crate) const CREATE: &str = "hosting.user.create";
 pub(crate) const EDIT: &str = "hosting.user.edit";
@@ -53,7 +54,7 @@ pub(crate) struct Pick {
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 struct UserCreate {
-    #[schemars(length(min = 1, max = 32), pattern(NAME))]
+    #[schemars(length(min = 1, max = 32), pattern(NAME), extend("x-ui" = json!({ "help": "hosting.user.hint.name" })))]
     name: String,
     #[serde(default)]
     shell: bool,
@@ -142,6 +143,13 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
             )
             .action(Action::new("edit", ActionRole::Edit).screen(EDIT).default())
             .action(
+                Action::new("enter", ActionRole::Button)
+                    .function(SIGN_IN_AS)
+                    .params([("principal", "$principalId")])
+                    .icon("log-in")
+                    .hidden_if("!canEnter"),
+            )
+            .action(
                 Action::new("password", ActionRole::Button)
                     .screen(PASSWORD)
                     .params([("id", "$id")])
@@ -173,7 +181,7 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
                 Action::new("close", ActionRole::Button)
                     .function(CLOSE)
                     .params([("id", "$id")])
-                    .icon("trash")
+                    .icon("user-minus")
                     .hidden_if("!ownAccount")
                     .confirm_with(whole),
             )
@@ -188,7 +196,7 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
                     }),
             )
             .row_actions([
-                "edit", "password", "suspend", "resume", "repair", "close", "delete",
+                "enter", "edit", "password", "suspend", "resume", "repair", "close", "delete",
             ])
             .empty("hosting.user.empty", Some("create"))
             .invalidate_on(["hosting.user.*"]))
