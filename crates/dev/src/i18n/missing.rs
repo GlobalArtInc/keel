@@ -248,6 +248,7 @@ pub(super) mod tests {
                         "crates/kernel/i18n".to_owned(),
                         vec!["keel".to_owned()],
                     )]),
+                    retired: Vec::new(),
                 },
                 Project {
                     name: "keel-shop".to_owned(),
@@ -260,6 +261,7 @@ pub(super) mod tests {
                             "product.shop".to_owned(),
                         ],
                     )]),
+                    retired: Vec::new(),
                 },
             ],
         }

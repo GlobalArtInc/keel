@@ -21,7 +21,8 @@
         "crates/system/i18n/update": ["update"],
         "crates/system/i18n/webhooks": ["webhook"],
         "products/import/i18n": ["import"]
-      }
+      },
+      "retired": ["license"]
     },
     {
       "name": "keel-demo",

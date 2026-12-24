@@ -169,6 +169,9 @@ fn write(project: &Project, release: &Release, out: &Path) -> Result<Pulled, Err
         }
         for (key, text) in messages {
             let Some((directory, _)) = project.place(key) else {
+                if project.is_retired(key) {
+                    continue;
+                }
                 return Err(Error::Unplaced {
                     origin: project.name.clone(),
                     key: key.clone(),
@@ -355,6 +358,38 @@ mod tests {
             fs::read_to_string(fresh.join("products/demo/i18n/note/ru.json")).unwrap(),
             "{}\n"
         );
+    }
+
+    #[test]
+    fn a_retired_prefix_is_skipped_and_a_lookalike_key_is_still_unplaced() {
+        let mut projects = projects();
+        projects.projects[0].retired.push("license".to_owned());
+        let core = projects.named("keel-core").unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let mut release = Release::from([(
+            "en".to_owned(),
+            BTreeMap::from([
+                ("keel.name".to_owned(), "Name".to_owned()),
+                ("license.action.install".to_owned(), "Install".to_owned()),
+            ]),
+        )]);
+        let pulled = write(core, &release, temporary.path()).unwrap();
+        assert!(!pulled.written.is_empty(), "{pulled}");
+        for path in &pulled.written {
+            let text = fs::read_to_string(path).unwrap();
+            assert!(!text.contains("license"), "{}", path.display());
+        }
+        release
+            .get_mut("en")
+            .unwrap()
+            .insert("licensed.x".to_owned(), "X".to_owned());
+        match write(core, &release, temporary.path()).unwrap_err() {
+            Error::Unplaced { origin, key } => {
+                assert_eq!(origin, "keel-core");
+                assert_eq!(key, "licensed.x");
+            }
+            other => panic!("expected an unplaced key, got {other}"),
+        }
     }
 
     #[test]

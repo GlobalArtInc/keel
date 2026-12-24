@@ -47,6 +47,8 @@ pub enum Error {
         first: String,
         second: String,
     },
+    #[error("the prefix {prefix} of {project} is retired and also claimed by a directory")]
+    RetiredClaimed { prefix: String, project: String },
     #[error("the HTTP client failed: {0}")]
     Http(#[from] reqwest::Error),
     #[error("GET {url} answered {status}: {body}")]
@@ -76,6 +78,8 @@ pub struct Project {
     pub name: String,
     pub distribution: String,
     pub directories: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub retired: Vec<String>,
 }
 
 impl Projects {
@@ -92,6 +96,16 @@ impl Projects {
                         prefix: prefix.clone(),
                         first: first.to_owned(),
                         second: project.name.clone(),
+                    });
+                }
+            }
+        }
+        for project in &projects.projects {
+            for prefix in &project.retired {
+                if owners.contains_key(prefix.as_str()) {
+                    return Err(Error::RetiredClaimed {
+                        prefix: prefix.clone(),
+                        project: project.name.clone(),
                     });
                 }
             }
@@ -126,6 +140,10 @@ impl Project {
             })
             .filter(|(_, prefix)| covers(prefix, key))
             .max_by_key(|(_, prefix)| prefix.len())
+    }
+
+    fn is_retired(&self, key: &str) -> bool {
+        self.retired.iter().any(|prefix| covers(prefix, key))
     }
 }
 
@@ -300,6 +318,7 @@ mod tests {
                             vec!["auth".to_owned()],
                         ),
                     ]),
+                    retired: Vec::new(),
                 },
                 Project {
                     name: "keel-demo".to_owned(),
@@ -314,6 +333,7 @@ mod tests {
                             vec!["note".to_owned()],
                         ),
                     ]),
+                    retired: Vec::new(),
                 },
             ],
         }
@@ -406,6 +426,37 @@ mod tests {
         assert_eq!(projects.projects[0].distribution, "core-key");
         let missing = Projects::load(&temporary.path().join("nowhere.json")).unwrap_err();
         assert!(matches!(missing, Error::Io { .. }), "{missing}");
+    }
+
+    #[test]
+    fn a_retired_prefix_is_read_and_refused_when_a_directory_claims_it() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("i18n.json");
+        let save = |directories: serde_json::Value| {
+            fs::write(
+                &path,
+                json!({
+                    "url": "https://api.ownlate.test",
+                    "projects": [
+                        { "name": "keel-core", "distribution": "core-key", "directories": directories, "retired": ["license"] }
+                    ]
+                })
+                .to_string(),
+            )
+            .unwrap();
+        };
+        save(json!({ "crates/kernel/i18n": ["keel"] }));
+        let projects = Projects::load(&path).unwrap();
+        let core = projects.named("keel-core").unwrap();
+        assert!(core.is_retired("license.action.install"));
+        assert!(!core.is_retired("licensed.x"));
+        assert!(core.place("license.action.install").is_none());
+        save(json!({ "crates/kernel/i18n": ["keel", "license"] }));
+        let error = Projects::load(&path).unwrap_err();
+        assert!(
+            matches!(&error, Error::RetiredClaimed { prefix, project } if prefix == "license" && project == "keel-core"),
+            "{error}"
+        );
     }
 
     #[test]
