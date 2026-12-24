@@ -154,26 +154,32 @@ systemctl restart keel
   `ns2.example.net`, each resolving to its server, and the license feature `dns.secondary`. Without
   the feature the screens and calls below are refused; servers registered earlier keep transferring.
 
-In the console, in this order:
+In the console:
 
-1. On the primary, open DNS, Zones, Secondary servers and press Pairing code. The code shows once.
-2. On the secondary, open System, Settings, Peers, press "Pair with an installation" and enter the
-   address of the primary and the code.
-3. On the primary, press New server on Secondary servers and choose the Link of the secondary. Enter
-   its addresses when its bind does not answer on the address of its panel.
-4. On the secondary, open DNS, Zones, Primary servers, press New server and choose the Link.
-   Transfer addresses stay empty when the address of the link is the one the primary's bind answers
-   on.
+1. On the primary, open DNS, Zones, Secondary servers and press Add server, then Save. The page
+   shows the address of this panel and a code that works once and for ten minutes.
+2. On the secondary, open DNS, Zones, Primary servers and press Add server. Enter that address and
+   that code and press Save.
+
+The secondary then appears under Secondary servers of the primary by itself, and its zones under
+Zones, both within two minutes. The primary sends its notices to the addresses the address of the
+secondary's panel resolves to. When its bind answers on other addresses, for example because the
+panel sits behind a proxy, open the server on the primary and enter them. When the address resolves
+to nothing, the list says so and the problem `dns.secondary.unaddressed` is raised: open Add server,
+choose the panel under Existing connection and enter the addresses.
+
+Two panels that are linked already need no code: choose the other one under Existing connection of
+Add server, on the primary first and then on the secondary.
 
 The same by command, on the primary and the secondary as the user `keel`:
 
 ```
-runuser -u keel -- keel ctl dns.secondary.pair_code
-runuser -u keel -- keel ctl peer.create url=https://<primary>:1500 code=<code>
-runuser -u keel -- keel ctl peer.list
-runuser -u keel -- keel ctl dns.secondary.create peer=<link on the primary>
-runuser -u keel -- keel ctl dns.primary.create peer=<link on the secondary>
+runuser -u keel -- keel ctl dns.secondary.add
+runuser -u keel -- keel ctl dns.primary.add url=https://<primary>:1500 code=<code>
 ```
+
+An installation of 0.6.0 or older on either side does not know these calls; pair it with
+`dns.secondary.pair_code`, `peer.create`, `dns.secondary.create` and `dns.primary.create`.
 
 The secondary copies the list of zones every minute, so the zones appear in DNS, Zones, with the
 address of the primary's panel in the column Source, within about a minute and `dig @<secondary> <zone> SOA +norecurse` answers with the
