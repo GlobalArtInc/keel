@@ -12,8 +12,8 @@ use keel_sdk::system::{
     ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher, TaskRunner, Texts,
 };
 use keel_sdk::{
-    BackupSource, ConfigSection, ConfigTemplate, DashboardWidget, FunctionDef, MenuNode,
-    MenuSection, ProductManifest, SettingsSource,
+    BackupSource, ConfigSection, ConfigTemplate, DashboardShortcut, DashboardWidget, FunctionDef,
+    MenuNode, MenuSection, ProductManifest, SettingsSource, StatCollector,
 };
 use keel_types::descriptor::{Control, KeelAttrs, UiAttrs, X_KEEL, X_UI};
 use keel_types::ui::{ColumnFilter, ScreenResult, ScreenUi};
@@ -238,6 +238,16 @@ pub enum FreezeProblem {
     )]
     FileAttrsMissing { function: String, field: String },
     #[error(
+        "function {function}: result field {field} names {sibling} in {X_UI}.{attr}, which {problem}"
+    )]
+    ResultAttr {
+        function: String,
+        field: String,
+        attr: &'static str,
+        sibling: String,
+        problem: &'static str,
+    },
+    #[error(
         "function {function}: field {field} chooses its check by {sibling}, which is not a parameter beside it"
     )]
     CheckBySibling {
@@ -412,6 +422,33 @@ pub enum FreezeProblem {
         function: String,
         problem: &'static str,
     },
+    #[error("a {widget} dashboard widget points at {function} and its query {problem}")]
+    WidgetQuery {
+        widget: &'static str,
+        function: String,
+        problem: String,
+    },
+    #[error("a {widget} dashboard widget over {function} opens {screen}, which is not registered")]
+    WidgetScreen {
+        widget: &'static str,
+        function: String,
+        screen: String,
+    },
+    #[error("the dashboard shortcut {screen} takes its badge from {badge}, which {problem}")]
+    ShortcutBadge {
+        screen: String,
+        badge: String,
+        problem: &'static str,
+    },
+    #[error("the dashboard shortcut {screen} {problem}")]
+    Shortcut {
+        screen: String,
+        problem: &'static str,
+    },
+    #[error(
+        "the dashboard shortcut {screen} names the icon {icon}, which is outside the phoenix icon set"
+    )]
+    ShortcutIcon { screen: String, icon: String },
     #[error("the menu path {path} is registered by both {first} and {second}")]
     MenuPathTwice {
         path: String,
@@ -563,6 +600,15 @@ fn owns_table(module: &str, table: &str) -> bool {
         || table
             .strip_prefix(module)
             .is_some_and(|rest| rest.starts_with('_') && rest.len() > 1)
+}
+
+fn widget_name(kind: WidgetKind) -> &'static str {
+    match kind {
+        WidgetKind::List => "list",
+        WidgetKind::Stat => "stat",
+        WidgetKind::Props => "props",
+        WidgetKind::Chart => "chart",
+    }
 }
 
 fn kind(kind: Kind) -> &'static str {
@@ -1243,6 +1289,66 @@ impl Freezer {
         }
     }
 
+    fn query_faults(&self, widget: &DashboardWidget) -> Vec<String> {
+        let query = widget.query_value();
+        let filters = query.map_or(&[][..], |query| &query.filters[..]);
+        let series = query.map_or(&[][..], |query| &query.series[..]);
+        let mut faults = Vec::new();
+        match widget.kind() {
+            WidgetKind::List => {
+                if !series.is_empty() {
+                    faults.push("names series, which only a chart takes".to_owned());
+                }
+                let columns: BTreeSet<&str> = self
+                    .functions
+                    .get(widget.func())
+                    .and_then(|function| function.descriptor.ui.as_ref())
+                    .map(|ui| {
+                        ui.columns
+                            .iter()
+                            .map(|column| column.key.as_str())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for filter in filters {
+                    if !columns.contains(filter.key.as_str()) {
+                        faults.push(format!(
+                            "filters on {}, which is not a column of the list",
+                            filter.key
+                        ));
+                    }
+                }
+            }
+            WidgetKind::Chart => {
+                if !filters.is_empty() {
+                    faults.push("names filters, which only a list takes".to_owned());
+                }
+                if series.is_empty() {
+                    faults.push("names no series".to_owned());
+                }
+                let collected: BTreeSet<&str> = self
+                    .contributions
+                    .of::<StatCollector>()
+                    .map(StatCollector::key)
+                    .collect();
+                let mut seen = BTreeSet::new();
+                for item in series {
+                    if !collected.contains(item.key.as_str()) {
+                        faults.push(format!("plots {}, which no module collects", item.key));
+                    } else if !seen.insert(item.key.as_str()) {
+                        faults.push(format!("plots {} twice", item.key));
+                    }
+                }
+            }
+            WidgetKind::Stat | WidgetKind::Props => {
+                if query.is_some() {
+                    faults.push("is set on a widget that takes none".to_owned());
+                }
+            }
+        }
+        faults
+    }
+
     fn references(&mut self) {
         let mut problems = Vec::new();
         for function in self.functions.values() {
@@ -1264,21 +1370,82 @@ impl Freezer {
         }
         let mut placed = BTreeSet::new();
         for widget in self.contributions.of::<DashboardWidget>() {
+            let name = widget_name(widget.kind());
             let problem = match (self.known.get(widget.func()), widget.kind()) {
                 (None, _) => Some("not registered"),
                 (Some(_), _) if !placed.insert(widget.func()) => Some("already on the dashboard"),
-                (Some(Kind::List), WidgetKind::List) | (Some(Kind::Get), WidgetKind::Stat) => None,
+                (Some(Kind::List), WidgetKind::List)
+                | (Some(Kind::Get), WidgetKind::Stat | WidgetKind::Props | WidgetKind::Chart) => {
+                    None
+                }
                 (Some(_), WidgetKind::List) => Some("not a list function"),
-                (Some(_), WidgetKind::Stat) => Some("not a get function"),
+                (Some(_), _) => Some("not a get function"),
             };
             if let Some(problem) = problem {
                 problems.push(FreezeProblem::WidgetFunction {
-                    widget: match widget.kind() {
-                        WidgetKind::List => "list",
-                        WidgetKind::Stat => "stat",
-                    },
+                    widget: name,
                     function: widget.func().to_owned(),
                     problem,
+                });
+                continue;
+            }
+            if let Some(screen) = widget.screen_value()
+                && !self.known.contains_key(screen)
+                && !self.views.contains_key(screen)
+            {
+                problems.push(FreezeProblem::WidgetScreen {
+                    widget: name,
+                    function: widget.func().to_owned(),
+                    screen: screen.to_owned(),
+                });
+            }
+            for fault in self.query_faults(widget) {
+                problems.push(FreezeProblem::WidgetQuery {
+                    widget: name,
+                    function: widget.func().to_owned(),
+                    problem: fault,
+                });
+            }
+        }
+        let mut tiles = BTreeSet::new();
+        for shortcut in self.contributions.of::<DashboardShortcut>() {
+            let screen = shortcut.screen();
+            let problem = if !self.known.contains_key(screen) && !self.views.contains_key(screen) {
+                Some("points at a screen that is not registered")
+            } else if !tiles.insert(screen) {
+                Some("is already on the home page")
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                problems.push(FreezeProblem::Shortcut {
+                    screen: screen.to_owned(),
+                    problem,
+                });
+            }
+            if let Some(badge) = shortcut.badge_value() {
+                let problem = match self.functions.get(badge) {
+                    None => Some("is not registered"),
+                    Some(found) if found.descriptor.kind != Kind::Get => {
+                        Some("is not a get function")
+                    }
+                    Some(found) if takes_parameters(&found.descriptor.params) => {
+                        Some("takes parameters")
+                    }
+                    Some(_) => None,
+                };
+                if let Some(problem) = problem {
+                    problems.push(FreezeProblem::ShortcutBadge {
+                        screen: screen.to_owned(),
+                        badge: badge.to_owned(),
+                        problem,
+                    });
+                }
+            }
+            if !self.icons.admits(shortcut.icon()) {
+                problems.push(FreezeProblem::ShortcutIcon {
+                    screen: screen.to_owned(),
+                    icon: shortcut.icon().to_owned(),
                 });
             }
         }
@@ -1548,6 +1715,9 @@ impl References<'_> {
             self.permission("access.permission", permission);
         }
         self.params(&descriptor.params);
+        if descriptor.kind == Kind::Get {
+            self.result_attrs(&descriptor.result);
+        }
         if let Some(ui) = &descriptor.ui {
             self.screen(ui);
             self.read_key(descriptor, ui);
@@ -1698,6 +1868,56 @@ impl References<'_> {
                 function: self.function.to_owned(),
                 problem,
             });
+        }
+    }
+
+    fn result_attrs(&mut self, result: &Schema) {
+        let Some(properties) = result
+            .as_object()
+            .and_then(|schema| schema.get("properties"))
+            .and_then(Value::as_object)
+        else {
+            return;
+        };
+        for (field, property) in properties {
+            let Ok(schema) = Schema::try_from(property.clone()) else {
+                continue;
+            };
+            let attrs = match UiAttrs::of(&schema) {
+                Ok(Some(attrs)) => attrs,
+                Ok(None) => continue,
+                Err(error) => {
+                    self.attrs(field, X_UI, error);
+                    continue;
+                }
+            };
+            for (attr, sibling, wanted) in [
+                ("meter", attrs.meter.as_deref(), "a number"),
+                ("badge", attrs.badge.as_deref(), "a string"),
+            ] {
+                let Some(sibling) = sibling else {
+                    continue;
+                };
+                let problem = match properties.get(sibling) {
+                    None => Some("is not a field of the result"),
+                    Some(_) if sibling == field => Some("is the field itself"),
+                    Some(found) if !has_type(found, wanted) => Some(if wanted == "a number" {
+                        "is not a number"
+                    } else {
+                        "is not a string"
+                    }),
+                    Some(_) => None,
+                };
+                if let Some(problem) = problem {
+                    self.problems.push(FreezeProblem::ResultAttr {
+                        function: self.function.to_owned(),
+                        field: field.clone(),
+                        attr,
+                        sibling: sibling.to_owned(),
+                        problem,
+                    });
+                }
+            }
         }
     }
 
@@ -4390,4 +4610,28 @@ mod section_tests {
             ]
         );
     }
+}
+
+fn has_type(schema: &Value, wanted: &str) -> bool {
+    let names: &[&str] = if wanted == "a number" {
+        &["number", "integer"]
+    } else {
+        &["string"]
+    };
+    match schema.get("type") {
+        Some(Value::String(name)) => names.contains(&name.as_str()),
+        Some(Value::Array(kinds)) => kinds
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|name| names.contains(&name)),
+        _ => false,
+    }
+}
+
+fn takes_parameters(params: &Schema) -> bool {
+    params
+        .as_object()
+        .and_then(|schema| schema.get("required"))
+        .and_then(Value::as_array)
+        .is_some_and(|required| !required.is_empty())
 }

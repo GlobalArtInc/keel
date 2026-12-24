@@ -17,8 +17,9 @@ pub const MAX_LINE: usize = 200;
 pub const LOCKED_PREFIX: &str = "locked";
 pub const DELETE_BATCH_THRESHOLD: u32 = 10;
 pub const GROUP_BATCH_THRESHOLD: u32 = 10;
-pub const FUNCTIONS: [&str; 12] = [
+pub const FUNCTIONS: [&str; 13] = [
     "note.list",
+    "note.summary",
     "note.get",
     "note.edit",
     "note.delete",
@@ -112,6 +113,7 @@ struct Deleted {
 
 fn init(r: &mut Registrar) -> Result<()> {
     r.function(functions::list())
+        .function(functions::summary())
         .function(functions::get())
         .function(functions::edit())
         .function(functions::delete())
@@ -131,6 +133,17 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .order(10)
                 .badge(OVERDUE_PROBLEM),
         )
+        .contribute(DashboardWidget::props("note.summary"))
+        .contribute(
+            DashboardWidget::list("note.list", 5)
+                .title("note.widget.todo")
+                .filter("kind", "todo"),
+        )
+        .contribute(DashboardShortcut::new(
+            "note.edit",
+            "note.shortcut.create",
+            "plus",
+        ))
         .contribute(problems::source())
         .contribute(host::template())
         .contribute(host::stat_op())
@@ -173,6 +186,7 @@ mod tests {
             functions,
             [
                 ("note.list", Kind::List, Mode::Read),
+                ("note.summary", Kind::Get, Mode::Read),
                 ("note.get", Kind::Get, Mode::Read),
                 ("note.edit", Kind::Form, Mode::Write),
                 ("note.delete", Kind::Action, Mode::Write),

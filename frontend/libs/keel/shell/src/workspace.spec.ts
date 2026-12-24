@@ -71,7 +71,7 @@ function principalAs(id: string): Boot['principal'] {
 }
 
 function bootAs(id: string, dashboard: Boot['dashboard'] = [], menu: BootMenuGroup[] = MENU): Boot {
-  return { ...KEEL_BOOT.one, principal: principalAs(id), menu, dashboard };
+  return { ...KEEL_BOOT.one, principal: principalAs(id), menu, dashboard, shortcuts: [] };
 }
 
 const payload = signal<Boot | null>(null);

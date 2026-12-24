@@ -506,6 +506,14 @@ fn contributions(manifest: &Manifest, own: &BTreeSet<&str>, faults: &mut Vec<Str
             ));
         }
     }
+    for widget in &manifest.widgets {
+        if widget.kind == WidgetKind::Chart {
+            faults.push(format!(
+                "the widget {} is a chart, which a plugin manifest cannot declare because it has no way to name the series",
+                widget.func
+            ));
+        }
+    }
     for node in &manifest.menu {
         let segments: Vec<&str> = node.path.split('/').collect();
         if segments.len() != 2 || segments.contains(&"") {
@@ -841,6 +849,17 @@ mod tests {
             |value| value["problems"][0]["func"] = json!("notify.problem.list"),
             "the problem source acme.queue points at notify.problem.list",
         );
+    }
+
+    #[test]
+    fn a_plugin_widget_may_be_a_props_card_but_not_a_chart() {
+        refused(
+            |value| value["widgets"][0]["kind"] = json!("chart"),
+            "the widget acme.sync.list is a chart",
+        );
+        let mut value = manifest();
+        value["widgets"][0]["kind"] = json!("props");
+        assert_eq!(faults_of(value), Vec::<String>::new());
     }
 
     #[test]

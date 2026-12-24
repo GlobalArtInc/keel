@@ -123,6 +123,7 @@
       "func": "keel.widget.accounts"
     }
   ],
+  "dashboard_refresh": 60,
   "views": [],
   "meta": "m-302eb6e882d7e462",
   "problems": null

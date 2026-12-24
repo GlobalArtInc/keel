@@ -262,6 +262,20 @@
             "$ref": "#/$defs/BootWidget"
           }
         },
+        "shortcuts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BootShortcut"
+          }
+        },
+        "dashboard_refresh": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "views": {
           "type": "array",
           "items": {
@@ -525,6 +539,34 @@
         "brand"
       ]
     },
+    "BootShortcut": {
+      "type": "object",
+      "properties": {
+        "screen": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "badge": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "screen",
+        "label",
+        "icon"
+      ]
+    },
     "BootWidget": {
       "type": "object",
       "properties": {
@@ -534,6 +576,12 @@
         "func": {
           "type": "string"
         },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "limit": {
           "type": [
             "integer",
@@ -542,7 +590,29 @@
           "format": "uint32",
           "minimum": 0
         },
+        "query": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetQuery"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "screen": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headerless": {
+          "type": "boolean"
+        },
         "hidden": {
+          "type": "boolean"
+        },
+        "collapsed": {
           "type": "boolean"
         }
       },
@@ -992,6 +1062,28 @@
             "type": "string"
           },
           "default": []
+        },
+        "collapsed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "shortcuts_hidden": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "refresh": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
         }
       }
     },
@@ -2693,6 +2785,18 @@
             "boolean",
             "null"
           ]
+        },
+        "meter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "badge": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -2737,7 +2841,43 @@
       "type": "string",
       "enum": [
         "stat",
-        "list"
+        "list",
+        "props",
+        "chart"
+      ]
+    },
+    "WidgetQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "filters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Filter"
+          }
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WidgetSeries"
+          }
+        }
+      }
+    },
+    "WidgetSeries": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label"
       ]
     }
   }

@@ -437,13 +437,36 @@
         },
         "boot_failed": "The installation did not answer; reload the page",
         "home": {
+          "cards": "Cards",
+          "chart_empty": "No data for this period",
+          "chart_legend": "Series",
+          "chart_summary": "{label}: {last} now, from {min} to {max}",
           "drag": "Drag to reorder",
-          "empty": "Every widget is hidden",
-          "hide": "Hide",
-          "open": "Open",
-          "restore": "Restore widget",
+          "empty": "Every card is hidden",
+          "open": "Open {title}",
+          "range": {
+            "today": "Today",
+            "week": "Week",
+            "month": "30 days"
+          },
+          "range_label": "Period",
+          "refresh": {
+            "title": "Refresh",
+            "off": "Do not refresh",
+            "every": "Every {seconds} seconds",
+            "s10": "Every 10 seconds",
+            "s30": "Every 30 seconds",
+            "s60": "Every minute",
+            "s300": "Every 5 minutes",
+            "s900": "Every 15 minutes",
+            "s3600": "Every hour"
+          },
+          "restore": "Show all hidden cards",
+          "settings": "Home settings",
           "sparkline": "Last 7 days",
-          "title": "Overview",
+          "tiles": "Tiles",
+          "tiles_empty": "Every tile is hidden",
+          "title": "Home",
           "unit": {
             "count": "Total"
           }
@@ -2856,6 +2879,7 @@
       "list": {
         "title": "Notes"
       },
+      "memo": "Memos",
       "pace": "Pause after each note, ms",
       "page": {
         "main": "Note",
@@ -2882,6 +2906,12 @@
         },
         "to": "Created until"
       },
+      "shortcut": {
+        "create": "New note"
+      },
+      "summary": {
+        "title": "Notes"
+      },
       "tag": {
         "column": {
           "count": "Count",
@@ -2894,7 +2924,12 @@
       },
       "tags": "Tags",
       "text": "Lines",
-      "title": "Title"
+      "title": "Title",
+      "todo": "To do",
+      "total": "Notes",
+      "widget": {
+        "todo": "Open to-dos"
+      }
     },
     "update": {
       "action": {

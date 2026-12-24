@@ -117,11 +117,18 @@ fn check_columns(value: &Value) -> Result<()> {
 fn check_dashboard(value: &Value) -> Result<()> {
     let refused = || KeelError::validation("settings.error.pref_dashboard").field("value");
     let layout = DashboardLayout::deserialize(value).map_err(|_| refused())?;
-    let well_formed = [&layout.order, &layout.hidden].into_iter().all(|widgets| {
+    let well_formed = [
+        &layout.order,
+        &layout.hidden,
+        &layout.collapsed,
+        &layout.shortcuts_hidden,
+    ]
+    .into_iter()
+    .all(|widgets| {
         widgets.len() <= DASHBOARD_MAX_ENTRIES
             && widgets.iter().all(|function| is_function(function))
     });
-    if !well_formed {
+    if !well_formed || !layout.refresh_in_bounds() {
         return Err(refused());
     }
     Ok(())
@@ -364,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dashboard_layout_names_at_most_64_functions_in_its_order_and_hidden_lists() {
+    fn a_dashboard_layout_names_at_most_64_functions_in_each_list_and_keeps_refresh_in_bounds() {
         let prefs = Prefs::default();
         prefs.check(DASHBOARD, &json!({})).expect("an empty layout");
         prefs
@@ -377,8 +384,22 @@ mod tests {
             .map(|n| format!("w.f{n}"))
             .collect();
         prefs
-            .check(DASHBOARD, &json!({ "order": many, "hidden": many }))
+            .check(
+                DASHBOARD,
+                &json!({ "order": many, "hidden": many, "collapsed": many, "shortcuts_hidden": many }),
+            )
             .expect("the entry cap is inclusive");
+        prefs
+            .check(
+                DASHBOARD,
+                &json!({ "collapsed": ["update.about"], "shortcuts_hidden": ["hosting.site.create"], "refresh": 60 }),
+            )
+            .expect("the new members");
+        for seconds in [0, 10, 3600] {
+            prefs
+                .check(DASHBOARD, &json!({ "refresh": seconds }))
+                .expect("the refresh bounds are inclusive");
+        }
         for value in [
             json!("dns.widget.zones"),
             json!(["dns.widget.zones"]),
@@ -389,6 +410,13 @@ mod tests {
             json!({ "hidden": ["x".repeat(FUNCTION_MAX_LEN + 1)] }),
             json!({ "order": vec!["w.f"; DASHBOARD_MAX_ENTRIES + 1] }),
             json!({ "order": [], "widths": {} }),
+            json!({ "collapsed": vec!["w.f"; DASHBOARD_MAX_ENTRIES + 1] }),
+            json!({ "shortcuts_hidden": vec!["w.f"; DASHBOARD_MAX_ENTRIES + 1] }),
+            json!({ "shortcuts_hidden": ["Hosting.Site"] }),
+            json!({ "refresh": 9 }),
+            json!({ "refresh": 3601 }),
+            json!({ "refresh": -1 }),
+            json!({ "refresh": "60" }),
         ] {
             let Err(error) = prefs.check(DASHBOARD, &value) else {
                 panic!("{value} should be refused");

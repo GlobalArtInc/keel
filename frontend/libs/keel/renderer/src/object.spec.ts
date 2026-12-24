@@ -291,6 +291,26 @@ describe('keel-object', () => {
 });
 
 describe('objectRows', () => {
+  it('reads the share and the tone of a value from the sibling fields its x-ui names and leaves those fields out', () => {
+    const usage: Descriptor = {
+      ...ENABLE,
+      name: 'host.usage.get',
+      result: {
+        type: 'object',
+        properties: {
+          memory: { type: 'string', 'x-ui': { meter: 'share' } },
+          share: { type: 'number' },
+          available: { type: 'string', 'x-ui': { badge: 'tone' } },
+          tone: { type: 'string' },
+        },
+      },
+    };
+    const rows = objectRows(usage, { memory: '1 GiB', share: 1.4, available: '0.6.1', tone: '' });
+    expect(rows.map((row) => row.path)).toEqual(['memory', 'available']);
+    expect(rows[0]).toMatchObject({ meter: 1, tone: null });
+    expect(rows[1]).toMatchObject({ meter: null, tone: 'neutral' });
+  });
+
   it('walks the result schema in order, flattens nested objects and types the values', () => {
     const rows = objectRows(ENABLE, { id: 'dns', state: 'enabled', changed: true, restart: false });
     expect(rows).toEqual([
@@ -299,24 +319,32 @@ describe('objectRows', () => {
         labelKey: 'keel.product.id',
         columnKey: 'keel.product.column.id',
         value: { kind: 'text', text: 'dns' },
+        meter: null,
+        tone: null,
       },
       {
         path: 'state',
         labelKey: 'keel.product.state',
         columnKey: 'keel.product.column.state',
         value: { kind: 'enum', value: 'enabled', labelKey: 'keel.product.state.enabled' },
+        meter: null,
+        tone: null,
       },
       {
         path: 'changed',
         labelKey: 'keel.product.changed',
         columnKey: 'keel.product.column.changed',
         value: { kind: 'boolean', value: true },
+        meter: null,
+        tone: null,
       },
       {
         path: 'restart',
         labelKey: 'keel.product.restart',
         columnKey: 'keel.product.column.restart',
         value: { kind: 'boolean', value: false },
+        meter: null,
+        tone: null,
       },
     ]);
     const nested: Descriptor = {

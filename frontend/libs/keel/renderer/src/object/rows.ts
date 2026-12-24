@@ -20,6 +20,8 @@ export interface ObjectRow {
   labelKey: string;
   columnKey: string;
   value: ObjectValue;
+  meter: number | null;
+  tone: string | null;
 }
 
 const DATE_TIME = 'date-time';
@@ -40,7 +42,12 @@ function collect(
   rows: ObjectRow[],
 ): void {
   const source = isObject(data) ? data : {};
-  for (const [name, property] of Object.entries(propertiesOf(schema))) {
+  const properties = propertiesOf(schema);
+  const companions = companionsOf(properties);
+  for (const [name, property] of Object.entries(properties)) {
+    if (companions.has(name)) {
+      continue;
+    }
     const value = source[name];
     const nested = path === '' ? name : `${path}.${name}`;
     const resolved = resolveSchema(property, defs);
@@ -56,8 +63,47 @@ function collect(
       labelKey: `${prefix}.${nested}`,
       columnKey: `${prefix}.column.${nested}`,
       value: valueOf(resolved.schema, value, `${prefix}.${nested}`),
+      meter: meterOf(property, resolved.schema, source),
+      tone: toneOf(property, resolved.schema, source),
     });
   }
+}
+
+function uiOf(property: unknown, resolved: JsonObject): JsonObject {
+  const own = isObject(property) ? property['x-ui'] : undefined;
+  const found = isObject(own) ? own : resolved['x-ui'];
+  return isObject(found) ? found : {};
+}
+
+function companionsOf(properties: JsonObject): Set<string> {
+  const names = new Set<string>();
+  for (const property of Object.values(properties)) {
+    const ui = uiOf(property, isObject(property) ? property : {});
+    for (const key of ['meter', 'badge']) {
+      const name = ui[key];
+      if (typeof name === 'string' && Object.hasOwn(properties, name)) {
+        names.add(name);
+      }
+    }
+  }
+  return names;
+}
+
+function meterOf(property: unknown, resolved: JsonObject, source: JsonObject): number | null {
+  const name = uiOf(property, resolved)['meter'];
+  const share = typeof name === 'string' ? source[name] : null;
+  return typeof share === 'number' && Number.isFinite(share)
+    ? Math.min(1, Math.max(0, share))
+    : null;
+}
+
+function toneOf(property: unknown, resolved: JsonObject, source: JsonObject): string | null {
+  const name = uiOf(property, resolved)['badge'];
+  if (typeof name !== 'string') {
+    return null;
+  }
+  const tone = source[name];
+  return typeof tone === 'string' && tone !== '' ? tone : 'neutral';
 }
 
 function valueOf(schema: JsonObject, value: unknown, labelPrefix: string): ObjectValue {

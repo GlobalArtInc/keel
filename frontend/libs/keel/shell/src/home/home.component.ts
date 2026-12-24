@@ -1,15 +1,21 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  NgZone,
+  signal,
+  viewChildren,
+} from '@angular/core';
 import { Router } from '@angular/router';
 import { KeelBoot, KeelI18n } from '@globalart/keel/client';
-import { lookup, type BootWidget } from '@globalart/keel/meta';
-import { KeelListComponent, SCREEN_PATH, describeError } from '@globalart/keel/renderer';
+import type { BootShortcut, BootWidget, CallError } from '@globalart/keel/meta';
+import { lookup } from '@globalart/keel/meta';
+import { RETRY_KEY, SCREEN_PATH, describeError } from '@globalart/keel/renderer';
 import {
-  PhxButtonComponent,
-  PhxDropdownComponent,
-  PhxDropdownItemComponent,
-  PhxDropdownTriggerDirective,
-  PhxIconButtonComponent,
-  PhxStatComponent,
+  PhxPageHeaderComponent,
+  PhxSkeletonComponent,
   PhxTextButtonComponent,
   PhxWidgetCardComponent,
   PhxWidgetGridComponent,
@@ -17,126 +23,170 @@ import {
 } from '@globalart/phoenix-ui';
 import { KeelNotFoundComponent } from '../not-found';
 import { plainClick } from '../layout/layout.component';
-import { KeelDashboard, reordered, withHidden, type WidgetState } from './dashboard';
-import { KeelSparklineComponent } from './sparkline.component';
+import { DEFAULT_RANGE, type ChartRange, type ChartReading } from './chart';
+import { KeelHomeChartComponent } from './chart.component';
+import { KeelDashboard, type StatReading, type WidgetBody, type WidgetState } from './dashboard';
+import {
+  refreshOf,
+  reordered,
+  withCollapsed,
+  withEveryWidgetShown,
+  withHidden,
+  withTileHidden,
+} from './layout';
+import { KeelHomeListComponent, DEFAULT_WIDGET_LIMIT, limitOf } from './list.component';
+import { KeelHomePropsComponent } from './props.component';
+import { startRefresh } from './refresh';
+import { KeelHomeSettingsComponent, type ToggleChoice } from './settings.component';
+import { KeelHomeStatComponent } from './stat.component';
+import { KeelHomeTilesComponent } from './tiles.component';
 
 export const HOME_OPEN_KEY = 'keel.shell.home.open';
 export const HOME_TITLE_KEY = 'keel.shell.home.title';
-const HOME_HIDE_KEY = 'keel.shell.home.hide';
-const HOME_RESTORE_KEY = 'keel.shell.home.restore';
 const HOME_EMPTY_KEY = 'keel.shell.home.empty';
+const HOME_TILES_EMPTY_KEY = 'keel.shell.home.tiles_empty';
 const HOME_DRAG_KEY = 'keel.shell.home.drag';
 const HOME_SPARKLINE_KEY = 'keel.shell.home.sparkline';
 const HOME_UNIT_PREFIX = 'keel.shell.home.unit.';
-export const DEFAULT_WIDGET_LIMIT = 5;
+const COUNT_UNIT = 'count';
+const PROPS_SKELETON_HEIGHT = 168;
+const CHART_SKELETON_HEIGHT = 217;
+const LIST_HEAD_HEIGHT = 32;
+const LIST_ROW_HEIGHT = 36;
 export const HOME_COLUMNS = 2;
 
-export function limitOf(widget: BootWidget): number {
-  const limit = widget.limit ?? null;
-  return limit === null || limit <= 0 ? DEFAULT_WIDGET_LIMIT : limit;
-}
+export { DEFAULT_WIDGET_LIMIT, limitOf };
 
 @Component({
   selector: 'keel-home',
   imports: [
+    PhxPageHeaderComponent,
     PhxWidgetGridComponent,
     PhxWidgetCardComponent,
     PhxTextButtonComponent,
-    PhxButtonComponent,
-    PhxIconButtonComponent,
-    PhxDropdownComponent,
-    PhxDropdownItemComponent,
-    PhxDropdownTriggerDirective,
-    PhxStatComponent,
-    KeelListComponent,
+    PhxSkeletonComponent,
     KeelNotFoundComponent,
-    KeelSparklineComponent,
+    KeelHomeTilesComponent,
+    KeelHomeStatComponent,
+    KeelHomePropsComponent,
+    KeelHomeListComponent,
+    KeelHomeChartComponent,
+    KeelHomeSettingsComponent,
   ],
   template: `
-    @if (widgets().length === 0) {
+    @if (widgets().length === 0 && tiles().length === 0) {
       <keel-not-found />
     } @else {
-      <div class="head">
-        <h1 class="title">{{ title() }}</h1>
-        @if (hidden().length > 0) {
-          <button
-            phxButton="default"
-            type="button"
-            icon="eye"
-            data-action="restore"
-            [phxDropdownTrigger]="restoreMenu"
-          >
-            {{ restoreLabel() }}
-          </button>
-          <phx-dropdown #restoreMenu menu align="end" [label]="restoreLabel()">
-            @for (widget of hidden(); track widget.func) {
-              <phx-dropdown-item
-                [attr.data-widget-func]="widget.func"
-                (select)="restoreMenu.select(); restore(widget)"
-              >
-                {{ titleOf(stateOf(widget)) }}
-              </phx-dropdown-item>
-            }
-          </phx-dropdown>
+      <phx-page-header [title]="title()">
+        <keel-home-settings
+          phxActions
+          [refresh]="refresh()"
+          [tiles]="tileChoices()"
+          [cards]="cardChoices()"
+          (chooseRefresh)="chooseRefresh($event)"
+          (toggleTile)="toggleTile($event)"
+          (toggleCard)="toggleCard($event)"
+          (restoreCards)="restoreCards()"
+        />
+      </phx-page-header>
+      @if (tiles().length > 0) {
+        @if (shownTiles().length > 0) {
+          <keel-home-tiles class="tiles" [tiles]="shownTiles()" [badges]="badges()" />
+        } @else {
+          <p class="empty" data-empty="tiles">{{ tilesEmptyLabel() }}</p>
         }
-      </div>
-      @if (visible().length === 0) {
-        <p class="empty">{{ emptyLabel() }}</p>
-      } @else {
-        <phx-widget-grid [columns]="columns" [order]="order()" (reorder)="reorder($event)">
-          @for (widget of visible(); track widget.func) {
+      }
+      @if (stats().length > 0) {
+        <div class="stats">
+          @for (widget of stats(); track widget.func) {
             @let state = stateOf(widget);
+            <keel-home-stat
+              [attr.data-widget-func]="widget.func"
+              data-widget-kind="stat"
+              [title]="titleOf(state)"
+              [stat]="statOf(state)"
+              [error]="failureOf(widget, state)"
+              [unit]="unitTextOf(state)"
+              [locale]="locale()"
+              [sparklineLabel]="sparklineLabel()"
+              [retryLabel]="retryLabel()"
+              (retry)="reload(widget)"
+            />
+          }
+        </div>
+      }
+      @if (cards().length > 0) {
+        <phx-widget-grid
+          class="cards"
+          [columns]="columns"
+          [order]="order()"
+          (reorder)="reorder($event)"
+        >
+          @for (widget of cards(); track widget.func) {
+            @let state = stateOf(widget);
+            @let failure = failureOf(widget, state);
             <phx-widget-card
               [id]="widget.func"
               [title]="titleOf(state)"
-              [loading]="state.phase === 'loading'"
-              [error]="errorOf(state)"
+              collapsible
+              [collapsed]="widget.collapsed === true"
+              (collapsedChange)="collapse(widget, $event)"
+              [loading]="busy().has(widget.func)"
+              [error]="failure"
+              [refreshable]="failure !== null"
+              [retryLabel]="retryLabel()"
               [dragLabel]="dragLabel()"
               [attr.data-widget-func]="widget.func"
               [attr.data-widget-kind]="widget.kind"
+              (refresh)="retry(widget)"
             >
-              @if (widget.kind === 'list') {
+              @if (state.phase === 'ready') {
+                @switch (state.body.kind) {
+                  @case ('props') {
+                    <keel-home-props
+                      [descriptor]="state.descriptor"
+                      [data]="propsOf(state.body)"
+                      (done)="reload(widget)"
+                    />
+                  }
+                  @case ('list') {
+                    <keel-home-list
+                      [descriptor]="state.descriptor"
+                      [widget]="widget"
+                      (failure)="listFailed(widget, $event)"
+                    />
+                  }
+                  @case ('chart') {
+                    @if (chartOf(state.body); as chart) {
+                      @defer (on immediate) {
+                        <keel-home-chart
+                          [chart]="chart"
+                          [locale]="locale()"
+                          (rangeChange)="pickRange(widget, $event)"
+                        />
+                      }
+                    }
+                  }
+                }
+              } @else if (state.phase === 'loading') {
+                <phx-skeleton [height]="skeletonHeight(widget)" />
+              }
+              @if (state.phase === 'ready' && opensScreen(widget)) {
                 <a
-                  phxWidgetActions
+                  phxWidgetFooter
                   phxTextButton="link"
                   class="open"
                   [href]="urlOf(widget)"
                   (click)="open($event, widget)"
                 >
-                  {{ openLabel() }}
+                  {{ openLabel(state) }}
                 </a>
-              }
-              <button
-                phxWidgetActions
-                phxIconButton
-                type="button"
-                icon="eye-off"
-                data-action="hide"
-                [label]="hideLabel()"
-                [title]="hideLabel()"
-                (click)="hide(widget)"
-              ></button>
-              @if (state.phase === 'ready') {
-                @if (state.stat; as stat) {
-                  <phx-stat
-                    [panel]="false"
-                    [label]="unitOf(stat.unit)"
-                    [value]="stat.value"
-                    [locale]="locale()"
-                  />
-                  @if (stat.note !== null) {
-                    <p class="stat-note" data-stat-note>{{ stat.note }}</p>
-                  }
-                  @if (stat.points.length > 1) {
-                    <keel-sparkline [points]="stat.points" [label]="sparklineLabel()" />
-                  }
-                } @else {
-                  <keel-list [descriptor]="state.descriptor" [compact]="limitOf(widget)" />
-                }
               }
             </phx-widget-card>
           }
         </phx-widget-grid>
+      } @else if (stats().length === 0 && widgets().length > 0) {
+        <p class="empty" data-empty="cards">{{ emptyLabel() }}</p>
       }
     }
   `,
@@ -144,39 +194,59 @@ export function limitOf(widget: BootWidget): number {
     :host {
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 12px;
       min-height: 0;
-    }
-    .head {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .title {
-      margin: 0;
-      font: var(--phx-heading-25);
-      color: var(--phx-ink);
     }
     .empty {
       margin: 0;
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
     }
-    .stat-note {
-      margin: 4px 0 0;
-      font: var(--phx-text-14);
-      color: var(--phx-ink-muted);
-      overflow-wrap: anywhere;
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
     }
-    keel-sparkline {
-      margin-top: 8px;
+    .cards {
+      display: block;
+      column-count: 2;
+      column-gap: 12px;
+    }
+    .cards ::ng-deep phx-widget-card > .header .handle {
+      opacity: 1;
+    }
+    .cards > phx-widget-card {
+      margin-bottom: 12px;
+      padding: 6px 16px 0;
+      break-inside: avoid;
+    }
+    .cards ::ng-deep phx-widget-card > .header {
+      min-height: 44px;
+    }
+    .cards ::ng-deep phx-widget-card .content {
+      min-height: 0;
+    }
+    .open {
+      display: inline-block;
+      height: 20px;
+      margin: -4px 0 12px;
+      padding: 0;
+      font: var(--phx-text-14);
+      line-height: 20px;
+    }
+    @media (max-width: 959px) {
+      .stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .cards {
+        column-count: 1;
+      }
     }
   `,
   host: {
-    '[attr.data-widgets]': 'visible().length',
+    '[attr.data-widgets]': 'cards().length + stats().length',
     '[attr.data-order]': 'order().join(" ")',
+    '[attr.data-refresh]': 'refresh()',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -185,53 +255,131 @@ export class KeelHomeComponent {
   private readonly dashboard = inject(KeelDashboard);
   private readonly i18n = inject(KeelI18n);
   private readonly router = inject(Router);
+  private readonly zone = inject(NgZone);
 
   protected readonly columns = HOME_COLUMNS;
   readonly widgets = signal<readonly BootWidget[]>(this.boot.payload()?.dashboard ?? []);
+  readonly tiles = signal<readonly BootShortcut[]>(this.boot.payload()?.shortcuts ?? []);
+  readonly refresh = signal(refreshOf(this.boot.payload()?.dashboard_refresh));
+
+  private readonly states = signal<ReadonlyMap<string, WidgetState>>(new Map());
+  private readonly ranges = signal<ReadonlyMap<string, ChartRange>>(new Map());
+  private readonly failures = signal<ReadonlyMap<string, CallError>>(new Map());
+  protected readonly busy = signal<ReadonlySet<string>>(new Set());
+  protected readonly badges = signal<ReadonlyMap<string, string>>(new Map());
+  private readonly lists = viewChildren(KeelHomeListComponent);
+
   readonly visible = computed(() => this.widgets().filter((widget) => widget.hidden !== true));
   readonly hidden = computed(() => this.widgets().filter((widget) => widget.hidden === true));
-  protected readonly order = computed(() => this.visible().map((widget) => widget.func));
-  private readonly states = signal<ReadonlyMap<string, WidgetState>>(new Map());
+  protected readonly stats = computed(() =>
+    this.visible().filter((widget) => widget.kind === 'stat'),
+  );
+  protected readonly cards = computed(() =>
+    this.visible().filter((widget) => widget.kind !== 'stat'),
+  );
+  protected readonly order = computed(() => this.cards().map((widget) => widget.func));
+  protected readonly shownTiles = computed(() =>
+    this.tiles().filter((tile) => tile.hidden !== true),
+  );
+  protected readonly tileChoices = computed<ToggleChoice[]>(() =>
+    this.tiles().map((tile) => ({
+      id: tile.screen,
+      label: this.i18n.t(tile.label),
+      shown: tile.hidden !== true,
+    })),
+  );
+  protected readonly cardChoices = computed<ToggleChoice[]>(() =>
+    this.widgets().map((widget) => ({
+      id: widget.func,
+      label: this.titleOf(this.stateOf(widget)),
+      shown: widget.hidden !== true,
+    })),
+  );
 
   protected readonly title = computed(() => this.i18n.t(HOME_TITLE_KEY));
-  protected readonly openLabel = computed(() => this.i18n.t(HOME_OPEN_KEY));
-  protected readonly hideLabel = computed(() => this.i18n.t(HOME_HIDE_KEY));
-  protected readonly restoreLabel = computed(() => this.i18n.t(HOME_RESTORE_KEY));
   protected readonly emptyLabel = computed(() => this.i18n.t(HOME_EMPTY_KEY));
+  protected readonly tilesEmptyLabel = computed(() => this.i18n.t(HOME_TILES_EMPTY_KEY));
   protected readonly dragLabel = computed(() => this.i18n.t(HOME_DRAG_KEY));
   protected readonly sparklineLabel = computed(() => this.i18n.t(HOME_SPARKLINE_KEY));
+  protected readonly retryLabel = computed(() => this.i18n.t(RETRY_KEY));
   protected readonly locale = computed(() => this.i18n.lang() ?? undefined);
 
   constructor() {
     for (const widget of this.widgets()) {
-      void this.dashboard.load(widget).then((state) => this.settle(state));
+      void this.reload(widget);
     }
+    void this.loadBadges();
+    effect((onCleanup) => {
+      const seconds = this.refresh();
+      const clock = this.zone.runOutsideAngular(() =>
+        startRefresh(seconds, { run: () => this.zone.run(() => this.refreshAll()) }),
+      );
+      onCleanup(() => clock.stop());
+    });
   }
 
   protected stateOf(widget: BootWidget): WidgetState {
     return this.states().get(widget.func) ?? { phase: 'loading', widget };
   }
 
-  protected limitOf(widget: BootWidget): number {
-    return limitOf(widget);
-  }
-
   protected titleOf(state: WidgetState): string {
+    const own = state.widget.title ?? null;
+    if (own !== null) {
+      return this.i18n.t(own);
+    }
     return state.phase === 'ready'
       ? this.i18n.t(state.descriptor.ui?.title ?? state.descriptor.name)
       : state.widget.func;
   }
 
-  protected errorOf(state: WidgetState): string | null {
-    return state.phase === 'failed' ? describeError(this.i18n, state.error) : null;
+  protected statOf(state: WidgetState): StatReading | null {
+    return state.phase === 'ready' && state.body.kind === 'stat' ? state.body.stat : null;
   }
 
-  protected unitOf(unit: string): string {
-    return lookup(this.i18n.messages(), `${HOME_UNIT_PREFIX}${unit}`) ?? unit;
+  protected chartOf(body: WidgetBody): ChartReading | null {
+    return body.kind === 'chart' ? body.chart : null;
+  }
+
+  protected propsOf(body: WidgetBody): unknown {
+    return body.kind === 'props' ? body.data : null;
+  }
+
+  protected failureOf(widget: BootWidget, state: WidgetState): string | null {
+    const error =
+      state.phase === 'failed' ? state.error : (this.failures().get(widget.func) ?? null);
+    return error === null ? null : describeError(this.i18n, error);
+  }
+
+  protected unitTextOf(state: WidgetState): string {
+    const stat = this.statOf(state);
+    if (stat === null || stat.unit === COUNT_UNIT) {
+      return '';
+    }
+    return lookup(this.i18n.messages(), `${HOME_UNIT_PREFIX}${stat.unit}`) ?? stat.unit;
+  }
+
+  protected skeletonHeight(widget: BootWidget): number {
+    switch (widget.kind) {
+      case 'chart':
+        return CHART_SKELETON_HEIGHT;
+      case 'list':
+        return LIST_HEAD_HEIGHT + limitOf(widget) * LIST_ROW_HEIGHT;
+      default:
+        return PROPS_SKELETON_HEIGHT;
+    }
+  }
+
+  protected opensScreen(widget: BootWidget): boolean {
+    return widget.kind === 'list' || widget.kind === 'props';
+  }
+
+  protected openLabel(state: WidgetState): string {
+    const title = state.phase === 'ready' ? this.i18n.t(state.target) : state.widget.func;
+    return this.i18n.t(HOME_OPEN_KEY, { title });
   }
 
   protected urlOf(widget: BootWidget): string {
-    return `/${SCREEN_PATH}/${widget.func}`;
+    return `/${SCREEN_PATH}/${widget.screen ?? widget.func}`;
   }
 
   protected open(event: MouseEvent, widget: BootWidget): void {
@@ -242,24 +390,135 @@ export class KeelHomeComponent {
     void this.router.navigateByUrl(this.urlOf(widget));
   }
 
-  protected reorder(event: PhxWidgetReorderEvent): void {
-    this.change(reordered(this.widgets(), event.order));
+  protected retry(widget: BootWidget): void {
+    const list = this.lists().find((item) => item.widget().func === widget.func);
+    if (list !== undefined) {
+      list.refresh();
+      return;
+    }
+    void this.reload(widget);
   }
 
-  protected hide(widget: BootWidget): void {
-    this.change(withHidden(this.widgets(), widget.func, true));
-  }
-
-  protected restore(widget: BootWidget): void {
-    this.change(withHidden(this.widgets(), widget.func, false));
-  }
-
-  private change(widgets: BootWidget[]): void {
-    this.widgets.set(widgets);
-    void this.dashboard.save(widgets);
-  }
-
-  private settle(state: WidgetState): void {
+  protected async reload(widget: BootWidget): Promise<void> {
+    const current = this.widgets().find((item) => item.func === widget.func) ?? widget;
+    this.failures.update((failures) => without(failures, current.func));
+    const state = await this.dashboard.load(current, {
+      range: this.ranges().get(current.func) ?? DEFAULT_RANGE,
+      data: current.hidden !== true,
+    });
     this.states.update((states) => new Map(states).set(state.widget.func, state));
   }
+
+  protected listFailed(widget: BootWidget, error: CallError | null): void {
+    this.failures.update((failures) =>
+      error === null ? without(failures, widget.func) : new Map(failures).set(widget.func, error),
+    );
+  }
+
+  protected async pickRange(widget: BootWidget, range: ChartRange): Promise<void> {
+    this.ranges.update((ranges) => new Map(ranges).set(widget.func, range));
+    this.busy.update((busy) => new Set(busy).add(widget.func));
+    try {
+      await this.reload(widget);
+    } finally {
+      this.busy.update((busy) => {
+        const next = new Set(busy);
+        next.delete(widget.func);
+        return next;
+      });
+    }
+  }
+
+  protected reorder(event: PhxWidgetReorderEvent): void {
+    this.change({ widgets: reordered(this.widgets(), event.order) });
+  }
+
+  protected collapse(widget: BootWidget, collapsed: boolean): void {
+    if ((widget.collapsed === true) !== collapsed) {
+      this.change({ widgets: withCollapsed(this.widgets(), widget.func, collapsed) });
+    }
+  }
+
+  protected chooseRefresh(seconds: number): void {
+    this.change({ refresh: seconds });
+  }
+
+  protected toggleTile(screen: string): void {
+    const tile = this.tiles().find((item) => item.screen === screen);
+    if (tile !== undefined) {
+      this.change({ tiles: withTileHidden(this.tiles(), screen, tile.hidden !== true) });
+    }
+  }
+
+  protected toggleCard(func: string): void {
+    const widget = this.widgets().find((item) => item.func === func);
+    if (widget === undefined) {
+      return;
+    }
+    const hide = widget.hidden !== true;
+    this.change({ widgets: withHidden(this.widgets(), func, hide) });
+    if (!hide) {
+      void this.reload(widget);
+    }
+  }
+
+  protected restoreCards(): void {
+    const revealed = this.hidden();
+    this.change({ widgets: withEveryWidgetShown(this.widgets()) });
+    for (const widget of revealed) {
+      void this.reload(widget);
+    }
+  }
+
+  private change(patch: {
+    widgets?: readonly BootWidget[];
+    tiles?: readonly BootShortcut[];
+    refresh?: number;
+  }): void {
+    if (patch.widgets !== undefined) {
+      this.widgets.set(patch.widgets);
+    }
+    if (patch.tiles !== undefined) {
+      this.tiles.set(patch.tiles);
+    }
+    if (patch.refresh !== undefined) {
+      this.refresh.set(patch.refresh);
+    }
+    void this.dashboard.save({
+      widgets: this.widgets(),
+      tiles: this.tiles(),
+      refresh: this.refresh(),
+    });
+  }
+
+  private async loadBadges(): Promise<void> {
+    const named = this.tiles().filter((tile) => (tile.badge ?? null) !== null);
+    const texts = await Promise.all(
+      named.map(
+        async (tile) => [tile.screen, await this.dashboard.badgeOf(tile.badge ?? '')] as const,
+      ),
+    );
+    this.badges.set(
+      new Map(texts.flatMap(([screen, text]) => (text === null ? [] : [[screen, text] as const]))),
+    );
+  }
+
+  private async refreshAll(): Promise<void> {
+    const reloads = this.visible()
+      .filter((widget) => widget.kind !== 'list')
+      .map((widget) => this.reload(widget));
+    for (const list of this.lists()) {
+      list.refresh();
+    }
+    await Promise.all([...reloads, this.loadBadges()]);
+  }
+}
+
+function without<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<string, V> {
+  if (!map.has(key)) {
+    return map;
+  }
+  const next = new Map(map);
+  next.delete(key);
+  return next;
 }

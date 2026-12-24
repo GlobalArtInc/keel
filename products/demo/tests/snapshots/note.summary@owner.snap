@@ -1,0 +1,59 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: note.summary
+  level: owner
+---
+{
+  "keel": 1,
+  "name": "note.summary",
+  "module": "note",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "note.read"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "result": {
+    "title": "Summary",
+    "type": "object",
+    "properties": {
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "todo": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "memo": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "total",
+      "todo",
+      "memo"
+    ]
+  },
+  "ui": {
+    "title": "note.summary.title",
+    "actions": [
+      {
+        "id": "create",
+        "role": "button",
+        "screen": "note.edit",
+        "icon": "plus"
+      }
+    ]
+  }
+}

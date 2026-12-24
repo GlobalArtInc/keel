@@ -130,8 +130,8 @@ export const keelGuard: CanActivateFn = async (_route, state) => {
   return boot.principal ? true : loginUrl(router, state.url);
 };
 
-export function hasDashboard(boot: Pick<Boot, 'dashboard'> | null): boolean {
-  return (boot?.dashboard.length ?? 0) > 0;
+export function hasDashboard(boot: Pick<Boot, 'dashboard' | 'shortcuts'> | null): boolean {
+  return (boot?.dashboard.length ?? 0) > 0 || (boot?.shortcuts?.length ?? 0) > 0;
 }
 
 export const keelHome: CanActivateFn = () => {

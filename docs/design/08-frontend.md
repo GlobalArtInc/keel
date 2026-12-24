@@ -406,13 +406,25 @@ and the dictionaries already carry the column headers.
 The report renderer draws the report's parameters form above the bands, maps each band to
 `phx-list-table` with footer totals computed from its rows and each chart to `phx-chart` fed by
 its series function; Apply refetches the report and the charts follow the new answer, and the
-applied parameters are not written to the route. The home screen lays widgets out on
-`phx-widget-grid`: a `stat` widget shows its number with the unit (`keel.shell.home.unit.<unit>`)
+applied parameters are not written to the route. The home screen is a page titled Home with a settings menu, a row of tiles
+(`/boot.shortcuts`), a row of `stat` tiles and a grid of cards in two columns, one on a narrow
+screen. A `stat` tile shows its number with the unit (`keel.shell.home.unit.<unit>`), its note
 and a sparkline the shell draws as a small SVG of its own from `stats.series`, since `phx-chart`
-has axes and grid lines and no sparkline form, and a missing series leaves the number alone; a
-drag reorders the widgets and the page's menu hides or restores them, both written to the
-preference `dashboard.layout` through `settings.pref.set`, after which the shell refetches `/boot`
-without `If-None-Match`. `keel-tree` loads one level at a time through the list function and
+has axes and grid lines and no sparkline form; a missing series leaves the number alone and the
+sparkline goes on a narrow screen. A card is a `phx-widget-card` with a `phx-skeleton` of its final
+height while it loads and its own error with a retry when its call fails, so one card never takes
+the page down: a `props` card shows the rows of a `get` on `phx-prop-list` with the toolbar actions
+of the function as buttons, a `list` card the first rows of the list renderer in its compact mode
+with the fixed filters of the widget's `query` and a link to its screen (or to the widget's `screen`, named by that screen's title), a `chart` card the series
+of `query.series` as lines on `phx-chart` with a Today, Week and 30 days switch (a radio group
+the arrow keys move through) and a text alternative that gives each series' last, lowest and
+highest value. The settings menu holds the refresh period, a check for every tile and a check for
+every card, and the item that shows every hidden card again; a card collapses on its chevron and
+a drag reorders the cards. Every change is written to the preference `dashboard.layout` through
+`settings.pref.set`, after which the shell refetches `/boot` without `If-None-Match`. The page
+refreshes its data cards every `/boot.dashboard_refresh` seconds, skips a tick while the tab is
+hidden and runs one when the tab is shown again, and never starts a refresh while the previous
+one runs. `keel-tree` loads one level at a time through the list function and
 draws `phx-tree` with the primary column as the node label, the list's toolbar actions above it
 and the row actions of the chosen node in a selection bar; `keel-master-detail` shows the list in
 a picking mode, where a row click selects instead of running the default action, beside the
@@ -557,9 +569,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   opening `notify.problem.list` searching it; help opens the about drawer over `/boot.keel` and
   `/boot.products`, the smallest target before the support screen of `panel` in M5. An item
   whose function the descriptor index lacks is disabled.
-- The home screen at `/` renders the widgets `/boot.dashboard` names, one `phx-widget-card` per
-  `list` widget with the first rows of the list renderer and a link to its screen; without a
-  widget `/` redirects to the first menu item.
+- The home screen at `/` renders the tiles `/boot.shortcuts` and the widgets `/boot.dashboard`
+  names, a `stat` as a tile and a `props`, `list` or `chart` as a `phx-widget-card`; without a
+  widget and a tile `/` redirects to the first menu item.
 - A banner is shown while the session runs as somebody else: `su` (a separate session with `actor`
   filled in, see [03-access.md](03-access.md)) or on-behalf from a neighbouring product. It lives
   in the page area above the screen, where it shows on every width, and offers `auth.su.exit`;

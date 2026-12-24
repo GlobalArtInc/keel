@@ -16,7 +16,9 @@ pub mod ui;
 
 pub use boot::{
     Badge, Boot, BootBrand, BootLicense, BootMenuGroup, BootMenuItem, BootPrincipal, BootProblems,
-    BootProduct, BootWidget, DashboardLayout, LicenseState, Platform, StatValue, WidgetKind,
+    BootProduct, BootShortcut, BootWidget, DASHBOARD_REFRESH_DEFAULT, DASHBOARD_REFRESH_MAX,
+    DASHBOARD_REFRESH_MIN, DashboardLayout, LicenseState, Platform, StatValue, WidgetKind,
+    WidgetQuery, WidgetSeries,
 };
 pub use check::{Check, quote_text};
 pub use descriptor::{

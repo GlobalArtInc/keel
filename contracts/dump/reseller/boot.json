@@ -434,8 +434,34 @@
     {
       "kind": "stat",
       "func": "dns.widget.zones"
+    },
+    {
+      "kind": "props",
+      "func": "note.summary"
+    },
+    {
+      "kind": "list",
+      "func": "note.list",
+      "title": "note.widget.todo",
+      "limit": 5,
+      "query": {
+        "filters": [
+          {
+            "key": "kind",
+            "value": "todo"
+          }
+        ]
+      }
     }
   ],
+  "shortcuts": [
+    {
+      "screen": "note.edit",
+      "label": "note.shortcut.create",
+      "icon": "plus"
+    }
+  ],
+  "dashboard_refresh": 60,
   "views": [
     "hosting.file-manager"
   ],

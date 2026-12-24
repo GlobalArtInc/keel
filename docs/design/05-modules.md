@@ -258,7 +258,8 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 |------|---------------------|-------------|
 | `SettingDef` | A product setting: key, JSON Schema, default, level; listed with its schema by `settings.list`, from which the shell renders the settings form | `settings` |
 | `CronJob` | A periodic job: id, schedule, handler | `cron` |
-| `DashboardWidget` | A widget for the `dashboard` block of `GET /api/v1/boot` | the shell ([08-frontend.md](08-frontend.md)) |
+| `DashboardWidget` | A widget for the `dashboard` block of `GET /api/v1/boot`: `stat`, `list`, `props` or `chart` over a function, with an optional title key, an optional screen its link opens, an optional `headerless` that hides the column header of a `list`, fixed equality filters for a `list` and `series` for a `chart` over `StatCollector` keys; the freeze checks the function, the screen, the filter keys and the series keys | the shell ([08-frontend.md](08-frontend.md)) |
+| `DashboardShortcut` | A tile of the home screen: the screen (a function or a view), the label key and a phoenix icon; shown to a principal who may open the screen, and the freeze refuses an unknown screen, a duplicate or an unknown icon | the shell ([08-frontend.md](08-frontend.md)) |
 | `ProblemSource` | A source of problems for the problem registry | `notify` |
 | `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of the password reset without depending on `notify` | `notify` |
 | `ConfigTemplate` | A configuration file template with its validate command, overridable in `/etc/keel/templates/`; ids are unique across the loaded set | `keel-host` ([06-host.md](06-host.md)) |

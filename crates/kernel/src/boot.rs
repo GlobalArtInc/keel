@@ -2,10 +2,10 @@ use chrono_tz::Tz;
 use keel_sdk::system::{
     Features, ManifestPatch, ManifestSource, PreferenceSource, ProblemCounter, SecondFactorSource,
 };
-use keel_sdk::{DashboardWidget, Db, KeelError, ProductManifest};
+use keel_sdk::{DashboardShortcut, DashboardWidget, Db, KeelError, ProductManifest};
 use keel_types::{
-    Boot, BootBrand, BootPrincipal, BootProblems, BootProduct, BootWidget, DashboardLayout, Level,
-    Principal,
+    Boot, BootBrand, BootPrincipal, BootProblems, BootProduct, BootShortcut, BootWidget,
+    DASHBOARD_REFRESH_DEFAULT, DashboardLayout, Level, Principal,
 };
 use sea_orm::DatabaseConnection;
 
@@ -130,8 +130,55 @@ fn admitted(registry: &Registry, principal: &Principal) -> Vec<BootWidget> {
         .map(|widget| BootWidget {
             kind: widget.kind(),
             func: widget.func().to_owned(),
+            title: widget.title_value().map(str::to_owned),
             limit: widget.limit_value(),
+            query: widget.query_value().cloned(),
+            headerless: widget.headerless_value(),
             hidden: false,
+            screen: widget
+                .screen_value()
+                .filter(|screen| opens(registry, &projection, screen))
+                .map(str::to_owned),
+            collapsed: false,
+        })
+        .collect()
+}
+
+fn opens(registry: &Registry, projection: &Projection, screen: &str) -> bool {
+    registry
+        .function(screen)
+        .is_some_and(|function| projection.admit(function).is_ok())
+        || registry
+            .views()
+            .any(|view| view.name() == screen && projection.admits_view(view).is_ok())
+}
+
+fn shortcuts(
+    registry: &Registry,
+    principal: &Principal,
+    layout: &DashboardLayout,
+) -> Vec<BootShortcut> {
+    let projection = Projection::new(registry, principal);
+    registry
+        .contributions()
+        .of::<DashboardShortcut>()
+        .filter(|shortcut| opens(registry, &projection, shortcut.screen()))
+        .map(|shortcut| BootShortcut {
+            screen: shortcut.screen().to_owned(),
+            label: shortcut.label().to_owned(),
+            icon: shortcut.icon().to_owned(),
+            badge: shortcut
+                .badge_value()
+                .filter(|func| {
+                    registry
+                        .function(func)
+                        .is_some_and(|function| projection.admit(function).is_ok())
+                })
+                .map(str::to_owned),
+            hidden: layout
+                .shortcuts_hidden
+                .iter()
+                .any(|screen| screen == shortcut.screen()),
         })
         .collect()
 }
@@ -147,6 +194,7 @@ fn arrange(mut widgets: Vec<BootWidget>, layout: &DashboardLayout) -> Vec<BootWi
     widgets.sort_by_key(rank);
     for widget in &mut widgets {
         widget.hidden = layout.hidden.contains(&widget.func);
+        widget.collapsed = layout.collapsed.contains(&widget.func);
     }
     widgets
 }
@@ -235,6 +283,10 @@ pub(crate) async fn payload(
     if let Some(patch) = patch(registry, db, host).await? {
         apply(&mut brand, &patch);
     }
+    let dashboard = dashboard(registry, principal, &layout);
+    let shortcuts = shortcuts(registry, principal, &layout);
+    let dashboard_refresh = (!dashboard.is_empty() || !shortcuts.is_empty())
+        .then(|| layout.refresh.unwrap_or(DASHBOARD_REFRESH_DEFAULT));
     Ok(Boot {
         keel: registry.platform().clone(),
         products: products(registry),
@@ -243,7 +295,9 @@ pub(crate) async fn payload(
         features: features(registry),
         license: None,
         menu: menu::project(registry, principal),
-        dashboard: dashboard(registry, principal, &layout),
+        dashboard,
+        shortcuts,
+        dashboard_refresh,
         views: views(registry, principal),
         meta,
         problems,
@@ -337,8 +391,13 @@ mod tests {
         BootWidget {
             kind,
             func: func.into(),
+            title: None,
             limit: None,
+            query: None,
+            screen: None,
+            headerless: false,
             hidden: false,
+            collapsed: false,
         }
     }
 
@@ -364,19 +423,21 @@ mod tests {
                     "notify.problem.list".into(),
                 ],
                 hidden: vec!["notify.problem.list".into(), "gone.widget".into()],
+                collapsed: vec!["keel.widget.accounts".into()],
+                ..DashboardLayout::default()
             },
         );
-        let named: Vec<(&str, bool)> = arranged
+        let named: Vec<(&str, bool, bool)> = arranged
             .iter()
-            .map(|widget| (widget.func.as_str(), widget.hidden))
+            .map(|widget| (widget.func.as_str(), widget.hidden, widget.collapsed))
             .collect();
         assert_eq!(
             named,
             [
-                ("dns.widget.zones", false),
-                ("notify.problem.list", true),
-                ("keel.widget.accounts", false),
-                ("dns.widget.records", false),
+                ("dns.widget.zones", false, false),
+                ("notify.problem.list", true, false),
+                ("keel.widget.accounts", false, true),
+                ("dns.widget.records", false, false),
             ]
         );
     }

@@ -1,66 +1,57 @@
 import { expect, keelTest } from '@globalart/keel/testing/playwright';
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Response } from '@playwright/test';
 
 const HOME = '/';
 const PREF_SET = '/api/v1/call/settings.pref.set';
 const ACCOUNTS_WIDGET = 'keel.widget.accounts';
+const PROBLEMS_WIDGET = 'notify.problem.list';
 
 function cards(page: Page): Locator {
   return page.locator('keel-home phx-widget-card');
 }
 
-function order(page: Page): Promise<string[]> {
-  return cards(page).evaluateAll((elements) =>
-    elements.map((element) => element.getAttribute('data-widget-func') ?? ''),
+function saved(page: Page): Promise<Response> {
+  return page.waitForResponse(
+    (response) => response.url().endsWith(PREF_SET) && response.request().method() === 'POST',
   );
 }
 
-async function centre(locator: Locator): Promise<{ x: number; y: number }> {
-  const box = await locator.boundingBox();
-  if (box === null) {
-    throw new Error('the element to drag is not laid out');
-  }
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
-
-async function drag(page: Page, handle: Locator, target: Locator): Promise<void> {
-  const from = await centre(handle);
-  const to = await centre(target);
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move(from.x + 8, from.y + 8, { steps: 4 });
-  await page.mouse.move(to.x, to.y, { steps: 20 });
-  await page.mouse.move(to.x + 4, to.y + 4, { steps: 4 });
-  await page.mouse.up();
+async function pick(page: Page, selector: string): Promise<void> {
+  await page.locator('keel-home button[data-action="home-settings"]').click();
+  await page.locator(`.cdk-overlay-container ${selector}`).click();
 }
 
 keelTest.describe('dashboard', () => {
   keelTest(
-    'root drags a widget to a new place and it stays there after a reload',
+    'root hides a card in the home settings, it stays hidden after a reload and comes back',
     async ({ page, keel }) => {
       await keel.asAdmin();
       await page.goto(HOME);
       await expect(page).toHaveURL(/\/$/);
       const stat = page.locator(
-        `keel-home phx-widget-card[data-widget-func="${ACCOUNTS_WIDGET}"] phx-stat .value__number`,
+        `keel-home keel-home-stat[data-widget-func="${ACCOUNTS_WIDGET}"] [data-stat-value]`,
       );
-      await expect(stat).toHaveText(/^\d+$/);
-      const before = await order(page);
-      expect(before.length).toBeGreaterThan(1);
+      await expect(stat).toHaveText(/^[\d,\s]+$/);
+      const card = page.locator(`keel-home phx-widget-card[data-widget-func="${PROBLEMS_WIDGET}"]`);
+      await expect(card).toHaveCount(1);
+      const shown = await cards(page).count();
 
-      const saved = page.waitForResponse(
-        (response) => response.url().endsWith(PREF_SET) && response.request().method() === 'POST',
-      );
-      await drag(page, cards(page).first().locator('.handle'), cards(page).last());
-      expect((await saved).status()).toBe(200);
-      const after = await order(page);
-      expect(after).not.toEqual(before);
-      expect([...after].sort()).toEqual([...before].sort());
+      const hiding = saved(page);
+      await pick(page, `phx-dropdown-item[data-card="${PROBLEMS_WIDGET}"]`);
+      expect(((await hiding) as { status(): number }).status()).toBe(200);
+      await expect(card).toHaveCount(0);
+      await expect(cards(page)).toHaveCount(shown - 1);
 
       await page.reload();
-      await expect(cards(page)).toHaveCount(after.length);
-      await expect(stat).toHaveText(/^\d+$/);
-      expect(await order(page)).toEqual(after);
+      await expect(stat).toHaveText(/^[\d,\s]+$/);
+      await expect(card).toHaveCount(0);
+      await expect(cards(page)).toHaveCount(shown - 1);
+
+      const restoring = saved(page);
+      await pick(page, 'phx-dropdown-item[data-action="restore"]');
+      expect(((await restoring) as { status(): number }).status()).toBe(200);
+      await expect(card).toHaveCount(1);
+      await expect(cards(page)).toHaveCount(shown);
     },
   );
 });

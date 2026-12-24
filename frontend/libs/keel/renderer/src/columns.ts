@@ -80,6 +80,7 @@ export interface ColumnScope {
   choices(func: string): readonly Choice[] | null;
   label?(func: string, value: string): string | null;
   needs?: Readonly<Record<string, number>>;
+  dense?: boolean;
 }
 
 export interface ColumnTotal {
@@ -181,7 +182,12 @@ export interface ColumnSizing {
 export function sizingOf(descriptor: Descriptor, column: Column, scope: ColumnScope): ColumnSizing {
   const label = labelWidthOf(descriptor, column, scope.messages);
   if (column.primary) {
-    const floor = wrapsOf(column) ? WRAPPED_MIN_WIDTH : PRIMARY_MIN_WIDTH;
+    const floor =
+      scope.dense === true
+        ? TEXT_MIN_WIDTH
+        : wrapsOf(column)
+          ? WRAPPED_MIN_WIDTH
+          : PRIMARY_MIN_WIDTH;
     return sharedOf(Math.ceil(Math.max(floor, label)), scope.needs?.[column.key]);
   }
   switch (column.type) {

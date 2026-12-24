@@ -74,7 +74,9 @@ export type Kind =
   | 'stream'
   | 'download'
   | 'upload';
-export type WidgetKind = 'stat' | 'list';
+export type WidgetKind = 'stat' | 'list' | 'props' | 'chart';
+export type FilterOp = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte';
+export type FilterValue = string | string[];
 export type ErrorCode =
   | 'validation'
   | 'forbidden'
@@ -133,8 +135,6 @@ export type Envelope =
       error: CallError;
     };
 export type EventActorKind = 'principal' | 'peer' | 'system';
-export type FilterOp = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte';
-export type FilterValue = string | string[];
 export type SortDir = 'asc' | 'desc';
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error';
 export type NotificationLevel = 'info' | 'warning' | 'error';
@@ -238,6 +238,8 @@ export interface Boot {
   license?: BootLicense | null;
   menu: BootMenuGroup[];
   dashboard: BootWidget[];
+  shortcuts?: BootShortcut[];
+  dashboard_refresh?: number | null;
   views: string[];
   meta: string;
   problems?: BootProblems | null;
@@ -299,7 +301,32 @@ export interface BootMenuItem {
 export interface BootWidget {
   kind: WidgetKind;
   func: string;
+  title?: string | null;
   limit?: number | null;
+  query?: WidgetQuery | null;
+  screen?: string | null;
+  headerless?: boolean;
+  hidden?: boolean;
+  collapsed?: boolean;
+}
+export interface WidgetQuery {
+  filters?: Filter[];
+  series?: WidgetSeries[];
+}
+export interface Filter {
+  key: string;
+  op?: FilterOp;
+  value: FilterValue;
+}
+export interface WidgetSeries {
+  key: string;
+  label: string;
+}
+export interface BootShortcut {
+  screen: string;
+  label: string;
+  icon: string;
+  badge?: string | null;
   hidden?: boolean;
 }
 export interface BootProblems {
@@ -357,6 +384,9 @@ export interface ContextScreen {
 export interface DashboardLayout {
   order?: string[];
   hidden?: string[];
+  collapsed?: string[];
+  shortcuts_hidden?: string[];
+  refresh?: number | null;
 }
 export interface Descriptor {
   keel: number;
@@ -461,11 +491,6 @@ export interface EventSubject {
 export interface FileAttrs {
   maxBytes: number;
   types: string[];
-}
-export interface Filter {
-  key: string;
-  op?: FilterOp;
-  value: FilterValue;
 }
 export interface GroupResult {
   updated: number;
@@ -584,4 +609,6 @@ export interface UiAttrs {
   order?: number | null;
   generate?: boolean;
   unlimited?: boolean | null;
+  meter?: string | null;
+  badge?: string | null;
 }

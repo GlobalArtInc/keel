@@ -18,10 +18,12 @@ import {
   signal,
   untracked,
   viewChild,
+  type TemplateRef,
 } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import {
   KeelBoot,
+  KeelCallError,
   KeelClient,
   KeelDates,
   KeelDescriptors,
@@ -33,10 +35,12 @@ import {
 import { RemoteOptions, isObject, newIdempotencyKey, unreachable } from '@globalart/keel/forms';
 import type {
   Action,
+  CallError,
   Column,
   Descriptor,
   Envelope,
   ExportFormat,
+  Filter,
   InlineEdit,
   Link,
 } from '@globalart/keel/meta';
@@ -68,6 +72,7 @@ import {
   type PhxButtonAppearance,
   type PhxFilterChip,
   type PhxIconName,
+  type PhxCellContext,
   type PhxRowAction,
   type PhxRowActionEvent,
   type PhxRowEvent,
@@ -162,9 +167,14 @@ function sameKeys(left: string[] | null, right: string[] | null): boolean {
   return left.length === right.length && left.every((key, index) => key === right[index]);
 }
 
-export type CompactRows = { phase: 'loading' } | { phase: 'loaded'; rows: Row[]; total: number };
+export type CompactRows =
+  | { phase: 'loading' }
+  | { phase: 'loaded'; rows: Row[]; total: number }
+  | { phase: 'failed'; error: CallError };
 
 const COMPACT_LOADING: CompactRows = { phase: 'loading' };
+const COMPACT_ACTION_KEY = '__action';
+const COMPACT_ACTION_WIDTH = 120;
 const REFRESH_ITEM = 'refresh';
 const COPY_LINK_ITEM = 'copy-link';
 const REFRESH_KEY = 'keel.action.refresh';
@@ -182,6 +192,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     PhxPageHeaderComponent,
     PhxDataTableComponent,
     PhxFilterChipListComponent,
+    PhxButtonComponent,
     PhxIconButtonComponent,
     PhxListTableComponent,
     PhxSearchbarComponent,
@@ -195,14 +206,32 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
   ],
   template: `
     @if (compact() !== null) {
+      <ng-template #actionCell let-row="row">
+        @let single = compactAction();
+        @if (single !== null && !(single.hidden?.(row) ?? false)) {
+          <button
+            phxButton
+            type="button"
+            class="compact-action"
+            (click)="runCompactAction($event, single, row)"
+          >
+            {{ single.label }}
+          </button>
+        }
+      </ng-template>
       <phx-list-table
         class="compact"
-        [columns]="columns()"
+        appearance="sheet"
+        [mode]="narrow() ? 'auto' : 'desktop'"
+        [columns]="compactColumns()"
+        [hiddenColumns]="shownHidden()"
         [rows]="firstRowsOf(compactRows())"
         [rowKey]="key()"
         [loading]="compactRows().phase === 'loading'"
         [skeletonRows]="compact() ?? 1"
         [footer]="false"
+        [rowActions]="compactAction() === null ? rowActions() : []"
+        (rowAction)="onRowAction($event)"
         [label]="title()"
         [emptyTitle]="emptyTitle()"
         [clickable]="clickable()"
@@ -518,6 +547,14 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
       outline: var(--phx-focus-ring);
       border-radius: var(--phx-radius-tiny);
     }
+    .compact-action {
+      height: 28px;
+      min-height: 28px;
+      padding-block: 0;
+    }
+    :host ::ng-deep phx-list-table-placeholder .text {
+      white-space: pre-line;
+    }
     :host ::ng-deep .row[data-idle] {
       cursor: default;
     }
@@ -581,9 +618,11 @@ export class KeelListComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
   readonly compact = input<number | null>(null);
+  readonly compactFilters = input<readonly Filter[]>([]);
   readonly picking = input(false, { transform: booleanAttribute });
 
   readonly picked = output<string>();
+  readonly compactFailure = output<CallError | null>();
 
   protected readonly depth = inject(KEEL_SCREEN_DEPTH, { optional: true }) ?? -1;
   protected readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
@@ -661,7 +700,9 @@ export class KeelListComponent {
       for (const filter of this.tableFilters()) {
         kept.add(filter.key);
       }
-      const service = (this.selectable() ? SELECT_WIDTH : 0) + ACTIONS_WIDTH;
+      const service =
+        (this.selectable() ? SELECT_WIDTH : 0) +
+        (this.compactAction() === null ? ACTIONS_WIDTH : COMPACT_ACTION_WIDTH);
       return hiddenToFit(this.columns(), this.order(), this.width(), service, kept);
     },
     { equal: sameKeys },
@@ -676,13 +717,17 @@ export class KeelListComponent {
     listFetch<Row>(this.descriptor().name, this.scope(), this.client),
   );
   readonly compactRows = toSignal(
-    combineLatest([toObservable(this.fetch), toObservable(this.compact)]).pipe(
-      switchMap(([fetch, limit]) =>
+    combineLatest([
+      toObservable(this.fetch),
+      toObservable(this.compact),
+      toObservable(this.compactFilters),
+    ]).pipe(
+      switchMap(([fetch, limit, filters]) =>
         limit === null
           ? of(COMPACT_LOADING)
           : this.reload.pipe(
               startWith(null),
-              switchMap(() => this.firstRows(fetch, limit)),
+              switchMap(() => this.firstRows(fetch, limit, filters)),
               startWith(COMPACT_LOADING),
             ),
       ),
@@ -727,6 +772,7 @@ export class KeelListComponent {
       locale: this.dates.locale(),
       choices: (func) => remotes.get(func)?.choices() ?? null,
       label: (func, value) => answers.get(func)?.get(value) ?? null,
+      dense: this.compact() !== null,
     };
   });
   readonly needs = computed(
@@ -831,6 +877,31 @@ export class KeelListComponent {
         this.unresolved(action) || isHidden(action, row, scope) || this.fixedRow(row),
     }));
   });
+  private readonly actionCell = viewChild<TemplateRef<PhxCellContext<Row>>>('actionCell');
+  readonly compactAction = computed<PhxRowAction<Row> | null>(() =>
+    this.compact() !== null && !this.narrow() && this.rowActions().length === 1
+      ? (this.rowActions()[0] ?? null)
+      : null,
+  );
+  readonly compactColumns = computed<PhxColumn<Row>[]>(() => {
+    const columns = this.columns();
+    const template = this.actionCell();
+    if (this.compactAction() === null || template === undefined) {
+      return columns;
+    }
+    return [
+      ...columns,
+      {
+        key: COMPACT_ACTION_KEY,
+        label: '',
+        type: 'text',
+        width: COMPACT_ACTION_WIDTH,
+        minWidth: COMPACT_ACTION_WIDTH,
+        align: 'end',
+        template,
+      },
+    ];
+  });
   readonly defaultAction = computed(() => defaultActionOf(this.descriptor()));
   readonly primaryColumn = computed(
     () => (this.descriptor().ui?.columns ?? []).find((column) => column.primary) ?? null,
@@ -909,6 +980,14 @@ export class KeelListComponent {
       onCleanup(() => {
         for (const resolver of opened.values()) {
           resolver.destroy();
+        }
+      });
+    });
+    effect(() => {
+      const state = this.compactRows();
+      untracked(() => {
+        if (this.compact() !== null && state.phase !== 'loading') {
+          this.compactFailure.emit(state.phase === 'failed' ? state.error : null);
         }
       });
     });
@@ -1101,7 +1180,11 @@ export class KeelListComponent {
     return state.phase === 'loaded' ? state.rows : [];
   }
 
-  private firstRows(fetch: KeelListFetch<Row>, limit: number): Observable<CompactRows> {
+  private firstRows(
+    fetch: KeelListFetch<Row>,
+    limit: number,
+    filters: readonly Filter[],
+  ): Observable<CompactRows> {
     return fetch({
       page: 1,
       pageSize: limit,
@@ -1109,11 +1192,16 @@ export class KeelListComponent {
       limit,
       search: '',
       sort: null,
-      filters: [],
+      filters: filters.map(({ key, value }) => ({ key, value })),
     }).pipe(
       tap((page) => this.wantLabels(page.data)),
       map((page): CompactRows => ({ phase: 'loaded', rows: page.data, total: page.total })),
-      catchError(() => of<CompactRows>({ phase: 'loaded', rows: [], total: 0 })),
+      catchError((error: unknown) =>
+        of<CompactRows>({
+          phase: 'failed',
+          error: error instanceof KeelCallError ? error.error : unreachable(error),
+        }),
+      ),
     );
   }
 
@@ -1322,6 +1410,11 @@ export class KeelListComponent {
     if (column !== null) {
       this.open(this.primaryLink(row), row, row[column.key]);
     }
+  }
+
+  protected runCompactAction(event: Event, action: PhxRowAction<Row>, row: Row): void {
+    event.stopPropagation();
+    this.onRowAction({ action, row });
   }
 
   protected onRowAction(event: PhxRowActionEvent<Row>): void {

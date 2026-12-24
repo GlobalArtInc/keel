@@ -11,13 +11,14 @@ use keel_kernel::dispatcher::{CallOptions, Dispatcher, Reply};
 use keel_kernel::loader::{BootError, FreezeProblem};
 use keel_kernel::socket::{Client, OWNER_LOGIN, Socket, owner};
 use keel_kernel::{Composition, Http, HttpOptions, Kernel, Readiness, Storage};
-use keel_sdk::Registrar;
+use keel_sdk::limit::Unit;
 use keel_sdk::prelude::*;
 use keel_sdk::runtime::Db;
 use keel_sdk::system::{
     AccountSource, Authenticated, Authenticator, Client as HttpClient, Credential, NewPrincipal,
     PrincipalSource, ProblemCounter,
 };
+use keel_sdk::{Registrar, StatCollector};
 use keel_testkit::TestDatabase;
 use keel_types::{
     AccountState, Boot, BootProblems, BootWidget, Envelope, ErrorCode, Scope, Via, WidgetKind,
@@ -44,6 +45,16 @@ const KERNEL_RU: &str = include_str!("../../i18n/ru.json");
 struct Item {
     id: Id,
     title: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Usage {
+    #[schemars(extend("x-ui" = json!({ "meter": "disk_share", "badge": "tone" })))]
+    disk: String,
+    disk_share: f64,
+    tone: String,
+    #[schemars(extend("x-ui" = json!({ "meter": "gone", "badge": "disk_share" })))]
+    memory: String,
 }
 
 struct TestAuthenticator;
@@ -238,6 +249,144 @@ fn rail_init(r: &mut Registrar) -> Result<()> {
         r#"{ "rail": { "problem": { "list": { "title": "Problems" }, "column": { "title": "Title" } } } }"#,
     )
     .contribute::<Arc<dyn Authenticator>>(Arc::new(TestAuthenticator));
+    Ok(())
+}
+
+static TILES: ModuleDef = ModuleDef {
+    id: "tiles",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &["rail"],
+    migrations: None,
+    init: tiles_init,
+};
+
+fn tiles_init(r: &mut Registrar) -> Result<()> {
+    r.function(
+        function::<Value, Value>("tiles.open")
+            .kind(Kind::Get)
+            .level(Level::User)
+            .unowned()
+            .handler(|_: Call<Value>| async { Ok(json!({})) }),
+    )
+    .contribute(DashboardShortcut::new(
+        "rail.problem.list",
+        "tiles.problems",
+        "list-checks",
+    ))
+    .function(
+        function::<Value, Value>("tiles.summary")
+            .kind(Kind::Get)
+            .level(Level::User)
+            .unowned()
+            .handler(|_: Call<Value>| async { Ok(json!({})) }),
+    )
+    .contribute(
+        DashboardWidget::props("tiles.summary")
+            .screen("rail.problem.list")
+            .headerless(),
+    )
+    .function(
+        function::<Value, Value>("tiles.badge")
+            .kind(Kind::Get)
+            .level(Level::Admin)
+            .unowned()
+            .handler(|_: Call<Value>| async { Ok(json!({ "text": null })) }),
+    )
+    .contribute(DashboardShortcut::new("tiles.open", "tiles.open", "plus").badge("tiles.badge"))
+    .i18n(
+        "en",
+        r#"{ "tiles": { "problems": "Problems", "open": "Open" } }"#,
+    );
+    Ok(())
+}
+
+static BADTILES: ModuleDef = ModuleDef {
+    id: "badtiles",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: badtiles_init,
+};
+
+fn badtiles_init(r: &mut Registrar) -> Result<()> {
+    r.function(
+        function::<ListQuery, Page<Item>>("badtiles.list")
+            .kind(Kind::List)
+            .level(Level::Admin)
+            .unowned()
+            .ui(List::new("badtiles.list.title").column(Column::new("title", ColumnType::Text)))
+            .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
+    )
+    .function(
+        function::<Value, Value>("badtiles.chart")
+            .kind(Kind::Get)
+            .level(Level::Admin)
+            .unowned()
+            .handler(|_: Call<Value>| async { Ok(json!({})) }),
+    )
+    .function(
+        function::<Value, Usage>("badtiles.usage")
+            .kind(Kind::Get)
+            .level(Level::Admin)
+            .unowned()
+            .handler(|_: Call<Value>| async {
+                Ok(Usage {
+                    disk: String::new(),
+                    disk_share: 0.0,
+                    tone: String::new(),
+                    memory: String::new(),
+                })
+            }),
+    )
+    .function(
+        function::<Value, Value>("badtiles.props")
+            .kind(Kind::Get)
+            .level(Level::Admin)
+            .unowned()
+            .handler(|_: Call<Value>| async { Ok(json!({})) }),
+    )
+    .i18n(
+        "en",
+        r#"{ "badtiles": { "list": { "title": "Bad" }, "column": { "title": "Title" } } }"#,
+    )
+    .contribute(StatCollector::new(
+        "badtiles.load",
+        Unit::Count,
+        std::time::Duration::from_secs(60),
+        |_| async { Ok(0.0) },
+    ))
+    .contribute(DashboardWidget::list("badtiles.list", 5).filter("nonesuch", "x"))
+    .contribute(
+        DashboardWidget::chart("badtiles.chart")
+            .series("badtiles.load", "badtiles.load")
+            .series("badtiles.load", "badtiles.load")
+            .series("nobody.collects", "badtiles.none"),
+    )
+    .contribute(
+        DashboardWidget::props("badtiles.props")
+            .filter("title", "x")
+            .screen("badtiles.nowhere"),
+    )
+    .contribute(DashboardShortcut::new(
+        "badtiles.gone",
+        "badtiles.gone",
+        "plus",
+    ))
+    .contribute(DashboardShortcut::new(
+        "badtiles.list",
+        "badtiles.a",
+        "flask",
+    ))
+    .contribute(DashboardShortcut::new(
+        "badtiles.list",
+        "badtiles.b",
+        "plus",
+    ))
+    .contribute(
+        DashboardShortcut::new("badtiles.props", "badtiles.c", "plus").badge("badtiles.list"),
+    );
     Ok(())
 }
 
@@ -985,8 +1134,13 @@ async fn dashboard_widgets_and_problem_counts_come_from_the_contributions_and_st
     let accounts = BootWidget {
         kind: WidgetKind::Stat,
         func: "keel.widget.accounts".into(),
+        title: None,
         limit: None,
+        query: None,
         hidden: false,
+        screen: None,
+        headerless: false,
+        collapsed: false,
     };
     assert_eq!(
         admin.dashboard,
@@ -995,8 +1149,13 @@ async fn dashboard_widgets_and_problem_counts_come_from_the_contributions_and_st
             BootWidget {
                 kind: WidgetKind::List,
                 func: "rail.problem.list".into(),
+                title: None,
                 limit: Some(5),
+                query: None,
                 hidden: false,
+                screen: None,
+                headerless: false,
+                collapsed: false,
             }
         ]
     );
@@ -1073,6 +1232,82 @@ async fn dashboard_widgets_and_problem_counts_come_from_the_contributions_and_st
     assert_eq!(
         error.to_string(),
         "the registries cannot be frozen:\n  - a stat dashboard widget points at dangling.widget.missing, which is not registered\n  - a list dashboard widget points at keel.account.get, which is not a list function\n  - a stat dashboard widget points at keel.account.list, which is not a get function\n  - a list dashboard widget points at keel.account.list, which is already on the dashboard"
+    );
+    storage.close().await.expect("the pool closes");
+    database.finish().await;
+}
+
+#[tokio::test]
+async fn the_boot_carries_a_shortcut_only_for_a_principal_who_may_call_its_screen_and_keeps_the_order()
+ {
+    let bench = start(Composition::new().module(&RAIL).module(&TILES)).await;
+    let screens = |boot: &Boot| -> Vec<String> {
+        boot.shortcuts
+            .iter()
+            .map(|shortcut| shortcut.screen.clone())
+            .collect()
+    };
+    let admin = bench
+        .boot(Some(&format!("admin:{}", Id::ROOT_ACCOUNT)))
+        .await;
+    assert_eq!(screens(&admin), ["rail.problem.list", "tiles.open"]);
+    assert_eq!(admin.shortcuts[0].label, "tiles.problems");
+    assert_eq!(admin.shortcuts[0].icon, "list-checks");
+    assert!(!admin.shortcuts[0].hidden);
+    assert_eq!(admin.dashboard_refresh, Some(60));
+    assert_eq!(admin.shortcuts[0].badge, None);
+    assert_eq!(admin.shortcuts[1].badge.as_deref(), Some("tiles.badge"));
+    let opens = |boot: &Boot| -> Option<String> {
+        boot.dashboard
+            .iter()
+            .find(|widget| widget.func == "tiles.summary")
+            .and_then(|widget| widget.screen.clone())
+    };
+    assert_eq!(opens(&admin).as_deref(), Some("rail.problem.list"));
+    assert!(
+        admin
+            .dashboard
+            .iter()
+            .find(|widget| widget.func == "tiles.summary")
+            .is_some_and(|widget| widget.headerless)
+    );
+    assert!(
+        admin
+            .dashboard
+            .iter()
+            .all(|widget| widget.func == "tiles.summary" || !widget.headerless)
+    );
+    let user = bench.boot(Some(&format!("user:{CUSTOMER}"))).await;
+    assert_eq!(screens(&user), ["tiles.open"]);
+    assert!(
+        user.dashboard
+            .iter()
+            .any(|widget| widget.func == "tiles.summary")
+    );
+    assert_eq!(opens(&user), None);
+    let guest = bench.boot(None).await;
+    assert!(guest.shortcuts.is_empty());
+    assert_eq!(guest.dashboard_refresh, None);
+    let wire = bench
+        .get("/api/v1/boot", Some(&format!("user:{CUSTOMER}")), None)
+        .await;
+    assert_eq!(
+        wire.body["shortcuts"],
+        json!([{ "screen": "tiles.open", "label": "tiles.open", "icon": "plus" }])
+    );
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_widget_query_or_a_shortcut_the_registry_cannot_back_fails_the_freeze() {
+    let database = TestDatabase::create().await;
+    let storage = database.storage().await;
+    let error = Kernel::boot(Composition::new().module(&BADTILES), &storage)
+        .await
+        .expect_err("a query or a shortcut against nothing fails the freeze");
+    assert_eq!(
+        error.to_string(),
+        "the registries cannot be frozen:\n  - function badtiles.usage: result field memory names gone in x-ui.meter, which is not a field of the result\n  - function badtiles.usage: result field memory names disk_share in x-ui.badge, which is not a string\n  - a list dashboard widget points at badtiles.list and its query filters on nonesuch, which is not a column of the list\n  - a chart dashboard widget points at badtiles.chart and its query plots badtiles.load twice\n  - a chart dashboard widget points at badtiles.chart and its query plots nobody.collects, which no module collects\n  - a props dashboard widget over badtiles.props opens badtiles.nowhere, which is not registered\n  - a props dashboard widget points at badtiles.props and its query is set on a widget that takes none\n  - the dashboard shortcut badtiles.gone points at a screen that is not registered\n  - the dashboard shortcut badtiles.list names the icon flask, which is outside the phoenix icon set\n  - the dashboard shortcut badtiles.list is already on the home page\n  - the dashboard shortcut badtiles.props takes its badge from badtiles.list, which is not a get function"
     );
     storage.close().await.expect("the pool closes");
     database.finish().await;

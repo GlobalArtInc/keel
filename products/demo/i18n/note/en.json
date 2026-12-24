@@ -49,6 +49,7 @@
     "list": {
       "title": "Notes"
     },
+    "memo": "Memos",
     "pace": "Pause after each note, ms",
     "page": {
       "main": "Note",
@@ -75,6 +76,12 @@
       },
       "to": "Created until"
     },
+    "shortcut": {
+      "create": "New note"
+    },
+    "summary": {
+      "title": "Notes"
+    },
     "tag": {
       "column": {
         "count": "Count",
@@ -87,6 +94,11 @@
     },
     "tags": "Tags",
     "text": "Lines",
-    "title": "Title"
+    "title": "Title",
+    "todo": "To do",
+    "total": "Notes",
+    "widget": {
+      "todo": "Open to-dos"
+    }
   }
 }

@@ -39,6 +39,9 @@ impl PreferenceSource for ByLogin {
             (login_of(principal, db).await? == "a1").then(|| DashboardLayout {
                 order: vec!["zone.inner".into(), "zone.gone".into()],
                 hidden: vec!["zone.read".into()],
+                collapsed: vec!["zone.inner".into()],
+                shortcuts_hidden: vec!["zone.inner".into()],
+                refresh: Some(30),
             }),
         )
     }
@@ -98,7 +101,17 @@ fn zone_init(r: &mut Registrar) -> Result<()> {
                 }),
         )
         .contribute(DashboardWidget::new(WidgetKind::Stat, "zone.read"))
-        .contribute(DashboardWidget::new(WidgetKind::Stat, "zone.inner"));
+        .contribute(DashboardWidget::new(WidgetKind::Stat, "zone.inner"))
+        .contribute(DashboardShortcut::new(
+            "zone.read",
+            "zone.tile.read",
+            "plus",
+        ))
+        .contribute(DashboardShortcut::new(
+            "zone.inner",
+            "zone.tile.inner",
+            "plus",
+        ));
     Ok(())
 }
 
@@ -145,7 +158,8 @@ async fn the_transport_overlays_the_preferred_language_and_hands_the_zone_to_eve
 }
 
 #[tokio::test]
-async fn the_boot_dashboard_follows_the_preferred_layout_and_flags_the_hidden_widgets() {
+async fn the_boot_dashboard_follows_the_preferred_layout_and_flags_the_hidden_collapsed_widgets_and_hidden_shortcuts()
+ {
     let harness = Harness::new().module(&ZONE).boot().await;
     let http = harness.http().await;
     let a1 = http.get(Who::A1, "/api/v1/boot").await;
@@ -153,10 +167,18 @@ async fn the_boot_dashboard_follows_the_preferred_layout_and_flags_the_hidden_wi
     assert_eq!(
         a1.json()["dashboard"],
         json!([
-            { "kind": "stat", "func": "zone.inner" },
+            { "kind": "stat", "func": "zone.inner", "collapsed": true },
             { "kind": "stat", "func": "zone.read", "hidden": true }
         ])
     );
+    assert_eq!(
+        a1.json()["shortcuts"],
+        json!([
+            { "screen": "zone.read", "label": "zone.tile.read", "icon": "plus" },
+            { "screen": "zone.inner", "label": "zone.tile.inner", "icon": "plus", "hidden": true }
+        ])
+    );
+    assert_eq!(a1.json()["dashboard_refresh"], json!(30));
     let a2 = http.get(Who::A2, "/api/v1/boot").await;
     assert_eq!(
         a2.json()["dashboard"],
@@ -165,6 +187,8 @@ async fn the_boot_dashboard_follows_the_preferred_layout_and_flags_the_hidden_wi
             { "kind": "stat", "func": "zone.inner" }
         ])
     );
+    assert_eq!(a2.json()["shortcuts"].as_array().map(Vec::len), Some(2));
+    assert_eq!(a2.json()["dashboard_refresh"], json!(60));
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

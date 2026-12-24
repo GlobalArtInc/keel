@@ -7,6 +7,11 @@ use crate::envelope::MetaActor;
 use crate::id::Id;
 use crate::is_false;
 use crate::level::Level;
+use crate::list::Filter;
+
+pub const DASHBOARD_REFRESH_DEFAULT: u32 = 60;
+pub const DASHBOARD_REFRESH_MIN: u32 = 10;
+pub const DASHBOARD_REFRESH_MAX: u32 = 3600;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Boot {
@@ -18,6 +23,10 @@ pub struct Boot {
     pub license: Option<BootLicense>,
     pub menu: Vec<BootMenuGroup>,
     pub dashboard: Vec<BootWidget>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shortcuts: Vec<BootShortcut>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dashboard_refresh: Option<u32>,
     pub views: Vec<String>,
     pub meta: String,
     pub problems: Option<BootProblems>,
@@ -28,7 +37,44 @@ pub struct BootWidget {
     pub kind: WidgetKind,
     pub func: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<WidgetQuery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub headerless: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub collapsed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WidgetQuery {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<Filter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub series: Vec<WidgetSeries>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WidgetSeries {
+    pub key: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BootShortcut {
+    pub screen: String,
+    pub label: String,
+    pub icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub hidden: bool,
 }
@@ -38,6 +84,8 @@ pub struct BootWidget {
 pub enum WidgetKind {
     Stat,
     List,
+    Props,
+    Chart,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -47,6 +95,20 @@ pub struct DashboardLayout {
     pub order: Vec<String>,
     #[serde(default)]
     pub hidden: Vec<String>,
+    #[serde(default)]
+    pub collapsed: Vec<String>,
+    #[serde(default)]
+    pub shortcuts_hidden: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<u32>,
+}
+
+impl DashboardLayout {
+    pub fn refresh_in_bounds(&self) -> bool {
+        self.refresh.is_none_or(|seconds| {
+            seconds == 0 || (DASHBOARD_REFRESH_MIN..=DASHBOARD_REFRESH_MAX).contains(&seconds)
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -205,6 +267,8 @@ mod tests {
                 }],
             }],
             dashboard: Vec::new(),
+            shortcuts: Vec::new(),
+            dashboard_refresh: None,
             views: Vec::new(),
             meta: "m-7f3a2c0000000000".into(),
             problems: None,
@@ -241,19 +305,32 @@ mod tests {
         let widget = BootWidget {
             kind: WidgetKind::Stat,
             func: "dns.widget.zones".into(),
+            title: None,
             limit: None,
+            query: None,
             hidden: false,
+            screen: None,
+            headerless: false,
+            collapsed: false,
         };
         let wire = serde_json::to_value(&widget).unwrap();
         assert_eq!(wire, json!({ "kind": "stat", "func": "dns.widget.zones" }));
         assert_eq!(serde_json::from_value::<BootWidget>(wire).unwrap(), widget);
         let hidden = BootWidget {
             hidden: true,
-            ..widget
+            ..widget.clone()
         };
         assert_eq!(
             serde_json::to_value(&hidden).unwrap(),
             json!({ "kind": "stat", "func": "dns.widget.zones", "hidden": true })
+        );
+        let bare = BootWidget {
+            headerless: true,
+            ..widget.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&bare).unwrap(),
+            json!({ "kind": "stat", "func": "dns.widget.zones", "headerless": true })
         );
         let listed: BootWidget = serde_json::from_value(json!({
             "kind": "list", "func": "notify.problem.list", "limit": 5
@@ -261,7 +338,7 @@ mod tests {
         .unwrap();
         assert_eq!(listed.kind, WidgetKind::List);
         assert_eq!(listed.limit, Some(5));
-        assert!(serde_json::from_value::<WidgetKind>(json!("chart")).is_err());
+        assert!(serde_json::from_value::<WidgetKind>(json!("gauge")).is_err());
         assert_eq!(
             serde_json::to_value(BootProblems::default()).unwrap(),
             json!({ "open": 0, "critical": 0 })
@@ -273,20 +350,87 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_names_its_order_and_hidden_widgets_and_refuses_anything_else() {
+    fn a_layout_names_its_order_hidden_collapsed_widgets_hidden_shortcuts_and_refresh() {
         let layout: DashboardLayout = serde_json::from_value(json!({
             "order": ["dns.widget.zones", "notify.problem.list"],
-            "hidden": ["keel.widget.accounts"]
+            "hidden": ["keel.widget.accounts"],
+            "collapsed": ["notify.problem.list"],
+            "shortcuts_hidden": ["dns.zone.create"],
+            "refresh": 30
         }))
         .unwrap();
         assert_eq!(layout.order, ["dns.widget.zones", "notify.problem.list"]);
         assert_eq!(layout.hidden, ["keel.widget.accounts"]);
+        assert_eq!(layout.collapsed, ["notify.problem.list"]);
+        assert_eq!(layout.shortcuts_hidden, ["dns.zone.create"]);
+        assert_eq!(layout.refresh, Some(30));
+        assert!(layout.refresh_in_bounds());
         assert_eq!(
             serde_json::from_value::<DashboardLayout>(json!({})).unwrap(),
             DashboardLayout::default()
         );
         assert!(serde_json::from_value::<DashboardLayout>(json!({ "widths": [] })).is_err());
         assert!(serde_json::from_value::<DashboardLayout>(json!({ "order": [1] })).is_err());
+    }
+
+    #[test]
+    fn a_layout_saved_before_the_new_members_reads_back_and_refresh_stays_inside_its_bounds() {
+        let old: DashboardLayout = serde_json::from_value(json!({
+            "order": ["dns.widget.zones"], "hidden": []
+        }))
+        .unwrap();
+        assert_eq!(old.order, ["dns.widget.zones"]);
+        assert!(old.collapsed.is_empty());
+        assert!(old.shortcuts_hidden.is_empty());
+        assert_eq!(old.refresh, None);
+        assert!(old.refresh_in_bounds());
+        for seconds in [0, 10, 60, 3600] {
+            let layout = DashboardLayout {
+                refresh: Some(seconds),
+                ..Default::default()
+            };
+            assert!(layout.refresh_in_bounds(), "{seconds}");
+        }
+        for seconds in [1, 9, 3601, u32::MAX] {
+            let layout = DashboardLayout {
+                refresh: Some(seconds),
+                ..Default::default()
+            };
+            assert!(!layout.refresh_in_bounds(), "{seconds}");
+        }
+    }
+
+    #[test]
+    fn a_props_card_a_filtered_list_and_a_chart_carry_their_title_and_query_on_the_wire() {
+        let list: BootWidget = serde_json::from_value(json!({
+            "kind": "list", "func": "audit.list", "title": "home.signins", "limit": 5,
+            "query": { "filters": [{ "key": "function", "value": "auth.login" }] }
+        }))
+        .unwrap();
+        assert_eq!(list.title.as_deref(), Some("home.signins"));
+        let filters = &list.query.as_ref().unwrap().filters;
+        assert_eq!(filters[0].key, "function");
+        assert_eq!(
+            serde_json::to_value(&list).unwrap()["query"],
+            json!({ "filters": [{ "key": "function", "value": "auth.login" }] })
+        );
+        let chart: BootWidget = serde_json::from_value(json!({
+            "kind": "chart", "func": "stats.series",
+            "query": { "series": [{ "key": "host.cpu.busy", "label": "home.cpu" }] }
+        }))
+        .unwrap();
+        assert_eq!(chart.kind, WidgetKind::Chart);
+        assert_eq!(chart.query.as_ref().unwrap().series[0].key, "host.cpu.busy");
+        let props: BootWidget =
+            serde_json::from_value(json!({ "kind": "props", "func": "update.about" })).unwrap();
+        assert_eq!(props.kind, WidgetKind::Props);
+        assert_eq!(props.query, None);
+        assert!(
+            serde_json::from_value::<BootWidget>(json!({
+                "kind": "list", "func": "audit.list", "query": { "sort": "time" }
+            }))
+            .is_err()
+        );
     }
 
     #[test]

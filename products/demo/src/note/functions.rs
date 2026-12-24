@@ -1,7 +1,7 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{Days, NaiveDate};
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
 };
 use keel::sdk::serde_json::{self, Map};
 use keel::types::{AccountState, ErrorCode};
@@ -261,6 +261,46 @@ pub fn recompute() -> FunctionDef {
                 .ok_or_else(|| KeelError::new(ErrorCode::Internal))?;
             Ok(Recomputed {
                 values: RecomputedValues { due: Some(due) },
+            })
+        })
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Nothing {}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Summary {
+    pub total: u64,
+    pub todo: u64,
+    pub memo: u64,
+}
+
+pub fn summary() -> FunctionDef {
+    function::<Nothing, Summary>("note.summary")
+        .kind(Kind::Get)
+        .access(Level::User, "note.read")
+        .unowned()
+        .ui(ObjectScreen::new("note.summary.title").action(
+            Action::new("create", ActionRole::Button)
+                .screen("note.edit")
+                .icon("plus"),
+        ))
+        .handler(|call: Call<Nothing>| async move {
+            let scoped = call.account_scope().apply(item::Entity::find());
+            let todo = scoped
+                .clone()
+                .filter(item::Column::Kind.eq(NoteKind::Todo.as_str()))
+                .count(call.db())
+                .await?;
+            let total = scoped.count(call.db()).await?;
+            Ok(Summary {
+                total,
+                todo,
+                memo: total - todo,
             })
         })
 }

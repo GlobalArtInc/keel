@@ -575,6 +575,7 @@ async fn the_note_descriptors_match_their_snapshots_per_level() {
                 "note.recompute",
                 "note.report.series",
                 "note.report.tags",
+                "note.summary",
                 "note.tag.list",
             ]
         };

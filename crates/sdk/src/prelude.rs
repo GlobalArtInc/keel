@@ -17,7 +17,7 @@ pub use crate::call::{AfterContext, Call};
 pub use crate::clock::Clock;
 pub use crate::config::ConfigSection;
 pub use crate::context::Context;
-pub use crate::dashboard::DashboardWidget;
+pub use crate::dashboard::{DashboardShortcut, DashboardWidget};
 pub use crate::db::Db;
 pub use crate::download::{Download, DownloadOutcome};
 pub use crate::error::{KeelError, Result};

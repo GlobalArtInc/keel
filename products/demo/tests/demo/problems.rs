@@ -240,8 +240,17 @@ async fn an_overdue_todo_raises_note_overdue_for_its_account_after_the_poll_and_
         admin.json()["dashboard"],
         json!([
             { "kind": "stat", "func": "keel.widget.accounts" },
-            { "kind": "list", "func": PROBLEM_LIST, "limit": 5 }
+            { "kind": "list", "func": PROBLEM_LIST, "limit": 5, "headerless": true },
+            { "kind": "props", "func": "note.summary" },
+            {
+                "kind": "list", "func": "note.list", "title": "note.widget.todo", "limit": 5,
+                "query": { "filters": [{ "key": "kind", "value": "todo" }] }
+            }
         ])
+    );
+    assert_eq!(
+        admin.json()["shortcuts"],
+        json!([{ "screen": "note.edit", "label": "note.shortcut.create", "icon": "plus" }])
     );
     http.stop().await.expect("the server stops");
     let _ = serde_json::to_string(&reported).expect("raises serialise");

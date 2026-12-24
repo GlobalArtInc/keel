@@ -198,6 +198,10 @@ pub struct UiAttrs {
     pub generate: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unlimited: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
 }
 
 impl KeelAttrs {
