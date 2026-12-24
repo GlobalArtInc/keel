@@ -53,9 +53,9 @@ pub(crate) fn zones(per_account: &'static str, total: &'static str) -> FunctionD
 }
 
 pub(crate) fn widget() -> DashboardWidget {
-    DashboardWidget::new(WidgetKind::Stat, WIDGET)
+    DashboardWidget::new(WidgetKind::Stat, WIDGET).order(40)
 }
 
 pub(crate) fn shortcut() -> DashboardShortcut {
-    DashboardShortcut::new("dns.zone.create", "dns.zone.shortcut.create", "network")
+    DashboardShortcut::new("dns.zone.create", "dns.zone.shortcut.create", "network").order(40)
 }

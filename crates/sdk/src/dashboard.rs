@@ -10,6 +10,11 @@ pub struct DashboardWidget {
     screen: Option<String>,
     headerless: bool,
     level: Option<Level>,
+    order: i32,
+    aside: bool,
+    stacked: bool,
+    columns: Vec<String>,
+    row_action: Option<String>,
 }
 
 impl DashboardWidget {
@@ -23,6 +28,11 @@ impl DashboardWidget {
             screen: None,
             headerless: false,
             level: None,
+            order: 0,
+            aside: false,
+            stacked: false,
+            columns: Vec::new(),
+            row_action: None,
         }
     }
 
@@ -86,6 +96,35 @@ impl DashboardWidget {
         self
     }
 
+    pub fn order(mut self, order: i32) -> Self {
+        self.order = order;
+        self
+    }
+
+    pub fn aside(mut self) -> Self {
+        self.aside = true;
+        self
+    }
+
+    pub fn stacked(mut self) -> Self {
+        self.stacked = true;
+        self
+    }
+
+    pub fn columns<I, S>(mut self, columns: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.columns = columns.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn row_action(mut self, action: &str) -> Self {
+        self.row_action = Some(action.to_owned());
+        self
+    }
+
     pub fn kind(&self) -> WidgetKind {
         self.kind
     }
@@ -118,6 +157,26 @@ impl DashboardWidget {
         self.level
     }
 
+    pub fn order_value(&self) -> i32 {
+        self.order
+    }
+
+    pub fn aside_value(&self) -> bool {
+        self.aside
+    }
+
+    pub fn stacked_value(&self) -> bool {
+        self.stacked
+    }
+
+    pub fn columns_value(&self) -> &[String] {
+        &self.columns
+    }
+
+    pub fn row_action_value(&self) -> Option<&str> {
+        self.row_action.as_deref()
+    }
+
     pub fn module(&self) -> &str {
         self.func
             .split_once('.')
@@ -131,6 +190,7 @@ pub struct DashboardShortcut {
     label: String,
     icon: String,
     badge: Option<String>,
+    order: i32,
 }
 
 impl DashboardShortcut {
@@ -140,7 +200,17 @@ impl DashboardShortcut {
             label: label.to_owned(),
             icon: icon.to_owned(),
             badge: None,
+            order: 0,
         }
+    }
+
+    pub fn order(mut self, order: i32) -> Self {
+        self.order = order;
+        self
+    }
+
+    pub fn order_value(&self) -> i32 {
+        self.order
     }
 
     pub fn badge(mut self, func: &str) -> Self {
@@ -238,5 +308,27 @@ mod tests {
             tile.badge("update.badge").badge_value(),
             Some("update.badge")
         );
+    }
+
+    #[test]
+    fn a_widget_and_a_shortcut_take_an_order_and_a_widget_a_column_a_layout_and_a_row_action() {
+        let bare = DashboardWidget::list("task.list", 5);
+        assert_eq!(bare.order_value(), 0);
+        assert!(!bare.aside_value() && !bare.stacked_value());
+        assert!(bare.columns_value().is_empty());
+        assert_eq!(bare.row_action_value(), None);
+        let tuned = DashboardWidget::list("task.list", 5)
+            .order(30)
+            .aside()
+            .stacked()
+            .columns(["function", "state"])
+            .row_action("open");
+        assert_eq!(tuned.order_value(), 30);
+        assert!(tuned.aside_value() && tuned.stacked_value());
+        assert_eq!(tuned.columns_value(), ["function", "state"]);
+        assert_eq!(tuned.row_action_value(), Some("open"));
+        let tile = DashboardShortcut::new("hosting.user.create", "home.new_user", "user-plus");
+        assert_eq!(tile.order_value(), 0);
+        assert_eq!(tile.order(-2).order_value(), -2);
     }
 }

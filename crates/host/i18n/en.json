@@ -15,6 +15,52 @@
       "unknown_op": "The host agent does not know this operation: {detail}",
       "unreachable": "The host agent cannot be reached: {detail}",
       "validate_failed": "The configuration check failed and the previous file was restored: {detail}"
+    },
+    "system": {
+      "cpu": "CPU",
+      "disk": "Disk /",
+      "load": "Load average, 1 / 5 / 15 min",
+      "memory": "Memory",
+      "month": {
+        "1": "Jan",
+        "2": "Feb",
+        "3": "Mar",
+        "4": "Apr",
+        "5": "May",
+        "6": "Jun",
+        "7": "Jul",
+        "8": "Aug",
+        "9": "Sep",
+        "10": "Oct",
+        "11": "Nov",
+        "12": "Dec"
+      },
+      "processes": "Processes",
+      "summary": {
+        "title": "System"
+      },
+      "swap": "Swap",
+      "text": {
+        "cores": "{cores} cores",
+        "cores_one": "1 core",
+        "cpu": "{model}, {cores} cores",
+        "cpu_one": "{model}, 1 core",
+        "decimal": ".",
+        "none": "none",
+        "of": "{used} of {total}",
+        "since": "{month} {day}, {time}",
+        "up_days": "{days} d {hours} h, since {since}",
+        "up_hours": "{hours} h {minutes} min, since {since}",
+        "up_minutes": "{minutes} min, since {since}"
+      },
+      "unit": {
+        "b": "B",
+        "kib": "KiB",
+        "mib": "MiB",
+        "gib": "GiB",
+        "tib": "TiB"
+      },
+      "uptime": "Up"
     }
   }
 }

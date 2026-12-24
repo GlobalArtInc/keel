@@ -26,7 +26,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::schemars::{json_schema, schema_for};
 use keel_sdk::system::{
     AddressSource, Authenticator, Caller, PasswordStore, PermissionCatalogue, PermissionSource,
-    PrincipalSource, SecondFactorSource, SecretCipher,
+    PrincipalSource, SecondFactorSource, SecretCipher, Texts,
 };
 
 use api::{Lockout, LoginMethod, RateLimit};
@@ -139,6 +139,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn SettingsSource>()
         .require::<dyn PermissionCatalogue>()
         .require::<dyn Caller>()
+        .require::<dyn Texts>()
         .provide::<dyn SecondFactorSource>(Arc::new(totp::SecondFactor))
         .provide::<dyn AddressSource>(Arc::new(address::Addresses))
         .provide::<dyn PasswordStore>(passwords.clone())
@@ -171,8 +172,15 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(ip_rule::functions::list())
         .function(ip_rule::functions::create(ip_rules.clone()))
         .function(ip_rule::functions::delete(ip_rules))
-        .contribute(DashboardWidget::list("auth.session.list", 5).title("auth.widget.sessions"))
+        .contribute(
+            DashboardWidget::list(session::functions::ACTIVE, 5)
+                .order(30)
+                .screen("auth.session.list")
+                .columns(["user", "ip", "createdAt", "session"])
+                .row_action("signout"),
+        )
         .function(session::functions::list())
+        .function(session::functions::active())
         .function(session::functions::revoke_function())
         .function(grant::functions::list())
         .function(grant::functions::set())
@@ -270,6 +278,7 @@ mod tests {
         "auth.ip_rule.create",
         "auth.ip_rule.delete",
         "auth.session.list",
+        "auth.session.active",
         "auth.session.revoke",
         "auth.grant.list",
         "auth.grant.set",
@@ -322,6 +331,7 @@ mod tests {
                     Level::Admin
                 ),
                 ("auth.session.list", Kind::List, Mode::Read, Level::User),
+                ("auth.session.active", Kind::List, Mode::Read, Level::User),
                 (
                     "auth.session.revoke",
                     Kind::Action,
@@ -482,7 +492,8 @@ mod tests {
                 keel_sdk::runtime::ServiceKey::of::<dyn SecretCipher>(),
                 keel_sdk::runtime::ServiceKey::of::<dyn SettingsSource>(),
                 keel_sdk::runtime::ServiceKey::of::<dyn PermissionCatalogue>(),
-                keel_sdk::runtime::ServiceKey::of::<dyn Caller>()
+                keel_sdk::runtime::ServiceKey::of::<dyn Caller>(),
+                keel_sdk::runtime::ServiceKey::of::<dyn Texts>()
             ]
         );
         assert_eq!(MODULE.sdk, VERSION);

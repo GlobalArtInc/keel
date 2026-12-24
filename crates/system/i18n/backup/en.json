@@ -41,6 +41,9 @@
     },
     "restore": {
       "title": "Restore a backup"
+    },
+    "shortcut": {
+      "create": "Back up the panel"
     }
   }
 }

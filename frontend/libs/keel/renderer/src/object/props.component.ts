@@ -23,35 +23,45 @@ export interface PropRow {
   selector: 'keel-props',
   imports: [PhxPropListComponent, PhxPropComponent, PhxProgressBarComponent],
   template: `
-    <phx-prop-list>
-      @for (row of props(); track row.path) {
-        <phx-prop
-          [label]="row.label"
-          [value]="row.tone === null && row.items === null ? row.value : null"
-          [mono]="row.mono"
-          [attr.data-path]="row.path"
-        >
-          @if (row.tone !== null) {
-            <span class="badge" [attr.data-tone]="row.tone">{{ row.value }}</span>
-          }
-          @if (row.items !== null) {
-            <ul class="items" data-items>
-              @for (item of row.items; track $index) {
-                <li>{{ item }}</li>
-              }
-            </ul>
-          }
-          @if (row.meter !== null) {
-            <phx-progress-bar
-              class="meter"
-              [value]="row.meter * 100"
-              [max]="100"
-              [label]="row.value"
-            />
-          }
-        </phx-prop>
-      }
-    </phx-prop-list>
+    @if (lone(); as items) {
+      <ul class="items lone" data-items>
+        @for (item of items; track $index) {
+          <li>{{ item }}</li>
+        }
+      </ul>
+    } @else {
+      <phx-prop-list>
+        @for (row of props(); track row.path) {
+          <phx-prop
+            [label]="row.label"
+            [value]="row.tone === null && row.items === null ? row.value : null"
+            [mono]="row.mono"
+            [stacked]="stacked()"
+            [strong]="stacked()"
+            [attr.data-path]="row.path"
+          >
+            @if (row.tone !== null) {
+              <span class="badge" [attr.data-tone]="row.tone">{{ row.value }}</span>
+            }
+            @if (row.items !== null) {
+              <ul class="items" data-items>
+                @for (item of row.items; track $index) {
+                  <li>{{ item }}</li>
+                }
+              </ul>
+            }
+            @if (row.meter !== null) {
+              <phx-progress-bar
+                class="meter"
+                [value]="row.meter * 100"
+                [max]="100"
+                [label]="row.value"
+              />
+            }
+          </phx-prop>
+        }
+      </phx-prop-list>
+    }
   `,
   styles: `
     :host {
@@ -97,6 +107,9 @@ export interface PropRow {
       content: '\\2022';
       color: var(--phx-ink-muted);
     }
+    .lone {
+      padding-top: 4px;
+    }
     .meter {
       display: block;
       align-self: stretch;
@@ -110,6 +123,7 @@ export class KeelPropsComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly data = input.required<unknown>();
   readonly bulleted = input(false);
+  readonly stacked = input(false);
 
   private readonly i18n = inject(KeelI18n);
   private readonly dates = inject(KeelDates);
@@ -126,6 +140,11 @@ export class KeelPropsComponent {
       tone: row.tone,
     })),
   );
+
+  readonly lone = computed<string[] | null>(() => {
+    const rows = this.props();
+    return this.bulleted() && rows.length === 1 ? (rows[0]?.items ?? null) : null;
+  });
 
   private labelOf(row: ObjectRow): string {
     const messages = this.i18n.messages();

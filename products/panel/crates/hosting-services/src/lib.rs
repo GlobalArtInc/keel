@@ -39,9 +39,15 @@ fn init(r: &mut Registrar) -> Result<()> {
         .section(
             MenuSection::new("panel/server", "hosting.service.menu.server", "server").order(80),
         )
-        .contribute(DashboardWidget::props(software::SOFTWARE).screen(functions::LIST))
+        .contribute(
+            DashboardWidget::props(software::SOFTWARE)
+                .screen(functions::LIST)
+                .order(140)
+                .aside(),
+        )
         .contribute(
             DashboardWidget::chart("stats.series")
+                .order(20)
                 .title("hosting.service.widget.resources")
                 .level(Level::Admin)
                 .series("host.disk.used", "hosting.service.widget.disk")

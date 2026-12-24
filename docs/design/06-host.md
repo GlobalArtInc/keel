@@ -158,7 +158,7 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   `socket` (absolute, default `/run/keel/agent.sock`) and `timeout_seconds` (1 to 3600, default 60).
   The attach hook only records them, so `keel backup` reaches the agent without starting any module;
   the socket is opened by the first operation, so a kernel with the module loaded connects only once
-  a module calls. Since the dashboard of KeelPanel it registers `host.system.get` (admin, a get) and
+  a module calls. Since the dashboard of KeelPanel it registers `host.system.get` (admin, a get), `host.system.summary` (admin, a get over the same snapshot, so it never asks the agent again than `host.system.get` would and serves a stale snapshot the same way: the processor model and cores, memory, the disk of `/`, swap, the load averages, the uptime with the date of the boot in the caller's time zone and the number of processes, as texts in the caller's language through `Texts`, binary units with one decimal below 100, memory, disk and swap carrying a share for `x-ui.meter`, swap of zero saying "none"; the module contributes the stacked `props` card "System" over it) and
   three installation-wide series of `stats` in `percent`, sampled every minute: `host.cpu.busy`, the
   busy share of the processor ticks between two answers of `host.system.info`, `host.memory.used`
   and `host.disk.used` for the device of `/`. The series and the function share one snapshot: a

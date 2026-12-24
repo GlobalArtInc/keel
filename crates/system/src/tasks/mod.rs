@@ -52,7 +52,12 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn AdvisoryLock>()
         .require::<dyn LiveEvents>()
         .require::<dyn ParamMasker>()
-        .contribute(DashboardWidget::list("task.list", 5))
+        .contribute(
+            DashboardWidget::list("task.list", 5)
+                .order(40)
+                .columns(["function", "createdAt", "finishedAt", "state"])
+                .row_action("open"),
+        )
         .function(functions::list())
         .function(functions::get())
         .function(functions::cancel())

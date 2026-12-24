@@ -24,6 +24,9 @@ export function limitOf(widget: BootWidget): number {
       [descriptor]="descriptor()"
       [compact]="limit()"
       [compactFilters]="filters()"
+      [compactShow]="shown()"
+      [compactOpen]="open()"
+      [compactDot]="dotted()"
       (compactFailure)="failure.emit($event)"
     />
   `,
@@ -73,6 +76,9 @@ export class KeelHomeListComponent {
 
   protected readonly headerless = computed(() => this.widget().headerless ?? false);
   protected readonly limit = computed(() => limitOf(this.widget()));
+  protected readonly shown = computed<readonly string[]>(() => this.widget().columns ?? []);
+  protected readonly open = computed(() => this.widget().row_action ?? null);
+  protected readonly dotted = computed(() => this.headerless() && this.shown().length > 1);
   protected readonly filters = computed<readonly Filter[]>(
     () => this.widget().query?.filters ?? [],
   );

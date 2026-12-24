@@ -47,6 +47,14 @@ pub struct BootWidget {
     #[serde(default, skip_serializing_if = "is_false")]
     pub headerless: bool,
     #[serde(default, skip_serializing_if = "is_false")]
+    pub aside: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stacked: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_action: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub hidden: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub collapsed: bool,
@@ -311,6 +319,10 @@ mod tests {
             hidden: false,
             screen: None,
             headerless: false,
+            aside: false,
+            stacked: false,
+            columns: Vec::new(),
+            row_action: None,
             collapsed: false,
         };
         let wire = serde_json::to_value(&widget).unwrap();
@@ -332,6 +344,22 @@ mod tests {
             serde_json::to_value(&bare).unwrap(),
             json!({ "kind": "stat", "func": "dns.widget.zones", "headerless": true })
         );
+        let laid = BootWidget {
+            aside: true,
+            stacked: true,
+            columns: vec!["at".into(), "ip".into()],
+            row_action: Some("open".into()),
+            ..widget.clone()
+        };
+        let wire = serde_json::to_value(&laid).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "kind": "stat", "func": "dns.widget.zones", "aside": true, "stacked": true,
+                "columns": ["at", "ip"], "row_action": "open"
+            })
+        );
+        assert_eq!(serde_json::from_value::<BootWidget>(wire).unwrap(), laid);
         let listed: BootWidget = serde_json::from_value(json!({
             "kind": "list", "func": "notify.problem.list", "limit": 5
         }))

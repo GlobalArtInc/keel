@@ -2,14 +2,16 @@ use std::collections::BTreeMap;
 
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-use keel_sdk::system::{CallExt, PrincipalSource, SessionChange};
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Select};
+use keel_sdk::system::{CallExt, PrincipalSource, SessionChange, Texts};
 
 use super::super::entity::session;
 use super::{REASON_REVOKED, principal_id, revoke};
 
 pub const PERMISSION_READ: &str = "auth.session.read";
 pub const PERMISSION_MANAGE: &str = "auth.session.manage";
+pub const ACTIVE: &str = "auth.session.active";
+const THIS_SESSION: &str = "auth.session.active.this";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
@@ -26,6 +28,17 @@ pub struct SessionRow {
     pub actor: Option<Id>,
     pub current: bool,
     pub revoked_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel_sdk::schemars", rename_all = "camelCase")]
+pub struct ActiveRow {
+    pub id: String,
+    pub user: String,
+    pub ip: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub session: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -74,6 +87,14 @@ fn row_of(
     })
 }
 
+fn visible_sessions(call: &Call<ListQuery>) -> Select<session::Entity> {
+    let mut select = call.account_scope().apply(session::Entity::find());
+    if call.principal().level < Level::Reseller {
+        select = select.filter(session::Column::PrincipalId.eq(call.principal().id.to_string()));
+    }
+    select
+}
+
 struct SessionSource;
 
 #[async_trait]
@@ -81,12 +102,7 @@ impl ListSource for SessionSource {
     type Row = SessionRow;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<SessionRow>> {
-        let mut select = call.account_scope().apply(session::Entity::find());
-        if call.principal().level < Level::Reseller {
-            select =
-                select.filter(session::Column::PrincipalId.eq(call.principal().id.to_string()));
-        }
-        let page = fetch_page(select, call, spec).await?;
+        let page = fetch_page(visible_sessions(call), call, spec).await?;
         let current = call.client().and_then(|client| client.session.as_deref());
         let logins = logins_of(call, &page.data).await?;
         Ok(Page {
@@ -95,6 +111,46 @@ impl ListSource for SessionSource {
                 .into_iter()
                 .map(|row| row_of(row, current, &logins))
                 .collect::<Result<Vec<_>>>()?,
+            total: page.total,
+            totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
+        })
+    }
+}
+
+struct ActiveSource;
+
+#[async_trait]
+impl ListSource for ActiveSource {
+    type Row = ActiveRow;
+
+    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<ActiveRow>> {
+        let now = call.require::<dyn Clock>()?.now();
+        let select = visible_sessions(call)
+            .filter(session::Column::RevokedAt.is_null())
+            .filter(session::Column::IdleUntil.gt(now))
+            .filter(session::Column::AbsoluteUntil.gt(now));
+        let page = fetch_page(select, call, spec).await?;
+        let current = call.client().and_then(|client| client.session.as_deref());
+        let logins = logins_of(call, &page.data).await?;
+        let lang = call.principal().lang.as_str();
+        let tag = call
+            .require::<dyn Texts>()?
+            .text(lang, THIS_SESSION, &json!({}))
+            .unwrap_or_else(|| THIS_SESSION.to_owned());
+        Ok(Page {
+            data: page
+                .data
+                .into_iter()
+                .map(|row| ActiveRow {
+                    session: (current == Some(row.id_hash.as_str())).then(|| tag.clone()),
+                    user: logins.get(&row.principal_id).cloned().unwrap_or_default(),
+                    id: row.id_hash,
+                    ip: row.ip,
+                    created_at: row.created_at,
+                })
+                .collect(),
             total: page.total,
             totals: page.totals,
             heading: page.heading,
@@ -129,31 +185,54 @@ pub fn list() -> FunctionDef {
         .ui(List::new("auth.session.list.title")
             .search(["ip", "userAgent"])
             .column(Column::new("login", ColumnType::Text))
-            .column(Column::new("ip", ColumnType::Text).sortable().primary())
-            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
-            .column(Column::new("current", ColumnType::Boolean))
             .column(
                 Column::new("kind", ColumnType::Text)
                     .sortable()
                     .filter_options(["session", "su"]),
             )
+            .column(Column::new("current", ColumnType::Boolean))
+            .column(Column::new("ip", ColumnType::Text).sortable().primary())
             .column(Column::new("userAgent", ColumnType::Text))
             .column(Column::new("idleUntil", ColumnType::Datetime).sortable())
             .column(Column::new("revokedAt", ColumnType::Datetime).sortable())
+            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .column(Column::new("absoluteUntil", ColumnType::Datetime).sortable())
             .column(Column::new("actor", ColumnType::Text))
             .action(
                 Action::new("revoke", ActionRole::Button)
                     .function("auth.session.revoke")
                     .params([("id", "$id")])
-                    .confirm()
-                    .hidden_if("current || revokedAt"),
+                    .confirm(),
             )
             .row_actions(["revoke"])
             .empty("auth.session.empty", None)
             .invalidate_on(["auth.session.*", "auth.logout", "auth.su.*"]))
         .default_sort("createdAt", SortDir::Desc)
         .source(SessionSource)
+}
+
+pub fn active() -> FunctionDef {
+    function::<ListQuery, Page<ActiveRow>>(ACTIVE)
+        .kind(Kind::List)
+        .access(Level::User, PERMISSION_READ)
+        .owned::<session::Entity>()
+        .ui(List::new("auth.session.active.title")
+            .column(Column::new("user", ColumnType::Text))
+            .column(Column::new("ip", ColumnType::Text).primary())
+            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
+            .column(Column::new("session", ColumnType::Tag))
+            .action(
+                Action::new("signout", ActionRole::Button)
+                    .function("auth.session.revoke")
+                    .params([("id", "$id")])
+                    .confirm()
+                    .hidden_if("session"),
+            )
+            .row_actions(["signout"])
+            .empty("auth.session.empty", None)
+            .invalidate_on(["auth.session.*", "auth.logout", "auth.su.*"]))
+        .default_sort("createdAt", SortDir::Desc)
+        .source(ActiveSource)
 }
 
 pub fn revoke_function() -> FunctionDef {

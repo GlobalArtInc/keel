@@ -97,7 +97,10 @@ fn init(r: &mut Registrar) -> Result<()> {
             DashboardWidget::list(PROBLEM_LIST, WIDGET_LIMIT)
                 .filter("open", "true")
                 .headerless()
-                .level(Level::Admin),
+                .level(Level::Admin)
+                .order(110)
+                .aside()
+                .columns(["severity", "text", "raisedAt"]),
         )
         .function(functions::internal::problem_raise())
         .function(functions::internal::problem_clear())

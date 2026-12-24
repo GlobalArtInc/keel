@@ -61,7 +61,13 @@ async fn the_zones_widget_counts_the_zones_in_scope_and_names_the_series_of_its_
         boot.json()["dashboard"],
         json!([
             { "kind": "stat", "func": WIDGET },
-            { "kind": "list", "func": "task.list", "limit": 5 }
+            {
+                "kind": "list",
+                "func": "task.list",
+                "limit": 5,
+                "columns": ["function", "createdAt", "finishedAt", "state"],
+                "row_action": "open"
+            }
         ])
     );
     let shortcuts = boot.json()["shortcuts"].clone();

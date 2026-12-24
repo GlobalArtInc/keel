@@ -139,6 +139,7 @@ import {
   type RowScope,
 } from './actions';
 import { chipsOf, type ChipOptions } from './chips';
+import { withDot } from './dot';
 import { markFixedRows } from './fixed';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
 import { invalidations } from './invalidate';
@@ -619,6 +620,9 @@ export class KeelListComponent {
   readonly params = input<Record<string, unknown>>({});
   readonly compact = input<number | null>(null);
   readonly compactFilters = input<readonly Filter[]>([]);
+  readonly compactShow = input<readonly string[]>([]);
+  readonly compactOpen = input<string | null>(null);
+  readonly compactDot = input(false, { transform: booleanAttribute });
   readonly picking = input(false, { transform: booleanAttribute });
 
   readonly picked = output<string>();
@@ -784,9 +788,15 @@ export class KeelListComponent {
       ),
     { equal: sameNeeds },
   );
-  readonly columns = computed<PhxColumn<Row>[]>(() =>
-    columnsOf(this.descriptor(), { ...this.columnScope(), needs: this.needs() }),
-  );
+  readonly columns = computed<PhxColumn<Row>[]>(() => {
+    const all = columnsOf(this.descriptor(), { ...this.columnScope(), needs: this.needs() });
+    const shown = this.compactShow();
+    if (this.compact() === null || shown.length === 0) {
+      return all;
+    }
+    const picked = shown.flatMap((key) => all.find((column) => column.key === key) ?? []);
+    return this.compactDot() ? withDot(picked) : picked;
+  });
   readonly remoteKeys = computed(() =>
     remoteColumnsOf(this.descriptor()).map((column) => column.key),
   );
@@ -878,11 +888,17 @@ export class KeelListComponent {
     }));
   });
   private readonly actionCell = viewChild<TemplateRef<PhxCellContext<Row>>>('actionCell');
-  readonly compactAction = computed<PhxRowAction<Row> | null>(() =>
-    this.compact() !== null && !this.narrow() && this.rowActions().length === 1
-      ? (this.rowActions()[0] ?? null)
-      : null,
-  );
+  readonly compactAction = computed<PhxRowAction<Row> | null>(() => {
+    if (this.compact() === null || this.narrow()) {
+      return null;
+    }
+    const open = this.compactOpen();
+    const actions = this.rowActions();
+    if (open !== null) {
+      return actions.find((action) => action.id === open) ?? null;
+    }
+    return actions.length === 1 ? (actions[0] ?? null) : null;
+  });
   readonly compactColumns = computed<PhxColumn<Row>[]>(() => {
     const columns = this.columns();
     const template = this.actionCell();

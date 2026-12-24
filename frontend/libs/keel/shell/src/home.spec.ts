@@ -27,6 +27,7 @@ const PREF_SET = 'settings.pref.set';
 const STATS_SERIES = 'stats.series';
 const ABOUT = 'demo.about';
 const NEW_SITE = 'demo.site.create';
+const TASK_LIST = 'task.list';
 
 const EN: Messages = {
   menu: { system: 'System', demo: 'Demo' },
@@ -377,6 +378,82 @@ describe('the home dashboard', () => {
       ...element.querySelectorAll('phx-widget-card[data-widget-func="demo.notes"] li'),
     ];
     expect(lines.map((line) => line.textContent?.trim())).toEqual(['Added things', 'Fixed it']);
+    const card = element.querySelector('phx-widget-card[data-widget-func="demo.notes"]');
+    expect(card?.querySelector('phx-prop')).toBeNull();
+    expect(card?.querySelector('ul.lone')).not.toBeNull();
+    expect(
+      element.querySelector(`phx-widget-card[data-widget-func="${ABOUT}"] ul.lone`),
+    ).toBeNull();
+  });
+
+  it('a stacked props card puts the label of every value above it', async () => {
+    const boot = withWidgets(KEEL_BOOT.one, [
+      { kind: 'props', func: ABOUT, stacked: true },
+      { kind: 'props', func: 'demo.notes' },
+    ]);
+    const [, descriptors] = notesBoot();
+    const mock = client(boot, descriptors, {
+      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
+      'demo.notes': okEnvelope({ notes: ['Added things'] }),
+    });
+    const element = html(await render(boot, mock));
+    const stacked = (func: string) =>
+      element.querySelectorAll(`phx-widget-card[data-widget-func="${func}"] phx-prop.stacked`);
+    expect(stacked(ABOUT)).toHaveLength(2);
+    expect(stacked('demo.notes')).toHaveLength(0);
+  });
+
+  it('a list card shows only its named columns in that order and the one row action as a button', async () => {
+    const boot = withWidgets(KEEL_BOOT.one, [
+      {
+        kind: 'list',
+        func: TASK_LIST,
+        limit: 5,
+        columns: ['state', 'function'],
+        row_action: 'open',
+      },
+    ]);
+    const rows = [
+      { id: 'T1', function: 'demo.run', state: 'done', createdAt: '2026-12-24T10:00:00Z' },
+      { id: 'T2', function: 'demo.stop', state: 'failed', createdAt: '2026-12-24T11:00:00Z' },
+    ];
+    const mock = client(boot, [descriptor(TASK_LIST)], {
+      [TASK_LIST]: pageEnvelope(rows),
+      'keel.account.options': okEnvelope({ data: [], more: false }),
+    });
+    const element = html(await render(boot, mock));
+    const list = element.querySelector('keel-list');
+    const heads = [...(list?.querySelectorAll('[role="columnheader"]') ?? [])].map((cell) =>
+      cell.textContent?.trim(),
+    );
+    expect(heads.filter((text) => text !== '' && text !== undefined)).toEqual([
+      'task.column.state',
+      'task.column.function',
+    ]);
+    expect(list?.querySelectorAll('.compact-action')).toHaveLength(2);
+    expect(list?.querySelector('[data-column="createdAt"]')).toBeNull();
+  });
+
+  it('a headerless list whose first column is a status draws it as a dot without its word', async () => {
+    const boot = withWidgets(KEEL_BOOT.one, [
+      {
+        kind: 'list',
+        func: PROBLEM_LIST,
+        limit: 5,
+        headerless: true,
+        columns: ['severity', 'key'],
+      },
+    ]);
+    const mock = client(boot, [descriptor(PROBLEM_LIST)], {
+      [PROBLEM_LIST]: pageEnvelope([problem('demo.problem.1', 1)]),
+      'keel.account.options': okEnvelope({ data: [], more: false }),
+    });
+    const list = html(await render(boot, mock)).querySelector('keel-list');
+    const dot = list?.querySelector('.status__dot_warning');
+    expect(dot).not.toBeNull();
+    expect(dot?.parentElement?.textContent?.trim()).toBe('');
+    expect(list?.textContent).toContain('demo.problem.1');
+    expect(list?.textContent).not.toContain('Warning');
   });
 
   it('a props card whose every value is empty is not drawn', async () => {
@@ -731,6 +808,72 @@ describe('the home dashboard', () => {
         .callsOf(PREF_SET)
         .map((call) => (call.params as { value: { refresh: number } }).value.refresh),
     ).toEqual([0]);
+  });
+
+  it('cards flagged aside fill the right column and the rest the left, and a drag in a column writes the order of both', async () => {
+    const [, descriptors] = notesBoot();
+    const boot = withWidgets(KEEL_BOOT.one, [
+      { kind: 'props', func: ABOUT },
+      { kind: 'list', func: PROBLEM_LIST, limit: 5, aside: true },
+      { kind: 'props', func: 'demo.notes' },
+    ]);
+    const mock = client(boot, [...descriptors, descriptor(PROBLEM_LIST)], {
+      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
+      'demo.notes': okEnvelope({ notes: ['Added things'] }),
+      [PROBLEM_LIST]: pageEnvelope([]),
+      'keel.account.options': okEnvelope({ data: [], more: false }),
+      [PREF_SET]: okEnvelope({ key: 'dashboard.layout', value: {} }),
+    });
+    const harness = await render(boot, mock);
+    const element = html(harness);
+    const column = (id: string) =>
+      [...element.querySelectorAll(`phx-widget-grid[data-column="${id}"] phx-widget-card`)].map(
+        (card) => card.getAttribute('data-widget-func'),
+      );
+    expect(column('main')).toEqual([ABOUT, 'demo.notes']);
+    expect(column('aside')).toEqual([PROBLEM_LIST]);
+
+    const grids = harness.fixture.debugElement.queryAll(By.directive(PhxWidgetGridComponent));
+    expect(grids).toHaveLength(2);
+    grids[0].injector
+      .get(CdkDropList)
+      .dropped.emit({ previousIndex: 0, currentIndex: 1 } as CdkDragDrop<unknown>);
+    await settle(harness);
+    expect(column('main')).toEqual(['demo.notes', ABOUT]);
+    expect(column('aside')).toEqual([PROBLEM_LIST]);
+    expect(
+      mock
+        .callsOf(PREF_SET)
+        .map((call) => (call.params as { value: { order: string[] } }).value.order),
+    ).toEqual([['demo.notes', ABOUT, PROBLEM_LIST]]);
+
+    grids[1].injector
+      .get(CdkDropList)
+      .dropped.emit({ previousIndex: 0, currentIndex: 0 } as CdkDragDrop<unknown>);
+    await settle(harness);
+    expect(mock.callsOf(PREF_SET)).toHaveLength(1);
+  });
+
+  it('a saved order of a column keeps its cards in the column they belong to', async () => {
+    const [, descriptors] = notesBoot();
+    const boot = withWidgets(KEEL_BOOT.one, [
+      { kind: 'list', func: PROBLEM_LIST, limit: 5, aside: true },
+      { kind: 'props', func: 'demo.notes' },
+      { kind: 'props', func: ABOUT },
+    ]);
+    const mock = client(boot, [...descriptors, descriptor(PROBLEM_LIST)], {
+      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
+      'demo.notes': okEnvelope({ notes: ['Added things'] }),
+      [PROBLEM_LIST]: pageEnvelope([]),
+      'keel.account.options': okEnvelope({ data: [], more: false }),
+    });
+    const element = html(await render(boot, mock));
+    const column = (id: string) =>
+      [...element.querySelectorAll(`phx-widget-grid[data-column="${id}"] phx-widget-card`)].map(
+        (card) => card.getAttribute('data-widget-func'),
+      );
+    expect(column('main')).toEqual(['demo.notes', ABOUT]);
+    expect(column('aside')).toEqual([PROBLEM_LIST]);
   });
 
   it('the_widget_order_follows_the_preference_and_a_drag_writes_it', async () => {

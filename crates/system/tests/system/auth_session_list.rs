@@ -67,6 +67,15 @@ async fn sessions(http: &TestHttp, cookie: &str) -> Vec<Value> {
     page["data"]["data"].as_array().expect("rows").clone()
 }
 
+async fn active(http: &TestHttp, cookie: &str) -> Vec<Value> {
+    let answer = call(http, cookie, "auth.session.active", json!({})).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    answer.json()["data"]["data"]
+        .as_array()
+        .expect("rows")
+        .clone()
+}
+
 fn by_agent<'a>(rows: &'a [Value], agent: &str) -> &'a Value {
     rows.iter()
         .find(|row| row["userAgent"] == json!(agent))
@@ -236,6 +245,85 @@ async fn each_principal_lists_its_own_sessions_the_reseller_its_subtree_the_admi
 }
 
 #[tokio::test]
+async fn the_active_list_leaves_out_revoked_and_expired_sessions_keeps_the_reach_of_the_full_list_and_tags_the_current_one()
+ {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).clone();
+    create_principal(&harness, "a1-member", a1.account_id).await;
+    let first = login(&http, "a1", "a1/first").await;
+    login(&http, "a1", "a1/second").await;
+    login(&http, "a1", "a1/idle").await;
+    login(&http, "a1", "a1/aged").await;
+    login(&http, "a1", "a1/revoked").await;
+    let members = login(&http, "a1-member", "member/only").await;
+    let reseller = login(&http, "reseller", "reseller/own").await;
+    let admin = login(&http, "admin", "admin/own").await;
+    let expired = harness
+        .database()
+        .rows(
+            "UPDATE auth_session SET idle_until = '2000-01-01T00:00:00Z' \
+             WHERE user_agent = 'a1/idle' RETURNING id_hash",
+        )
+        .await;
+    assert_eq!(expired.len(), 1);
+    let aged = harness
+        .database()
+        .rows(
+            "UPDATE auth_session SET absolute_until = '2000-01-01T00:00:00Z' \
+             WHERE user_agent = 'a1/aged' RETURNING id_hash",
+        )
+        .await;
+    assert_eq!(aged.len(), 1);
+    let own = sessions(&http, &first).await;
+    let revoked = call(
+        &http,
+        &first,
+        "auth.session.revoke",
+        json!({ "id": id_of(by_agent(&own, "a1/revoked")) }),
+    )
+    .await;
+    assert_eq!(revoked.status, 200, "{}", revoked.body);
+
+    let seen = active(&http, &first).await;
+    let mut ips: Vec<(&str, bool)> = seen
+        .iter()
+        .map(|row| {
+            (
+                row["user"].as_str().expect("a user"),
+                row["session"] == json!("this session"),
+            )
+        })
+        .collect();
+    ips.sort_unstable();
+    assert_eq!(ips, [("a1", false), ("a1", true)], "{seen:?}");
+    let keys: Vec<&String> = seen[0].as_object().expect("an object").keys().collect();
+    assert_eq!(keys, ["id", "user", "ip", "createdAt", "session"]);
+    assert!(
+        seen.iter()
+            .all(|row| row["session"].is_null() || row["session"] == json!("this session"))
+    );
+    assert_eq!(
+        seen.iter().filter(|row| row["session"].is_null()).count(),
+        1
+    );
+    let listed = sessions(&http, &first).await;
+    for row in &seen {
+        assert!(
+            listed.iter().any(|full| full["id"] == row["id"]),
+            "{row} is not in the full list"
+        );
+    }
+
+    let of_member = active(&http, &members).await;
+    assert_eq!(of_member.len(), 1, "{of_member:?}");
+    assert_eq!(of_member[0]["user"], json!("a1-member"));
+    assert_eq!(active(&http, &reseller).await.len(), 4);
+    assert_eq!(active(&http, &admin).await.len(), 5);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a1_revokes_its_other_session_then_the_current_one_and_each_cookie_dies_with_its_row() {
     let (harness, http) = boot().await;
     let first = login(&http, "a1", "a1/first").await;
@@ -374,6 +462,9 @@ async fn sessions_are_rows_of_their_account_and_the_standard_invariants_hold() {
         .assert_reseller_sees_only_subtree("auth.session.list", &SessionFixture)
         .await;
     harness
+        .assert_reseller_sees_only_subtree("auth.session.active", &SessionFixture)
+        .await;
+    harness
         .assert_user_cannot_edit_foreign_row("auth.session.revoke", &SessionFixture)
         .await;
     harness.finish().await;
@@ -389,6 +480,10 @@ async fn the_session_descriptors_match_their_snapshots() {
             names.contains(&"auth.session.revoke".to_owned()),
             "{names:?}"
         );
+        assert!(
+            names.contains(&"auth.session.active".to_owned()),
+            "{names:?}"
+        );
     }
     let descriptor = harness
         .registry()
@@ -399,5 +494,11 @@ async fn the_session_descriptors_match_their_snapshots() {
         descriptor.access.permission.as_deref(),
         Some("auth.session.read")
     );
+    let active = harness
+        .registry()
+        .function("auth.session.active")
+        .expect("auth.session.active is registered")
+        .descriptor();
+    assert_eq!(active.access, descriptor.access);
     harness.finish().await;
 }

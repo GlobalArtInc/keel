@@ -308,6 +308,10 @@ export interface BootWidget {
   query?: WidgetQuery | null;
   screen?: string | null;
   headerless?: boolean;
+  aside?: boolean;
+  stacked?: boolean;
+  columns?: string[];
+  row_action?: string | null;
   hidden?: boolean;
   collapsed?: boolean;
 }

@@ -151,17 +151,25 @@
     "password.set.title": "Change password",
     "session": {
       "action": {
-        "revoke": "Revoke"
+        "revoke": "Revoke",
+        "signout": "Sign out"
+      },
+      "active": {
+        "this": "this session",
+        "title": "Active sessions"
       },
       "column": {
         "absoluteUntil": "Expires",
         "actor": "Actor",
+        "createdAt": "Signed in",
         "current": "This session",
         "idleUntil": "Idle until",
         "ip": "Address",
         "kind": "Kind",
         "login": "User",
         "revokedAt": "Revoked",
+        "session": "Session",
+        "user": "User",
         "userAgent": "Client"
       },
       "empty": "No sessions",
@@ -230,9 +238,6 @@
     },
     "unlock": {
       "title": "Unlock a login"
-    },
-    "widget": {
-      "sessions": "Active sessions"
     }
   }
 }

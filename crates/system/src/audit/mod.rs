@@ -38,7 +38,10 @@ fn init(r: &mut Registrar) -> Result<()> {
             DashboardWidget::list("audit.list", 5)
                 .title("audit.widget.signins")
                 .filter("function", SIGN_IN)
-                .level(Level::Admin),
+                .level(Level::Admin)
+                .order(120)
+                .aside()
+                .columns(["at", "principalLogin", "ip", "status"]),
         )
         .function(functions::list())
         .function(functions::get())

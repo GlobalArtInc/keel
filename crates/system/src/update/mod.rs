@@ -73,14 +73,20 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(
             DashboardWidget::props(ABOUT)
                 .level(Level::Admin)
-                .screen(CHECK),
+                .screen(CHECK)
+                .order(10),
         )
         .contribute(
             DashboardWidget::props(NOTES)
                 .level(Level::Admin)
-                .screen(CHECK),
+                .screen(CHECK)
+                .order(50),
         )
-        .contribute(DashboardShortcut::new(APPLY, "update.shortcut.apply", "arrow-up").badge(BADGE))
+        .contribute(
+            DashboardShortcut::new(APPLY, "update.shortcut.apply", "arrow-up")
+                .badge(BADGE)
+                .order(60),
+        )
         .function(status::check())
         .function(about::about())
         .function(about::notes())

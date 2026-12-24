@@ -3,9 +3,10 @@ mod config;
 mod frame;
 mod local;
 mod machine;
+mod summary;
 
 use keel_sdk::prelude::*;
-use keel_sdk::system::PluginLauncher;
+use keel_sdk::system::{PluginLauncher, Texts};
 
 use api::HostExecutor;
 use config::{HostConfig, SECTION};
@@ -28,7 +29,16 @@ fn init(r: &mut Registrar) -> Result<()> {
     let started = Arc::clone(&machine);
     r.provide::<dyn HostExecutor>(local.clone())
         .provide::<dyn PluginLauncher>(local)
+        .require::<dyn Texts>()
         .function(machine::get(Arc::clone(&machine)))
+        .function(summary::get(Arc::clone(&machine)))
+        .contribute(
+            DashboardWidget::props(summary::SUMMARY)
+                .level(Level::Admin)
+                .order(130)
+                .aside()
+                .stacked(),
+        )
         .contribute(machine::cpu(Arc::clone(&machine)))
         .contribute(machine::memory(Arc::clone(&machine)))
         .contribute(machine::disk(machine))
@@ -51,7 +61,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_module_provides_the_executor_the_launcher_its_section_its_dictionaries_the_system_read_and_three_series()
+    fn the_module_provides_the_executor_the_launcher_its_section_its_dictionaries_the_system_reads_the_system_card_and_three_series()
      {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
@@ -65,12 +75,33 @@ mod tests {
             .collect();
         assert_eq!(
             functions,
-            [(machine::GET, Kind::Get, Mode::Read, Level::Admin)]
+            [
+                (machine::GET, Kind::Get, Mode::Read, Level::Admin),
+                (summary::SUMMARY, Kind::Get, Mode::Read, Level::Admin)
+            ]
         );
-        let function = &registrations.functions[0];
-        function.descriptor().expect("the descriptor compiles");
-        assert!(function.owned().is_none());
-        assert_eq!(function.access().permission, None);
+        for function in &registrations.functions {
+            function.descriptor().expect("the descriptor compiles");
+            assert!(function.owned().is_none());
+            assert_eq!(function.access().permission, None);
+        }
+        let widgets: Vec<(&str, WidgetKind, i32, bool, bool)> = registrations
+            .contributions
+            .of::<DashboardWidget>()
+            .map(|widget| {
+                (
+                    widget.func(),
+                    widget.kind(),
+                    widget.order_value(),
+                    widget.aside_value(),
+                    widget.stacked_value(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            widgets,
+            [(summary::SUMMARY, WidgetKind::Props, 130, true, true)]
+        );
         let series: Vec<(&str, &str, u64, bool)> = registrations
             .contributions
             .of::<keel_sdk::StatCollector>()
@@ -92,7 +123,10 @@ mod tests {
             ]
         );
         assert!(registrations.menu.is_empty());
-        assert!(registrations.requires.is_empty());
+        assert_eq!(
+            registrations.requires,
+            [keel_sdk::runtime::ServiceKey::of::<dyn Texts>()]
+        );
         assert_eq!(registrations.provides.keys().count(), 2);
         assert!(registrations.provides.get::<dyn HostExecutor>().is_some());
         assert!(registrations.provides.get::<dyn PluginLauncher>().is_some());

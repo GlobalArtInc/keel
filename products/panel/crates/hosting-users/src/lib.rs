@@ -125,11 +125,14 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(LIMIT_DEFAULT)
                 .unlimited(true),
         )
-        .contribute(DashboardShortcut::new(
-            "hosting.user.create",
-            "hosting.user.shortcut.create",
-            "user-plus",
-        ))
+        .contribute(
+            DashboardShortcut::new(
+                "hosting.user.create",
+                "hosting.user.shortcut.create",
+                "user-plus",
+            )
+            .order(20),
+        )
         .contribute(lifecycle::contribution())
         .contribute(ConfigSection::new::<HostingConfig>(SECTION))
         .i18n("en", include_str!("../i18n/en.json"))

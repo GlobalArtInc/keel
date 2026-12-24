@@ -259,8 +259,8 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 |------|---------------------|-------------|
 | `SettingDef` | A product setting: key, JSON Schema, default, level; listed with its schema by `settings.list`, from which the shell renders the settings form | `settings` |
 | `CronJob` | A periodic job: id, schedule, handler | `cron` |
-| `DashboardWidget` | A widget for the `dashboard` block of `GET /api/v1/boot`: `stat`, `list`, `props` or `chart` over a function, with an optional title key, an optional screen its link opens, an optional `headerless` that hides the column header of a `list`, fixed equality filters for a `list` and `series` for a `chart` over `StatCollector` keys; the freeze checks the function, the screen, the filter keys and the series keys | the shell ([08-frontend.md](08-frontend.md)) |
-| `DashboardShortcut` | A tile of the home screen: the screen (a function or a view), the label key and a phoenix icon; shown to a principal who may open the screen, and the freeze refuses an unknown screen, a duplicate or an unknown icon | the shell ([08-frontend.md](08-frontend.md)) |
+| `DashboardWidget` | A widget for the `dashboard` block of `GET /api/v1/boot`: `stat`, `list`, `props` or `chart` over a function, with an optional title key, an optional screen its link opens, an optional `headerless` that hides the column header of a `list`, fixed equality filters for a `list` and `series` for a `chart` over `StatCollector` keys, an `order` (default 0, a stable sort by it comes before the layout the user saved), `aside` for the right column of the page, `stacked` for a `props` card that puts each label above its value, and for a `list` `columns` (names of columns of the list function in the order shown) and `row_action` (the one row action the card shows as a button); the freeze checks the function, the screen, the filter keys, the series keys, the column names and the row action | the shell ([08-frontend.md](08-frontend.md)) |
+| `DashboardShortcut` | A tile of the home screen: the screen (a function or a view), the label key and a phoenix icon, and an `order` (default 0, a stable sort); shown to a principal who may open the screen, and the freeze refuses an unknown screen, a duplicate or an unknown icon | the shell ([08-frontend.md](08-frontend.md)) |
 | `ProblemSource` | A source of problems for the problem registry | `notify` |
 | `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of the password reset without depending on `notify` | `notify` |
 | `ConfigTemplate` | A configuration file template with its validate command, overridable in `/etc/keel/templates/`; ids are unique across the loaded set | `keel-host` ([06-host.md](06-host.md)) |
@@ -736,8 +736,13 @@ function attribute ([06-host.md](06-host.md)).
   ([09-operations.md](09-operations.md)), so the `Secure` cookie is accepted from any origin; the
   clients of the repository — the testkit, the scripts of `hack/`, `keel-conformance`, the browser
   suite — speak https with the generated certificate.
-- Home card "Active sessions": the first five rows of `auth.session.list` with the `login` of the
-  principal who owns each row; the current session is flagged and offers no sign-out.
+- Home card "Active sessions": the first five rows of `auth.session.active`, a list beside
+  `auth.session.list` with the same access, the same owned entity and the same reach (a user its
+  own sessions, a reseller its subtree, the administrator all) that returns only the sessions
+  neither revoked nor past their idle or absolute end: the user, the address, `createdAt` and
+  `session`, the text of "this session" in the caller's language on the row of the current session
+  and `null` on the others. "Sign out" is hidden on the current row. The full screen
+  `auth.session.list` shows every session, its `login` first.
 
 ### settings
 

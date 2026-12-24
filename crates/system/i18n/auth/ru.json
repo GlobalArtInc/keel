@@ -151,17 +151,25 @@
     "password.set.title": "Смена пароля",
     "session": {
       "action": {
-        "revoke": "Отозвать"
+        "revoke": "Отозвать",
+        "signout": "Завершить"
+      },
+      "active": {
+        "this": "этот сеанс",
+        "title": "Активные сеансы"
       },
       "column": {
         "absoluteUntil": "Истекает",
         "actor": "Актёр",
+        "createdAt": "Вход",
         "current": "Эта сессия",
         "idleUntil": "Простой до",
         "ip": "Адрес",
         "kind": "Вид",
         "login": "Пользователь",
         "revokedAt": "Отозвана",
+        "session": "Сеанс",
+        "user": "Пользователь",
         "userAgent": "Клиент"
       },
       "empty": "Сессий нет",
@@ -230,9 +238,6 @@
     },
     "unlock": {
       "title": "Разблокировать логин"
-    },
-    "widget": {
-      "sessions": "Активные сеансы"
     }
   }
 }

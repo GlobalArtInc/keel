@@ -1,0 +1,143 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: auth.session.active
+  level: owner
+---
+{
+  "keel": 1,
+  "name": "auth.session.active",
+  "module": "auth",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "auth.session.read"
+  },
+  "key": "id",
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ActiveRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ActiveRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ActiveRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "user",
+          "createdAt"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "auth.session.active.title",
+    "columns": [
+      {
+        "key": "user",
+        "type": "text"
+      },
+      {
+        "key": "ip",
+        "type": "text",
+        "primary": true
+      },
+      {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true
+      },
+      {
+        "key": "session",
+        "type": "tag"
+      }
+    ],
+    "actions": [
+      {
+        "id": "signout",
+        "role": "button",
+        "function": "auth.session.revoke",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "truthy": "session"
+        }
+      }
+    ],
+    "row_actions": [
+      "signout"
+    ],
+    "empty": {
+      "title": "auth.session.empty"
+    },
+    "invalidate_on": [
+      "auth.session.*",
+      "auth.logout",
+      "auth.su.*"
+    ]
+  }
+}

@@ -79,9 +79,9 @@ pub(crate) fn total() -> StatCollector {
 }
 
 pub(crate) fn widget() -> DashboardWidget {
-    DashboardWidget::new(WidgetKind::Stat, WIDGET)
+    DashboardWidget::new(WidgetKind::Stat, WIDGET).order(30)
 }
 
 pub(crate) fn shortcut() -> DashboardShortcut {
-    DashboardShortcut::new(CREATE, "hosting.database.shortcut.create", "database")
+    DashboardShortcut::new(CREATE, "hosting.database.shortcut.create", "database").order(10)
 }

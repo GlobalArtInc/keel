@@ -40,9 +40,9 @@ pub(crate) fn sites(per_account: &'static str, total: &'static str) -> FunctionD
 }
 
 pub(crate) fn widget() -> DashboardWidget {
-    DashboardWidget::new(WidgetKind::Stat, WIDGET)
+    DashboardWidget::new(WidgetKind::Stat, WIDGET).order(20)
 }
 
 pub(crate) fn shortcut() -> DashboardShortcut {
-    DashboardShortcut::new(CREATE, "hosting.site.shortcut.create", "globe")
+    DashboardShortcut::new(CREATE, "hosting.site.shortcut.create", "globe").order(30)
 }

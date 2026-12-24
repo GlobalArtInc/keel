@@ -36,5 +36,7 @@ pub(super) fn accounts() -> FunctionDef {
 }
 
 pub(super) fn widget() -> DashboardWidget {
-    DashboardWidget::new(WidgetKind::Stat, ACCOUNTS_WIDGET).level(Level::Reseller)
+    DashboardWidget::new(WidgetKind::Stat, ACCOUNTS_WIDGET)
+        .level(Level::Reseller)
+        .order(10)
 }

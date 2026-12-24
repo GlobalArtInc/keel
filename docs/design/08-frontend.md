@@ -424,7 +424,7 @@ of `query.series` as lines on `phx-chart` with a Today, Week and 30 days switch 
 the arrow keys move through) and a text alternative that gives each series' last, lowest and
 highest value. The settings menu holds the refresh period, a check for every tile and a check for
 every card, and the item that shows every hidden card again; a card collapses on its chevron and
-a drag reorders the cards. Every change is written to the preference `dashboard.layout` through
+a drag reorders the cards. The cards flagged `aside` fill a right column and the others a left one, each column a drop list of its own whose drag reorders the cards of that column; without cards on both sides, and below 960 px, the cards flow in one column, the left ones first and then the right ones, with the open problems on top. A `list` card with `columns` shows those columns alone, in that order, and one with `row_action` shows that row action as a button; a headerless card draws a status column that comes first as a dot. A `props` card that is `stacked` puts the label of each value above it, and one whose only value is a list of lines shows the lines over the whole width. Every change is written to the preference `dashboard.layout` through
 `settings.pref.set`, after which the shell refetches `/boot` without `If-None-Match`. The page
 refreshes its data cards every `/boot.dashboard_refresh` seconds, skips a tick while the tab is
 hidden and runs one when the tab is shown again, and never starts a refresh while the previous

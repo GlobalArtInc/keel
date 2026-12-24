@@ -116,7 +116,7 @@ fn dashboard(
 
 fn admitted(registry: &Registry, principal: &Principal) -> Vec<BootWidget> {
     let projection = Projection::new(registry, principal);
-    registry
+    let mut admitted: Vec<(i32, BootWidget)> = registry
         .contributions()
         .of::<DashboardWidget>()
         .filter(|widget| {
@@ -127,21 +127,32 @@ fn admitted(registry: &Registry, principal: &Principal) -> Vec<BootWidget> {
                     .function(widget.func())
                     .is_some_and(|function| projection.admit(function).is_ok())
         })
-        .map(|widget| BootWidget {
-            kind: widget.kind(),
-            func: widget.func().to_owned(),
-            title: widget.title_value().map(str::to_owned),
-            limit: widget.limit_value(),
-            query: widget.query_value().cloned(),
-            headerless: widget.headerless_value(),
-            hidden: false,
-            screen: widget
-                .screen_value()
-                .filter(|screen| opens(registry, &projection, screen))
-                .map(str::to_owned),
-            collapsed: false,
+        .map(|widget| {
+            (
+                widget.order_value(),
+                BootWidget {
+                    kind: widget.kind(),
+                    func: widget.func().to_owned(),
+                    title: widget.title_value().map(str::to_owned),
+                    limit: widget.limit_value(),
+                    query: widget.query_value().cloned(),
+                    headerless: widget.headerless_value(),
+                    aside: widget.aside_value(),
+                    stacked: widget.stacked_value(),
+                    columns: widget.columns_value().to_vec(),
+                    row_action: widget.row_action_value().map(str::to_owned),
+                    hidden: false,
+                    screen: widget
+                        .screen_value()
+                        .filter(|screen| opens(registry, &projection, screen))
+                        .map(str::to_owned),
+                    collapsed: false,
+                },
+            )
         })
-        .collect()
+        .collect();
+    admitted.sort_by_key(|(order, _)| *order);
+    admitted.into_iter().map(|(_, widget)| widget).collect()
 }
 
 fn opens(registry: &Registry, projection: &Projection, screen: &str) -> bool {
@@ -159,10 +170,14 @@ fn shortcuts(
     layout: &DashboardLayout,
 ) -> Vec<BootShortcut> {
     let projection = Projection::new(registry, principal);
-    registry
+    let mut admitted: Vec<&DashboardShortcut> = registry
         .contributions()
         .of::<DashboardShortcut>()
         .filter(|shortcut| opens(registry, &projection, shortcut.screen()))
+        .collect();
+    admitted.sort_by_key(|shortcut| shortcut.order_value());
+    admitted
+        .into_iter()
         .map(|shortcut| BootShortcut {
             screen: shortcut.screen().to_owned(),
             label: shortcut.label().to_owned(),
@@ -396,6 +411,10 @@ mod tests {
             query: None,
             screen: None,
             headerless: false,
+            aside: false,
+            stacked: false,
+            columns: Vec::new(),
+            row_action: None,
             hidden: false,
             collapsed: false,
         }

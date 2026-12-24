@@ -1,6 +1,6 @@
 use keel_sdk::prelude::*;
 use keel_system::audit::api::Flush;
-use keel_system::{audit, auth, cron, notify, settings, tasks, update};
+use keel_system::{audit, auth, backup, cron, notify, settings, tasks, update};
 use keel_testkit::{Harness, TestHttp, Who, tokio};
 
 const PASSWORD: &str = "correct-horse";
@@ -12,6 +12,7 @@ async fn boot() -> (Harness, TestHttp) {
         .module(&settings::MODULE)
         .module(&audit::MODULE)
         .module(&tasks::MODULE)
+        .module(&backup::MODULE)
         .module(&cron::MODULE)
         .module(&notify::MODULE)
         .module(&update::MODULE)
@@ -25,6 +26,20 @@ async fn boot_of(http: &TestHttp, who: Who) -> Value {
     let answer = http.get(who, "/api/v1/boot").await;
     assert_eq!(answer.status, 200, "{}", answer.body);
     answer.json()
+}
+
+fn arranged(boot: &Value) -> Vec<(String, bool)> {
+    boot["dashboard"]
+        .as_array()
+        .expect("the dashboard")
+        .iter()
+        .map(|widget| {
+            (
+                widget["func"].as_str().expect("a function").to_owned(),
+                widget["aside"] == json!(true),
+            )
+        })
+        .collect()
 }
 
 fn funcs(boot: &Value) -> Vec<String> {
@@ -61,7 +76,7 @@ async fn the_platform_cards_and_tiles_reach_an_administrator_and_the_account_car
         funcs(&admin),
         [
             "audit.list",
-            "auth.session.list",
+            "auth.session.active",
             "keel.widget.accounts",
             "notify.problem.list",
             "task.list",
@@ -71,8 +86,25 @@ async fn the_platform_cards_and_tiles_reach_an_administrator_and_the_account_car
     );
     assert_eq!(
         tiles(&admin),
-        [("update.apply".to_owned(), Some("update.badge".to_owned()))]
+        [
+            ("backup.create".to_owned(), None),
+            ("update.apply".to_owned(), Some("update.badge".to_owned()))
+        ]
     );
+    let left = [
+        "keel.widget.accounts",
+        "update.about",
+        "auth.session.active",
+        "task.list",
+        "update.notes",
+    ];
+    let right = ["notify.problem.list", "audit.list"];
+    let arranged = arranged(&admin);
+    for (func, aside) in &arranged {
+        assert_eq!(*aside, right.contains(&func.as_str()), "{func}");
+    }
+    let placed: Vec<&str> = arranged.iter().map(|(func, _)| func.as_str()).collect();
+    assert_eq!(placed, [&left[..], &right[..]].concat());
     let signins = admin["dashboard"]
         .as_array()
         .expect("the dashboard")
@@ -86,10 +118,10 @@ async fn the_platform_cards_and_tiles_reach_an_administrator_and_the_account_car
     let reseller = boot_of(&http, Who::Reseller).await;
     assert_eq!(
         funcs(&reseller),
-        ["auth.session.list", "keel.widget.accounts", "task.list"]
+        ["auth.session.active", "keel.widget.accounts", "task.list"]
     );
     let user = boot_of(&http, Who::A1).await;
-    assert_eq!(funcs(&user), ["auth.session.list", "task.list"]);
+    assert_eq!(funcs(&user), ["auth.session.active", "task.list"]);
     for boot in [&reseller, &user] {
         assert!(tiles(boot).is_empty());
     }

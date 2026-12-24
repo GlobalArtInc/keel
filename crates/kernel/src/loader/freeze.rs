@@ -462,6 +462,12 @@ pub enum FreezeProblem {
         function: String,
         problem: String,
     },
+    #[error("a {widget} dashboard widget points at {function} and its layout {problem}")]
+    WidgetLayout {
+        widget: &'static str,
+        function: String,
+        problem: String,
+    },
     #[error("a {widget} dashboard widget over {function} opens {screen}, which is not registered")]
     WidgetScreen {
         widget: &'static str,
@@ -1383,6 +1389,39 @@ impl Freezer {
         faults
     }
 
+    fn layout_faults(&self, widget: &DashboardWidget) -> Vec<String> {
+        let mut faults = Vec::new();
+        let ui = self
+            .functions
+            .get(widget.func())
+            .and_then(|function| function.descriptor.ui.as_ref());
+        if widget.kind() == WidgetKind::List {
+            for name in widget.columns_value() {
+                if !ui.is_some_and(|ui| ui.columns.iter().any(|column| column.key == *name)) {
+                    faults.push(format!("shows {name}, which is not a column of the list"));
+                }
+            }
+            if let Some(action) = widget.row_action_value()
+                && !ui.is_some_and(|ui| ui.row_actions.iter().any(|id| id == action))
+            {
+                faults.push(format!(
+                    "offers {action}, which is not a row action of the list"
+                ));
+            }
+        } else {
+            if !widget.columns_value().is_empty() {
+                faults.push("names columns, which only a list takes".to_owned());
+            }
+            if widget.row_action_value().is_some() {
+                faults.push("names a row action, which only a list takes".to_owned());
+            }
+        }
+        if widget.stacked_value() && widget.kind() != WidgetKind::Props {
+            faults.push("is stacked, which only a props card can be".to_owned());
+        }
+        faults
+    }
+
     fn references(&mut self) {
         let mut problems = Vec::new();
         for function in self.functions.values() {
@@ -1435,6 +1474,13 @@ impl Freezer {
             }
             for fault in self.query_faults(widget) {
                 problems.push(FreezeProblem::WidgetQuery {
+                    widget: name,
+                    function: widget.func().to_owned(),
+                    problem: fault,
+                });
+            }
+            for fault in self.layout_faults(widget) {
+                problems.push(FreezeProblem::WidgetLayout {
                     widget: name,
                     function: widget.func().to_owned(),
                     problem: fault,

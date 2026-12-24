@@ -301,6 +301,44 @@ fn tiles_init(r: &mut Registrar) -> Result<()> {
     Ok(())
 }
 
+static ORDERED: ModuleDef = ModuleDef {
+    id: "ordered",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: ordered_init,
+};
+
+fn ordered_init(r: &mut Registrar) -> Result<()> {
+    for name in ["late", "early", "first", "second"] {
+        r.function(
+            function::<Value, Value>(&format!("ordered.{name}"))
+                .kind(Kind::Get)
+                .level(Level::User)
+                .unowned()
+                .handler(|_: Call<Value>| async { Ok(json!({})) }),
+        );
+    }
+    r.contribute(DashboardWidget::props("ordered.late").order(5).aside())
+        .contribute(DashboardWidget::props("ordered.early").order(-1).stacked())
+        .contribute(DashboardWidget::props("ordered.first"))
+        .contribute(DashboardWidget::props("ordered.second"))
+        .contribute(DashboardShortcut::new("ordered.late", "ordered.late", "plus").order(2))
+        .contribute(DashboardShortcut::new(
+            "ordered.first",
+            "ordered.first",
+            "plus",
+        ))
+        .contribute(DashboardShortcut::new(
+            "ordered.second",
+            "ordered.second",
+            "plus",
+        ))
+        .contribute::<Arc<dyn Authenticator>>(Arc::new(TestAuthenticator));
+    Ok(())
+}
+
 static BADTILES: ModuleDef = ModuleDef {
     id: "badtiles",
     version: "0.1.0",
@@ -357,7 +395,13 @@ fn badtiles_init(r: &mut Registrar) -> Result<()> {
         std::time::Duration::from_secs(60),
         |_| async { Ok(0.0) },
     ))
-    .contribute(DashboardWidget::list("badtiles.list", 5).filter("nonesuch", "x"))
+    .contribute(
+        DashboardWidget::list("badtiles.list", 5)
+            .filter("nonesuch", "x")
+            .columns(["title", "gone"])
+            .row_action("open")
+            .stacked(),
+    )
     .contribute(
         DashboardWidget::chart("badtiles.chart")
             .series("badtiles.load", "badtiles.load")
@@ -367,7 +411,9 @@ fn badtiles_init(r: &mut Registrar) -> Result<()> {
     .contribute(
         DashboardWidget::props("badtiles.props")
             .filter("title", "x")
-            .screen("badtiles.nowhere"),
+            .screen("badtiles.nowhere")
+            .columns(["title"])
+            .row_action("open"),
     )
     .contribute(DashboardShortcut::new(
         "badtiles.gone",
@@ -1140,12 +1186,15 @@ async fn dashboard_widgets_and_problem_counts_come_from_the_contributions_and_st
         hidden: false,
         screen: None,
         headerless: false,
+        aside: false,
+        stacked: false,
+        columns: Vec::new(),
+        row_action: None,
         collapsed: false,
     };
     assert_eq!(
         admin.dashboard,
         [
-            accounts.clone(),
             BootWidget {
                 kind: WidgetKind::List,
                 func: "rail.problem.list".into(),
@@ -1155,8 +1204,13 @@ async fn dashboard_widgets_and_problem_counts_come_from_the_contributions_and_st
                 hidden: false,
                 screen: None,
                 headerless: false,
+                aside: false,
+                stacked: false,
+                columns: Vec::new(),
+                row_action: None,
                 collapsed: false,
-            }
+            },
+            accounts.clone(),
         ]
     );
     assert_eq!(
@@ -1176,8 +1230,8 @@ async fn dashboard_widgets_and_problem_counts_come_from_the_contributions_and_st
     assert_eq!(
         wire.body["dashboard"],
         json!([
-            { "kind": "stat", "func": "keel.widget.accounts" },
-            { "kind": "list", "func": "rail.problem.list", "limit": 5 }
+            { "kind": "list", "func": "rail.problem.list", "limit": 5 },
+            { "kind": "stat", "func": "keel.widget.accounts" }
         ])
     );
     assert_eq!(wire.body["problems"], json!({ "open": 1, "critical": 0 }));
@@ -1196,13 +1250,19 @@ async fn dashboard_widgets_and_problem_counts_come_from_the_contributions_and_st
     assert_eq!(
         funcs,
         [
-            "keel.widget.accounts",
             "rail.problem.list",
-            "rail.problem.count"
+            "rail.problem.count",
+            "keel.widget.accounts"
         ]
     );
-    assert_eq!(over_socket.dashboard[..2], admin.dashboard[..]);
-    assert_eq!(over_socket.dashboard[2].kind, WidgetKind::Stat);
+    let shared: Vec<BootWidget> = over_socket
+        .dashboard
+        .iter()
+        .filter(|widget| widget.func != "rail.problem.count")
+        .cloned()
+        .collect();
+    assert_eq!(shared, admin.dashboard);
+    assert_eq!(over_socket.dashboard[1].kind, WidgetKind::Stat);
     assert_eq!(over_socket.problems, admin.problems);
     bench.finish().await;
     let bare = start(Composition::new().module(&GATE)).await;
@@ -1299,6 +1359,39 @@ async fn the_boot_carries_a_shortcut_only_for_a_principal_who_may_call_its_scree
 }
 
 #[tokio::test]
+async fn widgets_and_shortcuts_come_by_their_order_then_by_registration_and_carry_their_layout() {
+    let bench = start(Composition::new().module(&ORDERED)).await;
+    let boot = bench
+        .boot(Some(&format!("admin:{}", Id::ROOT_ACCOUNT)))
+        .await;
+    let ordered: Vec<&str> = boot
+        .dashboard
+        .iter()
+        .filter(|widget| widget.func.starts_with("ordered."))
+        .map(|widget| widget.func.as_str())
+        .collect();
+    assert_eq!(
+        ordered,
+        [
+            "ordered.early",
+            "ordered.first",
+            "ordered.second",
+            "ordered.late"
+        ]
+    );
+    let by = |func: &str| boot.dashboard.iter().find(|widget| widget.func == func);
+    assert!(by("ordered.late").is_some_and(|widget| widget.aside && !widget.stacked));
+    assert!(by("ordered.early").is_some_and(|widget| widget.stacked && !widget.aside));
+    let tiles: Vec<&str> = boot
+        .shortcuts
+        .iter()
+        .map(|shortcut| shortcut.screen.as_str())
+        .collect();
+    assert_eq!(tiles, ["ordered.first", "ordered.second", "ordered.late"]);
+    bench.finish().await;
+}
+
+#[tokio::test]
 async fn a_widget_query_or_a_shortcut_the_registry_cannot_back_fails_the_freeze() {
     let database = TestDatabase::create().await;
     let storage = database.storage().await;
@@ -1307,7 +1400,7 @@ async fn a_widget_query_or_a_shortcut_the_registry_cannot_back_fails_the_freeze(
         .expect_err("a query or a shortcut against nothing fails the freeze");
     assert_eq!(
         error.to_string(),
-        "the registries cannot be frozen:\n  - function badtiles.usage: result field memory names gone in x-ui.meter, which is not a field of the result\n  - function badtiles.usage: result field memory names disk_share in x-ui.badge, which is not a string\n  - a list dashboard widget points at badtiles.list and its query filters on nonesuch, which is not a column of the list\n  - a chart dashboard widget points at badtiles.chart and its query plots badtiles.load twice\n  - a chart dashboard widget points at badtiles.chart and its query plots nobody.collects, which no module collects\n  - a props dashboard widget over badtiles.props opens badtiles.nowhere, which is not registered\n  - a props dashboard widget points at badtiles.props and its query is set on a widget that takes none\n  - the dashboard shortcut badtiles.gone points at a screen that is not registered\n  - the dashboard shortcut badtiles.list names the icon flask, which is outside the phoenix icon set\n  - the dashboard shortcut badtiles.list is already on the home page\n  - the dashboard shortcut badtiles.props takes its badge from badtiles.list, which is not a get function"
+        "the registries cannot be frozen:\n  - function badtiles.usage: result field memory names gone in x-ui.meter, which is not a field of the result\n  - function badtiles.usage: result field memory names disk_share in x-ui.badge, which is not a string\n  - a list dashboard widget points at badtiles.list and its query filters on nonesuch, which is not a column of the list\n  - a list dashboard widget points at badtiles.list and its layout shows gone, which is not a column of the list\n  - a list dashboard widget points at badtiles.list and its layout offers open, which is not a row action of the list\n  - a list dashboard widget points at badtiles.list and its layout is stacked, which only a props card can be\n  - a chart dashboard widget points at badtiles.chart and its query plots badtiles.load twice\n  - a chart dashboard widget points at badtiles.chart and its query plots nobody.collects, which no module collects\n  - a props dashboard widget over badtiles.props opens badtiles.nowhere, which is not registered\n  - a props dashboard widget points at badtiles.props and its query is set on a widget that takes none\n  - a props dashboard widget points at badtiles.props and its layout names columns, which only a list takes\n  - a props dashboard widget points at badtiles.props and its layout names a row action, which only a list takes\n  - the dashboard shortcut badtiles.gone points at a screen that is not registered\n  - the dashboard shortcut badtiles.list names the icon flask, which is outside the phoenix icon set\n  - the dashboard shortcut badtiles.list is already on the home page\n  - the dashboard shortcut badtiles.props takes its badge from badtiles.list, which is not a get function"
     );
     storage.close().await.expect("the pool closes");
     database.finish().await;

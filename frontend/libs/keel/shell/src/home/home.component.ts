@@ -8,8 +8,10 @@ import {
   signal,
   viewChildren,
 } from '@angular/core';
+import { BreakpointObserver } from '@angular/cdk/layout';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
-import { KeelBoot, KeelI18n } from '@globalart/keel/client';
+import { KeelBoot, KeelI18n, PROBLEM_LIST } from '@globalart/keel/client';
 import type { BootShortcut, BootWidget, CallError } from '@globalart/keel/meta';
 import { lookup } from '@globalart/keel/meta';
 import { RETRY_KEY, SCREEN_PATH, describeError, objectRows } from '@globalart/keel/renderer';
@@ -23,8 +25,10 @@ import {
 } from '@globalart/phoenix-ui';
 import { KeelNotFoundComponent } from '../not-found';
 import { plainClick } from '../layout/layout.component';
+import { map } from 'rxjs';
 import { DEFAULT_RANGE, type ChartRange, type ChartReading } from './chart';
 import { KeelHomeChartComponent } from './chart.component';
+import { FLOW, columnsOf, type CardColumn } from './columns';
 import { KeelDashboard, type StatReading, type WidgetBody, type WidgetState } from './dashboard';
 import {
   refreshOf,
@@ -54,6 +58,7 @@ const CHART_SKELETON_HEIGHT = 217;
 const LIST_HEAD_HEIGHT = 32;
 const LIST_ROW_HEIGHT = 36;
 export const HOME_COLUMNS = 2;
+const NARROW_QUERY = '(max-width: 959px)';
 
 export { DEFAULT_WIDGET_LIMIT, limitOf };
 
@@ -116,75 +121,82 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
         </div>
       }
       @if (cards().length > 0) {
-        <phx-widget-grid
-          class="cards"
-          [columns]="columns"
-          [order]="order()"
-          (reorder)="reorder($event)"
-        >
-          @for (widget of cards(); track widget.func) {
-            @let state = stateOf(widget);
-            @let failure = failureOf(widget, state);
-            <phx-widget-card
-              [id]="widget.func"
-              [title]="titleOf(state)"
-              collapsible
-              [collapsed]="widget.collapsed === true"
-              (collapsedChange)="collapse(widget, $event)"
-              [loading]="busy().has(widget.func)"
-              [error]="failure"
-              [refreshable]="failure !== null"
-              [retryLabel]="retryLabel()"
-              [dragLabel]="dragLabel()"
-              [attr.data-widget-func]="widget.func"
-              [attr.data-widget-kind]="widget.kind"
-              (refresh)="retry(widget)"
+        <div class="board" [class.board_split]="columnList().length > 1">
+          @for (column of columnList(); track column.id) {
+            <phx-widget-grid
+              class="cards"
+              [class.cards_flow]="column.id === flow"
+              [attr.data-column]="column.id"
+              [columns]="column.id === flow ? columns : 1"
+              [order]="orderOf(column)"
+              (reorder)="reorder($event)"
             >
-              @if (state.phase === 'ready') {
-                @switch (state.body.kind) {
-                  @case ('props') {
-                    <keel-home-props
-                      [descriptor]="state.descriptor"
-                      [data]="propsOf(state.body)"
-                      (done)="reload(widget)"
-                    />
-                  }
-                  @case ('list') {
-                    <keel-home-list
-                      [descriptor]="state.descriptor"
-                      [widget]="widget"
-                      (failure)="listFailed(widget, $event)"
-                    />
-                  }
-                  @case ('chart') {
-                    @if (chartOf(state.body); as chart) {
-                      @defer (on immediate) {
-                        <keel-home-chart
-                          [chart]="chart"
-                          [locale]="locale()"
-                          (rangeChange)="pickRange(widget, $event)"
+              @for (widget of column.cards; track widget.func) {
+                @let state = stateOf(widget);
+                @let failure = failureOf(widget, state);
+                <phx-widget-card
+                  [id]="widget.func"
+                  [title]="titleOf(state)"
+                  collapsible
+                  [collapsed]="widget.collapsed === true"
+                  (collapsedChange)="collapse(widget, $event)"
+                  [loading]="busy().has(widget.func)"
+                  [error]="failure"
+                  [refreshable]="failure !== null"
+                  [retryLabel]="retryLabel()"
+                  [dragLabel]="dragLabel()"
+                  [attr.data-widget-func]="widget.func"
+                  [attr.data-widget-kind]="widget.kind"
+                  (refresh)="retry(widget)"
+                >
+                  @if (state.phase === 'ready') {
+                    @switch (state.body.kind) {
+                      @case ('props') {
+                        <keel-home-props
+                          [descriptor]="state.descriptor"
+                          [data]="propsOf(state.body)"
+                          [stacked]="widget.stacked === true"
+                          (done)="reload(widget)"
                         />
                       }
+                      @case ('list') {
+                        <keel-home-list
+                          [descriptor]="state.descriptor"
+                          [widget]="widget"
+                          (failure)="listFailed(widget, $event)"
+                        />
+                      }
+                      @case ('chart') {
+                        @if (chartOf(state.body); as chart) {
+                          @defer (on immediate) {
+                            <keel-home-chart
+                              [chart]="chart"
+                              [locale]="locale()"
+                              (rangeChange)="pickRange(widget, $event)"
+                            />
+                          }
+                        }
+                      }
                     }
+                  } @else if (state.phase === 'loading') {
+                    <phx-skeleton [height]="skeletonHeight(widget)" />
                   }
-                }
-              } @else if (state.phase === 'loading') {
-                <phx-skeleton [height]="skeletonHeight(widget)" />
+                  @if (state.phase === 'ready' && opensScreen(widget)) {
+                    <a
+                      phxWidgetFooter
+                      phxTextButton="link"
+                      class="open"
+                      [href]="urlOf(widget)"
+                      (click)="open($event, widget)"
+                    >
+                      {{ openLabel(state) }}
+                    </a>
+                  }
+                </phx-widget-card>
               }
-              @if (state.phase === 'ready' && opensScreen(widget)) {
-                <a
-                  phxWidgetFooter
-                  phxTextButton="link"
-                  class="open"
-                  [href]="urlOf(widget)"
-                  (click)="open($event, widget)"
-                >
-                  {{ openLabel(state) }}
-                </a>
-              }
-            </phx-widget-card>
+            </phx-widget-grid>
           }
-        </phx-widget-grid>
+        </div>
       } @else if (stats().length === 0 && widgets().length > 0) {
         <p class="empty" data-empty="cards">{{ emptyLabel() }}</p>
       }
@@ -207,7 +219,20 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 12px;
     }
+    .board {
+      display: block;
+    }
+    .board_split {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      align-items: start;
+    }
     .cards {
+      gap: 12px;
+      min-width: 0;
+    }
+    .cards_flow {
       display: block;
       column-count: 2;
       column-gap: 12px;
@@ -216,9 +241,11 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
       opacity: 1;
     }
     .cards > phx-widget-card {
-      margin-bottom: 12px;
       padding: 6px 16px 0;
       break-inside: avoid;
+    }
+    .cards_flow > phx-widget-card {
+      margin-bottom: 12px;
     }
     .cards ::ng-deep phx-widget-card > .header {
       min-height: 44px;
@@ -238,8 +265,11 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
       .stats {
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
-      .cards {
+      .cards_flow {
         column-count: 1;
+      }
+      .board_split {
+        grid-template-columns: minmax(0, 1fr);
       }
     }
   `,
@@ -258,6 +288,7 @@ export class KeelHomeComponent {
   private readonly zone = inject(NgZone);
 
   protected readonly columns = HOME_COLUMNS;
+  protected readonly flow = FLOW;
   readonly widgets = signal<readonly BootWidget[]>(this.boot.payload()?.dashboard ?? []);
   readonly tiles = signal<readonly BootShortcut[]>(this.boot.payload()?.shortcuts ?? []);
   readonly refresh = signal(refreshOf(this.boot.payload()?.dashboard_refresh));
@@ -278,6 +309,18 @@ export class KeelHomeComponent {
     this.visible().filter((widget) => widget.kind !== 'stat' && !this.vacant(widget)),
   );
   protected readonly order = computed(() => this.cards().map((widget) => widget.func));
+  private readonly narrow = toSignal(
+    inject(BreakpointObserver)
+      .observe(NARROW_QUERY)
+      .pipe(map((state) => state.matches)),
+    { initialValue: false },
+  );
+  protected readonly columnList = computed<CardColumn[]>(() =>
+    columnsOf(this.cards(), { narrow: this.narrow(), first: this.firstCard() }),
+  );
+  private readonly firstCard = computed(() =>
+    (this.boot.payload()?.problems?.open ?? 0) > 0 ? PROBLEM_LIST : null,
+  );
   protected readonly shownTiles = computed(() =>
     this.tiles().filter((tile) => tile.hidden !== true),
   );
@@ -325,6 +368,10 @@ export class KeelHomeComponent {
     }
     const rows = objectRows(state.descriptor, state.body.data);
     return rows.length > 0 && rows.every((row) => row.value.kind === 'empty');
+  }
+
+  protected orderOf(column: CardColumn): string[] {
+    return column.cards.map((widget) => widget.func);
   }
 
   protected stateOf(widget: BootWidget): WidgetState {

@@ -67,6 +67,12 @@ const TOGGLE_WIDTH = 36;
 const SAMPLE_MONTHS = 12;
 const CYRILLIC = /\p{Script=Cyrillic}/u;
 
+export const SHORT_MOMENT_FORMAT: Intl.DateTimeFormatOptions = {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+};
 export const DAY_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: 'medium' };
 export const MOMENT_FORMAT: Intl.DateTimeFormatOptions = {
   dateStyle: 'medium',
@@ -146,7 +152,10 @@ export function toColumn(
       break;
     case 'datetime':
       mapped.locale = scope.locale;
-      mapped.dateFormat = { ...MOMENT_FORMAT, timeZone: usableZone(scope.zone) };
+      mapped.dateFormat = {
+        ...(scope.dense === true ? SHORT_MOMENT_FORMAT : MOMENT_FORMAT),
+        timeZone: usableZone(scope.zone),
+      };
       break;
     case 'text':
     case 'link':
@@ -238,7 +247,10 @@ function contentWidthOf(descriptor: Descriptor, column: Column, scope: ColumnSco
     case 'date':
       return sampleWidthOf(scope.locale, DAY_FORMAT) + editing;
     case 'datetime':
-      return sampleWidthOf(scope.locale, MOMENT_FORMAT) + editing;
+      return (
+        sampleWidthOf(scope.locale, scope.dense === true ? SHORT_MOMENT_FORMAT : MOMENT_FORMAT) +
+        editing
+      );
     case 'status':
       return statusWidthOf(descriptor, column, scope.messages) + editing;
     case 'number':

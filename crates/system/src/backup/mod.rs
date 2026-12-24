@@ -33,6 +33,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(list::list())
         .function(create::create())
         .function(restore::restore())
+        .contribute(DashboardShortcut::new(CREATE, "backup.shortcut.create", "save").order(50))
         .menu(
             MenuNode::new(MENU_PATH, LIST)
                 .icon(MENU_ICON)

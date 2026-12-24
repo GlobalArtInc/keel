@@ -145,21 +145,6 @@ info:
         "type": "text"
       },
       {
-        "key": "ip",
-        "type": "text",
-        "sortable": true,
-        "primary": true
-      },
-      {
-        "key": "createdAt",
-        "type": "datetime",
-        "sortable": true
-      },
-      {
-        "key": "current",
-        "type": "boolean"
-      },
-      {
         "key": "kind",
         "type": "text",
         "sortable": true,
@@ -169,6 +154,16 @@ info:
             "su"
           ]
         }
+      },
+      {
+        "key": "current",
+        "type": "boolean"
+      },
+      {
+        "key": "ip",
+        "type": "text",
+        "sortable": true,
+        "primary": true
       },
       {
         "key": "userAgent",
@@ -181,6 +176,11 @@ info:
       },
       {
         "key": "revokedAt",
+        "type": "datetime",
+        "sortable": true
+      },
+      {
+        "key": "createdAt",
         "type": "datetime",
         "sortable": true
       },
@@ -202,17 +202,7 @@ info:
         "params": {
           "id": "$id"
         },
-        "confirm": true,
-        "hidden_if": {
-          "or": [
-            {
-              "truthy": "current"
-            },
-            {
-              "truthy": "revokedAt"
-            }
-          ]
-        }
+        "confirm": true
       }
     ],
     "row_actions": [
