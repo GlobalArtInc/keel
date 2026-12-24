@@ -240,6 +240,56 @@ async fn note_saved_names_the_notes_account_as_its_subject() {
 }
 
 #[tokio::test]
+async fn note_digest_takes_the_named_notes_of_the_caller_and_note_tag_count_counts_their_tags() {
+    let harness = crate::demo().boot().await;
+    let none = harness.call(Who::A1, "note.tag.count", json!({})).await;
+    assert_eq!(none.data().expect("a count")["count"], 0);
+    let mut ids = Vec::new();
+    for (title, tags) in [("beta", ["x", "y"]), ("alpha", ["y", "y"])] {
+        let note = json!({ "title": title, "tags": tags });
+        ids.push(id_of(&harness.call(Who::A1, "note.edit", note).await));
+    }
+    let two = harness.call(Who::A1, "note.tag.count", json!({})).await;
+    assert_eq!(two.data().expect("a count")["count"], 2);
+    let elsewhere = harness.call(Who::A2, "note.tag.count", json!({})).await;
+    assert_eq!(elsewhere.data().expect("a count")["count"], 0);
+
+    let digest = json!({ "ids": ids, "title": "both" });
+    let refused = harness.call(Who::A2, "note.digest", digest.clone()).await;
+    assert_eq!(
+        refused.error().expect("foreign notes").code,
+        ErrorCode::NotFound
+    );
+    let foreign = json!({ "title": "theirs" });
+    let foreign = id_of(&harness.call(Who::A2, "note.edit", foreign).await);
+    let written = |page: Value| page["total"].clone();
+    let before = harness.call(Who::A1, "note.list", json!({})).await;
+    let mixed = json!({ "ids": [&ids[0], &foreign], "title": "mixed" });
+    let refused = harness.call(Who::A1, "note.digest", mixed).await;
+    assert_eq!(
+        refused.error().expect("one foreign note").code,
+        ErrorCode::NotFound
+    );
+    let after = harness.call(Who::A1, "note.list", json!({})).await;
+    assert_eq!(
+        written(after.data().expect("a page").clone()),
+        written(before.data().expect("a page").clone())
+    );
+    let many = json!({ "ids": vec![&ids[0]; 501], "title": "many" });
+    let refused = harness.call(Who::A1, "note.digest", many).await;
+    assert_eq!(
+        refused.error().expect("too many notes").code,
+        ErrorCode::Validation
+    );
+    let repeated = json!({ "ids": [&ids[0], &ids[1], &ids[0]], "title": "repeated" });
+    let saved = harness.call(Who::A1, "note.digest", repeated).await;
+    assert_eq!(saved.data().expect("a note")["body"], "alpha\nbeta");
+    let saved = harness.call(Who::A1, "note.digest", digest).await;
+    assert_eq!(saved.data().expect("a note")["body"], "alpha\nbeta");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn note_list_searches_and_sorts_and_note_delete_removes_a_batch_unless_a_note_is_locked() {
     let harness = crate::demo().boot().await;
     let alpha = create(&harness, Who::A1, "alpha").await;
@@ -566,6 +616,7 @@ async fn the_note_descriptors_match_their_snapshots_per_level() {
         } else {
             &[
                 "note.delete",
+                "note.digest",
                 "note.edit",
                 "note.export",
                 "note.get",
@@ -576,6 +627,7 @@ async fn the_note_descriptors_match_their_snapshots_per_level() {
                 "note.report.series",
                 "note.report.tags",
                 "note.summary",
+                "note.tag.count",
                 "note.tag.list",
             ]
         };

@@ -185,6 +185,7 @@ export interface Action {
   hidden_if?: Expr | null;
   formats?: ExportFormat[];
   disabled?: string | null;
+  count_from?: string | null;
 }
 export interface ConfirmDetails {
   destructive?: boolean;

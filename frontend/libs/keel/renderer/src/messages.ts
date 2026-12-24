@@ -20,6 +20,7 @@ export const FORBIDDEN_TITLE_KEY = 'keel.screen.forbidden';
 export const TARGET_KEY = 'keel.error.target';
 export const VIEW_MISSING_KEY = 'keel.view.missing';
 export const SCREEN_UNSUPPORTED_KEY = 'keel.screen.unsupported';
+export const NOTHING_SELECTED_KEY = 'keel.screen.nothingSelected';
 export const CONFIRM_ONE_KEY = 'keel.confirm.one';
 export const CONFIRM_MANY_KEY = 'keel.confirm.many';
 export const CONFIRM_COUNT_KEY = 'keel.confirm.count';

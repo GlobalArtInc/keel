@@ -143,6 +143,12 @@
             "string",
             "null"
           ]
+        },
+        "count_from": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

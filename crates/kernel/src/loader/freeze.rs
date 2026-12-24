@@ -11,12 +11,15 @@ use keel_sdk::system::{
     Features, Installation, LanguageSource, LicenseKey, LimitSource, LiveEvents, OutboxSubscriber,
     ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher, TaskRunner, Texts,
 };
+use keel_sdk::ui::SELECTED_TOKEN;
 use keel_sdk::{
     BackupSource, ConfigSection, ConfigTemplate, DashboardShortcut, DashboardWidget, FunctionDef,
     MenuNode, MenuSection, ProductManifest, SettingsSource, StatCollector,
 };
 use keel_types::descriptor::{Control, KeelAttrs, UiAttrs, X_KEEL, X_UI};
-use keel_types::ui::{ActionRole, ColumnFilter, Confirm, ConfirmInput, ScreenResult, ScreenUi};
+use keel_types::ui::{
+    ActionRole, ColumnFilter, Confirm, ConfirmInput, Layout, ScreenResult, ScreenUi,
+};
 use keel_types::{Access, Descriptor, Idempotency, Kind, Level, Mode, Platform, WidgetKind};
 use schemars::Schema;
 use serde_json::Value;
@@ -487,6 +490,25 @@ pub enum FreezeProblem {
         function: String,
         screen: String,
     },
+    #[error("function {function}: action {action} passes $selected, but {problem}")]
+    SelectedRows {
+        function: String,
+        action: String,
+        problem: String,
+    },
+    #[error("function {function}: action {action} shows a number, but {problem}")]
+    ActionCountPlace {
+        function: String,
+        action: String,
+        problem: &'static str,
+    },
+    #[error("function {function}: action {action} counts from {count_from}, which {problem}")]
+    ActionCount {
+        function: String,
+        action: String,
+        count_from: String,
+        problem: &'static str,
+    },
     #[error("the dashboard shortcut {screen} takes its badge from {badge}, which {problem}")]
     ShortcutBadge {
         screen: String,
@@ -639,6 +661,26 @@ fn is_string(schema: &Value, defs: Option<&Value>, depth: usize) -> bool {
                 live.peek().is_some() && live.all(|branch| is_string(branch, defs, depth + 1))
             })
     })
+}
+
+fn is_strings(schema: &Value, defs: Option<&Value>) -> bool {
+    let Some(array) = dereferenced(schema, defs) else {
+        return false;
+    };
+    let listed = match array.get("type") {
+        Some(Value::String(kind)) => kind == "array",
+        Some(Value::Array(kinds)) => {
+            kinds.iter().any(|kind| kind.as_str() == Some("array"))
+                && kinds
+                    .iter()
+                    .all(|kind| matches!(kind.as_str(), Some("array" | "null")))
+        }
+        _ => false,
+    };
+    listed
+        && array
+            .get("items")
+            .is_some_and(|items| is_string(items, defs, 0))
 }
 
 fn is_plain_name(name: &str) -> bool {
@@ -1442,6 +1484,7 @@ impl Freezer {
                 function: function.name(),
                 known: &self.known,
                 functions: &self.functions,
+                views: &self.views,
                 permissions: &self.permissions,
                 icons: &self.icons,
                 problems: &mut problems,
@@ -1797,6 +1840,7 @@ struct References<'a> {
     function: &'a str,
     known: &'a BTreeMap<String, Kind>,
     functions: &'a BTreeMap<String, Function>,
+    views: &'a BTreeMap<String, View>,
     permissions: &'a BTreeMap<String, PermissionDef>,
     icons: &'a IconSet,
     problems: &'a mut Vec<FreezeProblem>,
@@ -1814,6 +1858,8 @@ impl References<'_> {
         }
         if let Some(ui) = &descriptor.ui {
             self.screen(ui);
+            self.selected_rows(descriptor, ui);
+            self.action_counts(descriptor, ui);
             self.read_key(descriptor, ui);
             self.multi(descriptor, ui);
             self.layout(descriptor.kind, ui);
@@ -2436,6 +2482,135 @@ impl References<'_> {
         }
         for action in &ui.row_actions {
             self.action("ui.row_actions", action, &actions);
+        }
+    }
+
+    fn selected_rows(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
+        for action in &ui.actions {
+            let passed: Vec<&str> = action.params.values().filter_map(Value::as_str).collect();
+            if !passed.contains(&SELECTED_TOKEN) {
+                continue;
+            }
+            let fields: Vec<&str> = action
+                .params
+                .iter()
+                .filter(|(_, value)| value.as_str() == Some(SELECTED_TOKEN))
+                .map(|(name, _)| name.as_str())
+                .collect();
+            let mut problems = Vec::new();
+            match list_problem(descriptor.kind, ui) {
+                Some(problem) => problems.push(problem.to_owned()),
+                None if descriptor.key.is_none() => problems.push("the list has no key".to_owned()),
+                None => {}
+            }
+            match &action.screen {
+                Some(screen) if action.role == ActionRole::Button => {
+                    problems.extend(self.receiver_problems(screen, &fields));
+                }
+                _ => problems.push("it is not a button that opens a screen".to_owned()),
+            }
+            if ui.row_actions.contains(&action.id) || action.default {
+                problems.push("it is an action of a row".to_owned());
+            }
+            problems.extend(
+                passed
+                    .iter()
+                    .filter(|value| {
+                        value.starts_with('$')
+                            && **value != SELECTED_TOKEN
+                            && !value.starts_with("$screen.params.")
+                    })
+                    .map(|value| format!("it also passes {value} of a row")),
+            );
+            for problem in problems {
+                self.problems.push(FreezeProblem::SelectedRows {
+                    function: self.function.to_owned(),
+                    action: action.id.clone(),
+                    problem,
+                });
+            }
+        }
+    }
+
+    fn receiver_problems(&self, screen: &str, fields: &[&str]) -> Vec<String> {
+        if self.views.contains_key(screen) {
+            return vec![format!("{screen} is a view of its own")];
+        }
+        let Some(target) = self.functions.get(screen) else {
+            return Vec::new();
+        };
+        let descriptor = &target.descriptor;
+        if !matches!(descriptor.kind, Kind::Form | Kind::Upload | Kind::Wizard) {
+            return vec![format!("{screen} is not a form, an upload or a wizard")];
+        }
+        let Some(ui) = &descriptor.ui else {
+            return vec![format!("{screen} has no screen description")];
+        };
+        let schema = descriptor.params.as_object();
+        let properties = schema
+            .and_then(|schema| schema.get("properties"))
+            .and_then(Value::as_object);
+        let defs = schema.and_then(|schema| schema.get("$defs"));
+        fields
+            .iter()
+            .filter_map(|field| {
+                let Some(property) = properties.and_then(|properties| properties.get(*field))
+                else {
+                    return Some(format!("{screen} declares no parameter {field}"));
+                };
+                let placed = ui.pages.is_empty()
+                    || ui
+                        .pages
+                        .iter()
+                        .any(|page| page.fields.iter().any(|name| name == field));
+                if descriptor.key.as_deref() == Some(*field) {
+                    Some(format!("{field} is the key of {screen}"))
+                } else if !is_strings(property, defs) {
+                    Some(format!(
+                        "the parameter {field} of {screen} is not an array of strings"
+                    ))
+                } else if !placed {
+                    Some(format!("no page of {screen} shows {field}"))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    fn action_counts(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
+        for action in &ui.actions {
+            let Some(count_from) = &action.count_from else {
+                continue;
+            };
+            let toolbar_button = matches!(action.role, ActionRole::New | ActionRole::Button)
+                && !ui.row_actions.contains(&action.id);
+            let place = list_problem(descriptor.kind, ui)
+                .or((!toolbar_button).then_some("it is not a button of the toolbar"));
+            if let Some(problem) = place {
+                self.problems.push(FreezeProblem::ActionCountPlace {
+                    function: self.function.to_owned(),
+                    action: action.id.clone(),
+                    problem,
+                });
+            }
+            let problem = match self.functions.get(count_from) {
+                None => Some("is not registered"),
+                Some(found) if found.def().is_internal() => Some("is internal"),
+                Some(found) if found.descriptor.kind != Kind::Get => Some("is not a get function"),
+                Some(found) if takes_parameters(&found.descriptor.params) => {
+                    Some("takes parameters")
+                }
+                Some(_) => None,
+            };
+            if let Some(problem) = problem {
+                self.problems.push(FreezeProblem::ActionCount {
+                    function: self.function.to_owned(),
+                    action: action.id.clone(),
+                    count_from: count_from.clone(),
+                    problem,
+                });
+            }
         }
     }
 
@@ -4905,6 +5080,291 @@ mod tests {
         );
     }
 
+    fn picking_list(name: &str, key: bool, ui: List) -> FunctionDef {
+        let list = function::<ListQuery, Page<Item>>(name)
+            .kind(Kind::List)
+            .unowned()
+            .ui(ui);
+        let list = if key { list.key("id") } else { list };
+        list.handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+    }
+
+    fn picking_screen() -> List {
+        List::new("picking.item.title").column(Column::new("title", ColumnType::Text))
+    }
+
+    fn take(params: &[(&'static str, &'static str)]) -> Action {
+        take_on("picking.item.take", params)
+    }
+
+    fn take_on(screen: &str, params: &[(&'static str, &'static str)]) -> Action {
+        Action::new("take", ActionRole::Button)
+            .screen(screen)
+            .params(params.iter().copied())
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Chosen {
+        id: String,
+        names: Vec<String>,
+        more: Option<Vec<Id>>,
+        title: String,
+        counts: Vec<u32>,
+    }
+
+    fn chosen(name: &str, kind: Kind, ui: Option<Form>) -> FunctionDef {
+        let target = function::<Chosen, Nothing>(name)
+            .kind(kind)
+            .key("id")
+            .unowned();
+        let target = match ui {
+            Some(ui) => target.ui(ui),
+            None => target,
+        };
+        target.handler(|_: Call<Chosen>| async { Ok(Nothing {}) })
+    }
+
+    fn picking_init(r: &mut Registrar) -> Result<()> {
+        let names = [("names", "$selected")];
+        let title = "picking.item.title";
+        r.view("picking.board", ViewSpec::new(Level::Admin))
+            .function(chosen(
+                "picking.item.take",
+                Kind::Form,
+                Some(Form::new(title)),
+            ))
+            .function(chosen(
+                "picking.item.stepped",
+                Kind::Wizard,
+                Some(Form::new(title).page("main", ["names"])),
+            ))
+            .function(chosen(
+                "picking.item.paged",
+                Kind::Form,
+                Some(Form::new(title).page("main", ["title"])),
+            ))
+            .function(chosen("picking.item.bare", Kind::Form, None))
+            .function(get("picking.item.total"))
+            .function(picking_list(
+                "picking.item.fine",
+                true,
+                picking_screen().action(take(&[
+                    ("names", "$selected"),
+                    ("more", "$selected"),
+                    ("zone", "$screen.params.zone"),
+                    ("mode", "move"),
+                ])),
+            ))
+            .function(picking_list(
+                "picking.item.walked",
+                true,
+                picking_screen().action(take_on("picking.item.stepped", &names)),
+            ))
+            .function(picking_list(
+                "picking.item.inrow",
+                true,
+                picking_screen().action(take(&names)).row_actions(["take"]),
+            ))
+            .function(picking_list(
+                "picking.item.opening",
+                true,
+                picking_screen().action(take(&names).default()),
+            ))
+            .function(picking_list(
+                "picking.item.keyless",
+                false,
+                picking_screen().action(take(&names)),
+            ))
+            .function(picking_list(
+                "picking.item.nested",
+                true,
+                picking_screen().action(take(&names)).tree("title"),
+            ))
+            .function(picking_list(
+                "picking.item.mixed",
+                true,
+                picking_screen().action(take(&[
+                    ("names", "$selected"),
+                    ("one", "$id"),
+                    ("title", "$title"),
+                ])),
+            ))
+            .function(picking_list(
+                "picking.item.viewed",
+                true,
+                picking_screen().action(take_on("picking.board", &names)),
+            ))
+            .function(picking_list(
+                "picking.item.reading",
+                true,
+                picking_screen().action(take_on("picking.item.total", &names)),
+            ))
+            .function(picking_list(
+                "picking.item.blind",
+                true,
+                picking_screen().action(take_on("picking.item.bare", &names)),
+            ))
+            .function(picking_list(
+                "picking.item.offpage",
+                true,
+                picking_screen().action(take_on("picking.item.paged", &names)),
+            ))
+            .function(picking_list(
+                "picking.item.unknown",
+                true,
+                picking_screen().action(take(&[("titles", "$selected")])),
+            ))
+            .function(picking_list(
+                "picking.item.worded",
+                true,
+                picking_screen().action(take(&[("title", "$selected")])),
+            ))
+            .function(picking_list(
+                "picking.item.counted",
+                true,
+                picking_screen().action(take(&[("counts", "$selected")])),
+            ))
+            .function(picking_list(
+                "picking.item.keyed",
+                true,
+                picking_screen().action(take(&[("id", "$selected")])),
+            ))
+            .function(picking_list(
+                "picking.item.running",
+                true,
+                picking_screen().action(
+                    Action::new("take", ActionRole::Group)
+                        .function("picking.item.take")
+                        .params(names),
+                ),
+            ))
+            .function(
+                function::<Nothing, Nothing>("picking.item.card")
+                    .kind(Kind::Get)
+                    .ui(ObjectScreen::new("picking.item.title").action(take(&names)))
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            );
+        Ok(())
+    }
+
+    module!(PICKING, "picking", [], picking_init);
+
+    #[test]
+    fn the_selected_rows_are_passed_by_a_toolbar_button_of_a_keyed_list_alone() {
+        let listed: Vec<String> = problems(&[&PICKING], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("passes $selected"))
+            .map(|problem| problem.replace(": action take passes $selected, but", ":"))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "function picking.item.blind: picking.item.bare has no screen description",
+                "function picking.item.card: the screen is not a list",
+                "function picking.item.counted: the parameter counts of picking.item.take is not an array of strings",
+                "function picking.item.inrow: it is an action of a row",
+                "function picking.item.keyed: id is the key of picking.item.take",
+                "function picking.item.keyless: the list has no key",
+                "function picking.item.mixed: it also passes $id of a row",
+                "function picking.item.mixed: it also passes $title of a row",
+                "function picking.item.nested: the list is a tree",
+                "function picking.item.offpage: no page of picking.item.paged shows names",
+                "function picking.item.opening: it is an action of a row",
+                "function picking.item.reading: picking.item.total is not a form, an upload or a wizard",
+                "function picking.item.running: it is not a button that opens a screen",
+                "function picking.item.unknown: picking.item.take declares no parameter titles",
+                "function picking.item.viewed: picking.board is a view of its own",
+                "function picking.item.worded: the parameter title of picking.item.take is not an array of strings",
+            ]
+        );
+    }
+
+    fn counting(count_from: &str) -> Action {
+        Action::new("open", ActionRole::Button)
+            .screen("tally.item.total")
+            .count_from(count_from)
+    }
+
+    fn counting_init(r: &mut Registrar) -> Result<()> {
+        r.function(get("tally.item.total"))
+            .function(
+                function::<Item, Nothing>("tally.item.one")
+                    .kind(Kind::Get)
+                    .unowned()
+                    .handler(|_: Call<Item>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Nothing, Nothing>("tally.item.hidden")
+                    .kind(Kind::Get)
+                    .unowned()
+                    .internal()
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(picking_list(
+                "tally.item.private",
+                true,
+                picking_screen().action(counting("tally.item.hidden")),
+            ))
+            .function(picking_list(
+                "tally.item.fine",
+                true,
+                picking_screen().action(counting("tally.item.total")),
+            ))
+            .function(picking_list(
+                "tally.item.gone",
+                true,
+                picking_screen().action(counting("tally.item.nothing")),
+            ))
+            .function(picking_list(
+                "tally.item.listed",
+                true,
+                picking_screen().action(counting("tally.item.fine")),
+            ))
+            .function(picking_list(
+                "tally.item.asking",
+                true,
+                picking_screen().action(counting("tally.item.one")),
+            ))
+            .function(picking_list(
+                "tally.item.inrow",
+                true,
+                picking_screen()
+                    .action(counting("tally.item.total"))
+                    .row_actions(["open"]),
+            ))
+            .function(
+                function::<Nothing, Nothing>("tally.item.card")
+                    .kind(Kind::Get)
+                    .ui(ObjectScreen::new("tally.item.title").action(counting("tally.item.total")))
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            );
+        Ok(())
+    }
+
+    module!(TALLY, "tally", [], counting_init);
+
+    #[test]
+    fn a_number_on_a_button_is_read_from_a_get_without_params_on_the_toolbar_of_a_list() {
+        let listed: Vec<String> = problems(&[&TALLY], &[])
+            .into_iter()
+            .filter(|problem| {
+                problem.contains("action open counts from")
+                    || problem.contains("action open shows a number")
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "function tally.item.asking: action open counts from tally.item.one, which takes parameters",
+                "function tally.item.card: action open shows a number, but the screen is not a list",
+                "function tally.item.gone: action open counts from tally.item.nothing, which is not registered",
+                "function tally.item.inrow: action open shows a number, but it is not a button of the toolbar",
+                "function tally.item.listed: action open counts from tally.item.fine, which is not a get function",
+                "function tally.item.private: action open counts from tally.item.hidden, which is internal",
+            ]
+        );
+    }
+
     #[test]
     fn the_upload_attribute_is_dropped_while_the_licence_is_degraded() {
         let frozen = freeze(&[&BASE, &LAPSED], &[&BASE_BUNDLE]).unwrap();
@@ -4935,6 +5395,60 @@ mod tests {
         assert_eq!(
             attrs(Level::Admin),
             json!({ "options": "base.item.options", "upload": "valid.file.put" })
+        );
+    }
+
+    fn badging_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Nothing, Nothing>("badging.item.total")
+                .kind(Kind::Get)
+                .level(Level::Admin)
+                .unowned()
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .function(
+            function::<ListQuery, Page<Item>>("badging.item.list")
+                .kind(Kind::List)
+                .level(Level::User)
+                .unowned()
+                .ui(List::new("badging.item.list.title")
+                    .column(Column::new("title", ColumnType::Text))
+                    .action(
+                        Action::new("open", ActionRole::Button)
+                            .screen("badging.item.list")
+                            .count_from("badging.item.total"),
+                    ))
+                .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
+        )
+        .i18n(
+            "en",
+            r#"{ "badging": { "item": { "list": { "title": "L" }, "column": { "title": "T" }, "action": { "open": "O" } } } }"#,
+        );
+        Ok(())
+    }
+
+    module!(BADGING, "badging", ["base"], badging_init);
+
+    #[test]
+    fn a_caller_who_may_not_call_the_count_function_gets_the_button_without_the_number() {
+        let frozen = freeze(&[&BASE, &BADGING], &[&BASE_BUNDLE]).unwrap();
+        let registry = frozen.registry();
+        let function = registry.function("badging.item.list").unwrap();
+        let buttons = |level: Level| {
+            let principal = someone(level);
+            let descriptor = Projection::new(registry, &principal).project(function);
+            descriptor
+                .ui
+                .unwrap()
+                .actions
+                .into_iter()
+                .map(|action| (action.id, action.count_from))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(buttons(Level::User), [("open".to_owned(), None)]);
+        assert_eq!(
+            buttons(Level::Admin),
+            [("open".to_owned(), Some("badging.item.total".to_owned()))]
         );
     }
 
@@ -5441,6 +5955,16 @@ fn has_type(schema: &Value, wanted: &str) -> bool {
             .filter_map(Value::as_str)
             .any(|name| names.contains(&name)),
         _ => false,
+    }
+}
+
+fn list_problem(kind: Kind, ui: &ScreenUi) -> Option<&'static str> {
+    if kind != Kind::List {
+        Some("the screen is not a list")
+    } else if ui.layout == Some(Layout::Tree) {
+        Some("the list is a tree")
+    } else {
+        None
     }
 }
 

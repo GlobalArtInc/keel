@@ -4,8 +4,10 @@
     "action": {
       "create": "Новая заметка",
       "delete": "Удалить",
+      "digest": "Сводка",
       "edit": "Изменить",
-      "export_task": "Экспорт"
+      "export_task": "Экспорт",
+      "tags": "Теги"
     },
     "body": "Текст",
     "column": {
@@ -18,6 +20,9 @@
     },
     "delete": {
       "title": "Удаление заметок"
+    },
+    "digest": {
+      "title": "Сводка заметок"
     },
     "due": "Срок",
     "edit": {
@@ -42,6 +47,7 @@
     "format": "Формат",
     "format.csv": "CSV",
     "format.json": "JSON",
+    "ids": "Заметки",
     "import": {
       "title": "Импорт заметок"
     },

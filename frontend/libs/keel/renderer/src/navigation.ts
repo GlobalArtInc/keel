@@ -9,6 +9,7 @@ export const SCREEN_PATH = 'f';
 export interface ScreenTarget {
   screen: string;
   params: Record<string, unknown>;
+  state?: Record<string, unknown>;
 }
 
 export function objectTab(url: string, target: ScreenTarget, label: string): PhxTab {
@@ -30,7 +31,7 @@ export class KeelNavigation {
   }
 
   screen(target: ScreenTarget): Promise<boolean> {
-    return this.child(this.url(target));
+    return this.child(this.url(target), undefined, target.state);
   }
 
   object(target: ScreenTarget, label: string): Promise<boolean> {
@@ -53,11 +54,13 @@ export class KeelNavigation {
     this.workspace.leaveChild();
   }
 
-  private child(url: string, label?: string): Promise<boolean> {
+  private child(url: string, label?: string, state?: Record<string, unknown>): Promise<boolean> {
     const host = this.workspace;
     if (host !== null) {
       host.expectChild(host.activeId(), label);
     }
-    return this.router.navigateByUrl(url);
+    return state === undefined
+      ? this.router.navigateByUrl(url)
+      : this.router.navigateByUrl(url, { state });
   }
 }

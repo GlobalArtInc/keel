@@ -186,7 +186,7 @@ source string.
 | `ui.title`, `ui.search` | title key and the columns full-text search runs over |
 | `ui.columns[]` | `key`, `type` (mapped onto `PhxColumn.type`; `tag` is a coloured pill), `sortable`, `primary`, `relative` (a `datetime` column only; the compact list of a home card tells the moment as an age), `message` (`text` and `link` columns only; the value names words of the catalogue, or is the text of an error, and is shown as words, see [08-frontend](08-frontend.md)), `total` (footer aggregate), `map` (value → status tone), `hues` (`tag` columns: value → slot 1 to 10, a value outside the slots is a registration error), `filter` with either static `options` or a `remote` options function, `to` for `link` columns (target `screen` with `params`), `links` (an ordered list of `{ when, screen?, params? }`: the first alternative whose condition holds for the row wins, one without a `screen` makes the cell plain text, none holding falls back to `to`), `edit` for in-cell editing through another function, and `access` that projects the column away for callers below it |
 | `ui.fixed_if` | a condition over the row: a row for which it holds has no checkbox, no row actions and no default action, and no group action receives it |
-| `ui.actions[]` | `id`, `role`, and either a `screen` to open or a `function` to call; `icon`; `default` marks the action a row opens, and without one the row opens the link of its primary column; `params` for child screens; `confirm` as `true` or `{ destructive, items, input }` (show the affected items by the named column and ask the user to type their count, or with `input: name` the value of the primary column of the one row); `hidden_if` as a condition AST; `formats` for `export` |
+| `ui.actions[]` | `id`, `role`, and either a `screen` to open or a `function` to call; `icon`; `default` marks the action a row opens, and without one the row opens the link of its primary column; `params` for child screens; `confirm` as `true` or `{ destructive, items, input }` (show the affected items by the named column and ask the user to type their count, or with `input: name` the value of the primary column of the one row); `hidden_if` as a condition AST; `formats` for `export`; `count_from` naming a `get` without parameters whose `{ count }` the button shows |
 | `ui.row_actions` | which actions appear on a row; the rest are toolbar and group actions |
 | `ui.empty` | empty-state title and the action it offers |
 | `ui.invalidate_on` | event masks; a matching `data.invalidate` on the event stream refreshes the list |
@@ -207,6 +207,30 @@ run: the button is disabled, and a call that reaches the runner anyway neither a
 confirmation nor sends anything, because a dropped key would turn "this source" into "all". The
 freeze refuses every other variable in `action.params` and accepts only `$id` in `to.params` and
 `master_detail` params.
+
+`$selected` is the one value of `action.params` that stands for several rows: the array of the keys
+of the selected rows, as strings, the same array a group delete sends as `ids`. It belongs to an
+action with the role `button` and a `screen`, on the toolbar of a list that declares its `key` and
+is not a tree. The freeze refuses it on a row or default action, on a screen that is not a list, on
+a list without a key, on an action that opens no screen and beside `$id` or `$<field>` in the same
+action. The screen it opens is a function of kind `form`, `upload` or `wizard`, not a view, and
+every parameter taking `$selected` is declared by it as an array of strings, stands on a page of
+the form and is not its key; the freeze refuses the rest. The client checks the same of a marker
+read from the address: one naming anything else is dropped together with the parameters it names,
+and the screen opens as usual. A row field named `selected` cannot be passed by name, the token meaning the selection. The
+address of the form names the fields that carry the selection in the query member `$selected` and,
+for at most 100 keys whose JSON text is at most 8000 characters when percent-encoded, holds the
+array in them as JSON text. A longer selection travels in the state of the navigation as
+`keelSelected: { screen, keys }` instead. Both limits keep the address within the request line
+that an ordinary proxy accepts, about 8 KiB, so a reload of the form is not refused. A form opened
+without the keys, as from a copied link of
+a long selection, says that nothing is selected and calls nothing.
+
+`count_from` is read by the client with no parameters. The freeze refuses a function declared
+`internal`, which no browser may call, and a descriptor leaves `count_from` out, keeping the
+action, for a caller who may not call the function. A `count` of `null` and a refused call show no
+number, `0` shows `0`.
+
 `filter.remote` names a `kind: options` function (see form dynamics below).
 
 ## Metadata version and caching

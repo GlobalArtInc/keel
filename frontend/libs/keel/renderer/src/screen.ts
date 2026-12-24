@@ -1,4 +1,4 @@
-import { NgComponentOutlet } from '@angular/common';
+import { Location, NgComponentOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -30,6 +30,8 @@ import {
 } from '@globalart/keel/forms';
 import type { CallError, Descriptor } from '@globalart/keel/meta';
 import {
+  PhxBannerComponent,
+  PhxButtonComponent,
   PhxErrorComponent,
   PhxLoaderComponent,
   PhxNotFoundComponent,
@@ -63,14 +65,17 @@ import { KeelObjectComponent } from './object/object.component';
 import { KeelReportComponent } from './report/report.component';
 import { KeelStreamComponent } from './stream/stream.component';
 import {
+  BACK_KEY,
   DONE_KEY,
   FORBIDDEN_TITLE_KEY,
+  NOTHING_SELECTED_KEY,
   NOT_FOUND_KEY,
   SCREEN_UNSUPPORTED_KEY,
   VIEW_MISSING_KEY,
   describeError,
 } from './messages';
 import { KeelNavigation } from './navigation';
+import { holdingSelection, passedSelection } from './selected';
 import {
   injectKeelViews,
   productOf,
@@ -86,6 +91,7 @@ export type ScreenState =
   | { phase: 'loading' }
   | { phase: 'view'; view: KeelView; injector: Injector; descriptor: Descriptor | null }
   | { phase: 'screen'; descriptor: Descriptor; params: Record<string, unknown> }
+  | { phase: 'unselected'; descriptor: Descriptor }
   | { phase: 'missing'; product: string }
   | { phase: 'failed'; error: CallError };
 
@@ -154,6 +160,8 @@ function nestedDepth(): number {
   imports: [
     NgComponentOutlet,
     PhxPanelComponent,
+    PhxBannerComponent,
+    PhxButtonComponent,
     PhxLoaderComponent,
     PhxErrorComponent,
     PhxNotFoundComponent,
@@ -186,6 +194,16 @@ function nestedDepth(): number {
         } @else {
           <phx-panel><phx-error [title]="failedHeading()" [text]="described()" /></phx-panel>
         }
+      }
+      @case ('unselected') {
+        <phx-panel>
+          <phx-banner class="unselected" status="info">{{ unselectedText() }}</phx-banner>
+          @if (closable()) {
+            <button phxButton type="button" class="back" (click)="dismiss()">
+              {{ backLabel() }}
+            </button>
+          }
+        </phx-panel>
       }
       @case ('screen') {
         @switch (descriptor().kind) {
@@ -277,6 +295,12 @@ function nestedDepth(): number {
       flex-direction: column;
       min-height: 0;
     }
+    .unselected {
+      display: block;
+    }
+    .back {
+      margin-top: 16px;
+    }
   `,
   providers: [{ provide: KEEL_SCREEN_DEPTH, useFactory: nestedDepth }],
   host: {
@@ -303,6 +327,7 @@ export class KeelScreenComponent {
   private readonly navigation = inject(KeelNavigation);
   private readonly toasts = inject(PhxToastService);
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
+  private readonly location = inject(Location);
   private readonly depth = inject(KEEL_SCREEN_DEPTH);
   private readonly route = inject(ActivatedRoute, { optional: true });
   private readonly query = this.route
@@ -318,9 +343,14 @@ export class KeelScreenComponent {
     equal: sameParams,
   });
   protected readonly selected = computed(() => selectionOf(this.screenParams()));
-  protected readonly closable = computed(
-    () => this.state().phase !== 'screen' || !this.routed() || (this.workspace?.canLeave() ?? true),
-  );
+  protected readonly closable = computed(() => {
+    const phase = this.state().phase;
+    return (
+      (phase !== 'screen' && phase !== 'unselected') ||
+      !this.routed() ||
+      (this.workspace?.canLeave() ?? true)
+    );
+  });
 
   readonly state = toSignal(
     combineLatest([toObservable(this.func), toObservable(this.resolvedParams)]).pipe(
@@ -372,12 +402,13 @@ export class KeelScreenComponent {
     this.i18n.t(SCREEN_UNSUPPORTED_KEY, { kind: this.descriptor().kind }),
   );
 
+  protected readonly unselectedText = computed(() => this.i18n.t(NOTHING_SELECTED_KEY));
+  protected readonly backLabel = computed(() => this.i18n.t(BACK_KEY));
+
   private readonly heading = computed(() => {
     const state = this.state();
-    if (state.phase !== 'screen' && state.phase !== 'view') {
-      return null;
-    }
-    const title = state.descriptor?.ui?.title ?? null;
+    const descriptor = 'descriptor' in state ? state.descriptor : null;
+    const title = descriptor?.ui?.title ?? null;
     return title === null ? null : this.i18n.t(title);
   });
   protected readonly failedHeading = computed(() => {
@@ -455,7 +486,7 @@ export class KeelScreenComponent {
     return from(this.descriptors.get(func)).pipe(
       map((descriptor): ScreenState =>
         view === undefined
-          ? { phase: 'screen', descriptor, params: typedParams(params, descriptor.params) }
+          ? this.shown(func, descriptor, params)
           : this.mount(view, params, descriptor),
       ),
       catchError((error: unknown) =>
@@ -465,6 +496,30 @@ export class KeelScreenComponent {
         }),
       ),
     );
+  }
+
+  private shown(
+    func: string,
+    descriptor: Descriptor,
+    params: Record<string, unknown>,
+  ): ScreenState {
+    const passed = passedSelection(func, descriptor, params, this.location.getState());
+    const { fields, keys } = passed;
+    const typed = typedParams(passed.params, descriptor.params);
+    if (fields.length === 0) {
+      return { phase: 'screen', descriptor, params: typed };
+    }
+    if (keys === null) {
+      return { phase: 'unselected', descriptor };
+    }
+    for (const field of fields) {
+      typed[field] = keys;
+    }
+    return {
+      phase: 'screen',
+      descriptor: holdingSelection(descriptor, fields, keys),
+      params: typed,
+    };
   }
 
   private mount(

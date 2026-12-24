@@ -169,6 +169,8 @@ pub struct Action {
     pub formats: Vec<ExportFormat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count_from: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

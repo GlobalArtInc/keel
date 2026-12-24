@@ -1,14 +1,17 @@
+use std::collections::BTreeSet;
+
 use keel::prelude::*;
 use keel::sdk::chrono::{Days, NaiveDate};
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, NotSet, PaginatorTrait,
-    QueryFilter, Set,
+    QueryFilter, QueryOrder, Set,
 };
 use keel::sdk::serde_json::{self, Map};
 use keel::types::{AccountState, ErrorCode, NoteTone};
 
 use super::{
-    Batch, DELETE_BATCH_THRESHOLD, Deleted, GROUP_BATCH_THRESHOLD, NoteEdit, NoteKind, Pick, item,
+    Batch, DELETE_BATCH_THRESHOLD, Deleted, Digest, GROUP_BATCH_THRESHOLD, NoteEdit, NoteKind,
+    Pick, item,
 };
 
 pub const DUE_AHEAD_DAYS: u64 = 7;
@@ -95,6 +98,18 @@ pub fn list() -> FunctionDef {
                     .function("note.export")
                     .params([("format", "csv")])
                     .icon("download"),
+            )
+            .action(
+                Action::new("digest", ActionRole::Button)
+                    .screen("note.digest")
+                    .params([("ids", "$selected")])
+                    .icon("file-text"),
+            )
+            .action(
+                Action::new("tags", ActionRole::Button)
+                    .screen("note.tag.list")
+                    .icon("tag")
+                    .count_from("note.tag.count"),
             )
             .action(
                 Action::new("export", ActionRole::Export)
@@ -241,6 +256,36 @@ pub fn delete() -> FunctionDef {
                 call.emit("note.deleted", &json!({ "id": id }))?;
             }
             Ok(Deleted { deleted })
+        })
+}
+
+pub fn digest() -> FunctionDef {
+    function::<Digest, item::Model>("note.digest")
+        .kind(Kind::Form)
+        .access(Level::User, "note.manage")
+        .unowned()
+        .ui(Form::new("note.digest.title"))
+        .handler(|call: Call<Digest>| async move {
+            let params = call.params();
+            let ids: BTreeSet<String> = params.ids.iter().map(ToString::to_string).collect();
+            let found = call
+                .account_scope()
+                .apply(item::Entity::find())
+                .filter(item::Column::Id.is_in(ids.clone()))
+                .order_by_asc(item::Column::Title)
+                .all(call.tx()?)
+                .await?;
+            if found.len() != ids.len() {
+                return Err(KeelError::not_found("keel.error.not_found"));
+            }
+            let titles: Vec<String> = found.into_iter().map(|note| note.title).collect();
+            let saved = call
+                .invoke(
+                    "note.edit",
+                    json!({ "title": params.title, "body": titles.join("\n") }),
+                )
+                .await?;
+            Ok(serde_json::from_value(saved)?)
         })
 }
 

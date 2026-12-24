@@ -191,6 +191,22 @@ info:
         }
       },
       {
+        "id": "digest",
+        "role": "button",
+        "screen": "note.digest",
+        "icon": "file-text",
+        "params": {
+          "ids": "$selected"
+        }
+      },
+      {
+        "id": "tags",
+        "role": "button",
+        "screen": "note.tag.list",
+        "icon": "tag",
+        "count_from": "note.tag.count"
+      },
+      {
         "id": "export",
         "role": "export",
         "formats": [

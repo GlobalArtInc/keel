@@ -1,0 +1,109 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: note.digest
+  level: reseller
+---
+{
+  "keel": 1,
+  "name": "note.digest",
+  "module": "note",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "note.manage"
+  },
+  "params": {
+    "title": "Digest",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Id"
+        },
+        "minItems": 1,
+        "maxItems": 500
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      }
+    },
+    "required": [
+      "ids",
+      "title"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "Note",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "accountId": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "body": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "tags": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "due": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date"
+      },
+      "shares": {
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "accountId",
+      "title",
+      "body",
+      "kind",
+      "tags",
+      "createdAt",
+      "updatedAt"
+    ]
+  },
+  "ui": {
+    "title": "note.digest.title"
+  }
+}

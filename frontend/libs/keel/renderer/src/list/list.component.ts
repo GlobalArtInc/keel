@@ -121,6 +121,7 @@ import { describeError } from '../messages';
 import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form.component';
 import { KeelNavigation } from '../navigation';
 import { KEEL_SCREEN_DEPTH } from '../depth';
+import { selectedFieldsOf, selectionTarget } from '../selected';
 import { KEEL_WORKSPACE, type WorkspaceListState } from '../workspace';
 import {
   EXPORT_FUNCTION,
@@ -139,6 +140,7 @@ import {
   type RowScope,
 } from './actions';
 import { chipsOf, type ChipOptions } from './chips';
+import { NO_COUNTS, countsOf } from './counts';
 import { withDot } from './dot';
 import { compactColumnsOf, type CompactColumn } from './compact';
 import { KeelCompactTableComponent, type CompactAct } from './compact.component';
@@ -304,6 +306,9 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
                   (click)="run(action)"
                 >
                   {{ labelOf(action) }}
+                  @if (countOf(action) !== null) {
+                    <span class="count">{{ countOf(action) }}</span>
+                  }
                 </button>
               }
               @if (newActions().length > 0 && selectionActions().length > 0) {
@@ -342,12 +347,16 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
                 <button
                   phxToolbarButton
                   type="button"
+                  [primary]="newActions().length === 0 && takesSelected(action)"
                   [icon]="iconOf(action)"
-                  [disabled]="unresolved(action)"
+                  [disabled]="blocked(action)"
                   [attr.data-action]="action.id"
-                  (click)="run(action)"
+                  (click)="runOther(action)"
                 >
-                  {{ labelOf(action) }}
+                  {{ captionOf(action) }}
+                  @if (countOf(action) !== null) {
+                    <span class="count">{{ countOf(action) }}</span>
+                  }
                 </button>
               }
             </phx-toolbar>
@@ -601,6 +610,18 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     }
     .pill {
       margin-left: auto;
+    }
+    .count {
+      display: inline-block;
+      height: 16px;
+      margin-left: 4px;
+      padding: 0 5px;
+      font: var(--phx-text-12-single);
+      font-weight: 500;
+      line-height: 16px;
+      color: var(--phx-ink);
+      background-color: var(--phx-ground-deep);
+      border-radius: var(--phx-radius-small);
     }
     .totals {
       display: contents;
@@ -904,7 +925,28 @@ export class KeelListComponent {
     () =>
       this.newActions().length + this.selectionActions().length + this.otherActions().length > 0,
   );
-  readonly selectable = computed(() => this.selectionActions().length > 0);
+  readonly selectable = computed(
+    () =>
+      this.selectionActions().length > 0 ||
+      this.otherActions().some((action) => this.takesSelected(action)),
+  );
+  private readonly countFunctions = computed(
+    () => [...new Set(this.toolbar().flatMap((action) => action.count_from ?? []))],
+    { equal: sameKeys },
+  );
+  private readonly counts = toSignal(
+    combineLatest([toObservable(this.countFunctions), toObservable(this.compact)]).pipe(
+      switchMap(([funcs, compact]) =>
+        funcs.length === 0 || compact !== null
+          ? of(NO_COUNTS)
+          : this.reload.pipe(
+              startWith(null),
+              switchMap(() => countsOf(this.client, funcs)),
+            ),
+      ),
+    ),
+    { initialValue: NO_COUNTS },
+  );
   readonly sortFields = computed<PhxSortField[]>(() =>
     this.columns()
       .filter((column) => column.sortable === true)
@@ -1299,10 +1341,14 @@ export class KeelListComponent {
     }
     const screen = action.screen ?? null;
     if (screen !== null) {
-      void this.navigation.screen({
-        screen,
-        params: screenParamsOf(this.descriptor(), action, this.params(), rows[0]),
-      });
+      const params = screenParamsOf(this.descriptor(), action, this.params(), rows[0]);
+      const fields = selectedFieldsOf(action);
+      if (fields.length === 0) {
+        void this.navigation.screen({ screen, params });
+      } else if (rows.length > 0) {
+        const keys = idsOf(this.descriptor(), rows);
+        void this.navigation.screen(selectionTarget(screen, params, fields, keys));
+      }
       return;
     }
     if (action.function) {
@@ -1327,6 +1373,31 @@ export class KeelListComponent {
 
   protected unresolved(action: Action): boolean {
     return lacksScreenParams(action, this.params());
+  }
+
+  protected takesSelected(action: Action): boolean {
+    return selectedFieldsOf(action).length > 0;
+  }
+
+  protected blocked(action: Action): boolean {
+    return (
+      this.unresolved(action) || (this.takesSelected(action) && this.selectedRows().length === 0)
+    );
+  }
+
+  protected captionOf(action: Action): string {
+    const label = this.labelOf(action);
+    const taken = this.takesSelected(action) ? this.selectedRows().length : 0;
+    return taken > 0 ? `${label} ${taken}` : label;
+  }
+
+  protected countOf(action: Action): number | null {
+    const func = action.count_from ?? null;
+    return func === null ? null : (this.counts().get(func) ?? null);
+  }
+
+  protected runOther(action: Action): void {
+    this.run(action, this.takesSelected(action) ? this.selectedRows() : []);
   }
 
   protected selectionEnabled(action: Action): boolean {

@@ -97,6 +97,13 @@ impl<'a> Projection<'a> {
                         .is_none_or(|screen| self.callable(screen))
             });
             for action in &mut ui.actions {
+                if action
+                    .count_from
+                    .as_deref()
+                    .is_some_and(|name| !self.callable(name))
+                {
+                    action.count_from = None;
+                }
                 let degraded = [action.function.as_deref(), action.screen.as_deref()]
                     .into_iter()
                     .flatten()

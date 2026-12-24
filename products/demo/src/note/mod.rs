@@ -17,7 +17,7 @@ pub const MAX_LINE: usize = 200;
 pub const LOCKED_PREFIX: &str = "locked";
 pub const DELETE_BATCH_THRESHOLD: u32 = 10;
 pub const GROUP_BATCH_THRESHOLD: u32 = 10;
-pub const FUNCTIONS: [&str; 13] = [
+pub const FUNCTIONS: [&str; 15] = [
     "note.list",
     "note.summary",
     "note.get",
@@ -27,7 +27,9 @@ pub const FUNCTIONS: [&str; 13] = [
     "note.withheld",
     "note.import",
     "note.import.check",
+    "note.digest",
     "note.tag.list",
+    "note.tag.count",
     "note.export",
     "note.report.tags",
     "note.report.series",
@@ -121,6 +123,16 @@ struct Batch {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
+struct Digest {
+    #[schemars(length(min = 1, max = 500))]
+    pub ids: Vec<Id>,
+    #[schemars(length(min = 1, max = 200))]
+    pub title: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
 struct Deleted {
     pub deleted: u64,
 }
@@ -135,7 +147,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::withheld())
         .function(import::import())
         .function(import::check())
+        .function(functions::digest())
         .function(tags::list())
+        .function(tags::total())
         .function(export::export())
         .function(report::report())
         .function(report::series())
@@ -208,7 +222,9 @@ mod tests {
                 ("note.withheld", Kind::Action, Mode::Read),
                 ("note.import", Kind::Wizard, Mode::Write),
                 ("note.import.check", Kind::Action, Mode::Read),
+                ("note.digest", Kind::Form, Mode::Write),
                 ("note.tag.list", Kind::List, Mode::Read),
+                ("note.tag.count", Kind::Get, Mode::Read),
                 ("note.export", Kind::Action, Mode::Read),
                 ("note.report.tags", Kind::Report, Mode::Read),
                 ("note.report.series", Kind::Get, Mode::Read),

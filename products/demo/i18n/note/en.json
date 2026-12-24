@@ -4,8 +4,10 @@
     "action": {
       "create": "New note",
       "delete": "Delete",
+      "digest": "Digest",
       "edit": "Edit",
-      "export_task": "Export"
+      "export_task": "Export",
+      "tags": "Tags"
     },
     "body": "Body",
     "column": {
@@ -18,6 +20,9 @@
     },
     "delete": {
       "title": "Delete notes"
+    },
+    "digest": {
+      "title": "Digest of notes"
     },
     "due": "Due",
     "edit": {
@@ -42,6 +47,7 @@
     "format": "Format",
     "format.csv": "CSV",
     "format.json": "JSON",
+    "ids": "Notes",
     "import": {
       "title": "Import notes"
     },

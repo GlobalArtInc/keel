@@ -350,6 +350,18 @@ formats, "Refresh" and "Copy link" live in the header's "⋮" menu; each export 
 item, so the menu carries no `data-format` attributes. The selection bar stays in `tree` only. The
 `data-action` attribute moves onto the pill segment, so the end-to-end specs find an action by it.
 
+An action whose `params` carry `$selected` stands with the remaining actions, with its label and
+icon and the number of selected rows after the label ("Take over 18"); it makes the list
+selectable, is off with nothing selected, and is the primary segment when the list has no `new`
+action. The form it opens gets the array in the named field and draws it read-only, as the chips
+of a disabled tags field; the client sets `readonly_if` and the default of that property in its copy
+of the descriptor (`selected.ts`). The chips show the keys themselves, so a list that passes its
+selection needs a key a person can read. How the keys travel is in
+[10-contracts.md](10-contracts.md).
+Leaving for the form destroys the list, so the selection is empty when it is shown again. A button
+with `count_from` draws the number after its label in the style of a menu badge; the list reads it
+once when it opens and again whenever it refreshes.
+
 Active column filters show as chips under the actions (`chipsOf` in `list/chips.ts` maps the
 filters and the static options of a column onto chips; a removed option shows its stored value);
 removing a chip drops the column's filter, the reset chip clears all of them, and a round reset

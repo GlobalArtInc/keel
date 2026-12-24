@@ -3,7 +3,7 @@ use keel::sdk::escape_like;
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::sea_query::{
-    Alias, Asterisk, Expr, ExprTrait, Func, Order, Query, SimpleExpr,
+    Alias, Asterisk, Expr, ExprTrait, Func, Order, Query, SelectStatement, SimpleExpr,
 };
 use keel::sdk::sea_orm::{ConnectionTrait, EntityTrait, FromQueryResult, QueryTrait};
 use keel::types::{Filter, FilterOp, FilterValue};
@@ -16,6 +16,18 @@ use super::item;
 pub struct TagCount {
     pub tag: String,
     pub count: i64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Everything {}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Tags {
+    pub count: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,25 +54,29 @@ pub fn list() -> FunctionDef {
         .source(TagSource)
 }
 
+pub fn total() -> FunctionDef {
+    function::<Everything, Tags>("note.tag.count")
+        .kind(Kind::Get)
+        .access(Level::User, "note.read")
+        .unowned()
+        .handler(|call: Call<Everything>| async move {
+            let notes = call.account_scope().apply(item::Entity::find());
+            let count = how_many(call.db(), grouped(notes.into_query())).await?;
+            Ok(Tags { count })
+        })
+}
+
 #[async_trait]
 impl ListSource for TagSource {
     type Row = TagCount;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<TagCount>> {
         let query = call.params();
-        let mut grouped = call
-            .account_scope()
-            .apply(item::Entity::find())
-            .into_query();
-        grouped
-            .clear_selects()
-            .expr_as(tag(), Alias::new(TAG))
-            .expr_as(count(), Alias::new(COUNT))
-            .from_function(
-                Func::cust(Alias::new("unnest")).arg(Expr::col((item::Entity, item::Column::Tags))),
-                Alias::new(TAG),
-            )
-            .group_by_col(Alias::new(TAG));
+        let mut grouped = grouped(
+            call.account_scope()
+                .apply(item::Entity::find())
+                .into_query(),
+        );
         if !query.search.is_empty() && spec.search.iter().any(|field| field == TAG) {
             let pattern = format!("%{}%", escape_like(&query.search));
             grouped.and_where(tag().ilike(pattern.as_str()));
@@ -73,16 +89,7 @@ impl ListSource for TagSource {
         }
         let db = call.db();
         let backend = db.get_database_backend();
-        let counted = Query::select()
-            .expr_as(count(), Alias::new(COUNT))
-            .from_subquery(grouped.clone(), Alias::new("grouped"))
-            .to_owned();
-        let total = db
-            .query_one(backend.build(&counted))
-            .await?
-            .map(|row| row.try_get::<i64>("", COUNT))
-            .transpose()?
-            .unwrap_or_default();
+        let total = how_many(db, grouped.clone()).await?;
         if let Some(sort) = &query.sort {
             let order = match sort.dir {
                 SortDir::Asc => Order::Asc,
@@ -99,12 +106,39 @@ impl ListSource for TagSource {
             .await?;
         Ok(Page {
             data,
-            total: u64::try_from(total).unwrap_or_default(),
+            total,
             totals: None,
             heading: None,
             notes: Vec::new(),
         })
     }
+}
+
+fn grouped(mut notes: SelectStatement) -> SelectStatement {
+    notes
+        .clear_selects()
+        .expr_as(tag(), Alias::new(TAG))
+        .expr_as(count(), Alias::new(COUNT))
+        .from_function(
+            Func::cust(Alias::new("unnest")).arg(Expr::col((item::Entity, item::Column::Tags))),
+            Alias::new(TAG),
+        )
+        .group_by_col(Alias::new(TAG));
+    notes
+}
+
+async fn how_many<C: ConnectionTrait>(db: &C, grouped: SelectStatement) -> Result<u64> {
+    let counted = Query::select()
+        .expr_as(count(), Alias::new(COUNT))
+        .from_subquery(grouped, Alias::new("grouped"))
+        .to_owned();
+    let total = db
+        .query_one(db.get_database_backend().build(&counted))
+        .await?
+        .map(|row| row.try_get::<i64>("", COUNT))
+        .transpose()?
+        .unwrap_or_default();
+    Ok(u64::try_from(total).unwrap_or_default())
 }
 
 fn tag() -> SimpleExpr {

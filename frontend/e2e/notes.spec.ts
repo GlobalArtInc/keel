@@ -310,4 +310,39 @@ keelTest.describe('notes', () => {
     await cloud.locator(`[data-tag="${IMPORTED_TAG}"]`).click();
     await expect(page).toHaveURL(new RegExp(`${NOTE_LIST}\\?search=${IMPORTED_TAG}$`));
   });
+
+  keelTest(
+    'selected notes are handed to the digest form and the selection is empty after it',
+    async ({ page, keel }) => {
+      await keel.asUser();
+      await page.goto(NOTE_LIST);
+      await expect(rows(page)).toHaveCount(1 + IMPORTED.length);
+      const list = page.locator('keel-list[data-list="note.list"]');
+      const digest = list.locator('phx-toolbar button[data-action="digest"]');
+      await expect(list.locator('phx-toolbar button[data-action="tags"]')).toHaveText(/Tags\s*3/);
+      await expect(digest).toBeDisabled();
+      for (const title of IMPORTED.slice(0, 2)) {
+        const row = rows(page).filter({
+          has: page.locator(`[data-column="title"]`, { hasText: title }),
+        });
+        await row.locator('.cell_check label').click();
+        await expect(row).toHaveAttribute('aria-selected', 'true');
+      }
+      await expect(digest).toHaveText('Digest 2');
+      await digest.click();
+      await expect(page).toHaveURL(/\/f\/note\.digest\?/);
+
+      const form = page.locator('keel-form[data-form="note.digest"]');
+      const notes = field(form, 'Notes');
+      await expect(notes.locator('phx-chip')).toHaveCount(2);
+      await expect(notes.getByRole('button')).toHaveCount(0);
+      await field(form, 'Title').getByRole('textbox').fill('Digest of two');
+      await saved(page, 'note.digest', () => form.locator('button.save').click());
+
+      await expect(page).toHaveURL(new RegExp(`${NOTE_LIST}$`));
+      await expect(rows(page)).toHaveCount(2 + IMPORTED.length);
+      await expect(list.locator('.body .cell_check input:checked')).toHaveCount(0);
+      await expect(digest).toBeDisabled();
+    },
+  );
 });

@@ -207,7 +207,11 @@ impl UiDef {
                     &format!("action {} param {key}", action.id),
                     value,
                     ACTION_VARIABLES,
-                    |token| row_token(token, row_fields) || screen_token(token),
+                    |token| {
+                        token == SELECTED_TOKEN
+                            || row_token(token, row_fields)
+                            || screen_token(token)
+                    },
                 )?;
             }
         }
@@ -454,7 +458,9 @@ fn is_system_variable(variable: &str) -> bool {
 }
 
 const CONDITION_VARIABLES: &str = "$mode, $principal.level and $screen.params.<name>";
-const ACTION_VARIABLES: &str = "$id, $<row field> and $screen.params.<name>";
+pub const SELECTED_TOKEN: &str = "$selected";
+
+const ACTION_VARIABLES: &str = "$id, $selected, $<row field> and $screen.params.<name>";
 const LINK_VARIABLES: &str = "$id";
 
 fn check_token(
@@ -1252,6 +1258,7 @@ impl Action {
                 hidden_if: None,
                 formats: Vec::new(),
                 disabled: None,
+                count_from: None,
             },
             hidden_if: None,
         }
@@ -1282,6 +1289,11 @@ impl Action {
         I: IntoIterator<Item = (&'a str, &'a str)>,
     {
         self.inner.params = string_map(params);
+        self
+    }
+
+    pub fn count_from(mut self, func: &str) -> Self {
+        self.inner.count_from = Some(func.to_owned());
         self
     }
 
@@ -1815,6 +1827,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_button_takes_the_selected_rows_and_names_where_its_number_comes_from() {
+        let def: UiDef = List::new("t")
+            .column(Column::new("name", ColumnType::Text))
+            .action(
+                Action::new("take", ActionRole::Button)
+                    .screen("m.r.take")
+                    .params([("names", "$selected")])
+                    .count_from("m.r.count"),
+            )
+            .into();
+        let screen = def.compile(&def.column_keys()).expect("admitted");
+        assert_eq!(
+            serde_json::to_value(&screen.actions[0]).unwrap(),
+            json!({
+                "id": "take",
+                "role": "button",
+                "screen": "m.r.take",
+                "params": { "names": "$selected" },
+                "count_from": "m.r.count"
+            })
+        );
     }
 
     #[test]
