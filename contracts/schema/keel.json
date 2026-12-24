@@ -1970,13 +1970,15 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "maxItems": 100
         },
         "ranges": {
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/HomeRange"
-          }
+          },
+          "maxProperties": 100
         },
         "descriptors": {
           "type": "boolean",

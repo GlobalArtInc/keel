@@ -2,12 +2,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use keel_kernel::HttpOptions;
 use keel_sdk::limit::Unit;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{PreferenceSource, Preferences};
 use keel_sdk::{Registrar, StatCollector};
 use keel_testkit::{Answer, Harness, TestHttp, Who, tokio};
 use keel_types::{DashboardLayout, StatValue};
+use tokio::sync::Semaphore;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Row {
@@ -63,6 +65,9 @@ static STATS: ModuleDef = ModuleDef {
 fn stats_init(r: &mut Registrar) -> Result<()> {
     r.function(get("stats.series", Level::User, |call: Call<Value>| async move {
         let query = call.params();
+        if query["key"] == json!("slow.load") {
+            behind_the_gate().await;
+        }
         if query["key"] == json!("cards.refused") {
             return Err(KeelError::not_found("stats.error.key"));
         }
@@ -124,6 +129,15 @@ fn cards_init(r: &mut Registrar) -> Result<()> {
             Err(KeelError::conflict("cards.error.broken"))
         }))
         .function(get("cards.secret", Level::Admin, |_| async { Ok(json!({})) }))
+        .function(
+            function::<Value, Value>("cards.private")
+                .kind(Kind::Get)
+                .access(Level::User, "cards.private.read")
+                .unowned()
+                .handler(|_: Call<Value>| async { Ok(json!({})) }),
+        )
+        .permission("cards.private.read", &[Level::Reseller])
+        .contribute(DashboardWidget::props("cards.private"))
         .function(get("cards.badge", Level::User, |_| async {
             Ok(json!({ "text": "7" }))
         }))
@@ -241,7 +255,9 @@ async fn the_home_carries_the_cards_of_the_boot_with_their_descriptors_and_refus
     let funcs = names(&boot["dashboard"], "func");
     assert_eq!(names(&all["cards"], "func"), funcs);
     assert_eq!(funcs[0], "cards.rows");
-    assert!(!funcs.contains(&"cards.secret".to_owned()));
+    for denied in ["cards.secret", "cards.private"] {
+        assert!(!funcs.contains(&denied.to_owned()), "{denied}");
+    }
     assert_eq!(names(&all["descriptors"], "name"), funcs);
     for (index, func) in funcs.iter().enumerate() {
         let one = http
@@ -269,13 +285,19 @@ async fn the_home_carries_the_cards_of_the_boot_with_their_descriptors_and_refus
     assert_eq!(picked["descriptors"], json!([]));
 
     let refused = json!({
-        "only": ["cards.rows", "cards.secret", "cards.badge", "gone.card"],
+        "only": ["cards.rows", "cards.secret", "cards.badge", "gone.card", "cards.private"],
         "ranges": { "cards.rows": "week" }
     });
     let refused = http.get(Who::A1, &path(&refused)).await;
     assert_eq!(
         paths(&refused),
-        ["only[1]", "only[2]", "only[3]", "ranges.cards.rows"]
+        [
+            "only[1]",
+            "only[2]",
+            "only[3]",
+            "only[4]",
+            "ranges.cards.rows"
+        ]
     );
     assert_eq!(
         refused.json()["error"]["fields"][0]["key"],
@@ -288,6 +310,14 @@ async fn the_home_carries_the_cards_of_the_boot_with_their_descriptors_and_refus
         )
         .await;
     assert_eq!(paths(&year), ["ranges.stats.series"]);
+    let many = http
+        .get(Who::Guest, &path(&json!({ "only": vec!["a"; 101] })))
+        .await;
+    assert_eq!(paths(&many), ["only"]);
+    let wide: std::collections::BTreeMap<String, &str> =
+        (0..101).map(|index| (index.to_string(), "week")).collect();
+    let wide = http.get(Who::A1, &path(&json!({ "ranges": wide }))).await;
+    assert_eq!(paths(&wide), ["ranges"]);
     let unknown = http.get(Who::A1, &path(&json!({ "card": 1 }))).await;
     assert_eq!(
         unknown.json()["error"]["fields"][0]["key"],
@@ -295,7 +325,16 @@ async fn the_home_carries_the_cards_of_the_boot_with_their_descriptors_and_refus
         "{}",
         unknown.body
     );
-    let admin = home(&http, Who::Admin, json!({ "only": ["cards.secret"] })).await;
+    let admin = home(
+        &http,
+        Who::Admin,
+        json!({ "only": ["cards.secret", "cards.private"] }),
+    )
+    .await;
+    assert_eq!(
+        card(&admin, "cards.private")["state"]["phase"],
+        json!("ready")
+    );
     assert_eq!(
         card(&admin, "cards.secret")["state"]["phase"],
         json!("ready")
@@ -374,7 +413,22 @@ async fn every_kind_of_card_is_read_as_the_page_shows_it_and_a_failed_one_leaves
     harness.finish().await;
 }
 
+const PATIENCE: Duration = Duration::from_millis(400);
+
+fn hurried() -> HttpOptions {
+    HttpOptions {
+        home_patience: PATIENCE,
+        ..HttpOptions::default()
+    }
+}
+
+static GATE: Semaphore = Semaphore::const_new(0);
 static FINISHED: AtomicUsize = AtomicUsize::new(0);
+
+async fn behind_the_gate() {
+    let opened = GATE.acquire().await.expect("the gate is never closed");
+    drop(opened);
+}
 
 static SLOW: ModuleDef = ModuleDef {
     id: "slow",
@@ -387,21 +441,62 @@ static SLOW: ModuleDef = ModuleDef {
 
 fn slow_init(r: &mut Registrar) -> Result<()> {
     r.function(get("slow.card", Level::User, |_| async {
-        tokio::time::sleep(Duration::from_millis(2000)).await;
+        behind_the_gate().await;
         FINISHED.fetch_add(1, Ordering::SeqCst);
         Ok(json!({ "text": "slow" }))
     }))
+    .function(get("slow.badge", Level::User, |_| async {
+        behind_the_gate().await;
+        Ok(json!({ "text": "slow" }))
+    }))
     .function(get("slow.quick", Level::User, |_| async { Ok(json!({})) }))
+    .function(stat("slow.count", "slow.load"))
+    .function(
+        function::<ListQuery, Page<Row>>("slow.rows")
+            .kind(Kind::List)
+            .level(Level::User)
+            .unowned()
+            .ui(List::new("slow.rows.title")
+                .column(Column::new("title", ColumnType::Text))
+                .column(Column::new("owner", ColumnType::Text).filter_remote("slow.owners")))
+            .handler(|_: Call<ListQuery>| async {
+                let row = Row {
+                    title: "t".into(),
+                    owner: "a".into(),
+                };
+                Ok(Page::new(vec![row], 1))
+            }),
+    )
+    .function(
+        function::<OptionsQuery, Choices>("slow.owners")
+            .kind(Kind::Options)
+            .level(Level::User)
+            .unowned()
+            .handler(|_: Call<OptionsQuery>| async {
+                behind_the_gate().await;
+                Ok(Choices {
+                    data: vec![Choice::new("a", "Owner a")],
+                    more: false,
+                })
+            }),
+    )
     .contribute(DashboardWidget::props("slow.card"))
     .contribute(DashboardWidget::props("slow.quick"))
-    .contribute(DashboardShortcut::new("slow.quick", "slow.a", "plus").badge("slow.card"));
+    .contribute(DashboardWidget::new(WidgetKind::Stat, "slow.count"))
+    .contribute(DashboardWidget::new(WidgetKind::List, "slow.rows"))
+    .contribute(DashboardShortcut::new("slow.quick", "slow.a", "plus").badge("slow.badge"))
+    .i18n(
+        "en",
+        r#"{ "slow": { "rows": { "title": "Rows" }, "column": { "title": "T", "owner": "O" } } }"#,
+    );
     Ok(())
 }
 
 #[tokio::test]
-async fn a_slow_card_is_late_and_dropped_and_arrives_when_it_is_asked_for_and_waited_for() {
-    let harness = Harness::new().module(&SLOW).boot().await;
-    let http = harness.http().await;
+async fn a_slow_card_is_late_and_dropped_while_a_slow_sparkline_and_labels_leave_their_cards_ready()
+{
+    let harness = Harness::new().module(&STATS).module(&SLOW).boot().await;
+    let http = harness.http_with(hurried()).await;
     let first = home(&http, Who::A1, json!({})).await;
     assert_eq!(
         card(&first, "slow.card")["state"],
@@ -409,18 +504,137 @@ async fn a_slow_card_is_late_and_dropped_and_arrives_when_it_is_asked_for_and_wa
     );
     assert_eq!(card(&first, "slow.quick")["state"]["phase"], json!("ready"));
     assert_eq!(first["badges"], json!({}));
-    let second = home(
-        &http,
-        Who::A1,
-        json!({ "only": ["slow.card"], "wait": true }),
-    )
-    .await;
-    assert_eq!(names(&second["cards"], "func"), ["slow.card"]);
+    let count = &card(&first, "slow.count")["state"]["body"];
+    assert_eq!(count["stat"]["value"], json!(3.0), "{first}");
+    assert_eq!(count["points"], json!([]));
+    let rows = &card(&first, "slow.rows")["state"]["body"];
+    assert_eq!(rows["page"]["total"], json!(1), "{first}");
+    assert_eq!(rows["labels"], json!({ "slow.owners": [] }));
+
+    GATE.add_permits(1);
+    let second = home(&http, Who::A1, json!({ "wait": true })).await;
     assert_eq!(
         card(&second, "slow.card")["state"]["body"]["data"],
         json!({ "text": "slow" })
     );
+    assert_eq!(second["badges"], json!({ "slow.quick": "slow" }));
+    let count = &card(&second, "slow.count")["state"]["body"];
+    assert_eq!(count["points"], json!([7.0, 100.0]));
+    let rows = &card(&second, "slow.rows")["state"]["body"];
+    assert_eq!(rows["labels"]["slow.owners"][0]["label"], json!("Owner a"));
     assert_eq!(FINISHED.load(Ordering::SeqCst), 1);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+static QUEUED: AtomicUsize = AtomicUsize::new(0);
+
+static QUEUE: ModuleDef = ModuleDef {
+    id: "queue",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: queue_init,
+};
+
+fn queue_init(r: &mut Registrar) -> Result<()> {
+    for index in 0..6 {
+        let name = format!("queue.stuck_{index}");
+        r.function(get(&name, Level::User, |_| std::future::pending()))
+            .contribute(DashboardWidget::props(&name));
+    }
+    r.function(get("queue.waiting", Level::User, |_| async {
+        QUEUED.fetch_add(1, Ordering::SeqCst);
+        Ok(json!({}))
+    }))
+    .contribute(DashboardWidget::props("queue.waiting"))
+    .function(get("queue.badge", Level::User, |_| async {
+        Ok(json!({ "text": "1" }))
+    }))
+    .contribute(DashboardShortcut::new("queue.waiting", "queue.a", "plus").badge("queue.badge"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_badges_go_first_and_a_card_still_in_the_queue_at_the_deadline_is_late_and_never_starts()
+ {
+    let harness = Harness::new().module(&QUEUE).boot().await;
+    let http = harness.http_with(hurried()).await;
+    let all = home(&http, Who::A1, json!({})).await;
+    assert_eq!(all["badges"], json!({ "queue.waiting": "1" }));
+    let cards = all["cards"].as_array().expect("the cards");
+    assert_eq!(cards.len(), 7);
+    for card in cards {
+        assert_eq!(card["state"], json!({ "phase": "late" }), "{card}");
+    }
+    assert_eq!(QUEUED.load(Ordering::SeqCst), 0);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+static WRITTEN: AtomicUsize = AtomicUsize::new(0);
+
+static BOOM: ModuleDef = ModuleDef {
+    id: "boom",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: boom_init,
+};
+
+async fn explode(call: Call<Value>) -> Result<Value> {
+    if call.params().is_object() {
+        panic!("the reason of the panic");
+    }
+    Ok(json!({}))
+}
+
+fn boom_init(r: &mut Registrar) -> Result<()> {
+    r.function(get("boom.card", Level::User, explode))
+        .function(get("boom.badge", Level::User, explode))
+        .function(get("boom.quick", Level::User, |_| async { Ok(json!({})) }))
+        .function(
+            function::<Value, Value>("boom.write")
+                .kind(Kind::Get)
+                .mode(Mode::Write)
+                .level(Level::User)
+                .unowned()
+                .handler(|_: Call<Value>| async {
+                    WRITTEN.fetch_add(1, Ordering::SeqCst);
+                    Ok(json!({ "text": "written" }))
+                }),
+        )
+        .contribute(DashboardWidget::props("boom.card"))
+        .contribute(DashboardWidget::props("boom.quick"))
+        .contribute(DashboardWidget::props("boom.write"))
+        .contribute(DashboardShortcut::new("boom.card", "boom.a", "plus").badge("boom.badge"))
+        .contribute(DashboardShortcut::new("boom.quick", "boom.b", "plus").badge("boom.write"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_panic_fails_its_card_alone_and_a_function_that_writes_is_never_called() {
+    let harness = Harness::new().module(&BOOM).boot().await;
+    let http = harness.http().await;
+    let answer = http.get(Who::A1, "/api/v1/home?wait=true").await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert!(!answer.body.contains("the reason of the panic"));
+    let all = answer.json();
+    let panicked = &card(&all, "boom.card")["state"];
+    assert_eq!(panicked["phase"], json!("failed"));
+    assert_eq!(panicked["error"]["code"], json!("internal"));
+    assert!(panicked["error"]["requestId"].is_string(), "{panicked}");
+    assert_eq!(card(&all, "boom.quick")["state"]["phase"], json!("ready"));
+    let written = &card(&all, "boom.write")["state"];
+    assert_eq!(
+        written["error"]["key"],
+        json!("keel.error.method_not_allowed"),
+        "{written}"
+    );
+    assert_eq!(WRITTEN.load(Ordering::SeqCst), 0);
+    assert_eq!(all["badges"], json!({}));
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

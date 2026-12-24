@@ -180,3 +180,44 @@ async fn sign_ins_are_rows_of_the_root_account_so_only_an_administrator_reads_th
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn a_token_scoped_to_one_function_reads_that_card_and_fails_the_others() {
+    let (harness, http) = boot().await;
+    let issued = harness
+        .call(
+            Who::A1,
+            "auth.token.create",
+            json!({ "name": "home", "scope": { "functions": ["task.list"] } }),
+        )
+        .await;
+    let token = issued
+        .data()
+        .and_then(|data| data["token"].as_str())
+        .unwrap_or_else(|| panic!("auth.token.create: {:?}", issued.error()));
+    let authorization = format!("Bearer {token}");
+    let answer = http
+        .request(
+            "GET",
+            "/api/v1/home?wait=true",
+            &[("authorization", authorization.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let home = answer.json();
+    let cards = home["cards"].as_array().expect("the cards");
+    let state = |func: &str| {
+        cards
+            .iter()
+            .find(|card| card["func"] == json!(func))
+            .map(|card| card["state"].clone())
+            .unwrap_or_else(|| panic!("no card {func}: {home}"))
+    };
+    assert_eq!(state("task.list")["phase"], json!("ready"));
+    let refused = state("auth.session.active");
+    assert_eq!(refused["phase"], json!("failed"));
+    assert_eq!(refused["error"]["key"], json!("keel.error.token_scope"));
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}

@@ -38,6 +38,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::dispatcher::Dispatcher;
+use crate::home::PATIENCE;
 use crate::registry::Registry;
 use crate::tls::TlsMaterial;
 
@@ -69,6 +70,7 @@ pub struct HttpOptions {
     pub sse_replay_window: u64,
     pub sse_keep_alive: Duration,
     pub trusted_proxies: Vec<IpNet>,
+    pub home_patience: Duration,
 }
 
 impl Default for HttpOptions {
@@ -79,6 +81,7 @@ impl Default for HttpOptions {
             sse_replay_window: SSE_REPLAY_WINDOW,
             sse_keep_alive: SSE_KEEP_ALIVE,
             trusted_proxies: Vec::new(),
+            home_patience: PATIENCE,
         }
     }
 }

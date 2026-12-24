@@ -333,8 +333,8 @@ optional and an unknown one refused with `validation`:
 
 | Member        | Default | Meaning                                                                       |
 |---------------|---------|-------------------------------------------------------------------------------|
-| `only`        | every card and every badge | the cards to read, by their function, and the badges, by the screen of the shortcut; one name can be both |
-| `ranges`      | `today` | `today`, `week` or `month` per `chart` card, by its function                  |
+| `only`        | every card and every badge | the cards to read, by their function, and the badges, by the screen of the shortcut; one name can be both; at most 100 names |
+| `ranges`      | `today` | `today`, `week` or `month` per `chart` card, by its function; at most 100     |
 | `descriptors` | `true`  | whether the answer carries the descriptors of the cards                        |
 | `wait`        | `false` | whether to wait for every card instead of answering the slow ones as `late`    |
 
@@ -348,7 +348,7 @@ would not show can be asked for. The answer is a plain `HomePayload { cards, bad
   the title of the screen it opens. A `state` is tagged by `phase`: `hidden` (no data is read),
   `late`, `failed` with the `error` of the call, or `ready` with a `body` tagged by `kind`;
 - a `stat` body holds the `StatValue` and the `points` of its sparkline, `stats.series` over seven
-  days by the hour, empty when the series is refused; a `props` body the object the function
+  days by the hour; a `props` body the object the function
   answered; a `list` body the first page under the fixed filters and the limit of the widget (5
   without one) and the `labels` of its remote columns, the choices per options function for the
   values of those rows; a `chart` body the `range` and a line per entry of `query.series`, over one
@@ -359,11 +359,13 @@ would not show can be asked for. The answer is a plain `HomePayload { cards, bad
 
 Every read is a call of the dispatcher under the principal, the client and the zone of the request,
 so the guards, the limits and the scope are those of `/call`, and only `get` and `list` functions
-are read, beside the `options` functions that resolve labels. A card that fails is a `failed` card
-and never a failed answer. At most 6 calls of one request run at once, the badges among them, so one
-person cannot take the whole connection pool. Without `wait`, whatever is not finished 1500 ms after
-the request arrived is `late` and its work is dropped as when a browser closes the connection; the
-page asks for it again with `only` and `wait`, where only the limits of the functions bound it.
+of the mode `read` are called, beside the `options` functions that resolve labels. A card whose call
+fails, or panics, is a `failed` card and never a failed answer; the reason of a panic goes to the log
+alone. At most 6 calls of one request run at once, the badges first in the queue. Without `wait`,
+a card without its value 1500 ms after the request arrived is `late`, whether its call runs or still
+waits in the queue, and the work is dropped as when a browser closes the connection; the page asks
+for it again with `only` and `wait`, where only the limits of the functions bound it. A sparkline or
+labels that fail or do not make it in time leave a `ready` card with empty `points` or `labels`.
 
 ## The dispatcher pipeline
 

@@ -15,8 +15,10 @@ use crate::options::Choice;
 #[serde(deny_unknown_fields, default)]
 pub struct HomeQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 100))]
     pub only: Option<Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(extend("maxProperties" = 100))]
     pub ranges: BTreeMap<String, HomeRange>,
     pub descriptors: bool,
     pub wait: bool,

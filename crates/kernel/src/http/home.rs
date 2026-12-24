@@ -26,7 +26,7 @@ pub(super) async fn serve(
     Query(pairs): Query<Vec<(String, String)>>,
     headers: HeaderMap,
 ) -> Response {
-    let started = Instant::now();
+    let until = Instant::now() + state.options.home_patience;
     let Caller {
         request_id,
         principal,
@@ -35,7 +35,7 @@ pub(super) async fn serve(
     } = caller;
     let options = call::options(&headers, &request_id, client, zone);
     let answer = match query(pairs) {
-        Ok(query) => home::payload(&live.dispatcher, &principal, options, &query, started).await,
+        Ok(query) => home::payload(&live.dispatcher, &principal, options, &query, until).await,
         Err(error) => Err(error),
     };
     let mut response = match answer {

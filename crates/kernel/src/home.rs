@@ -1,14 +1,16 @@
+use std::any::Any;
 use std::collections::BTreeMap;
-use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use futures::FutureExt;
 use futures::future::{join, join_all, try_join_all};
 use keel_sdk::{Clock, KeelError};
 use keel_types::{
     BootShortcut, BootWidget, Choice, Choices, Column, ColumnFilter, ColumnType, Descriptor,
     Envelope, ErrorCode, FieldError, HomeBody, HomeCard, HomeLine, HomePayload, HomePoint,
-    HomeQuery, HomeRange, HomeState, Kind, Level, ListQuery, Page, Principal, StatValue,
+    HomeQuery, HomeRange, HomeState, Kind, Level, ListQuery, Mode, Page, Principal, StatValue,
     WidgetKind, WidgetSeries,
 };
 use serde::Deserialize;
@@ -19,7 +21,7 @@ use tokio::time::{Instant, timeout_at};
 
 use crate::boot;
 use crate::clock::SystemClock;
-use crate::dispatcher::{CallOptions, Dispatcher};
+use crate::dispatcher::{CallOptions, Dispatcher, Reply};
 use crate::http::Projection;
 use crate::registry::Registry;
 
@@ -38,6 +40,14 @@ struct Series {
     points: Vec<HomePoint>,
 }
 
+#[derive(Debug, thiserror::Error)]
+enum Miss {
+    #[error("the home did not wait for the answer")]
+    Late,
+    #[error(transparent)]
+    Refused(#[from] KeelError),
+}
+
 struct Reader<'a> {
     dispatcher: &'a Dispatcher,
     principal: &'a Principal,
@@ -52,7 +62,7 @@ pub(crate) async fn payload(
     principal: &Principal,
     options: CallOptions,
     query: &HomeQuery,
-    started: Instant,
+    until: Instant,
 ) -> Result<HomePayload, KeelError> {
     let registry = dispatcher.registry();
     let (widgets, shortcuts) = offered(registry, dispatcher, principal).await?;
@@ -79,7 +89,7 @@ pub(crate) async fn payload(
         options,
         calls: Semaphore::new(CALLS),
         now: clock.map_or_else(|| SystemClock.now(), |clock| clock.now()),
-        until: (!query.wait).then(|| started + PATIENCE),
+        until: (!query.wait).then_some(until),
     };
     let states = join_all(cards.iter().map(|(widget, descriptor)| {
         let range = query.ranges.get(&widget.func).copied().unwrap_or_default();
@@ -91,11 +101,10 @@ pub(crate) async fn payload(
             .filter(|shortcut| !shortcut.hidden && asked(&shortcut.screen))
             .filter_map(|shortcut| Some((shortcut, shortcut.badge.as_deref()?)))
             .map(async |(shortcut, func)| {
-                let text = reader.within(reader.badge(func)).await??;
-                Some((shortcut.screen.clone(), text))
+                Some((shortcut.screen.clone(), reader.badge(func).await?))
             }),
     );
-    let (states, badges) = join(states, badges).await;
+    let (badges, states) = join(badges, states).await;
     let mut payload = HomePayload {
         cards: Vec::new(),
         badges: badges.into_iter().flatten().collect(),
@@ -225,13 +234,6 @@ fn values_of<'a>(descriptor: &'a Descriptor, rows: &'a [Value]) -> BTreeMap<&'a 
 }
 
 impl Reader<'_> {
-    async fn within<T>(&self, work: impl Future<Output = T>) -> Option<T> {
-        match self.until {
-            Some(until) => timeout_at(until, work).await.ok(),
-            None => Some(work.await),
-        }
-    }
-
     async fn state(
         &self,
         widget: &BootWidget,
@@ -241,10 +243,10 @@ impl Reader<'_> {
         if widget.hidden {
             return HomeState::Hidden;
         }
-        match self.within(self.body(widget, descriptor, range)).await {
-            None => HomeState::Late,
-            Some(Ok(body)) => HomeState::Ready { body },
-            Some(Err(error)) => {
+        match self.body(widget, descriptor, range).await {
+            Ok(body) => HomeState::Ready { body },
+            Err(Miss::Late) => HomeState::Late,
+            Err(Miss::Refused(error)) => {
                 let mut error = error.to_call_error();
                 error.request_id = self.options.request_id.clone();
                 HomeState::Failed { error }
@@ -257,7 +259,7 @@ impl Reader<'_> {
         widget: &BootWidget,
         descriptor: &Descriptor,
         range: HomeRange,
-    ) -> Result<HomeBody, KeelError> {
+    ) -> Result<HomeBody, Miss> {
         match widget.kind {
             WidgetKind::Stat => {
                 let stat: StatValue = self.read(&widget.func, json!({}), DATA).await?;
@@ -305,7 +307,7 @@ impl Reader<'_> {
         func: &str,
         series: &WidgetSeries,
         range: HomeRange,
-    ) -> Result<HomeLine, KeelError> {
+    ) -> Result<HomeLine, Miss> {
         let (days, resolution) = window(range);
         let params = json!({
             "key": series.key,
@@ -322,11 +324,7 @@ impl Reader<'_> {
         })
     }
 
-    async fn list(
-        &self,
-        widget: &BootWidget,
-        descriptor: &Descriptor,
-    ) -> Result<HomeBody, KeelError> {
+    async fn list(&self, widget: &BootWidget, descriptor: &Descriptor) -> Result<HomeBody, Miss> {
         let query = ListQuery {
             page_size: widget
                 .limit
@@ -339,7 +337,7 @@ impl Reader<'_> {
                 .unwrap_or_default(),
             ..ListQuery::default()
         };
-        let params = serde_json::to_value(query)?;
+        let params = serde_json::to_value(query).map_err(KeelError::from)?;
         let page: Page<Value> = self.read(&widget.func, params, DATA).await?;
         let labels = join_all(values_of(descriptor, &page.data).into_iter().map(
             async |(func, values)| {
@@ -390,30 +388,59 @@ impl Reader<'_> {
         func: &str,
         params: Value,
         kinds: &[Kind],
-    ) -> Result<T, KeelError> {
+    ) -> Result<T, Miss> {
         if let Some(function) = self.dispatcher.registry().function(func)
-            && !kinds.contains(&function.def().kind())
+            && (function.def().mode() != Mode::Read || !kinds.contains(&function.def().kind()))
         {
             return Err(KeelError::validation("keel.error.method_not_allowed")
                 .param("function", func)
-                .param("allowed", "POST"));
+                .param("allowed", "POST")
+                .into());
         }
-        let permit = self
+        let call = AssertUnwindSafe(self.call(func, params)).catch_unwind();
+        let caught = match self.until {
+            Some(until) => timeout_at(until, call).await.map_err(|_| Miss::Late)?,
+            None => call.await,
+        };
+        let reply = caught.map_err(|panic| {
+            let request_id = self.options.request_id.as_deref();
+            tracing::error!(
+                function = func,
+                request_id,
+                reason = reason(&*panic),
+                "a read of the home panicked"
+            );
+            KeelError::internal("keel.error.internal")
+        })??;
+        match reply.envelope {
+            Envelope::Ok { data, .. } => serde_json::from_value(data).map_err(|error| {
+                tracing::error!(function = func, error = %error, "a home card cannot read the answer");
+                KeelError::from(error).into()
+            }),
+            Envelope::Err { error } => Err(KeelError::from(error).into()),
+        }
+    }
+
+    async fn call(&self, func: &str, params: Value) -> Result<Reply, Miss> {
+        let _permit = self
             .calls
             .acquire()
             .await
             .map_err(|error| KeelError::unavailable("keel.error.unavailable").source(error))?;
-        let reply = self
+        if self.until.is_some_and(|until| Instant::now() >= until) {
+            return Err(Miss::Late);
+        }
+        Ok(self
             .dispatcher
             .call(self.principal.clone(), func, params, self.options.clone())
-            .await;
-        drop(permit);
-        match reply.envelope {
-            Envelope::Ok { data, .. } => serde_json::from_value(data).map_err(|error| {
-                tracing::error!(function = func, error = %error, "a home card cannot read the answer");
-                KeelError::from(error)
-            }),
-            Envelope::Err { error } => Err(error.into()),
-        }
+            .await)
     }
+}
+
+fn reason(panic: &(dyn Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("the panic carries no text")
 }
