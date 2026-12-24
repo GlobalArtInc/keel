@@ -1530,7 +1530,6 @@
         "list": {
           "title": "Secondary servers"
         },
-        "menu": {},
         "nameserver": "Name server",
         "note": {
           "unaddressed": "{panel} used the code, but where to send its notices is unknown. Open Add server, choose it under Existing connection and give its addresses.",
