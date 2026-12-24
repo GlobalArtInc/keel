@@ -3,7 +3,7 @@ use keel::sdk::limit::Unit;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
 use keel::types::StatValue;
 
-use crate::zone;
+use crate::{listing, zone};
 
 const WIDGET: &str = "dns.widget.zones";
 const READ: &str = "dns.zone.read";
@@ -24,13 +24,13 @@ pub(crate) fn zones(per_account: &'static str, total: &'static str) -> FunctionD
         .handler(move |call: Call<Nothing>| async move {
             let scope = *call.account_scope();
             let zones = scope.apply(zone::Entity::find()).count(call.db()).await?;
-            let (series, subject) = match scope {
-                AccountScope::All => (Some(total), None),
-                AccountScope::Own(account) => (Some(per_account), Some(account)),
-                AccountScope::Subtree(_) | AccountScope::Nothing => (None, None),
+            let (series, subject, received) = match scope {
+                AccountScope::All => (Some(total), None, listing::received(call.db()).await?),
+                AccountScope::Own(account) => (Some(per_account), Some(account), 0),
+                AccountScope::Subtree(_) | AccountScope::Nothing => (None, None, 0),
             };
             Ok(StatValue {
-                value: zones as f64,
+                value: (zones + received) as f64,
                 unit: Unit::Count.as_str().to_owned(),
                 series: series.map(str::to_owned),
                 subject,

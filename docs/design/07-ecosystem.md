@@ -1235,6 +1235,20 @@ has no records, no template and no edit, and the `dns.zones` limit does not coun
 | `dns.replica.list`, `dns.replica.get` | admin | name, primary, `serial`, `loaded`, state, error; the list has no actions, because the zones of a linked primary come by themselves, and a replica of a manual primary is created and deleted through the API or the CLI |
 | `dns.replica.create { primary, name }`, `dns.replica.delete { ids }` | admin | for a manual primary alone (`409 dns.replica.error.linked`); a name equal to or inside a zone or a served replica of another primary is refused on `name` (`dns.replica.error.taken`, `dns.replica.error.inside`) rather than held |
 
+**The zones of the server in one list.** `dns.zone.browse` (user, feature `dns.zones`) lists the own
+zones and the received replicas through the view `dns_zone_listing`, a `UNION ALL` of `dns_zone`
+(`kind = 'zone'`, with its `account_id`) and `dns_replica` (`kind = 'replica'`, `account_id` and
+`primary_id` as they are, the first null), so search, filters, sort and pages of the list are those of one
+entity. The view is read-only, carries no secret and is rebuilt by the migration, so a backup, which
+dumps tables alone, and a restore leave it as it is. Replicas show to an administrator alone, guarded
+twice: the account filter never matches a null account, and a scope below `All` adds `kind = 'zone'`.
+The order ends in the id, so rows of one name keep their place from page to page. A row is
+`{ id, name, received, state, source, accountId, serial, error, updatedAt }`; `source` is the label of
+the primary for a replica and "This server" otherwise. The zone functions keep their ownership guard
+over `dns_zone` and answer `404` to the id of a replica, and `dns.zone.list` answers the zones alone
+as before. The zones widget and the series `dns.zones.total` count zones and replicas for an
+administrator; the series per account count zones.
+
 **The sync.** The job `dns.primary.sync`, every minute, calls the pull of every linked primary with
 its digest and the names behind, outside any transaction, through `PeerLinks::link` and
 `keel-client`, and writes what changed through the internal write `dns.primary.apply`, so the change

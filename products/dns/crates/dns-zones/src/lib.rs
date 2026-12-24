@@ -9,6 +9,7 @@ mod fuzz;
 mod history;
 mod hooks;
 mod lifecycle;
+mod listing;
 mod primary;
 mod problems;
 mod provider;
@@ -84,6 +85,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .provide::<dyn DnsProvider>(bind)
         .provide::<dyn Zones>(Arc::new(changes))
         .function(functions::list())
+        .function(listing::browse())
         .function(functions::get())
         .function(functions::options())
         .function(functions::claim())

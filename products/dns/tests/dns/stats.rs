@@ -2,6 +2,8 @@ use keel::prelude::*;
 use keel_system::stats::{COLLECT_JOB, SERIES};
 use keel_testkit::{Harness, Who, tokio};
 
+use crate::browse::primary;
+use crate::replicas::replica_by_hand;
 use crate::support::{Site, composed, create, data, run_job};
 
 const ZONES: &str = "dns.zones";
@@ -46,5 +48,21 @@ async fn the_zone_count_is_sampled_per_account_every_hour() {
         data(&keys)["keys"],
         json!([{ "key": ZONES, "unit": "count", "intervalSeconds": 3600, "scope": "account" }])
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_replica_is_not_counted_in_any_account_series() {
+    let site = Site::new();
+    let harness = composed(&site)
+        .clock("2026-09-25T00:00:00Z".parse().expect("an instant"))
+        .boot()
+        .await;
+    create(&harness, Who::A1, "one.example").await;
+    let source = primary(&harness, "legacy").await;
+    replica_by_hand(&harness, &source, "received.example").await;
+    run_job(&harness, COLLECT_JOB).await;
+    assert_eq!(zones_of(&harness, Who::A1).await, [1.0]);
+    assert!(zones_of(&harness, Who::A2).await.is_empty());
     harness.finish().await;
 }

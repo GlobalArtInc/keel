@@ -1,4 +1,5 @@
 mod backup;
+mod browse;
 mod editions;
 mod health;
 mod history;

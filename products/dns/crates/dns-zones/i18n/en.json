@@ -194,11 +194,15 @@
         "log": "History",
         "records": "Records"
       },
+      "browse": {
+        "title": "Zones"
+      },
       "column": {
         "accountId": "Account",
         "error": "Error",
         "name": "Name",
         "serial": "Serial",
+        "source": "Source",
         "state": "State",
         "suspended": "Suspended",
         "updatedAt": "Updated"
@@ -250,9 +254,11 @@
       },
       "refresh": "Refresh, seconds",
       "retry": "Retry, seconds",
+      "source_local": "This server",
       "state": {
         "active": "Active",
         "error": "Error",
+        "held": "Name taken",
         "pending": "Pending"
       },
       "template": "Template"
