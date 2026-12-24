@@ -202,6 +202,23 @@ fn init(r: &mut Registrar) -> Result<()> {
                 })
             }),
     )
+    .function(
+        function::<Guarded, Passed>("probe.garbled")
+            .kind(Kind::Action)
+            .level(Level::User)
+            .unowned()
+            .handler(|call: Call<Guarded>| async move {
+                let task = call
+                    .task()
+                    .ok_or_else(|| KeelError::internal("probe.error.inline"))?;
+                let label = format!("{}\0", call.params().label);
+                task.progress(1, None, Some(&label)).await?;
+                if call.params().label == "refused" {
+                    return Err(KeelError::conflict("probe.error.garbled").param("label", label));
+                }
+                Ok(Passed { label, task: None })
+            }),
+    )
     .within("probe.guarded", |call: Call<Value>| async move {
         call.tx()?;
         let label = &call.params()["label"];
@@ -288,7 +305,7 @@ fn spec(harness: &Harness, who: Who, function: &str, params: Value, class: &str)
         class: class.to_owned(),
         resumable: !matches!(
             function,
-            "probe.stubborn" | "probe.count" | "probe.sealed" | "probe.guarded"
+            "probe.stubborn" | "probe.count" | "probe.sealed" | "probe.guarded" | "probe.garbled"
         ),
         request_id: Some(format!("req-{function}")),
     }
@@ -1120,6 +1137,38 @@ async fn task_get_masks_the_secret_fields_of_the_parameters_while_the_job_ran_th
             .await,
         ["0"]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_nul_in_a_step_a_result_or_an_error_of_a_job_is_replaced_and_the_job_ends() {
+    let harness = boot().await;
+    for (label, state, outcome) in [
+        ("kept", TaskState::Done, "result_json ->> 'label'"),
+        (
+            "refused",
+            TaskState::Failed,
+            "error_json -> 'params' ->> 'label'",
+        ),
+    ] {
+        let id = runner(&harness)
+            .spawn(spec(
+                &harness,
+                Who::A1,
+                "probe.garbled",
+                json!({ "label": label }),
+                "garbled",
+            ))
+            .await
+            .expect("the job is queued");
+        assert_eq!(wait_final(&harness, id).await, state);
+        let replaced = format!("{label}\u{fffd}");
+        assert_eq!(
+            column(&harness, id, &format!("({outcome})")).await,
+            replaced
+        );
+        assert_eq!(column(&harness, id, "message").await, replaced);
+    }
     harness.finish().await;
 }
 

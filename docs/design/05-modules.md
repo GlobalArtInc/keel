@@ -787,14 +787,34 @@ function attribute ([06-host.md](06-host.md)).
 - Subscribes to the in-process audit event emitted after commit or rollback and writes in
   batches from a background worker, so a call's response is not lengthened: `record` pushes onto
   a bounded channel of 10 000 events and returns at once, the worker writes batches of up to 200
-  rows or every 250 milliseconds with one multi-row insert into `audit_call`, a full channel
+  rows or every 250 milliseconds with one multi-row insert into `audit_call`, and waits for no more
+  rows while the channel holds half of its budget of bytes, a full channel
   drops the event and counts it in the log rather than slowing a call, and `stop` drains the
   channel; `api::Flush` awaits the worker for tests and for the support bundle. One row never
   costs another: U+0000 is written as U+FFFD in every text and in the JSON of a row, and a batch
   the database refuses is written again row by row, so only a row that fails alone is dropped,
   with its function and request id in the log and never its parameters. When the connection itself
-  is lost, the rest of that batch is dropped the same way without waiting for each row. Functions with
-  `mode: read` are not audited by default.
+  is lost, the rest of that batch is dropped without waiting for each row, with one line in the log
+  that says how many. Functions with `mode: read` are not audited by default.
+- The size of an event never costs another one. Before it enters the channel, `params`, `after` and
+  `subject` are held to 8 KiB for a guest and to 64 KiB for everyone else, and the dispatcher holds
+  the parameters of a call refused before its handler ran to 8 KiB. What the three take in memory is
+  held to four times that limit together, 256 KiB or 32 KiB, since a list of small numbers takes many
+  times its text. In a larger value every string over 256 characters is cut to 256 and `…`; if that
+  is not enough, the members of its top level become `{ "truncated": <bytes> }`, the size each had,
+  from the heaviest to the lightest until the rest fits; and only a value this does not help, or one
+  that is not an object, becomes that mark as a whole. So a long list of ids leaves the other
+  parameters of a mass action readable. Masking comes first, so a cut shows nothing a mask hid, and
+  the login a guest claims is read before the cut. The channel holds at most 64 MiB of these values,
+  counted as they lie in memory, so 256 of the heaviest events; an event over that budget
+  is recorded with `{ "truncated": <bytes> }` in place of both values instead of being dropped, and
+  a batch gives its share back once it is written.
+- A caller cannot hide what a call did behind a member that did nothing: the dispatcher leaves out of
+  the trail, and out of `subject`, every top-level member of the parameters that the function does
+  not declare, before anything is measured. It does so when the parameter schema is an object with
+  `properties` that nothing opens to other members, no `additionalProperties` and no composition;
+  under any other schema the parameters are recorded as sent. The `ids`, `fields` and `mask` of a
+  group call count as declared.
 - Masking follows the `secret` attribute in the schema; the same flag drives logs and the
   support bundle. Failed calls are recorded too, with the password masked.
 - The dispatcher fills `subject` with the key parameter of a keyed function and `after` with
@@ -830,7 +850,8 @@ function attribute ([06-host.md](06-host.md)).
   resumable and marked `interrupted` otherwise; `stop` drains, no queued job starts, a running job sees
   `is_cancelled()` at its next checkpoint and what still runs after the grace is `interrupted`,
   so the next start resumes it. Cancellation is cooperative: `task.cancel` flags a running job
-  and ends a queued one at once.
+  and ends a queued one at once. U+0000 in the message or checkpoint of a step, in a result or in an
+  error is stored as U+FFFD, as it is in the error of a `cron_run`, so a job or a run always ends.
 - Functions: `task.list`, owned under `task.read`, `task.get` with the prop list, the progress,
   the log tail and the checkpoint, `task.cancel` under `task.manage`, and `task.download`, the
   `download` function that serves a job's stored file to its owner; the menu node `monitor/tasks/queue`.
@@ -889,6 +910,12 @@ function attribute ([06-host.md](06-host.md)).
   retries on the ladder 1m, 5m, 30m, 2h, 12h and raises `notify.delivery_failed` for the channel
   after the last rung. `notify.channel.test` sends a test message to the caller on that channel
   alone.
+- A delivery never stops the others. U+0000 in a reason is stored as U+FFFD, and when the outcome
+  of an attempt cannot be written at all, the failure is logged and the sender goes on with the next
+  row. The row is left out of its queries for a pause of the same ladder, counted in the memory of the
+  sender, and the last pause, 12h, repeats from then on; a written outcome forgets the pause. So a
+  failure of the database loses no mail however long it lasts, and a row that can never be written is
+  sent twice a day and not at every poll. `webhooks` does the same.
 - A delivery to one recipient, since M5: the internal `notify.send_to { principal, template,
   params, unverified? }` resolves the principal's address through `AddressSource`, read at call
   time and not declared, so `notify` boots without `auth`, refuses an unconfirmed address unless
@@ -1030,8 +1057,10 @@ function attribute ([06-host.md](06-host.md)).
   `peer.problem.proof`; the menu node is `system/settings/peers`.
 - A pull feed `/api/v1/x/peer/feed?after=seq` for instances behind NAT and the hook
   `/api/v1/x/peer/hook` for signed deliveries, both `Endpoint`s; the inbox deduplicates by link and
-  event id, bounds a link to 10 000 waiting events and relays them onto the bus through
-  `EventRelay`; a pull consumer on the initiating side keeps the cursor of a link it pulls.
+  event id, stores U+0000 of an event as U+FFFD, bounds a link to 10 000 waiting events and relays
+  them onto the bus through `EventRelay`, and an event whose outcome cannot be stored is logged and
+  processed again without holding the others; a pull consumer on the initiating side keeps the cursor
+  of a link it pulls.
 - On-behalf calls are allowed only for principals whose `origin` and whose account's `origin` name
   this peer; the module contributes the `OnBehalf` resolution of `X-Keel-On-Behalf-Of`, the hooks
   that bind an origin to its peer on `keel.account.upsert` and `keel.principal.upsert`, and provides
@@ -1165,9 +1194,14 @@ field. "Delete" asks for the name of the user.
 The edit form saved as `hosting.user.values` read it changes nothing. The login of a linked user
 is shown as it is, whatever its form; the rule of a system name applies only to a login the form
 creates, and it creates one only when a password is typed, so the proposed login of a user
-without one changes nothing by itself. An address, certificates or API tokens sent for a user
-that stays without a login are refused on their field with `hosting.user.error.no_sign_in`, not
-dropped.
+without one changes nothing by itself. For such a user the switches of certificates and API tokens
+come as `hosting.user.defaults` proposes them to the same caller, so a login added through the
+untouched form gets the rights of a new user and asks for no grant the caller does not hold. The
+edit that links the owner of the account through `owner` leaves the rights of that login as they
+are: the two switches are hidden while `owner` is ticked for it, and a value sent for them is
+neither applied nor checked; once the login is linked, the next edit shows its rights and may
+change them. An address, or a switch ticked beyond that proposal, sent for a user that stays
+without a login is refused on its field with `hosting.user.error.no_sign_in`, not dropped.
 
 "Delete" of a user with its own login (`hosting.user.close`, reseller, `hosting.user.manage`)
 removes its account, and with it every site, database, mailbox, zone and backup of the account,

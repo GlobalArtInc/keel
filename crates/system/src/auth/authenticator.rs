@@ -2,13 +2,15 @@ use std::sync::{Arc, OnceLock};
 
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::chrono::{DateTime, Utc};
-use keel_sdk::system::{Authenticated, Authenticator, Client, Credential, PrincipalSource};
-use keel_sdk::types::Via;
-use keel_sdk::{Clock, Db, KeelError, Principal, Result, SettingsSource};
+use keel_sdk::system::{
+    Authenticated, Authenticator, Client, Credential, PermissionCatalogue, PrincipalSource,
+};
+use keel_sdk::types::{ErrorCode, Via};
+use keel_sdk::{AccountScope, Clock, Db, KeelError, Principal, Result, SettingsSource};
 
 use super::entity::session::Model as SessionRow;
 use super::policy::idle_of;
-use super::{session, token};
+use super::{reach, session, su, token};
 
 #[derive(Default)]
 pub struct CredentialAuthenticator {
@@ -19,6 +21,7 @@ struct Started {
     clock: Arc<dyn Clock>,
     principals: Arc<dyn PrincipalSource>,
     settings: Arc<dyn SettingsSource>,
+    permissions: Arc<dyn PermissionCatalogue>,
 }
 
 impl CredentialAuthenticator {
@@ -27,11 +30,13 @@ impl CredentialAuthenticator {
         clock: Arc<dyn Clock>,
         principals: Arc<dyn PrincipalSource>,
         settings: Arc<dyn SettingsSource>,
+        permissions: Arc<dyn PermissionCatalogue>,
     ) {
         let _ = self.started.set(Started {
             clock,
             principals,
             settings,
+            permissions,
         });
     }
 
@@ -84,16 +89,43 @@ impl CredentialAuthenticator {
         let Some(su_id_hash) = parent.su_id_hash.as_deref() else {
             return Ok(None);
         };
-        let Some(child) = session::resolve(db, su_id_hash, now).await? else {
+        let Some((child, grants)) = session::resolve_su(db, su_id_hash, now).await? else {
             return Ok(None);
         };
         let started = self.started()?;
-        let Some(mut principal) = started
-            .principals
-            .by_id(session::principal_id(&child)?, db)
-            .await?
-        else {
-            return Ok(None);
+        let caller = Principal {
+            grants,
+            ..actor.clone()
+        };
+        let entered = reach::enter(
+            db,
+            &caller,
+            &AccountScope::of(&caller),
+            started.permissions.as_ref(),
+            started.principals.as_ref(),
+            session::principal_id(&child)?,
+        )
+        .await;
+        let mut principal = match entered {
+            Ok(principal) => principal,
+            Err(error) if refuses(&error) => {
+                session::end_su(
+                    db,
+                    &parent.id_hash,
+                    su_id_hash,
+                    now,
+                    session::REASON_SU_REFUSED,
+                )
+                .await?;
+                tracing::warn!(
+                    actor = %caller.id,
+                    principal = child.principal_id,
+                    key = error.key(),
+                    "a session under another user no longer stands and is ended"
+                );
+                return Err(KeelError::forbidden(su::ENDED));
+            }
+            Err(error) => return Err(error),
         };
         self.touch(&child, db, now).await?;
         actor.via = Via::Su;
@@ -127,6 +159,13 @@ impl CredentialAuthenticator {
             token: Some(hash),
         })
     }
+}
+
+fn refuses(error: &KeelError) -> bool {
+    matches!(
+        error.code(),
+        ErrorCode::Unauthenticated | ErrorCode::Forbidden | ErrorCode::NotFound
+    )
 }
 
 fn unauthenticated() -> KeelError {

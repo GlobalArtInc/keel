@@ -1,15 +1,24 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import type { Boot } from '@globalart/keel/meta';
-import { firstValueFrom } from 'rxjs';
-import { KeelClient, type Fetched } from './client';
+import type { Boot, BootPrincipal } from '@globalart/keel/meta';
+import { Subject, firstValueFrom, type Observable } from 'rxjs';
+import { KeelCallError, KeelClient, SU_ENDED_KEY, type Fetched } from './client';
+
+function actsForAnother(principal: BootPrincipal | null): boolean {
+  return principal?.actor?.via === 'su';
+}
 
 @Injectable({ providedIn: 'root' })
 export class KeelBoot {
   private readonly client = inject(KeelClient);
   private readonly held = signal<Fetched<Boot> | null>(null);
+  private readonly ends = new Subject<void>();
   private pending: Promise<Boot> | null = null;
+  private again = false;
+  private refused = false;
+  private switches = 0;
 
+  readonly suEnded: Observable<void> = this.ends.asObservable();
   readonly payload = computed(() => this.held()?.body ?? null);
   readonly loaded = computed(() => this.held() !== null);
   readonly principal = computed(() => this.payload()?.principal ?? null);
@@ -32,39 +41,83 @@ export class KeelBoot {
     return this.fetch(null);
   }
 
-  drop(): void {
-    this.pending = null;
-    this.held.set(null);
-  }
-
-  private revalidate(): void {
-    if (this.loaded()) {
+  revalidate(): void {
+    if (!this.loaded()) {
+      return;
+    }
+    if (this.pending === null) {
       void this.load().catch(() => undefined);
+    } else {
+      this.again = true;
     }
   }
 
+  async switching<T>(change: () => Promise<T>): Promise<T> {
+    this.switches += 1;
+    try {
+      return await change();
+    } finally {
+      this.switches -= 1;
+    }
+  }
+
+  drop(): void {
+    this.pending = null;
+    this.again = false;
+    this.held.set(null);
+  }
+
   private fetch(etag: string | null): Promise<Boot> {
-    const pending = firstValueFrom(this.client.boot(etag)).then((fetched) => {
+    this.again = false;
+    const pending = this.read(etag).then((fetched) => {
       const next = fetched ?? this.held();
       if (next === null) {
         throw new TypeError('the boot answered not modified before any payload was held');
       }
       if (this.pending === pending) {
-        this.held.set(next);
+        this.hold(next);
       }
       return next.body;
     });
     this.pending = pending;
     pending.then(
-      () => this.settle(pending),
-      () => this.settle(pending),
+      () => this.settle(pending, this.again),
+      () => this.settle(pending, false),
     );
     return pending;
   }
 
-  private settle(pending: Promise<Boot>): void {
-    if (this.pending === pending) {
-      this.pending = null;
+  private async read(etag: string | null): Promise<Fetched<Boot> | null> {
+    try {
+      return await firstValueFrom(this.client.boot(etag));
+    } catch (error: unknown) {
+      if (!(error instanceof KeelCallError) || error.error.key !== SU_ENDED_KEY) {
+        throw error;
+      }
+      this.refused = true;
+      this.again = false;
+      return firstValueFrom(this.client.boot(null));
+    }
+  }
+
+  private hold(next: Fetched<Boot>): void {
+    const ended = this.refused || actsForAnother(this.principal());
+    const after = next.body.principal ?? null;
+    this.refused = false;
+    this.held.set(next);
+    if (ended && this.switches === 0 && after !== null && !actsForAnother(after)) {
+      this.ends.next();
+    }
+  }
+
+  private settle(pending: Promise<Boot>, again: boolean): void {
+    if (this.pending !== pending) {
+      return;
+    }
+    this.pending = null;
+    this.again = false;
+    if (again) {
+      this.revalidate();
     }
   }
 }

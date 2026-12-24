@@ -1,8 +1,8 @@
 import { Injectable, inject } from '@angular/core';
-import type { Envelope, Id, MetaPrincipal } from '@globalart/keel/meta';
+import type { Boot, Envelope, Id, MetaPrincipal } from '@globalart/keel/meta';
 import { firstValueFrom } from 'rxjs';
 import { KeelBoot } from './boot';
-import { KeelClient } from './client';
+import { KeelClient, suEnded } from './client';
 import { KeelDescriptors } from './descriptors';
 
 export const AUTH_LOGIN = 'auth.login';
@@ -103,7 +103,12 @@ export class KeelAuth {
   }
 
   logout(): Promise<Envelope<LoggedOut>> {
-    return this.run<LoggedOut>(AUTH_LOGOUT, {});
+    return this.boot.switching(async () => {
+      const first = await this.run<LoggedOut>(AUTH_LOGOUT, {});
+      return suEnded(first)
+        ? this.run<LoggedOut>(AUTH_LOGOUT, {}, () => this.boot.refresh())
+        : first;
+    });
   }
 
   su(params: SuParams): Promise<Envelope<Delegation>> {
@@ -111,7 +116,7 @@ export class KeelAuth {
   }
 
   suExit(): Promise<Envelope<Delegation>> {
-    return this.run<Delegation>(AUTH_SU_EXIT, {});
+    return this.boot.switching(() => this.run<Delegation>(AUTH_SU_EXIT, {}));
   }
 
   setupAdmin(params: SetupAdminParams): Promise<Envelope<SetupCreated>> {
@@ -130,11 +135,15 @@ export class KeelAuth {
     return firstValueFrom(this.client.call<AddressVerified>(AUTH_ADDRESS_VERIFY, params));
   }
 
-  private async run<T>(func: string, params: unknown): Promise<Envelope<T>> {
+  private async run<T>(
+    func: string,
+    params: unknown,
+    reload: () => Promise<Boot> = () => this.boot.load(),
+  ): Promise<Envelope<T>> {
     const envelope = await firstValueFrom(this.client.call<T>(func, params));
     if (envelope.ok) {
       this.descriptors.drop();
-      await this.boot.load();
+      await reload();
     }
     return envelope;
   }

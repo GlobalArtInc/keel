@@ -1,14 +1,15 @@
 use keel_sdk::prelude::*;
-use keel_sdk::system::PrincipalSource;
+use keel_sdk::system::{PermissionCatalogue, PrincipalSource};
 use keel_sdk::types::{ActorVia, MetaActor, MetaPrincipal, Via};
 
-use super::functions::{Nothing, below_caller, session_client};
+use super::functions::{Nothing, session_client};
 use super::reach;
 use super::session;
 
 pub const PERMISSION: &str = "auth.su";
 pub const FUNCTION: &str = "auth.su";
 pub const LEVEL: Level = Level::Reseller;
+pub const ENDED: &str = "auth.error.su_ended";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
@@ -40,13 +41,15 @@ pub fn su() -> FunctionDef {
             if caller.actor.is_some() {
                 return Err(KeelError::conflict("auth.error.su_nested"));
             }
-            let target = below_caller(&call, call.params().principal).await?;
-            let principals = call.require::<dyn PrincipalSource>()?;
-            let entered = principals
-                .by_id(target, call.db())
-                .await?
-                .ok_or_else(|| KeelError::not_found("keel.error.not_found").field("principal"))?;
-            reach::strictly_below(entered.level, caller)?;
+            let entered = reach::enter(
+                call.db(),
+                caller,
+                call.account_scope(),
+                call.require::<dyn PermissionCatalogue>()?.as_ref(),
+                call.require::<dyn PrincipalSource>()?.as_ref(),
+                call.params().principal,
+            )
+            .await?;
             let tx = call.tx()?;
             let parent = session::row(tx, &id_hash)
                 .await?

@@ -18,15 +18,20 @@ import {
   KeelEvents,
   KeelI18n,
   KeelRestart,
+  SU_ENDED_KEY,
 } from '@globalart/keel/client';
 import { SCREEN_PATH } from '@globalart/keel/renderer';
 import {
   PHX_LABELS,
   PhxButtonComponent,
+  PhxConfirmService,
+  PhxDrawerService,
   PhxErrorComponent,
   PhxFullscreenLayoutComponent,
   PhxLoaderComponent,
+  PhxModalService,
   PhxThemeService,
+  PhxToastService,
 } from '@globalart/phoenix-ui';
 import { HOME_URL, KeelStartup, authRoute, loginUrl } from './guard';
 import { applyBrand } from './layout/theme';
@@ -178,6 +183,12 @@ export class KeelShellComponent {
   private readonly location = inject(Location);
   private readonly descriptors = inject(KeelDescriptors);
   private readonly workspace = inject(KeelWorkspace);
+  private readonly toasts = inject(PhxToastService);
+  private readonly dialogs = [
+    inject(PhxConfirmService),
+    inject(PhxModalService),
+    inject(PhxDrawerService),
+  ];
 
   protected readonly failedText = computed(() => this.i18n.t(BOOT_FAILED_KEY));
   protected readonly coverTitle = computed(() =>
@@ -190,6 +201,7 @@ export class KeelShellComponent {
   constructor() {
     inject(KeelEvents).subscribe();
     this.client.unauthenticated.pipe(takeUntilDestroyed()).subscribe(() => this.expire());
+    this.boot.suEnded.pipe(takeUntilDestroyed()).subscribe(() => void this.comeBack());
     effect(() => {
       const dialog = this.cover()?.nativeElement;
       const visible = this.restart.visible();
@@ -229,6 +241,23 @@ export class KeelShellComponent {
     this.workspace.refresh();
   }
 
+  private async comeBack(): Promise<void> {
+    if (this.onAuthRoute()) {
+      return;
+    }
+    this.dialogs.forEach((dialog) => dialog.closeAll());
+    await this.router.navigateByUrl(HOME_URL).catch(() => false);
+    try {
+      await this.startup.ready();
+    } catch {
+      return;
+    }
+    const text = this.i18n.t(SU_ENDED_KEY);
+    if (!this.toasts.toasts().some((toast) => toast.text.includes(text))) {
+      this.toasts.danger(text);
+    }
+  }
+
   private screenFunction(): string | null {
     const segments = this.router.parseUrl(this.router.url).root.children['primary']?.segments ?? [];
     return segments.length > 1 && segments[0].path === SCREEN_PATH ? segments[1].path : null;
@@ -244,15 +273,19 @@ export class KeelShellComponent {
   }
 
   private expire(): void {
-    const current = this.router.url;
-    const pending = this.router.getCurrentNavigation();
-    if (
-      authRoute(current) ||
-      (pending !== null && authRoute(this.router.serializeUrl(pending.extractedUrl)))
-    ) {
+    if (this.onAuthRoute()) {
       return;
     }
+    const current = this.router.url;
     this.startup.reset();
     void this.router.navigateByUrl(loginUrl(this.router, current));
+  }
+
+  private onAuthRoute(): boolean {
+    const pending = this.router.getCurrentNavigation();
+    return (
+      authRoute(this.router.url) ||
+      (pending !== null && authRoute(this.router.serializeUrl(pending.extractedUrl)))
+    );
   }
 }

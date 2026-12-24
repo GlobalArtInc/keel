@@ -898,6 +898,64 @@ async fn a_stream_opened_on_behalf_keeps_the_customer_at_each_keep_alive_until_t
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn a_stream_whose_credential_stands_for_another_principal_says_so_before_it_closes() {
+    let harness = boot_with_credentials().await;
+    let http = harness
+        .http_with(HttpOptions {
+            sse_keep_alive: KEEP_ALIVE,
+            ..HttpOptions::default()
+        })
+        .await;
+    let mut entered = harness.principal(Who::A1).clone();
+    let mut actor = harness.principal(Who::Reseller).clone();
+    actor.via = Via::Su;
+    entered.actor = Some(Box::new(actor));
+    let delegated = |prefix: &str| {
+        let secret = issue(&harness, Who::A1, prefix);
+        CREDENTIALS
+            .lock()
+            .expect("the credentials")
+            .insert(secret.clone(), entered.clone());
+        secret
+    };
+    let ended = delegated("kat_");
+    let returned = delegated("kat_");
+    let mut events = Vec::new();
+    let mut tails = Vec::new();
+    for token in [&ended, &returned] {
+        let bearer = format!("Bearer {token}");
+        let mut stream = opened_with(&http, &[("authorization", &bearer)]).await;
+        keeps_alive(&mut stream).await;
+        events.push(stream);
+        let mut tail = followed(&http, token, None).await;
+        assert_eq!(next_line(&mut tail).await, json!(Who::A1.login()));
+        tails.push(tail);
+    }
+
+    refuse(&ended);
+    CREDENTIALS
+        .lock()
+        .expect("the credentials")
+        .insert(returned.clone(), harness.principal(Who::Reseller).clone());
+    for stream in events.iter_mut().chain(tails.iter_mut()) {
+        let last = stream.next_event().await;
+        assert_eq!(last.event.as_deref(), Some(META_INVALIDATE), "{last:?}");
+        assert_eq!(last.json(), json!({ "meta": null }));
+    }
+    for tail in &mut tails {
+        let end = tail.next_event().await;
+        assert_eq!(end.event.as_deref(), Some(END_EVENT), "{end:?}");
+        assert_eq!(end.json(), json!({ "reason": "expired" }));
+    }
+    for stream in events.iter_mut().chain(tails.iter_mut()) {
+        assert!(stream.closes_within(PATIENCE).await);
+    }
+    drop((events, tails));
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
 async fn followed(http: &TestHttp, token: &str, on_behalf: Option<&str>) -> EventStream {
     let bearer = format!("Bearer {token}");
     let mut headers = vec![("authorization", bearer.as_str())];

@@ -7,7 +7,8 @@ use keel_kernel::dispatcher::{
 use keel_kernel::{Composition, Kernel};
 use keel_sdk::prelude::*;
 use keel_sdk::system::{
-    AuditEvent, AuditSink, Caller, CallerOptions, ExternalHook, TaskRunner, TaskSink, TaskSpec,
+    AuditEvent, AuditSink, Caller, CallerOptions, ExternalHook, ParamMasker, TaskRunner, TaskSink,
+    TaskSpec,
 };
 use keel_sdk::{Registrar, TaskHandle, migrator};
 use keel_testkit::{Harness, Reply, TestDatabase, Who};
@@ -67,6 +68,14 @@ struct CardEdit {
     account: Option<Id>,
     #[schemars(extend("x-keel" = json!({ "secret": true })))]
     pin: Option<Secret>,
+    lock: Option<Lock>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Lock {
+    label: String,
+    #[schemars(extend("x-keel" = json!({ "secret": true })))]
+    code: String,
 }
 
 fn white() -> String {
@@ -317,11 +326,11 @@ fn gate_saw(request_id: &str) -> Vec<Value> {
 
 const EN: &str = r#"{ "desk": { "card": {
     "edit": { "title": "Card" }, "title": "Title", "color": "Colour", "priority": "Priority",
-    "account": "Account", "pin": "Pin", "error": { "taken": "The colour {color} is taken" } } } }"#;
+    "account": "Account", "pin": "Pin", "lock": "Lock", "error": { "taken": "The colour {color} is taken" } } } }"#;
 
 fn init(r: &mut Registrar) -> Result<()> {
     r.function(get())
-        .function(edit(&["color", "priority", "account"]))
+        .function(edit(&["color", "priority", "account", "lock"]))
         .permission("desk.card.manage", &[Level::User, Level::Reseller])
         .i18n("en", EN)
         .provide::<dyn AuditSink>(TRACE.clone())
@@ -375,7 +384,7 @@ fn edit(multi: &[&str]) -> FunctionDef {
         .batch_threshold(2)
         .ui(Form::new("desk.card.edit.title")
             .read("desk.card.get")
-            .page("main", ["title", "color", "priority", "account", "pin"])
+            .page("main", ["title", "color", "priority", "account", "pin", "lock"])
             .multi(multi.iter().copied()))
         .handler(|call: Call<CardEdit>| async move {
             let params = call.params();
@@ -571,6 +580,34 @@ async fn a_group_edit_merges_the_masked_fields_over_ui_read_into_every_row_insid
     );
     assert!(!TRACE.audit_of(failing)[0].outcome.is_committed());
 
+    let long = "req-group-long";
+    let ids: Vec<Id> = (0..400).map(|_| Id::generate()).collect();
+    let mut body = group(&ids, json!({ "color": "red" }), &["color"]);
+    body["title"] = json!("declared");
+    body["extra"] = json!("undeclared");
+    harness
+        .call_with(
+            harness.principal(Who::A1),
+            "desk.card.edit",
+            body,
+            keel_testkit::CallOptions {
+                request_id: Some(long.to_owned()),
+                ..Default::default()
+            },
+        )
+        .await;
+    let audited = TRACE.audit_of(long);
+    assert!(!audited[0].outcome.is_committed());
+    assert_eq!(
+        audited[0].params,
+        json!({
+            "ids": { "truncated": json!(ids).to_string().len() },
+            "fields": { "color": "red" },
+            "mask": ["color"],
+            "title": "declared",
+        })
+    );
+
     let reseller = harness
         .call(
             Who::Reseller,
@@ -655,6 +692,68 @@ async fn a_mask_outside_ui_multi_or_a_field_outside_the_mask_answers_422_on_the_
         cards(&harness, Who::A1).await,
         [("alpha".to_owned(), "white".to_owned(), 1, "1234".to_owned())]
     );
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
+async fn a_secret_inside_the_fields_of_a_group_is_masked_in_the_trail_and_in_a_job() {
+    let harness = boot().await;
+    let alpha = create(&harness, Who::A1, "alpha").await;
+    let lock = json!({ "label": "door", "code": "opensesame" });
+    let masked = json!({ "label": "door", "code": "***" });
+    let cases = [
+        (
+            "req-group-secret-refused",
+            json!({ "color": "red", "pin": "opensesame", "lock": lock, "ghost": "opensesame" }),
+            json!({ "color": "red", "pin": "***", "lock": masked }),
+            false,
+        ),
+        (
+            "req-group-secret-unreadable",
+            json!("opensesame"),
+            json!("***"),
+            false,
+        ),
+        (
+            "req-group-secret-committed",
+            json!({ "color": "red", "lock": lock }),
+            json!({ "color": "red", "lock": masked }),
+            true,
+        ),
+    ];
+    let masker = harness
+        .registry()
+        .services()
+        .get::<dyn ParamMasker>()
+        .expect("the kernel provides the masker");
+    for (request_id, fields, kept, committed) in cases {
+        let body = group(&[alpha], fields, &["color", "lock"]);
+        let mut job = body.clone();
+        harness
+            .call_with(
+                harness.principal(Who::A1),
+                "desk.card.edit",
+                body,
+                keel_testkit::CallOptions {
+                    request_id: Some(request_id.to_owned()),
+                    ..Default::default()
+                },
+            )
+            .await;
+        let audited = TRACE.audit_of(request_id);
+        assert_eq!(audited.len(), 1, "{request_id}");
+        assert_eq!(audited[0].outcome.is_committed(), committed, "{request_id}");
+        assert_eq!(
+            audited[0].params,
+            group(&[alpha], kept, &["color", "lock"]),
+            "{request_id}"
+        );
+        masker
+            .mask("desk.card.edit", &mut job)
+            .expect("the function is known");
+        assert_eq!(job["fields"]["pin"], audited[0].params["fields"]["pin"]);
+        assert_eq!(job["fields"]["lock"], audited[0].params["fields"]["lock"]);
+    }
     harness.finish().await;
 }
 

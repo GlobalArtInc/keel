@@ -9,7 +9,7 @@ use super::api::{LOCAL_METHOD, LoginMethod};
 use super::limits::Lockout;
 use super::mail::{self, Purpose};
 use super::password::{self, Passwords, check_policy, credentials};
-use super::reach::{self, PASSWORD_MANAGE, PASSWORD_SET, Standings};
+use super::reach::{self, PASSWORD_MANAGE, PASSWORD_SET};
 use super::{State, policy, session, standing, totp};
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -184,21 +184,15 @@ pub(super) async fn below_caller<P>(call: &Call<P>, target: Id) -> Result<Id> {
 
 pub(super) async fn below_caller_with_account<P>(call: &Call<P>, target: Id) -> Result<(Id, Id)> {
     let permissions = call.require::<dyn PermissionCatalogue>()?;
-    let caller = call.principal();
-    match reach::standings(
+    reach::below(
         call.db(),
-        caller,
+        call.principal(),
         call.account_scope(),
         permissions.as_ref(),
-        &[target],
+        target,
     )
-    .await?
-    {
-        Standings::Unread(refusal) => Err(refusal),
-        Standings::Seen(seen) => {
-            reach::refusal(seen.get(&target).copied(), caller).map(|account| (target, account))
-        }
-    }
+    .await
+    .map(|account| (target, account))
 }
 
 pub fn login(state: Arc<State>, lockout: Arc<Lockout>) -> FunctionDef {

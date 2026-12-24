@@ -23,7 +23,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior};
 
-use super::auth::{self, Caller};
+use super::auth::{self, Caller, Standing};
 use super::live::{Live, Resolvers};
 use super::{Readiness, Shared, reply};
 use crate::dispatcher::{OUTBOX_BATCH, OutboxFeed};
@@ -319,7 +319,7 @@ impl Connection {
         if !self.send(SseEvent::default().retry(SSE_RETRY)).await {
             return Ok(());
         }
-        if self.stale && !self.meta_invalidate().await {
+        if self.stale && !self.stale_meta().await {
             return Ok(());
         }
         if !self.catch_up().await? {
@@ -372,21 +372,31 @@ impl Connection {
 
     async fn recheck(&mut self) -> bool {
         let db = Db::from_connection(self.db.clone());
-        match auth::resolve(
+        let standing = auth::resolve_again(
             &self.resolvers,
             &self.credential,
             self.on_behalf.as_deref(),
             &self.client,
+            &self.principal,
             &db,
         )
-        .await
-        {
-            Ok(authenticated) => {
-                self.scope = AccountScope::of(&authenticated.principal);
-                self.principal = authenticated.principal;
+        .await;
+        match standing {
+            Standing::Same(principal) => {
+                self.scope = AccountScope::of(&principal);
+                self.principal = *principal;
                 true
             }
-            Err(error) if auth::refuses(&error) => {
+            Standing::Another => {
+                tracing::debug!(
+                    request_id = self.request_id,
+                    principal = %self.principal.id,
+                    "the event stream's credential now stands for another principal"
+                );
+                self.send(meta_invalidate(&Value::Null)).await;
+                false
+            }
+            Standing::Refused(error) => {
                 tracing::debug!(
                     request_id = self.request_id,
                     principal = %self.principal.id,
@@ -395,7 +405,7 @@ impl Connection {
                 );
                 false
             }
-            Err(error) => {
+            Standing::Unread(error) => {
                 tracing::warn!(
                     request_id = self.request_id,
                     principal = %self.principal.id,
@@ -453,7 +463,7 @@ impl Connection {
         Ok(self.send(event).await)
     }
 
-    async fn meta_invalidate(&mut self) -> bool {
+    async fn stale_meta(&self) -> bool {
         let meta = match crate::meta::version(&self.registry, &self.db, &self.principal).await {
             Ok(version) => Value::String(version),
             Err(error) => {
@@ -465,17 +475,18 @@ impl Connection {
                 Value::Null
             }
         };
-        self.send(
-            SseEvent::default()
-                .event(META_INVALIDATE)
-                .data(json!({ "meta": meta }).to_string()),
-        )
-        .await
+        self.send(meta_invalidate(&meta)).await
     }
 
     async fn send(&self, event: SseEvent) -> bool {
         self.tx.send(event).await.is_ok()
     }
+}
+
+pub(super) fn meta_invalidate(meta: &Value) -> SseEvent {
+    SseEvent::default()
+        .event(META_INVALIDATE)
+        .data(json!({ "meta": meta }).to_string())
 }
 
 pub(super) async fn draining(drained: &mut watch::Receiver<bool>) {

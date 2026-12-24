@@ -16,6 +16,7 @@ use super::api::{CronJob, JobHandler, JobRun, Outcome};
 use super::entity::run;
 use super::leader;
 use super::schedule::{self, Schedule};
+use crate::nul;
 
 pub const TICK: Duration = Duration::from_secs(1);
 pub const WAIT_STEP: Duration = Duration::from_millis(50);
@@ -257,7 +258,7 @@ impl Started {
             .filter(run::Column::FinishedAt.is_null())
             .col_expr(run::Column::FinishedAt, Expr::value(Some(self.now())))
             .col_expr(run::Column::Outcome, Expr::value(outcome.as_str()))
-            .col_expr(run::Column::Error, Expr::value(error.map(str::to_owned)))
+            .col_expr(run::Column::Error, Expr::value(error.map(nul::text)))
             .exec(&self.db)
             .await?;
         Ok(())

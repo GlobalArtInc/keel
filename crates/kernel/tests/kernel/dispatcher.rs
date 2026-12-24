@@ -1300,6 +1300,72 @@ async fn an_idempotency_record_expires_by_the_kernel_clock_and_not_by_the_databa
 }
 
 #[tokio::test]
+async fn a_call_refused_before_its_handler_leaves_8_kib_of_params_in_the_trail_and_a_handled_one_all()
+ {
+    let bench = bench().await;
+    for (title, kept) in [
+        ("veto", 256),
+        ("within", 256),
+        ("boom", 9000),
+        ("saved", 9000),
+    ] {
+        let id = format!("trail-{title}");
+        bench
+            .call_with(
+                principal(Level::Admin, CUSTOMER),
+                "shelf.book.edit",
+                json!({ "title": title, "pages": 1, "note": "x".repeat(9000), "token": "opensesame" }),
+                request(&id),
+            )
+            .await;
+        let events = RECORDER.audit_of(&id);
+        assert_eq!(events.len(), 1, "{title}");
+        let params = &events[0].params;
+        let note = params["note"].as_str().expect("a note");
+        assert_eq!(note.trim_end_matches('…').len(), kept, "{title}");
+        assert_eq!(note.ends_with('…'), kept == 256, "{title}");
+        assert_eq!(params["title"], json!(title));
+        assert_eq!(params["token"], json!("***"), "{title}");
+    }
+    let many = json!(vec!["short"; 1500]);
+    bench
+        .call_with(
+            principal(Level::User, CUSTOMER),
+            "shelf.book.edit",
+            json!({ "title": "veto", "pages": many }),
+            request("trail-many"),
+        )
+        .await;
+    assert_eq!(
+        RECORDER.audit_of("trail-many")[0].params,
+        json!({ "title": "veto", "pages": { "truncated": many.to_string().len() } })
+    );
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn the_trail_leaves_out_the_members_a_function_does_not_declare() {
+    let bench = bench().await;
+    let extra = json!(vec![0; 33_000]);
+    for title in ["saved", "veto"] {
+        let id = format!("undeclared-{title}");
+        bench
+            .call_with(
+                principal(Level::User, CUSTOMER),
+                "shelf.book.edit",
+                json!({ "title": title, "pages": 1, "extra": extra, "ids": ["someone"] }),
+                request(&id),
+            )
+            .await;
+        let events = RECORDER.audit_of(&id);
+        assert_eq!(events.len(), 1, "{id}");
+        assert_eq!(events[0].params, json!({ "title": title, "pages": 1 }));
+        assert_eq!(events[0].subject, None, "{id}");
+    }
+    bench.finish().await;
+}
+
+#[tokio::test]
 async fn a_before_hook_runs_without_a_transaction_can_enrich_or_veto_and_is_ended_by_its_timeout() {
     let bench = bench().await;
     let enriched = bench

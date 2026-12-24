@@ -18,7 +18,9 @@ import type {
 import { Subject, type Observable } from 'rxjs';
 import { KeelBoot } from './boot';
 import { API_PREFIX, KeelClient } from './client';
-import { KEEL_EVENT_SOURCE, type EventSourceLike } from './source';
+import { KEEL_EVENT_SOURCE, META_INVALIDATE, type EventSourceLike } from './source';
+
+export { META_INVALIDATE };
 
 export const KEEL_EVENTS_PATH = new InjectionToken<string>('KEEL_EVENTS_PATH', {
   providedIn: 'root',
@@ -44,7 +46,6 @@ export const AFTER_PARAM = 'after';
 export const TASK_PROGRESS = 'task.progress';
 export const NOTIFICATION = 'notification';
 export const DATA_INVALIDATE = 'data.invalidate';
-export const META_INVALIDATE = 'meta.invalidate';
 
 const CONNECTING = 0;
 const IDLE: EventsState = { phase: 'idle', lastEventId: null, reconnects: 0 };
@@ -146,6 +147,9 @@ export class KeelEvents {
     on('open', () => {
       this.backoff = MIN_BACKOFF_MS;
       this.patch({ phase: 'open' });
+      if (this.current().reconnects > 0) {
+        this.boot.revalidate();
+      }
     });
     on('error', () => this.failed(source));
     on(TASK_PROGRESS, (event) => this.forward(event, isTaskProgress, this.taskProgress));

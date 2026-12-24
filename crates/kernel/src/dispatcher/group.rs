@@ -7,11 +7,12 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::schema::{push_index, push_segment};
-use super::strip::Plan;
+use super::strip::{MASK as MASKED, Plan};
 
 pub const IDS: &str = "ids";
 pub const FIELDS: &str = "fields";
 pub const MASK: &str = "mask";
+pub const MEMBERS: [&str; 3] = [IDS, FIELDS, MASK];
 pub const MULTI_FIELD_KEY: &str = "keel.error.multi_field";
 pub const MULTI_UNMASKED_KEY: &str = "keel.error.multi_unmasked";
 pub const GROUP_BODY_KEY: &str = "keel.error.group_body";
@@ -42,6 +43,25 @@ pub fn accepts_groups(def: &FunctionDef, descriptor: &Descriptor) -> bool {
             .is_some_and(|ui| !ui.multi.is_empty())
 }
 
+pub fn is_body(key: &str, params: &Map<String, Value>) -> bool {
+    params.contains_key(IDS) && params.get(key).is_none_or(Value::is_null)
+}
+
+pub fn retain_declared(params: &mut Map<String, Value>, declared: &BTreeSet<String>) {
+    params.retain(|name, _| declared.contains(name) || MEMBERS.contains(&name.as_str()));
+    if let Some(Value::Object(fields)) = params.get_mut(FIELDS) {
+        fields.retain(|name, _| declared.contains(name));
+    }
+}
+
+pub fn mask(plan: &Plan, params: &mut Map<String, Value>) {
+    match params.get_mut(FIELDS) {
+        None | Some(Value::Null) => {}
+        Some(fields @ Value::Object(_)) => plan.mask(fields),
+        Some(unreadable) => *unreadable = Value::String(MASKED.to_owned()),
+    }
+}
+
 pub fn detect(
     def: &FunctionDef,
     descriptor: &Descriptor,
@@ -56,7 +76,7 @@ pub fn detect(
     let Value::Object(object) = params else {
         return Ok(None);
     };
-    if !object.contains_key(IDS) || object.get(key).is_some_and(|value| !value.is_null()) {
+    if !is_body(key, object) {
         return Ok(None);
     }
     let body: Body = serde_json::from_value(params.clone()).map_err(|error| {

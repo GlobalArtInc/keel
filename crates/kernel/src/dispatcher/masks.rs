@@ -6,15 +6,44 @@ use keel_sdk::KeelError;
 use keel_sdk::system::ParamMasker;
 use serde_json::Value;
 
+use super::group;
 use super::strip::Plan;
 use crate::registry::Function;
 
 pub const ERROR_UNAVAILABLE: &str = "keel.error.masker_unavailable";
 pub const ERROR_FUNCTION: &str = "keel.error.function_not_found";
 
+pub struct ParamsMask {
+    plan: Plan,
+    group_key: Option<String>,
+}
+
+impl ParamsMask {
+    pub fn of(function: &Function) -> Self {
+        let def = function.def();
+        let descriptor = function.descriptor();
+        Self {
+            plan: Plan::of_params(descriptor),
+            group_key: def
+                .key()
+                .filter(|_| group::accepts_groups(def, descriptor))
+                .map(str::to_owned),
+        }
+    }
+
+    pub fn apply(&self, params: &mut Value) {
+        self.plan.mask(params);
+        if let (Some(key), Value::Object(object)) = (&self.group_key, params)
+            && group::is_body(key, object)
+        {
+            group::mask(&self.plan, object);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct MaskHandle {
-    plans: OnceLock<BTreeMap<String, Plan>>,
+    masks: OnceLock<BTreeMap<String, ParamsMask>>,
 }
 
 impl MaskHandle {
@@ -23,34 +52,29 @@ impl MaskHandle {
     }
 
     pub fn fill<'a>(&self, functions: impl IntoIterator<Item = &'a Function>) {
-        self.plans.get_or_init(|| {
+        self.masks.get_or_init(|| {
             functions
                 .into_iter()
-                .map(|function| {
-                    (
-                        function.name().to_owned(),
-                        Plan::of_params(function.descriptor()),
-                    )
-                })
+                .map(|function| (function.name().to_owned(), ParamsMask::of(function)))
                 .collect()
         });
     }
 
     pub fn is_filled(&self) -> bool {
-        self.plans.get().is_some()
+        self.masks.get().is_some()
     }
 }
 
 impl ParamMasker for MaskHandle {
     fn mask(&self, func: &str, params: &mut Value) -> Result<(), KeelError> {
-        let plans = self
-            .plans
+        let masks = self
+            .masks
             .get()
             .ok_or_else(|| KeelError::unavailable(ERROR_UNAVAILABLE).param("function", func))?;
-        let plan = plans
+        let mask = masks
             .get(func)
             .ok_or_else(|| KeelError::not_found(ERROR_FUNCTION).param("function", func))?;
-        plan.mask(params);
+        mask.apply(params);
         Ok(())
     }
 }

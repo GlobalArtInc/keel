@@ -2,8 +2,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::sea_query::LockType;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
-use keel_sdk::system::{PasswordMoment, PermissionCatalogue, Reach, ReachCaller, SignInReach};
+use keel_sdk::system::{
+    PasswordMoment, PermissionCatalogue, PrincipalSource, Reach, ReachCaller, SignInReach,
+};
 
 use super::entity::{password, principal};
 use super::su;
@@ -83,7 +86,50 @@ fn read_refusal(caller: &Principal, permissions: &dyn PermissionCatalogue) -> Op
     None
 }
 
-pub(super) fn refusal(standing: Option<Standing>, caller: &Principal) -> Result<Id> {
+pub(super) async fn below(
+    db: &Db,
+    caller: &Principal,
+    scope: &AccountScope,
+    permissions: &dyn PermissionCatalogue,
+    target: Id,
+) -> Result<Id> {
+    match standings(db, caller, scope, permissions, &[target]).await? {
+        Standings::Unread(refused) => Err(refused),
+        Standings::Seen(seen) => refusal(seen.get(&target).copied(), caller),
+    }
+}
+
+pub(super) async fn enter(
+    db: &Db,
+    caller: &Principal,
+    scope: &AccountScope,
+    permissions: &dyn PermissionCatalogue,
+    principals: &dyn PrincipalSource,
+    target: Id,
+) -> Result<Principal> {
+    entrance(caller, permissions)?;
+    below(db, caller, scope, permissions, target).await?;
+    let entered = principals
+        .by_id(target, db)
+        .await?
+        .ok_or_else(|| KeelError::not_found("keel.error.not_found").field("principal"))?;
+    strictly_below(entered.level, caller)?;
+    Ok(entered)
+}
+
+fn entrance(caller: &Principal, permissions: &dyn PermissionCatalogue) -> Result<()> {
+    if caller.level < su::LEVEL {
+        return Err(KeelError::forbidden("keel.error.level").param("level", su::LEVEL.as_str()));
+    }
+    if !permissions.holds(caller, su::PERMISSION) {
+        return Err(
+            KeelError::forbidden("keel.error.permission").param("permission", su::PERMISSION)
+        );
+    }
+    Ok(())
+}
+
+fn refusal(standing: Option<Standing>, caller: &Principal) -> Result<Id> {
     match standing {
         Some(Standing::Below(account)) => Ok(account),
         Some(Standing::NotBelow(level)) => Err(not_below(level, caller)),
@@ -97,7 +143,7 @@ fn not_below(level: Level, caller: &Principal) -> KeelError {
         .param("caller", caller.level.as_str())
 }
 
-pub(super) fn strictly_below(level: Level, caller: &Principal) -> Result<()> {
+fn strictly_below(level: Level, caller: &Principal) -> Result<()> {
     if level >= caller.level {
         return Err(not_below(level, caller));
     }
@@ -115,7 +161,7 @@ pub(super) fn password_of_another(caller: &Principal) -> Result<()> {
 
 pub(super) async fn hold(tx: &Db, target: Id) -> Result<()> {
     principal::Entity::find_by_id(target.to_string())
-        .lock_shared()
+        .lock(LockType::NoKeyUpdate)
         .one(tx)
         .await?;
     Ok(())
@@ -133,10 +179,9 @@ fn may_set_password(caller: &Principal, permissions: &dyn PermissionCatalogue) -
 
 fn may_enter(caller: ReachCaller<'_>, permissions: &dyn PermissionCatalogue) -> bool {
     let principal = caller.principal();
-    principal.level >= su::LEVEL
+    entrance(principal, permissions).is_ok()
         && principal.actor.is_none()
         && caller.session()
-        && permissions.holds(principal, su::PERMISSION)
         && admitted(principal, su::FUNCTION)
 }
 
@@ -157,7 +202,7 @@ impl Reaches {
             .ok_or_else(|| KeelError::internal("auth.error.not_started"))
     }
 
-    async fn below(&self, caller: ReachCaller<'_>, ids: &[Id], db: &Db) -> Result<Vec<Id>> {
+    async fn all_below(&self, caller: ReachCaller<'_>, ids: &[Id], db: &Db) -> Result<Vec<Id>> {
         let seen = match standings(
             db,
             caller.principal(),
@@ -196,7 +241,7 @@ impl SignInReach for Reaches {
         if answered.is_empty() || !(password || enter) {
             return Ok(answered);
         }
-        for id in self.below(caller, principals, db).await? {
+        for id in self.all_below(caller, principals, db).await? {
             answered.insert(id, Reach { password, enter });
         }
         Ok(answered)
@@ -211,7 +256,7 @@ impl SignInReach for Reaches {
         if caller.principal().level < PASSWORD_OF_ANOTHER {
             return Ok(None);
         }
-        if self.below(caller, &[principal], db).await?.is_empty() {
+        if self.all_below(caller, &[principal], db).await?.is_empty() {
             return Ok(None);
         }
         let set_at = password::Entity::find_by_id(principal.to_string())

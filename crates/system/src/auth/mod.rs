@@ -56,10 +56,11 @@ pub use reset::{
 };
 pub use session::{
     ABSOLUTE_HOURS, IDLE_MINUTES, KIND_SESSION, KIND_SU, REASON_LOGOUT, REASON_PASSWORD,
-    REASON_REPLACED, REASON_REVOKED, REASON_SU_EXIT, REASON_SUSPENDED, TOKEN_PREFIX,
+    REASON_REPLACED, REASON_REVOKED, REASON_SU_EXIT, REASON_SU_REFUSED, REASON_SUSPENDED,
+    TOKEN_PREFIX,
 };
 pub use standing::INACTIVE as ACCOUNT_INACTIVE;
-pub use su::PERMISSION as SU;
+pub use su::{ENDED as SU_ENDED, PERMISSION as SU};
 pub use token::{API_TOKEN_PREFIX, PEER_TOKEN_PREFIX};
 pub use totp::challenge::{
     LIFETIME_MINUTES as CHALLENGE_MINUTES, MAX_ATTEMPTS as CHALLENGE_ATTEMPTS,
@@ -243,8 +244,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         let principals = ctx.require::<dyn PrincipalSource>()?;
         let settings = ctx.require::<dyn SettingsSource>()?;
         passwords.attach(principals.clone(), settings.clone(), clock.clone());
-        authenticator.attach(clock, principals, settings);
-        reaches.attach(ctx.require::<dyn PermissionCatalogue>()?);
+        let permissions = ctx.require::<dyn PermissionCatalogue>()?;
+        authenticator.attach(clock, principals, settings, permissions.clone());
+        reaches.attach(permissions);
         let methods: Vec<Arc<dyn LoginMethod>> = ctx
             .contributions::<Arc<dyn LoginMethod>>()
             .cloned()

@@ -24,6 +24,10 @@ const CROSS_SITE: Envelope = {
   ok: false,
   error: { code: 'forbidden', key: 'keel.error.cross_site', requestId: 'req-403' },
 };
+const SU_ENDED: Envelope = {
+  ok: false,
+  error: { code: 'forbidden', key: 'auth.error.su_ended', requestId: 'req-su' },
+};
 const WRONG_CODE: Envelope = {
   ok: false,
   error: { code: 'unauthenticated', key: 'auth.error.code', requestId: 'req-code' },
@@ -171,6 +175,27 @@ describe('KeelHttpClient', () => {
       .flush(UNAUTHENTICATED, { status: 401, statusText: 'Unauthorized' });
     await later;
     expect(state.bursts).toBe(2);
+  });
+
+  it('a 403 su_ended reads boot again and is still returned as the envelope, while another 403 reads nothing', async () => {
+    const { client, http, metaChanges, boot } = harness();
+    await boot();
+    for (const [refusal, reads] of [
+      [CROSS_SITE, false],
+      [SU_ENDED, true],
+    ] as const) {
+      const refused = call(client, 'dns.zone.edit', { id: 'x' });
+      http
+        .expectOne('/api/v1/call/dns.zone.edit')
+        .flush(refusal, { status: 403, statusText: 'Forbidden' });
+      expect(await refused).toEqual(refusal);
+      expect(metaChanges).toHaveLength(reads ? 1 : 0);
+      const requests = http.match({ method: 'GET', url: '/api/v1/boot' });
+      expect(requests).toHaveLength(reads ? 1 : 0);
+      requests.forEach((request) =>
+        request.flush(null, { status: 304, statusText: 'Not Modified' }),
+      );
+    }
   });
 
   it('a write with an idempotency key is retried once on a network failure and a call without one never', async () => {

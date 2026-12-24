@@ -672,6 +672,41 @@ async fn a_password_is_not_set_for_a_target_raised_to_the_level_of_the_caller_be
 }
 
 #[tokio::test]
+async fn a_password_of_another_is_set_by_one_call_at_a_time_while_references_to_the_target_go_on() {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).id;
+    let reseller = signed_in(&http, Who::Reseller).await;
+    let params = json!({ "principal": a1, "password": RENEWED });
+    let lock = async |strength: &str| {
+        let held = Db::from_transaction(harness.db().begin().await.expect("a transaction"));
+        held.execute_unprepared(&format!(
+            "SELECT 1 FROM keel_principal WHERE id = '{a1}' FOR {strength}"
+        ))
+        .await
+        .expect("the row is locked");
+        held
+    };
+    let reference = lock("KEY SHARE").await;
+    let set = call(&http, &reseller, "auth.password.set", params.clone()).await;
+    assert_eq!(set.status, 200, "{}", set.body);
+    commit(reference).await;
+
+    let sharing = lock("SHARE").await;
+    let (set, ()) = tokio::join!(call(&http, &reseller, "auth.password.set", params), async {
+        until_waiting(&harness).await;
+        sharing
+            .execute_unprepared(&format!(
+                "UPDATE keel_principal SET acl_gen = acl_gen + 1 WHERE id = '{a1}'"
+            ))
+            .await
+            .expect("the one holding the target writes it without a deadlock");
+        commit(sharing).await;
+    });
+    assert_eq!(set.status, 200, "{}", set.body);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn every_request_refuses_a_principal_under_a_suspended_or_deleting_ancestor() {
     let (harness, http) = boot().await;
     let accounts = harness.fixtures().accounts.clone();

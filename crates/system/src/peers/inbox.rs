@@ -14,6 +14,7 @@ use keel_sdk::types::{ErrorCode, Event};
 use super::delivery::{Delivery, RETRY_PAUSE, Seams};
 use super::entity::{inbox, product};
 use super::identity;
+use crate::nul;
 
 pub const BATCH: u64 = 100;
 pub const POLL: Duration = Duration::from_secs(5);
@@ -26,7 +27,7 @@ pub async fn receive(db: &Db, link: &str, event: &Event, now: DateTime<Utc>) -> 
     let inserted = inbox::Entity::insert(inbox::ActiveModel {
         peer_id: Set(link.to_owned()),
         event_id: Set(event.id.to_string()),
-        event_json: Set(serde_json::to_value(event)?),
+        event_json: Set(nul::json(serde_json::to_value(event)?)),
         received_at: Set(now),
         processed_at: Set(None),
         attempts: Set(0),
@@ -188,14 +189,16 @@ async fn drain(delivery: &Delivery) -> Result<Drained> {
         postponed: 0,
     };
     for row in rows {
-        match process(seams, &row, &identities).await {
-            Outcome::Postponed => {
-                postpone(&seams.db, &row).await?;
-                drained.postponed += 1;
-            }
-            Outcome::Relayed | Outcome::Dropped => {
-                settle(&seams.db, &row, seams.clock.now()).await?;
-            }
+        let outcome = process(seams, &row, &identities).await;
+        let stored = match outcome {
+            Outcome::Postponed => postpone(&seams.db, &row).await,
+            Outcome::Relayed | Outcome::Dropped => settle(&seams.db, &row, seams.clock.now()).await,
+        };
+        if let Err(error) = &stored {
+            tracing::error!(event = row.event_id, peer = row.peer_id, error = %error, "what became of an event of a peer could not be stored; it is processed again");
+        }
+        if outcome == Outcome::Postponed || stored.is_err() {
+            drained.postponed += 1;
         }
     }
     Ok(drained)

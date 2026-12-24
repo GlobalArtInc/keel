@@ -3,7 +3,13 @@ import { join, resolve } from 'node:path';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { KeelBoot, KeelCallError, KeelClient, provideKeelClient } from '@globalart/keel/client';
+import {
+  KeelBoot,
+  KeelCallError,
+  KeelClient,
+  SU_ENDED_KEY,
+  provideKeelClient,
+} from '@globalart/keel/client';
 import type { Boot } from '@globalart/keel/meta';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
@@ -99,6 +105,12 @@ describe('KeelBoot', () => {
     expect(boot.meta()).toBe('m-next');
 
     client.invalidateMeta(null);
+    const early = http.expectOne({ method: 'GET', url: '/api/v1/boot' });
+    client.invalidateMeta(null);
+    client.invalidateMeta(null);
+    http.expectNone('/api/v1/boot');
+    early.flush(null, { status: 304, statusText: 'Not Modified' });
+    await new Promise((done) => setTimeout(done, 0));
     http
       .expectOne({ method: 'GET', url: '/api/v1/boot' })
       .flush(null, { status: 500, statusText: 'Server Error' });
@@ -125,6 +137,60 @@ describe('KeelBoot', () => {
     unconditional.flush(null, { status: 304, statusText: 'Not Modified' });
     await expect(fresh).rejects.toBeInstanceOf(TypeError);
     expect(boot.loaded()).toBe(false);
+  });
+
+  it('a boot that ends the entered session is read again once and tells it, except while a switch is under way', async () => {
+    let ends = 0;
+    boot.suEnded.subscribe(() => (ends += 1));
+    const own = BOOT.principal;
+    if (!own) {
+      throw new Error('the boot fixture has no principal');
+    }
+    const entered: Boot = {
+      ...BOOT,
+      principal: { ...own, actor: { id: own.id, login: 'admin', level: 'admin', via: 'su' } },
+    };
+    const refuse = (): void =>
+      http
+        .expectOne('/api/v1/boot')
+        .flush(
+          { ok: false, error: { code: 'forbidden', key: SU_ENDED_KEY } },
+          { status: 403, statusText: 'Forbidden' },
+        );
+    const answer = async (body: Boot): Promise<void> => {
+      await new Promise((done) => setTimeout(done, 0));
+      http.expectOne('/api/v1/boot').flush(body);
+    };
+
+    const first = boot.load();
+    refuse();
+    await answer(BOOT);
+    expect(await first).toEqual(BOOT);
+    expect(ends).toBe(1);
+
+    const twice = boot.refresh();
+    refuse();
+    await new Promise((done) => setTimeout(done, 0));
+    refuse();
+    await expect(twice).rejects.toBeInstanceOf(KeelCallError);
+    expect(ends).toBe(1);
+
+    for (const [after, during, told] of [
+      [BOOT, false, 1],
+      [BOOT, true, 0],
+      [{ ...BOOT, principal: null }, false, 0],
+      [entered, false, 0],
+    ] as const) {
+      boot.drop();
+      const before = boot.load();
+      await answer(entered);
+      await before;
+      ends = 0;
+      const next = during ? boot.switching(() => boot.refresh()) : boot.refresh();
+      await answer(after);
+      await next;
+      expect(ends).toBe(told);
+    }
   });
 
   it('a 401 on boot emits unauthenticated and rejects the load', async () => {

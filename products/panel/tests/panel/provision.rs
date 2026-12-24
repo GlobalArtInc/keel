@@ -853,6 +853,8 @@ async fn the_edit_form_saved_as_it_was_read_changes_nothing_and_refuses_nothing(
         .await;
     assert_eq!(data(&offered)["owner"], json!(false));
     assert_eq!(data(&offered)["login"], json!("free"));
+    assert_eq!(data(&offered)["certificates"], json!(true));
+    assert_eq!(data(&offered)["apiTokens"], json!(false));
     let before = (
         footprint(&harness).await,
         rows(&harness, LINKS).await,
@@ -905,10 +907,10 @@ async fn an_edit_with_the_owner_ticked_links_the_free_login_of_the_account_once(
         .call(
             Who::Reseller,
             "hosting.user.edit",
-            json!({ "id": other, "shell": false, "certificates": true }),
+            json!({ "id": other, "shell": false, "certificates": true, "apiTokens": true }),
         )
         .await;
-    refused(&typed, "certificates", "hosting.user.error.no_sign_in");
+    refused(&typed, "apiTokens", "hosting.user.error.no_sign_in");
     let unticked = harness
         .call(
             Who::Reseller,
@@ -925,6 +927,70 @@ async fn an_edit_with_the_owner_ticked_links_the_free_login_of_the_account_once(
         )
         .await;
     refused(&named, "login", "hosting.user.error.name");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_owner_linked_by_an_edit_keeps_its_rights_and_the_next_edit_may_change_them() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let a1 = harness.principal(Who::A1).id;
+    for (key, granted) in [
+        ("hosting.certificate.manage", false),
+        ("auth.token.manage", true),
+    ] {
+        let set = harness
+            .call(
+                Who::Admin,
+                "auth.grant.set",
+                json!({ "principal": a1, "key": key, "granted": granted }),
+            )
+            .await;
+        assert!(set.data().is_some(), "{key}: {:?}", set.error());
+    }
+    let grants = format!(
+        "SELECT key || ' ' || granted FROM auth_grant WHERE principal_id = '{a1}' ORDER BY key"
+    );
+    let held = rows(&harness, &grants).await;
+    let web = create(&harness, Who::A1, "web").await;
+    let read = async || {
+        let values = harness
+            .call(Who::Reseller, "hosting.user.values", json!({ "id": web }))
+            .await;
+        data(&values).clone()
+    };
+    let mut form = read().await;
+    assert_eq!(form["ownerLogin"], json!(Who::A1.login()));
+    assert_eq!(form["certificates"], json!(true));
+    assert_eq!(form["apiTokens"], json!(false));
+    form["owner"] = json!(true);
+    let linked = harness.call(Who::Reseller, "hosting.user.edit", form).await;
+    assert_eq!(data(&linked)["principalId"], json!(a1));
+    assert_eq!(rows(&harness, &grants).await, held);
+
+    let mut form = read().await;
+    assert_eq!(form["owner"], json!(true));
+    assert!(form["ownerLogin"].is_null());
+    assert_eq!(form["certificates"], json!(false));
+    assert_eq!(form["apiTokens"], json!(true));
+    form["certificates"] = json!(true);
+    let changed = harness.call(Who::Reseller, "hosting.user.edit", form).await;
+    assert!(changed.data().is_some(), "{:?}", changed.error());
+    assert_eq!(read().await["certificates"], json!(true));
+
+    let http = harness.http().await;
+    let edit = http
+        .get(Who::Reseller, "/api/v1/functions/hosting.user.edit")
+        .await
+        .json();
+    for field in ["certificates", "apiTokens"] {
+        assert_eq!(
+            edit["ui"]["fields"][field]["show_if"],
+            json!({ "or": [{ "not": { "truthy": "owner" } }, { "empty": "ownerLogin" }] }),
+            "{field}"
+        );
+    }
+    http.stop().await.expect("the server stops");
     harness.finish().await;
 }
 
@@ -1136,6 +1202,56 @@ async fn an_untouched_form_of_a_reseller_without_api_tokens_or_certificates_is_n
     let made = harness.call_as_principal(&bare, PROVISION, form).await;
     quiet(&made);
     assert!(made.data().is_some(), "{:?}", made.error());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_edit_form_offers_a_user_without_a_sign_in_the_switches_of_a_new_one() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let holder = harness.principal(Who::Reseller).clone();
+    let without = |key: &str| {
+        let mut caller = holder.clone();
+        caller.grants.insert(key.to_owned(), false);
+        caller
+    };
+    for (name, caller, grants) in [
+        ("held", holder.clone(), "auth.token.manage false"),
+        ("tokenless", without("auth.token.manage"), "-"),
+        (
+            "uncertified",
+            without("hosting.certificate.manage"),
+            "auth.token.manage false",
+        ),
+    ] {
+        let id = create(&harness, Who::A1, name).await;
+        let defaults = harness
+            .call_as_principal(&caller, "hosting.user.defaults", json!({}))
+            .await;
+        let values = harness
+            .call_as_principal(&caller, "hosting.user.values", json!({ "id": id }))
+            .await;
+        let mut form = data(&values).clone();
+        for field in ["certificates", "apiTokens"] {
+            assert_eq!(form[field], data(&defaults)[field], "{name} {field}");
+        }
+        form["password"] = json!(PASSWORD);
+        let made = harness
+            .call_as_principal(&caller, "hosting.user.edit", form)
+            .await;
+        quiet(&made);
+        assert!(made.data().is_some(), "{name}: {:?}", made.error());
+        let principal = data(&made)["principalId"].as_str().expect("a login");
+        assert_eq!(
+            rows(
+                &harness,
+                &format!("SELECT coalesce(string_agg(key || ' ' || granted, ',' ORDER BY key), '-') FROM auth_grant WHERE principal_id = '{principal}'")
+            )
+            .await,
+            [grants],
+            "{name}"
+        );
+    }
     harness.finish().await;
 }
 

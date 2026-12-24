@@ -18,6 +18,7 @@ use super::sender::{
 };
 use super::started::Started;
 use super::templates::ERROR_MISSING;
+use crate::withheld::Withheld;
 
 const ERROR_PRINCIPAL: &str = "notify.error.principal_unknown";
 const ERROR_NO_ADDRESS: &str = "notify.error.no_address";
@@ -106,11 +107,12 @@ pub async fn enqueue(call: &Call<SendTo>, mailer: &Mailer) -> Result<Sent> {
     Ok(Sent { id })
 }
 
-pub async fn due(started: &Started) -> Result<usize> {
+pub async fn due(started: &Started, withheld: &mut Withheld) -> Result<usize> {
     let now = started.clock.now();
     let rows = direct::Entity::find()
         .filter(direct::Column::State.eq(STATE_PENDING))
         .filter(direct::Column::NextAt.lte(now))
+        .filter(withheld.excluded(direct::Column::Id, now))
         .order_by_asc(direct::Column::NextAt)
         .order_by_asc(direct::Column::Id)
         .limit(BATCH)
@@ -118,7 +120,14 @@ pub async fn due(started: &Started) -> Result<usize> {
         .await?;
     let count = rows.len();
     for row in rows {
-        attempt(started, row).await?;
+        let id = row.id.clone();
+        match attempt(started, row).await {
+            Ok(()) => withheld.release(&id),
+            Err(error) => {
+                tracing::error!(delivery = id, error = %error, "the outcome of a direct delivery could not be written; it is left out and the others go on");
+                withheld.hold(id, started.clock.now(), next_attempt_at);
+            }
+        }
     }
     Ok(count)
 }

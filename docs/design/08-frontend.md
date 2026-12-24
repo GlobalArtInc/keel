@@ -114,10 +114,21 @@ The HTTP and SSE client.
   the browser resends it as `Last-Event-ID` on its own reconnects, and a reconnect the client
   makes after a closed stream, with a doubling backoff, opens `?after=<id>`, which the server
   reads like the header. `meta.invalidate` drops the descriptor cache and revalidates `/boot`
-  with `If-None-Match`, the same path a changed `X-Keel-Meta-Version` takes; `data.invalidate`
-  reaches the lists through `invalidations()`, debounced at 250 ms so a burst of frames on one
-  list is one refetch. The server filters the stream by the principal's account scope: a `user`
-  receives `data.invalidate` only for objects of their own account.
+  with `If-None-Match`, the same path a changed `X-Keel-Meta-Version` takes; a stream that opens
+  again after a break revalidates `/boot` too, since the session may have changed hands meanwhile;
+  `data.invalidate` reaches the lists through `invalidations()`, debounced at 250 ms so a burst of
+  frames on one list is one refetch. The server filters the stream by the principal's account scope:
+  a `user` receives `data.invalidate` only for objects of their own account.
+- The end of an entered session. The server may end a session entered through `auth.su` at any
+  request ([03-access.md](03-access.md)), and the next action of the old page would then run as the
+  caller. So a `403 auth.error.su_ended` on any call, a `meta.invalidate` on the event stream or on a
+  function stream, and a stream opened again all read `/boot` again, and `/boot` itself is asked a
+  second time when it answers `su_ended`. When the principal acted for another before and answers for
+  itself after, `KeelBoot.suEnded` fires: the shell closes the open dialogs and drawers of the old
+  page, leaves for the home page, as it does after `auth.su.exit`, and shows the text of
+  `auth.error.su_ended` as an error toast, once, unless the refused action has already shown it. A
+  return through `auth.su.exit` or a logout in this tab says nothing. `auth.logout` refused with `su_ended` is sent once more, so that the caller's own session
+  is signed out too.
 - Restarts. Enabling or disabling a product and an update restart the service, so for some seconds
   every call fails, often with the 502 of a proxy. `KeelRestart` decides when the shell covers the
   page: at once when the answer of an action, or the result of its task, holds `restart: true`; after

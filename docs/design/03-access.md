@@ -224,8 +224,25 @@ the caller itself unless a peer token raised its level above its stored one. It
   reach answers as an unknown one, both false. `password_set_at` gives the moment of the stored
   password of one principal in reach, to a caller of level `reseller` or above. The answer only
   decides what a screen offers; the functions refuse by themselves. `auth.password.set` for
-  another principal asks the rule again under a `FOR SHARE` lock on the target, taken after the lock
-  on its password, and `auth.su` compares the level again on the principal it enters.
+  another principal asks the rule again under a `FOR NO KEY UPDATE` lock on the target, taken after
+  the lock on its password. The lock excludes itself, so of two such calls only one holds the row,
+  and the one that goes on to write it, as the edit form of a hosting user does with its grants,
+  never waits for the other in a circle; a row that merely refers to the principal is not held up.
+  `auth.su` compares the level again on the principal it enters.
+- The right to enter is asked on every request of a delegated session, by the function `auth.su`
+  itself uses: the one who entered is of level `reseller` or above, still holds `auth.su`, and the
+  target is below it by the rule above, in its reach as the tree stands now. The grants of the one
+  who entered come with the row of the delegated session, so a delegated request costs one read more
+  and an ordinary one none. A rule that no longer holds, the target raised, the caller lowered, the
+  permission taken away, the target moved out of reach, ends the delegated session for good: its row
+  is revoked with the reason `su_refused`, `su_id_hash` is cleared, and the request answers
+  `403 auth.error.su_ended` without running anything. The next request is the caller's own again,
+  and a level or a permission that comes back opens nothing. A read that fails is a fault and not an
+  answer: the request is refused and the session stays. The event and function streams ask the same
+  at every keep-alive. The check of a stream may be the request that ends the delegated session, and
+  its refusal reaches nobody; so a stream whose credential stands for another principal, or whose
+  delegated session has just ended, sends `meta.invalidate` with `meta: null` before it closes, and
+  the shell reads again whose session it holds ([08-frontend.md](08-frontend.md)).
 - The audit record contains both sides: the effective principal and the actor.
 - A guest has no principal, so `audit_call.principal_id` is `NULL` and `principal_login` is
   `guest`, except for `auth.login`: its row carries the text of `params.login` cut to 64
@@ -646,7 +663,8 @@ when the session opens. Opening a session reads the chain `FOR SHARE`, from the 
 suspension waits for a sign-in in flight or makes it wait. Its authenticator checks the chain on
 every request, in the same statement that resolves the session or the API token, so live sessions
 and tokens of such an account stop at once; the SSE event stream and the function streams check
-their credential again at every keep-alive through the same authenticator and close.
+their credential again at every keep-alive through the same authenticator and close, a stream whose
+credential now stands for another principal after a last `meta.invalidate`.
 `keel.account.suspend` also stores the moment of the suspension in `keel_account.suspended_at`, in
 the transaction that changes the state and after it locked the row, taking the later of the stored
 value and the clock; `resume` keeps it. A session counts only while it was created after the

@@ -8,6 +8,7 @@ export {
   LANG_PARAM,
   META_VERSION_HEADER,
   REQUEST_ID_HEADER,
+  SU_ENDED_KEY,
   UNAUTHENTICATED_KEY,
   callHeaders,
   isEnvelope,

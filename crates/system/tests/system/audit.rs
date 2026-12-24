@@ -536,6 +536,39 @@ async fn a_guest_signing_in_with_a_nul_is_refused_at_the_field_and_audited() {
 }
 
 #[tokio::test]
+async fn a_caller_cannot_hide_what_it_granted_behind_a_member_nobody_declares() {
+    let (harness, http) = boot().await;
+    let cookie = login(&http, Who::Admin).await;
+    let a1 = harness.principal(Who::A1).id;
+    let answer = call(
+        &http,
+        &cookie,
+        "auth.grant.set",
+        json!({
+            "principal": a1,
+            "key": "keel.principal.read",
+            "granted": true,
+            "extra": vec![0; 33_000],
+        }),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    flush(&harness).await;
+    let written = rows(
+        &harness,
+        &format!("SELECT params_redacted::text FROM audit_call WHERE {RECENT} AND function = 'auth.grant.set'"),
+    )
+    .await;
+    assert_eq!(written.len(), 1);
+    assert_eq!(
+        keel_sdk::serde_json::from_str::<Value>(&written[0]).expect("the params are JSON"),
+        json!({ "principal": a1, "key": "keel.principal.read", "granted": true })
+    );
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_row_the_database_refuses_costs_no_other_row_of_its_batch() {
     let harness = Harness::new().module(&MODULE).boot().await;
     harness

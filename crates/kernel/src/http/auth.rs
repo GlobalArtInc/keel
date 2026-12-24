@@ -216,7 +216,48 @@ async fn delegate(
     Err(KeelError::forbidden(ON_BEHALF_REFUSED))
 }
 
-pub(super) fn refuses(error: &KeelError) -> bool {
+#[derive(Debug)]
+pub(super) enum Standing {
+    Same(Box<Principal>),
+    Another,
+    Refused(KeelError),
+    Unread(KeelError),
+}
+
+pub(super) async fn resolve_again(
+    resolvers: &Resolvers,
+    credential: &Credential,
+    on_behalf: Option<&str>,
+    client: &Client,
+    known: &Principal,
+    db: &Db,
+) -> Standing {
+    standing(
+        resolve(resolvers, credential, on_behalf, client, db)
+            .await
+            .map(|authenticated| authenticated.principal),
+        known,
+    )
+}
+
+fn standing(answer: Result<Principal, KeelError>, known: &Principal) -> Standing {
+    match answer {
+        Ok(principal) if principal.id == known.id => Standing::Same(Box::new(principal)),
+        Ok(_) => Standing::Another,
+        Err(error) if error.code() == ErrorCode::Forbidden && entered(known) => Standing::Another,
+        Err(error) if refuses(&error) => Standing::Refused(error),
+        Err(error) => Standing::Unread(error),
+    }
+}
+
+fn entered(principal: &Principal) -> bool {
+    principal
+        .actor
+        .as_ref()
+        .is_some_and(|actor| actor.via == Via::Su)
+}
+
+fn refuses(error: &KeelError) -> bool {
     matches!(
         error.code(),
         ErrorCode::Unauthenticated | ErrorCode::Forbidden | ErrorCode::NotFound
@@ -356,20 +397,60 @@ mod tests {
 
     #[test]
     fn a_recheck_ends_a_stream_on_a_refusal_and_keeps_it_through_a_fault() {
+        let known = guest("en");
         for refusal in [
             KeelError::unauthenticated("keel.error.unauthenticated"),
             KeelError::forbidden(ON_BEHALF_REFUSED),
             KeelError::not_found("peer.error.customer"),
         ] {
-            assert!(refuses(&refusal), "{refusal}");
+            let standing = standing(Err(refusal), &known);
+            assert!(matches!(standing, Standing::Refused(_)), "{standing:?}");
         }
         for fault in [
             KeelError::internal("keel.error.db"),
             KeelError::unavailable("keel.error.unavailable"),
             KeelError::validation("peer.error.header"),
         ] {
-            assert!(!refuses(&fault), "{fault}");
+            let standing = standing(Err(fault), &known);
+            assert!(matches!(standing, Standing::Unread(_)), "{standing:?}");
         }
+    }
+
+    #[test]
+    fn a_recheck_tells_another_principal_and_the_end_of_a_session_entered_through_su() {
+        let own = guest("en");
+        let other = Principal {
+            id: Id::generate(),
+            ..guest("en")
+        };
+        assert!(matches!(
+            standing(Ok(own.clone()), &own),
+            Standing::Same(principal) if principal.id == own.id
+        ));
+        assert!(matches!(
+            standing(Ok(other.clone()), &own),
+            Standing::Another
+        ));
+        let acting = |via: Via| Principal {
+            actor: Some(Box::new(Principal { via, ..guest("en") })),
+            ..other.clone()
+        };
+        let ended = || Err(KeelError::forbidden("auth.error.su_ended"));
+        assert!(matches!(
+            standing(ended(), &acting(Via::Su)),
+            Standing::Another
+        ));
+        assert!(matches!(
+            standing(ended(), &acting(Via::Peer(Id::ROOT_ACCOUNT))),
+            Standing::Refused(_)
+        ));
+        assert!(matches!(
+            standing(
+                Err(KeelError::unauthenticated("keel.error.unauthenticated")),
+                &acting(Via::Su)
+            ),
+            Standing::Refused(_)
+        ));
     }
 
     #[test]

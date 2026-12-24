@@ -41,12 +41,14 @@ export const IDEMPOTENT_REPLAY_HEADER = 'X-Keel-Idempotent-Replay';
 export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
 export const LANG_PARAM = 'lang';
 export const UNAUTHENTICATED_KEY = 'keel.error.unauthenticated';
+export const SU_ENDED_KEY = 'auth.error.su_ended';
 
 const IF_NONE_MATCH = 'If-None-Match';
 const CONTENT_TYPE = 'Content-Type';
 const ETAG = 'ETag';
 const AUTHORIZATION = 'Authorization';
 const UNAUTHENTICATED = 401;
+const FORBIDDEN = 403;
 const NOT_MODIFIED = 304;
 
 export interface CallOptions {
@@ -135,6 +137,10 @@ export function callHeaders(options: CallOptions): HttpHeaders {
 
 export function sessionExpired(body: unknown): boolean {
   return !isEnvelope(body) || body.ok || body.error.key === UNAUTHENTICATED_KEY;
+}
+
+export function suEnded(body: unknown): boolean {
+  return isEnvelope(body) && !body.ok && body.error.key === SU_ENDED_KEY;
 }
 
 function isNetworkFailure(error: unknown): boolean {
@@ -261,7 +267,7 @@ export class KeelHttpClient extends KeelClient {
   }
 
   stream(func: string, params: unknown = {}): Observable<LogLine> {
-    return openStream(this.source, func, params);
+    return openStream(this.source, func, params, () => this.invalidateMeta(null));
   }
 
   upload<T = unknown>(
@@ -392,6 +398,8 @@ export class KeelHttpClient extends KeelClient {
         this.armed = false;
         this.bursts.next();
       }
+    } else if (status === FORBIDDEN && suEnded(body)) {
+      this.invalidateMeta(null);
     } else if (status >= 200 && status < 300) {
       this.armed = true;
     }

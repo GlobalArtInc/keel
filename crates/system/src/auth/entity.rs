@@ -48,6 +48,22 @@ pub mod session {
 
     impl ActiveModelBehavior for ActiveModel {}
 
+    pub struct GrantsOfActor;
+
+    impl Linked for GrantsOfActor {
+        type FromEntity = Entity;
+        type ToEntity = super::grant::Entity;
+
+        fn link(&self) -> Vec<RelationDef> {
+            vec![
+                Entity::belongs_to(super::grant::Entity)
+                    .from(Column::ActorPrincipalId)
+                    .to(super::grant::Column::PrincipalId)
+                    .into(),
+            ]
+        }
+    }
+
     impl Owned for Entity {
         fn account_column() -> Self::Column {
             Column::AccountId

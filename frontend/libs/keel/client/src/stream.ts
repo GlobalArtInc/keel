@@ -1,7 +1,7 @@
 import type { LogLevel, LogLine } from '@globalart/keel/meta';
 import { Observable } from 'rxjs';
 import { downloadUrl } from './download';
-import type { EventSourceFactory } from './source';
+import { META_INVALIDATE, type EventSourceFactory } from './source';
 
 export const LINE_EVENT = 'line';
 export const END_EVENT = 'end';
@@ -29,6 +29,7 @@ export function openStream(
   open: EventSourceFactory,
   func: string,
   params: unknown = {},
+  invalidated: () => void = () => undefined,
 ): Observable<LogLine> {
   return new Observable<LogLine>((subscriber) => {
     const source = open(streamUrl(func, params), { withCredentials: true });
@@ -38,6 +39,7 @@ export function openStream(
         subscriber.next(line);
       }
     });
+    source.addEventListener(META_INVALIDATE, () => invalidated());
     source.addEventListener(END_EVENT, () => {
       source.close();
       subscriber.complete();

@@ -95,8 +95,10 @@ every keep-alive the stream runs the authenticator chain again with its credenti
 again the `X-Keel-On-Behalf-Of` it was opened with: a refusal — unauthenticated, or forbidden or not
 found from a delegation the header no longer obtains — closes it without a final frame, so a
 logout, a revoked session, an expired token or a deleted link loses its stream within one
-keep-alive period, a fault is logged and the stream stays, and the principal the check answers
-rescopes the stream. An open stream keeps its session from expiring idle. The peers feed is a
+keep-alive period, a fault is logged and the stream stays, and the same principal rescopes the
+stream. A credential that now stands for another principal, or whose session under `su` this check
+has just ended, sends `meta.invalidate` with `meta: null` and then closes, so the page reads `/boot`
+again before it acts. An open stream keeps its session from expiring idle. The peers feed is a
 separate path, not the browser stream.
 
 ### Conventions shared by every shape
@@ -529,7 +531,7 @@ The screen kinds and layouts M5 rendered in full take these shapes on the wire:
 | chart widget | `stats.series` per series with `{ key, from, to, resolution }`, one call for each entry of the widget's `query.series` | the card plots the answers as lines on `phx-chart`: `today` is the last 24 hours of raw samples, `week` the last 7 days and `month` the last 30 days at hour resolution; the freeze refuses a series key no `StatCollector` registers, a duplicate key, an empty series list and a filter on a chart |
 | `ui.layout: "tree"` | the list function with `scope.<parent>: null` for the top of the caller's reach and `scope.<parent>: <id>` for the children of a node, 200 rows per level; `ui.parent` names the column that holds the parent id | the list page; a node is expandable until a load answers no children. `keel.account.list` takes it over `parentId` and refuses any other value of `scope.parentId` with `keel.account.error.parent_scope` |
 | `ui.layout: "master-detail"` | `ui.detail` links the `get` or `list` function shown for the selected row, `$id` standing for the row's key | the selection lives in the query parameter `selected`, left out of the parameters the descriptor is resolved with; `dns.zone.list` takes it with `dns.record.list` over `zone_id` |
-| `kind: stream` | `GET` on the raw route with the function's parameters | `text/event-stream`: an event `line` per `LogLine { at?, level, text }`, keep-alive comments, and a final event `end` whose data names the reason: `done`, `expired`, `superseded` or `draining`. A credential holds its own `SSE_MAX_CLIENTS` function streams beside the event stream, so a log tab never evicts the shell's; at every keep-alive the credential is resolved again and the stream ends when it no longer authenticates or answers another principal or level. `keel.logs.stream` sends the last 200 entries of the log ring and follows it |
+| `kind: stream` | `GET` on the raw route with the function's parameters | `text/event-stream`: an event `line` per `LogLine { at?, level, text }`, keep-alive comments, and a final event `end` whose data names the reason: `done`, `expired`, `superseded` or `draining`. A credential holds its own `SSE_MAX_CLIENTS` function streams beside the event stream, so a log tab never evicts the shell's; at every keep-alive the credential is resolved again and the stream ends when it no longer authenticates or answers another principal or level, after a `meta.invalidate` with `meta: null` when the principal is another. `keel.logs.stream` sends the last 200 entries of the log ring and follows it |
 
 The freeze refuses a layout on a function that is not a list, a `parent` that is not one of its
 columns and a `detail` that is unregistered or neither `get` nor `list`, and the projection drops

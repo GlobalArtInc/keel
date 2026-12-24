@@ -2,8 +2,13 @@ use std::path::{Path, PathBuf};
 
 use keel_sdk::chrono::Duration;
 use keel_sdk::prelude::*;
-use keel_system::auth::{IDLE_MINUTES, KIND_SESSION, KIND_SU, MODULE, REASON_SU_EXIT};
-use keel_testkit::{Answer, Harness, TestHttp, Who, tokio};
+use keel_sdk::runtime::{CallBuilder, Services};
+use keel_sdk::sea_orm::prelude::DateTimeUtc;
+use keel_sdk::system::{Client, NewPrincipal, PermissionCatalogue, PrincipalSource};
+use keel_system::auth::{
+    IDLE_MINUTES, KIND_SESSION, KIND_SU, MODULE, REASON_SU_EXIT, REASON_SU_REFUSED, SU_ENDED,
+};
+use keel_testkit::{Answer, EVENTS_PATH, Harness, HttpOptions, TestHttp, Who, tokio};
 
 const PASSWORD: &str = "correct-horse";
 const JSON: (&str, &str) = ("content-type", "application/json");
@@ -350,6 +355,237 @@ async fn inside_su_the_actor_stays_filled_while_the_parent_slides_and_idle_expir
     let as_admin = call(&http, &fresh, "keel.account.list", json!({})).await;
     assert_eq!(as_admin.status, 200, "{}", as_admin.body);
     assert_eq!(as_admin.json()["meta"]["principal"]["actor"], json!(null));
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+async fn sql(harness: &Harness, text: String) -> Vec<String> {
+    harness.database().rows(&text).await
+}
+
+async fn granted(harness: &Harness, principal: Id, key: &str, granted: bool) {
+    let reply = harness
+        .call(
+            Who::Admin,
+            "auth.grant.set",
+            json!({ "principal": principal, "key": key, "granted": granted }),
+        )
+        .await;
+    assert!(reply.data().is_some(), "{key}: {:?}", reply.error());
+}
+
+async fn ends(harness: &Harness, http: &TestHttp, cookie: &str, why: &str) {
+    let refused = call(
+        http,
+        cookie,
+        "keel.principal.get",
+        json!({ "id": harness.principal(Who::A1).id }),
+    )
+    .await;
+    assert_eq!(refused.status, 403, "{why}: {}", refused.body);
+    error_of(&refused, 403, "forbidden", SU_ENDED);
+    assert_eq!(refused.set_cookie(), None, "{why}: {:?}", refused.headers);
+    assert_eq!(
+        sql(
+            harness,
+            format!(
+                "SELECT (SELECT count(*) FROM auth_session WHERE kind = '{KIND_SU}' AND revoked_at IS NULL) || ' ' || (SELECT count(*) FROM auth_session WHERE su_id_hash IS NOT NULL) || ' ' || (SELECT string_agg(DISTINCT reason, ',') FROM auth_session WHERE kind = '{KIND_SU}')"
+            ),
+        )
+        .await,
+        [format!("0 0 {REASON_SU_REFUSED}")],
+        "{why}"
+    );
+    stays_the_reseller(http, cookie, why).await;
+}
+
+async fn stays_the_reseller(http: &TestHttp, cookie: &str, why: &str) {
+    let own = boot_with(http, cookie).await;
+    assert_eq!(own.status, 200, "{why}: {}", own.body);
+    assert_eq!(own.json()["principal"]["login"], json!("reseller"), "{why}");
+    assert_eq!(own.json()["principal"]["actor"], json!(null), "{why}");
+}
+
+#[tokio::test]
+async fn an_open_session_under_another_user_ends_at_the_next_request_after_its_rule_stops_holding()
+{
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).clone();
+    let reseller = harness.principal(Who::Reseller).id;
+    let unrelated = harness.principal(Who::Unrelated).account_id;
+    let cookie = login(&http, Who::Reseller).await;
+    let enter = async || {
+        let entered = call(&http, &cookie, "auth.su", json!({ "principal": a1.id })).await;
+        assert_eq!(entered.status, 200, "{}", entered.body);
+        let inside = boot_with(&http, &cookie).await;
+        assert_eq!(inside.json()["principal"]["login"], json!("a1"));
+    };
+    let update = |id: Id, column: &str, value: String| {
+        sql(
+            &harness,
+            format!("UPDATE keel_principal SET {column} = '{value}' WHERE id = '{id}'"),
+        )
+    };
+
+    for raised in ["reseller", "admin"] {
+        enter().await;
+        update(a1.id, "level", raised.to_owned()).await;
+        ends(&harness, &http, &cookie, raised).await;
+        update(a1.id, "level", "user".to_owned()).await;
+        stays_the_reseller(&http, &cookie, "the level came back").await;
+    }
+
+    enter().await;
+    update(reseller, "level", "user".to_owned()).await;
+    ends(&harness, &http, &cookie, "the caller is lowered").await;
+    update(reseller, "level", "reseller".to_owned()).await;
+
+    for key in ["auth.su", "keel.principal.read"] {
+        enter().await;
+        granted(&harness, reseller, key, false).await;
+        ends(&harness, &http, &cookie, key).await;
+        granted(&harness, reseller, key, true).await;
+    }
+
+    enter().await;
+    update(a1.id, "account_id", unrelated.to_string()).await;
+    ends(&harness, &http, &cookie, "the target is out of reach").await;
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_stream_that_ends_the_session_it_was_opened_in_tells_the_client_to_read_its_session_again()
+ {
+    let (harness, plain) = boot().await;
+    plain.stop().await.expect("the server stops");
+    let http = harness
+        .http_with(HttpOptions {
+            sse_keep_alive: std::time::Duration::from_millis(200),
+            ..HttpOptions::default()
+        })
+        .await;
+    let a1 = harness.principal(Who::A1).id;
+    let cookie = login(&http, Who::Reseller).await;
+    let entered = call(&http, &cookie, "auth.su", json!({ "principal": a1 })).await;
+    assert_eq!(entered.status, 200, "{}", entered.body);
+    let mut stream = http
+        .stream(EVENTS_PATH, &[("cookie", cookie.as_str())])
+        .await;
+    assert_eq!(stream.status(), 200);
+    stream.next().await;
+    let beat = stream.next().await;
+    assert!(beat.comments.iter().any(|c| c == "keep-alive"), "{beat:?}");
+
+    sql(
+        &harness,
+        format!("UPDATE keel_principal SET level = 'admin' WHERE id = '{a1}'"),
+    )
+    .await;
+    let last = stream.next_event().await;
+    assert_eq!(last.event.as_deref(), Some("meta.invalidate"), "{last:?}");
+    assert_eq!(last.json(), json!({ "meta": null }));
+    assert!(
+        stream
+            .closes_within(std::time::Duration::from_secs(5))
+            .await
+    );
+    assert_eq!(
+        sql(
+            &harness,
+            format!("SELECT reason FROM auth_session WHERE kind = '{KIND_SU}'")
+        )
+        .await,
+        [REASON_SU_REFUSED]
+    );
+    stays_the_reseller(&http, &cookie, "the stream consumed the refusal").await;
+    drop(stream);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+struct RaisedMeanwhile(Arc<dyn PrincipalSource>);
+
+#[async_trait]
+impl PrincipalSource for RaisedMeanwhile {
+    async fn by_id(&self, id: Id, db: &Db) -> Result<Option<Principal>> {
+        Ok(self.0.by_id(id, db).await?.map(|mut principal| {
+            principal.level = Level::Reseller;
+            principal
+        }))
+    }
+
+    async fn by_login(&self, login: &str, db: &Db) -> Result<Option<Principal>> {
+        self.0.by_login(login, db).await
+    }
+
+    async fn by_external(&self, origin: &str, id: &str, db: &Db) -> Result<Option<Principal>> {
+        self.0.by_external(origin, id, db).await
+    }
+
+    async fn of_external_id(&self, id: &str, db: &Db) -> Result<Vec<Principal>> {
+        self.0.of_external_id(id, db).await
+    }
+
+    async fn at_or_above(&self, level: Level, db: &Db) -> Result<Vec<Principal>> {
+        self.0.at_or_above(level, db).await
+    }
+
+    async fn of_account(&self, account: Id, db: &Db) -> Result<Vec<Principal>> {
+        self.0.of_account(account, db).await
+    }
+
+    async fn touch_acl(&self, id: Id, db: &Db) -> Result<()> {
+        self.0.touch_acl(id, db).await
+    }
+
+    async fn create(&self, new: NewPrincipal, now: DateTimeUtc, db: &Db) -> Result<Principal> {
+        self.0.create(new, now, db).await
+    }
+}
+
+async fn handled(harness: &Harness, who: Who, func: &str, params: Value) -> KeelError {
+    let known = harness.registry().services();
+    let mut services = Services::new();
+    services.provide::<dyn PermissionCatalogue>(known.get().expect("the permissions"));
+    services.provide::<dyn PrincipalSource>(Arc::new(RaisedMeanwhile(
+        known.get().expect("the principals"),
+    )));
+    let call = CallBuilder::new(harness.principal(who).clone(), "req-handled")
+        .services(Arc::new(services))
+        .client(Some(Client {
+            session: Some("a-session".to_owned()),
+            ..Client::default()
+        }))
+        .read(harness.db().clone())
+        .call(params);
+    let function = harness.registry().function(func).expect("registered");
+    (function.def().handler())(call)
+        .await
+        .expect_err("the handler refuses by itself")
+}
+
+#[tokio::test]
+async fn the_handlers_refuse_a_target_raised_after_the_first_read_and_a_caller_below_a_reseller() {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).id;
+    let raised = handled(
+        &harness,
+        Who::Reseller,
+        "auth.su",
+        json!({ "principal": a1 }),
+    )
+    .await;
+    assert_eq!(raised.key(), "auth.error.not_below");
+    let low = handled(
+        &harness,
+        Who::A2,
+        "auth.password.set",
+        json!({ "principal": a1, "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(low.key(), "keel.error.level");
+    assert_eq!(low.params()["level"], json!("reseller"));
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

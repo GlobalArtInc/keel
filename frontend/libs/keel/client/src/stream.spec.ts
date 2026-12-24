@@ -1,5 +1,5 @@
 import type { LogLine } from '@globalart/keel/meta';
-import type { EventSourceLike } from './source';
+import { META_INVALIDATE, type EventSourceLike } from './source';
 import { END_EVENT, LINE_EVENT, openStream, streamUrl } from './stream';
 
 class FakeSource implements EventSourceLike {
@@ -50,6 +50,23 @@ describe('openStream', () => {
     expect(lines).toEqual([{ level: 'info', text: 'applied' }]);
     expect(completed).toBe(true);
     expect(source.closed).toBe(true);
+  });
+
+  it('tells that the session changed before the stream ends', () => {
+    const source = new FakeSource('');
+    let told = 0;
+    let completed = false;
+    openStream(
+      () => source,
+      'keel.logs.stream',
+      {},
+      () => (told += 1),
+    ).subscribe({ complete: () => (completed = true) });
+    source.emit(META_INVALIDATE, JSON.stringify({ meta: null }));
+    expect(told).toBe(1);
+    expect(completed).toBe(false);
+    source.emit(END_EVENT, JSON.stringify({ reason: 'expired' }));
+    expect(completed).toBe(true);
   });
 
   it('closes the source and fails when the connection breaks', () => {

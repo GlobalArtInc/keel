@@ -12,12 +12,12 @@ use keel_sdk::runtime::Db;
 use keel_sdk::system::{Client, Credential};
 use keel_types::{LogLine, Principal};
 use sea_orm::DatabaseConnection;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior};
 
-use super::auth;
-use super::events::{KEEP_ALIVE_COMMENT, Opened, Streams, draining, session_key};
+use super::auth::{self, Standing};
+use super::events::{KEEP_ALIVE_COMMENT, Opened, Streams, draining, meta_invalidate, session_key};
 use super::live::Resolvers;
 
 pub const LINE_EVENT: &str = "line";
@@ -128,7 +128,7 @@ async fn pump(
                 None => return Some(End::Done),
             },
             _ = keep_alive.tick() => {
-                if !still_admitted(tail).await {
+                if !still_admitted(tail, tx).await {
                     return Some(End::Expired);
                 }
                 if tx.send(SseEvent::default().comment(KEEP_ALIVE_COMMENT)).await.is_err() {
@@ -139,23 +139,25 @@ async fn pump(
     }
 }
 
-async fn still_admitted(tail: &Tail) -> bool {
+async fn still_admitted(tail: &Tail, tx: &mpsc::Sender<SseEvent>) -> bool {
     let db = Db::from_connection(tail.db.clone());
-    match auth::resolve(
+    let standing = auth::resolve_again(
         &tail.resolvers,
         &tail.credential,
         tail.on_behalf.as_deref(),
         &tail.client,
+        &tail.principal,
         &db,
     )
-    .await
-    {
-        Ok(authenticated) => {
-            authenticated.principal.id == tail.principal.id
-                && authenticated.principal.level == tail.principal.level
+    .await;
+    match standing {
+        Standing::Same(principal) => principal.level == tail.principal.level,
+        Standing::Another => {
+            let _ = tx.send(meta_invalidate(&Value::Null)).await;
+            false
         }
-        Err(error) if auth::refuses(&error) => false,
-        Err(error) => {
+        Standing::Refused(_) => false,
+        Standing::Unread(error) => {
             tracing::warn!(
                 request_id = tail.request_id,
                 function = tail.function,

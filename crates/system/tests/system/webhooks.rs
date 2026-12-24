@@ -1038,6 +1038,84 @@ async fn the_due_deliveries_of_a_disabled_subscription_do_not_hold_up_another_su
 }
 
 #[tokio::test]
+async fn deliveries_whose_outcome_cannot_be_written_stop_no_other_and_wait_before_the_next_try() {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    let stuck = subscribe(
+        &harness,
+        Who::Admin,
+        "stuck",
+        &listener.url("stuck"),
+        &[MASK_NOTES],
+    )
+    .await;
+    let stuck = stuck["id"].as_str().expect("an id").to_owned();
+    harness
+        .database()
+        .rows(&format!(
+            "ALTER TABLE webhook_delivery ADD CONSTRAINT stuck CHECK (subscription_id <> '{stuck}' OR attempt = 0)"
+        ))
+        .await;
+    for _ in 0..MORE_THAN_A_BATCH {
+        save(&harness, Who::Admin).await;
+    }
+    wait_while_progressing(
+        "every stuck delivery is sent",
+        MORE_THAN_A_BATCH,
+        || async { listener.received("stuck").len() },
+    )
+    .await;
+
+    let open = subscribe(
+        &harness,
+        Who::Admin,
+        "open",
+        &listener.url("open"),
+        &[MASK_NOTES],
+    )
+    .await;
+    let open = open["id"].as_str().expect("an id").to_owned();
+    save(&harness, Who::Admin).await;
+    wait_until("the other subscription is served", || async {
+        delivery_of(&harness, &open)
+            .await
+            .is_some_and(|row| row["state"] == json!(STATE_DELIVERED))
+    })
+    .await;
+    wait_until("the last stuck delivery is sent", || async {
+        listener.received("stuck").len() > MORE_THAN_A_BATCH
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(2) + QUIET).await;
+    assert_eq!(
+        listener.received("stuck").len(),
+        MORE_THAN_A_BATCH + 1,
+        "a delivery whose outcome cannot be written is sent again at every poll"
+    );
+
+    harness
+        .database()
+        .rows("ALTER TABLE webhook_delivery DROP CONSTRAINT stuck")
+        .await;
+    harness
+        .clock()
+        .set(at(START) + keel_sdk::chrono::Duration::from_std(LADDER[0]).expect("a delta"));
+    wait_while_progressing(
+        "the stuck deliveries are written after the pause",
+        MORE_THAN_A_BATCH + 1,
+        || async {
+            deliveries(&harness)
+                .await
+                .iter()
+                .filter(|row| row.starts_with(&stuck) && row.ends_with(" delivered 1"))
+                .count()
+        },
+    )
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_failed_delivery_follows_the_ladder_and_its_fifth_failure_is_a_problem_a_retry_clears() {
     let harness = boot().await;
     let listener = Listener::start().await;

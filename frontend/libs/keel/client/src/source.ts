@@ -1,5 +1,7 @@
 import { InjectionToken } from '@angular/core';
 
+export const META_INVALIDATE = 'meta.invalidate';
+
 export interface EventSourceLike {
   readonly readyState: number;
   addEventListener(type: string, listener: (event: Event) => void): void;

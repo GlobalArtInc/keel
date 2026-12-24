@@ -3,6 +3,7 @@ pub mod api;
 mod entity;
 mod functions;
 mod sink;
+mod size;
 
 use std::sync::Arc;
 
@@ -10,7 +11,10 @@ use keel_sdk::prelude::*;
 use keel_sdk::system::{AuditSink, ContextExt};
 
 pub use functions::PERMISSION_READ as READ;
-pub use sink::{BATCH_ROWS, BATCH_WAIT, CHANNEL_CAPACITY, STATUS_COMMITTED, STATUS_FAILED};
+pub use sink::{
+    BATCH_ROWS, BATCH_WAIT, CHANNEL_BYTES, CHANNEL_CAPACITY, EVENT_BYTES, GUEST_EVENT_BYTES,
+    STATUS_COMMITTED, STATUS_FAILED,
+};
 
 pub const FUNCTIONS: [&str; 2] = ["audit.list", "audit.get"];
 pub const MENU_PATH: &str = "monitor/logs/audit";

@@ -8,6 +8,15 @@ pub mod backup;
 pub mod cron;
 #[cfg(feature = "notify")]
 pub mod notify;
+#[cfg(any(
+    feature = "audit",
+    feature = "cron",
+    feature = "notify",
+    feature = "peers",
+    feature = "tasks",
+    feature = "webhooks"
+))]
+mod nul;
 #[cfg(feature = "peers")]
 pub mod peers;
 #[cfg(feature = "plugins")]
@@ -24,5 +33,7 @@ pub mod tasks;
 pub mod update;
 #[cfg(feature = "webhooks")]
 pub mod webhooks;
+#[cfg(feature = "notify")]
+mod withheld;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

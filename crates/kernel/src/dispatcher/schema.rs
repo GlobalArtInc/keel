@@ -1,10 +1,33 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keel_sdk::multipart::BASE64_ENCODING;
 use keel_types::descriptor::KeelAttrs;
 use serde_json::{Map, Value};
 
 const MAX_DEPTH: usize = 8;
+const OPENING: [&str; 10] = [
+    "$ref",
+    "additionalProperties",
+    "allOf",
+    "anyOf",
+    "dependentSchemas",
+    "if",
+    "oneOf",
+    "patternProperties",
+    "propertyNames",
+    "unevaluatedProperties",
+];
+
+pub fn declared(schema: &Value) -> Option<BTreeSet<String>> {
+    let schema = schema.as_object()?;
+    if schema.get("type").and_then(Value::as_str) != Some("object")
+        || OPENING.iter().any(|keyword| schema.contains_key(*keyword))
+    {
+        return None;
+    }
+    let properties = schema.get("properties")?.as_object()?;
+    Some(properties.keys().cloned().collect())
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tree {
@@ -166,6 +189,23 @@ mod tests {
         assert_eq!(primary.fields["ip"].attrs.check, Some(Check::Ip));
         assert!(tree.fields["name"].nested.is_empty());
         assert!(Tree::of(&json!({ "type": "string" })).is_empty());
+    }
+
+    #[test]
+    fn only_an_object_that_closes_its_members_tells_what_it_declares() {
+        let object = json!({ "type": "object", "properties": { "a": {}, "b": {} } });
+        assert_eq!(
+            declared(&object),
+            Some(BTreeSet::from(["a".to_owned(), "b".to_owned()]))
+        );
+        for keyword in OPENING {
+            let mut open = object.clone();
+            open[keyword] = json!({});
+            assert_eq!(declared(&open), None, "{keyword}");
+        }
+        assert_eq!(declared(&json!({ "type": "object" })), None);
+        assert_eq!(declared(&json!({ "properties": { "a": {} } })), None);
+        assert_eq!(declared(&json!(true)), None);
     }
 
     #[test]

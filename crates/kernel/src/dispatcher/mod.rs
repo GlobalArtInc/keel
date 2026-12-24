@@ -8,6 +8,7 @@ mod masks;
 mod outbox;
 mod raw;
 mod schema;
+mod size;
 pub(crate) mod strip;
 mod task;
 mod unit;
@@ -15,7 +16,7 @@ mod validate;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -86,8 +87,23 @@ struct Prepared {
     validator: validate::ParamsValidator,
     group: Option<validate::ParamsValidator>,
     params: strip::Plan,
+    mask: masks::ParamsMask,
     result: strip::Plan,
     patched: Vec<String>,
+    declared: Option<BTreeSet<String>>,
+}
+
+impl Prepared {
+    fn drop_undeclared(&self, key: Option<&str>, params: &mut Value) {
+        let (Some(declared), Value::Object(object)) = (&self.declared, params) else {
+            return;
+        };
+        if self.group.is_some() && key.is_some_and(|key| group::is_body(key, object)) {
+            group::retain_declared(object, declared);
+        } else {
+            object.retain(|name, _| declared.contains(name));
+        }
+    }
 }
 
 enum Work {
@@ -169,11 +185,13 @@ struct Origin {
     client: Option<Client>,
     tz: Tz,
     task: Option<TaskHandle>,
+    handled: Arc<AtomicBool>,
 }
 
 struct Recorded {
     params: Value,
     client: Option<Client>,
+    handled: Arc<AtomicBool>,
 }
 
 impl Recorded {
@@ -187,11 +205,20 @@ impl Recorded {
         elapsed: Duration,
     ) -> AuditEvent {
         let def = target.function.def();
-        let Recorded { mut params, client } = self;
+        let Recorded {
+            mut params,
+            client,
+            handled,
+        } = self;
+        let refused = outcome.is_err() && !handled.load(Ordering::SeqCst);
+        target.prepared.drop_undeclared(def.key(), &mut params);
         let subject = def
             .key()
             .and_then(|key| subject_of(&params, key).or_else(|| subject_of(&params, group::IDS)));
-        target.prepared.params.mask(&mut params);
+        target.prepared.mask.apply(&mut params);
+        if refused && principal.level != Level::Guest {
+            params = size::refused(params);
+        }
         let result = match outcome {
             Ok(executed) if def.kind() == Kind::Form && def.key().is_some() => {
                 let mut result = executed.data.clone();
@@ -242,11 +269,27 @@ fn subject_kind(function: &str) -> &str {
 struct CallShared {
     after: Mutex<Vec<AfterCommitHook>>,
     outbox: AtomicU64,
+    function: String,
+    handled: Arc<AtomicBool>,
 }
 
 type Shared = Arc<CallShared>;
 
 impl CallShared {
+    fn of(function: &str, handled: Arc<AtomicBool>) -> Self {
+        Self {
+            function: function.to_owned(),
+            handled,
+            ..Self::default()
+        }
+    }
+
+    fn entered(&self, function: &str) {
+        if self.function == function {
+            self.handled.store(true, Ordering::SeqCst);
+        }
+    }
+
     fn wrote(&self, seq: u64) {
         self.outbox.fetch_max(seq, Ordering::SeqCst);
     }
@@ -284,12 +327,14 @@ impl Dispatcher {
                     validator: validate::ParamsValidator::new(descriptor)?,
                     group,
                     params: strip::Plan::of_params(descriptor),
+                    mask: masks::ParamsMask::of(function),
                     result: strip::Plan::of_result(descriptor),
                     patched: function
                         .patched()
                         .iter()
                         .map(|field| field.name.clone())
                         .collect(),
+                    declared: schema::declared(descriptor.params.as_value()),
                 },
             );
         }
@@ -371,10 +416,12 @@ impl Dispatcher {
                 &request_id,
             );
         };
+        let handled = Arc::new(AtomicBool::new(false));
         let recorded =
             (audited(target.function.def()) && self.inner.audit.is_some()).then(|| Recorded {
                 params: params.clone(),
                 client: options.client.clone(),
+                handled: handled.clone(),
             });
         let outcome = self
             .inner
@@ -388,6 +435,7 @@ impl Dispatcher {
                     client: options.client,
                     tz: options.tz.unwrap_or(Tz::UTC),
                     task: options.task,
+                    handled,
                 },
             )
             .await;
@@ -504,7 +552,7 @@ impl Inner {
         origin: Origin,
     ) -> Result<Executed, KeelError> {
         let def = target.function.def();
-        let after = Shared::default();
+        let after = Arc::new(CallShared::of(def.name(), origin.handled.clone()));
         let pool = CallBuilder::new(principal.clone(), request_id)
             .services(self.registry.services().clone())
             .invoker(self.invoker(after.clone()))
@@ -552,7 +600,14 @@ impl Inner {
             && let Some(chunks) = task::chunks(def, batch_key, &params)
         {
             return self
-                .chunked(target, &pool, params, chunks, task.clone())
+                .chunked(
+                    target,
+                    &pool,
+                    params,
+                    chunks,
+                    task.clone(),
+                    origin.handled.clone(),
+                )
                 .await;
         }
         let body = async {
@@ -996,6 +1051,7 @@ impl Inner {
             class: def.class().to_owned(),
             resumable: def.is_resumable(),
         });
+        shared.entered(def.name());
         let mut data = (def.handler())(handle.call(params)).await?;
         let download = handle.take_download();
         let lines = handle.take_lines();

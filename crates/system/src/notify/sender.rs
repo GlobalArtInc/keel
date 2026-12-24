@@ -15,6 +15,8 @@ use super::direct;
 use super::entity::{channel, delivery, message};
 use super::problems::stored_problem_text;
 use super::started::Started;
+use crate::nul;
+use crate::withheld::Withheld;
 
 pub const POLL: Duration = Duration::from_secs(1);
 pub const BATCH: u64 = 50;
@@ -42,21 +44,24 @@ pub fn next_attempt_at(attempt: i32, now: DateTime<Utc>) -> Option<DateTime<Utc>
 }
 
 pub fn reason_of(error: &KeelError) -> String {
-    error
-        .params()
-        .get("reason")
-        .and_then(Value::as_str)
-        .map(|reason| format!("{}: {reason}", error.key()))
-        .unwrap_or_else(|| error.to_string())
-        .replace('\0', "\u{fffd}")
+    nul::text(
+        error
+            .params()
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(|reason| format!("{}: {reason}", error.key()))
+            .unwrap_or_else(|| error.to_string()),
+    )
 }
 
 pub async fn run(started: Arc<Started>) {
+    let mut withheld = Withheld::default();
+    let mut withheld_direct = Withheld::default();
     loop {
-        if let Err(error) = due(&started).await {
+        if let Err(error) = due(&started, &mut withheld).await {
             tracing::error!(error = %error, "the sender could not read its deliveries");
         }
-        if let Err(error) = direct::due(&started).await {
+        if let Err(error) = direct::due(&started, &mut withheld_direct).await {
             tracing::error!(error = %error, "the sender could not read its direct deliveries");
         }
         tokio::select! {
@@ -66,11 +71,12 @@ pub async fn run(started: Arc<Started>) {
     }
 }
 
-async fn due(started: &Started) -> Result<usize> {
+async fn due(started: &Started, withheld: &mut Withheld) -> Result<usize> {
     let now = started.clock.now();
     let rows = delivery::Entity::find()
         .filter(delivery::Column::State.eq(STATE_PENDING))
         .filter(delivery::Column::NextAt.lte(now))
+        .filter(withheld.excluded(delivery::Column::Id, now))
         .order_by_asc(delivery::Column::NextAt)
         .order_by_asc(delivery::Column::Id)
         .limit(BATCH)
@@ -78,7 +84,14 @@ async fn due(started: &Started) -> Result<usize> {
         .await?;
     let count = rows.len();
     for row in rows {
-        attempt(started, row).await?;
+        let id = row.id.clone();
+        match attempt(started, row).await {
+            Ok(()) => withheld.release(&id),
+            Err(error) => {
+                tracing::error!(delivery = id, error = %error, "the outcome of a delivery could not be written; it is left out and the others go on");
+                withheld.hold(id, started.clock.now(), next_attempt_at);
+            }
+        }
     }
     Ok(count)
 }

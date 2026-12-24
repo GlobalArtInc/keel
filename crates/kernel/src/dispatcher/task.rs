@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use keel_sdk::runtime::CallHandle;
 use keel_sdk::system::TaskSpec;
@@ -139,6 +140,7 @@ impl Inner {
         params: Value,
         chunks: Chunks,
         task: TaskHandle,
+        handled: Arc<AtomicBool>,
     ) -> Result<Executed, KeelError> {
         let total = chunks.ids.len();
         let count = total.div_ceil(chunks.size);
@@ -168,6 +170,7 @@ impl Inner {
                     client: pool.client().cloned(),
                     tz: pool.tz(),
                     task: Some(task.clone()),
+                    handled: handled.clone(),
                 },
             ))
             .await?;

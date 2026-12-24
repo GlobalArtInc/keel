@@ -3,7 +3,13 @@ import { join, resolve } from 'node:path';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { KeelAuth, KeelBoot, KeelDescriptors, provideKeelClient } from '@globalart/keel/client';
+import {
+  KeelAuth,
+  KeelBoot,
+  KeelDescriptors,
+  SU_ENDED_KEY,
+  provideKeelClient,
+} from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope, MetaPrincipal } from '@globalart/keel/meta';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
@@ -126,6 +132,50 @@ describe('KeelAuth', () => {
     const returned = descriptors.get('dns.zone.list');
     http.expectOne('/api/v1/functions/dns.zone.list').flush(LIST);
     expect(await returned).toEqual(LIST);
+  });
+
+  it('a logout refused because the entered session ended is sent once more and never a third time', async () => {
+    const ended: Envelope = {
+      ok: false,
+      error: { code: 'forbidden', key: SU_ENDED_KEY, requestId: 'req-su' },
+    };
+    let ends = 0;
+    boot.suEnded.subscribe(() => (ends += 1));
+    const refuse = (): void =>
+      http
+        .expectOne('/api/v1/call/auth.logout')
+        .flush(ended, { status: 403, statusText: 'Forbidden' });
+    const entered = boot.load();
+    http.expectOne('/api/v1/boot').flush({
+      ...BOOT,
+      principal: {
+        ...BOOT.principal,
+        actor: { id: PRINCIPAL.id, login: 'admin', level: 'admin', via: 'su' },
+      },
+    });
+    await entered;
+
+    const leaving = auth.logout();
+    refuse();
+    const stale = http.expectOne('/api/v1/boot');
+    await settled();
+    http.expectOne('/api/v1/call/auth.logout').flush(ok({ revoked: true }));
+    await settled();
+    http.expectOne('/api/v1/boot').flush({ ...BOOT, principal: null });
+    stale.flush(BOOT);
+    expect(await leaving).toEqual(ok({ revoked: true }));
+    expect(boot.principal()).toBeNull();
+
+    const refused = auth.logout();
+    refuse();
+    await settled();
+    refuse();
+    expect(await refused).toEqual(ended);
+    for (let read = 0; read < 2; read += 1) {
+      http.expectOne('/api/v1/boot').flush(null, { status: 304, statusText: 'Not Modified' });
+      await settled();
+    }
+    expect(ends).toBe(0);
   });
 
   it('setupAdmin posts the key, the login and the password and reloads nothing', async () => {

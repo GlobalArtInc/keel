@@ -7,8 +7,8 @@ use keel::types::NoteTone;
 use crate::api::{HostNaming, STRICT_PREFIX};
 use crate::form::{
     ADDRESS_SET, API_TOKENS, CERTIFICATES, LIMIT_FIELDS, LimitHints, LimitValues, Offered,
-    PASSWORD_SET, PRINCIPAL_CREATE, PRINCIPAL_GET, Wanted, apply_grants, holds, id_in, onto,
-    present, principal_of, renamed, text,
+    PASSWORD_SET, PRINCIPAL_CREATE, PRINCIPAL_GET, Wanted, apply_grants, by_default, holds, id_in,
+    onto, present, principal_of, renamed, text,
 };
 use crate::functions::{EDIT, MANAGE, NAME_ERROR, Pick, READ, inserted, plain};
 use crate::hints as hint;
@@ -22,6 +22,7 @@ const OWNER_ROLE: &str = "owner";
 const LOGIN_FIXED: &str = "hosting.user.error.login_fixed";
 const LOGIN_REQUIRED: &str = "hosting.user.error.login_required";
 const NO_OWNER: &str = "hosting.user.error.no_owner";
+const SWITCHES_SHOWN: &str = "!owner || empty(ownerLogin)";
 pub(crate) const NO_SIGN_IN: &str = "hosting.user.error.no_sign_in";
 const LOGIN_MAX: usize = 32;
 
@@ -181,11 +182,32 @@ pub(crate) fn edit(offered: Arc<Offered>) -> FunctionDef {
             .show_if("!empty(passwordSet)")
             .page("limits", LIMIT_FIELDS.map(|(field, _)| field))
             .hint("hosting.user.hint.limits")
-            .page("access", ["shell", "certificates", "apiTokens"]))
+            .page("access", ["shell", "certificates", "apiTokens"])
+            .field("certificates")
+            .show_if(SWITCHES_SHOWN)
+            .field("apiTokens")
+            .show_if(SWITCHES_SHOWN))
         .handler(move |call: Call<UserEdit>| {
             let offered = Arc::clone(&offered);
             async move { change(&call, &offered).await }
         })
+}
+
+struct Proposed {
+    certificates: bool,
+    api_tokens: bool,
+}
+
+impl Proposed {
+    fn of<P>(call: &Call<P>) -> Result<Self> {
+        let caller = call.principal();
+        Ok(Self {
+            certificates: holds(call, caller, CERTIFICATES.1)?
+                || by_default(call, caller, Level::User, CERTIFICATES.1)?,
+            api_tokens: !holds(call, caller, API_TOKENS.1)?
+                && by_default(call, caller, Level::User, API_TOKENS.1)?,
+        })
+    }
 }
 
 async fn change(call: &Call<UserEdit>, offered: &Offered) -> Result<user::Model> {
@@ -202,7 +224,7 @@ async fn change(call: &Call<UserEdit>, offered: &Offered) -> Result<user::Model>
         None => sign_in(call, account).await?,
     };
     if principal.is_none() {
-        refuse_without_sign_in(params)?;
+        refuse_without_sign_in(call)?;
     }
     let now = call.require::<dyn Clock>()?.now();
     let mut update = user::ActiveModel {
@@ -236,8 +258,11 @@ async fn change(call: &Call<UserEdit>, offered: &Offered) -> Result<user::Model>
             .map_err(|error| renamed(error, &[("principal", "password")]))?;
         }
         address(call, principal).await?;
-        let target = principal_of(call, principal, tx).await?;
-        apply_grants(call, &target, &params.grants()).await?;
+        let links_owner = current.principal_id.is_none() && params.owner == Some(true);
+        if !links_owner {
+            let target = principal_of(call, principal, tx).await?;
+            apply_grants(call, &target, &params.grants()).await?;
+        }
     }
     offered.apply(call, account, &params.limits()).await?;
     if current.shell != row.shell && user::usable(&current) {
@@ -298,11 +323,19 @@ async fn sign_in(call: &Call<UserEdit>, account: Id) -> Result<Option<Id>> {
     id_in(&made, "id", PRINCIPAL_CREATE).map(Some)
 }
 
-fn refuse_without_sign_in(params: &UserEdit) -> Result<()> {
+fn refuse_without_sign_in(call: &Call<UserEdit>) -> Result<()> {
+    let params = call.params();
+    let proposed = Proposed::of(call)?;
     let typed = [
         ("email", text(params.email.as_deref()).is_some()),
-        (CERTIFICATES.0, params.certificates == Some(true)),
-        (API_TOKENS.0, params.api_tokens == Some(true)),
+        (
+            CERTIFICATES.0,
+            params.certificates == Some(true) && !proposed.certificates,
+        ),
+        (
+            API_TOKENS.0,
+            params.api_tokens == Some(true) && !proposed.api_tokens,
+        ),
     ];
     match typed.into_iter().find(|(_, typed)| *typed) {
         Some((field, _)) => Err(KeelError::validation(NO_SIGN_IN).field(field)),
@@ -441,8 +474,9 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
                 .or_else(|| row.name.strip_prefix(STRICT_PREFIX))
                 .unwrap_or(&row.name);
             values.login = Some(bare.to_owned());
-            values.certificates = Some(false);
-            values.api_tokens = Some(false);
+            let proposed = Proposed::of(call)?;
+            values.certificates = Some(proposed.certificates);
+            values.api_tokens = Some(proposed.api_tokens);
             if let Some(owner) = owner_of(call, account, db).await? {
                 values.owner_hint = Some(hint::owner_login(call, &owner.login)?);
                 values.owner_login = Some(owner.login);

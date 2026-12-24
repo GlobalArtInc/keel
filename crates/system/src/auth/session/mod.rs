@@ -1,5 +1,7 @@
 pub mod functions;
 
+use std::collections::BTreeMap;
+
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{
@@ -10,6 +12,7 @@ use keel_sdk::{Db, Id, Principal, Result, Secret};
 use sha2::{Digest, Sha256};
 
 use super::entity::session;
+use super::grant;
 use super::password::{hex, random_bytes};
 use super::standing;
 
@@ -19,6 +22,7 @@ pub const KIND_SU: &str = "su";
 pub const REASON_LOGOUT: &str = "logout";
 pub const REASON_REPLACED: &str = "replaced";
 pub const REASON_SU_EXIT: &str = "su_exit";
+pub const REASON_SU_REFUSED: &str = "su_refused";
 pub const REASON_REVOKED: &str = "revoked";
 pub const REASON_PASSWORD: &str = "password_changed";
 pub const REASON_SUSPENDED: &str = "account_suspended";
@@ -128,6 +132,23 @@ pub async fn delegate(db: &Db, id_hash: &str, su_id_hash: Option<&str>) -> Resul
     Ok(())
 }
 
+pub async fn end_su(
+    db: &Db,
+    parent: &str,
+    child: &str,
+    now: DateTime<Utc>,
+    reason: &str,
+) -> Result<()> {
+    revoke(db, child, now, reason).await?;
+    session::Entity::update_many()
+        .col_expr(session::Column::SuIdHash, Expr::value(None::<String>))
+        .filter(session::Column::IdHash.eq(parent))
+        .filter(session::Column::SuIdHash.eq(child))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
 pub async fn row(db: &Db, id_hash: &str) -> Result<Option<session::Model>> {
     Ok(session::Entity::find_by_id(id_hash).one(db).await?)
 }
@@ -139,8 +160,19 @@ fn live(id_hash: &str, now: DateTime<Utc>) -> Select<session::Entity> {
         .filter(session::Column::AbsoluteUntil.gt(now))
 }
 
-pub async fn resolve(db: &Db, id_hash: &str, now: DateTime<Utc>) -> Result<Option<session::Model>> {
-    Ok(live(id_hash, now).one(db).await?)
+pub async fn resolve_su(
+    db: &Db,
+    id_hash: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<(session::Model, BTreeMap<String, bool>)>> {
+    let found = live(id_hash, now)
+        .find_with_linked(session::GrantsOfActor)
+        .all(db)
+        .await?;
+    Ok(found
+        .into_iter()
+        .next()
+        .map(|(child, grants)| (child, grant::by_key(grants))))
 }
 
 pub async fn resolve_standing(

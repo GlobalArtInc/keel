@@ -112,6 +112,12 @@ async function booted(http: HttpTestingController, boot: KeelBoot, payload = BOO
   TestBed.flushEffects();
 }
 
+function unchanged(http: HttpTestingController): void {
+  http
+    .expectOne({ method: 'GET', url: '/api/v1/boot' })
+    .flush(null, { status: 304, statusText: 'Not Modified' });
+}
+
 function listen(events: KeelEvents): Received {
   const received: Received = { task: [], notification: [], data: [], meta: [] };
   events.taskProgress$.subscribe((frame) => received.task.push(frame));
@@ -276,6 +282,7 @@ describe('KeelEvents', () => {
     expect(events.state()).toEqual({ phase: 'connecting', lastEventId: '8814', reconnects: 1 });
 
     last().open();
+    unchanged(http);
     last().drop();
     expect(last().readyState).toBe(CONNECTING);
     expect(events.state()).toEqual({ phase: 'connecting', lastEventId: '8814', reconnects: 2 });
@@ -289,6 +296,9 @@ describe('KeelEvents', () => {
     events.subscribe();
     expect(QuietEventSource.opened).toHaveLength(3);
     expect(last().url).toBe('/api/v1/events');
+    jest.useRealTimers();
+    await settled();
+    unchanged(http);
   });
 
   it('meta.invalidate emits metaChanged, drops the descriptor cache and refetches boot once', async () => {
@@ -335,6 +345,44 @@ describe('KeelEvents', () => {
     await third;
   });
 
+  it('a stream opened again reads boot again, and one of another principal starts over', async () => {
+    const { http, events, boot } = configure();
+    let ends = 0;
+    boot.suEnded.subscribe(() => (ends += 1));
+    const own = principalOf(BOOT);
+    const entered: Boot = {
+      ...BOOT,
+      principal: {
+        ...own,
+        id: OTHER_ID,
+        login: 'alice',
+        actor: { id: own.id, login: own.login, level: own.level, via: 'su' },
+      },
+    };
+    events.subscribe();
+    await booted(http, boot, entered);
+    last().open();
+    http.expectNone('/api/v1/boot');
+
+    jest.useFakeTimers();
+    last().emit('data.invalidate', EVENT, '8812');
+    last().fail();
+    jest.advanceTimersByTime(MIN_BACKOFF_MS);
+    jest.useRealTimers();
+    expect(last().url).toBe('/api/v1/events?after=8812');
+    last().open();
+    http
+      .expectOne({ method: 'GET', url: '/api/v1/boot' })
+      .flush({ ...BOOT, meta: 'm-own' }, { headers: { ETag: '"m-own"' } });
+    await settled();
+    TestBed.flushEffects();
+    expect(boot.principal()?.id).toBe(own.id);
+    expect(ends).toBe(1);
+    expect(last().url).toBe('/api/v1/events');
+    last().open();
+    http.expectNone('/api/v1/boot');
+  });
+
   it('the backoff doubles from one second to thirty and resets on open', async () => {
     const { http, events, boot } = configure();
     const received = listen(events);
@@ -360,6 +408,7 @@ describe('KeelEvents', () => {
     expect(received).toEqual({ task: [], notification: [], data: [], meta: [] });
 
     last().open();
+    unchanged(http);
     expect(events.state().phase).toBe('open');
     const opened = QuietEventSource.opened.length;
     last().fail();

@@ -674,6 +674,46 @@ async fn a_refused_smtp_connection_follows_the_ladder_and_the_fifth_failure_rais
 }
 
 #[tokio::test]
+async fn a_mail_whose_outcome_cannot_be_written_stops_no_other_one() {
+    let harness = boot().await;
+    let port = closed_port().await;
+    let stuck = set_channel(&harness, "stuck", true, email(port, "none", None)).await;
+    let direct = ["01J9Q3W6B1R8N5X2K4T7M0V9D1", "01J9Q3W6B1R8N5X2K4T7M0V9D2"];
+    let sql = |text: String| {
+        let database = harness.database();
+        async move { database.rows(&text).await }
+    };
+    sql(format!(
+        "ALTER TABLE notify_delivery ADD CONSTRAINT stuck CHECK (channel_id <> '{stuck}' OR attempt = 0)"
+    ))
+    .await;
+    sql(format!(
+        "ALTER TABLE notify_direct ADD CONSTRAINT stuck CHECK (id <> '{}' OR attempt = 0)",
+        direct[0]
+    ))
+    .await;
+    test_channel(&harness, stuck).await;
+    let other = set_channel(&harness, "other", true, email(port, "none", None)).await;
+    let (_, delivery) = test_channel(&harness, other).await;
+    assert_eq!(
+        wait_attempt(&harness, delivery, 1).await["state"],
+        json!(STATE_PENDING)
+    );
+    let principal = harness.principal(Who::Admin).id;
+    for id in direct {
+        sql(format!(
+            "INSERT INTO notify_direct (id, principal_id, channel_id, channel, template, address, state, next_at, created_at) VALUES ('{id}', '{principal}', '{other}', 'other', '{KEY_TEST}', 'a@example.org', '{STATE_PENDING}', '{START}', '{START}')"
+        ))
+        .await;
+    }
+    wait_until("the second direct mail is attempted", || async {
+        sql("SELECT id FROM notify_direct WHERE attempt = 1".to_owned()).await == [direct[1]]
+    })
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_tls_channel_to_a_closed_port_fails_on_the_connection_and_not_for_want_of_a_provider() {
     let harness = boot().await;
     let port = closed_port().await;

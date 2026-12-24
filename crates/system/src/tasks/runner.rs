@@ -18,6 +18,7 @@ use super::entity::{job, step};
 use super::log;
 use super::sink::JobSink;
 use super::worker::{ACTING, STOP_GRACE, in_service, quiesce};
+use crate::nul;
 
 pub const FRAME_KIND: &str = "task.progress";
 pub const ERROR_INTERRUPTED: &str = "task.error.interrupted";
@@ -188,6 +189,8 @@ impl Shared {
         message: Option<&str>,
         checkpoint: Option<Value>,
     ) -> Result<()> {
+        let message = message.map(nul::text);
+        let checkpoint = checkpoint.map(nul::json);
         let progress = checkpoint.is_none();
         step::ActiveModel {
             job_id: Set(id.to_string()),
@@ -195,7 +198,7 @@ impl Shared {
             at: Set(self.now()),
             done: Set(clamp(done)),
             total: Set(total.map(clamp)),
-            message: Set(message.map(str::to_owned)),
+            message: Set(message.clone()),
             checkpoint_json: Set(checkpoint.clone()),
         }
         .insert(&self.db)
@@ -205,10 +208,7 @@ impl Shared {
             update = update
                 .col_expr(job::Column::ProgressDone, Expr::value(clamp(done)))
                 .col_expr(job::Column::ProgressTotal, Expr::value(total.map(clamp)))
-                .col_expr(
-                    job::Column::Message,
-                    Expr::value(message.map(str::to_owned)),
-                );
+                .col_expr(job::Column::Message, Expr::value(message));
         } else {
             update = update.col_expr(job::Column::CheckpointJson, Expr::value(checkpoint));
         }
@@ -265,20 +265,20 @@ impl Shared {
                 .col_expr(job::Column::ErrorJson, Expr::value(None::<Value>)),
             Outcome::Result { value, file } => update
                 .col_expr(job::Column::FinishedAt, Expr::value(Some(now)))
-                .col_expr(job::Column::ResultJson, Expr::value(Some(value)))
+                .col_expr(job::Column::ResultJson, Expr::value(Some(nul::json(value))))
                 .col_expr(
                     job::Column::FileName,
-                    Expr::value(file.as_ref().map(|file| file.filename.clone())),
+                    Expr::value(file.as_ref().map(|file| nul::text(file.filename.as_str()))),
                 )
                 .col_expr(
                     job::Column::FileType,
-                    Expr::value(file.map(|file| file.content_type)),
+                    Expr::value(file.map(|file| nul::text(file.content_type))),
                 ),
             Outcome::Error(error) => update
                 .col_expr(job::Column::FinishedAt, Expr::value(Some(now)))
                 .col_expr(
                     job::Column::ErrorJson,
-                    Expr::value(Some(error_json(&error))),
+                    Expr::value(Some(nul::json(error_json(&error)))),
                 ),
             Outcome::Ended => update.col_expr(job::Column::FinishedAt, Expr::value(Some(now))),
         };

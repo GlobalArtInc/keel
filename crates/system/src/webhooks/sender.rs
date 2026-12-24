@@ -18,6 +18,8 @@ use super::peer::HEADER as PEER_HEADER;
 use super::signature::{self, EVENT_ID_HEADER, HEADER};
 use super::started::Started;
 use super::targets;
+use crate::nul;
+use crate::withheld::Withheld;
 
 pub const POLL: Duration = Duration::from_secs(1);
 pub const BATCH: u64 = 50;
@@ -103,8 +105,9 @@ impl From<KeelError> for Failed {
 }
 
 pub async fn run(started: Arc<Started>) {
+    let mut withheld = Withheld::default();
     loop {
-        if let Err(error) = due(&started).await {
+        if let Err(error) = due(&started, &mut withheld).await {
             tracing::error!(error = %error, "the webhook sender could not read its deliveries");
         }
         tokio::select! {
@@ -122,11 +125,12 @@ fn enabled_subscriptions() -> SelectStatement {
         .to_owned()
 }
 
-async fn due(started: &Started) -> Result<usize> {
+async fn due(started: &Started, withheld: &mut Withheld) -> Result<usize> {
     let now = started.seams.clock.now();
     let rows = delivery::Entity::find()
         .filter(delivery::Column::State.is_in([STATE_PENDING, STATE_FAILED]))
         .filter(delivery::Column::NextAt.lte(now))
+        .filter(withheld.excluded(delivery::Column::Id, now))
         .filter(delivery::Column::SubscriptionId.in_subquery(enabled_subscriptions()))
         .order_by_asc(delivery::Column::NextAt)
         .order_by_asc(delivery::Column::Id)
@@ -135,7 +139,14 @@ async fn due(started: &Started) -> Result<usize> {
         .await?;
     let count = rows.len();
     for row in rows {
-        attempt(started, row).await?;
+        let id = row.id.clone();
+        match attempt(started, row).await {
+            Ok(()) => withheld.release(&id),
+            Err(error) => {
+                tracing::error!(delivery = id, error = %error, "the outcome of a delivery could not be written; it is left out and the others go on");
+                withheld.hold(id, started.seams.clock.now(), next_attempt_at);
+            }
+        }
     }
     Ok(count)
 }
@@ -370,7 +381,7 @@ async fn drain(mut response: reqwest::Response) -> String {
             Ok(None) | Err(_) => break,
         }
     }
-    let text = String::from_utf8_lossy(&read).replace('\0', "\u{fffd}");
+    let text = nul::text(String::from_utf8_lossy(&read));
     truncate(text.trim(), ERROR_CAP / 2)
 }
 

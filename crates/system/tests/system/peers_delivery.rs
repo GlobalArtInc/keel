@@ -829,14 +829,6 @@ async fn a_link_whose_inbox_is_full_is_answered_429_until_it_drains() {
 async fn the_pull_feed_waits_while_the_inbox_of_its_link_is_full() {
     let (two, linked) = pair_behind_nat("admin", json!([])).await;
     until_cursor(&two.a, &two.b).await;
-    let start = rows(
-        &two.a,
-        &format!(
-            "SELECT pull_seq::text FROM peer_product WHERE id = '{}'",
-            linked.a_link
-        ),
-    )
-    .await;
     flood(&two.a, &linked.a_link, INBOX_PENDING_MAX + 500).await;
     let held = two.a.db().begin().await.unwrap();
     held.execute_unprepared(&format!(
@@ -845,6 +837,15 @@ async fn the_pull_feed_waits_while_the_inbox_of_its_link_is_full() {
     ))
     .await
     .unwrap();
+    tokio::time::sleep(keel_system::peers::PULL_PAUSE).await;
+    let start = rows(
+        &two.a,
+        &format!(
+            "SELECT pull_seq::text FROM peer_product WHERE id = '{}'",
+            linked.a_link
+        ),
+    )
+    .await;
     let saved = emit(&two.b, Who::Admin, SAVE).await;
     tokio::time::sleep(keel_system::peers::PULL_PAUSE * 2).await;
     assert_eq!(
@@ -881,6 +882,62 @@ async fn the_pull_feed_waits_while_the_inbox_of_its_link_is_full() {
         processed(&two.a).await.contains(&saved)
     })
     .await;
+    two.finish().await;
+}
+
+#[tokio::test]
+async fn a_nul_in_an_event_of_the_feed_is_replaced_and_the_feed_goes_on() {
+    let (two, linked) = pair_behind_nat("admin", json!([])).await;
+    until_cursor(&two.a, &two.b).await;
+    let after = rows(
+        &two.a,
+        &format!(
+            "SELECT pull_seq::text FROM peer_product WHERE id = '{}'",
+            linked.a_link
+        ),
+    )
+    .await[0]
+        .parse::<u64>()
+        .unwrap();
+    let mut garbled = foreign(two.b.instance(), SAVED, Id::ROOT_ACCOUNT);
+    garbled.seq = after + 1;
+    garbled.data = json!({ "na\0me": "a\0b" });
+    let id = garbled.id;
+    let page = json!({ "data": [garbled], "next": after + 1 }).to_string();
+    let router = axum::Router::new().route(
+        FEED_PATH,
+        axum::routing::get(move || {
+            let page = page.clone();
+            async move { page }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+    execute(
+        &two.a,
+        &format!(
+            "UPDATE peer_product SET url = '{url}' WHERE id = '{}'",
+            linked.a_link
+        ),
+    )
+    .await;
+    until_rows(
+        &two.a,
+        &format!("SELECT event_json -> 'data' ->> 'na\u{fffd}me' FROM peer_inbox WHERE event_id = '{id}' AND processed_at IS NOT NULL"),
+        &["a\u{fffd}b".to_owned()],
+    )
+    .await;
+    until_rows(
+        &two.a,
+        &format!(
+            "SELECT pull_seq::text FROM peer_product WHERE id = '{}'",
+            linked.a_link
+        ),
+        &[(after + 1).to_string()],
+    )
+    .await;
+    server.abort();
     two.finish().await;
 }
 
@@ -1456,6 +1513,39 @@ async fn an_event_out_of_the_years_of_a_timestamp_is_refused_and_one_that_cannot
         .await,
         ["0"]
     );
+    two.finish().await;
+}
+
+#[tokio::test]
+async fn an_inbox_row_whose_outcome_cannot_be_stored_holds_no_other() {
+    let (two, linked) = pair_behind_nat("admin", json!([])).await;
+    sealed_secret(&two.a, &linked.a_link, SECRET).await;
+    let first = as_value(&foreign(two.b.instance(), SAVED, Id::ROOT_ACCOUNT));
+    let first_id = first["id"].as_str().unwrap().to_owned();
+    let received = (two.a.clock().now() - keel_sdk::chrono::Duration::minutes(1)).to_rfc3339();
+    execute(
+        &two.a,
+        &format!(
+            "ALTER TABLE peer_inbox ADD CONSTRAINT unsettled CHECK (event_id <> '{first_id}' OR processed_at IS NULL)"
+        ),
+    )
+    .await;
+    execute(
+        &two.a,
+        &format!(
+            "INSERT INTO peer_inbox (peer_id, event_id, event_json, received_at) VALUES ('{}', '{first_id}', '{first}', '{received}')",
+            linked.a_link
+        ),
+    )
+    .await;
+    let second = as_value(&foreign(two.b.instance(), SAVED, Id::ROOT_ACCOUNT));
+    let second_id = second["id"].as_str().unwrap().to_owned();
+    let accepted = deliver(&two.a, &two.a_http, &second).await;
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
+    until(&format!("{second_id} is processed"), || async {
+        processed(&two.a).await == [second_id.clone()]
+    })
+    .await;
     two.finish().await;
 }
 

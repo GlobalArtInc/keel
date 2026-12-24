@@ -22,6 +22,10 @@ impl PermissionSource for Grants {
             .filter(grant::Column::PrincipalId.eq(principal.to_string()))
             .all(db)
             .await?;
-        Ok(rows.into_iter().map(|row| (row.key, row.granted)).collect())
+        Ok(by_key(rows))
     }
+}
+
+pub(super) fn by_key(rows: Vec<grant::Model>) -> BTreeMap<String, bool> {
+    rows.into_iter().map(|row| (row.key, row.granted)).collect()
 }

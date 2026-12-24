@@ -2,19 +2,29 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { Router } from '@angular/router';
-import { KEEL_EVENT_SOURCE, KeelClient, KeelEvents, type Fetched } from '@globalart/keel/client';
-import type { Boot } from '@globalart/keel/meta';
+import {
+  AUTH_LOGOUT,
+  AUTH_SU_EXIT,
+  KEEL_EVENT_SOURCE,
+  KeelClient,
+  KeelEvents,
+  META_INVALIDATE,
+  SU_ENDED_KEY,
+  type Fetched,
+} from '@globalart/keel/client';
+import type { Boot, Envelope } from '@globalart/keel/meta';
 import {
   BASE_CHROMA,
   KeelShellComponent,
   KeelStartup,
+  KeelSu,
   chromaScale,
   keelProviders,
   plainClick,
 } from '@globalart/keel/shell';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
-import { PhxThemeService } from '@globalart/phoenix-ui';
-import { throwError, type Observable } from 'rxjs';
+import { PhxConfirmService, PhxThemeService, PhxToastService } from '@globalart/phoenix-ui';
+import { of, tap, throwError, type Observable } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 const BOOT: Boot = {
@@ -33,6 +43,7 @@ const MESSAGES = {
     menu: { access: 'Access', logs: 'Logs', install: 'Installation' },
     shell: { boot_failed: 'The installation did not answer; reload the page' },
   },
+  auth: { error: { su_ended: 'You are back in your own session' } },
   phx: { retry: 'Try again', loading: 'Loading' },
 };
 
@@ -42,6 +53,71 @@ class FlakyClient extends KeelMockClient {
   override boot(): Observable<Fetched<Boot> | null> {
     return this.down ? throwError(() => new Error('connection refused')) : super.boot();
   }
+}
+
+const SU_ENDED_TEXT = MESSAGES.auth.error.su_ended;
+const SU_ENDED: Envelope = {
+  ok: false,
+  error: { code: 'forbidden', key: SU_ENDED_KEY, requestId: 'req-su' },
+};
+const DONE: Envelope = { ok: true, data: {}, meta: { requestId: 'req-done' } };
+
+function enteredBoot(): Boot {
+  const own = BOOT.principal;
+  if (!own) {
+    throw new Error('the boot fixture has no principal');
+  }
+  return {
+    ...BOOT,
+    principal: {
+      ...own,
+      id: '01J9Q3W6B1R8N5X2K4T7M0V9A1',
+      login: 'alice',
+      actor: { id: own.id, login: own.login, level: own.level, via: 'su' },
+    },
+  };
+}
+
+class DelegatedClient extends KeelMockClient {
+  current = enteredBoot();
+
+  constructor(
+    answers: Record<string, Envelope[]> = {},
+    private readonly after: Boot[] = [],
+  ) {
+    super({ answers, catalogue: { lang: 'en', messages: MESSAGES } });
+    this.changeMeta(BOOT.meta);
+  }
+
+  override boot(): Observable<Fetched<Boot> | null> {
+    return of({ body: this.current, etag: null });
+  }
+
+  override call<T = unknown>(func: string, params?: unknown): Observable<Envelope<T>> {
+    const answered = super.call<T>(func, params);
+    this.current = this.after.shift() ?? this.current;
+    return answered.pipe(
+      tap((envelope) => {
+        if (!envelope.ok && envelope.error.key === SU_ENDED_KEY) {
+          this.invalidateMeta(null);
+        }
+      }),
+    );
+  }
+}
+
+async function delegated(client: DelegatedClient): Promise<ComponentFixture<KeelShellComponent>> {
+  const fixture = configure(client);
+  await TestBed.inject(Router).navigateByUrl('/f/keel.account.list');
+  await settle(fixture);
+  expect(fixture.nativeElement.querySelector('[data-acting-as]')).not.toBeNull();
+  return fixture;
+}
+
+function toasts(): string[] {
+  return TestBed.inject(PhxToastService)
+    .toasts()
+    .map((toast) => toast.text);
 }
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -151,5 +227,49 @@ describe('KeelShellComponent', () => {
     expect(plainClick(withKey)).toBe(false);
     expect(plainClick(new MouseEvent('click', { button: 1 }))).toBe(false);
     expect(plainClick(new MouseEvent('click', { button: 0 }))).toBe(true);
+  });
+
+  it('the end of an entered session is told once as an error toast and leaves the page of the other principal', async () => {
+    for (const shown of [false, true]) {
+      const client = new DelegatedClient();
+      const fixture = await delegated(client);
+      if (shown) {
+        TestBed.inject(PhxToastService).danger(`${SU_ENDED_TEXT} (request req-su)`);
+      }
+      const confirmed = TestBed.inject(PhxConfirmService).confirm('Delete it?');
+      client.current = BOOT;
+      QuietEventSource.last()?.emit(META_INVALIDATE, { meta: null });
+      await settle(fixture);
+      await settle(fixture);
+      expect(fixture.nativeElement.querySelector('[data-acting-as]')).toBeNull();
+      expect(TestBed.inject(Router).url).toBe('/f/keel.principal.list');
+      expect(await confirmed).toBe(false);
+      expect(toasts()).toHaveLength(1);
+      expect(toasts()[0]).toContain(SU_ENDED_TEXT);
+      expect(TestBed.inject(PhxToastService).toasts()[0].status).toBe('danger');
+      TestBed.inject(PhxToastService).closeAll();
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('a return on the own will tells nothing', async () => {
+    const client = new DelegatedClient({ [AUTH_SU_EXIT]: [DONE] }, [BOOT]);
+    const fixture = await delegated(client);
+    await TestBed.inject(KeelSu).exit();
+    await settle(fixture);
+    expect(fixture.nativeElement.querySelector('[data-acting-as]')).toBeNull();
+    expect(toasts()).toEqual([]);
+  });
+
+  it('a logout refused because the entered session ended signs the own session out at the second try', async () => {
+    const guest: Boot = { ...BOOT, principal: null };
+    const client = new DelegatedClient({ [AUTH_LOGOUT]: [SU_ENDED, DONE] }, [BOOT, guest]);
+    const fixture = await delegated(client);
+    await TestBed.inject(Router).navigateByUrl('/logout');
+    await settle(fixture);
+    expect(client.callsOf(AUTH_LOGOUT)).toHaveLength(2);
+    expect(TestBed.inject(Router).url).toBe('/login');
+    expect(fixture.nativeElement.querySelector('keel-login')).not.toBeNull();
+    expect(toasts()).toEqual([]);
   });
 });

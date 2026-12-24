@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use keel_sdk::prelude::*;
@@ -11,39 +11,93 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use super::entity::call;
+use super::size::{WEIGHT_PER_BYTE, fit, fit_text, size, truncated, weight};
+use crate::nul;
 
 pub const CHANNEL_CAPACITY: usize = 10_000;
+pub const CHANNEL_BYTES: usize = 64 << 20;
+pub const EVENT_BYTES: usize = 64 << 10;
+pub const GUEST_EVENT_BYTES: usize = 8 << 10;
 pub const BATCH_ROWS: usize = 200;
 pub const BATCH_WAIT: Duration = Duration::from_millis(250);
 pub const STATUS_COMMITTED: &str = "committed";
 pub const STATUS_FAILED: &str = "failed";
 const CLAIMED_LOGIN_CHARS: usize = 64;
-const NUL: char = '\0';
-const REPLACEMENT: &str = "\u{fffd}";
 
 enum Message {
-    Event(Box<AuditEvent>),
+    Event(Box<Entry>),
     Flush(oneshot::Sender<()>),
     Stop(oneshot::Sender<()>),
+}
+
+struct Entry {
+    row: call::ActiveModel,
+    held: Held,
+}
+
+#[derive(Default)]
+struct Budget {
+    held: AtomicUsize,
+}
+
+impl Budget {
+    fn hold(self: &Arc<Self>, bytes: usize) -> Option<Held> {
+        self.held
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+                held.checked_add(bytes)
+                    .filter(|total| *total <= CHANNEL_BYTES)
+            })
+            .ok()?;
+        Some(Held {
+            bytes,
+            budget: self.clone(),
+        })
+    }
+
+    fn is_half_spent(&self) -> bool {
+        self.held.load(Ordering::Acquire) >= CHANNEL_BYTES / 2
+    }
+
+    fn nothing(self: &Arc<Self>) -> Held {
+        Held {
+            bytes: 0,
+            budget: self.clone(),
+        }
+    }
+}
+
+struct Held {
+    bytes: usize,
+    budget: Arc<Budget>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.budget.held.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
 }
 
 pub struct Sink {
     tx: mpsc::Sender<Message>,
     dropped: AtomicU64,
+    budget: Arc<Budget>,
 }
 
 pub struct Worker {
     rx: mpsc::Receiver<Message>,
+    budget: Arc<Budget>,
 }
 
 pub fn channel() -> (Arc<Sink>, Worker) {
     let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
+    let budget = Arc::<Budget>::default();
     (
         Arc::new(Sink {
             tx,
             dropped: AtomicU64::new(0),
+            budget: budget.clone(),
         }),
-        Worker { rx },
+        Worker { rx, budget },
     )
 }
 
@@ -76,7 +130,8 @@ impl AuditSink for Sink {
     fn record(&self, event: AuditEvent) {
         let function = event.function.clone();
         let request_id = event.request_id.clone();
-        let refused = match self.tx.try_send(Message::Event(Box::new(event))) {
+        let entry = Measured::of(event).within(&self.budget);
+        let refused = match self.tx.try_send(Message::Event(Box::new(entry))) {
             Ok(()) => return,
             Err(TrySendError::Full(_)) => "full",
             Err(TrySendError::Closed(_)) => "closed",
@@ -92,7 +147,7 @@ impl AuditSink for Sink {
 }
 
 struct Batch {
-    rows: Vec<call::ActiveModel>,
+    rows: Vec<Entry>,
     waiters: Vec<oneshot::Sender<()>>,
     stop: Option<oneshot::Sender<()>>,
 }
@@ -108,7 +163,7 @@ impl Batch {
 
     fn take(&mut self, message: Message) {
         match message {
-            Message::Event(event) => self.rows.push(row_of(*event)),
+            Message::Event(entry) => self.rows.push(*entry),
             Message::Flush(done) => self.waiters.push(done),
             Message::Stop(done) => self.stop = Some(done),
         }
@@ -122,20 +177,7 @@ impl Batch {
 impl Worker {
     pub async fn run(mut self, db: Db) {
         while let Some(first) = self.rx.recv().await {
-            let mut batch = Batch::new();
-            batch.take(first);
-            let deadline = Instant::now() + BATCH_WAIT;
-            while batch.is_open() {
-                match tokio::time::timeout_at(deadline, self.rx.recv()).await {
-                    Ok(Some(message)) => batch.take(message),
-                    Ok(None) | Err(_) => break,
-                }
-            }
-            if batch.stop.is_some() {
-                while let Ok(message) = self.rx.try_recv() {
-                    batch.take(message);
-                }
-            }
+            let batch = self.gather(first).await;
             write(&db, batch.rows).await;
             for done in batch.waiters {
                 let _ = done.send(());
@@ -146,46 +188,84 @@ impl Worker {
             }
         }
     }
+
+    async fn gather(&mut self, first: Message) -> Batch {
+        let mut batch = Batch::new();
+        batch.take(first);
+        let deadline = Instant::now() + BATCH_WAIT;
+        while batch.is_open() {
+            let message = if self.budget.is_half_spent() {
+                self.rx.try_recv().ok()
+            } else {
+                tokio::time::timeout_at(deadline, self.rx.recv())
+                    .await
+                    .ok()
+                    .flatten()
+            };
+            match message {
+                Some(message) => batch.take(message),
+                None => break,
+            }
+        }
+        if batch.stop.is_some() {
+            while let Ok(message) = self.rx.try_recv() {
+                batch.take(message);
+            }
+        }
+        batch
+    }
 }
 
-async fn write(db: &Db, rows: Vec<call::ActiveModel>) {
+async fn write(db: &Db, rows: Vec<Entry>) {
     let mut rows = rows.into_iter().peekable();
     while rows.peek().is_some() {
-        let chunk: Vec<call::ActiveModel> = rows.by_ref().take(BATCH_ROWS).collect();
-        if let Err(error) = insert(db, chunk.clone()).await {
-            tracing::warn!(
-                count = chunk.len(),
-                error = %error,
-                "an audit batch could not be written; its rows are written one by one"
-            );
-            write_one_by_one(db, chunk).await;
+        let (chunk, _held): (Vec<call::ActiveModel>, Vec<Held>) = rows
+            .by_ref()
+            .take(BATCH_ROWS)
+            .map(|entry| (entry.row, entry.held))
+            .unzip();
+        let Err(error) = insert(db, chunk.clone()).await else {
+            continue;
+        };
+        if is_away(&error) {
+            lost(chunk.len(), &error);
+            continue;
         }
+        tracing::warn!(
+            count = chunk.len(),
+            error = %error,
+            "an audit batch could not be written; its rows are written one by one"
+        );
+        write_one_by_one(db, chunk).await;
     }
 }
 
 async fn write_one_by_one(db: &Db, rows: Vec<call::ActiveModel>) {
-    let mut away = false;
-    for row in rows {
+    let mut rows = rows.into_iter();
+    while let Some(row) = rows.next() {
         let function = row.function.try_as_ref().cloned();
         let request_id = row.request_id.try_as_ref().cloned();
-        if away {
-            tracing::error!(
-                function,
-                request_id,
-                "the database is away; an audit row is dropped"
-            );
+        let Err(error) = insert(db, vec![row]).await else {
             continue;
+        };
+        if is_away(&error) {
+            return lost(rows.len() + 1, &error);
         }
-        if let Err(error) = insert(db, vec![row]).await {
-            away = is_away(&error);
-            tracing::error!(
-                function,
-                request_id,
-                error = %error,
-                "an audit row could not be written; it is dropped"
-            );
-        }
+        tracing::error!(
+            function,
+            request_id,
+            error = %error,
+            "an audit row could not be written; it is dropped"
+        );
     }
+}
+
+fn lost(count: usize, error: &DbErr) {
+    tracing::error!(
+        count,
+        error = %error,
+        "the database is away; the audit rows of this batch are dropped"
+    );
 }
 
 async fn insert(db: &Db, rows: Vec<call::ActiveModel>) -> Result<(), DbErr> {
@@ -202,64 +282,101 @@ fn is_away(error: &DbErr) -> bool {
     )
 }
 
-fn text(text: String) -> String {
-    if text.contains(NUL) {
-        text.replace(NUL, REPLACEMENT)
-    } else {
-        text
-    }
+struct Measured {
+    row: call::ActiveModel,
+    params_bytes: usize,
+    result_bytes: Option<usize>,
 }
 
-fn document(value: Value) -> Value {
-    match value {
-        Value::String(found) => Value::String(text(found)),
-        Value::Array(items) => Value::Array(items.into_iter().map(document).collect()),
-        Value::Object(object) => Value::Object(
-            object
-                .into_iter()
-                .map(|(name, nested)| (text(name), document(nested)))
-                .collect(),
-        ),
-        other => other,
+impl Measured {
+    fn of(event: AuditEvent) -> Self {
+        let principal = event.principal;
+        let limit = if principal.level == Level::Guest {
+            GUEST_EVENT_BYTES
+        } else {
+            EVENT_BYTES
+        };
+        let (status, error_code, error_key) = match event.outcome {
+            AuditOutcome::Committed => (STATUS_COMMITTED, None, None),
+            AuditOutcome::Failed { error } => (
+                STATUS_FAILED,
+                Some(error.code.as_str().to_owned()),
+                Some(nul::text(error.key)),
+            ),
+        };
+        let actor = principal.actor.as_deref();
+        let login = claimed_login(&event.function, &principal, &event.params)
+            .unwrap_or_else(|| principal.login.clone());
+        let params_bytes = size(&event.params);
+        let result_bytes = event.result.as_ref().map(size);
+        let subject = event
+            .subject
+            .map(|subject| nul::text(fit_text(subject, limit)));
+        let mark = weight(&truncated(0));
+        let room = (limit * WEIGHT_PER_BYTE)
+            .saturating_sub(subject.as_ref().map_or(0, String::len) + mark);
+        let params = nul::json(fit(event.params, params_bytes, limit, room));
+        let room = room.saturating_sub(weight(&params)) + mark;
+        let after = event
+            .result
+            .zip(result_bytes)
+            .map(|(result, bytes)| nul::json(fit(result, bytes, limit, room)));
+        let row = call::ActiveModel {
+            id: Set(Id::generate().to_string()),
+            at: Set(event.at),
+            request_id: Set(nul::text(event.request_id)),
+            function: Set(nul::text(event.function)),
+            module: Set(nul::text(event.module)),
+            principal_id: Set((principal.level != Level::Guest).then(|| principal.id.to_string())),
+            principal_login: Set(nul::text(login)),
+            account_id: Set(principal.account_id.to_string()),
+            actor_principal_id: Set(actor.map(|actor| actor.id.to_string())),
+            actor_login: Set(actor.map(|actor| nul::text(actor.login.as_str()))),
+            via: Set(nul::text(via_text(&principal.via))),
+            ip: Set(event
+                .client
+                .and_then(|client| client.ip)
+                .map(|ip| ip.to_string())),
+            params_redacted: Set(params),
+            subject: Set(subject),
+            after: Set(after),
+            status: Set(status.to_owned()),
+            error_code: Set(error_code),
+            error_key: Set(error_key),
+            elapsed_ms: Set(i64::try_from(event.elapsed.as_millis()).unwrap_or(i64::MAX)),
+        };
+        Self {
+            row,
+            params_bytes,
+            result_bytes,
+        }
     }
-}
 
-pub fn row_of(event: AuditEvent) -> call::ActiveModel {
-    let principal = event.principal;
-    let (status, error_code, error_key) = match event.outcome {
-        AuditOutcome::Committed => (STATUS_COMMITTED, None, None),
-        AuditOutcome::Failed { error } => (
-            STATUS_FAILED,
-            Some(error.code.as_str().to_owned()),
-            Some(text(error.key)),
-        ),
-    };
-    let actor = principal.actor.as_deref();
-    let login = claimed_login(&event.function, &principal, &event.params)
-        .unwrap_or_else(|| principal.login.clone());
-    call::ActiveModel {
-        id: Set(Id::generate().to_string()),
-        at: Set(event.at),
-        request_id: Set(text(event.request_id)),
-        function: Set(text(event.function)),
-        module: Set(text(event.module)),
-        principal_id: Set((principal.level != Level::Guest).then(|| principal.id.to_string())),
-        principal_login: Set(text(login)),
-        account_id: Set(principal.account_id.to_string()),
-        actor_principal_id: Set(actor.map(|actor| actor.id.to_string())),
-        actor_login: Set(actor.map(|actor| text(actor.login.clone()))),
-        via: Set(text(via_text(&principal.via))),
-        ip: Set(event
-            .client
-            .and_then(|client| client.ip)
-            .map(|ip| ip.to_string())),
-        params_redacted: Set(document(event.params)),
-        subject: Set(event.subject.map(text)),
-        after: Set(event.result.map(document)),
-        status: Set(status.to_owned()),
-        error_code: Set(error_code),
-        error_key: Set(error_key),
-        elapsed_ms: Set(i64::try_from(event.elapsed.as_millis()).unwrap_or(i64::MAX)),
+    fn weight(&self) -> usize {
+        let params = self.row.params_redacted.try_as_ref().map(weight);
+        let after = self.row.after.try_as_ref().and_then(Option::as_ref);
+        let subject = self.row.subject.try_as_ref().and_then(Option::as_ref);
+        params.unwrap_or_default()
+            + after.map(weight).unwrap_or_default()
+            + subject.map(String::len).unwrap_or_default()
+    }
+
+    fn within(mut self, budget: &Arc<Budget>) -> Entry {
+        let held = budget.hold(self.weight()).unwrap_or_else(|| {
+            self.row.params_redacted = Set(truncated(self.params_bytes));
+            self.row.after = Set(self.result_bytes.map(truncated));
+            self.row.subject = Set(self
+                .row
+                .subject
+                .take()
+                .flatten()
+                .map(|subject| fit_text(subject, 0)));
+            budget.nothing()
+        });
+        Entry {
+            row: self.row,
+            held,
+        }
     }
 }
 
@@ -331,6 +448,10 @@ mod tests {
             at: "2026-09-13T20:00:00Z".parse().expect("an instant"),
             elapsed: Duration::from_millis(1234),
         }
+    }
+
+    fn row_of(event: AuditEvent) -> call::ActiveModel {
+        Measured::of(event).row
     }
 
     fn set<T>(value: &ActiveValue<T>) -> T
@@ -437,6 +558,152 @@ mod tests {
             set(&row.params_redacted),
             json!({ "login": "nul\u{fffd}probe", "k\u{fffd}": [{ "deep": "\u{fffd}" }], "n": 1 })
         );
+    }
+
+    #[test]
+    fn a_guest_keeps_8_kib_and_a_signed_in_caller_64_and_neither_a_secret_nor_the_login_is_lost() {
+        let params = |bytes: usize| json!({ "login": "alice", "password": "***", "note": "x".repeat(bytes) });
+        let cut = json!({
+            "login": "alice",
+            "password": "***",
+            "note": format!("{}…", "x".repeat(super::super::size::CUT_CHARS)),
+        });
+        for (level, kept, over) in [
+            (Level::Guest, 8000, 8 << 10),
+            (Level::User, 65_000, 64 << 10),
+        ] {
+            let mut claim = event(principal(level, "someone"), AuditOutcome::Committed);
+            claim.function = "auth.login".into();
+            claim.params = params(kept);
+            claim.result = Some(params(over));
+            let row = row_of(claim.clone());
+            assert_eq!(set(&row.params_redacted), claim.params, "{level}");
+            assert_eq!(set(&row.after), Some(cut.clone()), "{level}");
+        }
+        let mut claim = event(principal(Level::Guest, "guest"), AuditOutcome::Committed);
+        claim.function = "auth.login".into();
+        let ids = json!(vec![0; 9000]);
+        claim.params = json!({ "login": "alice", "ids": ids });
+        let row = row_of(claim);
+        assert_eq!(
+            set(&row.params_redacted),
+            json!({ "login": "alice", "ids": { "truncated": size(&ids) } })
+        );
+        assert_eq!(set(&row.principal_login), "alice");
+    }
+
+    #[test]
+    fn an_event_weighs_at_most_four_times_its_limit_whatever_its_bodies_are_made_of() {
+        for (level, limit) in [
+            (Level::Guest, GUEST_EVENT_BYTES),
+            (Level::User, EVENT_BYTES),
+        ] {
+            let mut heavy = event(principal(level, "someone"), AuditOutcome::Committed);
+            let zeros = json!(vec![0; limit / 2 - 10]);
+            heavy.params = json!({ "ids": zeros });
+            heavy.result = Some(json!({ "ids": zeros }));
+            heavy.subject = Some("s".repeat(limit));
+            assert!(size(&heavy.params) <= limit);
+            let measured = Measured::of(heavy);
+            assert!(measured.weight() <= limit * WEIGHT_PER_BYTE, "{level}");
+            assert_eq!(
+                set(&measured.row.params_redacted),
+                json!({ "ids": { "truncated": size(&zeros) } }),
+                "{level}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hundred_lists_of_small_numbers_leave_the_next_event_its_bodies() {
+        let (sink, mut worker) = channel();
+        let mut heavy = event(principal(Level::User, "a1"), AuditOutcome::Committed);
+        heavy.params = json!({ "ids": vec![0; 32_000] });
+        for _ in 0..100 {
+            sink.record(heavy.clone());
+        }
+        let ordinary = event(principal(Level::User, "a2"), AuditOutcome::Committed);
+        sink.record(ordinary.clone());
+        let mut last = None;
+        while let Ok(Message::Event(entry)) = worker.rx.try_recv() {
+            last = Some(entry.row);
+        }
+        let last = last.expect("the ordinary event");
+        assert_eq!(set(&last.principal_login), "a2");
+        assert_eq!(set(&last.params_redacted), ordinary.params);
+        assert_eq!(set(&last.after), ordinary.result);
+    }
+
+    #[tokio::test]
+    async fn a_batch_closes_without_its_wait_once_half_of_the_budget_is_held() {
+        let (sink, mut worker) = channel();
+        for (held, waits) in [
+            (CHANNEL_BYTES / 2 - (64 << 10), true),
+            (CHANNEL_BYTES / 2, false),
+        ] {
+            for _ in 0..3 {
+                sink.record(event(principal(Level::User, "a1"), AuditOutcome::Committed));
+            }
+            let _others = sink.budget.hold(held).expect("the budget is free");
+            let first = worker.rx.recv().await.expect("an event");
+            let started = Instant::now();
+            let batch = worker.gather(first).await;
+            assert_eq!(batch.rows.len(), 3, "{held}");
+            assert_eq!(started.elapsed() >= BATCH_WAIT, waits, "{held}");
+        }
+    }
+
+    #[test]
+    fn an_event_over_the_budget_goes_without_its_bodies_and_the_budget_comes_back() {
+        let (sink, mut worker) = channel();
+        let mut heavy = event(principal(Level::User, "a1"), AuditOutcome::Committed);
+        heavy.params = json!({ "ids": vec![0; 3000] });
+        let bytes = size(&heavy.params);
+        let fitting = CHANNEL_BYTES / Measured::of(heavy.clone()).weight();
+        for _ in 0..fitting + 5 {
+            sink.record(heavy.clone());
+        }
+        assert_eq!(sink.dropped(), 0);
+        assert!(sink.budget.held.load(Ordering::Acquire) <= CHANNEL_BYTES);
+        let mut bodies = Vec::new();
+        while let Ok(Message::Event(entry)) = worker.rx.try_recv() {
+            bodies.push(set(&entry.row.params_redacted));
+            if bodies.len() == fitting + 5 {
+                assert_eq!(set(&entry.row.after), Some(json!({ "truncated": 11 })));
+                assert_eq!(set(&entry.row.function), "note.edit");
+            }
+        }
+        assert_eq!(bodies.len(), fitting + 5);
+        assert_eq!(bodies[0], heavy.params);
+        assert_eq!(bodies[fitting + 4], json!({ "truncated": bytes }));
+        assert_eq!(sink.budget.held.load(Ordering::Acquire), 0);
+    }
+
+    #[tokio::test]
+    async fn a_batch_waits_for_an_absent_database_once() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a port is free")
+            .port();
+        let patience = Duration::from_secs(2);
+        let mut options = keel_sdk::sea_orm::ConnectOptions::new(format!(
+            "postgres://keel:keel@127.0.0.1:{port}/keel"
+        ));
+        options.connect_lazy(true).acquire_timeout(patience);
+        let connection = keel_sdk::sea_orm::Database::connect(options)
+            .await
+            .expect("a lazy pool");
+        let (sink, worker) = channel();
+        for _ in 0..3 {
+            sink.record(event(principal(Level::User, "a1"), AuditOutcome::Committed));
+        }
+        let running = tokio::spawn(worker.run(Db::from_connection(connection)));
+        let started = Instant::now();
+        sink.stop().await.expect("the worker stops");
+        assert!(started.elapsed() >= patience, "{:?}", started.elapsed());
+        assert!(started.elapsed() < patience * 2, "{:?}", started.elapsed());
+        running.await.expect("the worker ends");
+        assert_eq!(sink.budget.held.load(Ordering::Acquire), 0);
     }
 
     #[test]

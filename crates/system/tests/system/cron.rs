@@ -116,7 +116,9 @@ fn init(r: &mut Registrar) -> Result<()> {
     }))
     .contribute(CronJob::new(BROKEN, "0 0 * * *", |run| async move {
         record(&run);
-        Err(KeelError::conflict("probe.error.broken").param("job", run.job()))
+        Err(KeelError::conflict("probe.error.broken")
+            .field("na\0me")
+            .param("job", run.job()))
     }))
     .function(
         function::<Nothing, Identity>("probe.whoami")
@@ -602,7 +604,9 @@ async fn cron_job_run_starts_a_job_now_and_answers_conflict_while_it_runs() {
     let rows = runs(&harness, BROKEN).await;
     assert_eq!(rows.len(), 1);
     assert!(
-        rows[0].contains("failed 10:00:00 10:00:00 10:00:00 conflict: probe.error.broken"),
+        rows[0].contains(
+            "failed 10:00:00 10:00:00 10:00:00 conflict: probe.error.broken at na\u{fffd}me"
+        ),
         "{}",
         rows[0]
     );
