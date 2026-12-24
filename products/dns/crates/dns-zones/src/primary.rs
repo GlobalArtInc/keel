@@ -17,7 +17,7 @@ use keel::sdk::{serde_json, tokio};
 use keel::types::ErrorCode;
 
 use crate::bind::BindProvider;
-use crate::secondary::{self, FEATURE};
+use crate::secondary::{self, FEATURE, MODULE};
 use crate::sync::{self, Answer, Applier};
 use crate::transfer::KeyName;
 use crate::tsig::{Algorithm, LINKED, MANUAL, TsigSecret};
@@ -28,7 +28,6 @@ pub(crate) const CREATE: &str = "dns.primary.create";
 pub(crate) const EDIT: &str = "dns.primary.edit";
 pub(crate) const APPLY: &str = "dns.primary.apply";
 pub(crate) const ADD: &str = "dns.primary.add";
-const MODULE: &str = "dns";
 const PEER_CREATE: &str = "peer.create";
 const PEER_PAIRED: &str = "peer.error.paired";
 const ERROR_PAIRED: &str = "dns.primary.error.paired";
@@ -417,11 +416,6 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("error", ColumnType::Text))
             .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .action(Action::new("add", ActionRole::New).screen(ADD).icon("plus"))
-            .action(
-                Action::new("create", ActionRole::Button)
-                    .screen(CREATE)
-                    .icon("plus"),
-            )
             .action(Action::new("edit", ActionRole::Edit).screen(EDIT).default())
             .action(
                 Action::new("sync", ActionRole::Button)

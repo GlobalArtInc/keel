@@ -303,10 +303,10 @@ async fn the_pull_stamps_the_secondary_with_what_it_reports() {
     assert_eq!(
         rows(
             &primary.harness,
-            "SELECT count(*)::text FROM keel_outbox WHERE type LIKE 'dns.secondary.%'",
+            "SELECT type FROM keel_outbox WHERE type LIKE 'dns.secondary.%'",
         )
         .await,
-        ["0"]
+        ["dns.secondary.created"]
     );
     primary.finish(vec![remote]).await;
 }

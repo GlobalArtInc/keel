@@ -5,7 +5,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Days, Duration, Utc};
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel::sdk::serde_json;
-use keel::sdk::system::{Features, SecretCipher};
+use keel::sdk::system::{Degradation, Features, SecretCipher};
 use keel::types::{ErrorCode, Via};
 use keel_testkit::license::Issuer;
 use keel_testkit::{Answer, Builder, Harness, Reply, TestHttp, Who, tokio};
@@ -1790,6 +1790,11 @@ async fn add_without_a_connection_issues_a_code_and_stores_only_its_id() {
         ]
     );
     assert_eq!(ui["empty"]["action"], json!("add"), "{ui}");
+    assert_eq!(
+        ui["invalidate_on"],
+        json!(["dns.secondary.*", "peer.created"]),
+        "{ui}"
+    );
     primary.finish(vec![]).await;
 }
 
@@ -1831,6 +1836,10 @@ async fn the_tick_adopts_a_link_paired_by_an_invite_with_the_resolved_addresses_
     primary.zone(Who::A1, "adopted.example").await;
     let remote = primary.invited().await;
     primary.point(&remote, LINK_URL).await;
+    assert_eq!(
+        count(&primary.harness, "keel_outbox WHERE type = 'peer.created'").await,
+        "1"
+    );
     let listed = primary.harness.call(Who::Admin, LIST, json!({})).await;
     assert_eq!(
         data(&listed)["notes"],
@@ -1964,15 +1973,28 @@ async fn an_unresolvable_link_waits_raises_unaddressed_and_ends_by_existing_conn
     let primary = Primary::start().await;
     let remote = primary.invited().await;
     primary.point(&remote, "https://localhost:8443").await;
+    let invite = async || {
+        rows(
+            &primary.harness,
+            "SELECT used_by || ' ' || coalesce(error, '-') FROM dns_secondary_invite",
+        )
+        .await
+    };
     run_job(&primary.harness, TICK).await;
+    assert_eq!(invite().await, [format!("{} -", remote.link)]);
+    assert_eq!(
+        problems(&primary.harness, UNADDRESSED).await,
+        Vec::<Value>::new()
+    );
+    let listed = primary.harness.call(Who::Admin, LIST, json!({})).await;
+    assert_eq!(
+        data(&listed)["notes"],
+        json!(["localhost used the code; it appears here within a minute."])
+    );
     run_job(&primary.harness, TICK).await;
     assert_eq!(count(&primary.harness, "dns_secondary").await, "0");
     assert_eq!(
-        rows(
-            &primary.harness,
-            "SELECT used_by || ' ' || error FROM dns_secondary_invite"
-        )
-        .await,
+        invite().await,
         [format!("{} dns.secondary.error.unresolved", remote.link)]
     );
     assert_eq!(
@@ -2153,4 +2175,127 @@ async fn a_broken_link_code_fails_the_tick_after_the_settle() {
     );
     assert_eq!(count(&primary.harness, "dns_secondary_invite").await, "1");
     primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn the_tick_tries_sixteen_links_and_those_without_an_error_first() {
+    let primary = Primary::start().await;
+    let remote = primary.pair().await;
+    let now = primary.harness.clock().now();
+    let expires = now + Duration::minutes(10);
+    let mut errored = String::new();
+    for at in 0..17 {
+        let (link, code) = (Id::generate().to_string(), Id::generate().to_string());
+        let url = if at == 0 {
+            format!("'{LINK_URL}'")
+        } else {
+            "NULL".to_owned()
+        };
+        primary
+            .execute(&format!(
+                "INSERT INTO peer_product SELECT (jsonb_populate_record(NULL::peer_product, \
+                 to_jsonb(p) || jsonb_build_object('id', '{link}', 'instance_id', '{}', \
+                 'inbound_token_hash', '{link}', 'pair_code_id', '{code}', 'url', {url}))).* \
+                 FROM peer_product p WHERE id = '{}'",
+                Id::generate(),
+                remote.link
+            ))
+            .await;
+        let (used, error) = if at == 0 {
+            errored.clone_from(&link);
+            (format!("'{link}'"), "'dns.secondary.error.unresolved'")
+        } else {
+            ("NULL".to_owned(), "NULL")
+        };
+        primary
+            .execute(&format!(
+                "INSERT INTO dns_secondary_invite VALUES ('{}', '{code}', '{}', 'test', \
+                 '{}', {used}, {error})",
+                Id::generate(),
+                expires.to_rfc3339(),
+                (now + Duration::seconds(at)).to_rfc3339()
+            ))
+            .await;
+    }
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(count(&primary.harness, "dns_secondary").await, "0");
+    assert_eq!(
+        count(
+            &primary.harness,
+            "dns_secondary_invite WHERE used_by IS NOT NULL AND error IS NULL"
+        )
+        .await,
+        "16"
+    );
+    assert_eq!(
+        rows(
+            &primary.harness,
+            "SELECT used_by FROM dns_secondary_invite WHERE error IS NOT NULL"
+        )
+        .await,
+        [errored]
+    );
+    primary.finish(vec![remote]).await;
+}
+
+#[tokio::test]
+async fn a_read_only_license_adopts_nothing_and_keeps_the_invite() {
+    let issuer = Issuer::generate().expect("a throwaway license key");
+    let primary = Primary::boot(|builder| {
+        builder
+            .module(&keel_system::license::MODULE)
+            .license_key(issuer.key())
+    })
+    .await;
+    expiring(&primary.harness, &issuer).await;
+    let remote = primary.invited().await;
+    primary.point(&remote, LINK_URL).await;
+    read_only(&primary.harness).await;
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(count(&primary.harness, "dns_secondary").await, "0");
+    assert_eq!(
+        count(
+            &primary.harness,
+            "dns_secondary_invite WHERE used_by IS NULL"
+        )
+        .await,
+        "1"
+    );
+    primary.finish(vec![remote]).await;
+}
+
+pub(crate) async fn expiring(harness: &Harness, issuer: &Issuer) {
+    let now = harness.clock().now();
+    let lease = issuer
+        .sign(&json!({
+            "instance_id": harness.instance(),
+            "issued_at": now,
+            "expires_at": now + Days::new(1),
+            "grace_days": 1,
+            "products": [{ "id": "dns", "edition": "lite" }],
+        }))
+        .expect("the lease is signed");
+    data(
+        &harness
+            .call(
+                Who::Admin,
+                keel_system::license::INSTALL,
+                json!({ "lease": lease }),
+            )
+            .await,
+    );
+}
+
+pub(crate) async fn read_only(harness: &Harness) {
+    harness.clock().advance(Duration::days(3));
+    let features = harness
+        .registry()
+        .services()
+        .get::<dyn Features>()
+        .expect("a feature set");
+    eventually("the lease turns read-only", async || {
+        features.degradation("dns") == Some(Degradation::ReadOnly)
+    })
+    .await;
+    assert!(features.allows(FEATURE));
 }

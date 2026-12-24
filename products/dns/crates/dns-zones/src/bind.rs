@@ -170,6 +170,14 @@ impl BindProvider {
             .is_some_and(|features| features.allows(feature)))
     }
 
+    pub(crate) fn degraded(&self, module: &str) -> Result<bool> {
+        Ok(self
+            .attached()?
+            .features
+            .as_ref()
+            .is_some_and(|features| features.degradation(module).is_some()))
+    }
+
     pub(crate) async fn settle_replicas(
         &self,
         db: &Db,

@@ -10,7 +10,7 @@ use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, Set, Statement,
 };
-use keel::sdk::system::{ListedLink, PeerLinks, SecretCipher, Texts};
+use keel::sdk::system::{Features, ListedLink, PeerLinks, SecretCipher, Texts};
 use keel::sdk::{serde_json, tokio};
 use keel::types::{Check, Scope, Via};
 use sha2::{Digest, Sha256};
@@ -23,6 +23,7 @@ use crate::tsig::{ALGORITHM, TsigSecret, hex};
 use crate::{PRODUCT, replica, zone};
 
 pub(crate) const FEATURE: &str = "dns.secondary";
+pub(crate) const MODULE: &str = "dns";
 pub(crate) const LIST: &str = "dns.secondary.list";
 pub(crate) const CREATE: &str = "dns.secondary.create";
 pub(crate) const EDIT: &str = "dns.secondary.edit";
@@ -66,6 +67,7 @@ const NOTE_WAITING: &str = "dns.secondary.note.waiting";
 const NOTE_USED: &str = "dns.secondary.note.used";
 const NOTE_UNADDRESSED: &str = "dns.secondary.note.unaddressed";
 const CREATED: &str = "dns.secondary.created";
+const PEER_CREATED: &str = "peer.created";
 const SUBJECT: &str = "dns.secondary";
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M";
 const ERROR_PAGE: &str = "keel.error.list.page";
@@ -87,7 +89,8 @@ const STAMP: &str = "UPDATE dns_secondary SET seen_at = $2, behind = $3 WHERE id
 const TAKE_INVITE: &str = "DELETE FROM dns_secondary_invite WHERE code_id = $1 RETURNING id";
 const DROP_INVITES: &str = "DELETE FROM dns_secondary_invite WHERE used_by = $1 OR code_id = $2";
 const PRUNE_INVITES: &str = "DELETE FROM dns_secondary_invite WHERE id = ANY($1)";
-const UNADDRESSED: &str = "UPDATE dns_secondary_invite SET used_by = $2, error = $3 \
+const UNADDRESSED: &str = "UPDATE dns_secondary_invite SET used_by = $2, \
+     error = CASE WHEN used_by IS NOT DISTINCT FROM $2 THEN $3 END \
      WHERE id = $1 AND (used_by IS DISTINCT FROM $2 OR error IS DISTINCT FROM $3)";
 
 pub(crate) mod row {
@@ -525,7 +528,7 @@ pub(crate) fn list() -> FunctionDef {
             )
             .row_actions(["edit", "rotate", "delete"])
             .empty("dns.secondary.empty", Some("add"))
-            .invalidate_on(["dns.secondary.*"]))
+            .invalidate_on(["dns.secondary.*", PEER_CREATED]))
         .default_sort("createdAt", SortDir::Asc)
         .source(Listing)
 }
@@ -630,7 +633,6 @@ pub(crate) fn add(bind: Arc<BindProvider>) -> FunctionDef {
                 let addresses = addresses_of("", &params.addresses)?;
                 let code = links.get(&peer).and_then(|link| link.code);
                 let row = insert_server(&call, tx, peer, String::new(), addresses, code).await?;
-                announce(&call, &row)?;
                 call.after_commit(move |ctx| async move { bind.settle_after(&ctx).await });
                 Ok(Added {
                     address: None,
@@ -702,6 +704,13 @@ pub(crate) fn adopt(bind: Arc<BindProvider>) -> FunctionDef {
 
 async fn adopted(call: &Call<SecondaryAdopt>) -> Result<Adopted> {
     let nothing = || Adopted { server: None };
+    let degraded = call
+        .require::<dyn Features>()
+        .ok()
+        .and_then(|features| features.degradation(MODULE));
+    if degraded.is_some() {
+        return Ok(nothing());
+    }
     let params = call.params();
     let tx = call.tx()?;
     serialise(tx).await?;
@@ -725,7 +734,6 @@ async fn adopted(call: &Call<SecondaryAdopt>) -> Result<Adopted> {
     }
     let addresses = addresses("", &params.addresses)?;
     let row = insert_server(call, tx, peer, String::new(), addresses, Some(code)).await?;
-    announce(call, &row)?;
     Ok(Adopted {
         server: Some(row.id),
     })
@@ -765,6 +773,7 @@ async fn insert_server<P>(
         ],
     ))
     .await?;
+    announce(call, &row)?;
     Ok(row)
 }
 
@@ -1255,13 +1264,25 @@ async fn looked_up(name: &str, refused: KeelError) -> Result<Vec<String>> {
 }
 
 fn kept(found: impl IntoIterator<Item = IpAddr>) -> Vec<IpAddr> {
+    kept_by(found, usable)
+}
+
+fn kept_by(found: impl IntoIterator<Item = IpAddr>, admits: fn(IpAddr) -> bool) -> Vec<IpAddr> {
     let mut kept: Vec<IpAddr> = Vec::new();
     for address in found.into_iter().map(|address| address.to_canonical()) {
-        if usable(address) && !kept.contains(&address) && kept.len() < MAX_ADDRESSES {
+        if admits(address) && !kept.contains(&address) && kept.len() < MAX_ADDRESSES {
             kept.push(address);
         }
     }
     kept
+}
+
+fn routable(address: IpAddr) -> bool {
+    let unrouted = match address.to_canonical() {
+        IpAddr::V4(v4) => v4.is_link_local() || v4.octets()[0] == 0 || v4.octets()[0] >= 240,
+        IpAddr::V6(v6) => v6.is_unicast_link_local(),
+    };
+    usable(address) && !unrouted
 }
 
 pub(crate) async fn reach(link: &ListedLink) -> Option<Vec<String>> {
@@ -1280,7 +1301,7 @@ pub(crate) async fn reach(link: &ListedLink) -> Option<Vec<String>> {
             }
         }
     };
-    let kept = kept(found);
+    let kept = kept_by(found, routable);
     (!kept.is_empty()).then(|| kept.iter().map(ToString::to_string).collect())
 }
 
@@ -1330,6 +1351,7 @@ pub(crate) async fn waiting(
         ))
         .await?;
     }
+    waiting.sort_by_key(|(invite, _)| invite.error.is_some());
     Ok(waiting)
 }
 
@@ -1686,6 +1708,39 @@ fn not_found() -> KeelError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_host_is_taken_only_at_an_address_that_routes() {
+        for kept in [
+            "198.51.100.7",
+            "10.0.0.5",
+            "172.16.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "100.127.255.254",
+            "2001:db8::7",
+            "fd00::1",
+        ] {
+            assert!(routable(kept.parse().expect("an address")), "{kept}");
+        }
+        for typed in [
+            "169.254.0.1",
+            "169.254.255.254",
+            "fe80::1",
+            "febf::1",
+            "0.0.0.1",
+            "0.255.255.255",
+            "240.0.0.1",
+            "255.255.255.254",
+            "::ffff:169.254.1.1",
+        ] {
+            let address = typed.parse().expect("an address");
+            assert!(!routable(address) && usable(address), "{typed}");
+        }
+        for refused in ["127.0.0.1", "::1", "224.0.0.251", "255.255.255.255"] {
+            assert!(!routable(refused.parse().expect("an address")), "{refused}");
+        }
+    }
 
     #[test]
     fn an_address_is_taken_only_when_a_notify_can_reach_it() {

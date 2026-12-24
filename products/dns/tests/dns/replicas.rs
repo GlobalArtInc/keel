@@ -3,13 +3,15 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use keel::prelude::*;
 use keel::sdk::chrono::Duration;
+use keel::sdk::serde_json;
 use keel::types::{ErrorCode, Scope, Via};
 use keel_system::cron::api::Outcome;
 use keel_testkit::license::Issuer;
 use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 
 use crate::secondary::{
-    Primary, Remote, carried, count, field_error, plain, problems, secret_of, unlicensed,
+    Primary, Remote, carried, count, expiring, field_error, plain, problems, read_only, secret_of,
+    unlicensed,
 };
 use crate::support::{
     Site, composed, create, data, eventually, job_ends, peered, rows, run_job, serving_as,
@@ -42,9 +44,13 @@ struct Join {
 
 impl Join {
     async fn start() -> Self {
+        Self::boot(|builder| builder).await
+    }
+
+    async fn boot(extra: impl FnOnce(Builder) -> Builder) -> Self {
         let primary = Primary::start().await;
         let site = Site::new();
-        let secondary = peered(serving_as(&site, SECONDARY))
+        let secondary = extra(peered(serving_as(&site, SECONDARY)))
             .module(&keel_system::settings::MODULE)
             .boot()
             .await;
@@ -1332,6 +1338,21 @@ async fn the_secondary_adds_a_primary_by_address_and_code_in_one_call() {
     };
     assert_eq!(marked(ADD), json!({ "secret": true }));
     assert_eq!(marked(ADD), marked("peer.create"));
+    let described = join
+        .secondary
+        .registry()
+        .function("dns.primary.list")
+        .expect("a function")
+        .descriptor()
+        .clone();
+    let ui = serde_json::to_value(&described.ui).expect("a screen");
+    let actions: Vec<&str> = ui["actions"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .filter_map(|action| action["id"].as_str())
+        .collect();
+    assert_eq!(actions, ["add", "edit", "sync", "delete"], "{ui}");
     join.finish().await;
 }
 
@@ -1465,4 +1486,53 @@ async fn unknown_after_a_sync_still_raises_at_once() {
     assert_eq!(raised.len(), 1, "{raised:?}");
     assert_eq!(raised[0]["error"], json!("dns.secondary.error.unknown"));
     copy.finish().await;
+}
+
+#[tokio::test]
+async fn the_add_of_a_primary_refuses_a_read_only_token_and_a_degraded_license() {
+    let issuer = Issuer::generate().expect("a throwaway license key");
+    let join = Join::boot(|builder| {
+        builder
+            .module(&keel_system::license::MODULE)
+            .license_key(issuer.key())
+    })
+    .await;
+    let code = join.primary.invite().await;
+    let url = join.primary.http.url("");
+    let params = json!({ "url": url, "code": code, "addresses": [TRANSFER] });
+    let untouched = async || {
+        assert_eq!(count(&join.primary.harness, "peer_pair_code").await, "1");
+        assert_eq!(
+            count(&join.primary.harness, "dns_secondary_invite").await,
+            "1"
+        );
+        for harness in [&join.primary.harness, &join.secondary] {
+            assert_eq!(count(harness, "peer_product").await, "0");
+        }
+        assert_eq!(count(&join.secondary, "dns_primary").await, "0");
+    };
+    let mut reader = join.secondary.principal(Who::Admin).clone();
+    reader.scope = Scope::ReadOnly;
+    let read = join
+        .secondary
+        .call_as_principal(&reader, ADD, params.clone())
+        .await;
+    refused(&read, ErrorCode::Forbidden, "keel.error.token_read_only");
+    untouched().await;
+
+    expiring(&join.secondary, &issuer).await;
+    read_only(&join.secondary).await;
+    let stale = join.secondary.call(Who::Admin, ADD, params.clone()).await;
+    refused(&stale, ErrorCode::License, "keel.error.license");
+    assert_eq!(
+        stale.error().expect("an error").params["state"],
+        json!("read_only")
+    );
+    untouched().await;
+
+    unlicensed(&join.secondary, &issuer).await;
+    let unlisted = join.secondary.call(Who::Admin, ADD, params).await;
+    refused(&unlisted, ErrorCode::License, "keel.error.license");
+    untouched().await;
+    join.finish().await;
 }

@@ -15,7 +15,7 @@ use crate::bind::{
 };
 use crate::changes::first_serial;
 use crate::config::DnsConfig;
-use crate::secondary::{self, ADOPT, FEATURE, Server};
+use crate::secondary::{self, ADOPT, FEATURE, MODULE, Server};
 use crate::settings::NsSettings;
 use crate::tsig::hex;
 
@@ -168,11 +168,6 @@ async fn reapply(bind: &BindProvider, run: &JobRun) -> Result<()> {
     let now = run.scheduled_at();
     let request = run.request_id();
     let dropped = secondary::drop_unlinked(&db, bind.links()?, now).await;
-    let adopted = if bind.allows(FEATURE)? {
-        adopt(bind, run, &db, now).await
-    } else {
-        Ok(())
-    };
     bind.settle(&db, &request).await?;
     let digest = bind.transfers(&db).await?.digest();
     let taken = db
@@ -217,6 +212,11 @@ async fn reapply(bind: &BindProvider, run: &JobRun) -> Result<()> {
             Reapplied::Held(error) => return Err(error),
         }
     }
+    let adopted = if bind.allows(FEATURE)? && !bind.degraded(MODULE)? {
+        adopt(bind, run, &db, now).await
+    } else {
+        Ok(())
+    };
     dropped?;
     adopted?;
     failed.map_or(Ok(()), Err)
@@ -232,7 +232,7 @@ async fn adopt(bind: &BindProvider, run: &JobRun, db: &Db, now: DateTime<Utc>) -
     }
     let listed = links.listed(db).await?;
     let waiting = secondary::waiting(db, invites, &listed, now).await?;
-    let reached: Vec<_> = stream::iter(waiting)
+    let reached: Vec<_> = stream::iter(waiting.into_iter().take(REACHING))
         .map(|(invite, link)| async move {
             let addresses = secondary::reach(&link).await;
             (invite, link, addresses)
