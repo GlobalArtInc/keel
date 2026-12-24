@@ -14,6 +14,7 @@ use crate::bind::BindProvider;
 use crate::changes::{bump, first_serial};
 use crate::history::LOG;
 use crate::provider::DnsProvider;
+use crate::settings::EDIT as SETTINGS;
 use crate::{EXISTS, LIMIT, account, replica, switch, zone};
 
 const READ: &str = "dns.zone.read";
@@ -215,6 +216,11 @@ pub(crate) fn list() -> FunctionDef {
                 Action::new("create", ActionRole::New)
                     .screen("dns.zone.create")
                     .icon("plus"),
+            )
+            .action(
+                Action::new("settings", ActionRole::Button)
+                    .screen(SETTINGS)
+                    .icon("settings"),
             )
             .action(
                 Action::new("edit", ActionRole::Edit)

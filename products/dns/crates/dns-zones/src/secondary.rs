@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::time::Duration;
 
+use keel::client::http::Uri;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
@@ -9,7 +10,7 @@ use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, Set, Statement,
 };
-use keel::sdk::system::{PeerLinks, SecretCipher};
+use keel::sdk::system::{ListedLink, PeerLinks, SecretCipher};
 use keel::sdk::{serde_json, tokio};
 use keel::types::{Check, Scope, Via};
 use sha2::{Digest, Sha256};
@@ -107,6 +108,7 @@ struct Secondary {
     id: String,
     peer: String,
     url: Option<String>,
+    panel: String,
     nameserver: String,
     addresses: Vec<String>,
     state: String,
@@ -165,8 +167,9 @@ struct Code {
 struct SecondaryCreate {
     #[schemars(extend("x-keel" = json!({ "options": PEERS }), "x-ui" = json!({ "control": "select" })))]
     peer: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 3, max = 253), extend("x-keel" = json!({ "check": "domain" })))]
-    nameserver: String,
+    nameserver: Option<String>,
     #[serde(default)]
     #[schemars(
         length(max = MAX_ADDRESSES),
@@ -180,8 +183,9 @@ struct SecondaryCreate {
 #[schemars(crate = "keel::sdk::schemars")]
 struct SecondaryEdit {
     id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 3, max = 253), extend("x-keel" = json!({ "check": "domain" })))]
-    nameserver: String,
+    nameserver: Option<String>,
     #[serde(default)]
     #[schemars(
         length(max = MAX_ADDRESSES),
@@ -239,9 +243,13 @@ impl ListSource for Listing {
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Secondary>> {
         let page = fetch_page(row::Entity::find(), call, spec).await?;
-        let urls = urls(call, call.db()).await?;
+        let links = links(call, call.db()).await?;
         Ok(Page {
-            data: page.data.into_iter().map(|row| shown(row, &urls)).collect(),
+            data: page
+                .data
+                .into_iter()
+                .map(|row| shown(row, &links))
+                .collect(),
             total: page.total,
             totals: page.totals,
         })
@@ -257,20 +265,17 @@ pub(crate) fn list() -> FunctionDef {
         .ui(List::new("dns.secondary.list.title")
             .search(["nameserver"])
             .column(
-                Column::new("nameserver", ColumnType::Link)
+                Column::new("panel", ColumnType::Link)
                     .to(EDIT, [("id", "$id")])
-                    .sortable()
                     .primary(),
             )
-            .column(Column::new("url", ColumnType::Text))
             .column(Column::new("addresses", ColumnType::Text))
-            .column(Column::new("seenAt", ColumnType::Datetime))
-            .column(Column::new("behind", ColumnType::Text))
             .column(
                 Column::new("state", ColumnType::Status)
                     .map([(ACTIVE, Tone::Success), (REMOVING, Tone::Neutral)])
                     .filter_options([ACTIVE, REMOVING]),
             )
+            .column(Column::new("seenAt", ColumnType::Datetime))
             .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .action(
                 Action::new("create", ActionRole::New)
@@ -300,7 +305,7 @@ pub(crate) fn list() -> FunctionDef {
                     .function(DELETE)
                     .confirm_with(ConfirmDetails {
                         destructive: true,
-                        items: Some("nameserver".to_owned()),
+                        items: Some("panel".to_owned()),
                         input: Some(ConfirmInput::Count),
                     }),
             )
@@ -321,8 +326,8 @@ pub(crate) fn get() -> FunctionDef {
                 .one(call.db())
                 .await?
                 .ok_or_else(not_found)?;
-            let urls = urls(&call, call.db()).await?;
-            Ok(shown(row, &urls))
+            let links = links(&call, call.db()).await?;
+            Ok(shown(row, &links))
         })
 }
 
@@ -349,15 +354,14 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
         .level(Level::Admin)
         .feature(FEATURE)
         .unowned()
-        .ui(Form::new("dns.secondary.create.title")
-            .page("main", ["peer", "nameserver", "addresses"]))
+        .ui(Form::new("dns.secondary.create.title").page("main", ["peer", "addresses"]))
         .handler(move |call: Call<SecondaryCreate>| {
             let bind = Arc::clone(&bind);
             async move {
                 let params = call.params();
                 let tx = call.tx()?;
                 serialise(tx).await?;
-                let urls = offered(&call, tx, params.peer).await?;
+                let links = offered(&call, tx, params.peer).await?;
                 let peer = params.peer.to_string();
                 let taken = row::Entity::find()
                     .filter(row::Column::PeerId.eq(peer.as_str()))
@@ -369,8 +373,11 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
                         .param("peer", peer));
                 }
                 let config = call.config::<DnsConfig>()?;
-                let nameserver = nameserver(tx, &config, &params.nameserver, None).await?;
-                let addresses = addresses(&nameserver, &params.addresses)?;
+                let nameserver = match given(params.nameserver.as_deref()) {
+                    Some(name) => nameserver(tx, &config, name, None).await?,
+                    None => String::new(),
+                };
+                let addresses = addresses_of(&nameserver, &peer, &params.addresses)?;
                 let cipher = call.require::<dyn SecretCipher>()?;
                 let sealed = TsigSecret::generate()?.seal(cipher.as_ref())?;
                 let now = call.require::<dyn Clock>()?.now();
@@ -389,7 +396,7 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
                 .insert(tx)
                 .await?;
                 call.after_commit(move |ctx| async move { bind.settle_after(&ctx).await });
-                Ok(shown(row, &urls))
+                Ok(shown(row, &links))
             }
         })
 }
@@ -403,7 +410,7 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
         .unowned()
         .ui(Form::new("dns.secondary.edit.title")
             .read(GET)
-            .page("main", ["nameserver", "addresses"]))
+            .page("main", ["addresses"]))
         .handler(move |call: Call<SecondaryEdit>| {
             let bind = Arc::clone(&bind);
             async move {
@@ -417,8 +424,11 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
                     .await?
                     .ok_or_else(not_found)?;
                 let config = call.config::<DnsConfig>()?;
-                let nameserver = nameserver(tx, &config, &params.nameserver, Some(&id)).await?;
-                let addresses = addresses(&nameserver, &params.addresses)?;
+                let nameserver = match given(params.nameserver.as_deref()) {
+                    Some(name) => nameserver(tx, &config, name, Some(&id)).await?,
+                    None => current.nameserver.clone(),
+                };
+                let addresses = addresses_of(&nameserver, &current.peer_id, &params.addresses)?;
                 let now = call.require::<dyn Clock>()?.now();
                 let mut row: row::ActiveModel = current.into();
                 row.nameserver = Set(nameserver);
@@ -426,8 +436,8 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
                 row.updated_at = Set(now);
                 let row = row.update(tx).await?;
                 call.after_commit(move |ctx| async move { bind.settle_after(&ctx).await });
-                let urls = urls(&call, tx).await?;
-                Ok(shown(row, &urls))
+                let links = links(&call, tx).await?;
+                Ok(shown(row, &links))
             }
         })
 }
@@ -463,8 +473,8 @@ pub(crate) fn rotate(bind: Arc<BindProvider>) -> FunctionDef {
                     .await?
                     .ok_or_else(not_found)?;
                 call.after_commit(move |ctx| async move { bind.settle_after(&ctx).await });
-                let urls = urls(&call, tx).await?;
-                Ok(shown(row, &urls))
+                let links = links(&call, tx).await?;
+                Ok(shown(row, &links))
             }
         })
 }
@@ -606,26 +616,63 @@ pub(crate) async fn free_links(
 
 pub(crate) async fn resolve(call: Call<Value>) -> Result<Before> {
     let params = call.params();
-    let given = params
+    let given_addresses = params
         .get("addresses")
         .and_then(Value::as_array)
         .is_some_and(|addresses| !addresses.is_empty());
-    let Some(name) = params.get("nameserver").and_then(Value::as_str) else {
-        return Ok(Before::Proceed);
-    };
-    if given {
+    if given_addresses {
         return Ok(Before::Proceed);
     }
-    let name = name.to_ascii_lowercase();
+    if let Some(name) = given(params.get("nameserver").and_then(Value::as_str)) {
+        let name = name.to_ascii_lowercase();
+        let kept = looked_up(&name, unresolved(&name)).await?;
+        return Ok(Before::Enrich(json!({ "addresses": kept })));
+    }
+    let peer = match params.get("peer").and_then(Value::as_str) {
+        Some(peer) => Some(peer.to_owned()),
+        None => match params.get("id").and_then(Value::as_str) {
+            Some(id) => row::Entity::find_by_id(id)
+                .one(call.db())
+                .await?
+                .map(|row| row.peer_id),
+            None => None,
+        },
+    };
+    let Some(peer) = peer else {
+        return Ok(Before::Proceed);
+    };
+    let Ok(links) = call.require::<dyn PeerLinks>() else {
+        return Ok(Before::Proceed);
+    };
+    let Some(link) = links
+        .listed(call.db())
+        .await?
+        .into_iter()
+        .find(|link| link.id.to_string() == peer)
+    else {
+        return Ok(Before::Proceed);
+    };
+    let Some(host) = link.url.as_deref().and_then(host_of) else {
+        return Err(unresolved_link(&peer));
+    };
+    let kept = match host.parse::<IpAddr>() {
+        Ok(address) if usable(address) => vec![address.to_canonical().to_string()],
+        Ok(_) => return Err(unresolved_link(&host)),
+        Err(_) => looked_up(&host, unresolved_link(&host)).await?,
+    };
+    Ok(Before::Enrich(json!({ "addresses": kept })))
+}
+
+async fn looked_up(name: &str, refused: KeelError) -> Result<Vec<String>> {
     let found = tokio::time::timeout(
         RESOLVE_TIMEOUT,
-        tokio::net::lookup_host((name.as_str(), NOTIFY_PORT)),
+        tokio::net::lookup_host((name, NOTIFY_PORT)),
     )
     .await;
     let found = match found {
         Ok(Ok(found)) => found,
-        Ok(Err(error)) => return Err(unresolved(&name).param("reason", error.to_string())),
-        Err(_) => return Err(unresolved(&name).param("reason", "timeout")),
+        Ok(Err(error)) => return Err(refused.param("reason", error.to_string())),
+        Err(_) => return Err(refused.param("reason", "timeout")),
     };
     let mut kept: Vec<IpAddr> = Vec::new();
     for address in found.map(|socket| socket.ip().to_canonical()) {
@@ -634,10 +681,9 @@ pub(crate) async fn resolve(call: Call<Value>) -> Result<Before> {
         }
     }
     if kept.is_empty() {
-        return Err(unresolved(&name));
+        return Err(refused);
     }
-    let kept: Vec<String> = kept.iter().map(ToString::to_string).collect();
-    Ok(Before::Enrich(json!({ "addresses": kept })))
+    Ok(kept.iter().map(ToString::to_string).collect())
 }
 
 pub(crate) async fn servers<C: ConnectionTrait>(db: &C) -> Result<Vec<Server>> {
@@ -715,7 +761,7 @@ fn parsed(row: row::Model) -> Result<Server> {
         REMOVING => false,
         _ => return Err(stored(&row.id)),
     };
-    if !is_nameserver(&row.nameserver) {
+    if !row.nameserver.is_empty() && !is_nameserver(&row.nameserver) {
         return Err(stored(&row.id));
     }
     let mut addresses = Vec::with_capacity(row.addresses.len());
@@ -739,9 +785,11 @@ fn parsed(row: row::Model) -> Result<Server> {
     })
 }
 
-fn shown(row: row::Model, urls: &HashMap<String, Option<String>>) -> Secondary {
+fn shown(row: row::Model, links: &HashMap<String, ListedLink>) -> Secondary {
+    let link = links.get(&row.peer_id);
     Secondary {
-        url: urls.get(&row.peer_id).cloned().flatten(),
+        url: link.and_then(|link| link.url.clone()),
+        panel: panel_of(&row, link),
         id: row.id,
         peer: row.peer_id,
         nameserver: row.nameserver,
@@ -754,19 +802,37 @@ fn shown(row: row::Model, urls: &HashMap<String, Option<String>>) -> Secondary {
     }
 }
 
-async fn urls<P>(call: &Call<P>, db: &Db) -> Result<HashMap<String, Option<String>>> {
-    let Ok(links) = call.require::<dyn PeerLinks>() else {
+pub(crate) fn panel_of(row: &row::Model, link: Option<&ListedLink>) -> String {
+    if let Some(host) = link.and_then(|link| link.url.as_deref()).and_then(host_of) {
+        return host;
+    }
+    if !row.nameserver.is_empty() {
+        return row.nameserver.clone();
+    }
+    link.map_or_else(|| row.peer_id.clone(), |link| link.instance.to_string())
+}
+
+pub(crate) async fn listed_links(
+    links: Option<&dyn PeerLinks>,
+    db: &Db,
+) -> Result<HashMap<String, ListedLink>> {
+    let Some(links) = links else {
         return Ok(HashMap::new());
     };
     Ok(links
         .listed(db)
         .await?
         .into_iter()
-        .map(|link| (link.id.to_string(), link.url))
+        .map(|link| (link.id.to_string(), link))
         .collect())
 }
 
-async fn offered<P>(call: &Call<P>, db: &Db, peer: Id) -> Result<HashMap<String, Option<String>>> {
+async fn links<P>(call: &Call<P>, db: &Db) -> Result<HashMap<String, ListedLink>> {
+    let links = call.require::<dyn PeerLinks>().ok();
+    listed_links(links.as_deref(), db).await
+}
+
+async fn offered<P>(call: &Call<P>, db: &Db, peer: Id) -> Result<HashMap<String, ListedLink>> {
     let refused = || {
         KeelError::validation(ERROR_PEER)
             .field("peer")
@@ -782,8 +848,22 @@ async fn offered<P>(call: &Call<P>, db: &Db, peer: Id) -> Result<HashMap<String,
     }
     Ok(listed
         .into_iter()
-        .map(|link| (link.id.to_string(), link.url))
+        .map(|link| (link.id.to_string(), link))
         .collect())
+}
+
+fn host_of(url: &str) -> Option<String> {
+    let uri: Uri = url.parse().ok()?;
+    let host = uri.host()?;
+    let host = host
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host);
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+fn given(name: Option<&str>) -> Option<&str> {
+    name.filter(|name| !name.is_empty())
 }
 
 async fn serialise<C: ConnectionTrait>(tx: &C) -> Result<()> {
@@ -817,6 +897,13 @@ async fn nameserver<C: ConnectionTrait>(
         return Err(refused());
     }
     Ok(name)
+}
+
+fn addresses_of(nameserver: &str, peer: &str, given: &[String]) -> Result<Vec<String>> {
+    if given.is_empty() && nameserver.is_empty() {
+        return Err(unresolved_link(peer));
+    }
+    addresses(nameserver, given)
 }
 
 fn addresses(nameserver: &str, given: &[String]) -> Result<Vec<String>> {
@@ -903,6 +990,12 @@ fn digest(key: &KeyName, secret: &TsigSecret, zones: &[(String, Option<i64>)]) -
 fn unresolved(name: &str) -> KeelError {
     KeelError::validation(ERROR_UNRESOLVED)
         .field("nameserver")
+        .param("name", name)
+}
+
+fn unresolved_link(name: &str) -> KeelError {
+    KeelError::validation(ERROR_UNRESOLVED)
+        .field("addresses")
         .param("name", name)
 }
 

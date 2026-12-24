@@ -9,6 +9,7 @@ mod replicas;
 mod report;
 mod restore;
 mod secondary;
+mod settings;
 mod stats;
 mod support;
 mod svc;

@@ -21,6 +21,7 @@ use crate::config::DnsConfig;
 use crate::primary::{self, Source};
 use crate::provider::DnsProvider;
 use crate::secondary::{self, Server};
+use crate::settings::NsSettings;
 use crate::soa;
 use crate::sync::cap;
 use crate::transfer::Transfers;
@@ -74,6 +75,7 @@ struct Attached {
     links: Option<Arc<dyn PeerLinks>>,
     features: Option<Arc<dyn Features>>,
     clock: Arc<dyn Clock>,
+    settings: Arc<dyn SettingsSource>,
 }
 
 pub(crate) struct Seams {
@@ -84,6 +86,7 @@ pub(crate) struct Seams {
     pub(crate) links: Option<Arc<dyn PeerLinks>>,
     pub(crate) features: Option<Arc<dyn Features>>,
     pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) settings: Arc<dyn SettingsSource>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +137,7 @@ impl BindProvider {
             links: seams.links,
             features: seams.features,
             clock: seams.clock,
+            settings: seams.settings,
         });
     }
 
@@ -222,8 +226,19 @@ impl BindProvider {
     }
 
     pub(crate) async fn transfers(&self, db: &Db) -> Result<Transfers> {
+        Ok(self.settled_transfers(db).await?.1)
+    }
+
+    pub(crate) async fn settled_transfers(&self, db: &Db) -> Result<(NsSettings, Transfers)> {
+        let attached = self.attached()?;
         let servers = secondary::servers(db).await?;
-        Ok(Transfers::of(&self.attached()?.config, &servers))
+        let settings = NsSettings::resolve(attached.settings.as_ref(), db).await?;
+        let transfers = Transfers::of(&attached.config, &servers, &settings);
+        Ok((settings, transfers))
+    }
+
+    pub(crate) async fn zone_lines(&self, db: &Db, zone: &zone::Model) -> Result<Vec<RecordLine>> {
+        lines(self.attached()?, db, zone).await
     }
 
     pub(crate) async fn reapply(
@@ -392,7 +407,8 @@ async fn render(
     zone: &zone::Model,
 ) -> Result<String> {
     let servers = secondary::servers(db).await?;
-    let transfers = Transfers::of(&attached.config, &servers);
+    let settings = NsSettings::resolve(attached.settings.as_ref(), db).await?;
+    let transfers = Transfers::of(&attached.config, &servers, &settings);
     let active: Vec<&Server> = servers.iter().filter(|server| server.active).collect();
     if !active.is_empty() {
         settle(attached, host, db, &servers).await?;
@@ -551,18 +567,7 @@ async fn publish(
 ) -> Result<()> {
     let file = zone.file();
     host.template(ZONE_TEMPLATE)
-        .vars(&json!({
-            "name": zone.name,
-            "serial": zone.serial,
-            "refresh": zone.refresh,
-            "retry": zone.retry,
-            "expire": zone.expire,
-            "minimum": zone.minimum,
-            "nameserver": config.nameserver,
-            "nameservers": transfers.nameservers(),
-            "hostmaster": config.hostmaster,
-            "records": records,
-        }))
+        .vars(&zone_vars(zone, records, transfers))
         .dest(ZONES_ROOT, &file)
         .mode(MODE)
         .validate(CHECK)
@@ -582,6 +587,25 @@ async fn publish(
         .apply()
         .await?;
     index(host, config, db, Some(&zone.id), active, &[]).await
+}
+
+pub(crate) fn zone_vars(
+    zone: &zone::Model,
+    records: &[RecordLine],
+    transfers: &Transfers,
+) -> Value {
+    json!({
+        "name": zone.name,
+        "serial": zone.serial,
+        "refresh": zone.refresh,
+        "retry": zone.retry,
+        "expire": zone.expire,
+        "minimum": zone.minimum,
+        "nameserver": transfers.mname(),
+        "nameservers": transfers.nameservers(),
+        "hostmaster": transfers.hostmaster(),
+        "records": records,
+    })
 }
 
 async fn index(

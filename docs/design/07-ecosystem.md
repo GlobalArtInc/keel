@@ -1056,7 +1056,7 @@ address of the secondary's Keel.
 On the primary:   keel ctl dns.secondary.pair_code
                   (peer.pair_code scopes='["dns.secondary.pull"]' level=service onBehalf=false)
 On the secondary: keel ctl peer.create url=https://panel.example:8443 code=PAIR-…
-On the primary:   keel ctl dns.secondary.create peer=<link id> nameserver=ns2.example.net
+On the primary:   keel ctl dns.secondary.create peer=<link id>
 On the secondary: keel ctl dns.primary.create peer=<link id>
 ```
 
@@ -1074,18 +1074,19 @@ address, or its instance id when it has none, as the label that `search` filters
 
 **On the primary.** `dns_secondary(id, peer_id, nameserver, addresses, key_enc, state, seen_at,
 behind, created_at, updated_at)` keeps one secondary server per link (`peer_id` unique): the name it
-serves under, which every primary zone lists in `NS`; one to eight IP addresses NOTIFY goes to; the
+serves under, which primary zones list in `NS` while the setting `dns.nameservers` is empty, or `''`
+for a server without a name, which no zone lists; one to eight IP addresses NOTIFY goes to; the
 TSIG secret, 32 bytes from the operating system's generator sealed under the data key; `state`,
 `active` or `removing`; and the stamps of its last pull. The key is named `keel-<id in lower case>`
 with the algorithm `hmac-sha256`, both fixed by the id and never stored or sent apart from it.
 
 | Function | Access | Does |
 |---|---|---|
-| `dns.secondary.list`, `dns.secondary.get` | admin | the servers with their link's address, `seenAt` and `behind`; never the secret |
+| `dns.secondary.list`, `dns.secondary.get` | admin | the servers with their link's address, their `panel` (the host of the link's address, else the nameserver, else the link's instance id), `seenAt` and `behind`; never the secret. The screen shows `panel`, `addresses`, `state`, `seenAt` and `createdAt`, the default sort |
 | `dns.secondary.pair_code { ttl }` | admin | the code above |
 | `dns.secondary.peers { search }` | admin | the links a server can be created for, above |
-| `dns.secondary.create { peer, nameserver, addresses }` | admin | refuses a link that is gone or does not offer `dns` (`dns.secondary.error.peer` on `peer`), a link with a server (`dns.secondary.error.exists`), a nameserver failing the `domain` check or equal to `dns.nameserver` or to another server's (`dns.secondary.error.nameserver`); empty `addresses` are what the nameserver resolves to at creation, and a name resolving to nothing is refused (`dns.secondary.error.unresolved`); an address that is unspecified, loopback, multicast, broadcast or repeated, or a ninth one, is refused on its own index (`dns.secondary.error.address`), and a name that resolves only to such addresses is unresolved |
-| `dns.secondary.edit { id, nameserver, addresses }` | admin | the same checks |
+| `dns.secondary.create { peer, nameserver?, addresses }` | admin | refuses a link that is gone or does not offer `dns` (`dns.secondary.error.peer` on `peer`), a link with a server (`dns.secondary.error.exists`), a nameserver failing the `domain` check or equal to `dns.nameserver` or to another server's (`dns.secondary.error.nameserver`); without a nameserver the row stores `''` and the uniqueness check is skipped; empty `addresses` are what the nameserver resolves to at creation, or without a nameserver what the host of the link's address (the secondary's `auth.shell_url`) resolves to, and a name resolving to nothing usable, or a link without an address, is refused (`dns.secondary.error.unresolved`, on `nameserver` or on `addresses`); an address that is unspecified, loopback, multicast, broadcast or repeated, or a ninth one, is refused on its own index (`dns.secondary.error.address`), and a name that resolves only to such addresses is unresolved |
+| `dns.secondary.edit { id, nameserver?, addresses }` | admin | the same checks; without `nameserver` the stored one, a name or `''`, is kept. The forms show `peer` and `addresses` only |
 | `dns.secondary.rotate { id }` | admin | a new secret under the same name |
 | `dns.secondary.delete { ids }` | admin | `removing` in one transaction; the key leaves bind after commit |
 | `dns.secondary.pull { digest, behind }` | `service`, a link alone | the read the secondary syncs from, below |
@@ -1117,8 +1118,34 @@ include "/etc/bind/keel/keel-dns-a.org.conf";
 ```
 
 Without a server the two lines read `acl "keel-secondaries" { none; };` and
-`primaries "keel-secondaries" { };`. `bind/zone.j2` lists `dns.nameserver` first in `NS` and then
-the nameservers of the active servers by creation; the `SOA` keeps `dns.nameserver`.
+`primaries "keel-secondaries" { };`.
+
+**Name servers of the zones.** Three admin settings at the root account, written by the form
+`dns.settings.edit` (the Settings button of the Zones list) through `settings.set` and read by
+`dns.settings.get`, decide the `NS` and `SOA` of every primary zone:
+
+| Setting | Value | Empty means |
+|---|---|---|
+| `dns.nameservers` | zero to eight different lower-case domain names, none `localhost` or under it | `dns.nameserver` of the configuration, then the nameservers of the active servers by creation, a server without a name adding none |
+| `dns.hostmaster` | `""` or an e-mail `local@domain`, the local part `[a-z0-9_+-]` in dot-separated pieces of at most 63 octets | `dns.hostmaster` of the configuration, already in `RNAME` form |
+| `dns.soa_name` | `""` or a lower-case domain name | the first of `dns.nameservers`, or `dns.nameserver` while that list is empty |
+
+A set list is exactly the `NS` of every zone in its order, and no server name is added, so a secondary
+cannot put itself into `NS`. The e-mail becomes `RNAME` with every dot of the local part written `\.`
+(`first.last@globalart.dev` → `first\.last.globalart.dev`), so nothing but letters, digits, `_`, `+`,
+`-` and dots reaches `bind/zone.j2` from the form. The schema of every setting repeats the check for
+`settings.set`, and the render checks every stored name again and skips one that fails; a list left
+empty by that counts as empty. The form requires one to eight names
+(`dns.settings.error.nameservers` on `nameservers[i]`), an address or nothing
+(`dns.settings.error.hostmaster`) and a name or nothing (`dns.settings.error.soa_name`); returning to
+the configuration is `settings.set dns.nameservers []`. `dns.settings.get` answers the values in
+effect rather than the stored ones, what the zones carry: the list in `NS`
+without `localhost` and anything the form refuses, the configured `RNAME` turned back into an e-mail
+when it turns back into the same `RNAME`, and `soaName` as stored; saving that unchanged reapplies no
+zone. The form does not load it yet, since a form reads its values only by a key and this one has
+none, so it opens empty. It adds `warnings`, one per name that lies inside a zone of this server without an `A` or
+`AAAA` record at that name, asking for one and for glue records at the registrar; a warning never
+refuses. A hidden primary is a list without this server's name and `dns.soa_name` naming it.
 `bind/key.conf.j2` renders `key "keel-…" { algorithm hmac-sha256; secret "…"; };` into
 `keel-dns-key-<id>.conf` of the root `named` with mode `0640`, owner `root` and group `bind`; a
 zone's include cannot share that name, since a zone name has a dot and an id has none.
@@ -1137,13 +1164,18 @@ at once. A rotation renders the new secret after commit and the secondary takes 
 within a minute; transfers in between fail and are retried while both servers keep answering.
 
 **Existing zones and the reapply.** `dns_zone.transfer_digest` holds the SHA-256 over the text of
-the two built-in templates `bind/zone.j2` and `bind/zone.conf.j2`, `dns.hostmaster`,
-`dns.zones_dir`, and the nameservers, `dns.nameserver` first and then those of the active servers by
-creation, as the zone was last applied, and `dns_zone.transfer_serial` the serial that apply wrote; a
+the two built-in templates `bind/zone.j2` and `bind/zone.conf.j2`, the `RNAME` in effect,
+`dns.zones_dir`, the nameservers in effect in their order, and the line `soa <MNAME>` only when the
+`MNAME` differs from the first nameserver, as the zone was last applied; with none of the three
+settings set every line is what it was before them, so an update reapplies no zone, and a changed
+setting reapplies every active zone through the job below, and `dns_zone.transfer_serial` the serial that apply wrote; a
 zone is stale when its digest differs from the current one or its `transfer_serial` from its `serial`.
-Keys and addresses are not part of it, and whether the include names the list follows from the
-nameservers, so a rotation, an edit of the addresses and a key never reapply a zone, and a server
-added, removed or given another nameserver does. The job `dns.secondary.tick`, every minute, settles
+Keys and addresses are not part of it. Whether the include names the list is the line
+`transfers open` or `transfers closed`, written only when it differs from what the nameservers imply
+(open exactly when there is more than one), which is never the case while every server has a name and
+no setting is set; so a rotation, an edit of the addresses and a key never reapply a zone, and a
+server added, removed or given another nameserver does, a server without a name or under a set list
+too when it is the first or the last active one. The job `dns.secondary.tick`, every minute, settles
 the servers and then takes the zones that are not suspended and are either `pending` with
 `updated_at` older than two minutes, an apply that a crash or a failed after-commit left behind, or
 `active` and stale, ordered by `updated_at` and then by name. It applies a pending zone as it stands,
@@ -1168,7 +1200,9 @@ server leaves includes naming the list and a key file whose row is gone: the ind
 list, now empty, so every zone applies and the reapply closes it, and the key file, which the index no
 longer includes, is harmless and left where it is. Before rolling back to a version without secondary
 servers, delete them and let the job reapply the zones: the older index does not define the list, so
-an include still naming it, of a zone in `error` too, would fail its check.
+an include still naming it, of a zone in `error` too, would fail its check. A version before the name
+server settings refuses a server row whose nameserver is `''` and ignores the three settings: before
+rolling back to it, give every server without a name one through `dns.secondary.edit` or delete it.
 
 **The pull.** `dns.secondary.pull { digest, behind }` is a read that answers a call whose `via` is a
 link, as itself and not on behalf of anyone (`403 dns.secondary.error.link`), and whose link has a
@@ -1372,8 +1406,8 @@ zones raises one warning:
 | `dns.replica.behind` | warning | replicas of the primary have been behind for 15 minutes; `label`, `count` and the first five names by name |
 | `dns.replica.conflict` | warning | replicas of the primary are held; `label`, `count` and the first five names by name |
 | `dns.primary.failed` | critical | the last sync failed and the last success, or the creation when there was none, is older than 10 minutes; at once when the primary removed the server or the check refused the file; `label`, `error` and the parameters of the error from `error_params` |
-| `dns.secondary.unseen` | warning | an active server has not pulled for 10 minutes since its last pull or its creation; `nameserver` |
-| `dns.secondary.behind` | warning | the last pull of an active server reported names behind; `nameserver`, `count` as a string, `100+` when the pull reported the 100 it may, and the first five names by name |
+| `dns.secondary.unseen` | warning | an active server has not pulled for 10 minutes since its last pull or its creation; `nameserver`, which carries the server's panel |
+| `dns.secondary.behind` | warning | the last pull of an active server reported names behind; `nameserver`, the server's panel, `count` as a string, `100+` when the pull reported the 100 it may, and the first five names by name |
 
 A sync that succeeds after one that failed clears `error` and `error_params`, so an `error` without
 `failed_at` is the check's. The problems sit behind the feature like the rest: without it no source
@@ -1405,7 +1439,7 @@ the host, answered only as the `once` field of a pull whose digest differs and n
 get. The pull rides the link and its open point: a server relaying at the primary's address learns
 the key and the names of the zones, as it learns the token.
 
-Not designed here: paging past 10 000 zones, a secondary hidden from `NS`, a secondary that is not
+Not designed here: paging past 10 000 zones, a secondary that is not
 Keel pulling from a primary by key alone, removing the copies of removed replicas, a list of suffixes
 a primary may name.
 

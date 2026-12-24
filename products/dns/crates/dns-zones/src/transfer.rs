@@ -15,6 +15,7 @@ use crate::bind::{
 use crate::changes::first_serial;
 use crate::config::DnsConfig;
 use crate::secondary::{self, Server};
+use crate::settings::NsSettings;
 use crate::tsig::hex;
 
 pub(crate) const TICK: &str = "dns.secondary.tick";
@@ -82,26 +83,50 @@ pub(crate) struct Transfers {
     hostmaster: String,
     zones_dir: String,
     nameservers: Vec<String>,
+    mname: String,
+    open: bool,
 }
 
 impl Transfers {
-    pub(crate) fn of(config: &DnsConfig, servers: &[Server]) -> Self {
-        let mut nameservers = vec![config.nameserver.clone()];
-        nameservers.extend(
-            servers
-                .iter()
-                .filter(|server| server.active)
-                .map(|server| server.nameserver.clone()),
-        );
+    pub(crate) fn of(config: &DnsConfig, servers: &[Server], settings: &NsSettings) -> Self {
+        let nameservers = if settings.nameservers.is_empty() {
+            let mut nameservers = vec![config.nameserver.clone()];
+            nameservers.extend(
+                servers
+                    .iter()
+                    .filter(|server| server.active && !server.nameserver.is_empty())
+                    .map(|server| server.nameserver.clone()),
+            );
+            nameservers
+        } else {
+            settings.nameservers.clone()
+        };
+        let mname = settings
+            .soa_name
+            .clone()
+            .or_else(|| settings.nameservers.first().cloned())
+            .unwrap_or_else(|| config.nameserver.clone());
         Self {
-            hostmaster: config.hostmaster.clone(),
+            hostmaster: settings
+                .rname()
+                .unwrap_or_else(|| config.hostmaster.clone()),
             zones_dir: config.zones_dir.clone(),
             nameservers,
+            mname,
+            open: servers.iter().any(|server| server.active),
         }
     }
 
     pub(crate) fn nameservers(&self) -> &[String] {
         &self.nameservers
+    }
+
+    pub(crate) fn mname(&self) -> &str {
+        &self.mname
+    }
+
+    pub(crate) fn hostmaster(&self) -> &str {
+        &self.hostmaster
     }
 
     pub(crate) fn digest(&self) -> String {
@@ -117,6 +142,12 @@ impl Transfers {
         line(&["zones", &self.zones_dir]);
         for nameserver in &self.nameservers {
             line(&["nameserver", nameserver]);
+        }
+        if self.nameservers.first() != Some(&self.mname) {
+            line(&["soa", &self.mname]);
+        }
+        if self.open != (self.nameservers.len() > 1) {
+            line(&["transfers", if self.open { "open" } else { "closed" }]);
         }
         hex(&hasher.finalize())
     }
@@ -225,12 +256,40 @@ mod tests {
     }
 
     #[test]
+    fn the_digest_without_settings_is_the_digest_of_today() {
+        let config = DnsConfig {
+            nameserver: "ns1.example.net".to_owned(),
+            hostmaster: "hostmaster.example.net".to_owned(),
+            ..DnsConfig::default()
+        };
+        let servers = [
+            server(
+                "01J9Q3W6B1R8N5X2K4T7M0V9Z3",
+                "ns2.example.net",
+                &["198.51.100.7"],
+                true,
+            ),
+            server(
+                "01J9Q3W6B1R8N5X2K4T7M0V9Z5",
+                "ns4.example.net",
+                &["192.0.2.1"],
+                false,
+            ),
+        ];
+        assert_eq!(
+            Transfers::of(&config, &servers, &NsSettings::default()).digest(),
+            "ec0745f8b341ba9115e1cf643ea9a5619ccc578878d3a246ea8b854001be4efe"
+        );
+    }
+
+    #[test]
     fn the_digest_follows_the_nameservers_in_their_order_and_never_a_key_or_an_address() {
         let config = DnsConfig {
             nameserver: "ns1.example.net".to_owned(),
             ..DnsConfig::default()
         };
-        let alone = Transfers::of(&config, &[]);
+        let none = NsSettings::default();
+        let alone = Transfers::of(&config, &[], &none);
         assert_eq!(alone.nameservers(), ["ns1.example.net"]);
         let digest = alone.digest();
         assert_eq!(digest.len(), 64);
@@ -239,7 +298,7 @@ mod tests {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         );
-        assert_eq!(Transfers::of(&config, &[]).digest(), digest);
+        assert_eq!(Transfers::of(&config, &[], &none).digest(), digest);
         for changed in [
             DnsConfig {
                 nameserver: "ns2.example.net".to_owned(),
@@ -254,7 +313,7 @@ mod tests {
                 ..config.clone()
             },
         ] {
-            assert_ne!(Transfers::of(&changed, &[]).digest(), digest);
+            assert_ne!(Transfers::of(&changed, &[], &none).digest(), digest);
         }
 
         let first = server(
@@ -275,7 +334,11 @@ mod tests {
             &["192.0.2.1"],
             false,
         );
-        let both = Transfers::of(&config, &[first.clone(), second.clone(), gone.clone()]);
+        let both = Transfers::of(
+            &config,
+            &[first.clone(), second.clone(), gone.clone()],
+            &none,
+        );
         assert_eq!(
             both.nameservers(),
             ["ns1.example.net", "ns2.example.net", "ns3.example.net"]
@@ -287,17 +350,133 @@ mod tests {
             true,
         );
         assert_eq!(
-            Transfers::of(&config, &[moved, second.clone()]).digest(),
+            Transfers::of(&config, &[moved, second.clone()], &none).digest(),
             both.digest()
         );
         assert_eq!(
-            Transfers::of(&config, &[first.clone(), second.clone()]).digest(),
+            Transfers::of(&config, &[first.clone(), second.clone()], &none).digest(),
             both.digest()
         );
         assert_ne!(
-            Transfers::of(&config, &[second, first]).digest(),
+            Transfers::of(&config, &[second, first], &none).digest(),
             both.digest()
         );
-        assert_eq!(Transfers::of(&config, &[gone]).digest(), digest);
+        assert_eq!(Transfers::of(&config, &[gone], &none).digest(), digest);
+    }
+
+    fn listed(names: &[&str], hostmaster: &str, soa_name: &str) -> NsSettings {
+        NsSettings::kept(
+            names.iter().map(|name| (*name).to_owned()).collect(),
+            hostmaster,
+            soa_name,
+        )
+    }
+
+    #[test]
+    fn a_set_list_is_exactly_the_ns_in_order_and_adds_no_server_name() {
+        let config = DnsConfig {
+            nameserver: "ns1.example.net".to_owned(),
+            ..DnsConfig::default()
+        };
+        let servers = [
+            server(
+                "01J9Q3W6B1R8N5X2K4T7M0V9Z3",
+                "ns2.example.net",
+                &["198.51.100.7"],
+                true,
+            ),
+            server("01J9Q3W6B1R8N5X2K4T7M0V9Z4", "", &["203.0.113.9"], true),
+        ];
+        let old = Transfers::of(&config, &servers, &NsSettings::default());
+        assert_eq!(old.nameservers(), ["ns1.example.net", "ns2.example.net"]);
+        let set = listed(&["ns2.globalart.dev", "ns1.globalart.dev"], "", "");
+        let transfers = Transfers::of(&config, &servers, &set);
+        assert_eq!(
+            transfers.nameservers(),
+            ["ns2.globalart.dev", "ns1.globalart.dev"]
+        );
+        let renamed = [server(
+            "01J9Q3W6B1R8N5X2K4T7M0V9Z3",
+            "ns9.example.net",
+            &["198.51.100.7"],
+            true,
+        )];
+        assert_eq!(
+            transfers.digest(),
+            Transfers::of(&config, &renamed, &set).digest()
+        );
+        assert_ne!(transfers.digest(), old.digest());
+        assert_ne!(
+            transfers.digest(),
+            Transfers::of(&config, &[], &set).digest()
+        );
+    }
+
+    #[test]
+    fn a_server_without_a_name_adds_no_ns_and_still_opens_the_transfers() {
+        let config = DnsConfig {
+            nameserver: "ns1.example.net".to_owned(),
+            ..DnsConfig::default()
+        };
+        let none = NsSettings::default();
+        let unnamed = [server(
+            "01J9Q3W6B1R8N5X2K4T7M0V9Z4",
+            "",
+            &["203.0.113.9"],
+            true,
+        )];
+        let alone = Transfers::of(&config, &[], &none);
+        let with = Transfers::of(&config, &unnamed, &none);
+        assert_eq!(with.nameservers(), ["ns1.example.net"]);
+        assert_ne!(with.digest(), alone.digest());
+        let named = [
+            server(
+                "01J9Q3W6B1R8N5X2K4T7M0V9Z3",
+                "ns2.example.net",
+                &["198.51.100.7"],
+                true,
+            ),
+            unnamed[0].clone(),
+        ];
+        assert_eq!(
+            Transfers::of(&config, &named, &none).digest(),
+            Transfers::of(&config, &named[..1], &none).digest()
+        );
+    }
+
+    #[test]
+    fn the_soa_name_defaults_to_the_first_name_server_and_the_config_while_the_list_is_empty() {
+        let config = DnsConfig {
+            nameserver: "ns1.example.net".to_owned(),
+            hostmaster: "hostmaster.example.net".to_owned(),
+            ..DnsConfig::default()
+        };
+        let none = Transfers::of(&config, &[], &NsSettings::default());
+        assert_eq!(none.mname(), "ns1.example.net");
+        assert_eq!(none.hostmaster(), "hostmaster.example.net");
+        let first = Transfers::of(&config, &[], &listed(&["ns1.globalart.dev"], "", ""));
+        assert_eq!(first.mname(), "ns1.globalart.dev");
+        let hidden = Transfers::of(
+            &config,
+            &[],
+            &listed(
+                &["ns1.globalart.dev"],
+                "first.last@globalart.dev",
+                "hidden.globalart.dev",
+            ),
+        );
+        assert_eq!(hidden.mname(), "hidden.globalart.dev");
+        assert_eq!(hidden.hostmaster(), r"first\.last.globalart.dev");
+        assert_ne!(
+            hidden.digest(),
+            Transfers::of(
+                &config,
+                &[],
+                &listed(&["ns1.globalart.dev"], "first.last@globalart.dev", "")
+            )
+            .digest()
+        );
+        let named_as_config = Transfers::of(&config, &[], &listed(&[], "", "ns1.example.net"));
+        assert_eq!(named_as_config.digest(), none.digest());
     }
 }

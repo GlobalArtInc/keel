@@ -129,6 +129,7 @@
         "behind": "Behind",
         "createdAt": "Added",
         "nameserver": "Name server",
+        "panel": "Panel",
         "seenAt": "Last pull",
         "state": "State",
         "url": "Link"
@@ -163,6 +164,7 @@
       "pair_code": {
         "title": "Pairing code for a secondary server"
       },
+      "panel": "Panel",
       "peer": "Link",
       "state": {
         "active": "Active",
@@ -179,6 +181,25 @@
         "title": "DNS zones"
       }
     },
+    "settings": {
+      "edit": {
+        "title": "DNS settings"
+      },
+      "error": {
+        "hostmaster": "Give an address like name@example.com.",
+        "nameservers": "Give one to eight different host names; localhost is not allowed.",
+        "soa_name": "Give a host name."
+      },
+      "hostmaster": "Administrator email",
+      "nameservers": "Name servers",
+      "nameservers_help": "Exactly these names go into the NS records of every zone, in this order.",
+      "note": "Saving changes the NS and SOA records of every zone of this server. The zones are updated in the background, starting within a minute; the secondary servers follow by themselves.",
+      "soaName": "Server name for the SOA record",
+      "soaName_help": "Empty: the first name server.",
+      "warning": {
+        "glue": "{name} lies inside {zone}, which has no A or AAAA record for it. Add one, and glue records at the registrar."
+      }
+    },
     "widget": {
       "zones": {
         "title": "Zones"
@@ -192,7 +213,8 @@
         "dnssec": "DNSSEC",
         "edit": "Edit",
         "log": "History",
-        "records": "Records"
+        "records": "Records",
+        "settings": "Settings"
       },
       "browse": {
         "title": "Zones"

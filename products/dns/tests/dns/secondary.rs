@@ -1371,6 +1371,122 @@ async fn a_nameserver_edit_gives_every_zone_a_new_ns_line_and_serial() {
 }
 
 #[tokio::test]
+async fn a_secondary_created_without_a_name_resolves_the_link_host_and_adds_no_ns() {
+    let primary = Primary::start().await;
+    let remote = primary.pair().await;
+    let bare = primary.pair().await;
+    primary
+        .execute(&format!(
+            "UPDATE peer_product SET url = 'https://198.51.100.9:8443' WHERE id = '{}'",
+            remote.link
+        ))
+        .await;
+    primary.zone(Who::A1, "unnamed.example").await;
+    let created = primary
+        .harness
+        .call(Who::Admin, CREATE, json!({ "peer": remote.link }))
+        .await;
+    let id = data(&created)["id"].as_str().expect("an id").to_owned();
+    assert_eq!(data(&created)["nameserver"], json!(""));
+    assert_eq!(data(&created)["addresses"], json!(["198.51.100.9"]));
+    let nowhere = primary
+        .harness
+        .call(Who::Admin, CREATE, json!({ "peer": bare.link }))
+        .await;
+    field_error(
+        &nowhere,
+        ErrorCode::Validation,
+        "addresses",
+        "dns.secondary.error.unresolved",
+    );
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(
+        primary.nameservers("unnamed.example"),
+        [format!("@ IN NS {NAMESERVER}.")]
+    );
+    assert_eq!(
+        primary.include("unnamed.example"),
+        open_include(&primary.site, "unnamed.example")
+    );
+    let edited = primary
+        .harness
+        .call(Who::Admin, EDIT, json!({ "id": id, "addresses": [MOVED] }))
+        .await;
+    assert_eq!(data(&edited)["addresses"], json!([MOVED]));
+    assert_eq!(data(&edited)["nameserver"], json!(""));
+    let named = primary.register(&bare, "ns3.example.net", ADDRESS).await;
+    let kept = primary
+        .harness
+        .call(
+            Who::Admin,
+            EDIT,
+            json!({ "id": named, "addresses": [ADDRESS] }),
+        )
+        .await;
+    assert_eq!(data(&kept)["nameserver"], json!("ns3.example.net"));
+    run_job(&primary.harness, TICK).await;
+    assert_eq!(
+        primary.nameservers("unnamed.example"),
+        [
+            format!("@ IN NS {NAMESERVER}."),
+            "@ IN NS ns3.example.net.".to_owned()
+        ]
+    );
+    primary.finish(vec![remote, bare]).await;
+}
+
+#[tokio::test]
+async fn the_secondary_list_shows_the_panel_host() {
+    let primary = Primary::start().await;
+    let named = primary.pair().await;
+    let hosted = primary.pair().await;
+    let bare = primary.pair().await;
+    primary.register(&named, SECONDARY, ADDRESS).await;
+    primary
+        .execute(&format!(
+            "UPDATE peer_product SET url = 'https://Keel-Panel.example.net:8443/' WHERE id = '{}'",
+            hosted.link
+        ))
+        .await;
+    for remote in [&hosted, &bare] {
+        let created = primary
+            .harness
+            .call(
+                Who::Admin,
+                CREATE,
+                json!({ "peer": remote.link, "addresses": [MOVED] }),
+            )
+            .await;
+        data(&created);
+    }
+    let instance = rows(
+        &primary.harness,
+        &format!(
+            "SELECT instance_id FROM peer_product WHERE id = '{}'",
+            bare.link
+        ),
+    )
+    .await
+    .remove(0);
+    let listed = primary.harness.call(Who::Admin, LIST, json!({})).await;
+    let panels: Vec<Value> = data(&listed)["data"]
+        .as_array()
+        .expect("a page")
+        .iter()
+        .map(|row| row["panel"].clone())
+        .collect();
+    assert_eq!(
+        panels,
+        [
+            json!(SECONDARY),
+            json!("keel-panel.example.net"),
+            json!(instance)
+        ]
+    );
+    primary.finish(vec![named, hosted, bare]).await;
+}
+
+#[tokio::test]
 async fn an_edit_refuses_a_nameserver_of_another_server_and_finds_no_server_being_removed() {
     let primary = Primary::start().await;
     let first = primary.pair().await;

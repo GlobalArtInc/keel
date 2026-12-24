@@ -28,6 +28,8 @@ pub trait Zones: Send + Sync {
     ) -> Result<ZoneRef>;
 
     async fn publish(&self, ctx: &AfterContext, zone: &Id) -> Result<()>;
+
+    async fn nameservers(&self, db: &Db) -> Result<Vec<String>>;
 }
 
 #[async_trait]

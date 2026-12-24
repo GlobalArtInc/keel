@@ -53,6 +53,10 @@ impl Zones for ZoneChanges {
     async fn publish(&self, ctx: &AfterContext, zone: &Id) -> Result<()> {
         self.bind.apply(ctx, &zone.to_string()).await
     }
+
+    async fn nameservers(&self, db: &Db) -> Result<Vec<String>> {
+        Ok(self.bind.transfers(db).await?.nameservers().to_vec())
+    }
 }
 
 pub(crate) async fn bump<C: ConnectionTrait>(

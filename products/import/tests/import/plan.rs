@@ -428,6 +428,17 @@ async fn localhost_as_nameserver_blocks_every_zone() {
         );
     }
     assert_eq!(row(&found, "replica.example")["action"], json!("create"));
+    let texts = harness
+        .registry()
+        .services()
+        .get::<dyn keel::sdk::system::Texts>()
+        .expect("the kernel provides the texts");
+    assert_eq!(
+        texts
+            .text("en", "import.plan.zone.nameserver_unset", &json!({}))
+            .as_deref(),
+        Some("Set the name servers of the zones first: Zones → Settings.")
+    );
     harness.finish().await;
 }
 

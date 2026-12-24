@@ -9466,8 +9466,10 @@ named for M7 at the end.
   password can now replace `install.sh`, which carries no signature of its own.
 - [ ] `hack/install-vm.sh prepare` takes the workspace version for a stable one and looks for
   `stable/manifest.json`, so it cannot rehearse the installation of a candidate.
-- [ ] `dns` has no way to say that the primary is hidden: its own `dns.nameserver` stands in the `NS`
-  records of every zone even when only the secondaries answer the world.
+- [x] `dns` has no way to say that the primary is hidden: its own `dns.nameserver` stands in the `NS`
+  records of every zone even when only the secondaries answer the world. Closed by the settings
+  `dns.nameservers`, `dns.hostmaster` and `dns.soa_name`: a list without this server and a
+  `dns.soa_name` naming it hide the primary, and a secondary server may have no name.
 - [x] Secondary DNS on two machines, a KeelPanel with its own DNS as the primary and a KeelDNS as the
   secondary: every step of `hack/secondary-vm.sh` ends green, and the primary restored on the same
   machine from a backup loses no answer of the secondary. The feature `dns.secondary` stays in both

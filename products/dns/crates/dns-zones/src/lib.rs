@@ -17,6 +17,7 @@ mod replica;
 mod report;
 mod secondary;
 mod service;
+mod settings;
 mod soa;
 mod stats;
 mod svc;
@@ -77,11 +78,14 @@ fn init(r: &mut Registrar) -> Result<()> {
     let replica_created = Arc::clone(&bind);
     let replica_deleted = Arc::clone(&bind);
     let watched = Arc::clone(&bind);
+    let settings_read = Arc::clone(&bind);
+    let settings_edited = Arc::clone(&bind);
     let changes = ZoneChanges::new(Arc::clone(&bind));
     r.require::<dyn HostExecutor>()
         .require::<dyn AccountSource>()
         .require::<dyn SecretCipher>()
         .require::<dyn Texts>()
+        .require::<dyn SettingsSource>()
         .provide::<dyn DnsProvider>(bind)
         .provide::<dyn Zones>(Arc::new(changes))
         .function(functions::list())
@@ -122,6 +126,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(replica::get())
         .function(replica::create(replica_created))
         .function(replica::delete(replica_deleted))
+        .function(settings::get(settings_read))
+        .function(settings::edit(settings_edited))
         .before(secondary::CREATE, secondary::resolve)
         .before(secondary::EDIT, secondary::resolve)
         .before(primary::CREATE, primary::resolve)
@@ -204,11 +210,15 @@ fn init(r: &mut Registrar) -> Result<()> {
                 links: ctx.require::<dyn PeerLinks>().ok(),
                 features: ctx.require::<dyn Features>().ok(),
                 clock: ctx.require::<dyn Clock>()?,
+                settings: ctx.require::<dyn SettingsSource>()?,
             });
             Ok(())
         });
     for source in problems::health(&watched) {
         r.contribute(source);
+    }
+    for setting in settings::definitions() {
+        r.contribute(setting);
     }
     Ok(())
 }

@@ -68,6 +68,8 @@ pub(crate) fn source() -> ProblemSource {
 }
 
 pub(crate) fn health(bind: &Arc<BindProvider>) -> [ProblemSource; 5] {
+    let unseen_by = Arc::clone(bind);
+    let reported_by = Arc::clone(bind);
     [
         watched(bind, REPLICA_BEHIND, |db, now| async move {
             replicas(&db, REPLICA_BEHIND, BEHIND, Some(now - BEHIND_FOR)).await
@@ -78,11 +80,13 @@ pub(crate) fn health(bind: &Arc<BindProvider>) -> [ProblemSource; 5] {
         watched(bind, PRIMARY_FAILED, |db, now| async move {
             primaries(&db, now).await
         }),
-        watched(bind, SECONDARY_UNSEEN, |db, now| async move {
-            unseen(&db, now).await
+        watched(bind, SECONDARY_UNSEEN, move |db, now| {
+            let bind = Arc::clone(&unseen_by);
+            async move { unseen(&db, &bind, now).await }
         }),
-        watched(bind, SECONDARY_BEHIND, |db, _| async move {
-            reported(&db).await
+        watched(bind, SECONDARY_BEHIND, move |db, _| {
+            let bind = Arc::clone(&reported_by);
+            async move { reported(&db, &bind).await }
         }),
     ]
 }
@@ -182,14 +186,15 @@ async fn primaries(db: &Db, now: DateTime<Utc>) -> Result<Vec<Raise>> {
     Ok(raises)
 }
 
-async fn unseen(db: &Db, now: DateTime<Utc>) -> Result<Vec<Raise>> {
+async fn unseen(db: &Db, bind: &BindProvider, now: DateTime<Utc>) -> Result<Vec<Raise>> {
     let since = now - UNSEEN_FOR;
+    let links = secondary::listed_links(bind.links()?, db).await?;
     let mut raises = Vec::new();
     for row in secondary::active(db).await? {
         if row.seen_at.unwrap_or(row.created_at) <= since {
             raises.push(
                 Raise::new(SECONDARY_UNSEEN, &row.id, Severity::Warning).params(Unseen {
-                    nameserver: row.nameserver,
+                    nameserver: secondary::panel_of(&row, links.get(&row.peer_id)),
                 })?,
             );
         }
@@ -197,7 +202,8 @@ async fn unseen(db: &Db, now: DateTime<Utc>) -> Result<Vec<Raise>> {
     Ok(raises)
 }
 
-async fn reported(db: &Db) -> Result<Vec<Raise>> {
+async fn reported(db: &Db, bind: &BindProvider) -> Result<Vec<Raise>> {
+    let links = secondary::listed_links(bind.links()?, db).await?;
     let mut raises = Vec::new();
     for row in secondary::active(db).await? {
         if row.behind.is_empty() {
@@ -208,12 +214,13 @@ async fn reported(db: &Db) -> Result<Vec<Raise>> {
         } else {
             row.behind.len().to_string()
         };
+        let panel = secondary::panel_of(&row, links.get(&row.peer_id));
         let mut names = row.behind;
         names.sort();
         names.truncate(usize::from(SHOWN));
         raises.push(
             Raise::new(SECONDARY_BEHIND, &row.id, Severity::Warning).params(Reported {
-                nameserver: row.nameserver,
+                nameserver: panel,
                 count,
                 names: names.join(", "),
             })?,
