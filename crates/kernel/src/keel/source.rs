@@ -62,7 +62,7 @@ impl AccountSource for StoredAccounts {
     }
 }
 
-fn ancestry_of(path: &str) -> Result<Vec<Id>> {
+pub(super) fn ancestry_of(path: &str) -> Result<Vec<Id>> {
     let mut chain: Vec<Id> = path
         .split('/')
         .filter(|segment| !segment.is_empty())

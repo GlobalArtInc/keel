@@ -6,12 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::sea_query::Expr;
-use keel_sdk::sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter};
 use keel_sdk::system::{Caller, PrincipalSource};
 
 use super::address;
-use super::entity::session;
 use super::mail::{self, Purpose, RESET_TEMPLATE};
 
 pub const PER_LOGIN: u32 = 3;
@@ -128,22 +125,6 @@ pub async fn deliver(db: &Db, request: Request) -> Result<()> {
         false,
     )
     .await
-}
-
-pub async fn revoke_sessions(db: &Db, principal: Id, now: DateTime<Utc>) -> Result<u64> {
-    let principal = principal.to_string();
-    let revoked = session::Entity::update_many()
-        .col_expr(session::Column::RevokedAt, Expr::value(now))
-        .col_expr(session::Column::Reason, Expr::value(REASON_RESET))
-        .filter(session::Column::RevokedAt.is_null())
-        .filter(
-            Condition::any()
-                .add(session::Column::PrincipalId.eq(principal.clone()))
-                .add(session::Column::ActorPrincipalId.eq(principal)),
-        )
-        .exec(db)
-        .await?;
-    Ok(revoked.rows_affected)
 }
 
 #[cfg(test)]

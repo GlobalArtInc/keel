@@ -62,6 +62,16 @@ pub async fn consume(db: &Db, challenge_hash: &str, now: DateTime<Utc>) -> Resul
     Ok(updated.rows_affected > 0)
 }
 
+pub async fn void_of(db: &Db, principal: Id, now: DateTime<Utc>) -> Result<u64> {
+    let voided = login_challenge::Entity::update_many()
+        .col_expr(login_challenge::Column::UsedAt, Expr::value(now))
+        .filter(login_challenge::Column::PrincipalId.eq(principal.to_string()))
+        .filter(login_challenge::Column::UsedAt.is_null())
+        .exec(db)
+        .await?;
+    Ok(voided.rows_affected)
+}
+
 pub fn principal_id(row: &login_challenge::Model) -> Result<Id> {
     row.principal_id.parse().map_err(|_| {
         KeelError::internal("auth.error.totp_principal")

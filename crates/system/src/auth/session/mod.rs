@@ -2,13 +2,16 @@ pub mod functions;
 
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::sea_orm::sea_query::Expr;
-use keel_sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use keel_sdk::sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Select, Set,
+};
 use keel_sdk::system::Client;
 use keel_sdk::{Db, Id, Principal, Result, Secret};
 use sha2::{Digest, Sha256};
 
 use super::entity::session;
 use super::password::{hex, random_bytes};
+use super::standing;
 
 pub const TOKEN_PREFIX: &str = "ks_";
 pub const KIND_SESSION: &str = "session";
@@ -17,6 +20,8 @@ pub const REASON_LOGOUT: &str = "logout";
 pub const REASON_REPLACED: &str = "replaced";
 pub const REASON_SU_EXIT: &str = "su_exit";
 pub const REASON_REVOKED: &str = "revoked";
+pub const REASON_PASSWORD: &str = "password_changed";
+pub const REASON_SUSPENDED: &str = "account_suspended";
 pub const IDLE_MINUTES: i64 = 30;
 pub const ABSOLUTE_HOURS: i64 = 12;
 const TOKEN_LEN: usize = 32;
@@ -127,14 +132,26 @@ pub async fn row(db: &Db, id_hash: &str) -> Result<Option<session::Model>> {
     Ok(session::Entity::find_by_id(id_hash).one(db).await?)
 }
 
-pub async fn resolve(db: &Db, id_hash: &str, now: DateTime<Utc>) -> Result<Option<session::Model>> {
-    let row = session::Entity::find_by_id(id_hash)
+fn live(id_hash: &str, now: DateTime<Utc>) -> Select<session::Entity> {
+    session::Entity::find_by_id(id_hash)
         .filter(session::Column::RevokedAt.is_null())
         .filter(session::Column::IdleUntil.gt(now))
         .filter(session::Column::AbsoluteUntil.gt(now))
+}
+
+pub async fn resolve(db: &Db, id_hash: &str, now: DateTime<Utc>) -> Result<Option<session::Model>> {
+    Ok(live(id_hash, now).one(db).await?)
+}
+
+pub async fn resolve_standing(
+    db: &Db,
+    id_hash: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<session::Model>> {
+    Ok(live(id_hash, now)
+        .filter(standing::session_stands())
         .one(db)
-        .await?;
-    Ok(row)
+        .await?)
 }
 
 pub async fn touch(db: &Db, id_hash: &str, now: DateTime<Utc>, idle: Duration) -> Result<()> {
@@ -162,6 +179,33 @@ pub async fn revoke(db: &Db, id_hash: &str, now: DateTime<Utc>, reason: &str) ->
         .exec(db)
         .await?;
     Ok(updated.rows_affected > 0)
+}
+
+pub async fn revoke_held(
+    db: &Db,
+    principal: Id,
+    now: DateTime<Utc>,
+    reason: &str,
+    keep: Option<&str>,
+) -> Result<u64> {
+    let principal = principal.to_string();
+    let mut held = session::Entity::update_many()
+        .col_expr(session::Column::RevokedAt, Expr::value(now))
+        .col_expr(session::Column::Reason, Expr::value(reason))
+        .filter(session::Column::RevokedAt.is_null())
+        .filter(
+            Condition::any()
+                .add(session::Column::PrincipalId.eq(principal.clone()))
+                .add(session::Column::ActorPrincipalId.eq(principal)),
+        );
+    if let Some(keep) = keep {
+        held = held.filter(session::Column::IdHash.ne(keep)).filter(
+            Condition::any()
+                .add(session::Column::ParentIdHash.is_null())
+                .add(session::Column::ParentIdHash.ne(keep)),
+        );
+    }
+    Ok(held.exec(db).await?.rows_affected)
 }
 
 pub fn principal_id(row: &session::Model) -> Result<Id> {

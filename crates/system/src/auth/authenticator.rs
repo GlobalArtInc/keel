@@ -55,7 +55,7 @@ impl CredentialAuthenticator {
         let started = self.started()?;
         let now = started.clock.now();
         let id_hash = session::hash(secret);
-        let Some(row) = session::resolve(db, &id_hash, now).await? else {
+        let Some(row) = session::resolve_standing(db, &id_hash, now).await? else {
             return Err(unauthenticated());
         };
         let principal_id = session::principal_id(&row)?;
@@ -106,7 +106,7 @@ impl CredentialAuthenticator {
         let started = self.started()?;
         let now = started.clock.now();
         let hash = token::hash(secret);
-        let Some(row) = token::resolve(db, &hash, now).await? else {
+        let Some(row) = token::resolve_standing(db, &hash, now).await? else {
             return Err(unauthenticated());
         };
         if !token::allows(&row.ip_allow.0, client.ip)? {

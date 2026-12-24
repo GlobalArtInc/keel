@@ -6,7 +6,7 @@ use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::sea_orm::sea_query::OnConflict;
-use keel_sdk::sea_orm::{EntityTrait, Set};
+use keel_sdk::sea_orm::{EntityTrait, QuerySelect, Set};
 use keel_sdk::system::{PasswordStore, PrincipalSource};
 use keel_sdk::{Clock, Db, Id, KeelError, Result, Secret, SettingsSource};
 
@@ -100,6 +100,14 @@ pub async fn store(db: &Db, principal: Id, hash: String, now: DateTime<Utc>) -> 
     Ok(())
 }
 
+pub async fn hold(db: &Db, principal: Id) -> Result<()> {
+    password::Entity::find_by_id(principal.to_string())
+        .lock_exclusive()
+        .one(db)
+        .await?;
+    Ok(())
+}
+
 impl Passwords {
     pub fn new() -> Result<Self> {
         let decoy = hash_now(hex(&random_bytes(DECOY_LEN)?).as_bytes())?;
@@ -143,6 +151,7 @@ impl Passwords {
         let principal = principals.by_login(login, db).await?;
         let stored = match &principal {
             Some(principal) => password::Entity::find_by_id(principal.id.to_string())
+                .lock_shared()
                 .one(db)
                 .await?
                 .map(|row| row.hash),

@@ -9,7 +9,7 @@ use super::api::{LOCAL_METHOD, LoginMethod};
 use super::limits::Lockout;
 use super::mail::{self, Purpose};
 use super::password::{self, Passwords, check_policy, credentials};
-use super::{State, policy, session, totp};
+use super::{State, policy, session, standing, totp};
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
@@ -117,17 +117,35 @@ pub fn password_set(passwords: Arc<Passwords>) -> FunctionDef {
                     None => (call.principal().id, call.principal().login.clone()),
                 };
                 check_policy(&params.password, &login, policy::min_length(&call).await?)?;
-                if params.principal.is_none() {
-                    verify_current(&call, &passwords).await?;
-                }
+                let tx = call.tx()?;
+                password::hold(tx, target).await?;
+                let keep = match params.principal {
+                    Some(_) => None,
+                    None => {
+                        verify_current(&call, &passwords).await?;
+                        call.client().and_then(|client| client.session.clone())
+                    }
+                };
                 let hash = passwords.hash(&params.password).await?;
                 let now = call.require::<dyn Clock>()?.now();
-                let tx = call.tx()?;
                 password::store(tx, target, hash, now).await?;
-                mail::consume_all(tx, Purpose::Reset, target, now).await?;
+                retire_password(tx, target, now, session::REASON_PASSWORD, keep.as_deref()).await?;
                 Ok(PasswordChanged { principal: target })
             }
         })
+}
+
+pub(super) async fn retire_password(
+    tx: &Db,
+    principal: Id,
+    now: DateTime<Utc>,
+    reason: &str,
+    keep: Option<&str>,
+) -> Result<()> {
+    mail::consume_all(tx, Purpose::Reset, principal, now).await?;
+    totp::challenge::void_of(tx, principal, now).await?;
+    session::revoke_held(tx, principal, now, reason, keep).await?;
+    Ok(())
 }
 
 async fn verify_current(call: &Call<PasswordSet>, passwords: &Passwords) -> Result<()> {
@@ -214,6 +232,7 @@ pub fn login(state: Arc<State>, lockout: Arc<Lockout>) -> FunctionDef {
                     }
                 };
                 let principal = login_principal(&call, id, credentials).await?;
+                standing::admit(call.tx()?, principal.id).await?;
                 if totp::confirmed(call.db(), principal.id).await?.is_some() {
                     let challenge =
                         totp::challenge::create(call.tx()?, principal.id, client, now).await?;
@@ -266,8 +285,9 @@ pub(super) async fn open_session<P>(
     now: DateTime<Utc>,
     link: Option<Id>,
 ) -> Result<MetaPrincipal> {
-    let lifetime = policy::lifetime(call).await?;
     let tx = call.tx()?;
+    standing::admit(tx, principal.id).await?;
+    let lifetime = policy::lifetime(call).await?;
     if let Some(previous) = &client.session {
         session::revoke(tx, previous, now, session::REASON_REPLACED).await?;
     }

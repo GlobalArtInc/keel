@@ -550,8 +550,33 @@ store the account's `dns.zones` and `hosting.site.max` through the hidden
 `LimitSource::store(key, account, value, db)`, which the kernel answers by writing the account's
 row of `keel_limit` and refuses for an undeclared key or for `null` where the definition admits no
 unlimited, the effective limit staying the tightest along the path
-([07-ecosystem.md](07-ecosystem.md)); a function through which an administrator edits the stored
-values is not built yet.
+([07-ecosystem.md](07-ecosystem.md)).
+
+The stored values are read and written by `keel.limit.get { account }` and `keel.limit.set
+{ account, key, value | unlimited | inherit }`, reseller-level kernel functions under
+`keel.account.manage` with the ownership guard of `keel.account.*` on `account`: an account outside
+the caller's subtree answers `not_found`, the caller's own account `keel.limit.error.own_account`
+and the root `keel.account.error.root_immutable`, so an account's limits are set only from above.
+`get` answers, for every declared limit in key order, the key, the unit, the account's own value
+`own` (`{ kind: "inherit" }` when no row is stored, `{ kind: "value", value }` or `{ kind:
+"unlimited" }`), the effective value (`null` for no limit), the largest value this caller may set,
+`max` (`null` for no ceiling), and whether this caller may set `unlimited`. `set` takes exactly one
+of `value: <n>`, `unlimited: true` and `inherit: true`, which removes the account's row, and refuses
+anything else with `keel.limit.error.choice`; it answers the row as `get` reports it. The ceiling
+of a reseller is the effective value of the account's parent, the default included; the ceiling of
+an administrator is the tightest value stored on the account's ancestors, since a stored value
+replaces the default, so an administrator may raise an account above the default but not above a
+stored value higher up, where the call would be accepted and change nothing. A value above the
+ceiling answers `keel.limit.error.above_max` with `limit` and `max` on `value`; `unlimited` answers
+`keel.limit.error.no_unlimited` where the definition admits none and `above_max` under a finite
+ceiling; an undeclared key answers `keel.limit.error.unknown` on `key`, and an account in `deleting`
+`keel.account.error.deleting`. A form that sets several limits calls `set` once per limit through
+`call.invoke`, in the caller's transaction, so the limits are written or rolled back together. In
+that transaction `set` reads the ancestors of the account `FOR SHARE`, from the root down, and then
+the account itself `FOR NO KEY UPDATE`, so a change of a limit higher up waits for the call or makes
+it wait, and a ceiling read by one call cannot be changed under it by another; an account moved in
+between answers `keel.limit.error.moved`. The writes of `LimitSource::store` do not take these
+locks. Changes are audited like every write; no event is emitted, as for `keel.account.update`.
 
 The limit table is `keel_limit(account_id, key, value)`, one of the kernel tables
 ([04-storage.md](04-storage.md)); the keys stored in it come from `LimitDef` contributions.
@@ -580,6 +605,26 @@ in a transaction of its own that first reads the account row `FOR SHARE` and run
 only while the row still holds the state the change set, so a suspend and a resume in quick
 succession cannot leave a module in the state of the earlier one; a failing handler is logged and
 the walk goes on.
+
+An account is out of service while it or any of its ancestors by `path` is `suspended` or
+`deleting`; suspension does not cascade to the rows of the subtree, the state of the chain is read
+when it matters. The `auth` module refuses every way of opening a session for a principal of such
+an account, `auth.login`, `auth.totp.verify` (also when the account was suspended between the
+password and the code), `auth.key.redeem`, and also `auth.password.reset.confirm`, with `403
+auth.error.account_inactive`, only after the password, the challenge, the key or the reset token
+was found right, so a wrong password answers `auth.error.credentials` as before and the answer
+does not tell whether a login exists. Its authenticator checks the chain on every request, in the
+same statement that resolves the session or the API token, so live sessions and tokens of such an
+account stop at once and work again after `resume`; the SSE event stream and the function streams
+check their credential again at every keep-alive through the same authenticator and close. A
+delegated session is checked on its parent, the one who entered: an administrator or a reseller
+enters a user of a suspended account with `auth.su` and works there, while a delegated session of a
+reseller whose own account is out of service stops with its parent. The local socket, `keel ctl`
+with or without `--as`, does not go through `auth` and keeps working, which is how an account is
+resumed. `auth` contributes an `on_suspend` that revokes, with the reason `account_suspended`, the
+sessions of the principals of the account's subtree and the delegated sessions they act in, so a
+session from before the suspension does not come back with `resume`; the delegated sessions of
+actors outside the subtree stay. The tokens are not revoked and work again after `resume`.
 
 `keel.account.delete` is an action whose result is a task:
 

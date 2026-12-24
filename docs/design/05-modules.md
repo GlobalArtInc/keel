@@ -660,7 +660,16 @@ function attribute ([06-host.md](06-host.md)).
   confirmed address and is valid for `auth.password.reset_minutes` (60). The guest
   `auth.password.reset.confirm { token, password }` applies the password policy, uses up every
   open reset token of the principal and revokes every session it holds or acts in; API tokens
-  stay. `auth.password.set` and `auth.address.set` also use up the open reset links. A principal
+  stay. `auth.password.set` and `auth.address.set` also use up the open reset links.
+  `auth.password.set` for another principal revokes, with the reason `password_changed`, every
+  session the target holds or acts in, and for the caller's own password every such session but
+  the current one and its delegated child; API tokens stay. Every change of a password, the reset
+  included, also uses up the open second-factor challenges of the principal, so a sign-in started
+  with the old password does not finish, and reads the principal's `auth_password` row `FOR
+  UPDATE` first, while a sign-in reads it `FOR SHARE`, so a sign-in racing a change either sees the
+  new password or opens a session the change then revokes. A principal of an account out of
+  service, itself or an ancestor `suspended` or `deleting`, signs in by no path and its sessions and
+  tokens are refused on every request ([03-access.md](03-access.md)). A principal
   at or above `owner` is never mailed a link and `confirm` refuses one, so a mailbox is never
   enough to take over the root principal. The links name the address the shell is served at from
   the admin setting `auth.shell_url`, never from `Host` or `Origin`; while it is empty a request

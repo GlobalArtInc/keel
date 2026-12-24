@@ -14,6 +14,7 @@
     },
     "challenge": "Sign-in challenge",
     "error": {
+      "account_inactive": "This account is suspended or being deleted, so signing in is closed",
       "challenge": "The sign-in challenge is no longer valid; sign in again",
       "code": "The code is wrong",
       "code_required": "A code is required",

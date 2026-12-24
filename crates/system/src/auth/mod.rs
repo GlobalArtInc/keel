@@ -15,6 +15,7 @@ mod policy;
 mod reset;
 mod retire;
 mod session;
+mod standing;
 mod su;
 mod token;
 mod totp;
@@ -51,9 +52,10 @@ pub use reset::{
     SETTING_MINUTES as SETTING_RESET_MINUTES,
 };
 pub use session::{
-    ABSOLUTE_HOURS, IDLE_MINUTES, KIND_SESSION, KIND_SU, REASON_LOGOUT, REASON_REPLACED,
-    REASON_REVOKED, REASON_SU_EXIT, TOKEN_PREFIX,
+    ABSOLUTE_HOURS, IDLE_MINUTES, KIND_SESSION, KIND_SU, REASON_LOGOUT, REASON_PASSWORD,
+    REASON_REPLACED, REASON_REVOKED, REASON_SU_EXIT, REASON_SUSPENDED, TOKEN_PREFIX,
 };
+pub use standing::INACTIVE as ACCOUNT_INACTIVE;
 pub use su::PERMISSION as SU;
 pub use token::{API_TOKEN_PREFIX, PEER_TOKEN_PREFIX};
 pub use totp::challenge::{
@@ -141,7 +143,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .provide::<dyn PermissionSource>(Arc::new(Grants))
         .provide::<RateLimit>(rate_limit.clone())
         .provide::<Lockout>(lockout.clone())
-        .contribute(AccountLifecycle::new().on_delete(lifecycle::forget))
+        .contribute(
+            AccountLifecycle::new()
+                .on_suspend(lifecycle::close_sessions)
+                .on_delete(lifecycle::forget),
+        )
         .guard(ip_rules.clone())
         .guard(rate_limit)
         .function(functions::password_set(passwords.clone()))
@@ -481,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn the_module_contributes_one_lifecycle_that_deletes_its_rows_with_the_account() {
+    fn the_module_contributes_one_lifecycle_that_closes_sessions_on_suspend_and_deletes_its_rows() {
         use keel_sdk::lifecycle::AccountChange;
 
         let mut registrar = Registrar::new(MODULE.id);
@@ -496,6 +502,7 @@ mod tests {
         assert_eq!(lifecycles.len(), 1);
         assert_eq!(lifecycles[0].module(), "auth");
         assert!(lifecycles[0].handler(AccountChange::Delete).is_some());
-        assert!(lifecycles[0].handler(AccountChange::Suspend).is_none());
+        assert!(lifecycles[0].handler(AccountChange::Suspend).is_some());
+        assert!(lifecycles[0].handler(AccountChange::Resume).is_none());
     }
 }

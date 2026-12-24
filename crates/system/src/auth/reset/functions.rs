@@ -3,11 +3,11 @@ use std::sync::Arc;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{CallExt, Caller, PrincipalSource};
 
-use super::super::functions::Nothing;
+use super::super::functions::{Nothing, retire_password};
 use super::super::mail::{self, Purpose, SETTING_SHELL_URL};
 use super::super::password::{self, Passwords, check_policy};
-use super::super::policy;
-use super::{Request, ResetLimit, SETTING_MINUTES, deliver, revoke_sessions};
+use super::super::{policy, standing};
+use super::{REASON_RESET, Request, ResetLimit, SETTING_MINUTES, deliver};
 
 pub const REQUEST: &str = "auth.password.reset.request";
 pub const CONFIRM: &str = "auth.password.reset.confirm";
@@ -99,10 +99,11 @@ pub fn confirm(passwords: Arc<Passwords>) -> FunctionDef {
                     .map(|principal| principal.login)
                     .ok_or_else(token_refused)?;
                 check_policy(&params.password, &login, policy::min_length(&call).await?)?;
+                standing::admit(tx, principal).await?;
+                password::hold(tx, principal).await?;
                 let hash = passwords.hash(&params.password).await?;
                 password::store(tx, principal, hash, now).await?;
-                mail::consume_all(tx, Purpose::Reset, principal, now).await?;
-                revoke_sessions(tx, principal, now).await?;
+                retire_password(tx, principal, now, REASON_RESET, None).await?;
                 Ok(ResetDone { login })
             }
         })

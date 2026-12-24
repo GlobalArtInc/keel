@@ -27,6 +27,8 @@ mod auth_session_list;
 #[cfg(feature = "auth")]
 mod auth_sessions;
 #[cfg(feature = "auth")]
+mod auth_standing;
+#[cfg(feature = "auth")]
 mod auth_su;
 #[cfg(feature = "auth")]
 mod auth_tokens;

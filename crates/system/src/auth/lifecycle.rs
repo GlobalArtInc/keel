@@ -1,6 +1,8 @@
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 
+use super::session;
+
 macro_rules! members {
     () => {
         "(SELECT id FROM keel_principal WHERE account_id = $1)"
@@ -83,6 +85,48 @@ const OF_PRINCIPAL: [&str; 6] = [
         members!()
     ),
 ];
+
+macro_rules! subtree {
+    () => {
+        concat!(
+            "(SELECT p.id FROM keel_principal p JOIN keel_account a ON a.id = p.account_id",
+            " WHERE a.path LIKE (SELECT path FROM keel_account WHERE id = $1) || '%')"
+        )
+    };
+}
+
+const CLOSE: &str = concat!(
+    "UPDATE auth_session SET revoked_at = $2, reason = $3 WHERE revoked_at IS NULL AND (",
+    "(kind = 'session' AND principal_id IN ",
+    subtree!(),
+    ") OR actor_principal_id IN ",
+    subtree!(),
+    ")"
+);
+
+pub(super) async fn close_sessions(call: Call<Id>) -> Result<()> {
+    let account = call.params().to_string();
+    let now = call.require::<dyn Clock>()?.now();
+    let closed = call
+        .tx()?
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            CLOSE,
+            [
+                account.as_str().into(),
+                now.into(),
+                session::REASON_SUSPENDED.into(),
+            ],
+        ))
+        .await?
+        .rows_affected();
+    tracing::debug!(
+        account,
+        closed,
+        "closed the sessions of a suspended account"
+    );
+    Ok(())
+}
 
 pub(super) async fn forget(call: Call<Id>) -> Result<()> {
     let account = call.params().to_string();

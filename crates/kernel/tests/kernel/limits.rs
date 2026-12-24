@@ -23,6 +23,12 @@ struct Check {
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Nothing {}
 
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Apply {
+    account: Id,
+    fail: bool,
+}
+
 static QUOTA: ModuleDef = ModuleDef {
     id: "quota",
     version: "0.1.0",
@@ -59,6 +65,26 @@ fn init(r: &mut Registrar) -> Result<()> {
                             .push(format!("{login} {accounts}"));
                         Ok(())
                     });
+                    Ok(Nothing {})
+                }),
+        )
+        .function(
+            function::<Apply, Nothing>("quota.apply")
+                .kind(Kind::Action)
+                .level(Level::Reseller)
+                .unowned()
+                .handler(|call: Call<Apply>| async move {
+                    let account = call.params().account;
+                    for key in [ITEMS, SEATS] {
+                        call.invoke(
+                            "keel.limit.set",
+                            json!({ "account": account, "key": key, "value": 1 }),
+                        )
+                        .await?;
+                    }
+                    if call.params().fail {
+                        return Err(KeelError::conflict("quota.error.refused"));
+                    }
                     Ok(Nothing {})
                 }),
         );
@@ -221,5 +247,342 @@ async fn a_module_stores_an_account_limit_and_null_only_where_the_limit_admits_u
             format!("{} {SEATS} 7", accounts.a1),
         ]
     );
+    harness.finish().await;
+}
+
+fn outcome(reply: &Reply) -> Value {
+    match (reply.data(), reply.error()) {
+        (Some(row), _) => {
+            json!({ "own": row["own"], "effective": row["effective"], "max": row["max"] })
+        }
+        (None, Some(error)) => match error.fields.as_slice() {
+            [field] => json!({ "field": field.path, "key": field.key, "params": field.params }),
+            _ => json!({ "code": error.code, "key": error.key }),
+        },
+        (None, None) => Value::Null,
+    }
+}
+
+async fn set(harness: &Harness, who: Who, account: Id, key: &str, choice: Value) -> Value {
+    let mut params = json!({ "account": account, "key": key });
+    params
+        .as_object_mut()
+        .expect("an object")
+        .extend(choice.as_object().expect("an object").clone());
+    outcome(&harness.call(who, "keel.limit.set", params).await)
+}
+
+fn field(field: &str, key: &str, params: Value) -> Value {
+    json!({ "field": field, "key": key, "params": params })
+}
+
+fn stored(own: Value, effective: Value, max: Value) -> Value {
+    json!({ "own": own, "effective": effective, "max": max })
+}
+
+#[tokio::test]
+async fn keel_limit_get_reports_the_own_effective_and_ceiling_values_of_an_account_strictly_below_the_caller()
+ {
+    let harness = Harness::new().module(&QUOTA).boot().await;
+    let accounts = harness.fixtures().accounts.clone();
+    store(&harness, accounts.a1, json!(2)).await;
+
+    let read = harness
+        .call(
+            Who::Reseller,
+            "keel.limit.get",
+            json!({ "account": accounts.a1 }),
+        )
+        .await;
+    assert_eq!(
+        read.data(),
+        Some(&json!({
+            "account": accounts.a1,
+            "limits": [
+                { "key": ITEMS, "unit": "count", "own": { "kind": "value", "value": 2 },
+                  "effective": 2, "max": 3, "unlimited": false },
+                { "key": SEATS, "unit": "count", "own": { "kind": "inherit" },
+                  "effective": 2, "max": 2, "unlimited": false }
+            ]
+        })),
+        "{:?}",
+        read.error()
+    );
+    let admin = harness
+        .call(
+            Who::Admin,
+            "keel.limit.get",
+            json!({ "account": accounts.a1 }),
+        )
+        .await;
+    let limits = &admin.data().expect("the admin reads")["limits"];
+    assert_eq!(limits[0]["max"], Value::Null);
+    assert_eq!(limits[0]["unlimited"], json!(true));
+    assert_eq!(limits[1]["max"], Value::Null);
+    assert_eq!(limits[1]["unlimited"], json!(false));
+
+    let own = harness
+        .call(
+            Who::Reseller,
+            "keel.limit.get",
+            json!({ "account": accounts.reseller }),
+        )
+        .await;
+    assert_eq!(
+        own.error().map(|error| (error.code, error.key.as_str())),
+        Some((ErrorCode::Conflict, "keel.limit.error.own_account"))
+    );
+    let foreign = harness
+        .call(
+            Who::Reseller,
+            "keel.limit.get",
+            json!({ "account": accounts.unrelated }),
+        )
+        .await;
+    assert_eq!(code(&foreign), Some(ErrorCode::NotFound));
+    let user = harness
+        .call(Who::A1, "keel.limit.get", json!({ "account": accounts.a1 }))
+        .await;
+    assert_eq!(code(&user), Some(ErrorCode::Forbidden));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn keel_limit_set_holds_a_reseller_under_its_parent_and_an_admin_under_stored_values_only() {
+    let harness = Harness::new().module(&QUOTA).boot().await;
+    let accounts = harness.fixtures().accounts.clone();
+    let above = "keel.limit.error.above_max";
+    let value = |value: u64| json!({ "kind": "value", "value": value });
+    let cases = [
+        (
+            Who::Reseller,
+            accounts.a1,
+            ITEMS,
+            json!({ "value": 4 }),
+            field("value", above, json!({ "limit": ITEMS, "max": 3 })),
+        ),
+        (
+            Who::Reseller,
+            accounts.a1,
+            ITEMS,
+            json!({ "unlimited": true }),
+            field("unlimited", above, json!({ "limit": ITEMS, "max": 3 })),
+        ),
+        (
+            Who::Reseller,
+            accounts.a1,
+            ITEMS,
+            json!({ "value": 3 }),
+            stored(value(3), json!(3), json!(3)),
+        ),
+        (
+            Who::Admin,
+            accounts.reseller,
+            ITEMS,
+            json!({ "value": 10 }),
+            stored(value(10), json!(10), Value::Null),
+        ),
+        (
+            Who::Reseller,
+            accounts.a1,
+            ITEMS,
+            json!({ "value": 10 }),
+            stored(value(10), json!(10), json!(10)),
+        ),
+        (
+            Who::Admin,
+            accounts.a1,
+            ITEMS,
+            json!({ "value": 11 }),
+            field("value", above, json!({ "limit": ITEMS, "max": 10 })),
+        ),
+        (
+            Who::Admin,
+            accounts.unrelated,
+            ITEMS,
+            json!({ "value": 100 }),
+            stored(value(100), json!(100), Value::Null),
+        ),
+        (
+            Who::Admin,
+            accounts.unrelated,
+            ITEMS,
+            json!({ "unlimited": true }),
+            stored(json!({ "kind": "unlimited" }), Value::Null, Value::Null),
+        ),
+        (
+            Who::Admin,
+            accounts.unrelated,
+            SEATS,
+            json!({ "unlimited": true }),
+            field(
+                "unlimited",
+                "keel.limit.error.no_unlimited",
+                json!({ "limit": SEATS, "max": null }),
+            ),
+        ),
+    ];
+    for (who, account, key, choice, expected) in cases {
+        assert_eq!(
+            set(&harness, who, account, key, choice.clone()).await,
+            expected,
+            "{who} {choice}"
+        );
+    }
+    assert_eq!(check(&harness, Who::A1, 9).await, None);
+    assert_eq!(
+        check(&harness, Who::A1, 10).await,
+        Some(ErrorCode::LimitExceeded)
+    );
+    assert_eq!(check(&harness, Who::Unrelated, 1_000).await, None);
+    let inherited = set(
+        &harness,
+        Who::Admin,
+        accounts.unrelated,
+        ITEMS,
+        json!({ "inherit": true }),
+    )
+    .await;
+    assert_eq!(
+        inherited,
+        stored(json!({ "kind": "inherit" }), json!(3), Value::Null)
+    );
+    assert_eq!(
+        check(&harness, Who::Unrelated, 3).await,
+        Some(ErrorCode::LimitExceeded)
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn keel_limit_set_refuses_an_ambiguous_choice_an_unknown_key_and_accounts_not_strictly_below()
+{
+    let harness = Harness::new().module(&QUOTA).boot().await;
+    let accounts = harness.fixtures().accounts.clone();
+    harness
+        .database()
+        .rows(&format!(
+            "UPDATE keel_account SET state = 'deleting' WHERE id = '{}' RETURNING state",
+            accounts.a2
+        ))
+        .await;
+    let choice = field("value", "keel.limit.error.choice", json!({}));
+    let one = json!({ "value": 1 });
+    let refusal = |code: &str, key: &str| json!({ "code": code, "key": key });
+    let cases = [
+        (Who::Reseller, accounts.a1, ITEMS, json!({}), choice.clone()),
+        (
+            Who::Reseller,
+            accounts.a1,
+            ITEMS,
+            json!({ "value": 1, "inherit": true }),
+            choice.clone(),
+        ),
+        (
+            Who::Reseller,
+            accounts.a1,
+            ITEMS,
+            json!({ "unlimited": false }),
+            choice.clone(),
+        ),
+        (
+            Who::Reseller,
+            accounts.a1,
+            ITEMS,
+            json!({ "value": 1, "unlimited": true }),
+            choice,
+        ),
+        (
+            Who::Reseller,
+            accounts.a1,
+            "quota.unknown",
+            one.clone(),
+            field(
+                "key",
+                "keel.limit.error.unknown",
+                json!({ "limit": "quota.unknown" }),
+            ),
+        ),
+        (
+            Who::Reseller,
+            accounts.reseller,
+            ITEMS,
+            one.clone(),
+            refusal("conflict", "keel.limit.error.own_account"),
+        ),
+        (
+            Who::Reseller,
+            accounts.unrelated,
+            ITEMS,
+            one.clone(),
+            refusal("not_found", "keel.error.not_found"),
+        ),
+        (
+            Who::Admin,
+            accounts.root,
+            ITEMS,
+            one.clone(),
+            refusal("conflict", "keel.account.error.root_immutable"),
+        ),
+        (
+            Who::Reseller,
+            accounts.a2,
+            ITEMS,
+            one.clone(),
+            refusal("conflict", "keel.account.error.deleting"),
+        ),
+        (
+            Who::A1,
+            accounts.a1,
+            ITEMS,
+            one,
+            refusal("forbidden", "keel.error.level"),
+        ),
+    ];
+    for (who, account, key, choice, expected) in cases {
+        assert_eq!(
+            set(&harness, who, account, key, choice.clone()).await,
+            expected,
+            "{who} {choice}"
+        );
+    }
+    assert!(
+        harness
+            .database()
+            .rows("SELECT key FROM keel_limit")
+            .await
+            .is_empty()
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn limits_set_through_invoke_share_the_callers_transaction_and_roll_back_with_it() {
+    let harness = Harness::new().module(&QUOTA).boot().await;
+    let accounts = harness.fixtures().accounts.clone();
+    let stored = || async {
+        harness
+            .database()
+            .rows("SELECT key || ' ' || value::text FROM keel_limit ORDER BY key")
+            .await
+    };
+    let failed = harness
+        .call(
+            Who::Reseller,
+            "quota.apply",
+            json!({ "account": accounts.a2, "fail": true }),
+        )
+        .await;
+    assert_eq!(code(&failed), Some(ErrorCode::Conflict));
+    assert!(stored().await.is_empty());
+    let applied = harness
+        .call(
+            Who::Reseller,
+            "quota.apply",
+            json!({ "account": accounts.a2, "fail": false }),
+        )
+        .await;
+    assert!(applied.data().is_some(), "{:?}", applied.error());
+    assert_eq!(stored().await, [format!("{ITEMS} 1"), format!("{SEATS} 1")]);
     harness.finish().await;
 }

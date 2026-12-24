@@ -5,13 +5,15 @@ use std::net::IpAddr;
 use ipnet::IpNet;
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::sea_orm::sea_query::Expr;
-use keel_sdk::sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
+use keel_sdk::sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Select, Set,
+};
 use keel_sdk::types::Level;
 use keel_sdk::{Db, Id, KeelError, Principal, Result, Secret};
 
 use super::entity::token::{self, StoredNets, StoredScope, TokenScope};
 use super::password::{hex, random_bytes};
-use super::session;
+use super::{session, standing};
 
 pub const API_TOKEN_PREFIX: &str = "kat_";
 pub const PEER_TOKEN_PREFIX: &str = "kpt_";
@@ -78,12 +80,8 @@ pub async fn issue(db: &Db, issue: Issue<'_>, now: DateTime<Utc>) -> Result<(Id,
     Ok((id, token))
 }
 
-pub async fn resolve(
-    db: &Db,
-    token_hash: &str,
-    now: DateTime<Utc>,
-) -> Result<Option<token::Model>> {
-    let row = token::Entity::find()
+fn live(token_hash: &str, now: DateTime<Utc>) -> Select<token::Entity> {
+    token::Entity::find()
         .filter(token::Column::TokenHash.eq(token_hash))
         .filter(token::Column::RevokedAt.is_null())
         .filter(
@@ -91,9 +89,25 @@ pub async fn resolve(
                 .add(token::Column::ExpiresAt.is_null())
                 .add(token::Column::ExpiresAt.gt(now)),
         )
+}
+
+pub async fn resolve(
+    db: &Db,
+    token_hash: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<token::Model>> {
+    Ok(live(token_hash, now).one(db).await?)
+}
+
+pub async fn resolve_standing(
+    db: &Db,
+    token_hash: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<token::Model>> {
+    Ok(live(token_hash, now)
+        .filter(standing::token_stands())
         .one(db)
-        .await?;
-    Ok(row)
+        .await?)
 }
 
 pub async fn touch(db: &Db, id: &str, now: DateTime<Utc>) -> Result<()> {

@@ -268,6 +268,18 @@
       "service": "Service",
       "user": "User"
     },
+    "limit": {
+      "error": {
+        "above_max": "The limit {limit} can be at most {max} for this account",
+        "choice": "Give exactly one of a value, unlimited or inherit",
+        "moved": "The account {id} moved while its limits were changed; try again",
+        "no_unlimited": "The limit {limit} cannot be unlimited",
+        "own_account": "You cannot read or change the limits of the account you belong to",
+        "stored": "The stored value of the limit {limit} is neither a number nor unlimited",
+        "unit": "The limit {limit} declares a unit this function does not know",
+        "unknown": "The limit {limit} is not declared on this installation"
+      }
+    },
     "list": {
       "copyLink": "Copy link",
       "linkCopied": "Link copied",
