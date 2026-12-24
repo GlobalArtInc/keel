@@ -119,6 +119,7 @@ pub(crate) fn create() -> FunctionDef {
                 name: Set(name),
                 state: Set(database::STATE_PENDING.to_owned()),
                 error: Set(None),
+                on_host: Set(None),
                 created_at: Set(now),
                 updated_at: Set(now),
             }
@@ -140,8 +141,7 @@ pub(crate) fn delete() -> FunctionDef {
         .owned::<database::Entity>()
         .handler(|call: Call<Batch>| async move {
             let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
-            let gone = drop_rows(call.tx()?, database::Column::Id.is_in(ids)).await?;
-            let deleted = u64::try_from(gone.len()).unwrap_or(u64::MAX);
+            let (deleted, gone) = drop_rows(call.tx()?, database::Column::Id.is_in(ids)).await?;
             drop_after_commit(&call, gone)?;
             Ok(Deleted { deleted })
         })
@@ -156,7 +156,11 @@ pub(crate) fn options() -> FunctionDef {
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
             let limit = query.limit.clamp(1, MAX_OPTIONS);
-            let mut select = call.account_scope().apply(database::Entity::find());
+            let mut select = call
+                .account_scope()
+                .apply(database::Entity::find())
+                .filter(database::Column::State.eq(database::STATE_ACTIVE))
+                .filter(database::not_refused());
             if !query.search.is_empty() {
                 let pattern = format!("%{}%", escape_like(&query.search));
                 select = select.filter(Expr::col(database::Column::Name).ilike(pattern.as_str()));
@@ -184,15 +188,16 @@ pub(crate) fn options() -> FunctionDef {
 pub(crate) async fn drop_rows<C: ConnectionTrait>(
     db: &C,
     filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,
-) -> Result<Vec<Gone>> {
+) -> Result<(u64, Vec<Gone>)> {
     let condition = filter.into_condition();
     let rows = database::Entity::find()
         .filter(condition.clone())
         .order_by_asc(database::Column::Name)
+        .lock_exclusive()
         .all(db)
         .await?;
     let mut gone = Vec::with_capacity(rows.len());
-    for row in rows {
+    for row in rows.into_iter().filter(database::sends_drop) {
         let logins: Vec<String> = grant::Entity::find()
             .filter(grant::Column::DatabaseId.eq(row.id.as_str()))
             .all(db)
@@ -206,6 +211,7 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
             login::Entity::find()
                 .filter(login::Column::Id.is_in(logins))
                 .filter(login::Column::State.is_in([login::STATE_ACTIVE, login::STATE_SUSPENDED]))
+                .filter(login::not_refused())
                 .order_by_asc(login::Column::Name)
                 .all(db)
                 .await?
@@ -218,11 +224,12 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
             grantees,
         });
     }
-    database::Entity::delete_many()
+    let deleted = database::Entity::delete_many()
         .filter(condition)
         .exec(db)
-        .await?;
-    Ok(gone)
+        .await?
+        .rows_affected;
+    Ok((deleted, gone))
 }
 
 pub(crate) fn drop_after_commit<P>(call: &Call<P>, gone: Vec<Gone>) -> Result<()> {

@@ -28,6 +28,7 @@ async fn switch(call: &Call<Id>, from: &str, to: &str, locked: bool) -> Result<(
     let names: Vec<String> = user::Entity::find()
         .filter(user::Column::AccountId.eq(account.as_str()))
         .filter(user::Column::State.eq(from))
+        .filter(user::not_refused())
         .all(tx)
         .await?
         .into_iter()
@@ -50,11 +51,11 @@ async fn switch(call: &Call<Id>, from: &str, to: &str, locked: bool) -> Result<(
 
 async fn remove(call: Call<Id>) -> Result<()> {
     let account = call.params().to_string();
-    let names = drop_rows(call.tx()?, user::Column::AccountId.eq(account.as_str())).await?;
+    let (removed, names) =
+        drop_rows(call.tx()?, user::Column::AccountId.eq(account.as_str())).await?;
     if let Some(task) = call.task() {
         task.log(&format!(
-            "removed {} hosting user(s) of account {account}",
-            names.len()
+            "removed {removed} hosting user(s) of account {account}"
         ))
         .await?;
     }

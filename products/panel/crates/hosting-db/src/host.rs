@@ -7,6 +7,7 @@ use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::tokio;
 use keel_host::api::{Dest, HostExecutor, Origin};
+use keel_hosting_users::api::HostNaming;
 
 use crate::config::DatabaseConfig;
 use crate::{PRODUCT, database, grant, login};
@@ -60,6 +61,7 @@ pub(crate) struct Change {
 pub(crate) struct Effects {
     host: Arc<dyn HostExecutor>,
     clock: Arc<dyn Clock>,
+    naming: Arc<dyn HostNaming>,
 }
 
 impl Effects {
@@ -67,7 +69,36 @@ impl Effects {
         Ok(Self {
             host: call.require::<dyn HostExecutor>()?,
             clock: call.require::<dyn Clock>()?,
+            naming: call.require::<dyn HostNaming>()?,
         })
+    }
+
+    async fn answer(&self, made: Result<()>, key: &str, name: &str) -> (Option<bool>, Result<()>) {
+        let error = match made {
+            Ok(()) => return (Some(true), Ok(())),
+            Err(error) => error,
+        };
+        let bare = self.naming.naming().await.is_bare();
+        if error.key() == HOST_POLICY {
+            self.naming.recheck().await;
+        }
+        let Some(taken) = refusal(error.key(), bare) else {
+            return (None, Err(error));
+        };
+        tracing::warn!(
+            name,
+            error = error.key(),
+            detail = ?error.params().get("detail"),
+            "the host agent refused a new name of the panel on the database server"
+        );
+        if taken {
+            (
+                Some(false),
+                Err(KeelError::conflict(key).field("name").param("name", name)),
+            )
+        } else {
+            (Some(false), Err(error))
+        }
     }
 
     async fn run(&self, ctx: &AfterContext, statement: &Statement<'_>) -> Result<()> {
@@ -91,17 +122,33 @@ impl Effects {
                     database: &row.name,
                 },
             )
-            .await
-            .map_err(|error| taken(error, DATABASE_TAKEN, &row.name));
+            .await;
+        let (on_host, made) = self.answer(made, DATABASE_TAKEN, &row.name).await;
         let (state, error) = outcome(&made, database::STATE_ACTIVE, database::STATE_ERROR);
-        database::Entity::update_many()
+        let updated = database::Entity::update_many()
             .col_expr(database::Column::State, Expr::value(state))
             .col_expr(database::Column::Error, Expr::value(error))
+            .col_expr(database::Column::OnHost, Expr::value(on_host))
             .col_expr(database::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(database::Column::Id.eq(id))
             .filter(database::Column::State.eq(database::STATE_PENDING))
             .exec(db)
+            .await?
+            .rows_affected;
+        if updated == 0 && on_host == Some(true) {
+            tracing::warn!(
+                database = row.name.as_str(),
+                "the database was deleted while the host agent made it; it is dropped again"
+            );
+            self.drop_databases(
+                ctx,
+                &[Gone {
+                    name: row.name.clone(),
+                    grantees: Vec::new(),
+                }],
+            )
             .await?;
+        }
         made
     }
 
@@ -142,38 +189,56 @@ impl Effects {
             return Ok(());
         }
         let databases = granted(db, id).await?;
-        let made = async {
-            self.run(
+        let created = self
+            .run(
                 ctx,
                 &Statement::UserCreate {
                     user: &row.name,
                     password: password.expose(),
                 },
             )
-            .await
-            .map_err(|error| taken(error, LOGIN_TAKEN, &row.name))?;
-            for database in &databases {
-                self.run(
-                    ctx,
-                    &Statement::Grant {
-                        user: &row.name,
-                        database,
-                    },
-                )
-                .await?;
+            .await;
+        let (on_host, created) = self.answer(created, LOGIN_TAKEN, &row.name).await;
+        let made = match created {
+            Ok(()) => {
+                let mut granting = Ok(());
+                for database in &databases {
+                    granting = self
+                        .run(
+                            ctx,
+                            &Statement::Grant {
+                                user: &row.name,
+                                database,
+                            },
+                        )
+                        .await;
+                    if granting.is_err() {
+                        break;
+                    }
+                }
+                granting
             }
-            Ok(())
-        }
-        .await;
+            Err(error) => Err(error),
+        };
         let (state, error) = outcome(&made, login::STATE_ACTIVE, login::STATE_ERROR);
-        login::Entity::update_many()
+        let updated = login::Entity::update_many()
             .col_expr(login::Column::State, Expr::value(state))
             .col_expr(login::Column::Error, Expr::value(error))
+            .col_expr(login::Column::OnHost, Expr::value(on_host))
             .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(login::Column::Id.eq(id))
             .filter(login::Column::State.eq(login::STATE_PENDING))
             .exec(db)
-            .await?;
+            .await?
+            .rows_affected;
+        if updated == 0 && on_host == Some(true) {
+            tracing::warn!(
+                login = row.name.as_str(),
+                "the database user was deleted while the host agent made it; it is dropped again"
+            );
+            self.drop_logins(ctx, std::slice::from_ref(&row.name))
+                .await?;
+        }
         made
     }
 
@@ -187,11 +252,11 @@ impl Effects {
         let Some(row) = login::Entity::find_by_id(id).one(db).await? else {
             return Ok(());
         };
-        if !login::exists(&row.state) {
+        if !login::exists(&row.state) || row.on_host == Some(false) {
             return Ok(());
         }
         let user = row.name.as_str();
-        let changed = async {
+        let changed: Result<()> = async {
             if let Some(password) = &change.password {
                 self.run(
                     ctx,
@@ -214,7 +279,7 @@ impl Effects {
         if let Err(error) = &changed {
             login::Entity::update_many()
                 .col_expr(login::Column::State, Expr::value(login::STATE_ERROR))
-                .col_expr(login::Column::Error, Expr::value(detail(error)))
+                .col_expr(login::Column::Error, Expr::value(error.key()))
                 .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
                 .filter(login::Column::Id.eq(id))
                 .exec(db)
@@ -329,12 +394,22 @@ async fn granted(db: &Db, login: &str) -> Result<Vec<String>> {
     }
     Ok(database::Entity::find()
         .filter(database::Column::Id.is_in(ids))
+        .filter(database::Column::State.eq(database::STATE_ACTIVE))
+        .filter(database::not_refused())
         .order_by_asc(database::Column::Name)
         .all(db)
         .await?
         .into_iter()
         .map(|row| row.name)
         .collect())
+}
+
+fn refusal(key: &str, bare: bool) -> Option<bool> {
+    match key {
+        HOST_EXISTS => Some(true),
+        HOST_POLICY => Some(bare),
+        _ => None,
+    }
 }
 
 fn outcome(
@@ -344,27 +419,26 @@ fn outcome(
 ) -> (&'static str, Option<String>) {
     match result {
         Ok(()) => (active, None),
-        Err(error) => (failed, Some(detail(error))),
+        Err(error) => (failed, Some(error.key().to_owned())),
     }
 }
 
-fn taken(error: KeelError, key: &str, name: &str) -> KeelError {
-    if error.key() != HOST_EXISTS && error.key() != HOST_POLICY {
-        return error;
-    }
-    tracing::warn!(
-        name,
-        error = error.key(),
-        detail = ?error.params().get("detail"),
-        "the host agent refused a new name of the panel on the database server"
-    );
-    KeelError::conflict(key).field("name").param("name", name)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn detail(error: &KeelError) -> String {
-    error
-        .params()
-        .get("detail")
-        .and_then(Value::as_str)
-        .map_or_else(|| error.key().to_owned(), str::to_owned)
+    #[test]
+    fn exists_is_a_taken_name_and_policy_only_under_bare_names() {
+        assert_eq!(refusal(HOST_EXISTS, false), Some(true));
+        assert_eq!(refusal(HOST_EXISTS, true), Some(true));
+        assert_eq!(refusal(HOST_POLICY, true), Some(true));
+        assert_eq!(refusal(HOST_POLICY, false), Some(false));
+        for key in [
+            "host.error.exec_failed",
+            "host.error.timeout",
+            "host.error.unreachable",
+        ] {
+            assert_eq!(refusal(key, true), None, "{key}");
+        }
+    }
 }

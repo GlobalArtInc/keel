@@ -27,6 +27,7 @@ async fn switch(call: &Call<Id>, from: &str, to: &str, locked: bool) -> Result<(
     let names: Vec<String> = login::Entity::find()
         .filter(login::Column::AccountId.eq(account.as_str()))
         .filter(login::Column::State.eq(from))
+        .filter(login::not_refused())
         .all(tx)
         .await?
         .into_iter()
@@ -50,14 +51,13 @@ async fn switch(call: &Call<Id>, from: &str, to: &str, locked: bool) -> Result<(
 async fn remove(call: Call<Id>) -> Result<()> {
     let account = call.params().to_string();
     let tx = call.tx()?;
-    let users = logins::drop_rows(tx, login::Column::AccountId.eq(account.as_str())).await?;
-    let gone =
+    let (logins_removed, users) =
+        logins::drop_rows(tx, login::Column::AccountId.eq(account.as_str())).await?;
+    let (databases_removed, gone) =
         databases::drop_rows(tx, crate::database::Column::AccountId.eq(account.as_str())).await?;
     if let Some(task) = call.task() {
         task.log(&format!(
-            "removed {} database(s) and {} database user(s) of account {account}",
-            gone.len(),
-            users.len()
+            "removed {databases_removed} database(s) and {logins_removed} database user(s) of account {account}"
         ))
         .await?;
     }

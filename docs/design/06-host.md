@@ -449,8 +449,23 @@ hosting user, exactly as before. Under bare names a `before` hook of `hosting.us
 `host.user.check` and takes a name only when no account of that name is on the host, its home in
 every home root is free and the panel holds no user of that name; an administrator sees which of
 these stopped it, every other level sees the one answer that the name is taken, so a form never
-tells a customer which accounts the host holds. A `host.user.create` that answers `created: false`
-for a new row leaves the row in `error` with that answer and the account and its home untouched.
+tells a customer which accounts the host holds; an agent that fails to answer the check is named
+to an administrator with its detail and is the plain `keel.error.unavailable` for everybody else.
+The rows of hosting users, databases and database users carry `on_host`: `true` once the agent
+made the thing, `false` after a definite refusal (`host.error.exists`, `host.error.policy`, or
+`created: false` for a new user, in both modes), `NULL` while no answer came and in the rows made
+before the column. Only a row in `active` or `suspended` is named in a grant, as the owner of a
+database or login, to a site, an FTP login, a backup, a dump, a restore or the file manager, and a
+row with `on_host = false` sends nothing to the agent when it is deleted, suspended or resumed,
+alone or with its account; a row in `error` with `NULL` still sends the drop, since an unanswered
+create may have made the thing. A row still `pending` sends nothing when it is deleted: the create
+hook writes the answer only to a row that is still there, and when it finds none and the agent made
+the thing, it removes it with the ordinary deletion; the deletion locks its rows, so it either sees
+the answer or leaves the removal to the hook. Its `error` holds a key of the panel or of the agent, never the agent's
+detail. Under bare names a refusal turns into the key that the name is taken; on a strict host
+only `host.error.exists` does, and a refusal by policy keeps its key. A refusal by policy also
+asks `host.policy.get` once more, so a switched agent is followed at the next refusal rather than
+within the hour.
 A database or database user names its hosting user in the field `owner`, checked against the
 caller's accounts on the server, its limit counted on that user's account; FTP logins carry no
 prefix. The rows made before keep their names, homes and owners, which the panel reads from its

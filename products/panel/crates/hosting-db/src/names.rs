@@ -10,6 +10,7 @@ const SUFFIX_LIMIT: usize = 16;
 const OUTSIDE: &str = "hosting.database.error.prefix";
 const NAME_ERROR: &str = "hosting.database.error.name";
 const CHOOSE: &str = "hosting.database.error.owner";
+const OWNER_UNREADY: &str = "hosting.database.error.owner_unready";
 const MISMATCH: &str = "hosting.database.error.owner_name";
 const PASSWORD: &str = "hosting.database.error.password";
 
@@ -71,6 +72,21 @@ async fn picked<P>(call: &Call<P>, value: &str) -> Result<HostingUser> {
 }
 
 pub(crate) async fn owner_of<P>(
+    call: &Call<P>,
+    name: &str,
+    owner: Option<&str>,
+    bare_max: usize,
+) -> Result<HostingUser> {
+    let owner = named_owner(call, name, owner, bare_max).await?;
+    if owner.home.is_none() {
+        return Err(KeelError::conflict(OWNER_UNREADY)
+            .field("owner")
+            .param("owner", owner.name.as_str()));
+    }
+    Ok(owner)
+}
+
+async fn named_owner<P>(
     call: &Call<P>,
     name: &str,
     owner: Option<&str>,

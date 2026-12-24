@@ -1,6 +1,7 @@
 use keel::sdk::Owned;
 use keel::sdk::schemars::JsonSchema;
 use keel::sdk::sea_orm;
+use keel::sdk::sea_orm::Condition;
 use keel::sdk::sea_orm::entity::prelude::*;
 use keel::sdk::serde::{Deserialize, Serialize};
 
@@ -25,6 +26,9 @@ pub struct Model {
     pub name: String,
     pub state: String,
     pub error: Option<String>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub on_host: Option<bool>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }
@@ -42,4 +46,17 @@ impl Owned for Entity {
 
 pub(crate) fn exists(state: &str) -> bool {
     state == STATE_ACTIVE || state == STATE_SUSPENDED
+}
+
+pub(crate) fn not_refused() -> Condition {
+    Condition::any()
+        .add(Column::OnHost.is_null())
+        .add(Column::OnHost.eq(true))
+}
+
+pub(crate) fn sends_drop(row: &Model) -> bool {
+    match row.on_host {
+        Some(made) => made,
+        None => row.state != STATE_PENDING,
+    }
 }

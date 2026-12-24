@@ -10,36 +10,74 @@ use crate::support::{
     PATIENCE, Site, composed, create, data, eventually, panel, rows, state_becomes,
 };
 
+const CLIENT: &str =
+    "mariadb --batch --sandbox --skip-column-names --default-character-set=utf8mb4";
+const SESSION: &str = "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION';";
+const JOURNAL: [&str; 15] = [
+    "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'NO_AUTO_CREATE_USER');",
+    "CREATE DATABASE IF NOT EXISTS `keel_agent` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;",
+    "CREATE TABLE IF NOT EXISTS `keel_agent`.`owned` (`kind` VARCHAR(16) NOT NULL, `name` VARCHAR(64) NOT NULL, `host` VARCHAR(255) NOT NULL, `product` VARCHAR(64) NOT NULL, `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`kind`, `name`, `host`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;",
+    "CREATE TABLE IF NOT EXISTS `keel_agent`.`seeded` (`product` VARCHAR(64) NOT NULL, `prefix` VARCHAR(64) NOT NULL, `seeded_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`product`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;",
+    "DELIMITER //",
+    "BEGIN NOT ATOMIC",
+    "DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;",
+    "IF NOT EXISTS (SELECT 1 FROM `keel_agent`.`seeded` WHERE `product` = 'panel') THEN",
+    "START TRANSACTION;",
+    r"INSERT IGNORE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) SELECT 'database', `SCHEMA_NAME`, '', 'panel' FROM `information_schema`.`SCHEMATA` WHERE BINARY `SCHEMA_NAME` LIKE 'hp\\__%' AND BINARY `SCHEMA_NAME` REGEXP '^[a-z0-9_-]{1,64}$' AND LOWER(`SCHEMA_NAME`) NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys', 'keel_agent', 'root', 'mariadb.sys', 'debian-sys-maint', 'public');",
+    r"INSERT IGNORE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) SELECT 'user', `User`, `Host`, 'panel' FROM `mysql`.`global_priv` WHERE `Host` = 'localhost' AND BINARY `User` LIKE 'hp\\__%' AND BINARY `User` REGEXP '^[a-z0-9_-]{1,64}$' AND LOWER(`User`) NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys', 'keel_agent', 'root', 'mariadb.sys', 'debian-sys-maint', 'public') AND (CAST(JSON_VALUE(`Priv`, '$.access') AS UNSIGNED) | 1024) = 1024;",
+    "INSERT INTO `keel_agent`.`seeded` (`product`, `prefix`) VALUES ('panel', 'hp_');",
+    "COMMIT;",
+    "END IF;",
+    "END//",
+];
 const PASSWORD: &str = "it's a \"pass\\word\"";
 
 fn statements(site: &Site) -> Vec<String> {
     site.calls()
         .into_iter()
-        .filter(|line| {
-            line.starts_with("mariadb ")
-                || (line.starts_with(|c: char| c.is_ascii_uppercase())
-                    && !line.starts_with("SET SESSION"))
-        })
+        .filter(|line| line == CLIENT || line.starts_with(|c: char| c.is_ascii_uppercase()))
         .collect()
 }
 
-fn once(site: &Site, statement: &str) -> usize {
-    let lines = site.calls();
-    let found: Vec<usize> = lines
+fn plain(lines: &[&str]) -> Vec<String> {
+    [CLIENT, SESSION]
         .iter()
-        .enumerate()
-        .filter(|(_, line)| *line == statement)
-        .map(|(index, _)| index)
-        .collect();
-    assert_eq!(found.len(), 1, "{statement} once in {lines:#?}");
-    found[0]
+        .chain(lines)
+        .map(|line| (*line).to_owned())
+        .collect()
 }
 
-async fn ran(site: &Site, statement: &str) {
-    eventually(statement, async || {
-        site.calls().iter().any(|line| line == statement)
+fn journaled(statement: &str, journal: &str) -> Vec<String> {
+    [CLIENT, SESSION]
+        .into_iter()
+        .chain(JOURNAL)
+        .chain([
+            "BEGIN NOT ATOMIC",
+            statement,
+            journal,
+            "END//",
+            "DELIMITER ;",
+        ])
+        .map(str::to_owned)
+        .collect()
+}
+
+fn created_database(name: &str) -> Vec<String> {
+    journaled(
+        &format!("CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"),
+        &format!(
+            "REPLACE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) VALUES ('database', '{name}', '', 'panel');"
+        ),
+    )
+}
+
+async fn sent(site: &Site, blocks: &[Vec<String>]) {
+    let expected = blocks.concat();
+    eventually(&format!("{} mariadb lines", expected.len()), async || {
+        statements(site).len() >= expected.len()
     })
     .await;
+    assert_eq!(statements(site), expected);
 }
 
 async fn created(harness: &Harness, who: Who, function: &str, params: Value) -> String {
@@ -121,13 +159,15 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
     )
     .await;
     state_of(&harness, "hosting_database_user", &app, "active").await;
-    let made = [
-        "CREATE DATABASE `hp_alice_wp` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
-        "CREATE USER 'hp_alice_app'@'localhost' IDENTIFIED BY 'it\\'s a \\\"pass\\\\word\\\"';",
-        "GRANT ALL PRIVILEGES ON `hp\\_alice\\_wp`.* TO 'hp_alice_app'@'localhost';",
-    ]
-    .map(|statement| once(&site, statement));
-    assert!(made.is_sorted(), "{made:?}");
+    let mut expected = vec![
+        created_database("hp_alice_wp"),
+        journaled(
+            "CREATE USER 'hp_alice_app'@'localhost' IDENTIFIED BY 'it\\'s a \\\"pass\\\\word\\\"';",
+            "REPLACE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) VALUES ('user', 'hp_alice_app', 'localhost', 'panel');",
+        ),
+        plain(&["GRANT ALL PRIVILEGES ON `hp\\_alice\\_wp`.* TO 'hp_alice_app'@'localhost';"]),
+    ];
+    sent(&site, &expected).await;
     let read = harness
         .call(Who::A1, "hosting.database.user.get", json!({ "id": app }))
         .await;
@@ -162,16 +202,16 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
         )
         .await;
     data(&edited);
-    let revoked = "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_wp`.* FROM 'hp_alice_app'@'localhost';";
-    ran(&site, revoked).await;
-    let changed = [
-        "ALTER USER 'hp_alice_app'@'localhost' IDENTIFIED BY 'an0ther pass';",
-        "GRANT ALL PRIVILEGES ON `hp\\_alice\\_blog`.* TO 'hp_alice_app'@'localhost';",
-        "GRANT SELECT ON `hp\\_alice\\_wp`.* TO 'hp_alice_app'@'localhost';",
-        revoked,
-    ]
-    .map(|statement| once(&site, statement));
-    assert!(made[2] < changed[0] && changed.is_sorted(), "{changed:?}");
+    expected.extend([
+        created_database("hp_alice_blog"),
+        plain(&["ALTER USER 'hp_alice_app'@'localhost' IDENTIFIED BY 'an0ther pass';"]),
+        plain(&["GRANT ALL PRIVILEGES ON `hp\\_alice\\_blog`.* TO 'hp_alice_app'@'localhost';"]),
+        plain(&[
+            "GRANT SELECT ON `hp\\_alice\\_wp`.* TO 'hp_alice_app'@'localhost';",
+            "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_wp`.* FROM 'hp_alice_app'@'localhost';",
+        ]),
+    ]);
+    sent(&site, &expected).await;
 
     let foreign = harness
         .call(
@@ -230,15 +270,17 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
         .call(Who::A1, "hosting.database.delete", json!({ "ids": [blog] }))
         .await;
     assert_eq!(data(&deleted)["deleted"], json!(1));
-    let dropped = "DROP DATABASE IF EXISTS `hp_alice_blog`;";
-    ran(&site, dropped).await;
-    let gone = [
-        "GRANT SELECT ON `hp\\_alice\\_blog`.* TO 'hp_alice_app'@'localhost';",
-        "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_blog`.* FROM 'hp_alice_app'@'localhost';",
-        dropped,
-    ]
-    .map(|statement| once(&site, statement));
-    assert!(changed[3] < gone[0] && gone.is_sorted(), "{gone:?}");
+    expected.extend([
+        plain(&[
+            "GRANT SELECT ON `hp\\_alice\\_blog`.* TO 'hp_alice_app'@'localhost';",
+            "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_blog`.* FROM 'hp_alice_app'@'localhost';",
+        ]),
+        journaled(
+            "DROP DATABASE IF EXISTS `hp_alice_blog`;",
+            "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'hp_alice_blog';",
+        ),
+    ]);
+    sent(&site, &expected).await;
     harness.finish().await;
 }
 
@@ -305,10 +347,7 @@ async fn a_name_outside_the_account_prefix_is_refused() {
         .await;
     refused_name(&taken, "hosting.database.error.exists");
     state_of(&harness, "hosting_database", &theirs, "active").await;
-    once(
-        &site,
-        "CREATE DATABASE `hp_bob_wp` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
-    );
+    sent(&site, &[created_database("hp_bob_wp")]).await;
     let before = site.calls().len();
 
     let host = harness
@@ -375,14 +414,20 @@ async fn a_grant_reaches_no_database_of_another_account() {
     .await;
     state_of(&harness, "hosting_database_user", &login, "active").await;
 
-    let grant = statements(&site)
-        .into_iter()
-        .find(|line| line.starts_with("GRANT "))
-        .expect("the grant");
-    assert_eq!(
-        grant,
-        "GRANT ALL PRIVILEGES ON `hp\\_a\\_b\\_c`.* TO 'hp_a_b_x'@'localhost';"
-    );
+    let grant = "GRANT ALL PRIVILEGES ON `hp\\_a\\_b\\_c`.* TO 'hp_a_b_x'@'localhost';";
+    sent(
+        &site,
+        &[
+            created_database("hp_a_b_c"),
+            created_database("hp_aab_c"),
+            journaled(
+                "CREATE USER 'hp_a_b_x'@'localhost' IDENTIFIED BY 'long enough';",
+                "REPLACE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) VALUES ('user', 'hp_a_b_x', 'localhost', 'panel');",
+            ),
+            plain(&[grant]),
+        ],
+    )
+    .await;
     let scope = grant
         .split('`')
         .nth(1)
@@ -409,6 +454,7 @@ async fn deleting_the_account_drops_its_databases() {
         json!({ "name": "hp_alice_wp" }),
     )
     .await;
+    state_of(&harness, "hosting_database", &wp, "active").await;
     let app = created(
         &harness,
         Who::A1,

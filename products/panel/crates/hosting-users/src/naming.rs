@@ -83,6 +83,10 @@ impl HostNaming for Policy {
         }
         self.ask().await.unwrap_or_else(Naming::strict)
     }
+
+    async fn recheck(&self) {
+        self.refresh().await;
+    }
 }
 
 fn naming_of(policy: &HostPolicy) -> Naming {
@@ -189,6 +193,17 @@ mod tests {
         assert!(policy.naming().await.is_bare());
         let detached = Policy::default();
         assert_eq!(detached.naming().await, Naming::strict());
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_recheck_asks_the_agent_once_and_takes_the_mode_it_switched_to() {
+        let agent = Agent::answering(vec![bare(), strict()]);
+        let policy = policy(&agent);
+        assert!(policy.naming().await.is_bare());
+        HostNaming::recheck(&policy).await;
+        assert_eq!(agent.asked.load(Ordering::SeqCst), 2);
+        assert_eq!(policy.naming().await, Naming::strict());
+        assert_eq!(agent.asked.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]

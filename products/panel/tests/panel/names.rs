@@ -1,24 +1,23 @@
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
-use keel::types::ErrorCode;
+use keel::types::{ErrorCode, TaskState};
+use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Reply, Who, tokio};
 
 use crate::support::{
-    FIRST_UID, PHP, Site, composed, composed_bare, create, data, eventually, rows, seed_user,
-    state_becomes,
+    FIRST_UID, PATIENCE, PHP, Site, composed, composed_bare, composed_bare_as_self, create, data,
+    eventually, rows, seed_user, state_becomes,
 };
 
 const TAKEN: &str = "hosting.user.error.exists";
 const NO_OWNER: &str = "hosting.database.error.owner";
 const PASSWORD: &str = "long enough";
-
-fn as_root(site: &Site) -> bool {
-    fs::metadata(site.path("www")).expect("the www root").uid() == 0
-}
+const UNREADY: &str = "hosting.database.error.unready";
+const SETTLE: Duration = Duration::from_millis(500);
 
 fn refused(reply: &Reply, field: &str, key: &str) {
     let error = reply.error().expect("the call is refused");
@@ -49,45 +48,47 @@ fn creations(site: &Site) -> Vec<String> {
 #[tokio::test]
 async fn a_bare_user_carries_the_typed_name_and_a_home_named_after_it() {
     let site = Site::new();
-    let harness = composed_bare(&site).boot().await;
+    let (builder, uid) = composed_bare_as_self(&site);
+    let harness = builder.boot().await;
+    let name = "a".repeat(32);
     let reply = harness
-        .call(Who::A1, "hosting.user.create", json!({ "name": "alice" }))
+        .call(Who::A1, "hosting.user.create", json!({ "name": name }))
         .await;
-    assert_eq!(data(&reply)["name"], json!("alice"));
+    assert_eq!(data(&reply)["name"], json!(name));
     let id = data(&reply)["id"].as_str().expect("an id").to_owned();
-    let home = site.bare_home("alice");
-    let groupadd = format!("groupadd --gid {FIRST_UID} alice");
-    if as_root(&site) {
+    let home = site.bare_home(&name);
+    if let Some(uid) = uid {
         state_becomes(&harness, &id, "active").await;
+        assert!(home.is_dir());
         assert_eq!(
             rows(
                 &harness,
-                &format!("SELECT home FROM hosting_user WHERE id = '{id}'")
+                &format!("SELECT home || ' ' || uid || ' ' || on_host FROM hosting_user WHERE id = '{id}'")
             )
             .await,
-            [home.display().to_string()]
+            [format!("{} {uid} true", home.display())]
         );
         assert_eq!(
             site.calls(),
             [
-                groupadd,
+                format!("groupadd --gid {uid} {name}"),
                 format!(
-                    "useradd --uid {FIRST_UID} --gid {FIRST_UID} --shell /usr/sbin/nologin --home-dir {} --no-create-home alice",
+                    "useradd --uid {uid} --gid {uid} --shell /usr/sbin/nologin --home-dir {} --no-create-home {name}",
                     home.display()
                 ),
             ]
         );
     } else {
         state_becomes(&harness, &id, "error").await;
-        assert_eq!(site.calls(), [groupadd, "groupdel alice".to_owned()]);
+        assert_eq!(
+            site.calls(),
+            [
+                format!("groupadd --gid {FIRST_UID} {name}"),
+                format!("groupdel {name}")
+            ]
+        );
         assert!(!home.exists());
     }
-
-    let longest = "a".repeat(32);
-    let reply = harness
-        .call(Who::A1, "hosting.user.create", json!({ "name": longest }))
-        .await;
-    assert_eq!(data(&reply)["name"], json!(longest));
     let over = harness
         .call(
             Who::A1,
@@ -155,26 +156,47 @@ async fn a_name_the_host_holds_is_refused_with_its_reason_for_an_administrator_a
 }
 
 #[tokio::test]
-async fn an_account_the_host_already_holds_is_not_taken_by_a_new_bare_user() {
-    let site = Site::new();
-    let harness = composed_bare(&site).boot().await;
-    site.add_account("frank", FIRST_UID + 3, Path::new("/nonexistent"));
-    let before = site.passwd_line("frank");
-    site.hide_once("passwd", "frank");
+async fn an_account_the_host_already_holds_is_not_taken_by_a_new_user_in_either_mode() {
+    for (bare, name) in [(true, "frank"), (false, "hp_frank")] {
+        let site = Site::new();
+        let harness = if bare {
+            composed_bare(&site)
+        } else {
+            composed(&site)
+        }
+        .boot()
+        .await;
+        site.add_account(name, FIRST_UID + 3, Path::new("/nonexistent"));
+        let before = site.passwd_line(name);
+        if bare {
+            site.hide_once("passwd", name);
+        }
 
-    let id = create(&harness, Who::A1, "frank").await;
-    state_becomes(&harness, &id, "error").await;
-    assert_eq!(
-        rows(
-            &harness,
-            &format!("SELECT coalesce(error, '') || ' ' || coalesce(uid::text, 'none') || ' ' || coalesce(home, 'none') FROM hosting_user WHERE id = '{id}'")
-        )
-        .await,
-        [format!("{TAKEN} none none")]
-    );
-    assert_eq!(site.passwd_line("frank"), before);
-    assert!(creations(&site).is_empty(), "{:?}", site.calls());
-    harness.finish().await;
+        let id = create(&harness, Who::A1, "frank").await;
+        state_becomes(&harness, &id, "error").await;
+        assert_eq!(
+            rows(
+                &harness,
+                &format!("SELECT coalesce(error, '') || ' ' || coalesce(uid::text, 'none') || ' ' || coalesce(home, 'none') || ' ' || coalesce(on_host::text, 'unknown') FROM hosting_user WHERE id = '{id}'")
+            )
+            .await,
+            [format!("{TAKEN} none none false")],
+            "bare {bare}"
+        );
+        let deleted = harness
+            .call(Who::A1, "hosting.user.delete", json!({ "ids": [id] }))
+            .await;
+        assert_eq!(data(&deleted)["deleted"], json!(1));
+        assert_eq!(site.passwd_line(name), before);
+        assert!(
+            site.calls()
+                .iter()
+                .all(|call| !call.starts_with("user") && !call.starts_with("group")),
+            "bare {bare}: {:?}",
+            site.calls()
+        );
+        harness.finish().await;
+    }
 }
 
 #[tokio::test]
@@ -460,6 +482,436 @@ async fn an_old_prefixed_user_keeps_working_under_bare_names_and_its_site_runs_i
     assert!(
         home.is_dir(),
         "the home stays when the agent may not remove it"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_database_left_behind_by_one_client_gives_another_no_right_and_survives_the_refused_row()
+{
+    let site = Site::new();
+    let harness = composed_bare(&site).boot().await;
+    let (a1, a2) = (
+        harness.fixtures().accounts.a1,
+        harness.fixtures().accounts.a2,
+    );
+    seed_user(&harness, &site, a1, "shop", FIRST_UID, "shop").await;
+    let bob = seed_user(&harness, &site, a2, "bob", FIRST_UID + 1, "bob").await;
+    let left = made(
+        &harness,
+        Who::A1,
+        "hosting.database.create",
+        json!({ "name": "orphan", "owner": "shop" }),
+    )
+    .await;
+    state_of(&harness, "hosting_database", &left, "active").await;
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM hosting_database WHERE id = $1",
+            [left.as_str().into()],
+        ))
+        .await
+        .expect("the row goes while the drop never reaches the server");
+
+    site.refuse_mariadb_once("ERROR 1644 (KA002) at line 7: the database orphan exists");
+    let refused_row = made(
+        &harness,
+        Who::A2,
+        "hosting.database.create",
+        json!({ "name": "orphan", "owner": bob }),
+    )
+    .await;
+    state_of(&harness, "hosting_database", &refused_row, "error").await;
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT error || ' ' || coalesce(on_host::text, 'unknown') FROM hosting_database WHERE id = '{refused_row}'")
+        )
+        .await,
+        ["hosting.database.error.exists false"]
+    );
+    let grant = harness
+        .call(
+            Who::A2,
+            "hosting.database.user.create",
+            json!({ "name": "lg", "owner": bob, "password": PASSWORD, "databases": [refused_row] }),
+        )
+        .await;
+    refused(&grant, "databases", UNREADY);
+    let login = made(
+        &harness,
+        Who::A2,
+        "hosting.database.user.create",
+        json!({ "name": "lg", "owner": bob, "password": PASSWORD }),
+    )
+    .await;
+    state_of(&harness, "hosting_database_user", &login, "active").await;
+    let edit = harness
+        .call(
+            Who::A2,
+            "hosting.database.user.edit",
+            json!({ "id": login, "databases": [refused_row] }),
+        )
+        .await;
+    refused(&edit, "databases", UNREADY);
+    let deleted = harness
+        .call(
+            Who::A2,
+            "hosting.database.delete",
+            json!({ "ids": [refused_row] }),
+        )
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    let after = made(
+        &harness,
+        Who::A2,
+        "hosting.database.create",
+        json!({ "name": "after", "owner": bob }),
+    )
+    .await;
+    state_of(&harness, "hosting_database", &after, "active").await;
+    let reached: Vec<String> = site
+        .calls()
+        .into_iter()
+        .filter(|line| line.contains("`orphan`") && !line.starts_with("CREATE DATABASE"))
+        .filter(|line| line.starts_with("GRANT ") || line.starts_with("DROP "))
+        .collect();
+    assert!(reached.is_empty(), "{reached:#?}");
+    harness.finish().await;
+}
+
+async fn seed_unmade(
+    harness: &Harness,
+    account: Id,
+    owner: &str,
+    (state, on_host): (&str, Option<bool>),
+) -> [String; 3] {
+    let ids = [(); 3].map(|()| Id::generate().to_string());
+    let account = account.to_string();
+    for (sql, id, owner) in [
+        (
+            "INSERT INTO hosting_user (id, account_id, name, shell, state, on_host, created_at, updated_at) VALUES ($1, $2, 'hp_ghost', false, $3, $4, now(), now())",
+            &ids[0],
+            None,
+        ),
+        (
+            "INSERT INTO hosting_database (id, account_id, user_id, name, state, on_host, created_at, updated_at) VALUES ($1, $2, $5, 'hp_ghost_db', $3, $4, now(), now())",
+            &ids[1],
+            Some(owner),
+        ),
+        (
+            "INSERT INTO hosting_database_user (id, account_id, user_id, name, state, on_host, created_at, updated_at) VALUES ($1, $2, $5, 'hp_ghost_lg', $3, $4, now(), now())",
+            &ids[2],
+            Some(owner),
+        ),
+    ] {
+        let mut values = vec![
+            id.as_str().into(),
+            account.as_str().into(),
+            state.into(),
+            on_host.into(),
+        ];
+        values.extend(owner.map(Into::into));
+        harness
+            .db()
+            .execute(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                sql,
+                values,
+            ))
+            .await
+            .expect("a row the agent did not make");
+    }
+    ids
+}
+
+async fn account_task(harness: &Harness, verb: &str, account: Id) {
+    let reply = harness
+        .call(
+            Who::Reseller,
+            &format!("keel.account.{verb}"),
+            json!({ "id": account }),
+        )
+        .await;
+    let Some(task) = data(&reply)["task"]["id"].as_str() else {
+        assert_eq!(data(&reply)["changed"], json!(true), "{verb}");
+        return;
+    };
+    let task: Id = task.parse().expect("a ulid");
+    let drain = harness
+        .registry()
+        .services()
+        .get::<Drain>()
+        .expect("the tasks module provides the drain");
+    let state = tokio::time::timeout(PATIENCE, drain.wait(task))
+        .await
+        .expect("the job ends in time")
+        .expect("the state is read");
+    assert_eq!(state, TaskState::Done, "{verb}");
+}
+
+#[tokio::test]
+async fn a_row_the_host_refused_or_left_pending_sends_nothing_to_the_agent_in_either_mode() {
+    for (bare, unmade) in [
+        (false, ("error", Some(false))),
+        (true, ("error", Some(false))),
+        (false, ("pending", None)),
+        (true, ("pending", None)),
+    ] {
+        let site = Site::new();
+        let builder = if bare {
+            composed_bare(&site)
+        } else {
+            composed(&site)
+        };
+        let harness = builder.boot().await;
+        let a2 = harness.fixtures().accounts.a2;
+        let keep = seed_user(
+            &harness,
+            &site,
+            a2,
+            "hp_keep",
+            FIRST_UID + 1,
+            "keel-panel-keep",
+        )
+        .await;
+        site.add_account("hp_ghost", FIRST_UID + 2, Path::new("/nonexistent"));
+        let [ghost, ghost_db, ghost_lg] = seed_unmade(&harness, a2, &keep, unmade).await;
+
+        let refusals = [
+            (
+                "hosting.database.user.create",
+                json!({ "name": "hp_keep_x", "owner": keep, "password": PASSWORD, "databases": [ghost_db] }),
+                "databases",
+                UNREADY,
+            ),
+            (
+                "hosting.database.create",
+                json!({ "name": "hp_ghost_new", "owner": ghost }),
+                "owner",
+                "hosting.database.error.owner_unready",
+            ),
+            (
+                "hosting.site.create",
+                json!({ "user": ghost, "domain": "ghost.example.org" }),
+                "user",
+                "hosting.site.error.user_pending",
+            ),
+            (
+                "hosting.file.list",
+                json!({ "user": ghost }),
+                "user",
+                "hosting.file.error.homeless",
+            ),
+        ];
+        for (function, params, field, key) in refusals {
+            let reply = harness.call(Who::A2, function, params).await;
+            refused(&reply, field, key);
+        }
+        data(
+            &harness
+                .call(
+                    Who::A2,
+                    "hosting.user.edit",
+                    json!({ "id": ghost, "shell": true }),
+                )
+                .await,
+        );
+        for (function, id) in [
+            ("hosting.database.user.delete", &ghost_lg),
+            ("hosting.database.delete", &ghost_db),
+            ("hosting.user.delete", &ghost),
+        ] {
+            let reply = harness
+                .call(Who::A2, function, json!({ "ids": [id] }))
+                .await;
+            assert_eq!(data(&reply)["deleted"], json!(1), "{function}");
+        }
+
+        seed_unmade(&harness, a2, &keep, unmade).await;
+        for verb in ["suspend", "resume", "delete"] {
+            account_task(&harness, verb, a2).await;
+        }
+        eventually("the usable user of the account is removed", async || {
+            site.passwd_line("hp_keep").is_none()
+        })
+        .await;
+        assert!(
+            rows(&harness, "SELECT name FROM hosting_user UNION ALL SELECT name FROM hosting_database UNION ALL SELECT name FROM hosting_database_user")
+                .await
+                .is_empty()
+        );
+        let reached: Vec<String> = site
+            .calls()
+            .into_iter()
+            .filter(|line| line.contains("hp_ghost"))
+            .collect();
+        assert!(reached.is_empty(), "bare {bare} {unmade:?}: {reached:#?}");
+        assert!(site.passwd_line("hp_ghost").is_some());
+        harness.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn a_failure_of_the_agent_reaches_an_administrator_alone_and_a_row_keeps_only_a_key() {
+    let site = Site::new();
+    let harness = composed_bare(&site).boot().await;
+    site.break_check("getent", true);
+    for who in [Who::Reseller, Who::A1] {
+        let reply = harness
+            .call(who, "hosting.user.create", json!({ "name": "gina" }))
+            .await;
+        let error = reply.error().expect("the check fails");
+        assert_eq!(error.key, "keel.error.unavailable", "{error:?}");
+        assert!(
+            error.params.is_empty() && error.fields.is_empty(),
+            "{error:?}"
+        );
+    }
+    let admin = harness
+        .call(Who::Admin, "hosting.user.create", json!({ "name": "gina" }))
+        .await;
+    let error = admin.error().expect("the check fails");
+    assert!(error.key.starts_with("host.error."), "{error:?}");
+    assert!(error.params.contains_key("detail"), "{error:?}");
+    assert_eq!(
+        rows(&harness, "SELECT count(*)::text FROM hosting_user").await,
+        ["0"]
+    );
+    harness.finish().await;
+
+    let site = Site::new();
+    let harness = composed(&site).boot().await;
+    site.break_check("getent", true);
+    let id = create(&harness, Who::A1, "gina").await;
+    state_becomes(&harness, &id, "error").await;
+    let stored = rows(
+        &harness,
+        &format!("SELECT error || ' ' || coalesce(on_host::text, 'unknown') FROM hosting_user WHERE id = '{id}'"),
+    )
+    .await;
+    let (key, on_host) = stored[0].split_once(' ').expect("an error and a state");
+    assert!(
+        key.starts_with("host.error.") && !key.contains('/'),
+        "{stored:?}"
+    );
+    assert_eq!(on_host, "unknown");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_row_deleted_while_the_agent_makes_it_is_undone_only_when_the_agent_made_it() {
+    let site = Site::new();
+    let harness = composed(&site).boot().await;
+    let a1 = harness.fixtures().accounts.a1;
+    let keep = seed_user(
+        &harness,
+        &site,
+        a1,
+        "hp_keep",
+        FIRST_UID + 1,
+        "keel-panel-keep",
+    )
+    .await;
+    site.add_account("hp_left", FIRST_UID + 2, Path::new("/nonexistent"));
+    let taken = |name: &str| format!("ERROR 1644 (KA002) at line 7: {name} exists");
+    let cases = [
+        (
+            "getent",
+            None,
+            "hosting.user",
+            json!({ "name": "left" }),
+            "hp_left",
+            None,
+        ),
+        (
+            "getent",
+            None,
+            "hosting.user",
+            json!({ "name": "made" }),
+            "hp_made",
+            Some("userdel"),
+        ),
+        (
+            "mariadb",
+            Some(taken("hp_keep_dbleft")),
+            "hosting.database",
+            json!({ "name": "hp_keep_dbleft", "owner": keep }),
+            "hp_keep_dbleft",
+            None,
+        ),
+        (
+            "mariadb",
+            None,
+            "hosting.database",
+            json!({ "name": "hp_keep_dbmade", "owner": keep }),
+            "hp_keep_dbmade",
+            Some("DROP DATABASE IF EXISTS `hp_keep_dbmade`;"),
+        ),
+        (
+            "mariadb",
+            Some(taken("hp_keep_lgleft")),
+            "hosting.database.user",
+            json!({ "name": "hp_keep_lgleft", "owner": keep, "password": PASSWORD }),
+            "hp_keep_lgleft",
+            None,
+        ),
+        (
+            "mariadb",
+            None,
+            "hosting.database.user",
+            json!({ "name": "hp_keep_lgmade", "owner": keep, "password": PASSWORD }),
+            "hp_keep_lgmade",
+            Some("DROP USER IF EXISTS 'hp_keep_lgmade'@'localhost';"),
+        ),
+    ];
+    for (tool, refusal, functions, params, name, undone) in cases {
+        site.hold(tool);
+        if let Some(answer) = &refusal {
+            site.refuse_mariadb_once(answer);
+        }
+        let id = made(&harness, Who::A1, &format!("{functions}.create"), params).await;
+        eventually(&format!("the agent holds {name}"), async || site.held(tool)).await;
+        let deleted = harness
+            .call(
+                Who::A1,
+                &format!("{functions}.delete"),
+                json!({ "ids": [id] }),
+            )
+            .await;
+        assert_eq!(data(&deleted)["deleted"], json!(1), "{name}");
+        site.release(tool);
+        eventually(&format!("the agent answers for {name}"), async || {
+            !site.held(tool)
+        })
+        .await;
+        let dropped = |site: &Site| {
+            site.calls().into_iter().any(|line| {
+                (line.starts_with("userdel") || line.starts_with("DROP ")) && line.contains(name)
+            })
+        };
+        match undone {
+            Some(line) => {
+                eventually(&format!("{name} is undone"), async || {
+                    site.calls()
+                        .iter()
+                        .any(|call| call.starts_with(line) && call.contains(name))
+                })
+                .await;
+            }
+            None => {
+                tokio::time::sleep(SETTLE).await;
+                assert!(!dropped(&site), "{name}: {:#?}", site.calls());
+            }
+        }
+    }
+    assert!(site.passwd_line("hp_left").is_some());
+    assert!(site.passwd_line("hp_made").is_none());
+    assert_eq!(
+        rows(&harness, "SELECT name FROM hosting_user ORDER BY name").await,
+        ["hp_keep"]
     );
     harness.finish().await;
 }

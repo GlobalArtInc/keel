@@ -1042,7 +1042,8 @@ limits and i18n keys all carry its prefix, an underscore of the id reading as a 
 names; the crate names stay those of the plan. Every function that owns rows is owned by
 account, every change to the host runs after commit or in a task through `keel-host`
 ([06-host.md](06-host.md)), and a row carries `state` (`pending`, `active`, `error`) with the
-tool's output when the host refused it.
+tool's output when the host refused it; the rows of `hosting-users` and `hosting-db` keep a key in
+its place and `on_host`, whether the agent made the thing ([06-host.md](06-host.md)).
 
 | Crate | Module | Feature | What it keeps |
 |-------|--------|---------|---------------|

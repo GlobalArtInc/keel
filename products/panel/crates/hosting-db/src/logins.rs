@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set,
 };
 
 use crate::databases::{Batch, Deleted, MANAGE, OPTIONS, READ, USERS};
@@ -17,6 +18,7 @@ const EDIT: &str = "hosting.database.user.edit";
 const DELETE: &str = "hosting.database.user.delete";
 const EXISTS: &str = "hosting.database.error.user_exists";
 const FOREIGN: &str = "hosting.database.error.foreign";
+const UNREADY: &str = "hosting.database.error.unready";
 const PASSWORD_MIN: u32 = 8;
 const PASSWORD_MAX: u32 = 128;
 
@@ -166,6 +168,7 @@ pub(crate) fn create() -> FunctionDef {
                 name: Set(params.name.clone()),
                 state: Set(login::STATE_PENDING.to_owned()),
                 error: Set(None),
+                on_host: Set(None),
                 created_at: Set(now),
                 updated_at: Set(now),
             }
@@ -255,8 +258,7 @@ pub(crate) fn delete() -> FunctionDef {
         .owned::<login::Entity>()
         .handler(|call: Call<Batch>| async move {
             let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
-            let names = drop_rows(call.tx()?, login::Column::Id.is_in(ids)).await?;
-            let deleted = u64::try_from(names.len()).unwrap_or(u64::MAX);
+            let (deleted, names) = drop_rows(call.tx()?, login::Column::Id.is_in(ids)).await?;
             drop_after_commit(&call, names)?;
             Ok(Deleted { deleted })
         })
@@ -265,18 +267,26 @@ pub(crate) fn delete() -> FunctionDef {
 pub(crate) async fn drop_rows<C: ConnectionTrait>(
     db: &C,
     filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,
-) -> Result<Vec<String>> {
+) -> Result<(u64, Vec<String>)> {
     let condition = filter.into_condition();
     let rows = login::Entity::find()
         .filter(condition.clone())
         .order_by_asc(login::Column::Name)
+        .lock_exclusive()
         .all(db)
         .await?;
-    login::Entity::delete_many()
+    let deleted = login::Entity::delete_many()
         .filter(condition)
         .exec(db)
-        .await?;
-    Ok(rows.into_iter().map(|row| row.name).collect())
+        .await?
+        .rows_affected;
+    Ok((
+        deleted,
+        rows.into_iter()
+            .filter(login::sends_drop)
+            .map(|row| row.name)
+            .collect(),
+    ))
 }
 
 pub(crate) fn drop_after_commit<P>(call: &Call<P>, names: Vec<String>) -> Result<()> {
@@ -303,11 +313,15 @@ async fn own_databases<C: ConnectionTrait>(
         .order_by_asc(database::Column::Name)
         .all(db)
         .await?;
-    if rows.len() == ids.len() {
-        Ok(rows.into_iter().map(|row| (row.id, row.name)).collect())
-    } else {
-        Err(KeelError::validation(FOREIGN).field("databases"))
+    if rows.len() != ids.len() {
+        return Err(KeelError::validation(FOREIGN).field("databases"));
     }
+    if let Some(row) = rows.iter().find(|row| !database::usable(row)) {
+        return Err(KeelError::validation(UNREADY)
+            .field("databases")
+            .param("name", row.name.as_str()));
+    }
+    Ok(rows.into_iter().map(|row| (row.id, row.name)).collect())
 }
 
 async fn grant_rows<C: ConnectionTrait>(

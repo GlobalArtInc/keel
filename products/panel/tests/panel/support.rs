@@ -18,8 +18,9 @@ pub(crate) const PHP: &str = "8.4";
 pub(crate) const OLDER_PHP: &str = "8.3";
 const BARE: &str = ", names: bare, home_roots: [www], home_group: www-data";
 const WEB_GID: u32 = 33;
+const BARE_UID_FLOOR: u32 = 1000;
 
-const GETENT: &str = "db=$1; shift\n[ \"${1:-}\" = -- ] && shift\ncase $db in passwd) file=ROOT/passwd;; group) file=ROOT/group;; *) exit 1;; esac\nif [ $# -eq 0 ]; then cat \"$file\"; exit 0; fi\nif [ -f \"ROOT/hide-$db-$1\" ]; then rm \"ROOT/hide-$db-$1\"; exit 2; fi\nline=$(awk -F: -v k=\"$1\" '$1 == k || $3 == k' \"$file\")\n[ -n \"$line\" ] || exit 2\nprintf '%s\\n' \"$line\"\n";
+const GETENT: &str = "if [ -f ROOT/hold-getent ]; then : > ROOT/held-getent; while [ -f ROOT/hold-getent ]; do sleep 0.05; done; rm -f ROOT/held-getent; fi\nif [ -f ROOT/getent.broken ]; then echo \"getent: ROOT/passwd is unreadable\" >&2; exit 3; fi\ndb=$1; shift\n[ \"${1:-}\" = -- ] && shift\ncase $db in passwd) file=ROOT/passwd;; group) file=ROOT/group;; *) exit 1;; esac\nif [ $# -eq 0 ]; then cat \"$file\"; exit 0; fi\nif [ -f \"ROOT/hide-$db-$1\" ]; then rm \"ROOT/hide-$db-$1\"; exit 2; fi\nline=$(awk -F: -v k=\"$1\" '$1 == k || $3 == k' \"$file\")\n[ -n \"$line\" ] || exit 2\nprintf '%s\\n' \"$line\"\n";
 const USERADD: &str = "echo \"useradd $*\" >> LOG\nuid=; gid=; shell=; home=\nwhile [ $# -gt 1 ]; do\n  case $1 in\n    --uid) uid=$2; shift 2;;\n    --gid) gid=$2; shift 2;;\n    --shell) shell=$2; shift 2;;\n    --home-dir) home=$2; shift 2;;\n    --create-home) mkdir -p \"$home\"; shift;;\n    --no-create-home) shift;;\n    *) echo \"useradd: unexpected $1\" >&2; exit 3;;\n  esac\ndone\nprintf '%s:x:%s:%s::%s:%s\\n' \"$1\" \"$uid\" \"$gid\" \"$home\" \"$shell\" >> ROOT/passwd\n";
 const USERDEL: &str = "echo \"userdel $*\" >> LOG\nfor last; do :; done\nhome=$(awk -F: -v k=\"$last\" '$1 == k {print $6}' ROOT/passwd)\nif [ \"$1\" = --remove ] && [ -n \"$home\" ]; then rm -rf \"$home\"; fi\nawk -F: -v k=\"$last\" '$1 != k' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd\n";
 const GROUPADD: &str =
@@ -49,7 +50,7 @@ case $1 in
 esac
 exit 0
 "#;
-const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\n";
+const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\nif [ -f ROOT/hold-mariadb ]; then : > ROOT/held-mariadb; while [ -f ROOT/hold-mariadb ]; do sleep 0.05; done; rm -f ROOT/held-mariadb; fi\nif [ -f ROOT/mariadb-refusal ]; then cat ROOT/mariadb-refusal >&2; rm ROOT/mariadb-refusal; exit 1; fi\n";
 const MARIADB_DUMP: &str = "echo \"mariadb-dump $*\" >> LOG\nfor last; do :; done\nprintf -- '-- dump of %s\\n' \"$last\"\n";
 const TAR: &str = "echo \"tar $*\" >> LOG\nprintf 'the maildirs of the test\\n'\n";
 const KEEL: &str = r#"echo "keel $*" >> LOG
@@ -233,6 +234,23 @@ impl Site {
             .expect("the marker of a hidden entry");
     }
 
+    pub(crate) fn hold(&self, tool: &str) {
+        fs::write(self.path(&format!("hold-{tool}")), "").expect("the hold of a stub");
+    }
+
+    pub(crate) fn release(&self, tool: &str) {
+        fs::remove_file(self.path(&format!("hold-{tool}"))).expect("the hold of a stub goes");
+    }
+
+    pub(crate) fn held(&self, tool: &str) -> bool {
+        self.path(&format!("held-{tool}")).exists()
+    }
+
+    pub(crate) fn refuse_mariadb_once(&self, answer: &str) {
+        fs::write(self.path("mariadb-refusal"), format!("{answer}\n"))
+            .expect("the refusal of the next mariadb call");
+    }
+
     pub(crate) fn passwd_line(&self, user: &str) -> Option<String> {
         fs::read_to_string(self.path("passwd"))
             .unwrap_or_default()
@@ -320,7 +338,41 @@ pub(crate) fn composed_bare(site: &Site) -> Builder {
     composed_with(site, BARE)
 }
 
+pub(crate) fn composed_bare_as_self(site: &Site) -> (Builder, Option<u32>) {
+    let uid = ids("-u")[0];
+    if uid == 0 {
+        return (composed_bare(site), Some(FIRST_UID));
+    }
+    if uid < BARE_UID_FLOOR {
+        return (composed_bare(site), None);
+    }
+    let web = ids("-G")
+        .into_iter()
+        .find(|gid| *gid != uid)
+        .expect("the test process belongs to a group other than its uid, and the web group of the homes takes it");
+    append(&site.path("group"), &format!("www-data:x:{web}:\n"));
+    let policy = site.policy(BARE).replace(
+        &format!("uid_range: {{ from: {FIRST_UID}, to: {LAST_UID} }}"),
+        &format!("uid_range: {{ from: {uid}, to: {uid} }}"),
+    );
+    (composed_with_policy(site, &policy), Some(uid))
+}
+
+fn ids(flag: &str) -> Vec<u32> {
+    let output = Command::new("id").arg(flag).output().expect("id runs");
+    assert!(output.status.success(), "id {flag} fails");
+    String::from_utf8(output.stdout)
+        .expect("id answers in text")
+        .split_whitespace()
+        .map(|id| id.parse().expect("a numeric id"))
+        .collect()
+}
+
 fn composed_with(site: &Site, panel: &str) -> Builder {
+    composed_with_policy(site, &site.policy(panel))
+}
+
+fn composed_with_policy(site: &Site, policy: &str) -> Builder {
     Harness::new()
         .product(&keel_panel::MANIFEST)
         .module(&keel_system::tasks::MODULE)
@@ -332,7 +384,7 @@ fn composed_with(site: &Site, panel: &str) -> Builder {
             "hosting",
             json!({ "transfer_dir": site.path("transfer").display().to_string() }),
         )
-        .agent(&site.policy(panel))
+        .agent(policy)
 }
 
 pub(crate) fn data(reply: &Reply) -> &Value {

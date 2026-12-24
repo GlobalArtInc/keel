@@ -28,6 +28,7 @@ const ON_HOST: &str = "hosting.user.error.host";
 const RESERVED: &str = "hosting.user.error.reserved";
 const HOME_TAKEN: &str = "hosting.user.error.home";
 const REFUSED: &str = "hosting.user.error.refused";
+const UNAVAILABLE: &str = "keel.error.unavailable";
 const NAME: &str = r"^[a-z][a-z0-9_-]{0,31}$";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -168,6 +169,7 @@ pub(crate) fn create() -> FunctionDef {
                 shell: Set(params.shell),
                 state: Set(user::STATE_PENDING.to_owned()),
                 error: Set(None),
+                on_host: Set(None),
                 created_at: Set(now),
                 updated_at: Set(now),
             }
@@ -202,7 +204,7 @@ pub(crate) fn edit() -> FunctionDef {
             }
             .update(tx)
             .await?;
-            if current.shell != row.shell && current.uid.is_some() {
+            if current.shell != row.shell && user::usable(&current) {
                 let effects = Effects::of(&call)?;
                 let name = row.name.clone();
                 let shell = row.shell;
@@ -224,8 +226,7 @@ pub(crate) fn delete() -> FunctionDef {
         .handler(|call: Call<Batch>| async move {
             let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
             let tx = call.tx()?;
-            let names = drop_rows(tx, user::Column::Id.is_in(ids)).await?;
-            let deleted = u64::try_from(names.len()).unwrap_or(u64::MAX);
+            let (deleted, names) = drop_rows(tx, user::Column::Id.is_in(ids)).await?;
             remove_after_commit(&call, names)?;
             Ok(Deleted { deleted })
         })
@@ -271,17 +272,25 @@ pub(crate) fn options() -> FunctionDef {
 pub(crate) async fn drop_rows<C: ConnectionTrait>(
     db: &C,
     filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,
-) -> Result<Vec<String>> {
+) -> Result<(u64, Vec<String>)> {
     let condition = filter.into_condition();
     let rows = user::Entity::find()
         .filter(condition.clone())
+        .lock_exclusive()
         .all(db)
         .await?;
-    user::Entity::delete_many()
+    let deleted = user::Entity::delete_many()
         .filter(condition)
         .exec(db)
-        .await?;
-    Ok(rows.into_iter().map(|row| row.name).collect())
+        .await?
+        .rows_affected;
+    Ok((
+        deleted,
+        rows.into_iter()
+            .filter(user::sends_drop)
+            .map(|row| row.name)
+            .collect(),
+    ))
 }
 
 pub(crate) fn remove_after_commit<P>(call: &Call<P>, names: Vec<String>) -> Result<()> {
@@ -323,11 +332,27 @@ pub(crate) async fn check_name(call: Call<Value>, policy: Arc<Policy>) -> Result
     };
     let name = system_name(&naming, typed)?;
     let host = call.require::<dyn HostExecutor>()?;
-    let check = host
+    let asked = host
         .on(Origin::new(PRODUCT, call.principal(), call.request_id()))
         .users()
         .check(&name)
-        .await?;
+        .await;
+    let check = match asked {
+        Ok(check) => check,
+        Err(error) => {
+            tracing::warn!(
+                user = name.as_str(),
+                error = error.key(),
+                detail = ?error.params().get("detail"),
+                "the host agent did not check the name of a new hosting user"
+            );
+            return Err(if call.principal().level >= Level::Admin {
+                error
+            } else {
+                KeelError::unavailable(UNAVAILABLE)
+            });
+        }
+    };
     match refusal(&check) {
         None => Ok(Before::Proceed),
         Some(reason) => {

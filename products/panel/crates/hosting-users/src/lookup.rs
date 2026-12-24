@@ -41,6 +41,7 @@ impl HostingUsers for Lookup {
 }
 
 fn hosting_user(row: user::Model) -> Result<HostingUser> {
+    let usable = user::usable(&row);
     let id = row
         .id
         .parse()
@@ -52,6 +53,6 @@ fn hosting_user(row: user::Model) -> Result<HostingUser> {
         id,
         account,
         name: row.name,
-        home: row.home.filter(|_| row.uid.is_some()),
+        home: row.home.filter(|_| usable),
     })
 }

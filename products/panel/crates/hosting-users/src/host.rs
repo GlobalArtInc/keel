@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, UpdateMany};
 use keel::sdk::tokio;
 use keel_host::api::{Dest, HostExecutor, Origin, Removed};
 
@@ -15,6 +15,8 @@ const HOME_PREFIX: &str = "keel-panel-";
 const LOGIN_SHELL: &str = "/bin/bash";
 const NO_LOGIN: &str = "/usr/sbin/nologin";
 const ERROR_EXEC_FAILED: &str = "host.error.exec_failed";
+const HOST_EXISTS: &str = "host.error.exists";
+const HOST_POLICY: &str = "host.error.policy";
 const DELETE_ATTEMPTS: usize = 6;
 const DELETE_PAUSE: Duration = Duration::from_secs(2);
 pub(crate) const EXISTS: &str = "hosting.user.error.exists";
@@ -55,40 +57,55 @@ impl Effects {
             .filter(user::Column::Id.eq(id))
             .filter(user::Column::State.eq(user::STATE_PENDING));
         match made {
-            Ok(created) if !created.created && naming.is_bare() => {
+            Ok(created) if created.created => {
+                let updated = update
+                    .col_expr(user::Column::State, Expr::value(user::STATE_ACTIVE))
+                    .col_expr(user::Column::Uid, Expr::value(i64::from(created.item.uid)))
+                    .col_expr(user::Column::Home, Expr::value(created.item.home))
+                    .col_expr(user::Column::Error, Expr::value(Option::<String>::None))
+                    .col_expr(user::Column::OnHost, Expr::value(Some(true)))
+                    .exec(db)
+                    .await?
+                    .rows_affected;
+                if updated == 0 {
+                    tracing::warn!(
+                        user = row.name.as_str(),
+                        "the hosting user was deleted while the host agent made its account; the account is removed again"
+                    );
+                    self.remove(ctx, std::slice::from_ref(&row.name)).await?;
+                }
+                Ok(())
+            }
+            Ok(created) => {
                 tracing::warn!(
                     user = row.name.as_str(),
                     uid = created.item.uid,
                     home = created.item.home.as_str(),
                     "the host already holds an account of that name; the new hosting user does not take it"
                 );
-                let error = KeelError::conflict(EXISTS)
-                    .field("name")
-                    .param("name", row.name.as_str());
-                update
-                    .col_expr(user::Column::State, Expr::value(user::STATE_ERROR))
-                    .col_expr(user::Column::Error, Expr::value(EXISTS))
-                    .exec(db)
-                    .await?;
-                Err(error)
-            }
-            Ok(created) => {
-                update
-                    .col_expr(user::Column::State, Expr::value(user::STATE_ACTIVE))
-                    .col_expr(user::Column::Uid, Expr::value(i64::from(created.item.uid)))
-                    .col_expr(user::Column::Home, Expr::value(created.item.home))
-                    .col_expr(user::Column::Error, Expr::value(Option::<String>::None))
-                    .exec(db)
-                    .await?;
-                Ok(())
+                failed(update, EXISTS, Some(false)).exec(db).await?;
+                Err(taken(&row.name))
             }
             Err(error) => {
-                update
-                    .col_expr(user::Column::State, Expr::value(user::STATE_ERROR))
-                    .col_expr(user::Column::Error, Expr::value(detail(&error)))
-                    .exec(db)
-                    .await?;
-                Err(error)
+                if error.key() == HOST_POLICY {
+                    self.naming.recheck().await;
+                }
+                let Some(key) = refused_as(error.key(), naming.is_bare()) else {
+                    failed(update, error.key(), None).exec(db).await?;
+                    return Err(error);
+                };
+                tracing::warn!(
+                    user = row.name.as_str(),
+                    error = error.key(),
+                    detail = ?error.params().get("detail"),
+                    "the host agent refused the account of a new hosting user"
+                );
+                failed(update, key, Some(false)).exec(db).await?;
+                Err(if key == EXISTS {
+                    taken(&row.name)
+                } else {
+                    error
+                })
             }
         }
     }
@@ -192,12 +209,30 @@ fn origin(ctx: &AfterContext) -> Origin {
     Origin::new(PRODUCT, ctx.principal(), ctx.request_id())
 }
 
-fn detail(error: &KeelError) -> String {
-    error
-        .params()
-        .get("detail")
-        .and_then(Value::as_str)
-        .map_or_else(|| error.key().to_owned(), str::to_owned)
+fn failed(
+    update: UpdateMany<user::Entity>,
+    key: &str,
+    on_host: Option<bool>,
+) -> UpdateMany<user::Entity> {
+    update
+        .col_expr(user::Column::State, Expr::value(user::STATE_ERROR))
+        .col_expr(user::Column::Error, Expr::value(key))
+        .col_expr(user::Column::OnHost, Expr::value(on_host))
+}
+
+fn refused_as(key: &str, bare: bool) -> Option<&'static str> {
+    match key {
+        HOST_EXISTS => Some(EXISTS),
+        HOST_POLICY if bare => Some(EXISTS),
+        HOST_POLICY => Some(HOST_POLICY),
+        _ => None,
+    }
+}
+
+fn taken(name: &str) -> KeelError {
+    KeelError::conflict(EXISTS)
+        .field("name")
+        .param("name", name)
 }
 
 #[cfg(test)]
@@ -249,6 +284,22 @@ mod tests {
             home_of(&strict, "hp_test"),
             Dest::new("www", "keel-panel-test")
         );
+    }
+
+    #[test]
+    fn only_exists_and_policy_are_refusals_and_a_strict_policy_refusal_keeps_its_key() {
+        assert_eq!(refused_as(HOST_EXISTS, false), Some(EXISTS));
+        assert_eq!(refused_as(HOST_EXISTS, true), Some(EXISTS));
+        assert_eq!(refused_as(HOST_POLICY, true), Some(EXISTS));
+        assert_eq!(refused_as(HOST_POLICY, false), Some(HOST_POLICY));
+        for key in [
+            ERROR_EXEC_FAILED,
+            "host.error.timeout",
+            "host.error.unreachable",
+        ] {
+            assert_eq!(refused_as(key, true), None, "{key}");
+            assert_eq!(refused_as(key, false), None, "{key}");
+        }
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]

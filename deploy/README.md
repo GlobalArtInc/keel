@@ -421,6 +421,16 @@ The users, homes, FTP logins and databases made before keep their names and path
 panel's own row, and the agent takes the databases and logins under the old prefix into its
 journal once. Nothing is renamed or moved.
 
+Going back to strict means removing `names: bare`, `home_roots` and `home_group` from the
+`panel` section and restarting the privileged unit. Within the hour, or sooner when the agent
+refuses a new name on policy grounds, the panel names new users `hp_<name>` again. The users,
+FTP logins, databases and database users made with bare names stay on the host and keep running,
+but the panel stops managing them until the key comes back, because a strict section acts only on
+names under `user_prefix`. For `alice`, suspending, resuming, a change of shell, the file manager
+and deletion all get `host.error.policy`. So do a grant on the database `wordpress`, a dump of
+it and dropping it. Do not delete such rows in the panel while the host is strict: the row goes,
+and the account or database stays on the host with an error in the journal of the kernel.
+
 A site belongs to a hosting user: a domain with its aliases, a document root inside the user's
 home (the domain unless another relative path is given) and a PHP version or none. After the
 transaction commits its php-fpm pool `keel-panel-<domain>.conf` is rendered into the `pool.d` of

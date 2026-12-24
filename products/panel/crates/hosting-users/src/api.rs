@@ -60,4 +60,5 @@ impl Naming {
 #[async_trait]
 pub trait HostNaming: Send + Sync {
     async fn naming(&self) -> Naming;
+    async fn recheck(&self);
 }

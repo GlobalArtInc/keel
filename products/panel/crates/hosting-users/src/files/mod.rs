@@ -316,7 +316,7 @@ async fn housed<P>(call: &Call<P>, id: &Id) -> Result<user::Model> {
         .one(call.db())
         .await?
         .ok_or_else(|| KeelError::not_found("keel.error.not_found").field(KEY))?;
-    if row.uid.is_none() || row.home.is_none() {
+    if !user::usable(&row) || row.home.is_none() {
         return Err(KeelError::conflict(HOMELESS)
             .field(KEY)
             .param("user", row.name));
