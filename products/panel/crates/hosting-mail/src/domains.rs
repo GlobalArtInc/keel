@@ -61,7 +61,7 @@ pub(crate) fn list() -> FunctionDef {
             .search(["name"])
             .column(Column::new("name", ColumnType::Text).sortable().primary())
             .column(state_column())
-            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("error", ColumnType::Text).message())
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)

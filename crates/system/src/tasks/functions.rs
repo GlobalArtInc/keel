@@ -129,7 +129,8 @@ pub fn list() -> FunctionDef {
                 Column::new("function", ColumnType::Link)
                     .to("task.get", [("id", "$id")])
                     .sortable()
-                    .primary(),
+                    .primary()
+                    .message(),
             )
             .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .column(Column::new("finishedAt", ColumnType::Datetime).sortable())

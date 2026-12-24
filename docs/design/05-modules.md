@@ -1003,7 +1003,8 @@ function attribute ([06-host.md](06-host.md)).
   milestone, for this module and for `hosting-backup` alike.
 - The home page reads the last channel check from the table `update_check`, written by every
   check, manual or the daily poll, and never from the channel: `update.about` (version, channel,
-  newest version with a tone, time of the last check), `update.notes` (the release notes as
+  newest version with a tone, `null` without an answer about the running version, time of the
+  last check), `update.notes` (the release notes as
   plain lines, markers and control characters stripped, at most twelve lines of four hundred
   characters) and `update.badge` (the text of the tile "Update", empty when the running version
   is current). A stored result of another channel or of another running version is ignored.

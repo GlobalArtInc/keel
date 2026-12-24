@@ -1,0 +1,76 @@
+{
+  "messages": {
+    "keel": {
+      "title": "Title",
+      "error": {
+        "gone": "It is gone",
+        "internal": "Internal error"
+      }
+    },
+    "host": {
+      "error": {
+        "timeout": "The host did not answer",
+        "policy": "Not allowed: {detail}",
+        "single": "{path} already exists",
+        "short": "Failed: {detail}",
+        "exit": "The command failed (status {status}): {detail}",
+        "braces": "Only { and } here"
+      }
+    },
+    "notify": {
+      "error": {
+        "email_send": "The mail to {host} was not sent: {reason}"
+      }
+    },
+    "hosting": {
+      "backup": {
+        "run": {
+          "title": "Back up a site"
+        }
+      },
+      "record": {
+        "failed": "Not done here: {name} and {value}"
+      }
+    }
+  },
+  "cases": [
+    {"value": "", "shown": ""},
+    {"value": "host.error.timeout", "shown": "The host did not answer"},
+    {"value": "host.error.timeout: after 30 s: twice", "shown": "The host did not answer: after 30 s: twice"},
+    {"value": "host.site.error.gone", "shown": "It is gone"},
+    {"value": "host.error.braces", "shown": "Only { and } here"},
+    {"value": "host.error.policy: refused", "shown": "Not allowed: refused"},
+    {"value": "host.error.policy: $& {x}: again", "shown": "Not allowed: $& {x}: again"},
+    {"value": "host.error.single: /srv/a", "shown": "/srv/a already exists"},
+    {"value": "host.error.policy", "shown": "Not allowed"},
+    {"value": "host.error.policy: ", "shown": "Not allowed"},
+    {"value": "host.error.exit", "shown": "The command failed"},
+    {"value": "hosting.record.failed: refused", "shown": "Not done here: refused"},
+    {"value": "host.error.short", "shown": "host.error.short"},
+    {"value": "host.error.single", "shown": "host.error.single"},
+    {"value": "notify.error.email_send", "shown": "notify.error.email_send"},
+    {"value": "notify.error.email_send: refused", "shown": "notify.error.email_send: refused"},
+    {"value": "unavailable: host.error.policy {\"detail\":\"refused\"}", "shown": "Not allowed: refused"},
+    {"value": "unavailable: host.error.policy {\"detail\":{\"status\":7}}", "shown": "Not allowed: {\"status\":7}"},
+    {"value": "conflict: host.error.single at site.path {\"path\":\"/srv/a\"}", "shown": "/srv/a already exists"},
+    {"value": "internal: keel.error.internal", "shown": "Internal error"},
+    {"value": "not_found: host.site.error.gone at id", "shown": "It is gone"},
+    {"value": "unavailable: host.error.exit {\"status\":2}", "shown": "The command failed (status 2)"},
+    {"value": "validation: notify.error.email_send {\"host\":\"mx.example.org\",\"reason\":\"refused\"}", "shown": "The mail to mx.example.org was not sent: refused"},
+    {"value": "unavailable: notify.error.email_send {\"host\":\"mx\"}", "shown": "The mail to mx was not sent"},
+    {"value": "unavailable: host.error.short", "shown": "unavailable: host.error.short"},
+    {"value": "internal: host.error.unknown", "shown": "internal: host.error.unknown"},
+    {"value": "internal: keel.error.internal {broken", "shown": "internal: keel.error.internal {broken"},
+    {"value": "internal: keel.error.internal and more", "shown": "internal: keel.error.internal and more"},
+    {"value": "teapot: host.error.timeout", "shown": "teapot: host.error.timeout"},
+    {"value": "useradd: exit 1", "shown": "useradd: exit 1"},
+    {"value": "host.error", "shown": "host.error"},
+    {"value": "host.error.unknown", "shown": "host.error.unknown"},
+    {"value": "host.error.unknown: refused", "shown": "host.error.unknown: refused"},
+    {"value": "cannot open host.error.timeout", "shown": "cannot open host.error.timeout"},
+    {"value": "host.error.timeout:refused", "shown": "host.error.timeout:refused"},
+    {"value": "hosting.backup.run", "shown": "Back up a site"},
+    {"value": "hosting.backup.run: refused", "shown": "hosting.backup.run: refused"},
+    {"value": "hosting.backup.gone", "shown": "hosting.backup.gone"}
+  ]
+}

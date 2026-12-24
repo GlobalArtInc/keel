@@ -126,7 +126,7 @@ pub(crate) fn list() -> FunctionDef {
                     ])
                     .filter_options([STATE_PENDING, STATE_ACTIVE, STATE_ERROR]),
             )
-            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("error", ColumnType::Text).message())
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)

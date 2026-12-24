@@ -290,7 +290,7 @@ pub(crate) fn list() -> FunctionDef {
             )
             .column(Column::new("serial", ColumnType::Text))
             .column(Column::new("loaded", ColumnType::Text))
-            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("error", ColumnType::Text).message())
             .column(Column::new("updatedAt", ColumnType::Datetime).sortable())
             .empty("dns.replica.empty", None)
             .invalidate_on(["dns.replica.*"]))

@@ -192,7 +192,8 @@ info:
       },
       {
         "key": "lastError",
-        "type": "text"
+        "type": "text",
+        "message": true
       },
       {
         "key": "createdAt",

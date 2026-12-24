@@ -302,7 +302,7 @@ pub fn run_list() -> FunctionDef {
                     .map(outcome_tones())
                     .filter_options(outcomes.iter().copied()),
             )
-            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("error", ColumnType::Text).message())
             .empty("cron.run.empty", None)
             .invalidate_on(["cron.*"]))
         .default_sort("startedAt", SortDir::Desc)

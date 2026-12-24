@@ -413,7 +413,7 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("addresses", ColumnType::Text))
             .column(Column::new("replicas", ColumnType::Number))
             .column(Column::new("syncedAt", ColumnType::Datetime))
-            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("error", ColumnType::Text).message())
             .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .action(Action::new("add", ActionRole::New).screen(ADD).icon("plus"))
             .action(Action::new("edit", ActionRole::Edit).screen(EDIT).default())

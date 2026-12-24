@@ -36,6 +36,9 @@
         "token": "The challenge token {token} is not a plain token"
       },
       "expiring": "The certificate of {domain} expires at {notAfter}",
+      "issue": {
+        "title": "Issue a certificate"
+      },
       "key": "Private key, PEM",
       "kind": {
         "acme": "Let's Encrypt",

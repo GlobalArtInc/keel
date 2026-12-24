@@ -87,14 +87,19 @@ export function sharedKey(key: string): string | undefined {
   return sharedKeys(key)[0];
 }
 
-export function lookup(catalogue: Messages, key: string): string | undefined {
+export function ownText(catalogue: Messages, key: string): string | undefined {
   const own = find(catalogue, key);
-  if (typeof own === 'string') {
+  return typeof own === 'string' ? own : undefined;
+}
+
+export function lookup(catalogue: Messages, key: string): string | undefined {
+  const own = ownText(catalogue, key);
+  if (own !== undefined) {
     return own;
   }
   for (const shared of sharedKeys(key)) {
-    const inherited = find(catalogue, shared);
-    if (typeof inherited === 'string') {
+    const inherited = ownText(catalogue, shared);
+    if (inherited !== undefined) {
       return inherited;
     }
   }

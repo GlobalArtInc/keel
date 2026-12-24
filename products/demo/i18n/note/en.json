@@ -16,6 +16,9 @@
       "title": "Title",
       "updatedAt": "Updated"
     },
+    "delete": {
+      "title": "Delete notes"
+    },
     "due": "Due",
     "edit": {
       "title": "Note"

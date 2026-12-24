@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -10,9 +11,12 @@ use keel_types::{Descriptor, ExportFormat, Kind, ListQuery, Page};
 use serde_json::{Map, Value};
 
 use super::json::Json;
-use super::{BAND_KEY, Csv, columns_of, content_type, extension, labels, list_columns};
+use super::{
+    BAND_KEY, Csv, columns_of, content_type, extension, labels, list_columns, message_columns,
+    worded,
+};
 use crate::dispatcher::{CallerHandle, guards};
-use crate::http::Projection;
+use crate::http::{Projection, catalogue};
 use crate::registry::Registry;
 
 pub const FUNCTION: &str = "keel.export";
@@ -79,12 +83,8 @@ async fn export(call: Call<ExportParams>) -> Result<DownloadOutcome> {
         (true, Some(Value::Object(row))) => row.keys().cloned().collect(),
         _ => columns,
     };
-    let labels = labels(
-        &target.registry,
-        &call.principal().lang,
-        &params.func,
-        &columns,
-    );
+    let messages = catalogue(&target.registry, &call.principal().lang).messages;
+    let labels = labels(&messages, &params.func, &columns);
     let now = call.require::<dyn Clock>()?.now();
     let date = now.with_timezone(&call.tz()).date_naive();
     let filename = format!("{}-{date}.{}", params.func, extension(params.format));
@@ -93,6 +93,8 @@ async fn export(call: Call<ExportParams>) -> Result<DownloadOutcome> {
         format: params.format,
         columns,
         labels,
+        worded: message_columns(list_columns(&target.descriptor)),
+        messages,
         picked: params.columns.is_some(),
     };
     match call.task() {
@@ -118,12 +120,8 @@ async fn export_band(call: &Call<ExportParams>, target: &Target) -> Result<Downl
         .invoke(&params.func, Value::Object(params.params.clone()))
         .await?;
     let rows = rows_of(&params.func, &band.id, answer)?;
-    let labels = labels(
-        &target.registry,
-        &call.principal().lang,
-        &params.func,
-        &columns,
-    );
+    let messages = catalogue(&target.registry, &call.principal().lang).messages;
+    let labels = labels(&messages, &params.func, &columns);
     let now = call.require::<dyn Clock>()?.now();
     let date = now.with_timezone(&call.tz()).date_naive();
     let filename = format!(
@@ -136,6 +134,8 @@ async fn export_band(call: &Call<ExportParams>, target: &Target) -> Result<Downl
         format: params.format,
         columns,
         labels,
+        worded: message_columns(&band.columns),
+        messages,
         picked: params.columns.is_some(),
     };
     let mut buffer = Vec::new();
@@ -222,6 +222,8 @@ struct Writer {
     format: ExportFormat,
     columns: Vec<String>,
     labels: Vec<String>,
+    worded: BTreeSet<String>,
+    messages: Map<String, Value>,
     picked: bool,
 }
 
@@ -282,7 +284,14 @@ impl Writer {
         match json {
             Some(json) => json.row(self.picked.then_some(self.columns.as_slice()), row),
             None => {
-                let cells = Csv::row(&self.columns, &row);
+                let mut cells = Csv::row(&self.columns, &row);
+                for (column, cell) in self.columns.iter().zip(&mut cells) {
+                    if self.worded.contains(column)
+                        && let Some(text) = worded(&self.messages, cell)
+                    {
+                        *cell = text;
+                    }
+                }
                 Csv::record(cells.iter().map(String::as_str))
             }
         }
@@ -304,6 +313,29 @@ fn output_failed(source: std::io::Error) -> KeelError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_column_is_worded_in_csv_and_kept_raw_elsewhere() {
+        let messages = json!({ "host": { "error": { "timeout": "No answer" } } });
+        let writer = |format| Writer {
+            format,
+            columns: vec!["error".to_owned(), "note".to_owned()],
+            labels: Vec::new(),
+            worded: BTreeSet::from(["error".to_owned()]),
+            messages: messages.as_object().unwrap().clone(),
+            picked: false,
+        };
+        let row = json!({ "error": "host.error.timeout: late", "note": "host.error.timeout" });
+        assert_eq!(
+            writer(ExportFormat::Csv).line(&mut None, row.clone()),
+            "No answer: late,host.error.timeout\r\n"
+        );
+        let (json, _) = Json::begin();
+        assert_eq!(
+            writer(ExportFormat::Json).line(&mut Some(json), row.clone()),
+            format!("\n{row}")
+        );
+    }
 
     #[test]
     fn keel_export_is_a_user_level_download_with_the_row_threshold_declared() {

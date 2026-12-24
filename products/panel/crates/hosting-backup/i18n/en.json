@@ -43,6 +43,9 @@
       "restore": {
         "title": "Restore a site"
       },
+      "run": {
+        "title": "Site backup"
+      },
       "schedule": {
         "action": {
           "create": "New schedule",

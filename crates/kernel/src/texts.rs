@@ -67,7 +67,7 @@ impl Lookup<'_> {
     }
 }
 
-fn format(message: &str, params: &Map<String, Value>) -> String {
+pub(crate) fn format(message: &str, params: &Map<String, Value>) -> String {
     let mut out = String::with_capacity(message.len());
     let mut rest = message;
     while let Some(open) = rest.find('{') {
@@ -93,6 +93,12 @@ fn format(message: &str, params: &Map<String, Value>) -> String {
     }
     out.push_str(rest);
     out
+}
+
+pub(crate) fn placeholders(message: &str) -> impl Iterator<Item = (usize, &str)> {
+    message
+        .match_indices('{')
+        .filter_map(|(open, _)| placeholder(&message[open + 1..]).map(|(name, _)| (open, name)))
 }
 
 fn placeholder(after: &str) -> Option<(&str, &str)> {

@@ -127,8 +127,8 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("suspended", ColumnType::Boolean))
             .column(Column::new("php", ColumnType::Text))
             .column(Column::new("root", ColumnType::Text))
-            .column(Column::new("error", ColumnType::Text))
-            .column(Column::new("zoneError", ColumnType::Text))
+            .column(Column::new("error", ColumnType::Text).message())
+            .column(Column::new("zoneError", ColumnType::Text).message())
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)

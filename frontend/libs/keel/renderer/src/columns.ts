@@ -1,11 +1,14 @@
 import { UTC } from '@globalart/keel/client';
 import {
   entityPrefix,
+  format,
   lookup,
+  ownText,
   type Choice,
   type Column,
   type ColumnType,
   type Descriptor,
+  type ErrorCode,
   type Messages,
   type Tone,
 } from '@globalart/keel/meta';
@@ -68,6 +71,28 @@ const ICON_WIDTH = 16;
 const TOGGLE_WIDTH = 36;
 const SAMPLE_MONTHS = 12;
 const CYRILLIC = /\p{Script=Cyrillic}/u;
+const MESSAGE_KEY = /^[^\s.]+(\.[^\s.]+)+$/;
+const PLACEHOLDERS = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+const REASON = ': ';
+const CUTS = [REASON, ' ('];
+const ERROR_FIELD = /^at \S+(?: |$)/;
+const TITLE_SUFFIX = '.title';
+const WORDS_KEPT = 2;
+const ERROR_CODES: Record<ErrorCode, true> = {
+  validation: true,
+  forbidden: true,
+  forbidden_field: true,
+  unauthenticated: true,
+  not_found: true,
+  conflict: true,
+  idempotency_mismatch: true,
+  limit_exceeded: true,
+  license: true,
+  rate_limited: true,
+  unavailable: true,
+  peer: true,
+  internal: true,
+};
 
 export const SHORT_MOMENT_FORMAT: Intl.DateTimeFormatOptions = {
   month: 'short',
@@ -442,8 +467,84 @@ function textValueOf(
     if (remote !== null && typeof value === 'string' && value !== '') {
       return label?.(remote, value) ?? value;
     }
+    if (column.message === true && typeof value === 'string') {
+      return wordedOf(value, messages) ?? value;
+    }
     return compactOf(value);
   };
+}
+
+function wordedOf(value: string, messages: Messages): string | null {
+  const whole =
+    templateOf(value, messages) ??
+    (MESSAGE_KEY.test(value) ? ownText(messages, `${value}${TITLE_SUFFIX}`) : undefined);
+  if (whole !== undefined) {
+    return filledOf(whole, {}, null);
+  }
+  const at = value.indexOf(REASON);
+  if (at < 0) {
+    return null;
+  }
+  const head = value.slice(0, at);
+  const rest = value.slice(at + REASON.length);
+  if (Object.hasOwn(ERROR_CODES, head)) {
+    const parts = errorPartsOf(rest);
+    const template = parts === null ? undefined : templateOf(parts.key, messages);
+    return parts === null || template === undefined ? null : filledOf(template, parts.params, null);
+  }
+  const template = templateOf(head, messages);
+  return template === undefined ? null : filledOf(template, {}, rest === '' ? null : rest);
+}
+
+function templateOf(key: string, messages: Messages): string | undefined {
+  return MESSAGE_KEY.test(key) ? lookup(messages, key) : undefined;
+}
+
+function errorPartsOf(rest: string): { key: string; params: Record<string, unknown> } | null {
+  const space = rest.indexOf(' ');
+  const key = space < 0 ? rest : rest.slice(0, space);
+  const json = (space < 0 ? '' : rest.slice(space + 1)).replace(ERROR_FIELD, '');
+  if (json === '') {
+    return { key, params: {} };
+  }
+  const params = json.startsWith('{') ? objectOf(json) : null;
+  return params === null ? null : { key, params };
+}
+
+function objectOf(json: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(json) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function filledOf(
+  template: string,
+  params: Record<string, unknown>,
+  reason: string | null,
+): string | null {
+  const places = [...template.matchAll(PLACEHOLDERS)];
+  if (reason !== null && places.length === 1) {
+    const [place] = places;
+    return `${template.slice(0, place.index)}${reason}${template.slice(place.index + place[0].length)}`;
+  }
+  const unfilled = places.find((place) => !Object.hasOwn(params, place[1]));
+  let text: string;
+  if (unfilled === undefined) {
+    text = format(template, params);
+  } else {
+    const before = template.slice(0, unfilled.index);
+    const cut = Math.max(...CUTS.map((mark) => before.lastIndexOf(mark)));
+    if (cut < 0) {
+      return null;
+    }
+    text = format(before.slice(0, cut), params);
+    if (text.trim().split(/\s+/).length < WORDS_KEPT) {
+      return null;
+    }
+  }
+  return reason === null ? text : `${text}${REASON}${reason}`;
 }
 
 export function cellEditOf(

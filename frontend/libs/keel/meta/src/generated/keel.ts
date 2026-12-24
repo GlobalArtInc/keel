@@ -217,6 +217,7 @@ export interface Column {
   } | null;
   links?: ColumnLink[];
   relative?: boolean;
+  message?: boolean;
 }
 export interface Link {
   screen: string;

@@ -91,7 +91,7 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("quota", ColumnType::Number).sortable())
             .column(Column::new("suspended", ColumnType::Boolean))
             .column(state_column())
-            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("error", ColumnType::Text).message())
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)

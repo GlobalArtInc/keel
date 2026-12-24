@@ -297,7 +297,7 @@ pub(crate) fn zone_list(title: &str, browse: bool) -> List {
     } else {
         list = list
             .column(Column::new("suspended", ColumnType::Boolean))
-            .column(Column::new("error", ColumnType::Text));
+            .column(Column::new("error", ColumnType::Text).message());
     }
     list = list
         .column(Column::new("serial", ColumnType::Text))

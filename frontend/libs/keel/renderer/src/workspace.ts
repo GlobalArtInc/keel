@@ -12,7 +12,7 @@ export interface WorkspaceListState {
 export interface KeelWorkspaceHost {
   activeId(): string | null;
   expectChild(openerId: string | null, label?: string): void;
-  retitle(func: string, title: string): void;
+  retitle(func: string, title: string, failed?: boolean): void;
   leaveChild(): boolean;
   canLeave(): boolean;
   readonly refreshes: Observable<void>;

@@ -41,7 +41,10 @@ const MESSAGES = {
       function_not_found: 'The function {function} does not exist',
       request: '{message} (request {id})',
     },
-    screen: { unsupported: 'Screens of kind {kind} are not rendered yet' },
+    screen: {
+      forbidden: 'No access',
+      unsupported: 'Screens of kind {kind} are not rendered yet',
+    },
   },
 };
 
@@ -236,9 +239,45 @@ describe('keel-screen', () => {
     const element: HTMLElement = fixture.nativeElement;
     expect(element.getAttribute('data-phase')).toBe('failed');
     expect(element.querySelector('phx-not-found')).toBeNull();
+    expect(element.querySelector('phx-error .title')?.textContent?.trim()).toBe('No access');
     expect(element.querySelector('phx-error .text')?.textContent?.trim()).toBe(
       'You are not allowed to do this (request req-dns.zone.edit)',
     );
+  });
+
+  it('a screen that failed hands the tab the heading of the page and a loaded one its title', async () => {
+    const answered = (): KeelMockClient =>
+      new KeelMockClient({
+        boot: BOOT,
+        descriptors: [{ ...OPTIONS, ui: { title: 'dns.zone.list.title' } }],
+        catalogue: { lang: 'en', messages: MESSAGES },
+      });
+    const forbidding = new ForbiddingClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+    });
+    const given: [string, KeelMockClient][] = [
+      ['dns.nothing', answered()],
+      ['dns.zone.edit', forbidding],
+      ['keel.account.options', answered()],
+    ];
+    const titles: unknown[] = [];
+    for (const [func, client] of given) {
+      TestBed.resetTestingModule();
+      const host: Partial<KeelWorkspaceHost> = {
+        activeId: () => 'tab',
+        retitle: (...call) => void titles.push(call),
+      };
+      TestBed.configureTestingModule({
+        providers: [{ provide: KEEL_WORKSPACE, useValue: host }],
+      });
+      await render(func, client);
+    }
+    expect(titles).toEqual([
+      ['dns.nothing', 'Not found', true],
+      ['dns.zone.edit', 'No access', true],
+      ['keel.account.options', 'Zones', false],
+    ]);
   });
 
   it('a query member named params stays a query member instead of replacing the screen parameters', async () => {

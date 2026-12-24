@@ -896,6 +896,9 @@
         },
         "relative": {
           "type": "boolean"
+        },
+        "message": {
+          "type": "boolean"
         }
       },
       "required": [

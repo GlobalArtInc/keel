@@ -78,6 +78,8 @@ pub struct Column {
     pub links: Vec<ColumnLink>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub relative: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub message: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -398,6 +400,7 @@ mod tests {
             hues: None,
             links: Vec::new(),
             relative: false,
+            message: false,
         };
         assert_eq!(
             serde_json::to_value(&plain).unwrap(),
@@ -467,6 +470,7 @@ mod tests {
             hues: None,
             links: Vec::new(),
             relative,
+            message: false,
         };
         assert_eq!(
             serde_json::to_value(moment(false)).unwrap(),
@@ -480,6 +484,21 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<Column>(wire).unwrap(),
             moment(true)
+        );
+    }
+
+    #[test]
+    fn a_message_column_names_it_on_the_wire_and_is_absent_otherwise() {
+        let plain: Column =
+            serde_json::from_value(json!({ "key": "error", "type": "text" })).unwrap();
+        assert!(!plain.message);
+        let marked = Column {
+            message: true,
+            ..plain
+        };
+        assert_eq!(
+            serde_json::to_value(&marked).unwrap(),
+            json!({ "key": "error", "type": "text", "message": true })
         );
     }
 
@@ -503,6 +522,7 @@ mod tests {
                     hues: None,
                     links: Vec::new(),
                     relative: false,
+                    message: false,
                 }],
                 formats: vec![ExportFormat::Csv],
             }],

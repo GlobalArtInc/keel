@@ -11,6 +11,7 @@ export {
   entityPrefix,
   format,
   lookup,
+  ownText,
   sharedKey,
   sharedKeys,
 } from './i18n';

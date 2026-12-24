@@ -85,7 +85,7 @@ pub fn delivery_list() -> FunctionDef {
             )
             .column(Column::new("attempt", ColumnType::Number).sortable())
             .column(Column::new("nextAt", ColumnType::Datetime).sortable())
-            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("error", ColumnType::Text).message())
             .column(Column::new("sentAt", ColumnType::Datetime).sortable())
             .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .empty("notify.delivery.empty", None)

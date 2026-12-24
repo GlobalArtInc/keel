@@ -172,7 +172,7 @@ pub(crate) fn edit(offered: Arc<Offered>) -> FunctionDef {
             .note_after("hosting.user.hint.passwordChange")
             .note_tone(NoteTone::Info)
             .field("owner")
-            .show_if("owner || !empty(ownerLogin)")
+            .show_if("!empty(ownerLogin)")
             .field("login")
             .readonly_if("owner")
             .field("home")
@@ -487,4 +487,32 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
     values.limits = LimitValues::of(offered.in_force(call, account, db).await?);
     values.hints = offered.used(call, account, db).await?;
     Ok(values)
+}
+
+#[cfg(test)]
+mod tests {
+    use keel::types::Context;
+
+    use super::*;
+
+    #[test]
+    fn the_existing_login_is_offered_only_while_there_is_one_to_link() {
+        let descriptor = edit(Arc::new(Offered::default()))
+            .descriptor()
+            .expect("the descriptor compiles");
+        let ui = descriptor.ui.expect("a form");
+        let show_if = ui.fields["owner"].show_if.as_ref().expect("a condition");
+        let shown = |values: Value| {
+            let fields = values.as_object().expect("an object").clone();
+            show_if
+                .eval(&Context {
+                    fields,
+                    ..Context::default()
+                })
+                .expect("evaluates")
+        };
+        assert!(shown(json!({ "owner": false, "ownerLogin": "a1" })));
+        assert!(!shown(json!({ "owner": true, "ownerLogin": null })));
+        assert!(!shown(json!({ "owner": false, "ownerLogin": null })));
+    }
 }

@@ -1511,3 +1511,58 @@ describe('the list helpers', () => {
     expect(maskMatches('dns.zone.created', 'dns.zone.deleted')).toBe(false);
   });
 });
+
+describe('a list with a column of messages', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  const ui = LIST.ui;
+  const descriptor: Descriptor = {
+    ...LIST,
+    ui: {
+      ...ui,
+      title: 'dns.zone.list.title',
+      columns: [
+        {
+          key: 'function',
+          type: 'link',
+          primary: true,
+          message: true,
+          to: { screen: 'dns.zone.edit', params: { id: '$id' } },
+        },
+        { key: 'error', type: 'text', message: true },
+      ],
+    },
+  };
+  const rows = [{ id: 'z1', function: 'dns.zone.sync', error: 'dns.zone.error.stale: serial 4' }];
+  const answered = (): KeelMockClient =>
+    new KeelMockClient({
+      boot: BOOT,
+      descriptors: [descriptor],
+      catalogue: {
+        lang: 'en',
+        messages: {
+          keel: { title: 'Title' },
+          dns: {
+            zone: { sync: { title: 'Send the zone' }, error: { stale: 'The zone is stale' } },
+          },
+        },
+      },
+      answers: { 'dns.zone.list': page(rows) },
+    });
+
+  it('draws the words in the full list and in the card of the home page', async () => {
+    const full = await render(answered(), descriptor);
+    expect(full.nativeElement.textContent).toContain('The zone is stale: serial 4');
+    expect(full.nativeElement.textContent).not.toContain('dns.zone.error.stale');
+
+    TestBed.resetTestingModule();
+    const card = await render(answered(), descriptor);
+    card.componentRef.setInput('compact', 5);
+    card.detectChanges();
+    await settle(card);
+    const cell = card.nativeElement.querySelector('keel-compact-table td[data-column="error"]');
+    expect(cell?.textContent?.trim()).toBe('The zone is stale: serial 4');
+    const named = card.nativeElement.querySelector('keel-compact-table td[data-column="function"]');
+    expect(named?.textContent?.trim()).toBe('Send the zone');
+  });
+});

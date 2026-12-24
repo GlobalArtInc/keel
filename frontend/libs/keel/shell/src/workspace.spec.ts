@@ -216,6 +216,25 @@ describe('the open pages workspace', () => {
     expect(tab('/f/dns.record.create')).toMatchObject({ label: 'New record', parent: 'Zones' });
   });
 
+  it('the heading of a failure gives way to the title once the screen of the tab loads', async () => {
+    const keel = workspace();
+    const url = '/f/dns.zone.create';
+    await go(url);
+    keel.retitle('dns.zone.create', 'Not found', true);
+    expect(tab(url).label).toBe('Not found');
+
+    await go('/f/dns.zone.list');
+    await go(url);
+    keel.retitle('dns.zone.create', 'New zone');
+    expect(tab(url).label).toBe('New zone');
+    keel.retitle('dns.zone.create', 'Other');
+    expect(tab(url).label).toBe('New zone');
+
+    await go('/f/dns.zone.list');
+    keel.retitle('dns.zone.list', 'No access', true);
+    expect(tab('/f/dns.zone.list').label).toBe('Zones');
+  });
+
   it('closing the active tab moves to its neighbour and closing the last one moves to the root', async () => {
     const keel = workspace();
     await go('/f/dns.zone.list');

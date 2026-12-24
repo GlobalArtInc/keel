@@ -388,6 +388,19 @@ language; `boolean` onto `icon`, labelled through the shared `keel.value.true` a
 `<module>.<entity>.<column>.<value>`, a `link` column opens its target as an object tab through
 `PhxTabsService`, and a column with a `total` shows the page's footer aggregate.
 
+A `message` column (`text` or `link`) holds keys of the catalogue, as the rows of the errors and
+the names of the task functions do. A key is a dotted word without spaces, resolved as every label
+is, the shared keys included; when a whole value has no words of its own, the words of
+`<value>.title` are taken, without the shared keys. A value is read in one of three forms: a key;
+a key, `: ` and a reason; or the text of an error, `<code>: <key>[ at <field>][ <parameters>]`, the
+code being one of the error codes and the parameters a JSON object that fills the placeholders of
+the words. A reason follows the words after `: `, or takes the place of their placeholder when they
+have exactly one. Words with a placeholder still unfilled are cut at the last `: ` or ` (` before
+it, provided that two words remain, a reason of such words following the cut. In every other case
+the value is shown as it is. The cell of the list and of a home card, the width of the column and
+the CSV export take the same words; the JSON export keeps the value. The cases both sides are
+tested against are `crates/kernel/src/export/message-cases.json`.
+
 A `tag` column prints its value, always the value itself and never a translation, in a coloured
 pill. The `hues` of the column map a value onto a slot from 1 to 10 and a value without a hue, or
 with one outside the slots, wears the neutral slot 10. The pill is a cell template of the list
@@ -564,7 +577,11 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   per function; an object tab is titled by the label `KeelNavigation.object` gives it; a tab that
   still carries the function name takes the title of its screen (`ui.title`, through
   `KeelWorkspaceHost.retitle`) as soon as the descriptor of a root screen is known, a tab with
-  a label of its own keeping it. A page opened from another page
+  a label of its own keeping it. When the function of such a tab is unknown or refused, the tab
+  is titled "Not found" (`keel.error.not_found`) or "No access" (`keel.screen.forbidden`, the
+  heading of a refusal on the page too), is
+  marked as `failed` in the stored state, and takes the title of the screen, or the function name
+  when it has none, once the screen loads. A page opened from another page
   (`KeelNavigation.screen` or `.object`: a child action, a link, a row action) carries one level of
   breadcrumb, the opener's title, announced through `expectChild` just before the navigation; a
   page opened from the menu, the address bar or the history carries none. Closing the active tab

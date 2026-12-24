@@ -113,7 +113,7 @@ pub fn delivery_list() -> FunctionDef {
             .column(Column::new("attempt", ColumnType::Number).sortable())
             .column(Column::new("nextAt", ColumnType::Datetime).sortable())
             .column(Column::new("lastStatus", ColumnType::Number))
-            .column(Column::new("lastError", ColumnType::Text))
+            .column(Column::new("lastError", ColumnType::Text).message())
             .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .action(
                 Action::new("retry", ActionRole::Button)

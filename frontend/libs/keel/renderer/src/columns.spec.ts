@@ -22,6 +22,10 @@ import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
+const MESSAGE_CASES = resolve(
+  __dirname,
+  '../../../../../crates/kernel/src/export/message-cases.json',
+);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function load<T>(name: string): T {
@@ -329,5 +333,40 @@ describe('the width of a text column follows its content', () => {
       false,
     );
     expect(wraps({ key: 'link', type: 'link' })).toBe(false);
+  });
+});
+
+describe('a column of messages', () => {
+  const columns: Column[] = [{ key: 'error', type: 'text', message: true }];
+  const descriptor: Descriptor = { ...LIST, ui: { ...must(LIST.ui, 'ui'), columns } };
+  const table = JSON.parse(readFileSync(MESSAGE_CASES, 'utf8')) as {
+    messages: Messages;
+    cases: { value: string; shown: string }[];
+  };
+  const scope = {
+    messages: table.messages,
+    zone: 'UTC',
+    locale: 'en',
+    choices: () => null,
+  };
+  const shown = (value: unknown): unknown =>
+    toColumn(descriptor, columns[0], scope).value?.({ error: value });
+
+  it('words the values as the cases shared with the export say', () => {
+    expect(table.cases.length).toBeGreaterThan(0);
+    expect(table.cases.map(({ value }) => ({ value, shown: shown(value) }))).toEqual(table.cases);
+  });
+
+  it('leaves an empty cell and a column that is not a message alone', () => {
+    expect(shown(null)).toBeNull();
+    const plain = toColumn(descriptor, { key: 'error', type: 'text' }, scope);
+    expect(plain.value?.({ error: 'host.error.timeout' })).toBe('host.error.timeout');
+  });
+
+  it('counts the width from the words', () => {
+    const rows: Row[] = [{ error: 'host.error.timeout' }];
+    expect(needsOf(descriptor, scope, rows)).toEqual({
+      error: Math.ceil('The host did not answer'.length * 7.2 + 24),
+    });
   });
 });

@@ -2,14 +2,15 @@ mod csv;
 mod function;
 mod json;
 
+use std::collections::BTreeSet;
+
 use keel_sdk::KeelError;
-use keel_types::{Column, Descriptor, ExportFormat};
+use keel_types::{Column, Descriptor, ErrorCode, ExportFormat};
 use serde_json::{Map, Value};
 
-use crate::http::catalogue;
 use crate::loader::i18n::find;
 use crate::loader::keys::{SHARED_PREFIX, entity_prefix};
-use crate::registry::Registry;
+use crate::texts::{self, placeholders};
 
 pub use csv::Csv;
 pub use function::{CLASS, EXPORT_TASK_ROWS, FUNCTION, function};
@@ -20,6 +21,10 @@ pub const CSV_TYPE: &str = "text/csv; charset=utf-8";
 pub const JSON_TYPE: &str = "application/json";
 
 const SHARED_DEPTHS: [usize; 2] = [2, 1];
+const REASON: &str = ": ";
+const CUTS: [&str; 2] = [REASON, " ("];
+const FIELD: &str = "at ";
+const WORDS_KEPT: usize = 2;
 
 fn extension(format: ExportFormat) -> &'static str {
     match format {
@@ -66,22 +71,104 @@ fn columns_of(
     Ok(columns)
 }
 
-fn labels(registry: &Registry, lang: &str, function: &str, keys: &[String]) -> Vec<String> {
-    let messages = catalogue(registry, lang).messages;
+fn labels(messages: &Map<String, Value>, function: &str, keys: &[String]) -> Vec<String> {
     keys.iter()
-        .map(|key| column_label(&messages, function, key))
+        .map(|key| column_label(messages, function, key))
         .collect()
+}
+
+fn message_columns(columns: &[Column]) -> BTreeSet<String> {
+    columns
+        .iter()
+        .filter(|column| column.message)
+        .map(|column| column.key.clone())
+        .collect()
+}
+
+fn worded(messages: &Map<String, Value>, value: &str) -> Option<String> {
+    if let Some(template) = template_of(messages, value).or_else(|| title_of(messages, value)) {
+        return filled(template, &Map::new(), None);
+    }
+    let (head, rest) = value.split_once(REASON)?;
+    if ErrorCode::ALL.iter().any(|code| code.as_str() == head) {
+        let (key, params) = error_parts(rest)?;
+        return filled(template_of(messages, key)?, &params, None);
+    }
+    let reason = Some(rest).filter(|reason| !reason.is_empty());
+    filled(template_of(messages, head)?, &Map::new(), reason)
+}
+
+fn is_key(value: &str) -> bool {
+    value.contains('.')
+        && !value.contains(char::is_whitespace)
+        && value.split('.').all(|segment| !segment.is_empty())
+}
+
+fn template_of<'a>(messages: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    is_key(key).then(|| known(messages, key)).flatten()
+}
+
+fn title_of<'a>(messages: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
+    is_key(name)
+        .then(|| text_of(messages, &format!("{name}.title")))
+        .flatten()
+}
+
+fn error_parts(rest: &str) -> Option<(&str, Map<String, Value>)> {
+    let (key, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+    let json = match tail.strip_prefix(FIELD) {
+        Some(after) => {
+            let (field, json) = after.split_once(' ').unwrap_or((after, ""));
+            if field.is_empty() {
+                return None;
+            }
+            json
+        }
+        None => tail,
+    };
+    let params = match json {
+        "" => Map::new(),
+        object if object.starts_with('{') => serde_json::from_str(object).ok()?,
+        _ => return None,
+    };
+    Some((key, params))
+}
+
+fn filled(template: &str, params: &Map<String, Value>, reason: Option<&str>) -> Option<String> {
+    let places: Vec<(usize, &str)> = placeholders(template).collect();
+    if let (Some(reason), [(open, name)]) = (reason, places.as_slice()) {
+        let tail = &template[open + name.len() + 2..];
+        return Some(format!("{}{reason}{tail}", &template[..*open]));
+    }
+    let text = match places.iter().find(|(_, name)| !params.contains_key(*name)) {
+        None => texts::format(template, params),
+        Some((open, _)) => {
+            let before = &template[..*open];
+            let cut = CUTS.iter().filter_map(|mark| before.rfind(mark)).max()?;
+            let head = texts::format(&before[..cut], params);
+            if head.split_whitespace().count() < WORDS_KEPT {
+                return None;
+            }
+            head
+        }
+    };
+    Some(match reason {
+        Some(reason) => format!("{text}{REASON}{reason}"),
+        None => text,
+    })
 }
 
 fn column_label(messages: &Map<String, Value>, function: &str, key: &str) -> String {
     let own = format!("{}.column.{key}", entity_prefix(function));
-    if let Some(text) = text_of(messages, &own) {
-        return text.to_owned();
-    }
-    shared_keys(&own)
-        .iter()
-        .find_map(|shared| text_of(messages, shared))
-        .map_or(own, str::to_owned)
+    known(messages, &own).map(str::to_owned).unwrap_or(own)
+}
+
+fn known<'a>(messages: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    text_of(messages, key).or_else(|| {
+        shared_keys(key)
+            .iter()
+            .find_map(|shared| text_of(messages, shared))
+    })
 }
 
 pub(crate) fn shared_keys(key: &str) -> Vec<String> {
@@ -146,6 +233,7 @@ mod tests {
                         hues: None,
                         links: Vec::new(),
                         relative: false,
+                        message: false,
                     })
                     .collect(),
                 ..ScreenUi::default()
@@ -188,6 +276,19 @@ mod tests {
                 .is_empty()
         );
         assert!(columns_of("note.list", list_columns(&bare), Some(&unknown)).is_err());
+    }
+
+    #[test]
+    fn a_message_is_worded_as_the_shared_cases_say() {
+        let table: Value = serde_json::from_str(include_str!("message-cases.json")).unwrap();
+        let messages = table["messages"].as_object().unwrap();
+        let cases = table["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let value = case["value"].as_str().unwrap();
+            let shown = worded(messages, value).unwrap_or_else(|| value.to_owned());
+            assert_eq!(shown, case["shown"].as_str().unwrap(), "{value}");
+        }
     }
 
     #[test]

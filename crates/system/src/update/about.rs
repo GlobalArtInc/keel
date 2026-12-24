@@ -30,7 +30,7 @@ pub(super) struct About {
     version: String,
     channel: Channel,
     #[schemars(extend("x-ui" = json!({ "badge": "tone" })))]
-    latest: String,
+    latest: Option<String>,
     tone: String,
     last_check: Option<DateTime<Utc>>,
 }
@@ -108,9 +108,7 @@ fn about_of(running: &Version, channel: Channel, found: Option<&Stored>) -> Abou
     About {
         version: running.to_string(),
         channel,
-        latest: current
-            .map(|found| found.status.available.clone())
-            .unwrap_or_default(),
+        latest: current.map(|found| found.status.available.clone()),
         tone: current
             .map(|found| tone_of(&found.status).to_owned())
             .unwrap_or_default(),
@@ -210,6 +208,35 @@ pub(super) fn badge() -> FunctionDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_an_answer_about_the_running_version_the_latest_one_is_null() {
+        let running = Version::new(1, 2, 3);
+        let empty = about_of(&running, Channel::Stable, None);
+        assert_eq!(empty.latest, None);
+        let found = |running: &str| Stored {
+            status: Status {
+                running: running.to_owned(),
+                running_contract: None,
+                channel: Channel::Stable,
+                channel_url: String::new(),
+                available: "1.3.0".to_owned(),
+                notes: String::new(),
+                min_upgrade_from: String::new(),
+                contract: 1,
+                up_to_date: false,
+                allowed: true,
+                blocked_by: None,
+                previous: None,
+            },
+            at: DateTime::<Utc>::UNIX_EPOCH,
+        };
+        let other = about_of(&running, Channel::Stable, Some(&found("1.2.2")));
+        assert_eq!(other.latest, None);
+        assert!(other.last_check.is_some());
+        let current = about_of(&running, Channel::Stable, Some(&found("1.2.3")));
+        assert_eq!(current.latest.as_deref(), Some("1.3.0"));
+    }
 
     #[test]
     fn notes_keep_plain_lines_drop_everything_else_and_stop_at_the_cap() {

@@ -24,7 +24,8 @@
         "progress": {
           "modules": "Removing the account's data from each module",
           "row": "Removing the account"
-        }
+        },
+        "title": "Delete an account"
       },
       "empty": "No accounts yet",
       "error": {
@@ -252,7 +253,8 @@
       "format.json": "JSON",
       "func": "List",
       "params": "Report parameters",
-      "query": "Query"
+      "query": "Query",
+      "title": "Export a list"
     },
     "form": {
       "upload": "Upload a file",
@@ -398,7 +400,8 @@
         "drain": "Waiting for running tasks to finish",
         "dump": "Taking the pre-change dump of the database",
         "request": "Handing the restart to the service manager"
-      }
+      },
+      "title": "Restart"
     },
     "role": "Role",
     "schema": {
@@ -420,6 +423,7 @@
       "uniqueItems": "The items must be unique"
     },
     "screen": {
+      "forbidden": "No access",
       "unsupported": "Screens of kind {kind} are not rendered yet"
     },
     "setup": {

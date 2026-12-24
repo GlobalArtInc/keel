@@ -36,6 +36,9 @@
         "token": "Токен проверки {token} содержит недопустимые символы"
       },
       "expiring": "Сертификат {domain} истекает {notAfter}",
+      "issue": {
+        "title": "Выпуск сертификата"
+      },
       "key": "Закрытый ключ, PEM",
       "kind": {
         "acme": "Let's Encrypt",

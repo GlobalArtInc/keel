@@ -48,6 +48,9 @@
       "user": "Hosting user"
     },
     "file": {
+      "apply": {
+        "title": "Change files"
+      },
       "content": "File",
       "error": {
         "detached": "The panel has not started looking after the homes yet",

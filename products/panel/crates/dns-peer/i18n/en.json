@@ -14,6 +14,9 @@
       "unreachable": "The neighbouring installation {url} could not be reached: {reason}"
     },
     "zone": {
+      "create": {
+        "title": "Create a zone on the neighbouring installation"
+      },
       "failed": "The DNS zone {zone} of the site was not created on the neighbouring installation: {error}"
     }
   }

@@ -844,7 +844,7 @@ async fn the_home_cards_read_the_stored_check_and_two_refreshes_never_reach_the_
     let [about, notes, badge] = reads(&harness, Who::Admin).await;
     assert_eq!(
         about,
-        json!({ "version": RUNNING, "channel": "stable", "latest": "", "tone": "", "lastCheck": null })
+        json!({ "version": RUNNING, "channel": "stable", "latest": null, "tone": "", "lastCheck": null })
     );
     assert_eq!(notes, json!({ "notes": [] }));
     assert_eq!(badge, json!({ "text": "" }));
@@ -872,7 +872,7 @@ async fn the_home_cards_read_the_stored_check_and_two_refreshes_never_reach_the_
     choose_channel(&harness, "beta");
     let [about, notes, badge] = reads(&harness, Who::Admin).await;
     assert_eq!(about["channel"], json!("beta"));
-    assert_eq!(about["latest"], json!(""));
+    assert_eq!(about["latest"], json!(null));
     assert_eq!(notes, json!({ "notes": [] }));
     assert_eq!(badge, json!({ "text": "" }));
     choose_channel(&harness, "stable");

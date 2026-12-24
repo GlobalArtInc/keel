@@ -64,6 +64,7 @@ import { KeelReportComponent } from './report/report.component';
 import { KeelStreamComponent } from './stream/stream.component';
 import {
   DONE_KEY,
+  FORBIDDEN_TITLE_KEY,
   NOT_FOUND_KEY,
   SCREEN_UNSUPPORTED_KEY,
   VIEW_MISSING_KEY,
@@ -183,7 +184,7 @@ function nestedDepth(): number {
         @if (failure().code === 'not_found') {
           <phx-not-found [title]="notFoundTitle()" [text]="message()" [actionLabel]="null" />
         } @else {
-          <phx-panel><phx-error [text]="described()" /></phx-panel>
+          <phx-panel><phx-error [title]="failedHeading()" [text]="described()" /></phx-panel>
         }
       }
       @case ('screen') {
@@ -373,23 +374,36 @@ export class KeelScreenComponent {
 
   private readonly heading = computed(() => {
     const state = this.state();
-    const descriptor =
-      state.phase === 'screen'
-        ? state.descriptor
-        : state.phase === 'view'
-          ? state.descriptor
-          : null;
-    const title = descriptor?.ui?.title ?? null;
+    if (state.phase !== 'screen' && state.phase !== 'view') {
+      return null;
+    }
+    const title = state.descriptor?.ui?.title ?? null;
     return title === null ? null : this.i18n.t(title);
+  });
+  protected readonly failedHeading = computed(() => {
+    const state = this.state();
+    if (state.phase !== 'failed') {
+      return null;
+    }
+    switch (state.error.code) {
+      case 'not_found':
+        return this.notFoundTitle();
+      case 'forbidden':
+        return this.i18n.t(FORBIDDEN_TITLE_KEY);
+      default:
+        return null;
+    }
   });
 
   constructor() {
     effect(() => {
-      const title = this.heading();
+      const failed = this.failedHeading();
+      const loaded = this.state().phase === 'screen' || this.state().phase === 'view';
       const func = this.func();
+      const title = failed ?? this.heading() ?? (loaded ? func : null);
       const active = this.workspace?.activeId() ?? null;
       if (title !== null && active !== null && this.depth === 0) {
-        untracked(() => this.workspace?.retitle(func, title));
+        untracked(() => this.workspace?.retitle(func, title, failed !== null));
       }
     });
   }

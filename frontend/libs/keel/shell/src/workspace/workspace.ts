@@ -40,6 +40,7 @@ export interface WorkspaceTabData {
   func: string | null;
   lastActive: number;
   opener?: string;
+  failed?: boolean;
 }
 
 export interface WorkspaceTab extends PhxTab {
@@ -280,12 +281,17 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     this.refreshed.next();
   }
 
-  retitle(func: string, title: string): void {
+  retitle(func: string, title: string, failed = false): void {
     const active = this.tabs.activeTab();
-    if (active === null || funcOf(active) !== func || active.label !== func) {
+    const data = active === null ? null : dataOf(active);
+    if (active === null || data === null || data.func !== func) {
       return;
     }
-    this.tabs.update(active.id, { label: title });
+    if (active.label !== func && data.failed !== true) {
+      return;
+    }
+    const kept = tabData(data.url, data.func, data.lastActive, data.opener ?? null);
+    this.tabs.update(active.id, { label: title, data: failed ? { ...kept, failed } : kept });
   }
 
   activeId(): string | null {
@@ -370,9 +376,9 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     if (this.tabs.has(candidate.id)) {
       const existing = this.tabs.tabs().find((tab) => tab.id === candidate.id);
       const opener = data.opener ?? (existing === undefined ? null : openerOf(existing));
-      this.tabs.update(candidate.id, {
-        data: tabData(data.url, data.func, data.lastActive, opener),
-      });
+      const kept = tabData(data.url, data.func, data.lastActive, opener);
+      const failed = existing !== undefined && dataOf(existing)?.failed === true;
+      this.tabs.update(candidate.id, { data: failed ? { ...kept, failed } : kept });
     } else {
       if (!candidate.pinned) {
         this.makeRoom();

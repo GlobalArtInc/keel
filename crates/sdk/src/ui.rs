@@ -1079,6 +1079,7 @@ impl Column {
                 hues: None,
                 links: Vec::new(),
                 relative: false,
+                message: false,
             },
         }
     }
@@ -1149,6 +1150,17 @@ impl Column {
             ));
         }
         self.inner.relative = true;
+        self
+    }
+
+    pub fn message(mut self) -> Self {
+        if !matches!(self.inner.kind, ColumnType::Text | ColumnType::Link) {
+            self.mistakes.push(format!(
+                "column {} is a message but is not a text or link column",
+                self.inner.key
+            ));
+        }
+        self.inner.message = true;
         self
     }
 
@@ -1682,6 +1694,28 @@ mod tests {
             def.compile(&def.column_keys()),
             Err(UiError::Misuse(message)) if message.contains("not a tag column")
         ));
+    }
+
+    #[test]
+    fn a_message_column_must_hold_text() {
+        let def: UiDef = List::new("t")
+            .column(Column::new("error", ColumnType::Text).message())
+            .column(Column::new("function", ColumnType::Link).message())
+            .column(Column::new("name", ColumnType::Text))
+            .into();
+        let screen = def.compile(&def.column_keys()).unwrap();
+        assert!(screen.columns[0].message);
+        assert!(screen.columns[1].message);
+        assert!(!screen.columns[2].message);
+        for kind in [ColumnType::Status, ColumnType::Tag] {
+            let def: UiDef = List::new("t")
+                .column(Column::new("error", kind).message())
+                .into();
+            assert!(matches!(
+                def.compile(&def.column_keys()),
+                Err(UiError::Misuse(message)) if message.contains("not a text or link column")
+            ));
+        }
     }
 
     #[test]
