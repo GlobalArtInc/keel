@@ -224,6 +224,7 @@ export function plainClick(event: MouseEvent): boolean {
       display: none;
     }
     phx-sidebar.dense ::ng-deep .panel > .header phx-sidebar-search.expanded {
+      --phx-control-height-compact: 22px;
       flex: 1 1 0;
       width: auto;
       min-width: 0;
