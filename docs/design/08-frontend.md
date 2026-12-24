@@ -482,7 +482,7 @@ its series function; Apply refetches the report and the charts follow the new an
 applied parameters are not written to the route. The home screen is a page titled Home with a settings menu, a row of tiles
 (`/boot.shortcuts`), a row of `stat` tiles and a grid of cards in two columns, one on a narrow
 screen. A `stat` tile shows its number with the unit (`keel.shell.home.unit.<unit>`), its note
-and a sparkline the shell draws as a small SVG of its own from `stats.series`, since `phx-chart`
+and a sparkline the shell draws as a small SVG of its own from the points of `stats.series`, since `phx-chart`
 has axes and grid lines and no sparkline form; a missing series leaves the number alone and the
 sparkline goes on a narrow screen. A card is a `phx-widget-card` with a `phx-skeleton` of its final
 height while it loads and its own error with a retry when its call fails, so one card never takes
@@ -493,11 +493,31 @@ of `query.series` as lines on `phx-chart` with a Today, Week and 30 days switch 
 the arrow keys move through) and a text alternative that gives each series' last, lowest and
 highest value. The settings menu holds the refresh period, a check for every tile and a check for
 every card, and the item that shows every hidden card again; a card collapses on its chevron and
-a drag reorders the cards. The cards flagged `aside` fill a right column and the others a left one, the two columns one drop group, so a card can be dropped in the other column; a drop in the same column writes the new `order`, a drop in the other writes `order` and `aside` (the cards of the right column), and a layout without `aside` leaves the column to the flag of the module; without cards on both sides, and below 960 px, the cards flow in one column, the left ones first and then the right ones, with the open problems on top. A `list` card with `columns` shows those columns alone, in that order, and one with `row_action` shows that row action as a button; a headerless card draws a status column that comes first as a dot. The list of a card is a small table at every width, without expandable rows and without a kebab: each column takes the width of its content and the first text column the rest. When the table does not fit the card, measured on the rendered table, the statuses lose their word and keep their dot (the word stays as the title and the label of the dot), then the last column that is neither first nor a status leaves, one at a time, and last the text of the first text column ends with an ellipsis. A `tag` column stands in the cell of the column before it. Its empty, loading and failed states are those of the list. A `props` card gives the label 36 % of its width and keeps label and value side by side at every width unless it is `stacked`, which puts the label of each value above it, and one whose only value is a list of lines shows the lines over the whole width. Every change is written to the preference `dashboard.layout` through
+a drag reorders the cards. The cards flagged `aside` fill a right column and the others a left one, the two columns one drop group, so a card can be dropped in the other column; a drop in the same column writes the new `order`, a drop in the other writes `order` and `aside` (the cards of the right column), and a layout without `aside` leaves the column to the flag of the module; without cards on both sides, and below 960 px, the cards flow in one column, the left ones first and then the right ones, with the open problems on top. A `list` card with `columns` shows those columns alone, in that order, and one with `row_action` shows that row action as a button; a headerless card draws a status column that comes first as a dot. The list of a card is a small table at every width, without expandable rows and without a kebab: each column takes the width of its content and the first text column the rest. When the table does not fit the card, measured on the rendered table, the statuses lose their word and keep their dot (the word stays as the title and the label of the dot), then the last column that is neither first nor a status leaves, one at a time, and last the text of the first text column ends with an ellipsis. A `tag` column stands in the cell of the column before it. Its empty state is that of the list; loading and failure are those of the card. A `props` card gives the label 36 % of its width and keeps label and value side by side at every width unless it is `stacked`, which puts the label of each value above it, and one whose only value is a list of lines shows the lines over the whole width. Every change is written to the preference `dashboard.layout` through
 `settings.pref.set`, after which the shell refetches `/boot` without `If-None-Match`. The page
 refreshes its data cards every `/boot.dashboard_refresh` seconds, skips a tick while the tab is
 hidden and runs one when the tab is shown again, and never starts a refresh while the previous
-one runs. `keel-tree` loads one level at a time through the list function and
+one runs.
+
+The data of the home screen comes from one request, `GET /api/v1/home`
+([02-functions.md](02-functions.md#the-home-page-in-one-request)). The page asks it once when it
+opens, without parameters, and its cards appear together. The descriptors in the answer go into
+the cache of `KeelDescriptors`, and the compact list of a `list` card is handed the page and the
+labels (`compactData`), so it sends nothing of its own: not the rows, the labels, the options of
+filters, the column preference or the descriptor index; what would make it reload, it says to the
+page (`compactStale`). A card answered `late` keeps its skeleton and is asked for once more with
+`only` and `wait` while the others stay as they are; a `stat` without points or a `list` without
+labels is drawn as it is and the next refresh completes it. A retry, another period of a chart, a
+row action in a card, `data.invalidate` for a list and showing a hidden card, or a hidden tile
+with a badge, ask with `only` and `wait`; that card or badge is asked for only after
+`settings.pref.set` has answered, and a card goes back to hidden when the write fails. The timed
+refresh asks once for the visible cards and the badges of the shown tiles with
+`descriptors: false`, keeps the chosen periods and the old content until the answer comes, and
+keeps it when the request fails. A newer request for a card replaces the older one, and leaving
+the page drops what is in flight. When the opening request itself fails, one message with a retry
+stands in place of the cards.
+
+`keel-tree` loads one level at a time through the list function and
 draws `phx-tree` with the primary column as the node label, the list's toolbar actions above it
 and the row actions of the chosen node in a selection bar; `keel-master-detail` shows the list in
 a picking mode, where a row click selects instead of running the default action, beside the

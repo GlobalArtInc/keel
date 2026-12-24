@@ -20,7 +20,7 @@ import {
   viewChild,
   type TemplateRef,
 } from '@angular/core';
-import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import {
   KeelBoot,
   KeelCallError,
@@ -142,13 +142,13 @@ import {
 import { chipsOf, type ChipOptions } from './chips';
 import { NO_COUNTS, countsOf } from './counts';
 import { withDot } from './dot';
-import { compactColumnsOf, type CompactColumn } from './compact';
+import { compactColumnsOf, type CompactColumn, type CompactData } from './compact';
 import { KeelCompactTableComponent, type CompactAct } from './compact.component';
 import { markFixedRows } from './fixed';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
 import { invalidations } from './invalidate';
 import { hasAlternatives, linkOf } from './links';
-import { RemoteLabels, remoteColumnsOf, valuesOf } from './labels';
+import { RemoteLabels, answersOf, remoteColumnsOf, valuesOf, type LabelAnswers } from './labels';
 import { type ColumnPref, KeelColumnOrders, reordered } from './order';
 import { scopeOf, searchOf } from './scope';
 import { tagSlotOf, tagTextOf, tagTokensCss, TAG_HEIGHT, TAG_MIN_WIDTH } from './tag';
@@ -670,10 +670,12 @@ export class KeelListComponent {
   readonly compactShow = input<readonly string[]>([]);
   readonly compactOpen = input<string | null>(null);
   readonly compactDot = input(false, { transform: booleanAttribute });
+  readonly compactData = input<CompactData | null>(null);
   readonly picking = input(false, { transform: booleanAttribute });
 
   readonly picked = output<string>();
   readonly compactFailure = output<CallError | null>();
+  readonly compactStale = output<void>();
 
   protected readonly depth = inject(KEEL_SCREEN_DEPTH, { optional: true }) ?? -1;
   protected readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
@@ -767,10 +769,14 @@ export class KeelListComponent {
   readonly fetch = computed<KeelListFetch<Row>>(() =>
     listFetch<Row>(this.descriptor().name, this.scope(), this.client),
   );
-  readonly compactRows = toSignal(
+  private readonly handed = computed(() => (this.compact() === null ? null : this.compactData()));
+  private readonly selfServed = computed(() => this.handed() === null);
+  private readonly fetchedLimit = computed(() => (this.selfServed() ? this.compact() : null));
+  private readonly lookedUp = computed(() => (this.selfServed() ? this.descriptor() : null));
+  private readonly fetchedRows = toSignal(
     combineLatest([
       toObservable(this.fetch),
-      toObservable(this.compact),
+      toObservable(this.fetchedLimit),
       toObservable(this.compactFilters),
     ]).pipe(
       switchMap(([fetch, limit, filters]) =>
@@ -785,9 +791,16 @@ export class KeelListComponent {
     ),
     { initialValue: COMPACT_LOADING },
   );
+  readonly compactRows = computed<CompactRows>(() => {
+    const data = this.handed();
+    return data === null
+      ? this.fetchedRows()
+      : { phase: 'loaded', rows: data.page.data as Row[], total: data.page.total };
+  });
   readonly exportable = toSignal(
-    toObservable(this.descriptor).pipe(
+    toObservable(this.lookedUp).pipe(
       switchMap((descriptor) =>
+        descriptor !== null &&
         toolbarActionsOf(descriptor).some((action) => action.role === 'export')
           ? from(this.descriptors.list()).pipe(
               map((index) => index.some((entry) => entry.name === EXPORT_FUNCTION)),
@@ -799,9 +812,9 @@ export class KeelListComponent {
     { initialValue: false },
   );
   readonly multiForm = toSignal(
-    toObservable(this.descriptor).pipe(
+    toObservable(this.lookedUp).pipe(
       switchMap((descriptor) => {
-        const screen = editActionOf(descriptor)?.screen ?? null;
+        const screen = descriptor === null ? null : (editActionOf(descriptor)?.screen ?? null);
         return screen === null
           ? of<Descriptor | null>(null)
           : from(this.descriptors.get(screen)).pipe(
@@ -812,11 +825,15 @@ export class KeelListComponent {
     ),
     { initialValue: null },
   );
+  private readonly answers = computed<LabelAnswers>(() => {
+    const data = this.handed();
+    return data === null
+      ? new Map([...this.resolvers()].map(([func, resolver]) => [func, resolver.labels()] as const))
+      : answersOf(data.labels);
+  });
   readonly columnScope = computed<ColumnScope>(() => {
     const remotes = this.remotes();
-    const answers = new Map(
-      [...this.resolvers()].map(([func, resolver]) => [func, resolver.labels()] as const),
-    );
+    const answers = this.answers();
     return {
       messages: this.i18n.messages(),
       zone: this.dates.zone(),
@@ -1073,10 +1090,17 @@ export class KeelListComponent {
       mutations.observe(this.host.nativeElement, { childList: true, subtree: true });
       this.destroyRef.onDestroy(() => mutations.disconnect());
     });
+    this.reload.pipe(takeUntilDestroyed()).subscribe(() => {
+      if (!this.selfServed()) {
+        this.compactStale.emit();
+      }
+    });
     effect((onCleanup) => {
       const descriptor = this.descriptor();
       const scope = this.scope();
-      const opened = untracked(() => this.openRemotes(descriptor, scope));
+      const opened = this.selfServed()
+        ? untracked(() => this.openRemotes(descriptor, scope))
+        : new Map<string, RemoteOptions>();
       this.remotes.set(opened);
       onCleanup(() => {
         for (const remote of opened.values()) {
@@ -1087,7 +1111,9 @@ export class KeelListComponent {
     effect((onCleanup) => {
       const descriptor = this.descriptor();
       const scope = this.scope();
-      const opened = untracked(() => this.openResolvers(descriptor, scope));
+      const opened = this.selfServed()
+        ? untracked(() => this.openResolvers(descriptor, scope))
+        : new Map<string, RemoteLabels>();
       this.resolvers.set(opened);
       onCleanup(() => {
         for (const resolver of opened.values()) {
@@ -1119,7 +1145,9 @@ export class KeelListComponent {
         this.order.set(null);
         this.hiddenColumns.set(null);
         this.restoreState(name);
-        void this.loadPref(name);
+        if (this.selfServed()) {
+          void this.loadPref(name);
+        }
       });
     });
     afterRenderEffect(() => {

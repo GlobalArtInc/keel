@@ -9,17 +9,27 @@ import {
   type Fetched,
   type UploadFiles,
 } from '@globalart/keel/client';
-import type { Boot, Descriptor, Envelope, LogLine } from '@globalart/keel/meta';
+import type {
+  Boot,
+  Descriptor,
+  Envelope,
+  HomePayload,
+  HomeQuery,
+  LogLine,
+} from '@globalart/keel/meta';
 import { Observable, Subject, of, throwError } from 'rxjs';
 import { fixturesOf, readDump, type DumpLevel } from './dump';
 
 export type CannedAnswer = Envelope | Envelope[];
+
+export type CannedHome = (query: HomeQuery) => Observable<HomePayload>;
 
 export interface KeelMockFixtures {
   boot?: Boot;
   descriptors?: Descriptor[];
   catalogue?: Catalogue;
   answers?: Record<string, CannedAnswer>;
+  home?: CannedHome;
 }
 
 export interface RecordedCall {
@@ -50,6 +60,7 @@ export class KeelMockClient extends KeelClient {
   readonly downloads: RecordedDownload[] = [];
   readonly uploads: RecordedUpload[] = [];
   readonly streams: RecordedStream[] = [];
+  readonly homes: HomeQuery[] = [];
   private readonly answers = new Map<string, Envelope[]>();
   private readonly files = new Map<string, DownloadResult>();
   private readonly feeds = new Map<string, Subject<LogLine>>();
@@ -170,6 +181,15 @@ export class KeelMockClient extends KeelClient {
     }
     this.version.set(boot.meta);
     return of({ body: boot, etag: `"${boot.meta}"` });
+  }
+
+  home(query: HomeQuery = {}): Observable<HomePayload> {
+    this.homes.push(query);
+    const home = this.fixtures.home;
+    if (home === undefined) {
+      throw new Error('no canned home was handed to the mock client');
+    }
+    return home(query);
   }
 
   descriptor(func: string): Observable<Descriptor> {

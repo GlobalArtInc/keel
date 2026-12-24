@@ -1,9 +1,14 @@
-import type { Descriptor } from '@globalart/keel/meta';
+import type { Choice, Descriptor, Page } from '@globalart/keel/meta';
 import type { PhxColumn } from '@globalart/phoenix-ui';
 import { MOMENT_FORMAT, usableZone, type ColumnScope } from '../columns';
 import type { Row } from '../action/runner';
 
 export type CompactKind = 'text' | 'number' | 'moment' | 'relative' | 'status' | 'icon' | 'tag';
+
+export interface CompactData {
+  page: Page;
+  labels: Readonly<Record<string, readonly Choice[]>>;
+}
 
 export interface CompactColumn {
   key: string;

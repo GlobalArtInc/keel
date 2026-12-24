@@ -11,6 +11,8 @@ import type {
   CallError,
   Descriptor,
   Envelope,
+  HomePayload,
+  HomeQuery,
   LogLine,
   Messages,
 } from '@globalart/keel/meta';
@@ -40,6 +42,7 @@ export const META_VERSION_HEADER = 'X-Keel-Meta-Version';
 export const IDEMPOTENT_REPLAY_HEADER = 'X-Keel-Idempotent-Replay';
 export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
 export const LANG_PARAM = 'lang';
+export const HOME_QUERY_PARAM = 'q';
 export const UNAUTHENTICATED_KEY = 'keel.error.unauthenticated';
 export const SU_ENDED_KEY = 'auth.error.su_ended';
 
@@ -101,6 +104,8 @@ export abstract class KeelClient {
   ): Observable<Envelope<T>>;
 
   abstract boot(etag?: string | null): Observable<Fetched<Boot> | null>;
+
+  abstract home(query?: HomeQuery): Observable<HomePayload>;
 
   abstract descriptor(func: string): Observable<Descriptor>;
 
@@ -302,6 +307,32 @@ export class KeelHttpClient extends KeelClient {
           this.version.set(fetched.body.meta);
         }
       }),
+    );
+  }
+
+  home(query: HomeQuery = {}): Observable<HomePayload> {
+    const params =
+      Object.keys(query).length === 0
+        ? undefined
+        : new HttpParams().set(HOME_QUERY_PARAM, JSON.stringify(query));
+    return this.http.get<HomePayload>(`${API_PREFIX}/home`, { params, observe: 'response' }).pipe(
+      map((response) => {
+        this.observe(response.headers, response.status);
+        this.watch(response.headers.get(META_VERSION_HEADER));
+        return bodyOf(response);
+      }),
+      catchError((error: unknown) => {
+        if (error instanceof HttpErrorResponse) {
+          this.observe(error.headers, error.status, error.error);
+          this.watch(error.headers.get(META_VERSION_HEADER));
+          const body: unknown = error.error;
+          if (isEnvelope(body) && !body.ok) {
+            return throwError(() => new KeelCallError(body.error));
+          }
+        }
+        return throwError(() => error);
+      }),
+      tracked(this.progress),
     );
   }
 

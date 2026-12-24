@@ -1,11 +1,6 @@
-export type ChartRange = 'today' | 'week' | 'month';
-export type ChartResolution = 'raw' | 'hour';
+import type { HomeLine, HomeRange } from '@globalart/keel/meta';
 
-export interface RangeSpec {
-  resolution: ChartResolution;
-  spanMs: number;
-  bucketMs: number;
-}
+export type ChartRange = HomeRange;
 
 export interface ChartPoint {
   at: number;
@@ -30,35 +25,25 @@ export interface AlignedLines {
 }
 
 const HOUR_MS = 3_600_000;
-const DAY_MS = 24 * HOUR_MS;
 
 export const CHART_RANGES: readonly ChartRange[] = ['today', 'week', 'month'];
-export const DEFAULT_RANGE: ChartRange = 'today';
 
-export const RANGES: Readonly<Record<ChartRange, RangeSpec>> = {
-  today: { resolution: 'raw', spanMs: DAY_MS, bucketMs: 60_000 },
-  week: { resolution: 'hour', spanMs: 7 * DAY_MS, bucketMs: HOUR_MS },
-  month: { resolution: 'hour', spanMs: 30 * DAY_MS, bucketMs: HOUR_MS },
+export const RANGE_BUCKET_MS: Readonly<Record<ChartRange, number>> = {
+  today: 60_000,
+  week: HOUR_MS,
+  month: HOUR_MS,
 };
 
-export function pointsOf(data: unknown): ChartPoint[] {
-  const points = typeof data === 'object' && data !== null ? Reflect.get(data, 'points') : null;
-  if (!Array.isArray(points)) {
-    return [];
-  }
-  return points.flatMap((point: unknown): ChartPoint[] => {
-    if (typeof point !== 'object' || point === null) {
-      return [];
-    }
-    const at = Date.parse(String(Reflect.get(point, 'at')));
-    const value = Reflect.get(point, 'value');
-    return Number.isFinite(at) && typeof value === 'number' ? [{ at, value }] : [];
-  });
-}
-
-export function unitOf(data: unknown): string {
-  const unit = typeof data === 'object' && data !== null ? Reflect.get(data, 'unit') : null;
-  return typeof unit === 'string' ? unit : '';
+export function readingOf(range: ChartRange, lines: readonly HomeLine[]): ChartReading {
+  return {
+    range,
+    lines: lines.map((line) => ({
+      key: line.key,
+      label: line.label,
+      unit: line.unit,
+      points: line.points.map((point) => ({ at: Date.parse(point.at), value: point.value })),
+    })),
+  };
 }
 
 export function alignLines(lines: readonly ChartLine[], bucketMs: number): AlignedLines {

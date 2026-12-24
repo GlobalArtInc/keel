@@ -22,7 +22,7 @@ import {
 import {
   CHART_RANGES,
   isFractionLabel,
-  RANGES,
+  RANGE_BUCKET_MS,
   MAX_PLOT_POINTS,
   alignLines,
   summaryOf,
@@ -213,7 +213,7 @@ export class KeelHomeChartComponent {
   protected readonly legendLabel = computed(() => this.i18n.t(LEGEND_KEY));
 
   private readonly full = computed(() =>
-    alignLines(this.chart().lines, RANGES[this.chart().range].bucketMs),
+    alignLines(this.chart().lines, RANGE_BUCKET_MS[this.chart().range]),
   );
   private readonly aligned = computed(() => thinned(this.full(), MAX_PLOT_POINTS));
   private readonly percent = computed(() =>

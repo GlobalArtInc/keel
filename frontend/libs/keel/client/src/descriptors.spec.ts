@@ -41,6 +41,16 @@ describe('KeelDescriptors', () => {
     return http;
   }
 
+  it('descriptors that were handed over are answered without a request', async () => {
+    const http = await booted();
+    const descriptors = TestBed.inject(KeelDescriptors);
+
+    descriptors.take([LIST, EDIT]);
+    expect(await descriptors.get('dns.zone.list')).toEqual(LIST);
+    expect(await descriptors.get('dns.zone.edit')).toEqual(EDIT);
+    http.expectNone('/api/v1/functions/dns.zone.list');
+  });
+
   it('descriptors are cached under the meta version and dropped, with boot refetched, when it changes', async () => {
     const http = await booted();
     const descriptors = TestBed.inject(KeelDescriptors);

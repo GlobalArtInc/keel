@@ -1,13 +1,6 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  input,
-  output,
-  viewChild,
-} from '@angular/core';
-import type { BootWidget, CallError, Descriptor, Filter } from '@globalart/keel/meta';
-import { KeelListComponent } from '@globalart/keel/renderer';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import type { BootWidget, Descriptor } from '@globalart/keel/meta';
+import { KeelListComponent, type CompactData } from '@globalart/keel/renderer';
 
 export const DEFAULT_WIDGET_LIMIT = 5;
 
@@ -23,11 +16,11 @@ export function limitOf(widget: BootWidget): number {
     <keel-list
       [descriptor]="descriptor()"
       [compact]="limit()"
-      [compactFilters]="filters()"
+      [compactData]="data()"
       [compactShow]="shown()"
       [compactOpen]="open()"
       [compactDot]="dotted()"
-      (compactFailure)="failure.emit($event)"
+      (compactStale)="stale.emit()"
     />
   `,
   host: { '[class.headerless]': 'headerless()' },
@@ -73,21 +66,13 @@ export function limitOf(widget: BootWidget): number {
 export class KeelHomeListComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly widget = input.required<BootWidget>();
+  readonly data = input.required<CompactData>();
 
-  readonly failure = output<CallError | null>();
-
-  private readonly list = viewChild(KeelListComponent);
+  readonly stale = output<void>();
 
   protected readonly headerless = computed(() => this.widget().headerless ?? false);
   protected readonly limit = computed(() => limitOf(this.widget()));
   protected readonly shown = computed<readonly string[]>(() => this.widget().columns ?? []);
   protected readonly open = computed(() => this.widget().row_action ?? null);
   protected readonly dotted = computed(() => this.headerless() && this.shown().length > 1);
-  protected readonly filters = computed<readonly Filter[]>(
-    () => this.widget().query?.filters ?? [],
-  );
-
-  refresh(): void {
-    this.list()?.refresh();
-  }
 }

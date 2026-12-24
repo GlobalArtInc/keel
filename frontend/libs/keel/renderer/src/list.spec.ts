@@ -889,6 +889,70 @@ describe('the list renderer', () => {
     expect(mock.callsOf('dns.zone.list')).toHaveLength(listed + 2);
   });
 
+  it('a compact list handed its page and labels sends nothing and asks its owner for new data', async () => {
+    const base = withFunctionActions(LIST);
+    const descriptor: Descriptor = {
+      ...base,
+      ui: {
+        ...base.ui!,
+        actions: [{ id: 'check', role: 'button', function: 'dns.zone.check' }],
+        row_actions: ['check'],
+      },
+    };
+    const mock = client({ descriptors: [descriptor] }).answer('dns.zone.check', ok({ done: true }));
+    const described = jest.spyOn(mock, 'descriptor');
+    const indexed = jest.spyOn(mock, 'descriptors');
+    TestBed.configureTestingModule({
+      imports: [KeelListComponent],
+      providers: [
+        providePhoenixIcons(),
+        provideRouter([]),
+        { provide: KeelClient, useValue: mock },
+        {
+          provide: KEEL_EVENT_SOURCE,
+          useValue: (url: string, init: EventSourceInit) => new QuietEventSource(url, init),
+        },
+      ],
+    });
+    await TestBed.inject(KeelBoot).load();
+    await TestBed.inject(KeelI18n).load('en');
+    const fixture = TestBed.createComponent(KeelListComponent);
+    const stale = jest.fn();
+    fixture.componentInstance.compactStale.subscribe(stale);
+    fixture.componentRef.setInput('descriptor', descriptor);
+    fixture.componentRef.setInput('compact', 5);
+    fixture.componentRef.setInput('compactData', {
+      page: { data: ZONES, total: 2 },
+      labels: { 'keel.account.options': ACCOUNTS.data },
+    });
+    await settle(fixture);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(element.textContent).toContain('ACME Ltd');
+    expect(mock.calls).toEqual([]);
+    expect(described).not.toHaveBeenCalled();
+    expect(indexed).not.toHaveBeenCalled();
+
+    TestBed.inject(KeelEvents).subscribe();
+    const stream = source();
+    stream.open();
+    stream.emit('data.invalidate', { ...EVENT, type: 'dns.zone.updated' }, '1');
+    await audited();
+    expect(stale).toHaveBeenCalledTimes(1);
+
+    must(element.querySelector<HTMLButtonElement>('button[data-action="check"]'), 'check').click();
+    await settle(fixture);
+    expect(mock.calls.map((call) => call.func)).toEqual(['dns.zone.check']);
+    expect(stale).toHaveBeenCalledTimes(2);
+
+    fixture.componentRef.setInput('compactData', {
+      page: { data: ZONES.slice(0, 1), total: 1 },
+      labels: {},
+    });
+    await settle(fixture);
+    expect(element.querySelectorAll('tbody tr')).toHaveLength(1);
+  });
+
   it('a frame outside the masks refetches nothing', async () => {
     const mock = client();
     const fixture = await render(mock);

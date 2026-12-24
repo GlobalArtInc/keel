@@ -3,7 +3,13 @@ import { join, resolve } from 'node:path';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { KeelBoot, KeelClient, provideKeelClient, type CallOptions } from '@globalart/keel/client';
+import {
+  KeelBoot,
+  KeelCallError,
+  KeelClient,
+  provideKeelClient,
+  type CallOptions,
+} from '@globalart/keel/client';
 import type { Boot, Envelope } from '@globalart/keel/meta';
 import { PhxGlobalProgressService } from '@globalart/phoenix-ui';
 import { firstValueFrom } from 'rxjs';
@@ -102,6 +108,37 @@ describe('KeelHttpClient', () => {
     await again;
     expect(client.lastRequestId()).toBe('req-1a2c');
     expect(metaChanges).toEqual(['m-changed']);
+  });
+
+  it('home asks one route with the query, watches the meta version and turns a refusal into a call error', async () => {
+    const { client, http, metaChanges, progress, boot } = harness();
+    await boot();
+    const payload = { cards: [], badges: {}, descriptors: [] };
+
+    const bare = firstValueFrom(client.home());
+    expect(progress.active()).toBe(true);
+    http.expectOne({ method: 'GET', url: '/api/v1/home' }).flush(payload);
+    expect(await bare).toEqual(payload);
+    expect(metaChanges).toEqual([]);
+
+    const query = { only: ['stats.series'], descriptors: false, wait: true };
+    const asked = firstValueFrom(client.home(query));
+    const request = http.expectOne((sent) => sent.url === '/api/v1/home');
+    expect(JSON.parse(request.request.params.get('q') ?? '')).toEqual(query);
+    request.flush(payload, { headers: { 'X-Keel-Meta-Version': 'm-changed' } });
+    await asked;
+    expect(metaChanges).toEqual(['m-changed']);
+    http.expectOne('/api/v1/boot').flush(BOOT);
+
+    const refused = firstValueFrom(client.home({ only: ['gone'] }));
+    http
+      .expectOne((sent) => sent.url === '/api/v1/home')
+      .flush(
+        { ok: false, error: { code: 'validation', key: 'keel.error.validation' } },
+        { status: 422, statusText: 'Unprocessable Entity' },
+      );
+    await expect(refused).rejects.toBeInstanceOf(KeelCallError);
+    expect(progress.active()).toBe(false);
   });
 
   it('a bearer option sets the header and nothing else does', async () => {

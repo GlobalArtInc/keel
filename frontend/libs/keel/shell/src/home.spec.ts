@@ -5,8 +5,22 @@ import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { KeelClient, PROBLEM_LIST, type Problem } from '@globalart/keel/client';
-import type { Boot, BootShortcut, BootWidget, Descriptor, Messages } from '@globalart/keel/meta';
+import { KeelCallError, KeelClient, PROBLEM_LIST, type Problem } from '@globalart/keel/client';
+import type {
+  Boot,
+  BootShortcut,
+  BootWidget,
+  Descriptor,
+  Envelope,
+  HomeBody,
+  HomeLine,
+  HomePayload,
+  HomeQuery,
+  HomeRange,
+  HomeState,
+  Messages,
+} from '@globalart/keel/meta';
+import { KeelListComponent } from '@globalart/keel/renderer';
 import { hasDashboard, keelProviders } from '@globalart/keel/shell';
 import {
   KEEL_BOOT,
@@ -14,10 +28,13 @@ import {
   errorEnvelope,
   okEnvelope,
   pageEnvelope,
+  type CannedAnswer,
+  type CannedHome,
 } from '@globalart/keel/testing';
 import { isFractionLabel, thinned } from './home/chart';
 import { startRefresh } from './home/refresh';
 import { PhxToastService, PhxWidgetGridComponent } from '@globalart/phoenix-ui';
+import { Subject, of, throwError } from 'rxjs';
 
 const DUMP = resolve(__dirname, '../../../../../contracts/dump/admin/functions');
 const ACCOUNT = '01J8A0000000000000000000A2';
@@ -26,8 +43,14 @@ const ACCOUNTS_WIDGET = 'keel.widget.accounts';
 const PREF_SET = 'settings.pref.set';
 const STATS_SERIES = 'stats.series';
 const ABOUT = 'demo.about';
+const NOTES = 'demo.notes';
 const NEW_SITE = 'demo.site.create';
 const TASK_LIST = 'task.list';
+const NOTE_LIST = 'note.list';
+const WATCHED_BY_THE_RAIL = {
+  [PROBLEM_LIST]: pageEnvelope([]),
+  [TASK_LIST]: pageEnvelope([]),
+};
 
 const EN: Messages = {
   menu: { system: 'System', demo: 'Demo' },
@@ -35,6 +58,11 @@ const EN: Messages = {
   keel: {
     brand: 'Keel',
     level: { admin: 'Administrator' },
+    error: {
+      unavailable: 'Temporarily unavailable',
+      function_not_found: 'No such function',
+      request: '{message} (request {id})',
+    },
     shell: {
       rail: { notifications: 'Notifications', tasks: 'Tasks', help: 'Help' },
       home: {
@@ -81,6 +109,33 @@ const EN: Messages = {
   },
 };
 
+const BROKEN: HomeState = {
+  phase: 'failed',
+  error: { code: 'internal', key: 'keel.error.internal' },
+};
+const LATE: HomeState = { phase: 'late' };
+
+type Served = Record<string, HomeState | HomeState[]>;
+
+interface Waiting {
+  query: HomeQuery;
+  answer: Subject<HomePayload>;
+  release(): void;
+}
+
+interface Gate {
+  home: CannedHome;
+  waiting: Waiting[];
+  held: (query: HomeQuery) => boolean;
+}
+
+interface Scene {
+  states?: Served;
+  badges?: Record<string, string>;
+  answers?: Record<string, CannedAnswer>;
+  home?: CannedHome;
+}
+
 function load<T>(name: string): T {
   return JSON.parse(readFileSync(join(DUMP, name), 'utf8')) as T;
 }
@@ -111,10 +166,144 @@ function aboutDescriptor(): Descriptor {
   } as Descriptor;
 }
 
+function notesDescriptor(): Descriptor {
+  return {
+    ...aboutDescriptor(),
+    name: NOTES,
+    ui: { title: 'demo.notes.title' },
+    result: {
+      type: 'object',
+      properties: { notes: { type: 'array', items: { type: 'string' } } },
+    },
+  } as Descriptor;
+}
+
+function ready(body: HomeBody): HomeState {
+  return { phase: 'ready', body };
+}
+
+function propsOf(data: unknown): HomeState {
+  return ready({ kind: 'props', data });
+}
+
+const VERSION = propsOf({ version: '0.6.0', channel: 'stable' });
+
+function statOf(value: number, points: number[] = [], note?: string): HomeState {
+  return ready({ kind: 'stat', stat: { value, unit: 'count', note }, points });
+}
+
+function listOf(data: unknown[], labels: Record<string, string> = {}): HomeState {
+  const choices = Object.entries(labels).map(([value, label]) => ({ value, label }));
+  return ready({
+    kind: 'list',
+    page: { data, total: data.length },
+    labels: choices.length === 0 ? {} : { 'keel.account.options': choices },
+  });
+}
+
+function lineOf(key: string, label: string, values: number[]): HomeLine {
+  return {
+    key,
+    label,
+    unit: 'percent',
+    points: values.map((value, minute) => ({
+      at: new Date(Date.UTC(2026, 11, 24, 10, minute)).toISOString(),
+      value,
+    })),
+  };
+}
+
+function chartOf(range: HomeRange, lines: HomeLine[]): HomeState {
+  return ready({ kind: 'chart', range, lines });
+}
+
+function served(
+  boot: Boot,
+  descriptors: Descriptor[],
+  states: Served,
+  badges: Record<string, string> = {},
+): CannedHome {
+  const queues = new Map(Object.entries(states).map(([func, state]) => [func, [state].flat()]));
+  const titleOf = (func: string): string =>
+    descriptors.find((entry) => entry.name === func)?.ui?.title ?? func;
+  const next = (func: string): HomeState => {
+    const queue = queues.get(func) ?? [];
+    const state = queue.length > 1 ? queue.shift() : queue[0];
+    if (state === undefined) {
+      throw new Error(`no state for ${func}`);
+    }
+    return state;
+  };
+  return (query) => {
+    const asked = (name: string): boolean => !query.only || query.only.includes(name);
+    const widgets = (boot.dashboard ?? []).filter((widget) => asked(widget.func));
+    return of({
+      cards: widgets.map((widget) => ({
+        func: widget.func,
+        title: widget.title ?? titleOf(widget.func),
+        target: titleOf(widget.screen ?? widget.func),
+        state:
+          widget.hidden === true && !query.only
+            ? ({ phase: 'hidden' } as HomeState)
+            : next(widget.func),
+      })),
+      badges: Object.fromEntries(Object.entries(badges).filter(([screen]) => asked(screen))),
+      descriptors:
+        query.descriptors === false
+          ? []
+          : descriptors.filter((entry) => widgets.some((widget) => widget.func === entry.name)),
+    });
+  };
+}
+
+function gate(answers: CannedHome, held: (query: HomeQuery) => boolean): Gate {
+  const state: Gate = {
+    waiting: [],
+    held,
+    home: (query) => {
+      if (!state.held(query)) {
+        return answers(query);
+      }
+      const answer = new Subject<HomePayload>();
+      state.waiting.push({ query, answer, release: () => answers(query).subscribe(answer) });
+      return answer;
+    },
+  };
+  return state;
+}
+
+function client(boot: Boot, descriptors: Descriptor[], scene: Scene = {}): KeelMockClient {
+  return new KeelMockClient({
+    boot,
+    descriptors,
+    catalogue: { lang: 'en', messages: EN },
+    answers: { ...WATCHED_BY_THE_RAIL, ...scene.answers },
+    home: scene.home ?? served(boot, descriptors, scene.states ?? {}, scene.badges),
+  });
+}
+
 function cardFuncs(element: HTMLElement): (string | null)[] {
   return [...element.querySelectorAll('phx-widget-card')].map((card) =>
     card.getAttribute('data-widget-func'),
   );
+}
+
+function card(element: HTMLElement, func: string): HTMLElement | null {
+  return element.querySelector(`phx-widget-card[data-widget-func="${func}"]`);
+}
+
+function statValue(element: HTMLElement): string | undefined {
+  return element.querySelector('keel-home-stat [data-stat-value]')?.textContent?.trim();
+}
+
+function ranges(element: HTMLElement): (string | null)[] {
+  return [...element.querySelectorAll('[role="radio"]')].map((pill) =>
+    pill.getAttribute('aria-checked'),
+  );
+}
+
+function pickRange(element: HTMLElement, range: HomeRange): void {
+  element.querySelector<HTMLButtonElement>(`[role="radio"][data-range="${range}"]`)?.click();
 }
 
 function overlay(selector: string): HTMLElement[] {
@@ -125,6 +314,13 @@ async function settle(harness: RouterTestingHarness): Promise<void> {
   await harness.fixture.whenStable();
   await new Promise((done) => setTimeout(done, 0));
   harness.detectChanges();
+}
+
+async function choose(harness: RouterTestingHarness, selector: string): Promise<void> {
+  html(harness).querySelector<HTMLButtonElement>('button[data-action="home-settings"]')?.click();
+  await settle(harness);
+  overlay(selector)[0]?.click();
+  await settle(harness);
 }
 
 function problem(key: string, count: number): Problem {
@@ -143,9 +339,9 @@ function problem(key: string, count: number): Problem {
   };
 }
 
-async function render(boot: Boot, client: KeelMockClient): Promise<RouterTestingHarness> {
+async function render(boot: Boot, mock: KeelMockClient): Promise<RouterTestingHarness> {
   TestBed.configureTestingModule({
-    providers: [...keelProviders(), { provide: KeelClient, useValue: client }],
+    providers: [...keelProviders(), { provide: KeelClient, useValue: mock }],
   });
   const harness = await RouterTestingHarness.create();
   await harness.navigateByUrl('/');
@@ -154,33 +350,34 @@ async function render(boot: Boot, client: KeelMockClient): Promise<RouterTesting
   return harness;
 }
 
-function client(boot: Boot, descriptors: Descriptor[], answers: Record<string, never | object>) {
-  return new KeelMockClient({
-    boot,
-    descriptors,
-    catalogue: { lang: 'en', messages: EN },
-    answers: answers as never,
-  });
-}
-
-function seriesAnswer(key: string, unit: string, values: number[]) {
-  return okEnvelope({
-    key,
-    unit,
-    resolution: 'raw',
-    points: values.map((value, minute) => ({
-      at: new Date(Date.UTC(2026, 11, 24, 10, minute)).toISOString(),
-      value,
-      min: value,
-      max: value,
-      sum: value,
-      count: 1,
-    })),
-  });
-}
-
 function html(harness: RouterTestingHarness): HTMLElement {
   return harness.fixture.nativeElement;
+}
+
+function fakeClock(): void {
+  jest.useFakeTimers({
+    doNotFake: [
+      'Date',
+      'hrtime',
+      'nextTick',
+      'performance',
+      'queueMicrotask',
+      'requestAnimationFrame',
+      'cancelAnimationFrame',
+      'requestIdleCallback',
+      'cancelIdleCallback',
+      'setImmediate',
+      'clearImmediate',
+      'setTimeout',
+      'clearTimeout',
+    ],
+  });
+}
+
+const PREF_SAVED = { [PREF_SET]: okEnvelope({ key: 'dashboard.layout', value: {} }) };
+
+function only(...names: string[]): HomeQuery {
+  return { only: names, descriptors: false, wait: true };
 }
 
 describe('the home dashboard', () => {
@@ -190,21 +387,59 @@ describe('the home dashboard', () => {
     TestBed.resetTestingModule();
   });
 
-  it('a list widget renders one card with its first rows, the fixed filter and a link to the screen', async () => {
+  it('the page asks /home once and sends nothing else for any of its cards', async () => {
     const boot = withWidgets(KEEL_BOOT.one, [
+      { kind: 'stat', func: ZONES_WIDGET },
+      { kind: 'props', func: ABOUT },
+      { kind: 'list', func: NOTE_LIST, limit: 5 },
+      { kind: 'chart', func: STATS_SERIES, query: { series: [{ key: 'a', label: 'demo.cpu' }] } },
+    ]);
+    const mock = client(
+      boot,
+      [
+        descriptor(ZONES_WIDGET),
+        aboutDescriptor(),
+        descriptor(NOTE_LIST),
+        descriptor(STATS_SERIES),
+      ],
       {
-        kind: 'list',
-        func: PROBLEM_LIST,
-        title: 'demo.signins',
-        limit: 5,
-        query: { filters: [{ key: 'severity', value: 'warning' }] },
+        states: {
+          [ZONES_WIDGET]: statOf(3),
+          [ABOUT]: VERSION,
+          [NOTE_LIST]: listOf([{ id: 'n1', title: 'Renew', accountId: ACCOUNT }], {
+            [ACCOUNT]: 'Acme Ltd',
+          }),
+          [STATS_SERIES]: chartOf('today', [lineOf('a', 'demo.cpu', [1, 2])]),
+        },
       },
+    );
+    const described = jest.spyOn(mock, 'descriptor');
+    const element = html(await render(boot, mock));
+    expect(statValue(element)).toBe('3');
+    expect(element.querySelectorAll('phx-widget-card phx-skeleton')).toHaveLength(0);
+    expect(element.querySelectorAll('phx-prop')).toHaveLength(2);
+    expect(element.querySelectorAll('keel-compact-table tbody tr')).toHaveLength(1);
+    expect(element.querySelector('[data-chart-summary] li')).not.toBeNull();
+    expect(element.textContent).toContain('Acme Ltd');
+    expect(mock.homes).toEqual([{}]);
+    expect(element.querySelector('keel-sparkline')).toBeNull();
+    expect(mock.calls).toEqual([]);
+    const cards = [ZONES_WIDGET, ABOUT, NOTE_LIST, STATS_SERIES];
+    expect(described.mock.calls.filter(([func]) => cards.includes(func))).toEqual([]);
+  });
+
+  it('a list widget renders one card with its rows, their labels and a link to the screen', async () => {
+    const boot = withWidgets(KEEL_BOOT.one, [
+      { kind: 'list', func: PROBLEM_LIST, title: 'demo.signins', limit: 5 },
     ]);
     expect(hasDashboard(boot)).toBe(true);
-    const rows = [1, 2, 3, 4, 5, 6, 7].map((count) => problem(`demo.problem.${count}`, count));
-    const mock = client(boot, [load<Descriptor>(`${PROBLEM_LIST}.json`)], {
-      [PROBLEM_LIST]: pageEnvelope(rows.slice(0, 5)),
-      'keel.account.options': okEnvelope({ data: [], more: false }),
+    const rows = [1, 2, 3, 4, 5].map((count) => problem(`demo.problem.${count}`, count));
+    const mock = client(boot, [descriptor(PROBLEM_LIST)], {
+      states: { [PROBLEM_LIST]: listOf(rows, { [ACCOUNT]: 'Acme Ltd' }) },
+      answers: {
+        [PROBLEM_LIST]: pageEnvelope(rows),
+        'keel.account.options': okEnvelope({ data: [], more: false }),
+      },
     });
     const harness = await render(boot, mock);
     const element = html(harness);
@@ -219,11 +454,7 @@ describe('the home dashboard', () => {
     const list = cards[0].querySelector('keel-list');
     expect(list?.getAttribute('data-compact')).toBe('5');
     expect(list?.querySelectorAll('keel-compact-table tbody tr')).toHaveLength(5);
-    const asked = mock.callsOf(PROBLEM_LIST).map((call) => call.params as { pageSize?: number });
-    expect(asked.some((params) => params.pageSize === 5)).toBe(true);
-    expect(asked.find((params) => params.pageSize === 5)).toMatchObject({
-      filters: [{ key: 'severity', value: 'warning' }],
-    });
+    expect(list?.textContent).toContain('Acme Ltd');
 
     link?.click();
     await harness.fixture.whenStable();
@@ -233,39 +464,22 @@ describe('the home dashboard', () => {
   it('a boot without widgets and without tiles redirects to the first menu item', async () => {
     const boot = withWidgets(KEEL_BOOT.none, []);
     expect(hasDashboard(boot)).toBe(false);
-    const harness = await render(boot, client(boot, [], {}));
+    const mock = client(boot, []);
+    const harness = await render(boot, mock);
     expect(TestBed.inject(Router).url).toBe(`/f/${boot.menu[0].items[0].func}`);
     expect(html(harness).querySelector('keel-home')).toBeNull();
+    expect(mock.homes).toEqual([]);
   });
 
-  it('a stat widget is a tile with its number, its note and a sparkline of the series', async () => {
+  it('a stat widget is a tile with its number, its note and a sparkline of its points', async () => {
     const boot = withWidgets(KEEL_BOOT.one, [{ kind: 'stat', func: ZONES_WIDGET }]);
-    const points = [9, 10, 12].map((value, day) => ({
-      at: `2026-09-2${day}T00:00:00Z`,
-      value,
-      min: value,
-      max: value,
-      sum: value,
-      count: 1,
-    }));
     const mock = client(boot, [descriptor(ZONES_WIDGET)], {
-      [ZONES_WIDGET]: okEnvelope({
-        value: 1234,
-        unit: 'count',
-        series: 'dns.zones.total',
-        note: 'received from other servers: 3',
-      }),
-      [STATS_SERIES]: okEnvelope({
-        key: 'dns.zones.total',
-        unit: 'count',
-        resolution: 'hour',
-        points,
-      }),
+      states: { [ZONES_WIDGET]: statOf(1234, [9, 10, 12], 'received from other servers: 3') },
     });
     const element = html(await render(boot, mock));
     const tile = element.querySelector(`keel-home-stat[data-widget-func="${ZONES_WIDGET}"]`);
     expect(tile?.getAttribute('data-widget-kind')).toBe('stat');
-    expect(tile?.querySelector('[data-stat-value]')?.textContent?.trim()).toBe('1,234');
+    expect(statValue(element)).toBe('1,234');
     expect(tile?.querySelector('.label')?.textContent?.trim()).toBe('Zones');
     expect(tile?.querySelector('[data-stat-note]')?.textContent?.trim()).toBe(
       'received from other servers: 3',
@@ -274,41 +488,53 @@ describe('the home dashboard', () => {
     const sparkline = tile?.querySelector('keel-sparkline');
     expect(sparkline?.getAttribute('data-points')).toBe('3');
     expect(sparkline?.querySelector('svg')?.getAttribute('aria-label')).toBe('Last 7 days');
-    const asked = mock.callsOf(STATS_SERIES).map((call) => call.params);
-    expect(asked).toHaveLength(1);
-    const { from, to } = asked[0] as { from: string; to: string };
-    expect(Date.parse(to) - Date.parse(from)).toBe(7 * 86_400_000);
   });
 
-  it('a props widget shows the rows of its object and its action button runs the function and reloads', async () => {
+  it('a props widget shows the rows of its object and its action button runs the function and asks for the card again', async () => {
     const boot = withWidgets(KEEL_BOOT.one, [{ kind: 'props', func: ABOUT }]);
     const mock = client(boot, [aboutDescriptor()], {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      'demo.about.check': okEnvelope({}),
+      states: { [ABOUT]: VERSION },
+      answers: { 'demo.about.check': okEnvelope({}) },
     });
     const harness = await render(boot, mock);
-    const element = html(harness);
-    const card = element.querySelector(`phx-widget-card[data-widget-func="${ABOUT}"]`);
-    expect(card?.getAttribute('data-widget-kind')).toBe('props');
-    const values = [...(card?.querySelectorAll('phx-prop .value-text') ?? [])].map((cell) =>
+    const about = card(html(harness), ABOUT);
+    expect(about?.getAttribute('data-widget-kind')).toBe('props');
+    const values = [...(about?.querySelectorAll('phx-prop .value-text') ?? [])].map((cell) =>
       cell.textContent?.trim(),
     );
     expect(values).toEqual(['0.6.0', 'stable']);
-    expect(card?.querySelector('a.open')?.getAttribute('href')).toBe(`/f/${ABOUT}`);
-    const button = card?.querySelector<HTMLButtonElement>('button[data-action="check"]');
-    expect(button).not.toBeNull();
-    button?.click();
+    expect(about?.querySelector('a.open')?.getAttribute('href')).toBe(`/f/${ABOUT}`);
+    about?.querySelector<HTMLButtonElement>('button[data-action="check"]')?.click();
     await settle(harness);
-    expect(mock.callsOf('demo.about.check')).toHaveLength(1);
-    expect(mock.callsOf(ABOUT).length).toBeGreaterThanOrEqual(2);
+    expect(mock.calls.map((call) => call.func)).toEqual(['demo.about.check']);
+    expect(mock.homes).toEqual([{}, only(ABOUT)]);
+  });
+
+  it('a list card that says its rows are stale asks for that card alone', async () => {
+    const boot = withWidgets(KEEL_BOOT.one, [
+      { kind: 'props', func: ABOUT },
+      { kind: 'list', func: PROBLEM_LIST, limit: 5 },
+    ]);
+    const mock = client(boot, [aboutDescriptor(), descriptor(PROBLEM_LIST)], {
+      states: {
+        [ABOUT]: VERSION,
+        [PROBLEM_LIST]: [listOf([]), listOf([problem('demo.problem.1', 1)])],
+      },
+    });
+    const harness = await render(boot, mock);
+    harness.fixture.debugElement
+      .query(By.directive(KeelListComponent))
+      .injector.get(KeelListComponent)
+      .compactStale.emit();
+    await settle(harness);
+    expect(mock.homes).toEqual([{}, only(PROBLEM_LIST)]);
+    expect(html(harness).querySelectorAll('keel-compact-table tbody tr')).toHaveLength(1);
   });
 
   it('a card whose widget names another screen links to that screen and says its title', async () => {
     const boot = withWidgets(KEEL_BOOT.one, [{ kind: 'props', func: ABOUT, screen: PROBLEM_LIST }]);
     const mock = client(boot, [aboutDescriptor(), descriptor(PROBLEM_LIST)], {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      [PROBLEM_LIST]: pageEnvelope([]),
-      'keel.account.options': okEnvelope({ data: [], more: false }),
+      states: { [ABOUT]: VERSION },
     });
     const element = html(await render(boot, mock));
     const link = element.querySelector<HTMLAnchorElement>(`phx-widget-card a.open`);
@@ -318,9 +544,8 @@ describe('the home dashboard', () => {
 
   it('a props value shows a fill bar from its share field and a badge in the tone of its tone field, and the two fields stay out of the rows', async () => {
     const boot = withWidgets(KEEL_BOOT.one, [{ kind: 'props', func: ABOUT }]);
-    const base = aboutDescriptor();
     const described = {
-      ...base,
+      ...aboutDescriptor(),
       ui: { title: 'demo.about.title' },
       result: {
         type: 'object',
@@ -333,74 +558,53 @@ describe('the home dashboard', () => {
       },
     } as Descriptor;
     const mock = client(boot, [described], {
-      [ABOUT]: okEnvelope({
-        memory: '457 MiB of 8.0 GiB',
-        memory_share: 0.06,
-        available: '0.6.1',
-        tone: 'warning',
-      }),
+      states: {
+        [ABOUT]: propsOf({
+          memory: '457 MiB of 8.0 GiB',
+          memory_share: 0.06,
+          available: '0.6.1',
+          tone: 'warning',
+        }),
+      },
     });
-    const card = html(await render(boot, mock)).querySelector(
-      `phx-widget-card[data-widget-func="${ABOUT}"]`,
-    );
-    expect(card?.querySelectorAll('phx-prop')).toHaveLength(2);
-    expect(card?.querySelector('phx-progress-bar')).not.toBeNull();
-    const badge = card?.querySelector('.badge');
+    const about = card(html(await render(boot, mock)), ABOUT);
+    expect(about?.querySelectorAll('phx-prop')).toHaveLength(2);
+    expect(about?.querySelector('phx-progress-bar')).not.toBeNull();
+    const badge = about?.querySelector('.badge');
     expect(badge?.textContent?.trim()).toBe('0.6.1');
     expect(badge?.getAttribute('data-tone')).toBe('warning');
   });
 
-  function notesBoot(): [Boot, Descriptor[]] {
+  function notesBoot(stacked = false): [Boot, Descriptor[]] {
     const boot = withWidgets(KEEL_BOOT.one, [
-      { kind: 'props', func: ABOUT },
-      { kind: 'props', func: 'demo.notes' },
+      { kind: 'props', func: ABOUT, ...(stacked ? { stacked } : {}) },
+      { kind: 'props', func: NOTES },
     ]);
-    const notes = {
-      ...aboutDescriptor(),
-      name: 'demo.notes',
-      ui: { title: 'demo.notes.title' },
-      result: {
-        type: 'object',
-        properties: { notes: { type: 'array', items: { type: 'string' } } },
-      },
-    } as Descriptor;
-    return [boot, [aboutDescriptor(), notes]];
+    return [boot, [aboutDescriptor(), notesDescriptor()]];
   }
 
   it('a props value that is a list of lines shows as bullets', async () => {
     const [boot, descriptors] = notesBoot();
     const mock = client(boot, descriptors, {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      'demo.notes': okEnvelope({ notes: ['Added things', 'Fixed it'] }),
+      states: { [ABOUT]: VERSION, [NOTES]: propsOf({ notes: ['Added things', 'Fixed it'] }) },
     });
     const element = html(await render(boot, mock));
-    const lines = [
-      ...element.querySelectorAll('phx-widget-card[data-widget-func="demo.notes"] li'),
-    ];
+    const notes = card(element, NOTES);
+    const lines = [...(notes?.querySelectorAll('li') ?? [])];
     expect(lines.map((line) => line.textContent?.trim())).toEqual(['Added things', 'Fixed it']);
-    const card = element.querySelector('phx-widget-card[data-widget-func="demo.notes"]');
-    expect(card?.querySelector('phx-prop')).toBeNull();
-    expect(card?.querySelector('ul.lone')).not.toBeNull();
-    expect(
-      element.querySelector(`phx-widget-card[data-widget-func="${ABOUT}"] ul.lone`),
-    ).toBeNull();
+    expect(notes?.querySelector('phx-prop')).toBeNull();
+    expect(notes?.querySelector('ul.lone')).not.toBeNull();
+    expect(card(element, ABOUT)?.querySelector('ul.lone')).toBeNull();
   });
 
   it('a stacked props card puts the label of every value above it', async () => {
-    const boot = withWidgets(KEEL_BOOT.one, [
-      { kind: 'props', func: ABOUT, stacked: true },
-      { kind: 'props', func: 'demo.notes' },
-    ]);
-    const [, descriptors] = notesBoot();
+    const [boot, descriptors] = notesBoot(true);
     const mock = client(boot, descriptors, {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      'demo.notes': okEnvelope({ notes: ['Added things'] }),
+      states: { [ABOUT]: VERSION, [NOTES]: propsOf({ notes: ['Added things'] }) },
     });
     const element = html(await render(boot, mock));
-    const stacked = (func: string) =>
-      element.querySelectorAll(`phx-widget-card[data-widget-func="${func}"] phx-prop.stacked`);
-    expect(stacked(ABOUT)).toHaveLength(2);
-    expect(stacked('demo.notes')).toHaveLength(0);
+    expect(card(element, ABOUT)?.querySelectorAll('phx-prop.stacked')).toHaveLength(2);
+    expect(card(element, NOTES)?.querySelectorAll('phx-prop.stacked')).toHaveLength(0);
   });
 
   it('a list card shows only its named columns in that order and the one row action as a button', async () => {
@@ -418,8 +622,7 @@ describe('the home dashboard', () => {
       { id: 'T2', function: 'demo.stop', state: 'failed', createdAt: '2026-12-24T11:00:00Z' },
     ];
     const mock = client(boot, [descriptor(TASK_LIST)], {
-      [TASK_LIST]: pageEnvelope(rows),
-      'keel.account.options': okEnvelope({ data: [], more: false }),
+      states: { [TASK_LIST]: listOf(rows) },
     });
     const element = html(await render(boot, mock));
     const list = element.querySelector('keel-list');
@@ -447,8 +650,7 @@ describe('the home dashboard', () => {
       },
     ]);
     const mock = client(boot, [descriptor(PROBLEM_LIST)], {
-      [PROBLEM_LIST]: pageEnvelope([problem('demo.problem.1', 1)]),
-      'keel.account.options': okEnvelope({ data: [], more: false }),
+      states: { [PROBLEM_LIST]: listOf([problem('demo.problem.1', 1)]) },
     });
     const list = html(await render(boot, mock)).querySelector('keel-list');
     const dot = list?.querySelector('.mark[data-status="warning"]');
@@ -462,13 +664,12 @@ describe('the home dashboard', () => {
   it('a props card whose every value is empty is not drawn', async () => {
     const [boot, descriptors] = notesBoot();
     const mock = client(boot, descriptors, {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      'demo.notes': okEnvelope({ notes: [] }),
+      states: { [ABOUT]: VERSION, [NOTES]: propsOf({ notes: [] }) },
     });
     expect(cardFuncs(html(await render(boot, mock)))).toEqual([ABOUT]);
   });
 
-  it('a tile shows the text its badge function answers and none when the function answers null or fails', async () => {
+  it('a tile shows the badge of its screen, and a screen without one in the answer shows none', async () => {
     const tiles: BootShortcut[] = [
       { screen: NEW_SITE, label: 'demo.new_site', icon: 'globe', badge: 'demo.badge' },
       {
@@ -477,22 +678,19 @@ describe('the home dashboard', () => {
         icon: 'user-plus',
         badge: 'demo.empty',
       },
-      { screen: 'demo.zone.create', label: 'demo.new_zone', icon: 'globe', badge: 'demo.broken' },
     ];
     const boot = withWidgets(KEEL_BOOT.one, [], tiles);
-    const mock = client(boot, [], {
-      'demo.badge': okEnvelope({ text: '0.6.1 available' }),
-      'demo.empty': okEnvelope({ text: null }),
-      'demo.broken': errorEnvelope({ code: 'internal', key: 'keel.error.internal' }),
-    });
+    const mock = client(boot, [], { badges: { [NEW_SITE]: '0.6.1 available' } });
     const element = html(await render(boot, mock));
     const badges = [...element.querySelectorAll('keel-home-tiles a.tile')].map(
       (tile) => tile.querySelector('[data-tile-badge]')?.textContent?.trim() ?? null,
     );
-    expect(badges).toEqual(['0.6.1 available', null, null]);
+    expect(badges).toEqual(['0.6.1 available', null]);
+    expect(mock.homes).toEqual([{}]);
+    expect(mock.calls).toEqual([]);
   });
 
-  it('a chart widget plots its series for Today by raw samples and for Week and 30 days by hours', async () => {
+  it('a chart widget plots its lines and another range is asked for that card alone', async () => {
     const boot = withWidgets(KEEL_BOOT.one, [
       {
         kind: 'chart',
@@ -506,51 +704,34 @@ describe('the home dashboard', () => {
         },
       },
     ]);
+    const lines = [
+      lineOf('host.cpu.busy', 'demo.cpu', [1, 2, 3]),
+      lineOf('host.memory.used', 'demo.memory', [10, 11, 12]),
+    ];
     const mock = client(boot, [descriptor(STATS_SERIES)], {
-      [STATS_SERIES]: [
-        seriesAnswer('host.cpu.busy', 'percent', [1, 2, 3]),
-        seriesAnswer('host.memory.used', 'percent', [10, 11, 12]),
-      ],
+      states: { [STATS_SERIES]: [chartOf('today', lines), chartOf('week', lines)] },
     });
     const harness = await render(boot, mock);
     const element = html(harness);
-    const card = element.querySelector(`phx-widget-card[data-widget-func="${STATS_SERIES}"]`);
-    expect(card?.getAttribute('data-widget-kind')).toBe('chart');
-    expect(card?.querySelector('.title__text')?.textContent?.trim()).toBe('demo.resources');
-    const first = mock.callsOf(STATS_SERIES).map((call) => call.params as Record<string, string>);
-    expect(first.map((params) => params['key'])).toEqual(['host.cpu.busy', 'host.memory.used']);
-    expect(first.every((params) => params['resolution'] === 'raw')).toBe(true);
-    expect(Date.parse(first[0]['to']) - Date.parse(first[0]['from'])).toBe(86_400_000);
-    const pills = [...(card?.querySelectorAll('[role="radio"]') ?? [])];
+    const resources = card(element, STATS_SERIES);
+    expect(resources?.getAttribute('data-widget-kind')).toBe('chart');
+    expect(resources?.querySelector('.title__text')?.textContent?.trim()).toBe('demo.resources');
+    const pills = [...(resources?.querySelectorAll('[role="radio"]') ?? [])];
     expect(pills.map((pill) => pill.textContent?.trim())).toEqual(['Today', 'Week', '30 days']);
-    expect(pills.map((pill) => pill.getAttribute('aria-checked'))).toEqual([
-      'true',
-      'false',
-      'false',
-    ]);
-    const summary = [...(card?.querySelectorAll('[data-chart-summary] li') ?? [])].map((line) =>
-      line.textContent?.trim(),
+    expect(ranges(element)).toEqual(['true', 'false', 'false']);
+    const summary = [...(resources?.querySelectorAll('[data-chart-summary] li') ?? [])].map(
+      (line) => line.textContent?.trim(),
     );
     expect(summary).toEqual([
       'demo.cpu: 3 % now, from 1 % to 3 %',
       'demo.memory: 12 % now, from 10 % to 12 %',
     ]);
-    expect(card?.querySelectorAll('[data-chart-summary] li')).toHaveLength(2);
 
-    (pills[1] as HTMLButtonElement).click();
+    pickRange(element, 'week');
     await settle(harness);
     await settle(harness);
-    const later = mock
-      .callsOf(STATS_SERIES)
-      .slice(2)
-      .map((call) => call.params as Record<string, string>);
-    expect(later).toHaveLength(2);
-    expect(later.every((params) => params['resolution'] === 'hour')).toBe(true);
-    expect(Date.parse(later[0]['to']) - Date.parse(later[0]['from'])).toBe(7 * 86_400_000);
-    const checked = [...(element.querySelectorAll('[role="radio"]') ?? [])].map((pill) =>
-      pill.getAttribute('aria-checked'),
-    );
-    expect(checked).toEqual(['false', 'true', 'false']);
+    expect(mock.homes[1]).toEqual({ ...only(STATS_SERIES), ranges: { [STATS_SERIES]: 'week' } });
+    expect(ranges(element)).toEqual(['false', 'true', 'false']);
   });
 
   it('a chart without a single sample says there is no data for the period', async () => {
@@ -562,7 +743,9 @@ describe('the home dashboard', () => {
       },
     ]);
     const mock = client(boot, [descriptor(STATS_SERIES)], {
-      [STATS_SERIES]: seriesAnswer('host.cpu.busy', 'percent', []),
+      states: {
+        [STATS_SERIES]: chartOf('today', [lineOf('host.cpu.busy', 'demo.cpu', [])]),
+      },
     });
     const element = html(await render(boot, mock));
     expect(element.querySelector('phx-chart .empty')?.textContent?.trim()).toBe(
@@ -570,68 +753,247 @@ describe('the home dashboard', () => {
     );
   });
 
-  it('a widget that fails shows its error with a retry in its own card and leaves the others alone', async () => {
+  it('a newer range replaces the request of the older one, and leaving the page drops what is in flight', async () => {
     const boot = withWidgets(KEEL_BOOT.one, [
-      { kind: 'props', func: ABOUT },
+      { kind: 'chart', func: STATS_SERIES, query: { series: [{ key: 'a', label: 'demo.cpu' }] } },
+    ]);
+    const lines = [lineOf('a', 'demo.cpu', [1, 2])];
+    const gated = gate(
+      served(boot, [descriptor(STATS_SERIES)], {
+        [STATS_SERIES]: [chartOf('today', lines), chartOf('month', lines)],
+      }),
+      (query) => query.only !== undefined,
+    );
+    const mock = client(boot, [descriptor(STATS_SERIES)], { home: gated.home });
+    const harness = await render(boot, mock);
+    const element = html(harness);
+    pickRange(element, 'week');
+    await settle(harness);
+    pickRange(element, 'month');
+    await settle(harness);
+    const [week, month] = gated.waiting;
+    expect(week.answer.observed).toBe(false);
+    expect(month.query.ranges).toEqual({ [STATS_SERIES]: 'month' });
+    month.release();
+    await settle(harness);
+    week.answer.next({ cards: [], badges: {}, descriptors: [] });
+    await settle(harness);
+    expect(ranges(element)).toEqual(['false', 'false', 'true']);
+
+    pickRange(element, 'today');
+    await settle(harness);
+    const last = gated.waiting[2];
+    expect(last.answer.observed).toBe(true);
+    harness.fixture.destroy();
+    expect(last.answer.observed).toBe(false);
+  });
+
+  it('a late card keeps its skeleton and is asked for with only and wait', async () => {
+    const [boot, descriptors] = notesBoot();
+    const gated = gate(
+      served(boot, descriptors, {
+        [ABOUT]: VERSION,
+        [NOTES]: [LATE, propsOf({ notes: ['Added things'] })],
+      }),
+      (query) => query.wait === true,
+    );
+    const mock = client(boot, descriptors, { home: gated.home });
+    const harness = await render(boot, mock);
+    const element = html(harness);
+    expect(card(element, ABOUT)?.querySelector('phx-prop')).not.toBeNull();
+    expect(card(element, NOTES)?.querySelector('phx-skeleton')).not.toBeNull();
+    expect(mock.homes).toEqual([{}, only(NOTES)]);
+
+    gated.waiting[0].release();
+    await settle(harness);
+    expect(card(element, NOTES)?.querySelector('phx-skeleton')).toBeNull();
+    expect(card(element, NOTES)?.querySelector('li')?.textContent?.trim()).toBe('Added things');
+  });
+
+  it('a card that is late again is not asked for a third time', async () => {
+    const [boot, descriptors] = notesBoot();
+    const mock = client(boot, descriptors, { states: { [ABOUT]: VERSION, [NOTES]: LATE } });
+    const element = html(await render(boot, mock));
+    expect(card(element, NOTES)?.querySelector('phx-skeleton')).not.toBeNull();
+    expect(mock.homes).toEqual([{}, only(NOTES)]);
+  });
+
+  it('a failed card shows its error with a retry, leaves the others alone and is asked for alone', async () => {
+    const boot = withWidgets(KEEL_BOOT.one, [
+      { kind: 'list', func: PROBLEM_LIST, limit: 5 },
       { kind: 'stat', func: ZONES_WIDGET },
     ]);
-    const mock = client(boot, [aboutDescriptor(), descriptor(ZONES_WIDGET)], {
-      [ABOUT]: [
-        errorEnvelope({ code: 'internal', key: 'keel.error.internal' }),
-        okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      ],
-      [ZONES_WIDGET]: okEnvelope({ value: 3, unit: 'count' }),
+    const mock = client(boot, [descriptor(PROBLEM_LIST), descriptor(ZONES_WIDGET)], {
+      states: {
+        [PROBLEM_LIST]: [BROKEN, listOf([problem('demo.problem.1', 1)])],
+        [ZONES_WIDGET]: statOf(3),
+      },
     });
     const harness = await render(boot, mock);
     const element = html(harness);
-    const card = element.querySelector(`phx-widget-card[data-widget-func="${ABOUT}"]`);
-    expect(card?.querySelector('phx-error')).not.toBeNull();
-    expect(element.querySelector('keel-home-stat [data-stat-value]')?.textContent?.trim()).toBe(
-      '3',
-    );
-    card?.querySelector<HTMLButtonElement>('phx-error button')?.click();
+    const problems = card(element, PROBLEM_LIST);
+    expect(problems?.querySelector('phx-error')).not.toBeNull();
+    expect(statValue(element)).toBe('3');
+    problems?.querySelector<HTMLButtonElement>('phx-error button')?.click();
     await settle(harness);
-    expect(card?.querySelector('phx-error')).toBeNull();
-    expect(card?.querySelector('phx-prop')).not.toBeNull();
+    expect(problems?.querySelector('phx-error')).toBeNull();
+    expect(problems?.querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(mock.homes).toEqual([{}, only(PROBLEM_LIST)]);
   });
 
-  it.each([
-    [true, true],
-    [false, false],
-  ])(
-    'a list widget with headerless %s marks its card as headerless %s',
-    async (headerless, marked) => {
-      const boot = withWidgets(KEEL_BOOT.one, [
-        { kind: 'list', func: PROBLEM_LIST, limit: 5, ...(headerless ? { headerless } : {}) },
-      ]);
-      const mock = client(boot, [load<Descriptor>(`${PROBLEM_LIST}.json`)], {
-        [PROBLEM_LIST]: pageEnvelope([problem('demo.problem.1', 1)]),
-        'keel.account.options': okEnvelope({ data: [], more: false }),
-      });
-      const element = html(await render(boot, mock));
-      expect(element.querySelector('keel-home-list')?.classList.contains('headerless')).toBe(
-        marked,
-      );
-    },
-  );
+  it('a card the answer does not carry fails instead of loading for ever', async () => {
+    const [boot, descriptors] = notesBoot();
+    const mock = client(boot, descriptors, {
+      home: served(withWidgets(boot, [{ kind: 'props', func: ABOUT }]), descriptors, {
+        [ABOUT]: VERSION,
+      }),
+    });
+    const element = html(await render(boot, mock));
+    expect(card(element, NOTES)?.querySelector('phx-error')?.textContent).toContain(
+      'No such function',
+    );
+  });
 
-  it('a list widget whose call fails shows the error in its card and a retry loads the rows again', async () => {
-    const boot = withWidgets(KEEL_BOOT.one, [{ kind: 'list', func: PROBLEM_LIST, limit: 5 }]);
-    const mock = client(boot, [load<Descriptor>(`${PROBLEM_LIST}.json`)], {
-      [PROBLEM_LIST]: [
-        pageEnvelope([]),
-        errorEnvelope({ code: 'internal', key: 'keel.error.internal' }),
-        pageEnvelope([problem('demo.problem.1', 1)]),
-      ],
-      'keel.account.options': okEnvelope({ data: [], more: false }),
+  it('a failed request is one message with a retry instead of the cards', async () => {
+    const boot = withWidgets(KEEL_BOOT.one, [
+      { kind: 'stat', func: ZONES_WIDGET },
+      { kind: 'props', func: ABOUT },
+    ]);
+    const answers = served(boot, [descriptor(ZONES_WIDGET), aboutDescriptor()], {
+      [ZONES_WIDGET]: statOf(3),
+      [ABOUT]: VERSION,
+    });
+    let down = true;
+    const mock = client(boot, [], {
+      home: (query) =>
+        down
+          ? throwError(
+              () => new KeelCallError({ code: 'unavailable', key: 'keel.error.unavailable' }),
+            )
+          : answers(query),
     });
     const harness = await render(boot, mock);
-    const card = html(harness).querySelector(`phx-widget-card[data-widget-func="${PROBLEM_LIST}"]`);
-    expect(card?.querySelector('phx-error')).not.toBeNull();
-    card?.querySelector<HTMLButtonElement>('phx-error button')?.click();
+    const element = html(harness);
+    const failure = element.querySelector('[data-home-failure]');
+    expect(failure?.textContent).toContain('Temporarily unavailable');
+    expect(element.querySelector('keel-home-stat')).toBeNull();
+    expect(element.querySelector('phx-widget-card')).toBeNull();
+
+    down = false;
+    failure?.querySelector<HTMLButtonElement>('button')?.click();
     await settle(harness);
     await settle(harness);
-    expect(card?.querySelector('phx-error')).toBeNull();
+    expect(element.querySelector('[data-home-failure]')).toBeNull();
+    expect(statValue(element)).toBe('3');
+    expect(cardFuncs(element)).toEqual([ABOUT]);
+    expect(mock.homes).toEqual([{}, {}]);
+  });
+
+  it('the timed refresh asks once for the visible cards and badges, keeps the range and the old content, and never overlaps', async () => {
+    fakeClock();
+    const tiles: BootShortcut[] = [
+      { screen: NEW_SITE, label: 'demo.new_site', icon: 'globe', badge: 'demo.badge' },
+    ];
+    const boot = {
+      ...withWidgets(
+        KEEL_BOOT.one,
+        [
+          { kind: 'stat', func: ZONES_WIDGET },
+          { kind: 'chart', func: STATS_SERIES, query: { series: [{ key: 'a', label: 'a' }] } },
+          { kind: 'props', func: ABOUT, hidden: true },
+        ],
+        tiles,
+      ),
+      dashboard_refresh: 10,
+    };
+    const lines = [lineOf('a', 'a', [1, 2])];
+    const descriptors = [descriptor(ZONES_WIDGET), descriptor(STATS_SERIES), aboutDescriptor()];
+    const gated = gate(
+      served(boot, descriptors, {
+        [ZONES_WIDGET]: [statOf(3), statOf(4)],
+        [STATS_SERIES]: [chartOf('today', lines), chartOf('week', lines)],
+      }),
+      () => false,
+    );
+    const mock = client(boot, descriptors, { home: gated.home });
+    const harness = await render(boot, mock);
+    const element = html(harness);
+    pickRange(element, 'week');
+    await settle(harness);
+    await settle(harness);
+    gated.held = () => true;
+
+    jest.advanceTimersByTime(10_000);
+    await settle(harness);
+    expect(mock.homes).toHaveLength(3);
+    expect(mock.homes[2]).toEqual({
+      ...only(ZONES_WIDGET, STATS_SERIES, NEW_SITE),
+      ranges: { [STATS_SERIES]: 'week' },
+    });
+    expect(statValue(element)).toBe('3');
+    expect(element.querySelectorAll('phx-skeleton')).toHaveLength(0);
+    jest.advanceTimersByTime(10_000);
+    expect(mock.homes).toHaveLength(3);
+
+    gated.waiting[0].answer.error(new Error('offline'));
+    await settle(harness);
+    expect(statValue(element)).toBe('3');
+    expect(element.querySelector('[data-home-failure]')).toBeNull();
+    expect(element.querySelector('phx-error')).toBeNull();
+
+    pickRange(element, 'month');
+    await settle(harness);
+    jest.advanceTimersByTime(10_000);
+    expect(mock.homes[4]).toEqual(only(ZONES_WIDGET, NEW_SITE));
+    gated.waiting[2].release();
+    await settle(harness);
+    expect(statValue(element)).toBe('4');
+    expect(gated.waiting[1].answer.observed).toBe(true);
+  });
+
+  it('a hidden card is asked for only once the layout that shows it is saved', async () => {
+    const boot = withWidgets(KEEL_BOOT.one, [
+      { kind: 'props', func: ABOUT },
+      { kind: 'props', func: NOTES, hidden: true },
+    ]);
+    const mock = client(boot, [aboutDescriptor(), notesDescriptor()], {
+      states: { [ABOUT]: VERSION, [NOTES]: propsOf({ notes: ['Added things'] }) },
+      answers: PREF_SAVED,
+    });
+    const saving = new Subject<Envelope>();
+    jest.spyOn(mock, 'call').mockReturnValue(saving);
+    const harness = await render(boot, mock);
+    const element = html(harness);
+    await choose(harness, `phx-dropdown-item[data-card="${NOTES}"]`);
+    expect(card(element, NOTES)?.querySelector('phx-skeleton')).not.toBeNull();
+    expect(mock.homes).toEqual([{}]);
+
+    saving.next(okEnvelope({}));
+    saving.complete();
+    await settle(harness);
+    await settle(harness);
+    expect(mock.homes).toEqual([{}, only(NOTES)]);
+    expect(card(element, NOTES)?.querySelector('li')?.textContent?.trim()).toBe('Added things');
+  });
+
+  it('a layout that cannot be saved is said and the card goes back to hidden', async () => {
+    const boot = withWidgets(KEEL_BOOT.one, [
+      { kind: 'props', func: ABOUT },
+      { kind: 'props', func: NOTES, hidden: true },
+    ]);
+    const mock = client(boot, [aboutDescriptor(), notesDescriptor()], {
+      states: { [ABOUT]: VERSION },
+      answers: {
+        [PREF_SET]: errorEnvelope({ code: 'unavailable', key: 'keel.error.unavailable' }),
+      },
+    });
+    const harness = await render(boot, mock);
+    const element = html(harness);
+    await choose(harness, `phx-dropdown-item[data-card="${NOTES}"]`);
+    await settle(harness);
+    expect(cardFuncs(element)).toEqual([ABOUT]);
+    expect(document.body.textContent).toContain('Temporarily unavailable');
+    expect(mock.homes).toEqual([{}]);
   });
 
   it('shortcuts become tiles that open their screen, and a boot with tiles only still has a home', async () => {
@@ -641,7 +1003,8 @@ describe('the home dashboard', () => {
     ];
     const boot = withWidgets(KEEL_BOOT.one, [], tiles);
     expect(hasDashboard(boot)).toBe(true);
-    const harness = await render(boot, client(boot, [], {}));
+    const mock = client(boot, []);
+    const harness = await render(boot, mock);
     const element = html(harness);
     const links = [...element.querySelectorAll<HTMLAnchorElement>('keel-home-tiles a.tile')];
     expect(links.map((link) => link.getAttribute('data-tile'))).toEqual([
@@ -650,44 +1013,38 @@ describe('the home dashboard', () => {
     ]);
     expect(links[0].getAttribute('href')).toBe(`/f/${NEW_SITE}`);
     expect(element.querySelector('phx-widget-grid')).toBeNull();
+    expect(mock.homes).toEqual([]);
   });
 
-  it('a tile is hidden and returned through the settings menu and the layout keeps the choice', async () => {
+  it('a tile is hidden and returned through the settings menu, the layout keeps the choice and its badge is asked for', async () => {
     const tiles: BootShortcut[] = [
-      { screen: NEW_SITE, label: 'demo.new_site', icon: 'globe' },
+      { screen: NEW_SITE, label: 'demo.new_site', icon: 'globe', badge: 'demo.badge' },
       { screen: 'demo.user.create', label: 'demo.new_user', icon: 'user-plus' },
     ];
     const boot = withWidgets(KEEL_BOOT.one, [{ kind: 'stat', func: ZONES_WIDGET }], tiles);
     const mock = client(boot, [descriptor(ZONES_WIDGET)], {
-      [ZONES_WIDGET]: okEnvelope({ value: 3, unit: 'count' }),
-      [PREF_SET]: okEnvelope({ key: 'dashboard.layout', value: {} }),
+      states: { [ZONES_WIDGET]: statOf(3) },
+      badges: { [NEW_SITE]: 'new' },
+      answers: PREF_SAVED,
     });
     const harness = await render(boot, mock);
     const element = html(harness);
-    element.querySelector<HTMLButtonElement>('button[data-action="home-settings"]')?.click();
-    await settle(harness);
-    overlay(`phx-dropdown-item[data-tile="${NEW_SITE}"]`)[0]?.click();
-    await settle(harness);
+    await choose(harness, `phx-dropdown-item[data-tile="${NEW_SITE}"]`);
     expect(
       [...element.querySelectorAll('keel-home-tiles a.tile')].map((tile) =>
         tile.getAttribute('data-tile'),
       ),
     ).toEqual(['demo.user.create']);
 
-    element.querySelector<HTMLButtonElement>('button[data-action="home-settings"]')?.click();
-    await settle(harness);
-    overlay('phx-dropdown-item[data-tile="demo.user.create"]')[0]?.click();
-    await settle(harness);
+    await choose(harness, 'phx-dropdown-item[data-tile="demo.user.create"]');
     expect(element.querySelector('keel-home-tiles')).toBeNull();
     expect(element.querySelector('[data-empty="tiles"]')?.textContent?.trim()).toBe(
       'Every tile is hidden',
     );
 
-    element.querySelector<HTMLButtonElement>('button[data-action="home-settings"]')?.click();
-    await settle(harness);
-    overlay(`phx-dropdown-item[data-tile="${NEW_SITE}"]`)[0]?.click();
-    await settle(harness);
+    await choose(harness, `phx-dropdown-item[data-tile="${NEW_SITE}"]`);
     expect(element.querySelectorAll('keel-home-tiles a.tile')).toHaveLength(1);
+    expect(mock.homes).toEqual([{}, only(NEW_SITE)]);
     const saved = mock
       .callsOf(PREF_SET)
       .map((call) => call.params as { value: { shortcuts_hidden: string[] } });
@@ -704,35 +1061,23 @@ describe('the home dashboard', () => {
       { kind: 'list', func: PROBLEM_LIST, limit: 5 },
     ]);
     const mock = client(boot, [aboutDescriptor(), descriptor(PROBLEM_LIST)], {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      [PROBLEM_LIST]: pageEnvelope([]),
-      'keel.account.options': okEnvelope({ data: [], more: false }),
-      [PREF_SET]: okEnvelope({ key: 'dashboard.layout', value: {} }),
+      states: { [ABOUT]: VERSION, [PROBLEM_LIST]: listOf([]) },
+      answers: PREF_SAVED,
     });
     const harness = await render(boot, mock);
     const element = html(harness);
-    const open = async (): Promise<void> => {
-      element.querySelector<HTMLButtonElement>('button[data-action="home-settings"]')?.click();
-      await settle(harness);
-    };
-    await open();
-    overlay(`phx-dropdown-item[data-card="${ABOUT}"]`)[0]?.click();
-    await settle(harness);
+    await choose(harness, `phx-dropdown-item[data-card="${ABOUT}"]`);
     expect(cardFuncs(element)).toEqual([PROBLEM_LIST]);
-    await open();
-    overlay(`phx-dropdown-item[data-card="${PROBLEM_LIST}"]`)[0]?.click();
-    await settle(harness);
+    await choose(harness, `phx-dropdown-item[data-card="${PROBLEM_LIST}"]`);
     expect(cardFuncs(element)).toEqual([]);
     expect(element.querySelector('[data-empty="cards"]')?.textContent?.trim()).toBe(
       'Every card is hidden',
     );
-    await open();
-    overlay('phx-dropdown-item[data-action="restore"]')[0]?.click();
+    await choose(harness, 'phx-dropdown-item[data-action="restore"]');
     await settle(harness);
     expect(cardFuncs(element)).toEqual([ABOUT, PROBLEM_LIST]);
-    expect(
-      element.querySelector('phx-widget-card[data-widget-func="demo.about"] phx-prop'),
-    ).not.toBeNull();
+    expect(card(element, ABOUT)?.querySelector('phx-prop')).not.toBeNull();
+    expect(mock.homes).toEqual([{}, only(ABOUT, PROBLEM_LIST)]);
     const saved = mock
       .callsOf(PREF_SET)
       .map((call) => call.params as { value: { hidden: string[] } });
@@ -742,22 +1087,14 @@ describe('the home dashboard', () => {
   it('collapsing a card is written to the layout and the next boot opens it collapsed', async () => {
     const boot = withWidgets(KEEL_BOOT.one, [{ kind: 'props', func: ABOUT }]);
     const mock = client(boot, [aboutDescriptor()], {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      [PREF_SET]: okEnvelope({ key: 'dashboard.layout', value: {} }),
+      states: { [ABOUT]: VERSION },
+      answers: PREF_SAVED,
     });
     const harness = await render(boot, mock);
     const element = html(harness);
-    element
-      .querySelector<HTMLButtonElement>(
-        `phx-widget-card[data-widget-func="${ABOUT}"] button.chevron`,
-      )
-      ?.click();
+    card(element, ABOUT)?.querySelector<HTMLButtonElement>('button.chevron')?.click();
     await settle(harness);
-    expect(
-      element
-        .querySelector(`phx-widget-card[data-widget-func="${ABOUT}"]`)
-        ?.classList.contains('collapsed'),
-    ).toBe(true);
+    expect(card(element, ABOUT)?.classList.contains('collapsed')).toBe(true);
     expect(mock.callsOf(PREF_SET).map((call) => call.params)).toEqual([
       {
         key: 'dashboard.layout',
@@ -774,25 +1111,19 @@ describe('the home dashboard', () => {
     TestBed.resetTestingModule();
 
     const again = withWidgets(KEEL_BOOT.one, [{ kind: 'props', func: ABOUT, collapsed: true }]);
-    const next = client(again, [aboutDescriptor()], {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-    });
+    const next = client(again, [aboutDescriptor()], { states: { [ABOUT]: VERSION } });
     const reopened = html(await render(again, next));
-    expect(
-      reopened
-        .querySelector(`phx-widget-card[data-widget-func="${ABOUT}"]`)
-        ?.classList.contains('collapsed'),
-    ).toBe(true);
+    expect(card(reopened, ABOUT)?.classList.contains('collapsed')).toBe(true);
   });
 
-  it('the refresh period is chosen in the menu, written to the layout and runs the data widgets again', async () => {
+  it('the refresh period is chosen in the menu and written to the layout', async () => {
     const boot = {
       ...withWidgets(KEEL_BOOT.one, [{ kind: 'stat', func: ZONES_WIDGET }]),
       dashboard_refresh: 30,
     };
     const mock = client(boot, [descriptor(ZONES_WIDGET)], {
-      [ZONES_WIDGET]: okEnvelope({ value: 3, unit: 'count' }),
-      [PREF_SET]: okEnvelope({ key: 'dashboard.layout', value: {} }),
+      states: { [ZONES_WIDGET]: statOf(3) },
+      answers: PREF_SAVED,
     });
     const harness = await render(boot, mock);
     const element = html(harness);
@@ -813,28 +1144,35 @@ describe('the home dashboard', () => {
     ).toEqual([0]);
   });
 
-  it('cards flagged aside fill the right column and the rest the left, and a drag in a column writes the order of both', async () => {
-    const [, descriptors] = notesBoot();
+  function column(element: HTMLElement, id: string): (string | null)[] {
+    return [
+      ...element.querySelectorAll(`phx-widget-grid[data-column="${id}"] phx-widget-card`),
+    ].map((entry) => entry.getAttribute('data-widget-func'));
+  }
+
+  function asideScene(): [Boot, KeelMockClient] {
     const boot = withWidgets(KEEL_BOOT.one, [
       { kind: 'props', func: ABOUT },
       { kind: 'list', func: PROBLEM_LIST, limit: 5, aside: true },
-      { kind: 'props', func: 'demo.notes' },
+      { kind: 'props', func: NOTES },
     ]);
-    const mock = client(boot, [...descriptors, descriptor(PROBLEM_LIST)], {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      'demo.notes': okEnvelope({ notes: ['Added things'] }),
-      [PROBLEM_LIST]: pageEnvelope([]),
-      'keel.account.options': okEnvelope({ data: [], more: false }),
-      [PREF_SET]: okEnvelope({ key: 'dashboard.layout', value: {} }),
+    const mock = client(boot, [aboutDescriptor(), notesDescriptor(), descriptor(PROBLEM_LIST)], {
+      states: {
+        [ABOUT]: VERSION,
+        [NOTES]: propsOf({ notes: ['Added things'] }),
+        [PROBLEM_LIST]: listOf([]),
+      },
+      answers: PREF_SAVED,
     });
+    return [boot, mock];
+  }
+
+  it('cards flagged aside fill the right column and the rest the left, and a drag in a column writes the order of both', async () => {
+    const [boot, mock] = asideScene();
     const harness = await render(boot, mock);
     const element = html(harness);
-    const column = (id: string) =>
-      [...element.querySelectorAll(`phx-widget-grid[data-column="${id}"] phx-widget-card`)].map(
-        (card) => card.getAttribute('data-widget-func'),
-      );
-    expect(column('main')).toEqual([ABOUT, 'demo.notes']);
-    expect(column('aside')).toEqual([PROBLEM_LIST]);
+    expect(column(element, 'main')).toEqual([ABOUT, NOTES]);
+    expect(column(element, 'aside')).toEqual([PROBLEM_LIST]);
 
     const grids = harness.fixture.debugElement.queryAll(By.directive(PhxWidgetGridComponent));
     expect(grids).toHaveLength(2);
@@ -842,13 +1180,13 @@ describe('the home dashboard', () => {
       .get(CdkDropList)
       .dropped.emit({ previousIndex: 0, currentIndex: 1 } as CdkDragDrop<unknown>);
     await settle(harness);
-    expect(column('main')).toEqual(['demo.notes', ABOUT]);
-    expect(column('aside')).toEqual([PROBLEM_LIST]);
+    expect(column(element, 'main')).toEqual([NOTES, ABOUT]);
+    expect(column(element, 'aside')).toEqual([PROBLEM_LIST]);
     expect(
       mock
         .callsOf(PREF_SET)
         .map((call) => (call.params as { value: { order: string[] } }).value.order),
-    ).toEqual([['demo.notes', ABOUT, PROBLEM_LIST]]);
+    ).toEqual([[NOTES, ABOUT, PROBLEM_LIST]]);
 
     grids[1].injector
       .get(CdkDropList)
@@ -858,25 +1196,9 @@ describe('the home dashboard', () => {
   });
 
   it('a card dropped in the other column moves there and the order of both columns and the right column are written', async () => {
-    const [, descriptors] = notesBoot();
-    const boot = withWidgets(KEEL_BOOT.one, [
-      { kind: 'props', func: ABOUT },
-      { kind: 'list', func: PROBLEM_LIST, limit: 5, aside: true },
-      { kind: 'props', func: 'demo.notes' },
-    ]);
-    const mock = client(boot, [...descriptors, descriptor(PROBLEM_LIST)], {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      'demo.notes': okEnvelope({ notes: ['Added things'] }),
-      [PROBLEM_LIST]: pageEnvelope([]),
-      'keel.account.options': okEnvelope({ data: [], more: false }),
-      [PREF_SET]: okEnvelope({ key: 'dashboard.layout', value: {} }),
-    });
+    const [boot, mock] = asideScene();
     const harness = await render(boot, mock);
     const element = html(harness);
-    const column = (id: string) =>
-      [...element.querySelectorAll(`phx-widget-grid[data-column="${id}"] phx-widget-card`)].map(
-        (card) => card.getAttribute('data-widget-func'),
-      );
     const [main, aside] = harness.fixture.debugElement
       .queryAll(By.directive(PhxWidgetGridComponent))
       .map((grid) => grid.injector.get(CdkDropList));
@@ -887,8 +1209,8 @@ describe('the home dashboard', () => {
       currentIndex: 0,
     } as CdkDragDrop<unknown>);
     await settle(harness);
-    expect(column('main')).toEqual(['demo.notes']);
-    expect(column('aside')).toEqual([ABOUT, PROBLEM_LIST]);
+    expect(column(element, 'main')).toEqual([NOTES]);
+    expect(column(element, 'aside')).toEqual([ABOUT, PROBLEM_LIST]);
     expect(
       mock.callsOf(PREF_SET).map((call) => {
         const value = (call.params as { value: { order: string[]; aside: string[] } }).value;
@@ -896,7 +1218,7 @@ describe('the home dashboard', () => {
       }),
     ).toEqual([
       [
-        ['demo.notes', ABOUT, PROBLEM_LIST],
+        [NOTES, ABOUT, PROBLEM_LIST],
         [ABOUT, PROBLEM_LIST],
       ],
     ]);
@@ -914,45 +1236,17 @@ describe('the home dashboard', () => {
       ...(named ? { dashboard_aside: [PROBLEM_LIST] } : {}),
     };
     const mock = client(boot, [aboutDescriptor(), descriptor(PROBLEM_LIST)], {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      [PROBLEM_LIST]: pageEnvelope([]),
-      'keel.account.options': okEnvelope({ data: [], more: false }),
-      [PREF_SET]: okEnvelope({ key: 'dashboard.layout', value: {} }),
+      states: { [ABOUT]: VERSION, [PROBLEM_LIST]: listOf([]) },
+      answers: PREF_SAVED,
     });
     const harness = await render(boot, mock);
-    html(harness)
-      .querySelector<HTMLButtonElement>(
-        `phx-widget-card[data-widget-func="${ABOUT}"] button.chevron`,
-      )
-      ?.click();
+    card(html(harness), ABOUT)?.querySelector<HTMLButtonElement>('button.chevron')?.click();
     await settle(harness);
     expect(
       mock
         .callsOf(PREF_SET)
         .map((call) => (call.params as { value: { aside?: string[] } }).value.aside),
     ).toEqual([expected]);
-  });
-
-  it('a saved order of a column keeps its cards in the column they belong to', async () => {
-    const [, descriptors] = notesBoot();
-    const boot = withWidgets(KEEL_BOOT.one, [
-      { kind: 'list', func: PROBLEM_LIST, limit: 5, aside: true },
-      { kind: 'props', func: 'demo.notes' },
-      { kind: 'props', func: ABOUT },
-    ]);
-    const mock = client(boot, [...descriptors, descriptor(PROBLEM_LIST)], {
-      [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-      'demo.notes': okEnvelope({ notes: ['Added things'] }),
-      [PROBLEM_LIST]: pageEnvelope([]),
-      'keel.account.options': okEnvelope({ data: [], more: false }),
-    });
-    const element = html(await render(boot, mock));
-    const column = (id: string) =>
-      [...element.querySelectorAll(`phx-widget-grid[data-column="${id}"] phx-widget-card`)].map(
-        (card) => card.getAttribute('data-widget-func'),
-      );
-    expect(column('main')).toEqual(['demo.notes', ABOUT]);
-    expect(column('aside')).toEqual([PROBLEM_LIST]);
   });
 
   it('the_widget_order_follows_the_preference_and_a_drag_writes_it', async () => {
@@ -964,13 +1258,7 @@ describe('the home dashboard', () => {
     const mock = client(
       boot,
       [aboutDescriptor(), descriptor(PROBLEM_LIST), descriptor(ACCOUNTS_WIDGET)],
-      {
-        [ABOUT]: okEnvelope({ version: '0.6.0', channel: 'stable' }),
-        [ACCOUNTS_WIDGET]: okEnvelope({ value: 2, unit: 'count' }),
-        [PROBLEM_LIST]: pageEnvelope([]),
-        'keel.account.options': okEnvelope({ data: [], more: false }),
-        [PREF_SET]: okEnvelope({ key: 'dashboard.layout', value: {} }),
-      },
+      { states: { [ABOUT]: VERSION, [PROBLEM_LIST]: listOf([]) }, answers: PREF_SAVED },
     );
     const harness = await render(boot, mock);
     const element = html(harness);
@@ -978,7 +1266,7 @@ describe('the home dashboard', () => {
     expect(element.querySelector('keel-home')?.getAttribute('data-order')).toBe(
       `${ABOUT} ${PROBLEM_LIST}`,
     );
-    expect(mock.callsOf(ACCOUNTS_WIDGET)).toHaveLength(0);
+    expect(element.querySelector('keel-home-stat')).toBeNull();
 
     const grid = harness.fixture.debugElement.query(By.directive(PhxWidgetGridComponent));
     grid.injector

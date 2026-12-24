@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import type { KeelClient } from '@globalart/keel/client';
-import type { Choices, Column, Descriptor, OptionsQuery } from '@globalart/keel/meta';
+import type { Choice, Choices, Column, Descriptor, OptionsQuery } from '@globalart/keel/meta';
 import { Subject, takeUntil } from 'rxjs';
 import type { Row } from '../action/runner';
 import { remoteOf } from '../columns';
@@ -8,6 +8,15 @@ import { remoteOf } from '../columns';
 export const LABELS_BATCH = 100;
 
 export type LabelAnswers = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
+export function answersOf(labels: Readonly<Record<string, readonly Choice[]>>): LabelAnswers {
+  return new Map(
+    Object.entries(labels).map(([func, choices]) => [
+      func,
+      new Map(choices.map((choice) => [choice.value, choice.label])),
+    ]),
+  );
+}
 
 export function remoteColumnsOf(descriptor: Descriptor): Column[] {
   return (descriptor.ui?.columns ?? []).filter((column) => remoteOf(column) !== null);

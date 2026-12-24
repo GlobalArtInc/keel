@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   effect,
   inject,
   NgZone,
@@ -19,11 +20,19 @@ import { BreakpointObserver } from '@angular/cdk/layout';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { KeelBoot, KeelI18n, PROBLEM_LIST } from '@globalart/keel/client';
-import type { BootShortcut, BootWidget, CallError } from '@globalart/keel/meta';
+import type { BootShortcut, BootWidget, CallError, HomeQuery } from '@globalart/keel/meta';
 import { lookup } from '@globalart/keel/meta';
-import { RETRY_KEY, SCREEN_PATH, describeError, objectRows } from '@globalart/keel/renderer';
 import {
+  RETRY_KEY,
+  SCREEN_PATH,
+  describeError,
+  objectRows,
+  type CompactData,
+} from '@globalart/keel/renderer';
+import {
+  PhxErrorComponent,
   PhxPageHeaderComponent,
+  PhxPanelComponent,
   PhxSkeletonComponent,
   PhxTextButtonComponent,
   PhxWidgetCardComponent,
@@ -31,11 +40,20 @@ import {
 } from '@globalart/phoenix-ui';
 import { KeelNotFoundComponent } from '../not-found';
 import { plainClick } from '../layout/layout.component';
-import { map } from 'rxjs';
-import { DEFAULT_RANGE, type ChartRange, type ChartReading } from './chart';
+import { defer, from, map, of, switchMap, type Observable } from 'rxjs';
+import type { ChartRange, ChartReading } from './chart';
 import { KeelHomeChartComponent } from './chart.component';
 import { ASIDE, FLOW, MAIN, columnsOf, type CardColumn } from './columns';
-import { KeelDashboard, type StatReading, type WidgetBody, type WidgetState } from './dashboard';
+import {
+  KeelDashboard,
+  errorOf,
+  type CardNames,
+  type HomeReading,
+  type StatReading,
+  type WidgetBody,
+  type WidgetState,
+} from './dashboard';
+import { HomeFlights } from './flights';
 import {
   placed,
   refreshOf,
@@ -66,14 +84,26 @@ const LIST_HEAD_HEIGHT = 32;
 const LIST_ROW_HEIGHT = 36;
 export const HOME_COLUMNS = 2;
 const NARROW_QUERY = '(max-width: 959px)';
+const CARD_KEY = 'card:';
+const BADGE_KEY = 'badge:';
+const LOADING: WidgetState = { phase: 'loading' };
 
 export { DEFAULT_WIDGET_LIMIT, limitOf };
+
+export interface LayoutPatch {
+  widgets?: readonly BootWidget[];
+  tiles?: readonly BootShortcut[];
+  refresh?: number;
+  aside?: boolean;
+}
 
 @Component({
   selector: 'keel-home',
   imports: [
     CdkDropListGroup,
     PhxPageHeaderComponent,
+    PhxPanelComponent,
+    PhxErrorComponent,
     PhxWidgetGridComponent,
     PhxWidgetCardComponent,
     PhxTextButtonComponent,
@@ -109,16 +139,21 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
           <p class="empty" data-empty="tiles">{{ tilesEmptyLabel() }}</p>
         }
       }
-      @if (stats().length > 0) {
+      @if (failureText(); as text) {
+        <phx-panel data-home-failure>
+          <phx-error [text]="text" [retryLabel]="retryLabel()" (retry)="load()" />
+        </phx-panel>
+      }
+      @if (failure() === null && stats().length > 0) {
         <div class="stats">
           @for (widget of stats(); track widget.func) {
             @let state = stateOf(widget);
             <keel-home-stat
               [attr.data-widget-func]="widget.func"
               data-widget-kind="stat"
-              [title]="titleOf(state)"
+              [title]="titleOf(widget)"
               [stat]="statOf(state)"
-              [error]="failureOf(widget, state)"
+              [error]="failureOf(state)"
               [unit]="unitTextOf(state)"
               [locale]="locale()"
               [sparklineLabel]="sparklineLabel()"
@@ -128,7 +163,7 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
           }
         </div>
       }
-      @if (cards().length > 0) {
+      @if (failure() === null && cards().length > 0) {
         <div class="board" cdkDropListGroup [class.board_split]="columnList().length > 1">
           @for (column of columnList(); track column.id) {
             <phx-widget-grid
@@ -140,10 +175,10 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
             >
               @for (widget of column.cards; track widget.func) {
                 @let state = stateOf(widget);
-                @let failure = failureOf(widget, state);
+                @let failure = failureOf(state);
                 <phx-widget-card
                   [id]="widget.func"
-                  [title]="titleOf(state)"
+                  [title]="titleOf(widget)"
                   collapsible
                   [collapsed]="widget.collapsed === true"
                   (collapsedChange)="collapse(widget, $event)"
@@ -154,7 +189,7 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
                   [dragLabel]="dragLabel()"
                   [attr.data-widget-func]="widget.func"
                   [attr.data-widget-kind]="widget.kind"
-                  (refresh)="retry(widget)"
+                  (refresh)="reload(widget)"
                 >
                   @if (state.phase === 'ready') {
                     @switch (state.body.kind) {
@@ -170,7 +205,8 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
                         <keel-home-list
                           [descriptor]="state.descriptor"
                           [widget]="widget"
-                          (failure)="listFailed(widget, $event)"
+                          [data]="listOf(state.body)"
+                          (stale)="reload(widget)"
                         />
                       }
                       @case ('chart') {
@@ -196,7 +232,7 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
                       [href]="urlOf(widget)"
                       (click)="open($event, widget)"
                     >
-                      {{ openLabel(state) }}
+                      {{ openLabel(widget) }}
                     </a>
                   }
                 </phx-widget-card>
@@ -204,7 +240,7 @@ export { DEFAULT_WIDGET_LIMIT, limitOf };
             </phx-widget-grid>
           }
         </div>
-      } @else if (stats().length === 0 && widgets().length > 0) {
+      } @else if (failure() === null && stats().length === 0 && widgets().length > 0) {
         <p class="empty" data-empty="cards">{{ emptyLabel() }}</p>
       }
     }
@@ -301,11 +337,13 @@ export class KeelHomeComponent {
   readonly refresh = signal(refreshOf(this.boot.payload()?.dashboard_refresh));
 
   private readonly states = signal<ReadonlyMap<string, WidgetState>>(new Map());
+  private readonly names = signal<ReadonlyMap<string, CardNames>>(new Map());
   private readonly ranges = signal<ReadonlyMap<string, ChartRange>>(new Map());
-  private readonly failures = signal<ReadonlyMap<string, CallError>>(new Map());
+  protected readonly failure = signal<CallError | null>(null);
+  private readonly flights = new HomeFlights();
+  private readonly revealing = new Map<string, Promise<boolean>>();
   protected readonly busy = signal<ReadonlySet<string>>(new Set());
   protected readonly badges = signal<ReadonlyMap<string, string>>(new Map());
-  private readonly lists = viewChildren(KeelHomeListComponent);
   private readonly drops = viewChildren(PhxWidgetGridComponent, { read: CdkDropList });
   private readonly custom = signal((this.boot.payload()?.dashboard_aside ?? null) !== null);
 
@@ -343,7 +381,7 @@ export class KeelHomeComponent {
   protected readonly cardChoices = computed<ToggleChoice[]>(() =>
     this.widgets().map((widget) => ({
       id: widget.func,
-      label: this.titleOf(this.stateOf(widget)),
+      label: this.titleOf(widget),
       shown: widget.hidden !== true,
     })),
   );
@@ -355,12 +393,14 @@ export class KeelHomeComponent {
   protected readonly sparklineLabel = computed(() => this.i18n.t(HOME_SPARKLINE_KEY));
   protected readonly retryLabel = computed(() => this.i18n.t(RETRY_KEY));
   protected readonly locale = computed(() => this.i18n.lang() ?? undefined);
+  protected readonly failureText = computed(() => {
+    const error = this.failure();
+    return error === null ? null : describeError(this.i18n, error);
+  });
 
   constructor() {
-    for (const widget of this.widgets()) {
-      void this.reload(widget);
-    }
-    void this.loadBadges();
+    this.load();
+    inject(DestroyRef).onDestroy(() => this.flights.stop());
     effect((onCleanup) => {
       const subscriptions = this.drops().map((list) =>
         list.dropped.subscribe((event) => this.drop(list, event)),
@@ -390,17 +430,12 @@ export class KeelHomeComponent {
   }
 
   protected stateOf(widget: BootWidget): WidgetState {
-    return this.states().get(widget.func) ?? { phase: 'loading', widget };
+    return this.states().get(widget.func) ?? LOADING;
   }
 
-  protected titleOf(state: WidgetState): string {
-    const own = state.widget.title ?? null;
-    if (own !== null) {
-      return this.i18n.t(own);
-    }
-    return state.phase === 'ready'
-      ? this.i18n.t(state.descriptor.ui?.title ?? state.descriptor.name)
-      : state.widget.func;
+  protected titleOf(widget: BootWidget): string {
+    const key = widget.title ?? this.names().get(widget.func)?.title ?? null;
+    return key === null ? widget.func : this.i18n.t(key);
   }
 
   protected statOf(state: WidgetState): StatReading | null {
@@ -415,10 +450,15 @@ export class KeelHomeComponent {
     return body.kind === 'props' ? body.data : null;
   }
 
-  protected failureOf(widget: BootWidget, state: WidgetState): string | null {
-    const error =
-      state.phase === 'failed' ? state.error : (this.failures().get(widget.func) ?? null);
-    return error === null ? null : describeError(this.i18n, error);
+  protected listOf(body: WidgetBody): CompactData {
+    if (body.kind !== 'list') {
+      throw new TypeError(`a ${body.kind} body has no list`);
+    }
+    return body.list;
+  }
+
+  protected failureOf(state: WidgetState): string | null {
+    return state.phase === 'failed' ? describeError(this.i18n, state.error) : null;
   }
 
   protected unitTextOf(state: WidgetState): string {
@@ -444,8 +484,9 @@ export class KeelHomeComponent {
     return widget.kind === 'list' || widget.kind === 'props';
   }
 
-  protected openLabel(state: WidgetState): string {
-    const title = state.phase === 'ready' ? this.i18n.t(state.target) : state.widget.func;
+  protected openLabel(widget: BootWidget): string {
+    const target = this.names().get(widget.func)?.target ?? null;
+    const title = target === null ? widget.func : this.i18n.t(target);
     return this.i18n.t(HOME_OPEN_KEY, { title });
   }
 
@@ -461,43 +502,33 @@ export class KeelHomeComponent {
     void this.router.navigateByUrl(this.urlOf(widget));
   }
 
-  protected retry(widget: BootWidget): void {
-    const list = this.lists().find((item) => item.widget().func === widget.func);
-    if (list !== undefined) {
-      list.refresh();
+  protected load(): void {
+    this.failure.set(null);
+    const funcs = this.widgets().map((widget) => widget.func);
+    const screens = this.badgeScreens();
+    if (funcs.length === 0 && screens.length === 0) {
       return;
     }
-    void this.reload(widget);
-  }
-
-  protected async reload(widget: BootWidget): Promise<void> {
-    const current = this.widgets().find((item) => item.func === widget.func) ?? widget;
-    this.failures.update((failures) => without(failures, current.func));
-    const state = await this.dashboard.load(current, {
-      range: this.ranges().get(current.func) ?? DEFAULT_RANGE,
-      data: current.hidden !== true,
-    });
-    this.states.update((states) => new Map(states).set(state.widget.func, state));
-  }
-
-  protected listFailed(widget: BootWidget, error: CallError | null): void {
-    this.failures.update((failures) =>
-      error === null ? without(failures, widget.func) : new Map(failures).set(widget.func, error),
+    void this.ask(
+      funcs,
+      screens,
+      this.dashboard.read({}),
+      (error) => this.failure.set(errorOf(error)),
+      (late) => void this.fetch(late),
     );
   }
 
-  protected async pickRange(widget: BootWidget, range: ChartRange): Promise<void> {
+  protected reload(widget: BootWidget): Promise<void> {
+    if (this.revealing.has(widget.func)) {
+      return Promise.resolve();
+    }
+    return this.fetch([widget.func]);
+  }
+
+  protected pickRange(widget: BootWidget, range: ChartRange): void {
     this.ranges.update((ranges) => new Map(ranges).set(widget.func, range));
     this.busy.update((busy) => new Set(busy).add(widget.func));
-    try {
-      await this.reload(widget);
-    } finally {
-      this.busy.update((busy) => {
-        const next = new Set(busy);
-        next.delete(widget.func);
-        return next;
-      });
-    }
+    void this.reload(widget);
   }
 
   private drop(list: CdkDropList, event: Partial<CdkDragDrop<unknown>>): void {
@@ -519,7 +550,7 @@ export class KeelHomeComponent {
       if (from !== to) {
         const order = this.orderOf(target);
         moveItemInArray(order, from, to);
-        this.change({ widgets: reordered(this.widgets(), order) });
+        void this.change({ widgets: reordered(this.widgets(), order) });
       }
       return;
     }
@@ -528,23 +559,28 @@ export class KeelHomeComponent {
     transferArrayItem(moved, received, from, to);
     const main = target.id === MAIN ? received : moved;
     const aside = target.id === ASIDE ? received : moved;
-    this.change({ widgets: placed(this.widgets(), main, aside), aside: true });
+    void this.change({ widgets: placed(this.widgets(), main, aside), aside: true });
   }
 
   protected collapse(widget: BootWidget, collapsed: boolean): void {
     if ((widget.collapsed === true) !== collapsed) {
-      this.change({ widgets: withCollapsed(this.widgets(), widget.func, collapsed) });
+      void this.change({ widgets: withCollapsed(this.widgets(), widget.func, collapsed) });
     }
   }
 
   protected chooseRefresh(seconds: number): void {
-    this.change({ refresh: seconds });
+    void this.change({ refresh: seconds });
   }
 
   protected toggleTile(screen: string): void {
     const tile = this.tiles().find((item) => item.screen === screen);
-    if (tile !== undefined) {
-      this.change({ tiles: withTileHidden(this.tiles(), screen, tile.hidden !== true) });
+    if (tile === undefined) {
+      return;
+    }
+    const hide = tile.hidden !== true;
+    const saved = this.change({ tiles: withTileHidden(this.tiles(), screen, hide) });
+    if (!hide && (tile.badge ?? null) !== null) {
+      this.reveal([], [screen], saved);
     }
   }
 
@@ -554,26 +590,21 @@ export class KeelHomeComponent {
       return;
     }
     const hide = widget.hidden !== true;
-    this.change({ widgets: withHidden(this.widgets(), func, hide) });
+    const saved = this.change({ widgets: withHidden(this.widgets(), func, hide) });
     if (!hide) {
-      void this.reload(widget);
+      this.reveal([func], [], saved);
     }
   }
 
   protected restoreCards(): void {
-    const revealed = this.hidden();
-    this.change({ widgets: withEveryWidgetShown(this.widgets()) });
-    for (const widget of revealed) {
-      void this.reload(widget);
+    const funcs = this.hidden().map((widget) => widget.func);
+    const saved = this.change({ widgets: withEveryWidgetShown(this.widgets()) });
+    if (funcs.length > 0) {
+      this.reveal(funcs, [], saved);
     }
   }
 
-  private change(patch: {
-    widgets?: readonly BootWidget[];
-    tiles?: readonly BootShortcut[];
-    refresh?: number;
-    aside?: boolean;
-  }): void {
+  private change(patch: LayoutPatch): Promise<boolean> {
     if (patch.aside === true) {
       this.custom.set(true);
     }
@@ -586,7 +617,7 @@ export class KeelHomeComponent {
     if (patch.refresh !== undefined) {
       this.refresh.set(patch.refresh);
     }
-    void this.dashboard.save({
+    return this.dashboard.save({
       widgets: this.widgets(),
       tiles: this.tiles(),
       refresh: this.refresh(),
@@ -594,26 +625,162 @@ export class KeelHomeComponent {
     });
   }
 
-  private async loadBadges(): Promise<void> {
-    const named = this.tiles().filter((tile) => (tile.badge ?? null) !== null);
-    const texts = await Promise.all(
-      named.map(
-        async (tile) => [tile.screen, await this.dashboard.badgeOf(tile.badge ?? '')] as const,
-      ),
+  private reveal(
+    funcs: readonly string[],
+    screens: readonly string[],
+    saved: Promise<boolean>,
+  ): void {
+    for (const func of funcs) {
+      this.revealing.set(func, saved);
+    }
+    const settled = saved.finally(() => {
+      for (const func of funcs) {
+        if (this.revealing.get(func) === saved) {
+          this.revealing.delete(func);
+        }
+      }
+    });
+    const source = from(settled).pipe(
+      switchMap((stored) => (stored ? this.request(funcs, screens) : of(null))),
     );
-    this.badges.set(
-      new Map(texts.flatMap(([screen, text]) => (text === null ? [] : [[screen, text] as const]))),
+    void this.ask(funcs, screens, source, (error, owned) => this.fail(owned, error));
+  }
+
+  private request(
+    funcs: readonly string[],
+    screens: readonly string[] = [],
+  ): Observable<HomeReading> {
+    return defer(() => this.dashboard.read(this.queryOf(funcs, screens)));
+  }
+
+  private queryOf(funcs: readonly string[], screens: readonly string[]): HomeQuery {
+    const ranges = funcs.flatMap((func) => {
+      const range = this.ranges().get(func);
+      return range === undefined ? [] : [[func, range] as const];
+    });
+    return {
+      only: [...new Set([...funcs, ...screens])],
+      ...(ranges.length === 0 ? {} : { ranges: Object.fromEntries(ranges) }),
+      descriptors: false,
+      wait: true,
+    };
+  }
+
+  private fetch(funcs: readonly string[]): Promise<void> {
+    return this.ask(funcs, [], this.request(funcs), (error, owned) => this.fail(owned, error));
+  }
+
+  private async ask(
+    funcs: readonly string[],
+    screens: readonly string[],
+    source: Observable<HomeReading | null>,
+    failed: (error: unknown, funcs: readonly string[]) => void,
+    late: (funcs: readonly string[]) => void = () => undefined,
+  ): Promise<void> {
+    const keys = [
+      ...funcs.map((func) => `${CARD_KEY}${func}`),
+      ...screens.map((screen) => `${BADGE_KEY}${screen}`),
+    ];
+    await this.flights.start(keys, source, {
+      answered: (reading, owned) => {
+        if (reading === null) {
+          this.hide(namedBy(owned, CARD_KEY));
+          return;
+        }
+        const pending = this.receive(reading, namedBy(owned, CARD_KEY), namedBy(owned, BADGE_KEY));
+        if (pending.length > 0) {
+          late(pending);
+        }
+      },
+      failed: (error, owned) => failed(error, namedBy(owned, CARD_KEY)),
+    });
+    this.settleBusy(funcs);
+  }
+
+  private receive(
+    reading: HomeReading,
+    funcs: readonly string[],
+    screens: readonly string[],
+  ): string[] {
+    const states = new Map(this.states());
+    const names = new Map(this.names());
+    const late: string[] = [];
+    const withheld: string[] = [];
+    for (const func of funcs) {
+      const card = reading.cards.get(func);
+      if (card === undefined) {
+        states.set(func, { phase: 'failed', error: missing(func) });
+        continue;
+      }
+      names.set(func, { title: card.title, target: card.target });
+      if (card.state.phase === 'late') {
+        late.push(func);
+      } else if (card.state.phase === 'hidden') {
+        withheld.push(func);
+      } else {
+        states.set(func, card.state);
+      }
+    }
+    this.states.set(states);
+    this.names.set(names);
+    this.badges.update((badges) => {
+      const next = new Map(badges);
+      for (const screen of screens) {
+        const text = reading.badges.get(screen);
+        if (text === undefined) {
+          next.delete(screen);
+        } else {
+          next.set(screen, text);
+        }
+      }
+      return next;
+    });
+    this.hide(withheld);
+    return late;
+  }
+
+  private hide(funcs: readonly string[]): void {
+    this.widgets.update((widgets) =>
+      funcs.reduce((next, func) => withHidden(next, func, true), widgets),
     );
   }
 
-  private async refreshAll(): Promise<void> {
-    const reloads = this.visible()
-      .filter((widget) => widget.kind !== 'list')
-      .map((widget) => this.reload(widget));
-    for (const list of this.lists()) {
-      list.refresh();
+  private fail(funcs: readonly string[], error: unknown): void {
+    const failed: WidgetState = { phase: 'failed', error: errorOf(error) };
+    this.states.update(
+      (states) => new Map([...states, ...funcs.map((func) => [func, failed] as const)]),
+    );
+  }
+
+  private settleBusy(funcs: readonly string[]): void {
+    this.busy.update(
+      (busy) =>
+        new Set(
+          [...busy].filter(
+            (func) => !funcs.includes(func) || this.flights.holds(`${CARD_KEY}${func}`),
+          ),
+        ),
+    );
+  }
+
+  private badgeScreens(): string[] {
+    return this.shownTiles()
+      .filter((tile) => (tile.badge ?? null) !== null)
+      .map((tile) => tile.screen);
+  }
+
+  private refreshAll(): Promise<void> {
+    if (this.failure() !== null) {
+      return Promise.resolve();
     }
-    await Promise.all([...reloads, this.loadBadges()]);
+    const funcs = this.visible()
+      .map((widget) => widget.func)
+      .filter((func) => !this.flights.holds(`${CARD_KEY}${func}`));
+    const screens = this.badgeScreens();
+    if (funcs.length === 0 && screens.length === 0) {
+      return Promise.resolve();
+    }
+    return this.ask(funcs, screens, this.request(funcs, screens), () => undefined);
   }
 }
 
@@ -621,11 +788,14 @@ function columnIdOf(list: Pick<CdkDropList, 'element'>): string | null {
   return list.element.nativeElement.getAttribute('data-column');
 }
 
-function without<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<string, V> {
-  if (!map.has(key)) {
-    return map;
-  }
-  const next = new Map(map);
-  next.delete(key);
-  return next;
+function namedBy(keys: ReadonlySet<string>, prefix: string): string[] {
+  return [...keys].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+}
+
+function missing(func: string): CallError {
+  return {
+    code: 'not_found',
+    key: 'keel.error.function_not_found',
+    params: { function: func },
+  };
 }

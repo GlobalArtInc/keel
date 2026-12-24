@@ -31,6 +31,13 @@ export class KeelDescriptors {
     return pending;
   }
 
+  take(descriptors: readonly Descriptor[]): void {
+    this.sync();
+    for (const descriptor of descriptors) {
+      this.entries.set(descriptor.name, Promise.resolve(descriptor));
+    }
+  }
+
   list(): Promise<Descriptor[]> {
     this.sync();
     if (this.index !== null) {

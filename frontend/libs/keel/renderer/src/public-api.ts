@@ -145,6 +145,7 @@ export {
 } from './list/tag';
 export type { Oklch, TagPair, TagToken } from './list/tag';
 export { KeelListComponent } from './list/list.component';
+export type { CompactData } from './list/compact';
 export { KeelTreeComponent } from './tree/tree.component';
 export { KeelMasterDetailComponent } from './master-detail/master-detail.component';
 export type { KeelDetailContext } from './master-detail/master-detail.component';

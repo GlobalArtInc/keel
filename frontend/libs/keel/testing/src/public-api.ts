@@ -1,6 +1,7 @@
 export { KeelMockClient } from './mock-client';
 export type {
   CannedAnswer,
+  CannedHome,
   KeelMockFixtures,
   RecordedCall,
   RecordedDownload,
