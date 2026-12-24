@@ -53,6 +53,13 @@ pub(crate) fn usable(row: &Model) -> bool {
     row.state == STATE_ACTIVE && row.on_host != Some(false)
 }
 
+pub(crate) fn made(row: &Model) -> bool {
+    match row.on_host {
+        Some(made) => made,
+        None => row.state == STATE_ACTIVE,
+    }
+}
+
 pub(crate) fn sends_drop(row: &Model) -> bool {
     match row.on_host {
         Some(made) => made,

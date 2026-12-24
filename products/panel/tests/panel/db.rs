@@ -32,6 +32,7 @@ const JOURNAL: [&str; 15] = [
     "END//",
 ];
 const PASSWORD: &str = "it's a \"pass\\word\"";
+const WAITING: &str = "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple')";
 
 fn statements(site: &Site) -> Vec<String> {
     site.calls()
@@ -697,7 +698,6 @@ async fn a_row_made_before_on_host_sends_the_drop_in_active_and_in_error() {
 
 #[tokio::test]
 async fn two_deletions_of_one_database_at_once_send_one_drop() {
-    const WAITING: &str = "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple')";
     let site = Site::new();
     let harness = panel(&site).await;
     let alice = create(&harness, Who::A1, "alice").await;
@@ -757,5 +757,175 @@ async fn two_deletions_of_one_database_at_once_send_one_drop() {
         .filter(|line| line == "DROP DATABASE IF EXISTS `hp_alice_wp`;")
         .count();
     assert_eq!(drops, 1, "{:#?}", site.calls());
+    harness.finish().await;
+}
+
+fn position(site: &Site, line: &str) -> Option<usize> {
+    statements(site).iter().rposition(|sent| sent == line)
+}
+
+#[tokio::test]
+async fn a_new_password_leaves_only_while_the_row_of_its_login_is_held() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let app = created(
+        &harness,
+        Who::A1,
+        "hosting.database.user.create",
+        json!({ "name": "hp_alice_app", "password": PASSWORD }),
+    )
+    .await;
+    state_of(&harness, "hosting_database_user", &app, "active").await;
+
+    site.hold("mariadb");
+    data(
+        &harness
+            .call(
+                Who::A1,
+                "hosting.database.user.edit",
+                json!({ "id": app, "password": "fresh pass" }),
+            )
+            .await,
+    );
+    eventually("the agent sets the password", async || site.held("mariadb")).await;
+    let (watched, held) = (&harness, &site);
+    let (deleted, ()) = tokio::join!(
+        harness.call(
+            Who::A1,
+            "hosting.database.user.delete",
+            json!({ "ids": [app] })
+        ),
+        async move {
+            eventually(
+                "the deletion waits for the row the password holds",
+                async || rows(watched, WAITING).await == ["1"],
+            )
+            .await;
+            held.release("mariadb");
+        }
+    );
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    let dropped = "DROP USER IF EXISTS 'hp_alice_app'@'localhost';";
+    eventually("hp_alice_app is dropped", async || {
+        position(&site, dropped).is_some()
+    })
+    .await;
+    let password = "ALTER USER 'hp_alice_app'@'localhost' IDENTIFIED BY 'fresh pass';";
+    assert!(
+        position(&site, password) < position(&site, dropped),
+        "{:#?}",
+        statements(&site)
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_lock_that_reaches_the_agent_after_a_resumption_follows_the_row_as_it_is_then() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let a1 = harness.fixtures().accounts.a1;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let app = created(
+        &harness,
+        Who::A1,
+        "hosting.database.user.create",
+        json!({ "name": "hp_alice_app", "password": PASSWORD }),
+    )
+    .await;
+    state_of(&harness, "hosting_database_user", &app, "active").await;
+
+    site.hold("mariadb");
+    assert_eq!(
+        account(&harness, "suspend", a1).await["changed"],
+        json!(true)
+    );
+    eventually("the agent locks hp_alice_app", async || {
+        site.held("mariadb")
+    })
+    .await;
+    assert_eq!(
+        account(&harness, "resume", a1).await["changed"],
+        json!(true)
+    );
+    eventually(
+        "the resumption waits for the row the lock holds",
+        async || rows(&harness, WAITING).await == ["1"],
+    )
+    .await;
+    site.release("mariadb");
+
+    state_of(&harness, "hosting_database_user", &app, "active").await;
+    let (lock, unlock) = (
+        "ALTER USER 'hp_alice_app'@'localhost' ACCOUNT LOCK;",
+        "ALTER USER 'hp_alice_app'@'localhost' ACCOUNT UNLOCK;",
+    );
+    eventually("hp_alice_app is unlocked", async || {
+        position(&site, unlock).is_some()
+    })
+    .await;
+    assert!(
+        position(&site, lock) < position(&site, unlock),
+        "{:#?}",
+        statements(&site)
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_login_still_being_made_refuses_a_password_and_grants() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let wp = created(
+        &harness,
+        Who::A1,
+        "hosting.database.create",
+        json!({ "name": "hp_alice_wp" }),
+    )
+    .await;
+    state_of(&harness, "hosting_database", &wp, "active").await;
+
+    site.hold("mariadb");
+    let app = created(
+        &harness,
+        Who::A1,
+        "hosting.database.user.create",
+        json!({ "name": "hp_alice_app", "password": PASSWORD }),
+    )
+    .await;
+    eventually("the agent makes hp_alice_app", async || {
+        site.held("mariadb")
+    })
+    .await;
+    for change in [
+        json!({ "id": app, "password": "fresh pass" }),
+        json!({ "id": app, "databases": [wp] }),
+    ] {
+        let reply = harness
+            .call(Who::A1, "hosting.database.user.edit", change)
+            .await;
+        let error = reply.error().expect("the login is still being made");
+        assert_eq!(error.code, ErrorCode::Conflict, "{error:?}");
+        assert_eq!(
+            error.key, "hosting.database.error.user_pending",
+            "{error:?}"
+        );
+    }
+    data(
+        &harness
+            .call(Who::A1, "hosting.database.user.edit", json!({ "id": app }))
+            .await,
+    );
+    site.release("mariadb");
+    state_of(&harness, "hosting_database_user", &app, "active").await;
+    assert!(
+        rows(&harness, "SELECT database_id FROM hosting_database_grant")
+            .await
+            .is_empty()
+    );
     harness.finish().await;
 }

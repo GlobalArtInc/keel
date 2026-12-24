@@ -705,6 +705,77 @@ async fn a_login_made_while_its_database_changes_hands_gets_no_right_on_the_new_
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn the_drop_of_a_row_never_made_spares_the_database_another_account_made_under_its_name() {
+    const HELD: &str = "SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND classid::bigint = (hashtextextended('hosting_database.database:orphan', 0) >> 32) & 4294967295 AND objid::bigint = hashtextextended('hosting_database.database:orphan', 0) & 4294967295";
+    let site = Site::new();
+    let harness = composed_bare(&site).boot().await;
+    let (a1, a2) = (
+        harness.fixtures().accounts.a1,
+        harness.fixtures().accounts.a2,
+    );
+    let shop = seed_user(&harness, &site, a1, "shop", FIRST_UID, "shop").await;
+    let bob = seed_user(&harness, &site, a2, "bob", FIRST_UID + 1, "bob").await;
+    let mut mine = Vec::new();
+    for name in ["alpha", "zulu"] {
+        let id = made(
+            &harness,
+            Who::A1,
+            "hosting.database.create",
+            json!({ "name": name, "owner": shop }),
+        )
+        .await;
+        state_of(&harness, "hosting_database", &id, "active").await;
+        mine.push(id);
+    }
+    let never = Id::generate().to_string();
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO hosting_database (id, account_id, user_id, name, state, error, created_at, updated_at) VALUES ($1, $2, $3, 'orphan', 'error', 'host.error.timeout', now(), now())",
+            [never.as_str().into(), a1.to_string().into(), shop.as_str().into()],
+        ))
+        .await
+        .expect("a row whose create got no answer");
+    mine.push(never);
+
+    site.hold("mariadb");
+    let deleted = harness
+        .call(Who::A1, "hosting.database.delete", json!({ "ids": mine }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(3));
+    eventually("the agent drops alpha", async || site.held("mariadb")).await;
+    let theirs = made(
+        &harness,
+        Who::A2,
+        "hosting.database.create",
+        json!({ "name": "orphan", "owner": bob }),
+    )
+    .await;
+    eventually(
+        "the create of the other account holds the name",
+        async || rows(&harness, HELD).await == ["1"],
+    )
+    .await;
+    site.release("mariadb");
+
+    state_of(&harness, "hosting_database", &theirs, "active").await;
+    eventually("the drops of the first account end with zulu", async || {
+        site.calls()
+            .iter()
+            .any(|line| line == "DROP DATABASE IF EXISTS `zulu`;")
+    })
+    .await;
+    let dropped: Vec<String> = site
+        .calls()
+        .into_iter()
+        .filter(|line| line.starts_with("DROP ") && line.contains("`orphan`"))
+        .collect();
+    assert!(dropped.is_empty(), "{dropped:#?}");
+    harness.finish().await;
+}
+
 async fn seed_unmade(
     harness: &Harness,
     account: Id,

@@ -19,6 +19,7 @@ const DELETE: &str = "hosting.database.user.delete";
 const EXISTS: &str = "hosting.database.error.user_exists";
 const FOREIGN: &str = "hosting.database.error.foreign";
 const UNREADY: &str = "hosting.database.error.unready";
+const MAKING: &str = "hosting.database.error.user_pending";
 const PASSWORD_MIN: u32 = 8;
 const PASSWORD_MAX: u32 = 128;
 
@@ -215,6 +216,11 @@ pub(crate) fn edit() -> FunctionDef {
                 .map(|(id, _)| id.clone())
                 .collect();
             let revoked_ids: Vec<String> = held.difference(&wanted_ids).cloned().collect();
+            if login::making(&current)
+                && (params.password.is_some() || !granted.is_empty() || !revoked_ids.is_empty())
+            {
+                return Err(KeelError::conflict(MAKING).param("name", current.name.as_str()));
+            }
             let revoked = by_name(tx, &revoked_ids).await?;
             if !revoked_ids.is_empty() {
                 grant::Entity::delete_many()

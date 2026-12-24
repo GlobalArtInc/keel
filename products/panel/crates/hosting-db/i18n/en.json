@@ -30,7 +30,8 @@
         "prefix": "{name} does not start with the name of one of your hosting users and an underscore",
         "unready": "Only databases created on the server can be granted; {name} is not",
         "user_busy": "The user still owns {databases} database(s) and {users} database user(s); delete them first",
-        "user_exists": "The database user {name} already exists"
+        "user_exists": "The database user {name} already exists",
+        "user_pending": "The database user {name} is still being created; change its password and databases once it is ready"
       },
       "list": {
         "title": "Databases"

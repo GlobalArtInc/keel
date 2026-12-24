@@ -16,28 +16,28 @@ pub(crate) fn contribution() -> AccountLifecycle {
 }
 
 async fn suspend(call: Call<Id>) -> Result<()> {
-    switch(&call, login::STATE_ACTIVE, login::STATE_SUSPENDED, true).await
+    switch(&call, login::STATE_ACTIVE, login::STATE_SUSPENDED).await
 }
 
 async fn resume(call: Call<Id>) -> Result<()> {
-    switch(&call, login::STATE_SUSPENDED, login::STATE_ACTIVE, false).await
+    switch(&call, login::STATE_SUSPENDED, login::STATE_ACTIVE).await
 }
 
-async fn switch(call: &Call<Id>, from: &str, to: &str, locked: bool) -> Result<()> {
+async fn switch(call: &Call<Id>, from: &str, to: &str) -> Result<()> {
     let account = call.params().to_string();
     let tx = call.tx()?;
     let now = call.require::<dyn Clock>()?.now();
     limit::serialise(tx, &account).await?;
-    let names: Vec<String> = login::Entity::find()
+    let ids: Vec<String> = login::Entity::find()
         .filter(login::Column::AccountId.eq(account.as_str()))
         .filter(login::Column::State.eq(from))
         .filter(login::not_refused())
         .all(tx)
         .await?
         .into_iter()
-        .map(|row| row.name)
+        .map(|row| row.id)
         .collect();
-    if names.is_empty() {
+    if ids.is_empty() {
         return Ok(());
     }
     login::Entity::update_many()
@@ -48,7 +48,7 @@ async fn switch(call: &Call<Id>, from: &str, to: &str, locked: bool) -> Result<(
         .exec(tx)
         .await?;
     let effects = Effects::of(call)?;
-    call.after_commit(move |ctx| async move { effects.lock(&ctx, &names, locked).await });
+    call.after_commit(move |ctx| async move { effects.align(&ctx, &ids).await });
     Ok(())
 }
 

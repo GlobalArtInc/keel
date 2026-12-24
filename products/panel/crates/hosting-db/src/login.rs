@@ -62,6 +62,13 @@ pub(crate) fn not_refused() -> Condition {
         .add(Column::OnHost.eq(true))
 }
 
+pub(crate) fn made(row: &Model) -> bool {
+    match row.on_host {
+        Some(made) => made,
+        None => exists(&row.state),
+    }
+}
+
 pub(crate) fn sends_drop(row: &Model) -> bool {
     match row.on_host {
         Some(made) => made,
