@@ -209,8 +209,15 @@ imported zone gets them, and the import refuses `localhost`.
    It prints what it found and the checksum of the archive. The line `INCOMPLETE` means that a part
    could not be read; the reason stands above it. The archive holds the zones and the logins of your
    customers but no passwords: keep it private and delete it when you are done.
-3. Upload `old.tar`, or copy a large one to `/var/lib/keel/import` on the Keel host and choose it
-   from the list. Choose whether the users get new passwords.
+3. Upload `old.tar`, or copy a large one to the Keel host and choose it from the list. Keel makes
+   the folder when "Add archive" is opened for the first time, and the file has to belong to `keel`:
+
+   ```
+   install -o keel -g keel -m 0600 old.tar /var/lib/keel/import/
+   ```
+
+   Choose whether the users get new passwords. A user who owns a zone gets an account even when only
+   DNS is carried over; choose "Do not create logins" to leave it without a login.
 4. Read the plan. It names for every zone and user what will happen, and nothing is created before
    you press "Import". Something that is in the way, a zone that another account already has or a
    login that is taken, is skipped or renamed in the list. Records of a type Keel does not store are
