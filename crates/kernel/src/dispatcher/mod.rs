@@ -60,7 +60,7 @@ pub(crate) use unit::Unit;
 pub use validate::{FILE_ENCODING_KEY, FILE_TOO_LARGE_KEY, FILE_TYPE_KEY, NUL_KEY, SchemaError};
 
 pub(crate) use strip::Plan;
-pub(crate) use validate::{file_encoding, file_too_large, file_type};
+pub(crate) use validate::{ParamsValidator, file_encoding, file_too_large, file_type};
 
 pub const GROUP_READ_KEY: &str = "keel.error.group_read";
 

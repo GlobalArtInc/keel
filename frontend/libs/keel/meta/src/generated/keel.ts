@@ -139,6 +139,44 @@ export type Envelope =
       error: CallError;
     };
 export type EventActorKind = 'principal' | 'peer' | 'system';
+export type HomeBody =
+  | {
+      stat: StatValue;
+      points: number[];
+      kind: 'stat';
+    }
+  | {
+      data: unknown;
+      kind: 'props';
+    }
+  | {
+      page: Page;
+      labels: {
+        [k: string]: Choice[];
+      };
+      kind: 'list';
+    }
+  | {
+      range: HomeRange;
+      lines: HomeLine[];
+      kind: 'chart';
+    };
+export type HomeRange = 'today' | 'week' | 'month';
+export type HomeState =
+  | {
+      phase: 'hidden';
+    }
+  | {
+      phase: 'late';
+    }
+  | {
+      error: CallError;
+      phase: 'failed';
+    }
+  | {
+      body: HomeBody;
+      phase: 'ready';
+    };
 export type SortDir = 'asc' | 'desc';
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error';
 export type NotificationLevel = 'info' | 'warning' | 'error';
@@ -516,6 +554,51 @@ export interface FileAttrs {
 export interface GroupResult {
   updated: number;
 }
+export interface StatValue {
+  value: number;
+  unit: string;
+  series?: string | null;
+  subject?: Id | null;
+  note?: string | null;
+}
+export interface Page {
+  data: unknown[];
+  total: number;
+  totals?: Record<string, unknown> | null;
+  heading?: string | null;
+  notes?: string[];
+}
+export interface HomeLine {
+  key: string;
+  label: string;
+  unit: string;
+  points: HomePoint[];
+}
+export interface HomePoint {
+  at: string;
+  value: number;
+}
+export interface HomeCard {
+  func: string;
+  title: string;
+  target: string;
+  state: HomeState;
+}
+export interface HomePayload {
+  cards: HomeCard[];
+  badges: {
+    [k: string]: string;
+  };
+  descriptors: Descriptor[];
+}
+export interface HomeQuery {
+  only?: string[] | null;
+  ranges?: {
+    [k: string]: HomeRange;
+  };
+  descriptors?: boolean;
+  wait?: boolean;
+}
 export interface InstanceInfo {
   instanceId: Id;
   keel: string;
@@ -567,13 +650,6 @@ export interface OptionsQuery {
   cursor?: string | null;
   values?: string[];
 }
-export interface Page {
-  data: unknown[];
-  total: number;
-  totals?: Record<string, unknown> | null;
-  heading?: string | null;
-  notes?: string[];
-}
 export interface PeerScope {
   functions: string[];
   level: Level;
@@ -601,13 +677,6 @@ export interface ProvenInstance {
   features?: string[];
   serviceKinds?: string[];
   proof: string;
-}
-export interface StatValue {
-  value: number;
-  unit: string;
-  series?: string | null;
-  subject?: Id | null;
-  note?: string | null;
 }
 export interface TaskLink {
   id: Id;

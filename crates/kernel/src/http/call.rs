@@ -164,14 +164,7 @@ pub(super) async fn respond(
     reply: Reply,
 ) -> Response {
     let mut response = reply::envelope(&reply.envelope);
-    match state.meta_version(&live.registry, principal).await {
-        Ok(version) => {
-            if let Ok(value) = HeaderValue::from_str(&version) {
-                response.headers_mut().insert(META_VERSION, value);
-            }
-        }
-        Err(error) => tracing::warn!(error = %error, "the metadata version is not available"),
-    }
+    versioned(state, live, principal, &mut response).await;
     if reply.replay {
         response
             .headers_mut()
@@ -181,6 +174,22 @@ pub(super) async fn respond(
         cookie::apply(&mut response, change);
     }
     response
+}
+
+pub(super) async fn versioned(
+    state: &Shared,
+    live: &Live,
+    principal: &Principal,
+    response: &mut Response,
+) {
+    match state.meta_version(&live.registry, principal).await {
+        Ok(version) => {
+            if let Ok(value) = HeaderValue::from_str(&version) {
+                response.headers_mut().insert(META_VERSION, value);
+            }
+        }
+        Err(error) => tracing::warn!(error = %error, "the metadata version is not available"),
+    }
 }
 
 #[cfg(test)]

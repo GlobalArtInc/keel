@@ -4,6 +4,7 @@ pub mod descriptor;
 pub mod envelope;
 pub mod event;
 pub mod expr;
+pub mod home;
 pub mod id;
 pub mod instance;
 pub mod level;
@@ -32,6 +33,9 @@ pub use event::{
     UnknownNotificationLevel,
 };
 pub use expr::{Context, Expr};
+pub use home::{
+    HomeBody, HomeCard, HomeLine, HomePayload, HomePoint, HomeQuery, HomeRange, HomeState,
+};
 pub use id::Id;
 pub use instance::{
     CHALLENGE_MAX_LEN, CHALLENGE_MIN_LEN, CHALLENGE_PARAM, InstanceInfo, PROOF_CONTEXT,

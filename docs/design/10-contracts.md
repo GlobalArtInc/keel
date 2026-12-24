@@ -58,6 +58,7 @@ an audit event ([02-functions.md](02-functions.md)).
 |-------|---------|
 | `GET /healthz`, `GET /readyz` | liveness, `{ "status": "ok" }` as soon as the listener is bound; readiness answers `{ "status": "ready" }` once the database answers `SELECT 1`, the migrations are applied and the process is not draining, else `503` with `migrating`, `draining` or `database` ([09-operations.md](09-operations.md)) |
 | `GET /api/v1/boot` | the first request of the frontend: keel version, enabled products, effective brand, principal, menu, features, dashboard, metadata version |
+| `GET /api/v1/home?q=` | every card of the home screen in one answer, `HomePayload` ([02-functions.md](02-functions.md)) |
 | `GET /api/v1/functions`, `GET /api/v1/functions/{func}` | descriptors, projected under the calling principal |
 | `POST /api/v1/call/{func}` | the call; `GET` is accepted for `kind: list \| get` |
 | `GET /api/v1/i18n?lang=` | the message catalogue of one language, `en` filling every gap |

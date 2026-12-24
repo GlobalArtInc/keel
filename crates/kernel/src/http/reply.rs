@@ -111,6 +111,13 @@ pub(super) fn cached(mut response: Response, version: &str) -> Response {
     response
 }
 
+pub(super) fn uncached(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static(CACHE_PRIVATE));
+    response
+}
+
 pub(super) fn not_modified(version: &str) -> Response {
     cached(StatusCode::NOT_MODIFIED.into_response(), version)
 }

@@ -6,7 +6,7 @@ use jsonschema::{JsonType, ValidationError, Validator};
 use keel_sdk::KeelError;
 use keel_sdk::runtime::LIST_QUERY_REF;
 use keel_types::{Check, Descriptor, ErrorCode, FieldError, FileAttrs, ListQuery};
-use schemars::schema_for;
+use schemars::{JsonSchema, schema_for};
 use serde_json::{Map, Value, json};
 
 use super::schema::{Node, Tree, push_index, push_segment};
@@ -44,6 +44,10 @@ impl ParamsValidator {
             params
         };
         Self::compile(&descriptor.name, schema)
+    }
+
+    pub fn of<T: JsonSchema>(name: &str) -> Result<Self, SchemaError> {
+        Self::compile(name, schema_for!(T).as_value())
     }
 
     pub fn partial(descriptor: &Descriptor, names: &[String]) -> Result<Self, SchemaError> {

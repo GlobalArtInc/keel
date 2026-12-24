@@ -325,6 +325,46 @@ projected snapshots per level that CI keeps under `contracts/dump/` through `hac
 and `keel-dev openapi` writes `contracts/openapi.json` from the same dump
 ([10-contracts.md](10-contracts.md)).
 
+## The home page in one request
+
+`GET /api/v1/home?q=<json>` answers every card of the home page at once. It is served beside
+`/boot`, for the same callers; a guest gets an empty payload. `q` is a `HomeQuery`, every member
+optional and an unknown one refused with `validation`:
+
+| Member        | Default | Meaning                                                                       |
+|---------------|---------|-------------------------------------------------------------------------------|
+| `only`        | every card and every badge | the cards to read, by their function, and the badges, by the screen of the shortcut; one name can be both |
+| `ranges`      | `today` | `today`, `week` or `month` per `chart` card, by its function                  |
+| `descriptors` | `true`  | whether the answer carries the descriptors of the cards                        |
+| `wait`        | `false` | whether to wait for every card instead of answering the slow ones as `late`    |
+
+The cards, their order and their hidden flags are those of `/boot.dashboard`, the badges those of
+`/boot.shortcuts` without the hidden ones, computed by the same code; a name in `only` that is
+neither, and a name in `ranges` that is not a `chart` card, is a field error, so nothing `/boot`
+would not show can be asked for. The answer is a plain `HomePayload { cards, badges, descriptors }`,
+`Cache-Control: private, no-store`, with `X-Keel-Meta-Version` as on a call:
+
+- a card is `{ func, title, target, state }`: `title` is the i18n key of the card, `target` that of
+  the title of the screen it opens. A `state` is tagged by `phase`: `hidden` (no data is read),
+  `late`, `failed` with the `error` of the call, or `ready` with a `body` tagged by `kind`;
+- a `stat` body holds the `StatValue` and the `points` of its sparkline, `stats.series` over seven
+  days by the hour, empty when the series is refused; a `props` body the object the function
+  answered; a `list` body the first page under the fixed filters and the limit of the widget (5
+  without one) and the `labels` of its remote columns, the choices per options function for the
+  values of those rows; a `chart` body the `range` and a line per entry of `query.series`, over one
+  day of raw samples, seven days or thirty days by the hour;
+- `badges` maps the screen of a shortcut to its text; a badge that failed, is late or has no text is
+  absent;
+- `descriptors` holds the projection of each card's function, as `/functions/<name>` answers it.
+
+Every read is a call of the dispatcher under the principal, the client and the zone of the request,
+so the guards, the limits and the scope are those of `/call`, and only `get` and `list` functions
+are read, beside the `options` functions that resolve labels. A card that fails is a `failed` card
+and never a failed answer. At most 6 calls of one request run at once, the badges among them, so one
+person cannot take the whole connection pool. Without `wait`, whatever is not finished 1500 ms after
+the request arrived is `late` and its work is dropped as when a browser closes the connection; the
+page asks for it again with `only` and `wait`, where only the limits of the functions bound it.
+
 ## The dispatcher pipeline
 
 The order of stages is fixed in the kernel, not left to the conventions of handlers. Conventions

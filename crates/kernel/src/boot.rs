@@ -106,7 +106,7 @@ pub(crate) fn views(registry: &Registry, principal: &Principal) -> Vec<String> {
         .collect()
 }
 
-fn dashboard(
+pub(crate) fn dashboard(
     registry: &Registry,
     principal: &Principal,
     layout: &DashboardLayout,
@@ -164,7 +164,7 @@ fn opens(registry: &Registry, projection: &Projection, screen: &str) -> bool {
             .any(|view| view.name() == screen && projection.admits_view(view).is_ok())
 }
 
-fn shortcuts(
+pub(crate) fn shortcuts(
     registry: &Registry,
     principal: &Principal,
     layout: &DashboardLayout,
@@ -217,7 +217,7 @@ fn arrange(mut widgets: Vec<BootWidget>, layout: &DashboardLayout) -> Vec<BootWi
     widgets
 }
 
-async fn layout(
+pub(crate) async fn layout(
     registry: &Registry,
     db: &DatabaseConnection,
     principal: &Principal,

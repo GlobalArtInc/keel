@@ -6,6 +6,7 @@ mod call;
 mod cookie;
 mod descriptors;
 mod events;
+mod home;
 mod i18n;
 mod instance;
 mod lines;
@@ -212,6 +213,7 @@ impl Http {
     pub fn router(&self) -> Router {
         let api = Router::new()
             .route("/boot", get(boot::serve))
+            .route("/home", get(home::serve))
             .route("/functions", get(descriptors::list))
             .route("/functions/{name}", get(descriptors::one))
             .route("/call/{func}", get(call::get).post(call::post))

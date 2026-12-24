@@ -12,6 +12,7 @@ mod export;
 mod features;
 mod grants;
 mod group;
+mod home;
 mod http;
 mod idempotency;
 mod instance;

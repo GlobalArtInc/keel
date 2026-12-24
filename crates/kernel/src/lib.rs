@@ -24,6 +24,7 @@ pub mod tls;
 
 mod boot;
 mod grants;
+mod home;
 mod kv;
 mod menu;
 mod meta;

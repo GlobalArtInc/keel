@@ -1774,6 +1774,288 @@
         "updated"
       ]
     },
+    "HomeBody": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "stat": {
+              "$ref": "#/$defs/StatValue"
+            },
+            "points": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "stat"
+            }
+          },
+          "required": [
+            "kind",
+            "stat",
+            "points"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "data": true,
+            "kind": {
+              "type": "string",
+              "const": "props"
+            }
+          },
+          "required": [
+            "kind",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page": {
+              "$ref": "#/$defs/Page"
+            },
+            "labels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Choice"
+                }
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "list"
+            }
+          },
+          "required": [
+            "kind",
+            "page",
+            "labels"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "range": {
+              "$ref": "#/$defs/HomeRange"
+            },
+            "lines": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HomeLine"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "chart"
+            }
+          },
+          "required": [
+            "kind",
+            "range",
+            "lines"
+          ]
+        }
+      ]
+    },
+    "HomeCard": {
+      "type": "object",
+      "properties": {
+        "func": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/HomeState"
+        }
+      },
+      "required": [
+        "func",
+        "title",
+        "target",
+        "state"
+      ]
+    },
+    "HomeLine": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HomePoint"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "unit",
+        "points"
+      ]
+    },
+    "HomePayload": {
+      "type": "object",
+      "properties": {
+        "cards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HomeCard"
+          }
+        },
+        "badges": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "descriptors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Descriptor"
+          }
+        }
+      },
+      "required": [
+        "cards",
+        "badges",
+        "descriptors"
+      ]
+    },
+    "HomePoint": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "value": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "at",
+        "value"
+      ]
+    },
+    "HomeQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "only": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "ranges": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/HomeRange"
+          }
+        },
+        "descriptors": {
+          "type": "boolean",
+          "default": true
+        },
+        "wait": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "HomeRange": {
+      "type": "string",
+      "enum": [
+        "today",
+        "week",
+        "month"
+      ]
+    },
+    "HomeState": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "phase": {
+              "type": "string",
+              "const": "hidden"
+            }
+          },
+          "required": [
+            "phase"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "phase": {
+              "type": "string",
+              "const": "late"
+            }
+          },
+          "required": [
+            "phase"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/CallError"
+            },
+            "phase": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "phase",
+            "error"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "body": {
+              "$ref": "#/$defs/HomeBody"
+            },
+            "phase": {
+              "type": "string",
+              "const": "ready"
+            }
+          },
+          "required": [
+            "phase",
+            "body"
+          ]
+        }
+      ]
+    },
     "Id": {
       "type": "string",
       "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",

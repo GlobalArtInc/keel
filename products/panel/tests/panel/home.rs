@@ -200,3 +200,58 @@ async fn the_home_page_offers_each_level_its_tiles_and_only_an_administrator_the
         assert!(cards.iter().any(|card| card == DATABASE), "{cards:?}");
     }
 }
+
+#[tokio::test]
+async fn one_request_carries_every_card_of_the_home_page_as_the_calls_of_its_functions_answer_it() {
+    let site = Site::new();
+    let harness = booted(&site).await;
+    let user = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &user, "active").await;
+    let http = harness.http().await;
+    let mut kinds = Vec::new();
+    for who in [Who::Admin, Who::A1] {
+        let boot = http.get(who, "/api/v1/boot").await.json();
+        let answer = http.get(who, "/api/v1/home?wait=true").await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        let home = answer.json();
+        let widgets = boot["dashboard"].as_array().expect("the dashboard");
+        let cards = home["cards"].as_array().expect("the cards");
+        assert_eq!(widgets.len(), cards.len(), "{who}");
+        for (widget, card) in widgets.iter().zip(cards) {
+            let func = widget["func"].as_str().expect("a function");
+            assert_eq!(card["func"], widget["func"], "{who}");
+            assert_eq!(card["state"]["phase"], json!("ready"), "{who}: {card}");
+            let body = &card["state"]["body"];
+            assert_eq!(body["kind"], widget["kind"], "{who}: {func}");
+            kinds.push(body["kind"].clone());
+            if body["kind"] == json!("chart") {
+                let lines = body["lines"].as_array().expect("the lines");
+                let series = widget["query"]["series"].as_array().expect("the series");
+                assert_eq!(lines.len(), series.len());
+                continue;
+            }
+            let params = match body["kind"].as_str() {
+                Some("list") => json!({
+                    "page": 1,
+                    "pageSize": widget["limit"].as_u64().unwrap_or(5),
+                    "filters": widget["query"].get("filters").cloned().unwrap_or(json!([])),
+                }),
+                _ => json!({}),
+            };
+            let reply = harness.call(who, func, params).await;
+            let shown = match body["kind"].as_str() {
+                Some("stat") => &body["stat"],
+                Some("list") => &body["page"],
+                _ => &body["data"],
+            };
+            assert_eq!(shown, data(&reply), "{who}: {func}");
+        }
+        let descriptors = home["descriptors"].as_array().expect("the descriptors");
+        assert_eq!(descriptors.len(), cards.len(), "{who}");
+    }
+    for kind in ["stat", "props", "list", "chart"] {
+        assert!(kinds.contains(&json!(kind)), "{kind}: {kinds:?}");
+    }
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
