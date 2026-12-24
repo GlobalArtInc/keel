@@ -286,7 +286,8 @@
       "principals": "Users",
       "server_log": "Server log",
       "settings": "Settings",
-      "tasks": "Tasks"
+      "tasks": "Tasks",
+      "users": "Users"
     },
     "name": "Name",
     "once": {
