@@ -340,15 +340,17 @@ Scope:
 - The remote executor: the agent protocol over mTLS gRPC (tonic, protox without protoc).
 - The kernel's PKI on rcgen; `agent enroll` with a one-time token; the connection is initiated
   by the agent.
-- `keel-system::cluster` with the node registry and the `Invoker` that picks a node by a
-  function attribute; drain and status.
+- `keel-system::cluster` with the node registry; `host.node(id)`, by which a function addresses a
+  host operation to a node it read from its own rows; the node in `Origin`, in the frame, in the
+  journal and in the audit; drain and status.
 - Automatic update of agents.
 - The problem "node unavailable".
 
 Done when:
 
 - `dns` manages a secondary server on a remote node with the same module code;
-- a node going offline raises a problem and its functions answer `503`;
+- a node going offline raises a problem, and a call that needs an operation on it answers `503`
+  while the same function keeps working for the other nodes;
 - a repeated enrol with a used token is rejected;
 - a kernel update updates the node agents.
 

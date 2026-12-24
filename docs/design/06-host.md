@@ -892,12 +892,53 @@ time) with a PKI issued by the kernel (rcgen). A node is enrolled with `agent en
 one-time token; the node's agent initiates the connection, so nodes need no open ports. A used
 enrolment token is refused on reuse.
 
-`keel-system::cluster` adds the node registry and an `Invoker`, which chooses the node by an
-attribute of the function; the extension point `r.invoker` is reserved in the kernel from M0 so
-that this arrives without a kernel change. The module also brings node drain and status, automatic
-update of node agents when the kernel is updated, and the problem "node unreachable"; functions
-bound to an unreachable node answer 503. The acceptance test: `dns` manages a secondary
-server on a remote node with the same module code ([../plan.md](../plan.md)).
+`keel-system::cluster` adds the node registry, node drain and status, automatic update of node
+agents when the kernel is updated, and the problem "node unreachable". The acceptance test: `dns`
+manages a secondary server on a remote node with the same module code ([../plan.md](../plan.md)).
+
+### Choosing the node
+
+The node is chosen by data, per operation, and never by an attribute of the function. One function
+starts every virtual machine of an installation, whichever node holds it, a list spans the nodes,
+and one task of a move works with two of them, so nothing about a function says where its
+operations go. The row says it:
+
+```rust
+let machine = load(&call, id).await?;
+call.on_node(machine.node_id);
+let origin = Origin::new("vm", call.principal(), call.request_id());
+call.after_commit(move |_| async move {
+    host.node(machine.node_id).on(origin)
+        .op::<StartArgs, Started>("vm.machine.start", &args).await
+});
+```
+
+The rules:
+
+- Every function runs in the kernel: the transaction, the permissions, the limits and the audit stay
+  in one place, and only a host operation travels. `r.invoker` stays reserved and M8 does not fill it.
+- `host.node(id)` is a view of the same executor that puts the node into `Origin`; an operation
+  without it goes to the host the kernel runs on, over `agent.sock`, so code written for one host
+  stays as it is. An operation has one node; a function may address several, one operation each.
+- The id is one the function read from its own rows. A node named by a caller, as when an
+  administrator picks where to create something, is first looked up in the registry within the
+  caller's rights; a parameter never reaches `host.node` directly.
+- The frame carries the node id. An agent knows its own id from its certificate and refuses a frame
+  addressed to another with `host.error.policy`, so a mistake in routing cannot act on the wrong
+  machine.
+- The node is in both trails. The agent writes it into every journal record. The audit event of the
+  kernel is raised after the commit or the rollback and does not wait for `after_commit`, where the
+  host operations run, so the function names the nodes it is about to address with
+  `call.on_node(id)`; `audit.list` shows them and filters on them.
+- A node that is unreachable fails the operation and not the function: `host.error.unreachable`,
+  code `unavailable`, with the parameter `node`. A call that only changes rows succeeds, and what the
+  node must do is left to a task, which can wait for the node and try again.
+- An operation that got no answer has an unknown outcome. A change that must not happen twice
+  carries an id chosen by the caller, under which the node remembers what it did.
+- Work longer than the answer limit of an operation runs on the node as a job ("Jobs" above), which
+  outlives the agent, the connection and the kernel; the task on the kernel side polls it.
+- A page never asks a node. What screens show of the nodes comes from rows a background loop keeps,
+  with the time they were read.
 
 ## Threat model and review notes
 
@@ -968,6 +1009,6 @@ rather than by changing credentials in place. The full record is in
 | M4 | `keel-host` in full — users, files, services, template, pkg, `AgentOp`, the `host` module; `privileged` with the `update` policy (check, apply, rollback, pre-update dump, anti-rollback); `dns` on bind; done when no process except `privileged` runs as root, a broken template rolls back without downtime, and an operation outside `file_roots` is refused and audited |
 | M5 | `host.user.modify`, `host.service.start`, `stop` and `status`, `host.exec` with a `dest`, `host.home.*` with the worker `keel agent-home`, `mariadb.exec`, `account_roots`, the `panel` section of the policy and its roots; done when `install.sh --product panel` installs the daemons of `panel` on a clean host and a site with a Let's Encrypt certificate set up by the wizard is served |
 | M7 | `host.plugin.account`, `spawn` and `stop`, the `plugins` section of the policy and the tool `kill`; a plugin runs as `kp_<id>` started by the agent, which hands its stdio back over the agent socket with `SCM_RIGHTS` rather than through a unit per plugin started by `systemctl`: the plugin speaks over its stdio to `serve`, which a unit gives only through socket activation and unit files the agent would have to write and remove; an `exec` plugin needs a process per frame, which a unit start per frame makes slow; the same path runs on macOS and in the tests through the in-process agent without systemd; and the end of the process shows as the end of its output. The kernel reaches the agent through `PluginLauncher` in `keel_sdk::system`, provided by `keel-host`, and never becomes root |
-| M8 | `Remote` executor, node PKI and enrolment, `keel-system::cluster`, `Invoker` |
+| M8 | `Remote` executor, node PKI and enrolment, `keel-system::cluster`, `host.node(id)` with the node in `Origin`, the frame, the journal and the audit |
 
 The order and the full done-when conditions are in [../plan.md](../plan.md).

@@ -248,10 +248,11 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   contributions another hook adds are not visible, a module takes one hook, and a failing hook
   fails the start naming its module. `svc` derives its functions, its catalogue and its
   `serviceKinds` that way ([07-ecosystem.md](07-ecosystem.md)).
-- `r.invoker(Arc<dyn Invoker>)` is reserved in the kernel from M0 for the cluster milestone: an
-  `Invoker` selects the node a function runs on by a function attribute
-  ([06-host.md](06-host.md)). The kernel has one invoker slot; a composition with two providers
-  fails at freeze, and without one the dispatcher runs every function locally.
+- `r.invoker(Arc<dyn Invoker>)` is reserved in the kernel from M0 for running a function elsewhere
+  than in this process. The cluster does not use it: every function runs in the kernel, and the node
+  is chosen per host operation from the data of the call ([06-host.md](06-host.md)). The kernel has
+  one invoker slot; a composition with two providers fails at freeze, and without one the dispatcher
+  runs every function locally.
 
 ### Contribution points
 
@@ -608,8 +609,8 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 | `svc` | Services for billing: the kinds products contribute, their catalogue and functions | M6 |
 | `stats` | Metrics and reports | M5 |
 
-M8 adds `keel-system::cluster` with the node registry and the `Invoker` that selects a node by a
-function attribute ([06-host.md](06-host.md)).
+M8 adds `keel-system::cluster` with the node registry and the connections of the nodes, over which
+`keel-host` sends the operations addressed to a node ([06-host.md](06-host.md)).
 
 ### auth
 

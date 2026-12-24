@@ -339,7 +339,7 @@ The request side follows these rules:
 | `limit_exceeded` | 409 | `call.check_limit(key, current)` found the account's limit reached ([03-access.md](03-access.md)) |
 | `license` | 402 | the required `feature` is not in the feature set, which holds every feature the enabled bundles declare, so no function of a product answers it any more; in practice it comes only from a neighbour older than 0.7.0-rc.5, for a feature its lease leaves out or a write under an expired lease |
 | `rate_limited` | 429 | a rate limit was hit (the `auth` module's login limits or request limits, the refused signatures of an address at the peers hook, the full inbox of a link) |
-| `unavailable` | 503 | the call cannot be executed now — for example, the cluster node that owns the function is unreachable |
+| `unavailable` | 503 | the call cannot be executed now — for example, the node its host operation is addressed to is unreachable |
 | `peer` | 502 | a call to a neighbour product failed: a refusal of the neighbour carrying its key, params and field errors, or the transport and answer errors of the calling module (`peer.error.unreachable`, `dns_peer.error.unreachable`) |
 | `internal` | 500 | anything else; details go to the log under `requestId`, not into the envelope |
 
