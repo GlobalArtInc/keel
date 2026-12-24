@@ -414,9 +414,11 @@
         "format": "The value has the wrong format",
         "maxItems": "Too many items",
         "maxLength": "The value is too long",
+        "maxProperties": "Too many entries",
         "maximum": "The value is too large",
         "minItems": "Too few items",
         "minLength": "The value is too short",
+        "minProperties": "Too few entries",
         "minimum": "The value is too small",
         "oneOf": "The value does not fit",
         "pattern": "The value has the wrong format",
@@ -426,6 +428,7 @@
       },
       "screen": {
         "forbidden": "No access",
+        "nothingSelected": "Nothing is selected. This screen works on rows selected in a list: select them there and open it from that list.",
         "unsupported": "Screens of kind {kind} are not rendered yet"
       },
       "setup": {
@@ -617,6 +620,7 @@
           "title": "Confirm the email address"
         },
         "workspace": {
+          "open_new": "Open in a new tab",
           "refresh": "Refresh",
           "tabs": "Open pages"
         }
@@ -671,6 +675,7 @@
       "clear": "Clear",
       "close": "Close",
       "closeAll": "Close all",
+      "closeAllTabs": "Close all tabs",
       "closeOthers": "Close others",
       "collapse": "Collapse",
       "collapseAll": "Collapse all",
@@ -692,6 +697,7 @@
       "filter": "Filter",
       "generatePassword": "Generate password",
       "help": "Help",
+      "hiddenTabs": "Show hidden tabs",
       "hideNotifications": "Hide notifications",
       "hidePassword": "Hide password",
       "hours": "Hours",
@@ -3123,8 +3129,10 @@
       "action": {
         "create": "New note",
         "delete": "Delete",
+        "digest": "Digest",
         "edit": "Edit",
-        "export_task": "Export"
+        "export_task": "Export",
+        "tags": "Tags"
       },
       "body": "Body",
       "column": {
@@ -3137,6 +3145,9 @@
       },
       "delete": {
         "title": "Delete notes"
+      },
+      "digest": {
+        "title": "Digest of notes"
       },
       "due": "Due",
       "edit": {
@@ -3161,6 +3172,7 @@
       "format": "Format",
       "format.csv": "CSV",
       "format.json": "JSON",
+      "ids": "Notes",
       "import": {
         "title": "Import notes"
       },
