@@ -470,6 +470,13 @@ next refusal rather than within the hour. One process makes the accounts of an i
 its after-commit hooks die with it, so when `hosting` starts, every row still `pending` moves to
 `error` with `hosting.user.error.interrupted` and `on_host` left `NULL`, and waits for "Retry". A
 shell changed while the account is being made is applied by the create hook once it has made it.
+The create hook holds a transaction advisory lock on the name, `hosting_user.name:` and the name,
+from its call to the agent until it records `on_host`, and a removal holds the same lock while it
+looks and while it calls: when another row of that name has made its account by then, the removal
+sends nothing and leaves a warning, and a create that finds its row deleted removes the account
+only after it has let the lock go. A lock, an unlock and a shell leave by the id of the row, each
+in a short transaction holding the row `FOR SHARE`, and send what the row says at that moment: a
+suspended row is locked, an active one unlocked, and its shell is the one it holds.
 A database or database user names its hosting user in the field `owner`, checked against the
 caller's accounts on the server, its limit counted on that user's account; FTP logins carry no
 prefix. The rows made before keep their names, homes and owners, which the panel reads from its

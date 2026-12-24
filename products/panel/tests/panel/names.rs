@@ -1107,3 +1107,44 @@ async fn a_shell_changed_while_the_account_is_made_reaches_the_host() {
     .await;
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn a_late_removal_of_a_deleted_user_leaves_the_account_another_user_made_under_its_name() {
+    let site = Site::new();
+    let harness = composed(&site).boot().await;
+    let a1 = harness.fixtures().accounts.a1;
+    let id = Id::generate().to_string();
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO hosting_user (id, account_id, name, shell, state, error, created_at, updated_at) VALUES ($1, $2, 'hp_dup', false, 'error', 'hosting.user.error.interrupted', now(), now())",
+            [id.as_str().into(), a1.to_string().into()],
+        ))
+        .await
+        .expect("a row whose answer was lost");
+    site.break_check("getent", true);
+    let deleted = harness
+        .call(Who::A1, "hosting.user.delete", json!({ "ids": [id] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    eventually(
+        "the removal fails once and waits to try again",
+        async || site.lookups("hp_dup") > 0,
+    )
+    .await;
+    site.break_check("getent", false);
+    let other = create(&harness, Who::A2, "dup").await;
+    state_becomes(&harness, &other, "active").await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let uid = rows(
+        &harness,
+        &format!("SELECT uid::text FROM hosting_user WHERE id = '{other}'"),
+    )
+    .await;
+    let line = site
+        .passwd_line("hp_dup")
+        .expect("the account of the new user");
+    assert_eq!(line.split(':').nth(2), Some(uid[0].as_str()), "{line}");
+    harness.finish().await;
+}

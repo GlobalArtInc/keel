@@ -148,7 +148,7 @@
         "login": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to 32",
         "mailLink": "Sends a link to set the password to the email above",
         "newPassword": "The password rules of the panel apply",
-        "owner": "The account already has this login; the user signs in with it",
+        "owner": "Ticked, the user signs in with the login the account already has, when it has one of its own",
         "password": "Generated; copy it now, the panel shows it only once",
         "passwordChange": "Saving a new password signs the user out of every session. API tokens keep working. FTP, SFTP and database passwords are separate.",
         "shell": "Allow SSH sign-in with bash; otherwise the system user has nologin",

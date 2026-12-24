@@ -210,9 +210,8 @@ async fn change(call: &Call<UserEdit>, offered: &Offered) -> Result<user::Model>
     offered.apply(call, account, &params.limits()).await?;
     if current.shell != row.shell && user::usable(&current) {
         let effects = Effects::of(call)?;
-        let name = row.name.clone();
-        let shell = row.shell;
-        call.after_commit(move |ctx| async move { effects.shell(&ctx, &name, shell).await });
+        let id = row.id.clone();
+        call.after_commit(move |ctx| async move { effects.shell(&ctx, &id).await });
     }
     Ok(shown(row, masks(call).await?))
 }
@@ -270,8 +269,8 @@ async fn sign_in(call: &Call<UserEdit>, account: Id) -> Result<Option<Id>> {
 fn refuse_without_sign_in(params: &UserEdit) -> Result<()> {
     let typed = [
         ("email", text(params.email.as_deref()).is_some()),
-        (CERTIFICATES.0, params.certificates.is_some()),
-        (API_TOKENS.0, params.api_tokens.is_some()),
+        (CERTIFICATES.0, params.certificates == Some(true)),
+        (API_TOKENS.0, params.api_tokens == Some(true)),
     ];
     match typed.into_iter().find(|(_, typed)| *typed) {
         Some((field, _)) => Err(KeelError::validation(NO_SIGN_IN).field(field)),
@@ -369,7 +368,7 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
             })?;
             Some(principal_of(call, id, db).await?)
         }
-        None => owner_of(call, account, db).await?,
+        None => None,
     };
     match &linked {
         Some(principal) => {

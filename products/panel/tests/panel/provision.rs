@@ -470,8 +470,8 @@ async fn an_edit_gives_a_row_a_login_and_changes_the_password_only_when_one_is_t
     let values = harness
         .call(Who::Reseller, "hosting.user.values", json!({ "id": id }))
         .await;
-    assert_eq!(data(&values)["owner"], json!(true));
-    assert_eq!(data(&values)["login"], json!("a1"));
+    assert_eq!(data(&values)["owner"], json!(false));
+    assert_eq!(data(&values)["login"], json!("web"));
 
     let elsewhere = harness
         .call(
@@ -848,15 +848,21 @@ async fn the_edit_form_saved_as_it_was_read_changes_nothing_and_refuses_nothing(
         )
         .await;
     let anna = data(&anna)["id"].as_str().expect("an id").to_owned();
-    for id in [&plain, &extra, &anna] {
+    let free = create(&harness, Who::A1, "free").await;
+    for id in [&plain, &extra, &anna, &free] {
         state_becomes(&harness, id, "active").await;
     }
+    let offered = harness
+        .call(Who::Admin, "hosting.user.values", json!({ "id": free }))
+        .await;
+    assert_eq!(data(&offered)["owner"], json!(false));
+    assert_eq!(data(&offered)["login"], json!("free"));
     let before = (
         footprint(&harness).await,
         rows(&harness, LINKS).await,
         rows(&harness, ADDRESSES).await,
     );
-    for id in [&plain, &anna, &extra] {
+    for id in [&plain, &anna, &extra, &free] {
         let values = harness
             .call(Who::Admin, "hosting.user.values", json!({ "id": id }))
             .await;
@@ -907,6 +913,14 @@ async fn an_edit_with_the_owner_ticked_links_the_free_login_of_the_account_once(
         )
         .await;
     refused(&typed, "certificates", "hosting.user.error.no_sign_in");
+    let unticked = harness
+        .call(
+            Who::Reseller,
+            "hosting.user.edit",
+            json!({ "id": other, "shell": false, "certificates": false, "apiTokens": false }),
+        )
+        .await;
+    assert!(unticked.data().is_some(), "{:?}", unticked.error());
     let named = harness
         .call(
             Who::Reseller,
@@ -1109,5 +1123,44 @@ async fn an_untouched_form_of_a_reseller_without_api_tokens_is_not_refused() {
     let made = harness.call_as_principal(&tokenless, PROVISION, form).await;
     quiet(&made);
     assert!(made.data().is_some(), "{:?}", made.error());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_resume_that_comes_while_the_lock_is_on_its_way_waits_for_it_and_unlocks_after() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let a1 = harness.fixtures().accounts.a1;
+    let id = create(&harness, Who::A1, "dora").await;
+    state_becomes(&harness, &id, "active").await;
+    site.hold("usermod");
+    let suspended = harness
+        .call(Who::Reseller, "keel.account.suspend", json!({ "id": a1 }))
+        .await;
+    assert_eq!(data(&suspended)["changed"], json!(true));
+    eventually("the lock reaches the agent", async || site.held("usermod")).await;
+    let state = format!("SELECT state FROM hosting_user WHERE id = '{id}'");
+    let resumed = harness
+        .call(Who::Reseller, "keel.account.resume", json!({ "id": a1 }))
+        .await;
+    assert_eq!(data(&resumed)["changed"], json!(true));
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(
+        rows(&harness, &state).await,
+        ["suspended"],
+        "the resume did not wait for the lock that holds the row"
+    );
+    site.release("usermod");
+    state_becomes(&harness, &id, "active").await;
+    eventually("the resumed user is unlocked", async || {
+        !site.locked("hp_dora")
+            && site
+                .calls()
+                .iter()
+                .any(|call| call.starts_with("usermod ") && call.contains("--unlock"))
+    })
+    .await;
+    tokio::time::sleep(SETTLE).await;
+    assert!(!site.locked("hp_dora"));
     harness.finish().await;
 }
