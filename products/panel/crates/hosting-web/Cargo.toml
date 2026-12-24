@@ -2,6 +2,7 @@
 name = "keel-hosting-web"
 description = "The hosting-web module of KeelPanel: sites served by nginx and php-fpm, rendered through the host agent"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 publish.workspace = true
 repository.workspace = true

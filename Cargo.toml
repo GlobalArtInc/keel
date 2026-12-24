@@ -5,6 +5,7 @@ members = ["crates/*", "products/*", "products/*/crates/*", "bin/*"]
 [workspace.package]
 version = "0.7.0-rc.4"
 edition = "2024"
+license = "MIT"
 publish = false
 repository = "https://github.com/GlobalArtInc/keel"
 

@@ -2,6 +2,7 @@
 name = "keel-hosting-ftp"
 description = "The hosting-ftp module of KeelPanel: FTP accounts chrooted to a directory of a site, served by vsftpd as virtual users of the site's hosting user through the host agent"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 publish.workspace = true
 repository.workspace = true

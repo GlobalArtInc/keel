@@ -2,6 +2,7 @@
 name = "keel-conformance"
 description = "The contract suite: a black-box client of a started keel binary on keel-client, typed with keel-types, one line per check"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 publish.workspace = true
 repository.workspace = true

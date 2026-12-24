@@ -2,6 +2,7 @@
 name = "keel-demo"
 description = "The demo product bundle: the note module that dogfoods the platform and is compiled in behind the demo feature of keel-bin"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 publish.workspace = true
 repository.workspace = true

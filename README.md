@@ -253,3 +253,7 @@ of the kernel under `contracts/fixtures/descriptors/` are refreshed with
 - `docs/design/10-contracts.md` — wire contracts with examples
 - `docs/design/11-decisions.md` — decisions, alternatives, risks, open questions
 - `docs/plan.md` — milestones, the M0 to M6 work breakdowns and their exit checklists
+
+## License
+
+Keel is released under the [MIT License](LICENSE).

@@ -2,6 +2,7 @@
 name = "keel-host"
 description = "The client side of the root boundary: the HostExecutor service, the Local client over the agent socket and the host module that registers it"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 publish.workspace = true
 repository.workspace = true

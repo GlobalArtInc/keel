@@ -2,6 +2,7 @@
 name = "keel-hosting-backup"
 description = "The hosting-backup module of KeelPanel: per-site archives of the files, databases and mailboxes of a site, taken and restored as tasks through the host agent, on a schedule per site with retention by count"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 publish.workspace = true
 repository.workspace = true
