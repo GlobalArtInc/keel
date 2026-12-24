@@ -3,24 +3,32 @@ use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, SqlErr,
 };
 
 use keel_host::api::{AccountState, HostExecutor, Origin, UserCheck};
 
 use crate::api::{HostNaming, Naming};
+use crate::form::{LINKED, PRINCIPAL_GET, onto, text};
 use crate::host::{EXISTS, Effects};
 use crate::naming::Policy;
+use crate::provision::PROVISION;
+use crate::repair::REPAIR;
+use crate::rows::Rows;
 use crate::{FEATURE, PRODUCT, user};
 
-const READ: &str = "hosting.user.read";
-const MANAGE: &str = "hosting.user.manage";
+pub(crate) const READ: &str = "hosting.user.read";
+pub(crate) const MANAGE: &str = "hosting.user.manage";
 const LIST: &str = "hosting.user.list";
 const GET: &str = "hosting.user.get";
 pub(crate) const CREATE: &str = "hosting.user.create";
-const EDIT: &str = "hosting.user.edit";
+pub(crate) const EDIT: &str = "hosting.user.edit";
 const DELETE: &str = "hosting.user.delete";
+const ACCOUNT_SUSPEND: &str = "keel.account.suspend";
+const ACCOUNT_RESUME: &str = "keel.account.resume";
+const ACCOUNT_DELETE: &str = "keel.account.delete";
+const PRINCIPAL_ACCOUNT: &str = "hosting.user.error.principal";
 const OPTIONS: &str = "hosting.user.options";
 const MAX_OPTIONS: u32 = 100;
 const NAME_ERROR: &str = "hosting.user.error.name";
@@ -29,13 +37,14 @@ const RESERVED: &str = "hosting.user.error.reserved";
 const HOME_TAKEN: &str = "hosting.user.error.home";
 const REFUSED: &str = "hosting.user.error.refused";
 const UNAVAILABLE: &str = "keel.error.unavailable";
-const NAME: &str = r"^[a-z][a-z0-9_-]{0,31}$";
+pub(crate) const NAME: &str = r"^[a-z][a-z0-9_-]{0,31}$";
+const UNIQUE_PRINCIPAL: &str = "principal_id";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Pick {
-    id: Id,
+pub(crate) struct Pick {
+    pub(crate) id: Id,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -48,14 +57,13 @@ struct UserCreate {
     shell: bool,
     #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": "keel.account.options" })))]
     account: Option<Id>,
-}
-
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars")]
-struct UserEdit {
-    id: Id,
-    shell: bool,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    principal: Option<Id>,
+    #[serde(rename = "fullName")]
+    #[schemars(length(max = 200))]
+    full_name: Option<String>,
+    #[schemars(length(max = 2000))]
+    comment: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -74,7 +82,12 @@ struct Deleted {
 }
 
 pub(crate) fn list() -> FunctionDef {
-    function::<ListQuery, Page<user::Model>>(LIST)
+    let whole = ConfirmDetails {
+        destructive: true,
+        items: Some("name".to_owned()),
+        input: Some(ConfirmInput::Count),
+    };
+    function::<ListQuery, Page<crate::rows::UserRow>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
         .feature(FEATURE)
@@ -87,6 +100,12 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable()
                     .primary(),
             )
+            .column(Column::new("fullName", ColumnType::Text))
+            .column(Column::new("home", ColumnType::Text))
+            .column(Column::new("signIn", ColumnType::Status).map([
+                (crate::rows::SIGN_IN, Tone::Success),
+                (crate::rows::NO_SIGN_IN, Tone::Neutral),
+            ]))
             .column(
                 Column::new("state", ColumnType::Status)
                     .map([
@@ -102,10 +121,11 @@ pub(crate) fn list() -> FunctionDef {
                         user::STATE_ERROR,
                     ]),
             )
-            .column(Column::new("uid", ColumnType::Text))
-            .column(Column::new("home", ColumnType::Text))
-            .column(Column::new("shell", ColumnType::Boolean))
-            .column(Column::new("error", ColumnType::Text))
+            .column(Column::new("problem", ColumnType::Status).map([
+                (crate::rows::PROBLEM_EXISTS, Tone::Danger),
+                (crate::rows::PROBLEM_POLICY, Tone::Danger),
+                (crate::rows::PROBLEM_FAILED, Tone::Danger),
+            ]))
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)
@@ -113,24 +133,54 @@ pub(crate) fn list() -> FunctionDef {
             )
             .action(
                 Action::new("create", ActionRole::New)
-                    .screen(CREATE)
+                    .screen(PROVISION)
                     .icon("plus"),
             )
             .action(Action::new("edit", ActionRole::Edit).screen(EDIT).default())
             .action(
+                Action::new("suspend", ActionRole::Button)
+                    .function(ACCOUNT_SUSPEND)
+                    .params([("id", "$accountId")])
+                    .icon("pause")
+                    .hidden_if("state != 'active' || !ownAccount"),
+            )
+            .action(
+                Action::new("resume", ActionRole::Button)
+                    .function(ACCOUNT_RESUME)
+                    .params([("id", "$accountId")])
+                    .icon("play")
+                    .hidden_if("state != 'suspended' || !ownAccount"),
+            )
+            .action(
+                Action::new("repair", ActionRole::Button)
+                    .function(REPAIR)
+                    .params([("id", "$id")])
+                    .icon("rotate-cw")
+                    .hidden_if("state != 'error'"),
+            )
+            .action(
+                Action::new("close", ActionRole::Button)
+                    .function(ACCOUNT_DELETE)
+                    .params([("id", "$accountId")])
+                    .icon("trash")
+                    .hidden_if("!ownAccount")
+                    .confirm_with(whole),
+            )
+            .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)
+                    .hidden_if("ownAccount")
                     .confirm_with(ConfirmDetails {
                         destructive: true,
                         items: Some("name".to_owned()),
                         input: Some(ConfirmInput::Count),
                     }),
             )
-            .row_actions(["edit", "delete"])
+            .row_actions(["edit", "suspend", "resume", "repair", "close", "delete"])
             .empty("hosting.user.empty", Some("create"))
             .invalidate_on(["hosting.user.*"]))
         .default_sort("name", SortDir::Asc)
-        .source(entity_source::<user::Entity>())
+        .source(Rows)
 }
 
 pub(crate) fn get() -> FunctionDef {
@@ -159,59 +209,32 @@ pub(crate) fn create() -> FunctionDef {
             let naming = call.require::<dyn HostNaming>()?.naming().await;
             let name = system_name(&naming, &params.name)?;
             refuse_taken(tx, &name).await?;
+            if let Some(principal) = params.principal {
+                held_by(&call, principal, account).await?;
+            }
             let now = call.require::<dyn Clock>()?.now();
             let row = user::ActiveModel {
                 id: Set(Id::generate().to_string()),
                 account_id: Set(account.to_string()),
-                name: Set(name),
+                name: Set(name.clone()),
                 uid: Set(None),
                 home: Set(None),
                 shell: Set(params.shell),
                 state: Set(user::STATE_PENDING.to_owned()),
                 error: Set(None),
                 on_host: Set(None),
+                principal_id: Set(params.principal.map(|principal| principal.to_string())),
+                full_name: Set(text(params.full_name.as_deref())),
+                comment: Set(text(params.comment.as_deref())),
                 created_at: Set(now),
                 updated_at: Set(now),
             }
             .insert(tx)
-            .await?;
+            .await
+            .map_err(|error| inserted(error, &name))?;
             let effects = Effects::of(&call)?;
             let id = row.id.clone();
             call.after_commit(move |ctx| async move { effects.create(&ctx, &id).await });
-            Ok(row)
-        })
-}
-
-pub(crate) fn edit() -> FunctionDef {
-    function::<UserEdit, user::Model>(EDIT)
-        .kind(Kind::Form)
-        .access(Level::User, MANAGE)
-        .feature(FEATURE)
-        .owned::<user::Entity>()
-        .ui(Form::new("hosting.user.edit.title")
-            .read(GET)
-            .page("main", ["shell"]))
-        .handler(|call: Call<UserEdit>| async move {
-            let params = call.params();
-            let tx = call.tx()?;
-            let current = load(tx, &params.id).await?;
-            let now = call.require::<dyn Clock>()?.now();
-            let row = user::ActiveModel {
-                id: Set(current.id.clone()),
-                shell: Set(params.shell),
-                updated_at: Set(now),
-                ..Default::default()
-            }
-            .update(tx)
-            .await?;
-            if current.shell != row.shell && user::usable(&current) {
-                let effects = Effects::of(&call)?;
-                let name = row.name.clone();
-                let shell = row.shell;
-                call.after_commit(
-                    move |ctx| async move { effects.shell(&ctx, &name, shell).await },
-                );
-            }
             Ok(row)
         })
 }
@@ -331,55 +354,56 @@ pub(crate) async fn check_name(call: Call<Value>, policy: Arc<Policy>) -> Result
         return Ok(Before::Proceed);
     };
     let name = system_name(&naming, typed)?;
+    let check = ask_host(&call, &name).await?;
+    match refusal(&check) {
+        None => Ok(Before::Proceed),
+        Some(reason) => Err(refused(&call, &check, &name, reason)),
+    }
+}
+
+pub(crate) async fn ask_host<P>(call: &Call<P>, name: &str) -> Result<UserCheck> {
     let host = call.require::<dyn HostExecutor>()?;
     let asked = host
         .on(Origin::new(PRODUCT, call.principal(), call.request_id()))
         .users()
-        .check(&name)
+        .check(name)
         .await;
-    let check = match asked {
-        Ok(check) => check,
-        Err(error) => {
-            tracing::warn!(
-                user = name.as_str(),
-                error = error.key(),
-                detail = ?error.params().get("detail"),
-                "the host agent did not check the name of a new hosting user"
-            );
-            return Err(if call.principal().level >= Level::Admin {
-                error
-            } else {
-                KeelError::unavailable(UNAVAILABLE)
-            });
+    asked.map_err(|error| {
+        tracing::warn!(
+            user = name,
+            error = error.key(),
+            detail = ?error.params().get("detail"),
+            "the host agent did not check the name of a hosting user"
+        );
+        if call.principal().level >= Level::Admin {
+            error
+        } else {
+            KeelError::unavailable(UNAVAILABLE)
         }
-    };
-    match refusal(&check) {
-        None => Ok(Before::Proceed),
-        Some(reason) => {
-            tracing::info!(
-                user = name.as_str(),
-                reason,
-                "the host agent does not offer the name for a new hosting user"
-            );
-            let key = if call.principal().level >= Level::Admin {
-                reason
-            } else {
-                EXISTS
-            };
-            let mut error = KeelError::conflict(key)
-                .field("name")
-                .param("name", name.as_str());
-            if key == HOME_TAKEN
-                && let Some(home) = check.homes.iter().find(|home| !home.free)
-            {
-                error = error.param("path", home.path.as_str());
-            }
-            Err(error)
-        }
-    }
+    })
 }
 
-fn refusal(check: &UserCheck) -> Option<&'static str> {
+fn refused<P>(call: &Call<P>, check: &UserCheck, name: &str, reason: &'static str) -> KeelError {
+    tracing::info!(
+        user = name,
+        reason,
+        "the host agent does not offer the name for a hosting user"
+    );
+    let key = if call.principal().level >= Level::Admin {
+        reason
+    } else {
+        EXISTS
+    };
+    let mut error = KeelError::conflict(key).field("name").param("name", name);
+    if key == HOME_TAKEN
+        && let Some(home) = check.homes.iter().find(|home| !home.free)
+    {
+        error = error.param("path", home.path.as_str());
+    }
+    error
+}
+
+pub(crate) fn refusal(check: &UserCheck) -> Option<&'static str> {
     if !check.valid {
         Some(REFUSED)
     } else if check.reserved {
@@ -406,7 +430,34 @@ async fn refuse_taken<C: ConnectionTrait>(db: &C, name: &str) -> Result<()> {
     }
 }
 
-async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<user::Model> {
+async fn held_by(call: &Call<UserCreate>, principal: Id, account: Id) -> Result<()> {
+    let found = call
+        .invoke(PRINCIPAL_GET, json!({ "id": principal }))
+        .await
+        .map_err(|error| onto(error, "principal"))?;
+    if found["accountId"].as_str() == Some(account.to_string().as_str()) {
+        Ok(())
+    } else {
+        Err(KeelError::validation(PRINCIPAL_ACCOUNT)
+            .field("principal")
+            .param("account", account.to_string()))
+    }
+}
+
+pub(crate) fn inserted(error: DbErr, name: &str) -> KeelError {
+    match error.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(detail)) if detail.contains(UNIQUE_PRINCIPAL) => {
+            KeelError::conflict(LINKED).field("principal").source(error)
+        }
+        Some(SqlErr::UniqueConstraintViolation(_)) => KeelError::conflict(EXISTS)
+            .field("name")
+            .param("name", name)
+            .source(error),
+        _ => error.into(),
+    }
+}
+
+pub(crate) async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<user::Model> {
     user::Entity::find_by_id(id.to_string())
         .one(db)
         .await?

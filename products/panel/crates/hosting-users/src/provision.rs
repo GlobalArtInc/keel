@@ -1,0 +1,252 @@
+use keel::prelude::*;
+use keel::sdk::system::PermissionCatalogue;
+
+use crate::form::{
+    self, ADDRESS_SET, API_TOKENS, CERTIFICATES, LIMIT_FIELDS, LimitValues, Offered,
+    PASSWORD_REQUIRED, PASSWORD_SET, PRINCIPAL_CREATE, Wanted, apply_grants, id_in, onto, present,
+    principal_of, renamed, text,
+};
+use crate::functions::{CREATE, MANAGE, NAME};
+use crate::{FEATURE, user};
+
+pub(crate) const PROVISION: &str = "hosting.user.provision";
+const DEFAULTS: &str = "hosting.user.defaults";
+const ACCOUNT_MANAGE: &str = "keel.account.manage";
+const ACCOUNT_CREATE: &str = "keel.account.create";
+const RESET_REQUEST: &str = "auth.password.reset.request";
+const USER_KIND: &str = "user";
+const LINK_ADDRESS: &str = "hosting.user.error.link_address";
+const PASSWORD_OR_LINK: &str = "hosting.user.error.password_or_link";
+const NOT_HELD: &str = "keel.error.permission";
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+struct UserProvision {
+    #[schemars(length(min = 1, max = 32), pattern(NAME), extend("x-ui" = json!({ "help": "hosting.user.hint.login" })))]
+    login: String,
+    #[schemars(length(max = 200), extend("x-ui" = json!({ "placeholder": "hosting.user.placeholder.fullName" })))]
+    full_name: Option<String>,
+    #[schemars(length(min = 3, max = 254), extend("x-keel" = json!({ "level": "admin", "check": "email" }), "x-ui" = json!({ "placeholder": "hosting.user.placeholder.email", "help": "hosting.user.hint.email" })))]
+    email: Option<String>,
+    #[schemars(length(max = 2000))]
+    comment: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "help": "hosting.user.hint.password" })))]
+    password: Option<Secret>,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" }), "x-ui" = json!({ "help": "hosting.user.hint.mailLink" })))]
+    mail_link: bool,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<u64>")]
+    sites: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<u64>")]
+    databases: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<u64>")]
+    database_users: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<u64>")]
+    ftp_accounts: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<u64>")]
+    mail_domains: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<u64>")]
+    mailboxes: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<u64>")]
+    dns_zones: Option<Option<u64>>,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "help": "hosting.user.hint.shell" })))]
+    shell: bool,
+    #[schemars(extend("x-ui" = json!({ "help": "hosting.user.hint.certificates" })))]
+    certificates: Option<bool>,
+    #[schemars(extend("x-ui" = json!({ "help": "hosting.user.hint.apiTokens" })))]
+    api_tokens: Option<bool>,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": "keel.account.options" })))]
+    parent: Option<Id>,
+}
+
+impl UserProvision {
+    fn limits(&self) -> [Wanted<Option<Option<u64>>>; 7] {
+        let values = [
+            self.sites,
+            self.databases,
+            self.database_users,
+            self.ftp_accounts,
+            self.mail_domains,
+            self.mailboxes,
+            self.dns_zones,
+        ];
+        let mut wanted = LIMIT_FIELDS.map(|(field, key)| (field, key, None));
+        for (slot, value) in wanted.iter_mut().zip(values) {
+            slot.2 = value;
+        }
+        wanted
+    }
+
+    fn grants(&self) -> [Wanted<Option<bool>>; 2] {
+        [
+            (CERTIFICATES.0, CERTIFICATES.1, self.certificates),
+            (API_TOKENS.0, API_TOKENS.1, self.api_tokens),
+        ]
+    }
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Nothing {}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingUserDefaults",
+    rename_all = "camelCase"
+)]
+struct Defaults {
+    shell: bool,
+    mail_link: bool,
+    certificates: bool,
+    api_tokens: bool,
+    #[serde(flatten)]
+    limits: LimitValues,
+}
+
+pub(crate) fn provision(offered: Arc<Offered>) -> FunctionDef {
+    function::<UserProvision, user::Model>(PROVISION)
+        .kind(Kind::Form)
+        .access(Level::Reseller, ACCOUNT_MANAGE)
+        .feature(FEATURE)
+        .unowned()
+        .ui(Form::new("hosting.user.provision.title")
+            .read(DEFAULTS)
+            .page("main", ["login", "fullName", "email", "comment", "parent"])
+            .page("password", ["password", "mailLink"])
+            .field("password")
+            .show_if("!mailLink")
+            .required_if("!mailLink")
+            .page("limits", LIMIT_FIELDS.map(|(field, _)| field))
+            .note("hosting.user.hint.limits")
+            .page("access", ["shell", "certificates", "apiTokens"]))
+        .handler(move |call: Call<UserProvision>| {
+            let offered = Arc::clone(&offered);
+            async move { provide(&call, &offered).await }
+        })
+}
+
+async fn provide(call: &Call<UserProvision>, offered: &Offered) -> Result<user::Model> {
+    let params = call.params();
+    if !call
+        .require::<dyn PermissionCatalogue>()?
+        .holds(call.principal(), MANAGE)
+    {
+        return Err(KeelError::forbidden(NOT_HELD).param("permission", MANAGE));
+    }
+    let email = text(params.email.as_deref());
+    let password = params
+        .password
+        .as_ref()
+        .filter(|password| !password.expose().is_empty());
+    match (params.mail_link, password) {
+        (true, Some(_)) => {
+            return Err(KeelError::validation(PASSWORD_OR_LINK).field("password"));
+        }
+        (true, None) if email.is_none() => {
+            return Err(KeelError::validation(LINK_ADDRESS).field("email"));
+        }
+        (false, None) => return Err(KeelError::validation(PASSWORD_REQUIRED).field("password")),
+        _ => {}
+    }
+    let created = call
+        .invoke(
+            ACCOUNT_CREATE,
+            json!({ "kind": USER_KIND, "parent": params.parent }),
+        )
+        .await?;
+    let account = id_in(&created, "id", ACCOUNT_CREATE)?;
+    let made = call
+        .invoke(
+            PRINCIPAL_CREATE,
+            json!({ "login": params.login, "level": USER_KIND, "account": account }),
+        )
+        .await
+        .map_err(|error| renamed(error, &[("account", "parent")]))?;
+    let principal = id_in(&made, "id", PRINCIPAL_CREATE)?;
+    if let Some(password) = password {
+        call.invoke(
+            PASSWORD_SET,
+            json!({ "principal": principal, "password": password.expose() }),
+        )
+        .await
+        .map_err(|error| renamed(error, &[("principal", "login")]))?;
+    }
+    if let Some(email) = &email {
+        call.invoke(
+            ADDRESS_SET,
+            json!({ "principal": principal, "value": email }),
+        )
+        .await
+        .map_err(|error| renamed(error, &[("value", "email"), ("principal", "email")]))?;
+    }
+    offered.apply(call, account, &params.limits()).await?;
+    let target = principal_of(call, principal, call.tx()?).await?;
+    apply_grants(call, &target, &params.grants()).await?;
+    if params.mail_link {
+        call.invoke(RESET_REQUEST, json!({ "login": params.login }))
+            .await
+            .map_err(|error| onto(error, "mailLink"))?;
+    }
+    let row = call
+        .invoke(
+            CREATE,
+            json!({
+                "name": params.login,
+                "account": account,
+                "principal": principal,
+                "shell": params.shell,
+                "fullName": text(params.full_name.as_deref()),
+                "comment": text(params.comment.as_deref()),
+            }),
+        )
+        .await
+        .map_err(|error| {
+            renamed(
+                error,
+                &[
+                    ("name", "login"),
+                    ("account", "parent"),
+                    ("principal", "login"),
+                ],
+            )
+        })?;
+    Ok(keel::sdk::serde_json::from_value(row)?)
+}
+
+pub(crate) fn defaults(offered: Arc<Offered>) -> FunctionDef {
+    function::<Nothing, Defaults>(DEFAULTS)
+        .kind(Kind::Get)
+        .access(Level::Reseller, ACCOUNT_MANAGE)
+        .feature(FEATURE)
+        .unowned()
+        .handler(move |call: Call<Nothing>| {
+            let offered = Arc::clone(&offered);
+            async move {
+                let caller = call.principal();
+                let limits = LimitValues::of(
+                    offered
+                        .in_force(&call, caller.account_id, call.db())
+                        .await?,
+                );
+                Ok(Defaults {
+                    shell: false,
+                    mail_link: false,
+                    certificates: form::holds(&call, caller, CERTIFICATES.1)?,
+                    api_tokens: false,
+                    limits,
+                })
+            }
+        })
+}

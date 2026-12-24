@@ -9,6 +9,7 @@ mod mail;
 mod menu;
 mod names;
 mod open_neighbour;
+mod provision;
 mod services;
 mod sites;
 mod ssl;

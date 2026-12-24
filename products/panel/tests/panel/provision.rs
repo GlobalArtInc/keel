@@ -1,0 +1,653 @@
+use std::fs;
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
+use keel::types::{ErrorCode, TaskState};
+use keel_system::tasks::api::Drain;
+use keel_testkit::{Harness, Reply, Who, tokio};
+
+use crate::support::{
+    FIRST_UID, PATIENCE, Site, composed, create, data, eventually, rows, state_becomes,
+};
+
+const PROVISION: &str = "hosting.user.provision";
+const PASSWORD: &str = "kV7r-p2Qx-9mTz-LwE4";
+const RENEWED: &str = "battery-staple-horse-9";
+const SHELL_URL: &str = "https://panel.example.org:9443";
+const SETTLE: Duration = Duration::from_millis(500);
+const FOOTPRINT: &str = "SELECT (SELECT count(*) FROM keel_account) || ' ' || (SELECT count(*) FROM keel_principal) || ' ' || (SELECT count(*) FROM auth_password) || ' ' || (SELECT count(*) FROM auth_principal_address) || ' ' || (SELECT count(*) FROM keel_limit) || ' ' || (SELECT count(*) FROM auth_grant) || ' ' || (SELECT count(*) FROM hosting_user) || ' ' || (SELECT count(*) FROM auth_mail_token)";
+
+async fn panel(site: &Site) -> Harness {
+    composed(site)
+        .module(&keel_system::auth::MODULE)
+        .boot()
+        .await
+}
+
+fn refused(reply: &Reply, field: &str, key: &str) {
+    let error = reply.error().expect("the call is refused");
+    assert_eq!(error.fields.len(), 1, "{error:?}");
+    assert_eq!(error.fields[0].path, field, "{error:?}");
+    assert_eq!(error.fields[0].key.as_deref(), Some(key), "{error:?}");
+}
+
+fn quiet(reply: &Reply) {
+    let text = match reply.error() {
+        Some(error) => keel::sdk::serde_json::to_string(error).expect("the error is text"),
+        None => data(reply).to_string(),
+    };
+    assert!(!text.contains(PASSWORD), "{text}");
+    assert!(!text.contains(RENEWED), "{text}");
+}
+
+async fn footprint(harness: &Harness) -> Vec<String> {
+    rows(harness, FOOTPRINT).await
+}
+
+fn new_user(login: &str) -> Value {
+    json!({ "login": login, "password": PASSWORD })
+}
+
+async fn login_row(harness: &Harness, login: &str) -> Vec<String> {
+    rows(
+        harness,
+        &format!("SELECT id || ' ' || account_id || ' ' || level FROM keel_principal WHERE login = '{login}'"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn one_call_makes_the_account_the_login_the_limits_the_grants_and_the_strict_system_user() {
+    let site = Site::new();
+    let harness = composed(&site)
+        .module(&keel_system::auth::MODULE)
+        .module(&keel_system::audit::MODULE)
+        .boot()
+        .await;
+    let reply = harness
+        .call(
+            Who::Admin,
+            PROVISION,
+            json!({
+                "login": "test",
+                "fullName": "Test User",
+                "email": "test@example.org",
+                "comment": "first",
+                "password": PASSWORD,
+                "sites": 3,
+                "databases": null,
+                "dnsZones": null,
+                "certificates": true,
+                "apiTokens": false,
+            }),
+        )
+        .await;
+    quiet(&reply);
+    let row = data(&reply).clone();
+    assert_eq!(row["name"], json!("hp_test"));
+    assert_eq!(row["fullName"], json!("Test User"));
+    assert_eq!(row["comment"], json!("first"));
+    let id = row["id"].as_str().expect("an id").to_owned();
+    let account = row["accountId"].as_str().expect("an account").to_owned();
+    let principal = row["principalId"].as_str().expect("a login").to_owned();
+    assert_eq!(
+        login_row(&harness, "test").await,
+        [format!("{principal} {account} user")]
+    );
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT kind || ' ' || parent_id FROM keel_account WHERE id = '{account}'")
+        )
+        .await,
+        [format!("user {}", Id::ROOT_ACCOUNT)]
+    );
+    assert_eq!(
+        rows(
+            &harness,
+            &format!(
+                "SELECT (SELECT count(*) FROM auth_password WHERE principal_id = '{principal}') || ' ' || (SELECT value || ' ' || (verified_at IS NOT NULL) FROM auth_principal_address WHERE principal_id = '{principal}')"
+            )
+        )
+        .await,
+        ["1 test@example.org true"]
+    );
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT key || ' ' || value::text FROM keel_limit WHERE account_id = '{account}' ORDER BY key")
+        )
+        .await,
+        ["hosting.database.max null", "hosting.site.max 3"]
+    );
+    assert_eq!(
+        rows(
+            &harness,
+            &format!(
+                "SELECT key || ' ' || granted FROM auth_grant WHERE principal_id = '{principal}'"
+            )
+        )
+        .await,
+        ["auth.token.manage false"]
+    );
+    state_becomes(&harness, &id, "active").await;
+    assert!(site.passwd_line("hp_test").is_some());
+    assert!(site.home("test").is_dir());
+
+    let values = harness
+        .call(Who::Admin, "hosting.user.values", json!({ "id": id }))
+        .await;
+    quiet(&values);
+    assert_eq!(data(&values)["login"], json!("test"));
+    assert_eq!(data(&values)["email"], json!("test@example.org"));
+    assert_eq!(data(&values)["sites"], json!(3));
+    assert_eq!(data(&values)["databases"], Value::Null);
+    assert_eq!(data(&values)["ftpAccounts"], json!(10));
+    assert_eq!(data(&values)["apiTokens"], json!(false));
+    assert_eq!(data(&values)["certificates"], json!(true));
+    assert!(data(&values).get("dnsZones").is_none());
+
+    let audited =
+        format!("SELECT params_redacted::text FROM audit_call WHERE function = '{PROVISION}'");
+    eventually("the provision is audited", async || {
+        !rows(&harness, &audited).await.is_empty()
+    })
+    .await;
+    let trail = rows(&harness, &audited).await;
+    assert!(trail[0].contains("\"login\": \"test\""), "{trail:?}");
+    assert!(!trail[0].contains(PASSWORD), "{trail:?}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_refused_step_leaves_no_account_login_password_address_limit_grant_or_row() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let taken = create(&harness, Who::A1, "taken").await;
+    state_becomes(&harness, &taken, "active").await;
+    let before = footprint(&harness).await;
+    let reply = harness
+        .call(
+            Who::Admin,
+            PROVISION,
+            json!({
+                "login": "taken",
+                "email": "taken@example.org",
+                "password": PASSWORD,
+                "sites": 2,
+                "apiTokens": false,
+            }),
+        )
+        .await;
+    refused(&reply, "login", "hosting.user.error.exists");
+    quiet(&reply);
+    assert_eq!(footprint(&harness).await, before);
+    assert!(login_row(&harness, "taken").await.is_empty());
+
+    let short = harness
+        .call(
+            Who::Admin,
+            PROVISION,
+            json!({ "login": "short", "password": "kV7r" }),
+        )
+        .await;
+    refused(&short, "password", "auth.error.password_short");
+    assert!(
+        !keel::sdk::serde_json::to_string(short.error().expect("refused"))
+            .expect("text")
+            .contains("kV7r")
+    );
+    assert_eq!(footprint(&harness).await, before);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_link_to_set_the_password_goes_out_only_after_a_commit() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let set = harness
+        .call(
+            Who::Admin,
+            "settings.set",
+            json!({ "key": "auth.shell_url", "value": SHELL_URL }),
+        )
+        .await;
+    assert!(set.data().is_some(), "{:?}", set.error());
+    let taken = create(&harness, Who::A1, "taken").await;
+    state_becomes(&harness, &taken, "active").await;
+    let before = footprint(&harness).await;
+    let failed = harness
+        .call(
+            Who::Admin,
+            PROVISION,
+            json!({ "login": "taken", "email": "taken@example.org", "mailLink": true }),
+        )
+        .await;
+    refused(&failed, "login", "hosting.user.error.exists");
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(footprint(&harness).await, before);
+
+    let without = harness
+        .call(
+            Who::Admin,
+            PROVISION,
+            json!({ "login": "mailed", "mailLink": true }),
+        )
+        .await;
+    refused(&without, "email", "hosting.user.error.link_address");
+    let linked = harness
+        .call(
+            Who::Admin,
+            PROVISION,
+            json!({ "login": "mailed", "email": "mailed@example.org", "mailLink": true }),
+        )
+        .await;
+    let principal = data(&linked)["principalId"]
+        .as_str()
+        .expect("a login")
+        .to_owned();
+    let sql = format!(
+        "SELECT purpose FROM auth_mail_token WHERE principal_id = '{principal}' AND used_at IS NULL"
+    );
+    eventually("the link to set the password is issued", async || {
+        rows(&harness, &sql).await == ["reset"]
+    })
+    .await;
+    assert!(
+        rows(
+            &harness,
+            &format!("SELECT principal_id FROM auth_password WHERE principal_id = '{principal}'")
+        )
+        .await
+        .is_empty()
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn each_called_function_keeps_its_own_permission_and_a_reseller_stays_inside_its_subtree() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let accounts = harness.fixtures().accounts.clone();
+    let before = footprint(&harness).await;
+
+    let user = harness.call(Who::A1, PROVISION, new_user("byuser")).await;
+    assert_eq!(user.error().expect("refused").key, "keel.error.level");
+    let mut without = harness.principal(Who::Reseller).clone();
+    without
+        .grants
+        .insert("hosting.user.manage".to_owned(), false);
+    let unmanaged = harness
+        .call_as_principal(&without, PROVISION, new_user("unmanaged"))
+        .await;
+    let error = unmanaged.error().expect("refused");
+    assert_eq!(error.code, ErrorCode::Forbidden, "{error:?}");
+    assert_eq!(error.params["permission"], json!("hosting.user.manage"));
+    let outside = harness
+        .call(
+            Who::Reseller,
+            PROVISION,
+            json!({ "login": "outside", "password": PASSWORD, "parent": accounts.unrelated }),
+        )
+        .await;
+    assert_eq!(outside.error().expect("refused").fields[0].path, "parent");
+    let address = harness
+        .call(
+            Who::Reseller,
+            PROVISION,
+            json!({ "login": "addressed", "password": PASSWORD, "email": "a@example.org" }),
+        )
+        .await;
+    assert_eq!(
+        address.error().expect("refused").code,
+        ErrorCode::ForbiddenField
+    );
+    let mut tokenless = harness.principal(Who::Reseller).clone();
+    tokenless
+        .grants
+        .insert("auth.token.manage".to_owned(), false);
+    let grant = harness
+        .call_as_principal(
+            &tokenless,
+            PROVISION,
+            json!({ "login": "granted", "password": PASSWORD, "apiTokens": false }),
+        )
+        .await;
+    refused(&grant, "apiTokens", "auth.error.grant_not_held");
+    assert_eq!(footprint(&harness).await, before);
+
+    let ceiling = harness
+        .call(
+            Who::Admin,
+            "keel.limit.set",
+            json!({ "account": accounts.reseller, "key": "hosting.site.max", "value": 5 }),
+        )
+        .await;
+    assert!(ceiling.data().is_some(), "{:?}", ceiling.error());
+    let before = footprint(&harness).await;
+    for sites in [json!(6), Value::Null] {
+        let above = harness
+            .call(
+                Who::Reseller,
+                PROVISION,
+                json!({ "login": "above", "password": PASSWORD, "sites": sites }),
+            )
+            .await;
+        refused(&above, "sites", "keel.limit.error.above_max");
+        assert_eq!(footprint(&harness).await, before);
+    }
+    let defaults = harness
+        .call(Who::Reseller, "hosting.user.defaults", json!({}))
+        .await;
+    assert_eq!(data(&defaults)["sites"], json!(5));
+    let fits = harness
+        .call(
+            Who::Reseller,
+            PROVISION,
+            json!({ "login": "fits", "password": PASSWORD, "sites": 4, "databases": 10 }),
+        )
+        .await;
+    let account = data(&fits)["accountId"]
+        .as_str()
+        .expect("an account")
+        .to_owned();
+    assert_eq!(
+        rows(
+            &harness,
+            &format!(
+                "SELECT parent_id || ' ' || (SELECT string_agg(key || '=' || value::text, ',' ORDER BY key) FROM keel_limit WHERE account_id = '{account}') FROM keel_account WHERE id = '{account}'"
+            )
+        )
+        .await,
+        [format!("{} hosting.site.max=4", accounts.reseller)]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn two_provisions_of_one_login_give_one_user_and_one_refusal() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let (first, second) = tokio::join!(
+        harness.call(Who::Admin, PROVISION, new_user("twin")),
+        harness.call(Who::Admin, PROVISION, new_user("twin")),
+    );
+    let (won, lost) = match (first.data(), second.data()) {
+        (Some(_), None) => (first, second),
+        (None, Some(_)) => (second, first),
+        _ => panic!(
+            "exactly one provision wins: {:?} {:?}",
+            first.error(),
+            second.error()
+        ),
+    };
+    let error = lost.error().expect("refused");
+    assert_ne!(error.code, ErrorCode::Internal, "{error:?}");
+    assert_eq!(error.fields[0].path, "login", "{error:?}");
+    assert_eq!(login_row(&harness, "twin").await.len(), 1);
+    assert_eq!(
+        rows(&harness, "SELECT name FROM hosting_user").await,
+        ["hp_twin"]
+    );
+    assert!(won.data().is_some());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_retry_creates_only_on_a_free_name_and_never_takes_an_account_the_host_holds() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    site.add_account("hp_bob", FIRST_UID + 5, &site.home("bob"));
+    let id = create(&harness, Who::A1, "bob").await;
+    state_becomes(&harness, &id, "error").await;
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT error || ' ' || on_host FROM hosting_user WHERE id = '{id}'")
+        )
+        .await,
+        ["hosting.user.error.exists false"]
+    );
+    let listed = harness.call(Who::A1, "hosting.user.list", json!({})).await;
+    assert_eq!(data(&listed)["data"][0]["problem"], json!("exists"));
+    assert_eq!(data(&listed)["data"][0]["signIn"], json!("none"));
+
+    let theirs = harness
+        .call(Who::A1, "hosting.user.repair", json!({ "id": id }))
+        .await;
+    assert_eq!(
+        theirs.error().expect("refused").key,
+        "hosting.user.error.exists"
+    );
+    let told = harness
+        .call(Who::Admin, "hosting.user.repair", json!({ "id": id }))
+        .await;
+    assert_eq!(
+        told.error().expect("refused").key,
+        "hosting.user.error.held"
+    );
+    assert!(!site.calls().iter().any(|call| call.starts_with("useradd ")));
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT state FROM hosting_user WHERE id = '{id}'")
+        )
+        .await,
+        ["error"]
+    );
+
+    for file in ["passwd", "group"] {
+        let kept: String = fs::read_to_string(site.path(file))
+            .expect("the account file")
+            .lines()
+            .filter(|line| !line.starts_with("hp_bob:"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        fs::write(site.path(file), kept).expect("the account file is written");
+    }
+    let retried = harness
+        .call(Who::A1, "hosting.user.repair", json!({ "id": id }))
+        .await;
+    assert_eq!(data(&retried)["state"], json!("pending"));
+    state_becomes(&harness, &id, "active").await;
+    let again = harness
+        .call(Who::A1, "hosting.user.repair", json!({ "id": id }))
+        .await;
+    assert_eq!(
+        again.error().expect("refused").key,
+        "hosting.user.error.not_failed"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_edit_gives_a_row_a_login_and_changes_the_password_only_when_one_is_typed() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let id = create(&harness, Who::A1, "web").await;
+    state_becomes(&harness, &id, "active").await;
+    let values = harness
+        .call(Who::Reseller, "hosting.user.values", json!({ "id": id }))
+        .await;
+    assert_eq!(data(&values)["owner"], json!(true));
+    assert_eq!(data(&values)["login"], json!("a1"));
+
+    let elsewhere = harness
+        .call(
+            Who::Reseller,
+            "hosting.user.edit",
+            json!({ "id": id, "shell": false, "owner": false, "login": "a2", "password": PASSWORD }),
+        )
+        .await;
+    refused(&elsewhere, "login", "keel.principal.error.login_exists");
+    let made = harness
+        .call(
+            Who::Reseller,
+            "hosting.user.edit",
+            json!({ "id": id, "shell": false, "owner": false, "login": "web", "password": PASSWORD, "fullName": "Web" }),
+        )
+        .await;
+    quiet(&made);
+    let principal = data(&made)["principalId"]
+        .as_str()
+        .expect("a login")
+        .to_owned();
+    assert_eq!(data(&made)["fullName"], json!("Web"));
+    let a1 = harness.fixtures().accounts.a1;
+    assert_eq!(
+        login_row(&harness, "web").await,
+        [format!("{principal} {a1} user")]
+    );
+
+    let now = harness.clock().now();
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO auth_session (id_hash, principal_id, account_id, kind, created_at, idle_until, absolute_until) VALUES ('held-session', $1, $2, 'session', $3, $3 + interval '1 hour', $3 + interval '1 day')",
+            [principal.as_str().into(), a1.to_string().into(), now.into()],
+        ))
+        .await
+        .expect("a session of the login");
+    let hash = format!("SELECT hash FROM auth_password WHERE principal_id = '{principal}'");
+    let held = rows(&harness, &hash).await;
+    let open = "SELECT (revoked_at IS NULL)::text FROM auth_session WHERE id_hash = 'held-session'";
+    let kept = harness
+        .call(
+            Who::Reseller,
+            "hosting.user.edit",
+            json!({ "id": id, "shell": false, "login": "web", "password": "", "comment": "kept" }),
+        )
+        .await;
+    assert_eq!(data(&kept)["comment"], json!("kept"));
+    assert_eq!(data(&kept)["fullName"], json!("Web"));
+    assert_eq!(rows(&harness, &hash).await, held);
+    assert_eq!(rows(&harness, open).await, ["true"]);
+    let renewed = harness
+        .call(
+            Who::Reseller,
+            "hosting.user.edit",
+            json!({ "id": id, "shell": false, "password": RENEWED }),
+        )
+        .await;
+    quiet(&renewed);
+    assert_ne!(rows(&harness, &hash).await, held);
+    assert_eq!(rows(&harness, open).await, ["false"]);
+    let fixed = harness
+        .call(
+            Who::Reseller,
+            "hosting.user.edit",
+            json!({ "id": id, "shell": false, "login": "other" }),
+        )
+        .await;
+    refused(&fixed, "login", "hosting.user.error.login_fixed");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn deleting_a_provisioned_user_removes_its_account_and_a_gone_login_leaves_the_row() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let made = harness
+        .call(Who::Reseller, PROVISION, new_user("gone"))
+        .await;
+    let id = data(&made)["id"].as_str().expect("an id").to_owned();
+    let account = data(&made)["accountId"]
+        .as_str()
+        .expect("an account")
+        .to_owned();
+    state_becomes(&harness, &id, "active").await;
+    let listed = harness
+        .call(
+            Who::Reseller,
+            "hosting.user.list",
+            json!({ "search": "gone" }),
+        )
+        .await;
+    assert_eq!(data(&listed)["data"][0]["ownAccount"], json!(true));
+    assert_eq!(data(&listed)["data"][0]["signIn"], json!("login"));
+
+    let queued = harness
+        .call(
+            Who::Reseller,
+            "keel.account.delete",
+            json!({ "id": account }),
+        )
+        .await;
+    let task: Id = data(&queued)["task"]["id"]
+        .as_str()
+        .expect("the task id")
+        .parse()
+        .expect("a ulid");
+    let drain = harness
+        .registry()
+        .services()
+        .get::<Drain>()
+        .expect("the tasks module provides the drain");
+    let state = tokio::time::timeout(PATIENCE, drain.wait(task))
+        .await
+        .expect("the job ends in time")
+        .expect("the state is read");
+    assert_eq!(state, TaskState::Done);
+    eventually(
+        "the system user of the deleted account is removed",
+        async || site.passwd_line("hp_gone").is_none(),
+    )
+    .await;
+    assert!(login_row(&harness, "gone").await.is_empty());
+    assert!(
+        rows(
+            &harness,
+            &format!("SELECT id FROM hosting_user WHERE id = '{id}'")
+        )
+        .await
+        .is_empty()
+    );
+
+    let a2 = harness.fixtures().accounts.a2;
+    let login = harness
+        .call(
+            Who::Admin,
+            "keel.principal.create",
+            json!({ "login": "orphan", "level": "user", "account": a2 }),
+        )
+        .await;
+    let principal = data(&login)["id"].as_str().expect("a login").to_owned();
+    let kept = harness
+        .call(
+            Who::Admin,
+            "hosting.user.create",
+            json!({ "name": "orphan", "account": a2, "principal": principal }),
+        )
+        .await;
+    let kept = data(&kept)["id"].as_str().expect("an id").to_owned();
+    let stranger = harness
+        .call(
+            Who::Admin,
+            "hosting.user.create",
+            json!({ "name": "stranger", "account": harness.fixtures().accounts.a1, "principal": principal }),
+        )
+        .await;
+    refused(&stranger, "principal", "hosting.user.error.principal");
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM keel_principal WHERE id = $1",
+            [principal.as_str().into()],
+        ))
+        .await
+        .expect("the login is deleted");
+    assert_eq!(
+        rows(
+            &harness,
+            &format!(
+                "SELECT name || ' ' || (principal_id IS NULL) FROM hosting_user WHERE id = '{kept}'"
+            )
+        )
+        .await,
+        ["hp_orphan true"]
+    );
+    harness.finish().await;
+}

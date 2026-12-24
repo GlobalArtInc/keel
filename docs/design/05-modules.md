@@ -1061,7 +1061,7 @@ its place and `on_host`, whether the agent made the thing ([06-host.md](06-host.
 
 | Crate | Module | Feature | What it keeps |
 |-------|--------|---------|---------------|
-| `hosting-users` | `hosting` | `panel.users` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)); `HostNaming` in its `api` tells the other modules which; the edit form switches its shell between `nologin` and `bash`; the limit `hosting.users`; the file manager's `hosting.file.*` |
+| `hosting-users` | `hosting` | `panel.users` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which; `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` (see below); the limit `hosting.users`; the file manager's `hosting.file.*` |
 | `hosting-web` | `hosting_site` | `panel.web` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the limit `hosting.site.max`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats` |
 | `hosting-ssl` | `hosting_certificate` | `panel.web` | one certificate per site, issued over ACME HTTP-01 or uploaded, renewed thirty days before expiry, the problem `hosting.certificate.expiring` fourteen days before |
 | `hosting-db` | `hosting_database` | `panel.databases` | MariaDB databases, users and grants per account, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps` |
@@ -1070,6 +1070,35 @@ its place and `on_host`, whether the agent made the thing ([06-host.md](06-host.
 | `hosting-backup` | `hosting_backup` | `panel.backup` | per-site archives of the document root, the databases of the site's user and the mailboxes of the site's mail domain, with a schedule per site and retention |
 | `hosting-services` | `hosting_service` | none | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down` |
 | `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | none | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
+
+`hosting.user.provision` is a reseller-level form under `keel.account.manage` that also requires
+`hosting.user.manage` before it calls anything. In the caller's transaction it calls, each through
+`call.invoke` so that each keeps its own permission, guards, limits and refusals,
+`keel.account.create` (a `user` account under `parent`, the caller's account by default),
+`keel.principal.create` (the typed login at level `user`), `auth.password.set`, `auth.address.set`
+(admin only, since its `principal` is an admin-level field), one `keel.limit.set` per limit that
+differs from the value in force for the new account, one `auth.grant.set` per grant that differs
+from what the new login holds by default, `auth.password.reset.request` when the link is to be
+mailed, and last `hosting.user.create` with the login as the name and the new login as
+`principal`. A refusal of any step rolls back every row; the reset mail and the system user are
+after-commit effects of the calls that queued them, so a rolled back provision sends nothing to
+the agent or the mailer. The password is a `secret` field: the audit masks it, the answer is the
+hosting user row, and no step puts it in a text. The limits of the form are those of `Sites`,
+`Databases`, `Database users`, `FTP accounts`, `Mail domains`, `Mailboxes` and `DNS zones` that the
+installation declares; a field shows the value in force (`hosting.user.defaults` for a new user,
+`hosting.user.values` for the edit form), an untouched value stores nothing, `null` asks for
+unlimited, and `keel.limit.set` refuses a value above the caller's ceiling on the field. A key held
+only by the default of the `user` level counts as held: leaving it ticked calls nothing.
+
+"Retry" (`hosting.user.repair`) acts only on a row in `error` and never takes over an account the
+host already has: it asks `host.user.check` again and sets the row back to `pending` only when no
+account of that name is on the host and every home of it is free, whichever answer the failed
+attempt left in `on_host`; the create that follows treats `created: false` as a taken name, as a
+first create does. An account the host holds, even one the failed attempt itself may have made
+before its answer was lost, is refused: an administrator gets `hosting.user.error.held` with the
+name and the reason and removes the account on the host before retrying, everybody else the plain
+answer that the name is taken. Of an account of unknown origin nothing proves that its files are
+the customer's, so the panel adopts none.
 
 The editions `lite` and `pro` grant every feature of the bundle alike; `pro` has none of its own
 yet. The functions of `hosting-services` and the configuration editor are for the operator,

@@ -1,12 +1,17 @@
 pub mod api;
 mod config;
+mod edit;
 mod files;
+mod form;
 mod functions;
 mod host;
 mod lifecycle;
 mod limit;
 mod lookup;
 mod naming;
+mod provision;
+mod repair;
+mod rows;
 mod user;
 
 use keel::prelude::*;
@@ -16,6 +21,7 @@ use keel_host::api::HostExecutor;
 
 use api::{HostNaming, HostingUsers};
 use config::{HostingConfig, SECTION};
+use form::Offered;
 use lookup::Lookup;
 use naming::Policy;
 
@@ -40,6 +46,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     let policy = Arc::new(Policy::default());
     let started = Arc::clone(&policy);
     let checking = Arc::clone(&policy);
+    let offered = Arc::new(Offered::default());
+    let filling = Arc::clone(&offered);
     r.require::<dyn HostExecutor>()
         .require::<dyn TaskRunner>()
         .provide::<dyn HostingUsers>(Arc::new(Lookup))
@@ -47,7 +55,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::list())
         .function(functions::get())
         .function(functions::create())
-        .function(functions::edit())
+        .function(edit::edit(Arc::clone(&offered)))
+        .function(edit::values(Arc::clone(&offered)))
+        .function(provision::provision(Arc::clone(&offered)))
+        .function(provision::defaults(offered))
+        .function(repair::repair())
         .function(functions::delete())
         .function(functions::options())
         .function(files::list())
@@ -93,6 +105,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
         .start(move |ctx| async move {
+            filling.fill(ctx.contributions::<LimitDef>().map(LimitDef::key));
             started.attach(ctx.require::<dyn HostExecutor>()?);
             ctx.spawn(started.follow());
             Ok(())

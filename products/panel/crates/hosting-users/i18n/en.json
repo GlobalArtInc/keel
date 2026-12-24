@@ -70,45 +70,114 @@
     "user": {
       "account": "Account",
       "action": {
+        "close": "Delete",
         "create": "New user",
         "delete": "Delete",
-        "edit": "Edit"
+        "edit": "Edit",
+        "repair": "Retry",
+        "resume": "Resume",
+        "suspend": "Suspend"
       },
+      "apiTokens": "API tokens",
+      "certificates": "Certificates",
       "column": {
         "accountId": "Account",
-        "error": "Error",
-        "home": "Home directory",
-        "name": "Name",
-        "shell": "Shell access",
-        "state": "State",
-        "uid": "UID"
+        "fullName": "Name",
+        "home": "Home",
+        "name": "Login",
+        "problem": "Problem",
+        "signIn": "Sign-in",
+        "state": "State"
       },
+      "comment": "Comment",
       "create": {
         "title": "New hosting user"
       },
+      "databases": "Databases",
+      "databaseUsers": "Database users",
+      "dnsZones": "DNS zones",
       "edit": {
-        "title": "Hosting user"
+        "title": "User"
       },
+      "email": "Email",
       "empty": "No hosting users yet",
       "error": {
         "account": "The stored account {account} of a hosting user is not an identifier",
+        "answer": "{function} answered without {field}",
         "exists": "The user {name} already exists",
+        "held": "The host holds an account {name}, perhaps from the attempt that failed. Check on the host that nothing in its home belongs to another client, remove it with userdel --remove {name}, then retry",
         "home": "The home directory {path} is already taken on the host",
         "host": "The host already has an account named {name}",
         "id": "The stored id {id} of a hosting user is not an identifier",
+        "limits": "The limits of this installation are not known yet; try again in a moment",
+        "link_address": "A link to set the password needs an email address",
+        "linked": "This login already signs in another hosting user",
+        "login_fixed": "The login of a user cannot be changed",
+        "login_required": "A password needs a login",
         "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
+        "no_owner": "The account has no login of its own to sign in with",
+        "not_failed": "{name} is not in error and needs no retry",
+        "password_or_link": "Type a password or mail a link, not both",
+        "password_required": "Type a password or mail a link to set it",
+        "principal": "The login does not belong to the account {account}",
+        "principal_id": "The stored login {principal} of a hosting user is not an identifier",
         "refused": "The host agent does not accept the name {name}",
         "reserved": "The name {name} is reserved by the system or by Keel"
+      },
+      "ftpAccounts": "FTP accounts",
+      "fullName": "Name",
+      "hint": {
+        "apiTokens": "May create API tokens",
+        "certificates": "May issue and upload certificates",
+        "email": "Set by an administrator, it counts as confirmed",
+        "limits": "∞ removes the limit",
+        "login": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to 32",
+        "mailLink": "Sends a link valid for 60 minutes to the email above",
+        "newPassword": "At least 12 characters",
+        "owner": "The account already has this login; the user signs in with it",
+        "password": "Generated; copy it now, the panel shows it only once",
+        "passwordChange": "Saving a new password signs the user out of every session. API tokens keep working. FTP, SFTP and database passwords are separate.",
+        "shell": "Allow SSH sign-in with bash; otherwise the system user has nologin",
+        "signIn": "Signs in to the panel; the login cannot be changed once it is set"
       },
       "list": {
         "title": "Users"
       },
+      "login": "Login",
+      "mailboxes": "Mailboxes",
+      "mailDomains": "Mail domains",
+      "mailLink": "Mail a link to set the password instead",
       "name": "Name; a host with the strict names puts hp_ before it",
+      "owner": "Existing login",
       "page": {
-        "main": "User",
-        "owner": "Owner"
+        "access": "Access",
+        "limits": "Limits",
+        "main": "Main",
+        "owner": "Owner",
+        "password": "Password"
       },
-      "shell": "Shell access",
+      "parent": "Parent account",
+      "password": "Password",
+      "placeholder": {
+        "email": "For password reset links",
+        "fullName": "Shown in lists",
+        "newPassword": "Leave empty to keep the password"
+      },
+      "principal": "Login",
+      "problem": {
+        "exists": "Name taken on the server",
+        "failed": "Not created on the server",
+        "policy": "Refused by the server"
+      },
+      "provision": {
+        "title": "New user"
+      },
+      "shell": "Shell",
+      "signIn": {
+        "login": "Has a login",
+        "none": "No sign-in"
+      },
+      "sites": "Sites",
       "state": {
         "active": "Active",
         "error": "Error",

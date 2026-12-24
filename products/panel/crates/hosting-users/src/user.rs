@@ -31,6 +31,9 @@ pub struct Model {
     #[serde(skip)]
     #[schemars(skip)]
     pub on_host: Option<bool>,
+    pub principal_id: Option<String>,
+    pub full_name: Option<String>,
+    pub comment: Option<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }
