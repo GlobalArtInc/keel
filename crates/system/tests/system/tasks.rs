@@ -1459,10 +1459,10 @@ async fn a_job_that_began_before_a_suspension_finishes_after_a_restart() {
         .database(database)
         .boot()
         .await;
-    assert_eq!(wait_final(&second, begun).await, TaskState::Done);
     let fresh = spawn_as(&second, second.principal(Who::A1).clone()).await;
     let sentinel = spawn_as(&second, second.principal(Who::Admin).clone()).await;
     assert_eq!(wait_final(&second, sentinel).await, TaskState::Done);
+    assert_eq!(wait_final(&second, begun).await, TaskState::Done);
     assert_eq!(column(&second, fresh, "state").await, "queued");
     second.finish().await;
 }
