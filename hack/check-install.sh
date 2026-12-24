@@ -127,6 +127,12 @@ check "install.sh reads the setup key from the journal" grep -qF "grep -oE '/set
 check "install.sh prints the setup link" grep -qF 'say "  setup link:   https://$host:$port/setup?key=$key"' deploy/install.sh
 check "install.sh creates no administrator over the socket" test "$(grep -cE 'run_keel ctl|keel\.principal\.create|auth\.password\.set|--admin' deploy/install.sh)" = "0"
 check "uninstall.sh removes the agent and control sockets" grep -qF 'SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")' deploy/uninstall.sh
+check "uninstall.sh removes the records and the credentials of the jobs with the data" grep -qF 'for path in "$ETC" "$RUN" "$AGENT_LIB" "$AGENT_RUN"; do' deploy/uninstall.sh
+uninstall_line() {
+  grep -nF "$1" deploy/uninstall.sh | cut -d: -f1
+}
+check "uninstall.sh ends the jobs after the agent and before it removes the step that records their end" test "$(uninstall_line 'systemctl stop "$unit"')" -lt "$(uninstall_line 'systemctl stop "$JOBS"')" -a "$(uninstall_line 'systemctl stop "$JOBS"')" -lt "$(uninstall_line 'rm -rf "$JOBS_DROP_IN_DIR"')"
+check "uninstall.sh reloads systemd after the drop-in of the jobs is gone" test "$(uninstall_line 'rm -rf "$JOBS_DROP_IN_DIR"')" -lt "$(uninstall_line 'systemctl daemon-reload')"
 check "the deploy README names the channel flags" grep -qE -- '--channel-url' deploy/README.md
 check "the deploy README names the setup link" grep -qF 'setup link' deploy/README.md
 check "install.sh waits for /readyz with the generated certificate" grep -qE 'curl .*--cacert "\$CERT" "https://\$host:\$port/readyz"' deploy/install.sh

@@ -61,10 +61,11 @@ pub use download::{Download, DownloadOutcome};
 pub use error::{KeelError, Result};
 pub use function::{FunctionBuilder, FunctionDef, function};
 pub use guard::Guard;
-pub use host::{AgentAccess, AgentOp, AgentOpError, AgentScope, ConfigTemplate};
+pub use host::{AgentAccess, AgentJobs, AgentOp, AgentOpError, AgentScope, ConfigTemplate};
 pub use instance::InstanceInfoSource;
 pub use keel_types::{
-    Account, Choice, Choices, FileAttrs, GroupResult, Id, Idempotency, Level, ListQuery,
+    Account, AgentJob, Choice, Choices, FileAttrs, GroupResult, Id, Idempotency, JobCredential,
+    JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser, Level, ListQuery,
     OptionsQuery, Page, Principal,
 };
 pub use list::{EntitySource, ListSource, ListSpec, entity_source, escape_like, fetch_page};

@@ -329,6 +329,91 @@ in the queue of the agent and may still run. `host.plugin.spawn` and `host.plugi
 and take no lock. An agent that is told to stop waits for the operations that run, as long as systemd
 lets it, and drops the calls that still wait for a lock.
 
+### Jobs
+
+Work that takes longer than an answer, such as the copy of a disk or the move of a machine, runs as
+a transient service of systemd, which outlives the call, the kernel and the agent. An operation of a
+product starts it and later asks for it by the id it chose:
+
+```rust
+let limits = JobLimits::new(512 * MIB, Duration::from_secs(6 * 3600)).cpu_percent(200);
+let copy = AgentJob::new(format!("copy-{}", args.id), "/bin/sh", limits)
+    .args(["-c", "exec /usr/bin/dd bs=4M conv=fsync <&3 >&4"])
+    .file("source", &source, JobFileMode::ReadOnly)
+    .file("target", &target, JobFileMode::ReadWrite);
+scope.jobs().start(&copy)
+```
+
+`AgentScope::jobs()` has `start`, `state`, `log`, `cancel` and `forget`. There is no operation of
+the catalogue behind them: the kernel reaches a job only through an operation of a product, which
+decides what may run, and a product sees its own jobs only.
+
+| Of a job | What it says |
+|----------|--------------|
+| `id` | 1 to 64 lowercase letters, digits and `-`, no `-` at either end; the unit is `keel-job-<product>-<id>.service` |
+| program, `args`, `env` | an absolute path, no shell in between; at most 32 KiB each and 128 KiB together. Variables that steer a program of root, such as `LD_*`, are refused. They are visible to every user of the host (`systemctl show`, the unit file), so a secret never goes there |
+| `limits` | memory and run time are mandatory, the run time at most 7 days; processor, number of tasks (16 at least) and size of a written file are optional |
+| `user` | `Temporary`, the default: a user that exists while the job runs, without capabilities and devices; or `Root { writable }`, which may write under the at most 64 paths it names |
+| `network` | `None`, the default; `Only(addresses)`, at most 64, none of them loopback, unspecified, multicast or IPv4-mapped; or `Full`. An address the host itself holds on an interface is not refused, and a job given one reaches the services of the host that listen there |
+| `credential` | a name and at most 64 KiB, read by the program from `$CREDENTIALS_DIRECTORY` |
+| `file` | a regular file or a block device opened for the job, from descriptor 3 in the order given, so that a temporary user works on a disk it could not open. The program works on the descriptor itself: opening `/proc/self/fd/3` checks the rights on the file again and fails for a temporary user. The agent opens the file in its own view of the host, where `/home` and `/root` are hidden and `/tmp` is its own, and follows no link in any part of the path. It needs systemd 253; Debian 12 has 252 and refuses the start |
+
+Whatever the user, the file system is read-only but for the paths named, `/home` is hidden, `/tmp`
+and `/var/tmp` are the job's own and go with it, and privileges cannot be gained. Where the host
+keeps `/tmp` in memory, as Debian 13 does, what a job writes there counts as its memory until its
+end is recorded; one that fills its limit with it leaves the last step no room and reads as `lost`,
+so large files go to `/var/tmp`, or to a writable path when they are to stay. For a job of root this
+limits accidents and is no boundary: root finds ways around it, so what comes from a customer is
+worked on by a temporary user, and the writable paths of a job of root lie where only root writes. A
+list of addresses needs BPF, and systemd says nothing where the kernel does not give it: the service
+would run with the whole network. So a job with a list first tries an address outside of it, and
+where that goes through the start is refused with `host.error.unavailable`.
+
+A secret is written to `/run/keel-agent/credentials`, readable by root, for the time of the start
+and deleted whatever became of it; the agent empties the directory when it starts. It is in no
+argument, error or journal line. The arguments of a job are not journaled by the agent, though
+systemd may log them.
+
+The record of a job is `/var/lib/keel-agent/jobs/<product>/<id>`, root's alone:
+
+- `job.json`, the time of the start and a digest of what was asked, without the values of the
+  credentials. A second `start` with the same job answers the state of the first, which makes it
+  safe to repeat after a lost answer as long as the record is kept; another job under the same id is
+  `host.error.exists`;
+- `cancelled`, the mark of `cancel`;
+- `ended` and `report`, written by root as the last step of the service: how it ended, and the last
+  status text. The step is not part of the service itself but of a drop-in for all `keel-job-*`
+  services, `/run/systemd/system/keel-job-.service.d/end.conf`, which the agent writes before the
+  first job after a boot: systemd 252 forgets such a step of a transient service at a
+  `daemon-reload`, and an update of Keel does one while jobs run.
+
+| `phase` | When |
+|---------|------|
+| `running` | the unit is there and has not recorded its end |
+| `succeeded` | the program ended with 0 |
+| `failed` | with a `reason`: `exit <code>`, `signal <name>`, `memory`, `run_time`, or the word of systemd |
+| `cancelled` | it was cancelled before it ended, whatever it ended with |
+| `lost` | neither the unit nor its end is there: the host lost power, or the last step could not run |
+
+`status` is the last text the main process of the job sent with `sd_notify` (`STATUS=copying 40%`),
+the way to report progress. `log` answers at most 200 lines and 64 KiB of the journal of the unit. A
+normal reboot ends a job the way a stop does: `failed` with a signal, or `succeeded` for a program
+that catches SIGTERM and exits with 0, so a program that stops early exits with another code.
+Nothing starts a job again by itself, since only the product knows whether its work may be repeated.
+
+`start` that did not hear from systemd in time answers `host.error.timeout`, one whose `systemd-run`
+was killed `host.error.exec_failed`; both keep the record, so a later `state` tells what became of
+the job and the same `start` never runs it twice. A product has at most 64 unfinished jobs,
+`host.error.busy` beyond. `forget` removes the record of a job that ended; one nobody forgets goes
+after 7 days, a lost one 14 days after its start. The operations on one job exclude each other, but
+for `log`, which only reads; they take no lock of "Locks and the answer limit" by themselves, that
+is up to the operation that calls them.
+
+A task of the kernel drives a job: it starts it under an id derived from its own, keeps the id in
+its checkpoint, asks for the state every few seconds and reports the status text as its progress.
+Stopped by the button it cancels the job; stopped by a drain it leaves it running and finds it again
+after the restart ([05-modules.md](05-modules.md)).
+
 ## Policy: agent.yaml
 
 The policy lives at `/etc/keel/agent.yaml` and is read by the privileged process. It is one file
@@ -362,9 +447,9 @@ over `uid_range`.
 | `services` | units the service operations may act on, an entry carrying at most one `*` for a version |
 | `checks` | named validation commands with a fixed argument vector; `validate` in a request refers to a check by name |
 | `exec_allow` | entries `host.exec` and cron jobs may run: a binary name, or `name: [binary, arguments…]`; a name appearing twice fails the policy |
-| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` clears, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, and `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default; the tests point them at stubs |
+| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` clears, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default, and for "Jobs" `systemd_run`, `journalctl` and the directories `jobs`, `credentials` and `units`, `/var/lib/keel-agent/jobs`, `/run/keel-agent/credentials` and `/run/systemd/system` by default; the tests point them at stubs |
 | `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; the `host.plugin.*` operations alone take the `plugins` section in its place, under the product `plugin`, which has no section. |
-| `timeouts` | `{ default_seconds, tools, answer_seconds }`: `answer_seconds` is the answer limit of "Locks and the answer limit", 1 to 86400; the others are the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the operation returns `host.error.timeout`, which its journal line carries as the outcome, and its lock is released. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
+| `timeouts` | `{ default_seconds, tools, answer_seconds }`: `answer_seconds` is the answer limit of "Locks and the answer limit", 1 to 86400; the others are the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run`, `journalctl`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the operation returns `host.error.timeout`, which its journal line carries as the outcome, and its lock is released. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
 | `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
 | `packages` | `{ allow }`: the package names `host.pkg.install`, `remove` and `get` accept, each a valid package name; a request naming another package is refused with `host.error.policy` before any tool runs, and without the section no package is allowed |
 | `plugins` | `{ root, user_prefix }`: `root`, the directory holding one directory per plugin, `/var/lib/keel/plugins` as shipped; `user_prefix`, the prefix of the plugin accounts, `kp_` as shipped, refused when it is a prefix of the `user_prefix` of a product or that one of it, so a plugin account is never a product's account; a plugin id longer than 29 characters gives no account name and its start fails; without the section every `host.plugin.*` operation answers `host.error.policy` |

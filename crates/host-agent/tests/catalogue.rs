@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once, OnceLock};
@@ -12,7 +12,8 @@ use keel_host_agent::{
 use keel_kernel::Composition;
 use keel_sdk::schemars::JsonSchema;
 use keel_sdk::{
-    AgentAccess, AgentOp, AgentOpError, AgentScope, ConfigTemplate, ModuleDef, Registrar,
+    AgentAccess, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope, ConfigTemplate, JobState,
+    ModuleDef, Registrar,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -25,6 +26,8 @@ const DIGEST_CHECK: &str = "note.digest";
 const DIGEST_STAT: &str = "note.digest.stat";
 const DIGEST_PEEK: &str = "note.digest.peek";
 const DIGEST_CLASS: &str = "note";
+const JOB_STATE: &str = "note.job.state";
+const JOB_CLASS: &str = "note.job";
 const DIGEST_FILE: &str = "keel-demo-digest.txt";
 const CRON_FILE: &str = "keel-demo-recompute";
 
@@ -104,10 +107,21 @@ fn peek(_: &dyn AgentScope, args: PeekArgs) -> Result<Peek, AgentOpError> {
     })
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "keel_sdk::schemars")]
+struct JobArgs {
+    id: String,
+}
+
+fn job_state(scope: &dyn AgentScope, args: JobArgs) -> Result<JobState, AgentOpError> {
+    scope.jobs().state(&args.id)
+}
+
 fn note_init(r: &mut Registrar) -> keel_sdk::Result<()> {
     r.contribute(ConfigTemplate::new(DIGEST_TEMPLATE, DIGEST_TEXT).validate(DIGEST_CHECK))
         .contribute(AgentOp::read::<StatArgs, Stat>(DIGEST_STAT, stat).policy(DIGEST_CLASS))
-        .contribute(AgentOp::new::<PeekArgs, Peek>(DIGEST_PEEK, peek).policy(DIGEST_CLASS));
+        .contribute(AgentOp::new::<PeekArgs, Peek>(DIGEST_PEEK, peek).policy(DIGEST_CLASS))
+        .contribute(AgentOp::read::<JobArgs, JobState>(JOB_STATE, job_state).policy(JOB_CLASS));
     Ok(())
 }
 
@@ -180,14 +194,42 @@ impl AgentScope for Scope<'_, '_> {
     }
 
     fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, AgentOpError> {
-        self.0
-            .resolve(root, name)
-            .map_err(|failure| AgentOpError::new(failure.key(), failure.detail()))
+        self.0.resolve(root, name).map_err(failed)
     }
 
     fn caller_uid(&self) -> u32 {
         self.0.caller_uid()
     }
+
+    fn jobs(&self) -> &dyn AgentJobs {
+        self
+    }
+}
+
+impl AgentJobs for Scope<'_, '_> {
+    fn start(&self, job: &AgentJob) -> Result<JobState, AgentOpError> {
+        self.0.jobs().start(job).map_err(failed)
+    }
+
+    fn state(&self, id: &str) -> Result<JobState, AgentOpError> {
+        self.0.jobs().state(id).map_err(failed)
+    }
+
+    fn log(&self, id: &str, lines: usize) -> Result<String, AgentOpError> {
+        self.0.jobs().log(id, lines).map_err(failed)
+    }
+
+    fn cancel(&self, id: &str) -> Result<JobState, AgentOpError> {
+        self.0.jobs().cancel(id).map_err(failed)
+    }
+
+    fn forget(&self, id: &str) -> Result<(), AgentOpError> {
+        self.0.jobs().forget(id).map_err(failed)
+    }
+}
+
+fn failed(failure: Failure) -> AgentOpError {
+    AgentOpError::new(failure.key(), failure.detail())
 }
 
 fn demo_contributions() -> (Vec<AgentOp>, Vec<ConfigTemplate>) {
@@ -246,7 +288,10 @@ struct Site {
 impl Site {
     fn start(prefix: &str) -> Self {
         capture_journal();
-        let dir = tempfile::tempdir().expect("a temporary directory");
+        let dir = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("a temporary directory");
         let root = dir.path();
         for sub in ["zones", "notes", "dumps", "bin", "cron.d", "templates/note"] {
             fs::create_dir_all(root.join(sub)).expect("the tree");
@@ -269,7 +314,7 @@ impl Site {
         .expect("the package archive");
         write_stubs(root);
         let policy = format!(
-            "policy:\n  uid_range: {{ from: 100000, to: 100003 }}\n  file_roots: {{ zones: {root}/zones, notes: {root}/notes, dumps: {root}/dumps }}\n  services: [named]\n  checks: {{ {DIGEST_CHECK}: [\"{root}/bin/digest-check\"], other.check: [\"{root}/bin/other-check\"] }}\n  exec_allow:\n    - uname\n    - {{ note.recompute: [/opt/keel/bin/current, ctl, note.recompute] }}\n    - {{ note.stamp: [/usr/bin/logger, -t, note, \"it's 100%\"] }}\n    - {{ certbot.renew: [\"{root}/bin/certbot\", renew, --quiet, --deploy-hook, \"systemctl reload nginx\"] }}\n    - {{ broken: [\"{root}/bin/broken\"] }}\n    - {{ slow: [\"{root}/bin/slow\"] }}\n    - {{ mariadb: [\"{root}/bin/mariadb\", --batch] }}\n    - {{ mariadb-dump: [\"{root}/bin/mariadb-dump\", --single-transaction] }}\n  timeouts: {{ tools: {{ slow: 1 }} }}\n  packages: {{ allow: [bind9, curl, \"g++\", nosuch, nginx] }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ {DIGEST_CLASS}: {{ root: notes }} }} }}\n    dns: {{ drop_in_prefix: keel-dns- }}\n  tools:\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    apt_get: {root}/bin/apt-get\n    dpkg_query: {root}/bin/dpkg-query\n    apt_cache: {root}/bin/apt-cache\n    setquota: {root}/bin/setquota\n    repquota: {root}/bin/repquota\n    cron_dir: {root}/cron.d\n",
+            "policy:\n  uid_range: {{ from: 100000, to: 100003 }}\n  file_roots: {{ zones: {root}/zones, notes: {root}/notes, dumps: {root}/dumps }}\n  services: [named]\n  checks: {{ {DIGEST_CHECK}: [\"{root}/bin/digest-check\"], other.check: [\"{root}/bin/other-check\"] }}\n  exec_allow:\n    - uname\n    - {{ note.recompute: [/opt/keel/bin/current, ctl, note.recompute] }}\n    - {{ note.stamp: [/usr/bin/logger, -t, note, \"it's 100%\"] }}\n    - {{ certbot.renew: [\"{root}/bin/certbot\", renew, --quiet, --deploy-hook, \"systemctl reload nginx\"] }}\n    - {{ broken: [\"{root}/bin/broken\"] }}\n    - {{ slow: [\"{root}/bin/slow\"] }}\n    - {{ mariadb: [\"{root}/bin/mariadb\", --batch] }}\n    - {{ mariadb-dump: [\"{root}/bin/mariadb-dump\", --single-transaction] }}\n  timeouts: {{ tools: {{ slow: 1 }} }}\n  packages: {{ allow: [bind9, curl, \"g++\", nosuch, nginx] }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ {DIGEST_CLASS}: {{ root: notes }}, {JOB_CLASS}: {{}} }} }}\n    dns: {{ drop_in_prefix: keel-dns-, classes: {{ {JOB_CLASS}: {{}} }} }}\n  tools:\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    apt_get: {root}/bin/apt-get\n    dpkg_query: {root}/bin/dpkg-query\n    apt_cache: {root}/bin/apt-cache\n    setquota: {root}/bin/setquota\n    repquota: {root}/bin/repquota\n    cron_dir: {root}/cron.d\n    jobs: {root}/jobs\n    credentials: {root}/credentials\n",
             root = root.display()
         );
         fs::write(root.join("agent.yaml"), policy).expect("the policy");
@@ -1283,6 +1328,27 @@ fn a_product_agent_op_is_executed_under_its_policy_class_and_audited() {
     refused(&answer, "host.error.not_found");
     let answer = site.call("note.digest.drop", "demo", json!({}));
     refused(&answer, "host.error.unknown_op");
+}
+
+#[test]
+fn a_product_sees_no_job_of_another_through_its_operation() {
+    let mut site = Site::start("job");
+    let record = site.root().join("jobs/demo/copy-1");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&record)
+        .expect("the record");
+    fs::write(
+        record.join("job.json"),
+        r#"{ "version": 1, "digest": "", "unit": "", "started_at": "2026-12-24T12:00:00Z" }"#,
+    )
+    .expect("the job");
+    let args = json!({ "id": "copy-1" });
+    let own = site.call(JOB_STATE, "demo", args.clone());
+    assert_ne!(own["error"]["key"], "host.error.not_found", "{own}");
+    let foreign = site.call(JOB_STATE, "dns", args);
+    refused(&foreign, "host.error.not_found");
 }
 
 #[test]

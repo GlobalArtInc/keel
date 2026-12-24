@@ -1006,6 +1006,7 @@ mod tests {
             product: policy.product(product).unwrap(),
             naming: policy.naming(product).unwrap(),
             product_id: product,
+            jobs: &crate::ops::jobs::Table::default(),
         };
         body(&call)
     }

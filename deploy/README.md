@@ -256,14 +256,15 @@ While no enabled product loads `host`, `keel doctor` reports the agent as not in
 
 Every process an operation runs has a time limit, so a tool that never exits cannot hold the
 lock all changes of the host take; a plugin the agent spawns is a long-lived service by design, not a
-process of an operation, and has no limit. When the limit passes, the process and its process group are killed, the
+process of an operation, and has no limit. A job, the service `keel-job-<product>-<id>` that carries work
+longer than an operation, has the limits of its own it was started with. When the limit passes, the process and its process group are killed, the
 lock is released, the operation answers `host.error.timeout` and its journal line carries that
 outcome. The limits are the `timeouts` section: `default_seconds`, 120 when the section is
 missing, and `tools`, a map from a tool to its own seconds. A tool is named as the policy names it:
 a check such as `nginx.test`, an entry of `exec_allow` such as `certbot`, or one of the tools the
 agent runs, `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`,
-`apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill` and `keel`; a name the policy
-does not know, a limit of zero and one over 86400 seconds are refused when the policy is read. The
+`apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run` and
+`journalctl`; a name the policy does not know, a limit of zero and one over 86400 seconds are refused when the policy is read. The
 limit holds for each process, so an operation that runs several may take their sum. `answer_seconds`
 of the same section bounds the answer of an operation, the wait for the lock included, by default the
 longest limit of a process plus 60 seconds: past it a call that did not start answers
@@ -826,8 +827,8 @@ describes, or install on a fresh machine with `--product panel`.
 ## Uninstalling
 
 ```
-./uninstall.sh            # stops and disables the four units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel
-./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /run/keel, the user keel, and drops the database keel and the role keel
+./uninstall.sh            # stops and disables the four units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel; ends the jobs that run (keel-job-*)
+./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-agent, /run/keel, /run/keel-agent, the user keel, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 

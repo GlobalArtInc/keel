@@ -212,6 +212,13 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      - name: The jobs of the agent against the systemd of the runner
+        run: |
+          cargo test -p keel-host-agent --test jobs_systemd --no-run --message-format=json > "$RUNNER_TEMP/jobs-systemd.json"
+          binary=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "jobs_systemd") | .executable' "$RUNNER_TEMP/jobs-systemd.json")
+          test -x "$binary"
+          sudo "$binary" --ignored --test-threads=1
+
       - name: The testkit against the Postgres it starts itself
         run: env -u KEEL_TEST_DATABASE_URL cargo test -p keel-testkit
 

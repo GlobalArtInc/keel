@@ -2463,6 +2463,7 @@ dependencies = [
 name = "keel-host-agent"
 version = "0.7.0-rc.10"
 dependencies = [
+ "chrono",
  "keel-kernel",
  "keel-sdk",
  "keel-types",

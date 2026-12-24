@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use keel_types::without_value;
+use keel_types::{AgentJob, JobState, without_value};
 use schemars::{JsonSchema, Schema, schema_for};
 use serde::Serialize;
 use serde::de::{
@@ -14,6 +14,7 @@ use serde_json::Value;
 
 const ERROR_ARGS: &str = "host.error.args";
 const ERROR_RESULT: &str = "host.error.io";
+const ERROR_UNAVAILABLE: &str = "host.error.unavailable";
 const KEY_LIMIT: usize = 256;
 
 pub trait AgentScope {
@@ -24,6 +25,55 @@ pub trait AgentScope {
     fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, AgentOpError>;
 
     fn caller_uid(&self) -> u32;
+
+    fn jobs(&self) -> &dyn AgentJobs {
+        &NoJobs
+    }
+}
+
+pub trait AgentJobs {
+    fn start(&self, job: &AgentJob) -> Result<JobState, AgentOpError>;
+
+    fn state(&self, id: &str) -> Result<JobState, AgentOpError>;
+
+    fn log(&self, id: &str, lines: usize) -> Result<String, AgentOpError>;
+
+    fn cancel(&self, id: &str) -> Result<JobState, AgentOpError>;
+
+    fn forget(&self, id: &str) -> Result<(), AgentOpError>;
+}
+
+struct NoJobs;
+
+impl NoJobs {
+    fn refused<T>() -> Result<T, AgentOpError> {
+        Err(AgentOpError::new(
+            ERROR_UNAVAILABLE,
+            "this agent runs no jobs",
+        ))
+    }
+}
+
+impl AgentJobs for NoJobs {
+    fn start(&self, _: &AgentJob) -> Result<JobState, AgentOpError> {
+        Self::refused()
+    }
+
+    fn state(&self, _: &str) -> Result<JobState, AgentOpError> {
+        Self::refused()
+    }
+
+    fn log(&self, _: &str, _: usize) -> Result<String, AgentOpError> {
+        Self::refused()
+    }
+
+    fn cancel(&self, _: &str) -> Result<JobState, AgentOpError> {
+        Self::refused()
+    }
+
+    fn forget(&self, _: &str) -> Result<(), AgentOpError> {
+        Self::refused()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -481,6 +531,23 @@ mod tests {
 
         fn caller_uid(&self) -> u32 {
             990
+        }
+    }
+
+    #[test]
+    fn a_scope_that_offers_no_jobs_answers_unavailable() {
+        let scope = Scope(json!({}));
+        let limits = keel_types::JobLimits::new(1 << 30, Duration::from_secs(60));
+        let jobs = scope.jobs();
+        for refused in [
+            jobs.start(&AgentJob::new("a", "/bin/true", limits))
+                .map(drop),
+            jobs.state("a").map(drop),
+            jobs.log("a", 10).map(drop),
+            jobs.cancel("a").map(drop),
+            jobs.forget("a"),
+        ] {
+            assert_eq!(refused.unwrap_err().key(), "host.error.unavailable");
         }
     }
 

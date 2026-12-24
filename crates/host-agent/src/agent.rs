@@ -112,6 +112,12 @@ impl Agent {
 
     pub async fn bind(self, socket: &Path) -> Result<Bound, AgentError> {
         let listener = bind(socket).await?;
+        if let Err(failure) = self.context.empty_credentials() {
+            tracing::error!(
+                detail = %failure.detail,
+                "could not delete the credentials of jobs an earlier agent left"
+            );
+        }
         tracing::info!(
             socket = %socket.display(),
             admitted_uid = self.context.admitted(),

@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use keel_host_agent::{Access, Agent, Failure, Operation, OperationCall, Policy, Template};
 use keel_sdk::registrar::Contributions;
-use keel_sdk::{AgentAccess, AgentOp, AgentOpError, AgentScope, ConfigTemplate};
+use keel_sdk::{
+    AgentAccess, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope, ConfigTemplate, JobState,
+};
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
@@ -101,14 +103,42 @@ impl AgentScope for Scope<'_, '_> {
     }
 
     fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, AgentOpError> {
-        self.0
-            .resolve(root, name)
-            .map_err(|failure| AgentOpError::new(failure.key(), failure.detail()))
+        self.0.resolve(root, name).map_err(failed)
     }
 
     fn caller_uid(&self) -> u32 {
         self.0.caller_uid()
     }
+
+    fn jobs(&self) -> &dyn AgentJobs {
+        self
+    }
+}
+
+impl AgentJobs for Scope<'_, '_> {
+    fn start(&self, job: &AgentJob) -> Result<JobState, AgentOpError> {
+        self.0.jobs().start(job).map_err(failed)
+    }
+
+    fn state(&self, id: &str) -> Result<JobState, AgentOpError> {
+        self.0.jobs().state(id).map_err(failed)
+    }
+
+    fn log(&self, id: &str, lines: usize) -> Result<String, AgentOpError> {
+        self.0.jobs().log(id, lines).map_err(failed)
+    }
+
+    fn cancel(&self, id: &str) -> Result<JobState, AgentOpError> {
+        self.0.jobs().cancel(id).map_err(failed)
+    }
+
+    fn forget(&self, id: &str) -> Result<(), AgentOpError> {
+        self.0.jobs().forget(id).map_err(failed)
+    }
+}
+
+fn failed(failure: Failure) -> AgentOpError {
+    AgentOpError::new(failure.key(), failure.detail())
 }
 
 fn operation(op: AgentOp) -> Operation {

@@ -28,6 +28,11 @@ const ACCOUNT_NAME_LIMIT: usize = 32;
 const OVERFLOW_IDS: [u32; 2] = [65534, 65535];
 const DEFAULT_KILL: &str = "kill";
 const DEFAULT_KEEL: &str = "/proc/self/exe";
+const DEFAULT_SYSTEMD_RUN: &str = "systemd-run";
+const DEFAULT_JOURNALCTL: &str = "journalctl";
+const DEFAULT_JOBS: &str = "/var/lib/keel-agent/jobs";
+const DEFAULT_CREDENTIALS: &str = "/run/keel-agent/credentials";
+const DEFAULT_UNITS: &str = "/run/systemd/system";
 const VERSION_WILDCARD: char = '*';
 const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
 const MAX_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
@@ -49,10 +54,26 @@ pub(crate) mod tool {
     pub(crate) const REPQUOTA: &str = "repquota";
     pub(crate) const KILL: &str = "kill";
     pub(crate) const KEEL: &str = "keel";
+    pub(crate) const SYSTEMD_RUN: &str = "systemd_run";
+    pub(crate) const JOURNALCTL: &str = "journalctl";
 
-    pub(super) const RUN: [&str; 14] = [
-        SYSTEMCTL, GETENT, USERADD, USERDEL, GROUPADD, GROUPDEL, USERMOD, APT_GET, DPKG_QUERY,
-        APT_CACHE, SETQUOTA, REPQUOTA, KILL, KEEL,
+    pub(super) const RUN: [&str; 16] = [
+        SYSTEMCTL,
+        GETENT,
+        USERADD,
+        USERDEL,
+        GROUPADD,
+        GROUPDEL,
+        USERMOD,
+        APT_GET,
+        DPKG_QUERY,
+        APT_CACHE,
+        SETQUOTA,
+        REPQUOTA,
+        KILL,
+        KEEL,
+        SYSTEMD_RUN,
+        JOURNALCTL,
     ];
 }
 
@@ -401,6 +422,16 @@ pub(crate) struct Tools {
     pub(crate) kill: PathBuf,
     #[serde(default = "default_keel")]
     pub(crate) keel: PathBuf,
+    #[serde(default = "default_systemd_run")]
+    pub(crate) systemd_run: PathBuf,
+    #[serde(default = "default_journalctl")]
+    pub(crate) journalctl: PathBuf,
+    #[serde(default = "default_jobs")]
+    pub(crate) jobs: PathBuf,
+    #[serde(default = "default_credentials")]
+    pub(crate) credentials: PathBuf,
+    #[serde(default = "default_units")]
+    pub(crate) units: PathBuf,
 }
 
 fn default_systemctl() -> PathBuf {
@@ -471,6 +502,26 @@ fn default_keel() -> PathBuf {
     PathBuf::from(DEFAULT_KEEL)
 }
 
+fn default_systemd_run() -> PathBuf {
+    PathBuf::from(DEFAULT_SYSTEMD_RUN)
+}
+
+fn default_journalctl() -> PathBuf {
+    PathBuf::from(DEFAULT_JOURNALCTL)
+}
+
+fn default_jobs() -> PathBuf {
+    PathBuf::from(DEFAULT_JOBS)
+}
+
+fn default_credentials() -> PathBuf {
+    PathBuf::from(DEFAULT_CREDENTIALS)
+}
+
+fn default_units() -> PathBuf {
+    PathBuf::from(DEFAULT_UNITS)
+}
+
 impl Default for Tools {
     fn default() -> Self {
         Self {
@@ -491,6 +542,11 @@ impl Default for Tools {
             cron_spool: default_cron_spool(),
             kill: default_kill(),
             keel: default_keel(),
+            systemd_run: default_systemd_run(),
+            journalctl: default_journalctl(),
+            jobs: default_jobs(),
+            credentials: default_credentials(),
+            units: default_units(),
         }
     }
 }
@@ -724,6 +780,11 @@ impl Policy {
             ("cron_spool", &policy.tools.cron_spool),
             ("kill", &policy.tools.kill),
             ("keel", &policy.tools.keel),
+            ("systemd_run", &policy.tools.systemd_run),
+            ("journalctl", &policy.tools.journalctl),
+            ("jobs", &policy.tools.jobs),
+            ("credentials", &policy.tools.credentials),
+            ("units", &policy.tools.units),
         ] {
             if path.as_os_str().is_empty() {
                 return Err(PolicyError::EmptyTool { tool });
@@ -1095,9 +1156,14 @@ policy:
         assert_eq!(policy.timeout("nginx.test"), Duration::from_secs(5));
         assert_eq!(policy.timeout("apt_get"), Duration::from_secs(1800));
         assert_eq!(policy.timeout("systemctl"), Duration::from_secs(30));
-        let policy = Policy::parse("policy:\n  timeouts: { tools: { keel: 9 } }\n").unwrap();
+        let policy = Policy::parse(
+            "policy:\n  timeouts: { tools: { keel: 9, systemd_run: 10, journalctl: 11 } }\n",
+        )
+        .unwrap();
         assert_eq!(policy.timeout("getent"), Duration::from_secs(120));
         assert_eq!(policy.timeout("keel"), Duration::from_secs(9));
+        assert_eq!(policy.timeout("systemd_run"), Duration::from_secs(10));
+        assert_eq!(policy.timeout("journalctl"), Duration::from_secs(11));
     }
 
     #[test]
@@ -1210,6 +1276,14 @@ policy:
         assert_eq!(policy.tools().cron_dir, Path::new("/etc/cron.d"));
         assert_eq!(policy.tools().kill, Path::new("kill"));
         assert_eq!(policy.tools().keel, Path::new("/proc/self/exe"));
+        assert_eq!(policy.tools().systemd_run, Path::new("systemd-run"));
+        assert_eq!(policy.tools().journalctl, Path::new("journalctl"));
+        assert_eq!(policy.tools().jobs, Path::new("/var/lib/keel-agent/jobs"));
+        assert_eq!(
+            policy.tools().credentials,
+            Path::new("/run/keel-agent/credentials")
+        );
+        assert_eq!(policy.tools().units, Path::new("/run/systemd/system"));
         assert_eq!(policy.source(), None);
         assert!(matches!(
             Policy::parse("policy:\n  tools: { useradd: \"\" }\n").unwrap_err(),

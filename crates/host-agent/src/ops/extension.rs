@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{Call, Dest};
+use super::{Call, Dest, Jobs};
 use crate::policy::Product;
 use crate::protocol::{ERROR_IO, Failure};
 
@@ -145,6 +145,10 @@ impl OperationCall<'_> {
             root: root.to_owned(),
             name: name.to_owned(),
         })
+    }
+
+    pub fn jobs(&self) -> Jobs<'_> {
+        Jobs::of(self.call)
     }
 }
 

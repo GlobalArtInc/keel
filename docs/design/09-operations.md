@@ -147,8 +147,11 @@ One installation per host; nothing is namespaced by product:
 | `/var/lib/keel/backups/`    | backup archives and the pre-update dump                           |
 | `/var/lib/keel/plugins/`    | installed plugins                                                 |
 | `/var/lib/keel/tasks/`      | task logs and output files, `<id>.log` and `<id>.out` per task    |
+| `/var/lib/keel-agent/jobs/` | records of the jobs of the host agent, root's alone               |
 | `/run/keel/core.sock`       | control socket of the kernel (`ctl`)                              |
 | `/run/keel/agent.sock`      | host agent socket                                                 |
+| `/run/keel-agent/`          | credentials of a job while it starts, root's alone                |
+| `/run/systemd/system/keel-job-.service.d/` | the step that records how a job ended                             |
 | database `keel`             | all tables of every enabled product, in the host's Postgres       |
 
 Products on one host share the unix user, the sockets, the listen port, the session cookie

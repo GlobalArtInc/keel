@@ -6,6 +6,7 @@ mod fs;
 mod group;
 mod home;
 mod homedir;
+mod jobs;
 mod locks;
 mod mariadb;
 mod names;
@@ -35,6 +36,7 @@ use crate::policy::{Naming, Policy, Product, UidRange};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
 
 pub use extension::{Access, Operation, OperationCall, Template};
+pub use jobs::Jobs;
 pub(crate) use locks::Claim;
 
 const OP_USER_CREATE: &str = "host.user.create";
@@ -90,6 +92,7 @@ pub(crate) struct Context {
     compiled: BTreeMap<String, Template>,
     operations: BTreeMap<String, Operation>,
     locks: locks::Locks,
+    jobs: jobs::Table,
     processes: Arc<plugin::Processes>,
     gauge: system::Gauge,
 }
@@ -102,6 +105,7 @@ struct Call<'a> {
     product: &'a Product,
     naming: &'a Naming,
     product_id: &'a str,
+    jobs: &'a jobs::Table,
 }
 
 struct Listing<'c> {
@@ -148,6 +152,7 @@ impl Context {
             compiled: BTreeMap::new(),
             operations: BTreeMap::new(),
             locks: locks::Locks::default(),
+            jobs: jobs::Table::default(),
             processes: Arc::default(),
             gauge: system::Gauge::default(),
         }
@@ -182,6 +187,10 @@ impl Context {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn empty_credentials(&self) -> Result<(), Failure> {
+        jobs::empty_credentials(&self.policy)
     }
 
     pub(crate) fn processes(&self) -> &plugin::Processes {
@@ -234,6 +243,20 @@ impl Context {
                     "the product {product} has no section in the policy"
                 ))
             })
+    }
+
+    fn call<'a>(&'a self, product_id: &'a str) -> Result<Call<'a>, Failure> {
+        let (product, naming) = self.section(product_id)?;
+        Ok(Call {
+            policy: &self.policy,
+            admitted: self.admitted,
+            templates: &self.templates,
+            compiled: &self.compiled,
+            product,
+            naming,
+            product_id,
+            jobs: &self.jobs,
+        })
     }
 }
 
@@ -294,16 +317,7 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
             parse::<Empty>(&request.args).map(drop)?,
         );
     }
-    let (product, naming) = context.section(&request.product)?;
-    let call = Call {
-        policy: &context.policy,
-        admitted: context.admitted,
-        templates: &context.templates,
-        compiled: &context.compiled,
-        product,
-        naming,
-        product_id: &request.product,
-    };
+    let call = context.call(&request.product)?;
     let args = &request.args;
     match request.op.as_str() {
         OP_USER_CREATE => user::create(&call, parse(args)?),

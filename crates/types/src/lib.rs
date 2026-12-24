@@ -8,6 +8,7 @@ pub mod expr;
 pub mod home;
 pub mod id;
 pub mod instance;
+pub mod job;
 pub mod level;
 pub mod list;
 pub mod log;
@@ -42,6 +43,10 @@ pub use id::Id;
 pub use instance::{
     CHALLENGE_MAX_LEN, CHALLENGE_MIN_LEN, CHALLENGE_PARAM, InstanceInfo, PROOF_CONTEXT,
     PROOF_SCHEME, ProvenInstance, is_challenge,
+};
+pub use job::{
+    AgentJob, JobCredential, JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState,
+    JobUser,
 };
 pub use level::Level;
 pub use list::{Filter, FilterOp, FilterValue, ListQuery, Page, Sort, SortDir};

@@ -1,0 +1,461 @@
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use keel_host_agent::{Agent, Jobs, Operation, Policy};
+use keel_types::{AgentJob, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser};
+use serde_json::{Value, json};
+use tokio::sync::oneshot;
+
+const PATIENCE: Duration = Duration::from_secs(60);
+const MIB: u64 = 1024 * 1024;
+const DROP_INS: &str = "/run/systemd/system/keel-job-.service.d";
+const OPEN_FILE_SINCE: u32 = 253;
+
+type Ask = Box<dyn FnOnce(&Jobs<'_>) -> Result<Value, keel_host_agent::Failure> + Send>;
+
+struct Host {
+    dir: tempfile::TempDir,
+}
+
+struct Running {
+    socket: PathBuf,
+    asked: Arc<Mutex<Option<Ask>>>,
+    stop: Option<oneshot::Sender<()>>,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl Host {
+    fn new() -> Self {
+        assert!(
+            !Path::new(DROP_INS).exists(),
+            "{DROP_INS} is there: Keel runs jobs on this host, and these tests would lose their ends"
+        );
+        let dir = tempfile::Builder::new()
+            .prefix("keel-jobtest-")
+            .tempdir_in("/var/lib")
+            .expect("a directory of the test");
+        Self { dir }
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn agent(&self) -> Running {
+        let policy = self.root().join("agent.yaml");
+        fs::write(
+            &policy,
+            format!(
+                "policy:\n  tools: {{ jobs: {root}/state/jobs, credentials: {root}/credentials }}\n  products:\n    jobtest: {{ classes: {{ jobtest: {{}} }} }}\n",
+                root = self.root().display()
+            ),
+        )
+        .expect("the policy is written");
+        let asked: Arc<Mutex<Option<Ask>>> = Arc::default();
+        let queue = Arc::clone(&asked);
+        let operation = Operation::new("jobtest.ask", "jobtest", move |call, _| {
+            let ask = queue.lock().expect("the queue").take().expect("a question");
+            ask(&call.jobs())
+        });
+        let socket = self.root().join("agent.sock");
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let bound = runtime
+            .block_on(
+                Agent::new(
+                    Policy::load(&policy).expect("the policy parses"),
+                    0,
+                    self.root().join("templates"),
+                )
+                .extend(vec![operation], Vec::new())
+                .expect("the operation extends the agent")
+                .bind(&socket),
+            )
+            .expect("the agent binds");
+        let (stop, stopped) = oneshot::channel();
+        runtime.spawn(bound.serve(async {
+            let _ = stopped.await;
+        }));
+        Running {
+            socket,
+            asked,
+            stop: Some(stop),
+            runtime,
+        }
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        let _ = Command::new("systemctl")
+            .args(["stop", "keel-job-jobtest-*.service"])
+            .status();
+        let _ = fs::remove_dir_all(DROP_INS);
+        reload();
+    }
+}
+
+impl Running {
+    fn ask(
+        &self,
+        ask: impl FnOnce(&Jobs<'_>) -> Result<Value, keel_host_agent::Failure> + Send + 'static,
+    ) -> Result<Value, String> {
+        *self.asked.lock().expect("the queue") = Some(Box::new(ask));
+        let mut stream = UnixStream::connect(&self.socket).expect("a connection");
+        let request = json!({
+            "id": 1,
+            "op": "jobtest.ask",
+            "actor": { "login": "keel", "level": "service" },
+            "request_id": "r",
+            "product": "jobtest",
+        });
+        stream
+            .write_all(format!("{request}\n").as_bytes())
+            .expect("the request is sent");
+        let mut answer = String::new();
+        BufReader::new(stream)
+            .read_line(&mut answer)
+            .expect("the answer is read");
+        let mut answer: Value = serde_json::from_str(&answer).expect("the answer is JSON");
+        if answer["ok"] == true {
+            Ok(answer["data"].take())
+        } else {
+            Err(format!(
+                "{}: {}",
+                answer["error"]["key"].as_str().unwrap_or_default(),
+                answer["error"]["detail"].as_str().unwrap_or_default()
+            ))
+        }
+    }
+
+    fn start(&self, job: AgentJob) -> Result<JobState, String> {
+        self.ask(move |jobs| jobs.start(&job).map(|state| json!(state)))
+            .map(state)
+    }
+
+    fn state(&self, id: &'static str) -> Result<JobState, String> {
+        self.ask(move |jobs| jobs.state(id).map(|state| json!(state)))
+            .map(state)
+    }
+
+    fn cancel(&self, id: &'static str) -> JobState {
+        self.ask(move |jobs| jobs.cancel(id).map(|state| json!(state)))
+            .map(state)
+            .expect("the job is cancelled")
+    }
+
+    fn log(&self, id: &'static str) -> String {
+        let log = self
+            .ask(move |jobs| jobs.log(id, 100).map(Value::from))
+            .expect("the log is read");
+        log.as_str().unwrap_or_default().to_owned()
+    }
+
+    fn until(&self, id: &'static str, wanted: impl Fn(&JobState) -> bool) -> JobState {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let state = self.state(id).expect("the state is read");
+            if wanted(&state) {
+                return state;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{id} stays {state:?}: {}",
+                self.log(id)
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn end(&self, id: &'static str) -> JobState {
+        self.until(id, |state| state.phase != JobPhase::Running)
+    }
+
+    fn run(&self, id: &'static str, job: AgentJob) -> (JobPhase, Option<String>, String) {
+        self.start(job).expect("the job starts");
+        let state = self.end(id);
+        (state.phase, state.reason, self.log(id))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        let deadline = Instant::now() + PATIENCE;
+        while self.socket.exists() && Instant::now() < deadline {
+            self.runtime
+                .block_on(async { tokio::time::sleep(Duration::from_millis(20)).await });
+        }
+    }
+}
+
+fn reload() {
+    let status = Command::new("systemctl").arg("daemon-reload").status();
+    assert!(status.is_ok_and(|status| status.success()));
+}
+
+fn systemd() -> u32 {
+    let output = Command::new("systemctl")
+        .arg("--version")
+        .output()
+        .expect("the version of systemd");
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.split_whitespace()
+        .nth(1)
+        .and_then(|version| version.split(['.', '~', '-']).next())
+        .and_then(|version| version.parse().ok())
+        .unwrap_or_else(|| panic!("no version in {text}"))
+}
+
+fn private(path: &Path, text: &str) {
+    fs::write(path, text).expect("the file is written");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).expect("the mode is set");
+}
+
+fn state(value: Value) -> JobState {
+    serde_json::from_value(value).expect("a state")
+}
+
+fn job(id: &str, program: &str) -> AgentJob {
+    AgentJob::new(id, program, JobLimits::new(64 * MIB, PATIENCE))
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_temporary_user_reads_its_credential_and_its_arguments_and_reaches_no_network() {
+    let host = Host::new();
+    let agent = host.agent();
+    let script = r#"
+[ "$(id -u)" -ne 0 ] || exit 10
+[ "$(cat "$CREDENTIALS_DIRECTORY/token")" = hunter2 ] || exit 11
+[ "$(grep -c : /proc/net/dev)" = 1 ] || exit 12
+[ "$1|$2|$3" = '$HOME|%n ${X}$$|a  b' ] || exit 13
+[ "$STEP" = '$HOME %n "x"' ] || exit 14
+"#
+    .replace('\n', ";")
+    .replacen(';', "", 1);
+    let ended = agent.run(
+        "temporary",
+        job("temporary", "/bin/sh")
+            .args(["-c", script.as_str(), "job", "$HOME", "%n ${X}$$", "a  b"])
+            .env("STEP", "$HOME %n \"x\"")
+            .credential("token", "hunter2"),
+    );
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+    assert_eq!(
+        fs::read_dir(host.root().join("credentials"))
+            .expect("the directory of credentials")
+            .count(),
+        0
+    );
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_temporary_user_reads_and_writes_the_files_of_root_it_is_handed_as_far_as_their_mode_goes() {
+    if systemd() < OPEN_FILE_SINCE {
+        eprintln!("skipped: systemd is older than {OPEN_FILE_SINCE} and knows no OpenFile");
+        return;
+    }
+    let host = Host::new();
+    let agent = host.agent();
+    let (disk, copy) = (host.root().join("disk"), host.root().join("copy"));
+    private(&disk, "a disk");
+    private(&copy, "");
+    let script = r#"[ "$(id -u)" -ne 0 ] || exit 10; [ "$(cat <&3)" = "a disk" ] || exit 11; echo a copy >&4 || exit 12; if echo x >&3; then exit 13; fi; if cat "$1"; then exit 14; fi"#;
+    let ended = agent.run(
+        "files",
+        job("files", "/bin/sh")
+            .args(["-c", script, "job", &disk.display().to_string()])
+            .file("disk", &disk, JobFileMode::ReadOnly)
+            .file("copy", &copy, JobFileMode::ReadWrite),
+    );
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+    let read = |path: &Path| fs::read_to_string(path).expect("the file is read");
+    assert_eq!(
+        (read(&disk), read(&copy)),
+        ("a disk".into(), "a copy\n".into())
+    );
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn the_lowest_limits_leave_room_to_run_and_to_record_the_end() {
+    let host = Host::new();
+    let agent = host.agent();
+    let ended = agent.run(
+        "lowest",
+        AgentJob::new(
+            "lowest",
+            "/bin/true",
+            JobLimits::new(16 * MIB, PATIENCE).tasks(16),
+        ),
+    );
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_job_with_a_list_of_addresses_reaches_them_and_no_other() {
+    let host = Host::new();
+    let agent = host.agent();
+    let script = "echo x > /dev/udp/192.0.2.1/9 || exit 10; if echo x > /dev/udp/192.0.2.2/9; then exit 11; fi; if echo x > /dev/udp/127.0.0.1/9; then exit 12; fi";
+    let ended = agent.run(
+        "addresses",
+        job("addresses", "/bin/bash")
+            .args(["-c", script])
+            .network(JobNetwork::Only(vec![
+                "192.0.2.1".parse().expect("an address"),
+            ])),
+    );
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn an_exit_code_the_memory_limit_and_the_run_time_are_reported_and_a_failed_start_leaves_nothing() {
+    let host = Host::new();
+    let agent = host.agent();
+    for (id, job, reason) in [
+        (
+            "exit",
+            job("exit", "/bin/sh").args(["-c", "exit 7"]),
+            "exit 7",
+        ),
+        (
+            "memory",
+            job("memory", "/usr/bin/tail").args(["/dev/zero"]),
+            "memory",
+        ),
+        (
+            "run-time",
+            AgentJob::new(
+                "run-time",
+                "/bin/sleep",
+                JobLimits::new(64 * MIB, Duration::from_secs(1)),
+            )
+            .args(["300"]),
+            "run_time",
+        ),
+    ] {
+        let ended = agent.run(id, job);
+        assert_eq!(
+            (ended.0, ended.1.as_deref()),
+            (JobPhase::Failed, Some(reason)),
+            "{}",
+            ended.2
+        );
+    }
+    let elsewhere = host.root().join("elsewhere");
+    symlink(host.root(), &elsewhere).expect("a link");
+    private(&host.root().join("disk"), "a disk");
+    for (unstarted, key) in [
+        (job("unstarted", "/bin/absent"), "host.error.exec_failed: "),
+        (
+            job("unstarted", "/bin/true").file(
+                "disk",
+                elsewhere.join("disk"),
+                JobFileMode::ReadOnly,
+            ),
+            "host.error.args: ",
+        ),
+    ] {
+        let failed = agent.start(unstarted).expect_err("the job does not start");
+        assert!(failed.starts_with(key), "{failed}");
+        let absent = agent.state("unstarted").expect_err("there is no record");
+        assert!(absent.starts_with("host.error.not_found: "), "{absent}");
+    }
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_cancelled_job_ends_cancelled() {
+    let host = Host::new();
+    let agent = host.agent();
+    agent
+        .start(job("cancelled", "/bin/sleep").args(["300"]))
+        .expect("the job starts");
+    agent.cancel("cancelled");
+    let state = agent.end("cancelled");
+    assert_eq!((state.phase, state.reason), (JobPhase::Cancelled, None));
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_job_outlives_its_agent_and_a_reload_of_systemd_and_a_new_agent_sees_its_status_its_end_and_its_log()
+ {
+    let host = Host::new();
+    let first = host.agent();
+    let out = host.root().join("out");
+    fs::create_dir(&out).expect("a writable directory");
+    let script = "echo the first step; systemd-notify --status='copying 40%'; echo x > \"$1/copy\" || exit 10; if echo x > \"$2\"; then exit 11; fi; while [ ! -e \"$1/go\" ]; do sleep 0.1; done";
+    let started = first
+        .start(
+            job("outlives", "/bin/sh")
+                .args([
+                    "-c",
+                    script,
+                    "job",
+                    &out.display().to_string(),
+                    &host.root().join("elsewhere").display().to_string(),
+                ])
+                .user(JobUser::Root {
+                    writable: vec![out.clone()],
+                }),
+        )
+        .expect("the job starts");
+    drop(first);
+    let second = host.agent();
+    let running = second.until("outlives", |state| state.status.is_some());
+    assert_eq!(running.phase, JobPhase::Running);
+    assert_eq!(running.status.as_deref(), Some("copying 40%"));
+    assert_eq!(running.started_at, started.started_at);
+    let log = second.log("outlives");
+    assert!(!log.contains("systemd-notify"), "{log}");
+    reload();
+    fs::write(out.join("go"), "").expect("the job is let go");
+    let state = second.end("outlives");
+    let log = second.log("outlives");
+    assert_eq!(
+        (state.phase, state.reason, state.status.as_deref()),
+        (JobPhase::Succeeded, None, Some("copying 40%")),
+        "{log}"
+    );
+    assert!(state.ended_at.expect("an end") > state.started_at);
+    assert!(log.contains("the first step\n"), "{log}");
+    second
+        .ask(|jobs| jobs.forget("outlives").map(|()| Value::Null))
+        .expect("the job is forgotten");
+    assert!(!host.root().join("state/jobs/jobtest/outlives").exists());
+}
