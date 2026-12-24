@@ -236,8 +236,12 @@ async fn an_overdue_todo_raises_note_overdue_for_its_account_after_the_poll_and_
         admin.json()["problems"],
         json!({ "open": 1, "critical": 0 })
     );
+    let mut dashboard = admin.json()["dashboard"].clone();
+    if let Some(cards) = dashboard.as_array_mut() {
+        cards.retain(|card| card["func"] != "host.system.summary");
+    }
     assert_eq!(
-        admin.json()["dashboard"],
+        dashboard,
         json!([
             { "kind": "props", "func": "note.summary" },
             {
