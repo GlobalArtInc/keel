@@ -47,6 +47,8 @@ pub struct Choice {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked: Vec<String>,
 }
 
 impl Choice {
@@ -57,11 +59,21 @@ impl Choice {
             hint: None,
             icon: None,
             group: None,
+            locked: Vec::new(),
         }
     }
 
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn locked<I, S>(mut self, properties: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.locked = properties.into_iter().map(Into::into).collect();
         self
     }
 }
@@ -102,7 +114,7 @@ mod tests {
         let choices = Choices {
             data: vec![
                 Choice::new("01J8A0000000000000000000A1", "acme").hint("reseller"),
-                Choice::new("01J8A0000000000000000000A2", "bob"),
+                Choice::new("01J8A0000000000000000000A2", "bob").locked(["change"]),
             ],
             more: true,
         };
@@ -111,7 +123,7 @@ mod tests {
             json!({
                 "data": [
                     { "value": "01J8A0000000000000000000A1", "label": "acme", "hint": "reseller" },
-                    { "value": "01J8A0000000000000000000A2", "label": "bob" }
+                    { "value": "01J8A0000000000000000000A2", "label": "bob", "locked": ["change"] }
                 ],
                 "more": true
             })

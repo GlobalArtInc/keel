@@ -26,6 +26,7 @@ const TABLE: Record<Control, PhxControl> = {
   tags: 'phx-tags-field',
   key_value: 'phx-key-value-field',
   transfer: 'phx-transfer-list',
+  matrix: 'keel-matrix',
 };
 
 function descriptorWith(property: Record<string, unknown>): Descriptor {
@@ -101,8 +102,8 @@ describe('mapControl', () => {
     ]);
   });
 
-  it('the fourteen controls of the enum map onto the fourteen components', () => {
-    expect(CONTROLS).toHaveLength(14);
+  it('the fifteen controls of the enum map onto the fifteen components', () => {
+    expect(CONTROLS).toHaveLength(15);
     expect([...CONTROLS].sort()).toEqual(Object.keys(TABLE).sort());
     for (const control of CONTROLS) {
       const mapping = mappingOf({ type: 'string', 'x-ui': { control } });
@@ -268,6 +269,35 @@ describe('mapControl', () => {
       component: 'phx-transfer-list',
       choices: [],
       remote: 'dns.zone.options',
+      preset: null,
+    });
+  });
+
+  it('a matrix takes its key, its boolean columns and what they imply from the items', () => {
+    expect(
+      mappingOf({
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            database: { type: 'string', 'x-ui': { key: true } },
+            read: { type: 'boolean' },
+            write: { type: 'boolean', 'x-ui': { implies: ['read'] } },
+          },
+        },
+        'x-keel': { options: 'db.options' },
+        'x-ui': { control: 'matrix' },
+      }),
+    ).toEqual({
+      component: 'keel-matrix',
+      shape: {
+        key: 'database',
+        columns: [
+          { name: 'read', implies: [] },
+          { name: 'write', implies: ['read'] },
+        ],
+      },
+      remote: 'db.options',
       preset: null,
     });
   });

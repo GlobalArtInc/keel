@@ -82,6 +82,78 @@ const CERTIFICATE_FORM: Descriptor = {
   ui: { title: 'demo.certificate.use.title', pages: [{ id: 'main', fields: ['pick'] }] },
 };
 
+const DATABASE_ACCESS: Descriptor = {
+  keel: 1,
+  name: 'demo.database.user.edit',
+  module: 'demo',
+  kind: 'form',
+  mode: 'write',
+  access: { level: 'admin' },
+  params: {
+    type: 'object',
+    properties: {
+      access: {
+        type: 'array',
+        items: { $ref: '#/$defs/Grant' },
+        default: [],
+        'x-keel': { options: 'demo.database.options' },
+        'x-ui': { control: 'matrix', help: 'demo.database.user.access.help' },
+      },
+    },
+    $defs: {
+      Grant: {
+        type: 'object',
+        properties: {
+          database: { type: 'string', 'x-ui': { key: true } },
+          read: { type: 'boolean' },
+          write: { type: 'boolean', 'x-ui': { implies: ['read'] } },
+          change: { type: 'boolean', 'x-ui': { implies: ['read', 'write'] } },
+        },
+        required: ['database', 'read', 'write', 'change'],
+      },
+    },
+  },
+  result: { type: 'object' },
+  ui: { title: 'demo.database.user.edit.title', pages: [{ id: 'main', fields: ['access'] }] },
+};
+
+const DATABASES: Choices = {
+  data: [
+    {
+      value: 'temporal_persistence',
+      label: 'temporal_persistence',
+      hint: 'owned by this login',
+      locked: ['change'],
+    },
+    { value: 'metrics', label: 'metrics', hint: 'created by the panel, owner role metrics_owner' },
+    { value: 'wfs', label: 'wfs', hint: 'owned by globalart', locked: ['change'] },
+    { value: 'statusdeck', label: 'statusdeck', hint: 'owned by globalart', locked: ['change'] },
+    { value: 'atlas', label: 'atlas', hint: 'owned by globalart', locked: ['change'] },
+    { value: 'core', label: 'core', hint: 'owned by globalart', locked: ['change'] },
+  ],
+  more: false,
+};
+
+const DATABASE_MESSAGES = {
+  demo: {
+    database: {
+      user: {
+        access: 'Access',
+        'access.title': 'Database on prod1-postgres',
+        'access.read': 'R',
+        'access.read.full': 'Can read tables',
+        'access.write': 'W',
+        'access.write.full': 'Can insert, update and delete rows',
+        'access.change': 'Ch',
+        'access.change.full': 'Can create and change tables',
+        'access.help':
+          'R reads tables, W also inserts, updates and deletes rows, Ch also creates and changes tables.',
+        edit: { title: 'Database user' },
+      },
+    },
+  },
+};
+
 const MIN_SELECT_WIDTH = 200;
 
 async function chooseCertificate(root: HTMLElement): Promise<void> {
@@ -241,6 +313,47 @@ export const DatetimeField: Story = {
   }),
   play: async ({ canvasElement }) => {
     await waitFor(() => expect(canvasElement.querySelector('phx-datetime-field')).not.toBeNull());
+  },
+};
+
+export const MatrixRights: Story = {
+  decorators: [
+    withKeel({
+      boot: KEEL_BOOT.one,
+      calls: { 'demo.database.options': okEnvelope(DATABASES) },
+      messages: DATABASE_MESSAGES,
+    }),
+  ],
+  render: () => ({
+    props: {
+      form: buildForm(DATABASE_ACCESS, {
+        client: new KeelMockClient({
+          answers: { 'demo.database.options': okEnvelope(DATABASES) },
+        }),
+        values: {
+          access: [
+            { database: 'temporal_persistence', read: true, write: true, change: true },
+            { database: 'metrics', read: true, write: true, change: true },
+            { database: 'wfs', read: true, write: false, change: false },
+            { database: 'statusdeck', read: true, write: true, change: false },
+          ],
+        },
+      }),
+    },
+    template: '<div style="max-width: 1100px"><keel-form [form]="form" /></div>',
+  }),
+  play: async ({ canvasElement }) => {
+    await waitFor(() => expect(canvasElement.querySelectorAll('keel-matrix .row')).toHaveLength(6));
+    const write = canvasElement.querySelector<HTMLInputElement>(
+      'input[aria-label="atlas, Can insert, update and delete rows"]',
+    );
+    write?.click();
+    await waitFor(() =>
+      expect(
+        canvasElement.querySelector<HTMLInputElement>('input[aria-label="atlas, Can read tables"]')
+          ?.checked,
+      ).toBe(true),
+    );
   },
 };
 

@@ -3,6 +3,7 @@ import type { CallError, Envelope } from '@globalart/keel/meta';
 import { firstValueFrom } from 'rxjs';
 import { applyCallError, clearFieldErrors } from './errors';
 import type { FormField, KeelForm } from './model';
+import { submittedRows } from './matrix';
 import { isEmptyValue, isFileList } from './validators';
 
 export type Saved<T = unknown> = Extract<Envelope<T>, { ok: true }>;
@@ -29,7 +30,11 @@ export function bodyOf(
     if (!field.visible() || (upload && isFileField(field))) {
       continue;
     }
-    const value = raw[field.name];
+    const mapping = field.mapping;
+    const value =
+      mapping.component === 'keel-matrix'
+        ? submittedRows(raw[field.name], mapping.shape)
+        : raw[field.name];
     const blank = isEmptyValue(value) && !field.required() && field.nullable;
     body[field.name] = blank ? null : (value ?? null);
   }

@@ -41,6 +41,7 @@ const COMPONENT: Record<Control, string> = {
   tags: 'phx-tags-field',
   key_value: 'phx-key-value-field',
   transfer: 'phx-transfer-list',
+  matrix: 'keel-matrix',
 };
 
 const SCHEMAS: Partial<Record<Control, Record<string, unknown>>> = {
@@ -48,6 +49,13 @@ const SCHEMAS: Partial<Record<Control, Record<string, unknown>>> = {
   switcher: { type: 'string', enum: ['on', 'off'] },
   key_value: { type: 'object', additionalProperties: { type: 'string' } },
   transfer: { type: 'array', items: { type: 'string', enum: ['dns', 'mail', 'web'] } },
+  matrix: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: { name: { type: 'string', 'x-ui': { key: true } }, read: { type: 'boolean' } },
+    },
+  },
 };
 
 function descriptorWith(property: Record<string, unknown>, required = false): Descriptor {
@@ -161,7 +169,7 @@ function element(fixture: ComponentFixture<KeelFieldComponent>): HTMLElement {
 describe('keel-field', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  it('renders each of the fourteen controls on a phx-form-row with the translated label', async () => {
+  it('renders each of the fifteen controls on a phx-form-row with the translated label', async () => {
     for (const control of CONTROLS) {
       const schema = SCHEMAS[control] ?? { type: 'string' };
       const fixture = await render(fieldOf({ ...schema, 'x-ui': { control } }));

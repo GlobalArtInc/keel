@@ -119,6 +119,7 @@ pub enum Control {
     #[serde(rename = "key_value")]
     KeyValue,
     Transfer,
+    Matrix,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -202,6 +203,10 @@ pub struct UiAttrs {
     pub meter: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub key: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub implies: Vec<String>,
 }
 
 impl KeelAttrs {
@@ -238,10 +243,11 @@ mod tests {
     }
 
     #[test]
-    fn the_map_and_transfer_controls_travel_by_their_wire_names() {
+    fn the_map_transfer_and_matrix_controls_travel_by_their_wire_names() {
         for (control, name) in [
             (Control::KeyValue, "key_value"),
             (Control::Transfer, "transfer"),
+            (Control::Matrix, "matrix"),
         ] {
             assert_eq!(serde_json::to_value(control).ok(), Some(json!(name)));
             assert_eq!(
@@ -308,6 +314,23 @@ mod tests {
         let plain = json_schema!({ "type": "string" });
         assert_eq!(KeelAttrs::of(&plain).unwrap(), None);
         assert_eq!(UiAttrs::of(&plain).unwrap(), None);
+    }
+
+    #[test]
+    fn a_property_of_a_matrix_row_marks_the_key_and_names_what_it_implies() {
+        let write = json_schema!({ "type": "boolean", "x-ui": { "implies": ["read"] } });
+        let ui = UiAttrs::of(&write).unwrap().unwrap();
+        assert!(!ui.key);
+        assert_eq!(ui.implies, ["read"]);
+        assert_eq!(
+            serde_json::to_value(&ui).unwrap(),
+            json!({ "implies": ["read"] })
+        );
+        let name = json_schema!({ "type": "string", "x-ui": { "key": true } });
+        let ui = UiAttrs::of(&name).unwrap().unwrap();
+        assert!(ui.key);
+        assert!(ui.implies.is_empty());
+        assert_eq!(serde_json::to_value(&ui).unwrap(), json!({ "key": true }));
     }
 
     #[test]

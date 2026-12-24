@@ -78,6 +78,20 @@ info:
           "level": "reseller",
           "options": "keel.account.options"
         }
+      },
+      "shares": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Share"
+        },
+        "default": [],
+        "x-keel": {
+          "level": "reseller",
+          "options": "keel.account.options"
+        },
+        "x-ui": {
+          "control": "matrix"
+        }
       }
     },
     "required": [
@@ -95,6 +109,33 @@ info:
         "enum": [
           "memo",
           "todo"
+        ]
+      },
+      "Share": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "$ref": "#/$defs/Id",
+            "x-ui": {
+              "key": true
+            }
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "write": {
+            "type": "boolean",
+            "x-ui": {
+              "implies": [
+                "read"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "read",
+          "write"
         ]
       }
     }
@@ -168,7 +209,8 @@ info:
       {
         "id": "owner",
         "fields": [
-          "account"
+          "account",
+          "shares"
         ],
         "show_if": {
           "ne": [

@@ -155,7 +155,7 @@ The HTTP and SSE client.
 Turns the parameter schema and the `ui` block of a descriptor into an Angular reactive form on
 `phx-form-sheet`, `phx-form-section` and `phx-form-row` with phoenix fields: input, password with
 `generate`, select with remote options from a function, toggle, switcher, slider with `unlimited`,
-date, time, file, list field, code field, tags. The `control` value from `x-ui` is a closed enum and
+date, time, file, list field, code field, tags, transfer list, matrix. The `control` value from `x-ui` is a closed enum and
 maps to a component; `x-ui` attributes (`control`, `placeholder`, `help`, `order`, `unlimited`) are
 presentation only and may be ignored without breaking anything, while the `x-keel` attributes (`level`, `secret`,
 `once`, `check`, `options`) carry protocol semantics that the server enforces.
@@ -174,7 +174,7 @@ select with remote options that starts with a value its loaded options do not ho
 function once for that value, which the function finds by its exact key, so a preset or read-only
 select shows the label of its value. A form of one page is drawn without the collapsible header of
 that page, and the simple controls of a page stop at 640 px (`--keel-form-control-max`) while the
-list, key-value and transfer controls keep the width of the sheet.
+list, key-value, transfer and matrix controls keep the width of the sheet.
 
 The control mapping is one table in `mapping.ts`, from the closed `control` enum onto phoenix
 components, with the schema deciding what the descriptor leaves open:
@@ -194,6 +194,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `code` | `phx-code-editor` of `@globalart/phoenix-ui/code`, inside a `@defer (on immediate)` block so CodeMirror stays in its own lazy chunk | the language stays plain: the vocabulary has no attribute for it, and the configuration editor of `panel` is a custom view that sets its own |
 | `key_value` | `phx-key-value-field` | an object; the key pattern from `propertyNames.pattern`, the field keeping the control invalid while a key is empty, refused or repeated; an untouched map is submitted as `{}` |
 | `transfer` | `phx-transfer-list` | an array of ids, its items from the choices a recompute served, else from the options function of `x-keel.options` (the first page of 20, loaded once and searched locally), else from the `enum` of the items |
+| `matrix` | `keel-matrix`, built from `phx-checkbox`, `phx-searchbar`, `phx-field-hint` and the tokens of the theme | an array whose items are an object with one string property marked `x-ui.key` and one or more booleans; its rows from the choices a recompute served, else from the options function of `x-keel.options`, every page of it, with `hint` after the label muted and `locked` naming the boxes of that row that stay disabled and keep what the form holds; the value holds only the rows with a box set and the body sends the same; a property that has `x-ui.implies` sets what it names when it is set and is cleared when one it implies is cleared, a locked box never moving; the header carries the `<field>.title` key and the short label of each column (`<field>.<property>`, the full one `<field>.<property>.full` as the tooltip and the name of the box with the row's label); more than 200 rows put a filter above the table; at 640 px and below a row wraps, the name above and the boxes below with their short labels; an error at `field[i]` or `field[i].property` shows at the i-th row of the body |
 | `tags` | `phx-tags-field` | |
 | none | inferred | a `boolean` is a toggle; an `enum` or `x-keel.options` a select; an `integer` or `number` a `phx-number-field` with the bounds, `unlimited` for a nullable field; a `string` with `format: date` a date and with `format: date-time` a `phx-datetime-field` that shows the zone of the browser and keeps the value an RFC 3339 instant in UTC, null when empty; an array of strings the tags field; anything else an input |
 
@@ -210,7 +211,7 @@ components, with the schema deciding what the descriptor leaves open:
   a copy control, since no replay and no later read answers it again.
 - Remote options. A field with `x-keel.options` names a `kind: options` function. The form calls it
   with `{ search, scope, limit, cursor }` and receives `{ data: [{ value, label, hint?, icon?,
-  group? }], more }`, which is exactly the remote mode of `phx-select`. A submit the server answered
+  group?, locked? }], more }`, which is exactly the remote mode of `phx-select`. A submit the server answered
   with an error asks every such field for its options again, with the search it holds, since the
   failed call may have created what the list should now offer (a link made before a later step
   failed); the typed values, the picked options and the errors stay as they are, and a form with

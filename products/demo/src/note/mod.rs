@@ -79,6 +79,17 @@ struct Pick {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
+struct Share {
+    #[schemars(extend("x-ui" = json!({ "key": true })))]
+    pub account: Id,
+    pub read: bool,
+    #[schemars(extend("x-ui" = json!({ "implies": ["read"] })))]
+    pub write: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
 struct NoteEdit {
     pub id: Option<Id>,
     #[schemars(length(min = 1, max = 200))]
@@ -94,6 +105,9 @@ struct NoteEdit {
     pub due: Option<NaiveDate>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": "keel.account.options" })))]
     pub account: Option<Id>,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": "keel.account.options" }), "x-ui" = json!({ "control": "matrix" })))]
+    pub shares: Vec<Share>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]

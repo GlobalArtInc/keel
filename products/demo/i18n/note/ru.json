@@ -76,6 +76,12 @@
       },
       "to": "Созданы по"
     },
+    "shares": "Доступ",
+    "shares.read": "Ч",
+    "shares.read.full": "Чтение",
+    "shares.title": "Аккаунт",
+    "shares.write": "З",
+    "shares.write.full": "Изменение",
     "shortcut": {
       "create": "Новая заметка"
     },

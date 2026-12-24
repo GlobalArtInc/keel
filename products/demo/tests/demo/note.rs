@@ -780,6 +780,41 @@ async fn ctl_note_list_out_table_shows_translated_headers_in_en_and_ru() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn the_shares_matrix_of_a_note_is_for_a_reseller_and_its_rows_name_every_box() {
+    let harness = crate::demo().boot().await;
+    let account = harness.fixtures().accounts.a1.to_string();
+    let rows = json!([{ "account": account, "read": true, "write": false }]);
+    let by_user = harness
+        .call(
+            Who::A1,
+            "note.edit",
+            json!({ "title": "shared", "shares": rows }),
+        )
+        .await;
+    assert_eq!(
+        by_user.error().map(|error| error.code),
+        Some(ErrorCode::ForbiddenField)
+    );
+    let by_reseller = harness
+        .call(
+            Who::Reseller,
+            "note.edit",
+            json!({ "title": "shared", "shares": rows }),
+        )
+        .await;
+    assert!(by_reseller.data().is_some(), "{:?}", by_reseller.error());
+    let unfinished = harness
+        .call(
+            Who::Reseller,
+            "note.edit",
+            json!({ "title": "unfinished", "shares": [{ "account": account, "read": true }] }),
+        )
+        .await;
+    assert_eq!(unfinished.status(), 422, "{:?}", unfinished.error());
+    harness.finish().await;
+}
+
 fn field_error(reply: &Reply, path: &str) -> keel::types::FieldError {
     let error = reply.error().expect("an error envelope");
     assert_eq!(error.code, ErrorCode::Validation, "{error:?}");

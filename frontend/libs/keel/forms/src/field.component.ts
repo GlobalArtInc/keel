@@ -50,6 +50,12 @@ import {
 } from '@globalart/phoenix-ui';
 import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
 import type { ControlMapping } from './mapping';
+import {
+  KeelMatrixComponent,
+  type MatrixColumnLabel,
+  type MatrixRowError,
+} from './matrix.component';
+import { splitFindings, submittedRows, type MatrixFindings } from './matrix';
 import type { FormField } from './model';
 import { toSelectOption } from './options';
 import { findingsOf } from './validators';
@@ -74,6 +80,7 @@ const WIDE_COMPONENTS: readonly string[] = [
   'phx-list-field',
   'phx-key-value-field',
   'phx-transfer-list',
+  'keel-matrix',
   'phx-code-editor',
   'phx-file-field',
 ];
@@ -111,6 +118,7 @@ const UNLIMITED_KEY = 'phx.unlimited';
     PhxTagsFieldComponent,
     PhxKeyValueFieldComponent,
     PhxTransferListComponent,
+    KeelMatrixComponent,
   ],
   template: `
     <phx-form-row [label]="label()" [required]="required()">
@@ -334,6 +342,23 @@ const UNLIMITED_KEY = 'phx.unlimited';
             width="full"
           />
         }
+        @case ('keel-matrix') {
+          @defer (on immediate) {
+            <keel-matrix
+              [shape]="matrixShape()"
+              [columns]="matrixColumns()"
+              [choices]="matrixChoices()"
+              [value]="state().value"
+              [title]="matrixTitle()"
+              [errors]="matrixErrors()"
+              [disabled]="disabled()"
+              [loading]="loading()"
+              [hint]="hint()"
+              [error]="error()"
+              (valueChange)="setValue($event)"
+            />
+          }
+        }
       }
       @if (bare()) {
         @if (hint(); as hint) {
@@ -466,11 +491,11 @@ export class KeelFieldComponent {
       return this.i18n.t(failure.key, failure.params);
     }
     const { shown, findings } = this.state();
-    const finding = findings[0];
+    const finding = (this.matrixFindings()?.rest ?? findings)[0];
     if (!shown || finding === undefined) {
       return null;
     }
-    return this.i18n.t(finding.key ?? finding.code ?? 'keel.error.validation', finding.params);
+    return this.say(finding);
   });
   protected readonly invalid = computed(() => this.error() !== null);
   protected readonly bare = computed(() => {
@@ -551,6 +576,50 @@ export class KeelFieldComponent {
     }));
   });
 
+  protected readonly matrixShape = computed(
+    () => member(this.mapping(), 'keel-matrix')?.shape ?? { key: '', columns: [] },
+  );
+  protected readonly matrixChoices = computed<readonly Choice[]>(
+    () => this.field().choices() ?? this.field().options?.choices() ?? [],
+  );
+  protected readonly matrixColumns = computed<MatrixColumnLabel[]>(() =>
+    this.matrixShape().columns.map((column) => {
+      const short = this.i18n.t(`${this.field().labelKey}.${column.name}`);
+      const full = `${this.field().labelKey}.${column.name}.full`;
+      return { name: column.name, short, full: this.i18n.has(full) ? this.i18n.t(full) : short };
+    }),
+  );
+  protected readonly matrixTitle = computed(() => {
+    const title = `${this.field().labelKey}.title`;
+    return this.i18n.has(title) ? this.i18n.t(title) : this.label();
+  });
+  protected readonly matrixErrors = computed<Record<string, MatrixRowError>>(() => {
+    const rows = this.state().shown ? (this.matrixFindings()?.rows ?? null) : null;
+    const errors: Record<string, MatrixRowError> = {};
+    for (const [key, held] of rows ?? []) {
+      const { finding } = held[0];
+      errors[key] = {
+        message: this.say(finding),
+        columns: held.flatMap((entry) => (entry.column === null ? [] : [entry.column])),
+      };
+    }
+    return errors;
+  });
+
+  private readonly matrixFindings = computed<MatrixFindings | null>(() => {
+    const matrix = member(this.mapping(), 'keel-matrix');
+    if (matrix === null) {
+      return null;
+    }
+    const { findings, value } = this.state();
+    return splitFindings(
+      findings,
+      this.field().name,
+      submittedRows(value, matrix.shape),
+      matrix.shape.key,
+    );
+  });
+
   private readonly numeric = computed(
     () => member(this.mapping(), 'phx-slider') ?? member(this.mapping(), 'phx-number-field'),
   );
@@ -568,8 +637,16 @@ export class KeelFieldComponent {
       untracked(() => this.reflect(value, disabled));
     });
     effect(() => {
-      const options = member(this.mapping(), 'phx-transfer-list') ? this.field().options : null;
+      const listed =
+        member(this.mapping(), 'phx-transfer-list') ?? member(this.mapping(), 'keel-matrix');
+      const options = listed ? this.field().options : null;
       untracked(() => options?.search(''));
+    });
+    effect(() => {
+      const options = member(this.mapping(), 'keel-matrix') ? this.field().options : null;
+      if (options?.more() && !options.loading() && options.failure() === null) {
+        untracked(() => options.loadMore());
+      }
     });
     this.mirror.events.pipe(takeUntilDestroyed()).subscribe((event) => {
       if (event instanceof ValueChangeEvent && event.value !== this.control().value) {
@@ -630,6 +707,10 @@ export class KeelFieldComponent {
         this.mirror.enable({ emitEvent: false });
       }
     }
+  }
+
+  private say(finding: FieldError): string {
+    return this.i18n.t(finding.key ?? finding.code ?? 'keel.error.validation', finding.params);
   }
 
   private translate(key: string | null): string | null {

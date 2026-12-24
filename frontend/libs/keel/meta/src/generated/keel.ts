@@ -119,7 +119,8 @@ export type Control =
   | 'code'
   | 'tags'
   | 'key_value'
-  | 'transfer';
+  | 'transfer'
+  | 'matrix';
 export type Mode = 'read' | 'write';
 export type Idempotency = 'optional' | 'required';
 export type ScreenResult = 'redirect' | 'task' | 'download';
@@ -364,6 +365,7 @@ export interface Choice {
   hint?: string | null;
   icon?: string | null;
   group?: string | null;
+  locked?: string[];
 }
 export interface Choices {
   data: Choice[];
@@ -611,4 +613,6 @@ export interface UiAttrs {
   unlimited?: boolean | null;
   meter?: string | null;
   badge?: string | null;
+  key?: boolean;
+  implies?: string[];
 }

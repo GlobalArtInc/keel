@@ -255,6 +255,23 @@ pub enum FreezeProblem {
         field: String,
         sibling: String,
     },
+    #[error("function {function}: field {field} has the matrix control without {X_KEEL}.options")]
+    MatrixWithoutOptions { function: String, field: String },
+    #[error("function {function}: field {field} has the matrix control, but {problem}")]
+    MatrixShape {
+        function: String,
+        field: String,
+        problem: &'static str,
+    },
+    #[error(
+        "function {function}: field {field} names {target} in {X_UI}.implies of {property}, which is not another boolean property of its items"
+    )]
+    MatrixImplies {
+        function: String,
+        field: String,
+        property: String,
+        target: String,
+    },
     #[error("function {function}: the upload carries no form block to render its fields")]
     UploadWithoutForm { function: String },
     #[error("function {function}: only a download can be post only, not {kind}")]
@@ -1933,6 +1950,7 @@ impl References<'_> {
                 continue;
             };
             let mut file = false;
+            let mut options_named = false;
             match KeelAttrs::of(&schema) {
                 Ok(Some(attrs)) => {
                     if let Some(by) = &attrs.check_by
@@ -1946,6 +1964,7 @@ impl References<'_> {
                         });
                     }
                     if let Some(options) = &attrs.options {
+                        options_named = true;
                         self.function(
                             &format!("field {field} {X_KEEL}.options"),
                             options,
@@ -1967,10 +1986,100 @@ impl References<'_> {
                         field: field.clone(),
                     });
                 }
+                Ok(Some(attrs)) if attrs.control == Some(Control::Matrix) => {
+                    self.matrix(field, property, defs, options_named);
+                }
                 Ok(_) => {}
                 Err(error) => self.attrs(field, X_UI, error),
             }
         }
+    }
+
+    fn matrix(&mut self, field: &str, property: &Value, defs: Option<&Value>, options: bool) {
+        if !options {
+            self.problems.push(FreezeProblem::MatrixWithoutOptions {
+                function: self.function.to_owned(),
+                field: field.to_owned(),
+            });
+        }
+        let items = dereferenced(property, defs)
+            .filter(|array| array.get("type").and_then(Value::as_str) == Some("array"))
+            .and_then(|array| array.get("items"))
+            .and_then(|items| dereferenced(items, defs))
+            .filter(|items| items.get("type").and_then(Value::as_str) == Some("object"));
+        let Some(items) = items else {
+            self.matrix_shape(field, "it is not an array of objects");
+            return;
+        };
+        let mut keys = Vec::new();
+        let mut booleans = Vec::new();
+        let mut strangers = false;
+        let mut implied = Vec::new();
+        let properties = items.get("properties").and_then(Value::as_object);
+        for (name, schema) in properties.into_iter().flatten() {
+            let attrs = match Schema::try_from(schema.clone())
+                .map_err(|error| error.to_string())
+                .and_then(|schema| UiAttrs::of(&schema).map_err(|error| error.to_string()))
+            {
+                Ok(attrs) => attrs.unwrap_or_default(),
+                Err(reason) => {
+                    self.problems.push(FreezeProblem::Attrs {
+                        function: self.function.to_owned(),
+                        field: format!("{field}.{name}"),
+                        namespace: X_UI,
+                        reason,
+                    });
+                    UiAttrs::default()
+                }
+            };
+            if attrs.key {
+                keys.push(schema);
+            } else if has_plain_type(schema, defs, "boolean") {
+                booleans.push(name.as_str());
+            } else {
+                strangers = true;
+            }
+            for target in attrs.implies {
+                implied.push((name.clone(), target));
+            }
+        }
+        match keys.as_slice() {
+            [schema] if !has_plain_type(schema, defs, "string") => {
+                self.matrix_shape(field, "its key property is not a string");
+            }
+            [_] => {}
+            _ => self.matrix_shape(
+                field,
+                "its items do not have exactly one property marked x-ui.key",
+            ),
+        }
+        if strangers && keys.len() == 1 {
+            self.matrix_shape(
+                field,
+                "its items hold a property besides the key that is not a boolean",
+            );
+        }
+        if booleans.is_empty() {
+            self.matrix_shape(field, "its items hold no boolean property");
+        }
+        for (property, target) in implied {
+            if target == property || !booleans.contains(&target.as_str()) {
+                self.problems.push(FreezeProblem::MatrixImplies {
+                    function: self.function.to_owned(),
+                    field: field.to_owned(),
+                    property,
+                    target,
+                });
+            }
+        }
+    }
+
+    fn matrix_shape(&mut self, field: &str, problem: &'static str) {
+        self.problems.push(FreezeProblem::MatrixShape {
+            function: self.function.to_owned(),
+            field: field.to_owned(),
+            problem,
+        });
     }
 
     fn upload(
@@ -4110,6 +4219,196 @@ mod tests {
 
     module!(LAPSED, "lapsed", ["base"], lapsed_upload_init);
 
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct RowGrant {
+        #[schemars(extend("x-ui" = json!({ "key": true })))]
+        database: String,
+        read: bool,
+        #[schemars(extend("x-ui" = json!({ "implies": ["read"] })))]
+        write: bool,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct RowKeyless {
+        database: String,
+        read: bool,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct RowTwokeys {
+        #[schemars(extend("x-ui" = json!({ "key": true })))]
+        database: String,
+        #[schemars(extend("x-ui" = json!({ "key": true })))]
+        server: String,
+        read: bool,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct RowNumbered {
+        #[schemars(extend("x-ui" = json!({ "key": true })))]
+        database: i32,
+        read: bool,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct RowStranger {
+        #[schemars(extend("x-ui" = json!({ "key": true })))]
+        database: String,
+        read: bool,
+        note: String,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct RowBoolless {
+        #[schemars(extend("x-ui" = json!({ "key": true })))]
+        database: String,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct RowDangling {
+        #[schemars(extend("x-ui" = json!({ "key": true })))]
+        database: String,
+        read: bool,
+        #[schemars(extend("x-ui" = json!({ "implies": ["ghost"] })))]
+        write: bool,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct RowSelfish {
+        #[schemars(extend("x-ui" = json!({ "key": true })))]
+        database: String,
+        #[schemars(extend("x-ui" = json!({ "implies": ["read"] })))]
+        read: bool,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Matrices {
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options" }), "x-ui" = json!({ "control": "matrix" })))]
+        fine: Vec<RowGrant>,
+        #[schemars(extend("x-ui" = json!({ "control": "matrix" })))]
+        unfed: Vec<RowGrant>,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options" }), "x-ui" = json!({ "control": "matrix" })))]
+        flat: Vec<String>,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options" }), "x-ui" = json!({ "control": "matrix" })))]
+        keyless: Vec<RowKeyless>,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options" }), "x-ui" = json!({ "control": "matrix" })))]
+        twokeys: Vec<RowTwokeys>,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options" }), "x-ui" = json!({ "control": "matrix" })))]
+        numbered: Vec<RowNumbered>,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options" }), "x-ui" = json!({ "control": "matrix" })))]
+        stranger: Vec<RowStranger>,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options" }), "x-ui" = json!({ "control": "matrix" })))]
+        boolless: Vec<RowBoolless>,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options" }), "x-ui" = json!({ "control": "matrix" })))]
+        dangling: Vec<RowDangling>,
+        #[schemars(extend("x-keel" = json!({ "options": "base.item.options" }), "x-ui" = json!({ "control": "matrix" })))]
+        selfish: Vec<RowSelfish>,
+    }
+
+    fn matrices_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Matrices, Nothing>("matrices.item.edit")
+                .kind(Kind::Form)
+                .level(Level::User)
+                .unowned()
+                .handler(|_: Call<Matrices>| async { Ok(Nothing {}) }),
+        );
+        Ok(())
+    }
+
+    module!(MATRICES, "matrices", ["base"], matrices_init);
+
+    fn matrix_problems(field: &str) -> Vec<String> {
+        let marker = format!(": field {field} ");
+        problems(&[&BASE, &MATRICES], &[&BASE_BUNDLE])
+            .into_iter()
+            .filter(|problem| problem.contains(&marker))
+            .collect()
+    }
+
+    #[test]
+    fn a_matrix_of_rows_with_one_string_key_and_booleans_freezes_clean() {
+        assert_eq!(matrix_problems("fine"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_matrix_without_an_options_function_fails_freeze() {
+        assert_eq!(
+            matrix_problems("unfed"),
+            [
+                "function matrices.item.edit: field unfed has the matrix control without x-keel.options"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_matrix_that_is_not_an_array_of_objects_fails_freeze() {
+        assert_eq!(
+            matrix_problems("flat"),
+            [
+                "function matrices.item.edit: field flat has the matrix control, but it is not an array of objects"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_matrix_whose_rows_mark_no_key_or_two_fails_freeze() {
+        for field in ["keyless", "twokeys"] {
+            assert_eq!(
+                matrix_problems(field),
+                [format!(
+                    "function matrices.item.edit: field {field} has the matrix control, but its items do not have exactly one property marked x-ui.key"
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn a_matrix_whose_key_is_not_a_string_fails_freeze() {
+        assert_eq!(
+            matrix_problems("numbered"),
+            [
+                "function matrices.item.edit: field numbered has the matrix control, but its key property is not a string"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_matrix_whose_rows_hold_a_property_that_is_not_a_boolean_fails_freeze() {
+        assert_eq!(
+            matrix_problems("stranger"),
+            [
+                "function matrices.item.edit: field stranger has the matrix control, but its items hold a property besides the key that is not a boolean"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_matrix_whose_rows_hold_no_boolean_fails_freeze() {
+        assert_eq!(
+            matrix_problems("boolless"),
+            [
+                "function matrices.item.edit: field boolless has the matrix control, but its items hold no boolean property"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_implication_must_name_another_boolean_property_of_the_rows() {
+        assert_eq!(
+            matrix_problems("dangling"),
+            [
+                "function matrices.item.edit: field dangling names ghost in x-ui.implies of write, which is not another boolean property of its items"
+            ]
+        );
+        assert_eq!(
+            matrix_problems("selfish"),
+            [
+                "function matrices.item.edit: field selfish names read in x-ui.implies of read, which is not another boolean property of its items"
+            ]
+        );
+    }
+
     #[test]
     fn the_upload_attribute_is_dropped_while_the_licence_is_degraded() {
         let frozen = freeze(&[&BASE, &LAPSED], &[&BASE_BUNDLE]).unwrap();
@@ -4610,6 +4909,27 @@ mod section_tests {
             ]
         );
     }
+}
+
+fn dereferenced<'a>(schema: &'a Value, defs: Option<&'a Value>) -> Option<&'a Value> {
+    const DEPTH: usize = 8;
+    let mut current = schema;
+    for _ in 0..DEPTH {
+        let Some(reference) = current.get("$ref").and_then(Value::as_str) else {
+            return Some(current);
+        };
+        current = reference
+            .strip_prefix("#/$defs/")
+            .and_then(|name| defs.and_then(|defs| defs.get(name)))?;
+    }
+    None
+}
+
+fn has_plain_type(schema: &Value, defs: Option<&Value>, wanted: &str) -> bool {
+    dereferenced(schema, defs)
+        .and_then(|schema| schema.get("type"))
+        .and_then(Value::as_str)
+        == Some(wanted)
 }
 
 fn has_type(schema: &Value, wanted: &str) -> bool {

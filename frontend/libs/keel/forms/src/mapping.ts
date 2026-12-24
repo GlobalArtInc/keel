@@ -1,4 +1,5 @@
 import type { Check, Control, KeelAttrs, UiAttrs } from '@globalart/keel/meta';
+import { matrixShapeOf, type MatrixShape } from './matrix';
 import { enumOf, isObject, numberOf, propertiesOf, resolveSchema, type JsonObject } from './schema';
 
 export interface FieldSchema {
@@ -36,6 +37,7 @@ export type ControlMapping = { preset: Check | null } & (
   | { component: 'phx-tags-field' }
   | { component: 'phx-key-value-field'; keyPattern: string | null }
   | { component: 'phx-transfer-list'; choices: string[]; remote: string | null }
+  | { component: 'keel-matrix'; shape: MatrixShape; remote: string | null }
 );
 
 export type PhxControl = ControlMapping['component'];
@@ -55,6 +57,7 @@ export const CONTROLS: readonly Control[] = [
   'tags',
   'key_value',
   'transfer',
+  'matrix',
 ];
 
 export function mapControl(field: FieldSchema): ControlMapping {
@@ -110,6 +113,13 @@ export function mapControl(field: FieldSchema): ControlMapping {
       return {
         component: 'phx-transfer-list',
         choices: field.keel.options ? [] : (enumOf(itemsOf(field).schema) ?? []),
+        remote: field.keel.options ?? null,
+        preset,
+      };
+    case 'matrix':
+      return {
+        component: 'keel-matrix',
+        shape: matrixShapeOf(itemsOf(field).schema, field.defs),
         remote: field.keel.options ?? null,
         preset,
       };

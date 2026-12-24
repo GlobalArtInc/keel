@@ -122,7 +122,7 @@ pub fn edit() -> FunctionDef {
         .ui(Form::new("note.edit.title")
             .read("note.get")
             .page("main", ["title", "body", "kind", "due", "tags"])
-            .page("owner", ["account"])
+            .page("owner", ["account", "shares"])
             .show_if("$principal.level != 'user'")
             .field("kind")
             .recompute("note.recompute")

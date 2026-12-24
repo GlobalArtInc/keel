@@ -9,6 +9,14 @@ export type {
   KeelForm,
 } from './model';
 export { CONTROLS, mapControl } from './mapping';
+export { MATRIX_FILTER_ROWS, matrixShapeOf, rowsOf, splitFindings, submittedRows } from './matrix';
+export type {
+  MatrixColumn,
+  MatrixFindings,
+  MatrixRow,
+  MatrixRowFinding,
+  MatrixShape,
+} from './matrix';
 export type { ControlMapping, FieldSchema, InputType, PhxControl } from './mapping';
 export { applyConditions, contextOf, holds } from './conditions';
 export type { ConditionScope } from './conditions';
@@ -54,6 +62,7 @@ export type { OnceRow } from './once';
 export { KeelFormComponent, SAVE_KEY } from './form.component';
 export { KeelFindingsComponent, VALIDATION_KEY, bannerEntryOf } from './findings.component';
 export type { BannerEntry } from './findings.component';
+export type { MatrixColumnLabel, MatrixRowError } from './matrix.component';
 export { KeelPageComponent } from './page.component';
 export { KeelFieldComponent, UPLOADED_KEY, UPLOADING_KEY, UPLOAD_KEY } from './field.component';
 export { KeelOnceComponent, ONCE_TITLE_KEY } from './once.component';

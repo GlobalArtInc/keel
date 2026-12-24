@@ -744,6 +744,12 @@
             "string",
             "null"
           ]
+        },
+        "locked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -1042,7 +1048,8 @@
         "code",
         "tags",
         "key_value",
-        "transfer"
+        "transfer",
+        "matrix"
       ]
     },
     "DashboardLayout": {
@@ -2797,6 +2804,15 @@
             "string",
             "null"
           ]
+        },
+        "key": {
+          "type": "boolean"
+        },
+        "implies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

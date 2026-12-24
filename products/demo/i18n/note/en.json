@@ -76,6 +76,12 @@
       },
       "to": "Created until"
     },
+    "shares": "Shared with",
+    "shares.read": "R",
+    "shares.read.full": "Can read",
+    "shares.title": "Account",
+    "shares.write": "W",
+    "shares.write.full": "Can change",
     "shortcut": {
       "create": "New note"
     },
