@@ -8,8 +8,8 @@ use keel::sdk::sea_orm::{
 };
 
 use crate::host::{Effects, Gone};
-use crate::names::{NAME, owner_of};
-use crate::{FEATURE, database, grant, login};
+use crate::names::{DATABASE_MAX, NAME, NAME_MAX, OWNER, owner_of};
+use crate::{FEATURE, database, grant, limit, login};
 
 pub(crate) const READ: &str = "hosting.database.read";
 pub(crate) const MANAGE: &str = "hosting.database.manage";
@@ -17,6 +17,7 @@ const LIST: &str = "hosting.database.list";
 pub(crate) const CREATE: &str = "hosting.database.create";
 const DELETE: &str = "hosting.database.delete";
 pub(crate) const OPTIONS: &str = "hosting.database.options";
+pub(crate) const USERS: &str = "hosting.user.options";
 const MAX_OPTIONS: u32 = 100;
 const EXISTS: &str = "hosting.database.error.exists";
 
@@ -24,8 +25,11 @@ const EXISTS: &str = "hosting.database.error.exists";
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 struct DatabaseCreate {
-    #[schemars(length(min = 7, max = 64), pattern(NAME))]
+    #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME))]
     name: String,
+    #[serde(default)]
+    #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS })))]
+    owner: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -98,11 +102,13 @@ pub(crate) fn create() -> FunctionDef {
         .access(Level::User, MANAGE)
         .feature(FEATURE)
         .owned::<database::Entity>()
-        .ui(Form::new("hosting.database.create.title").page("main", ["name"]))
+        .ui(Form::new("hosting.database.create.title").page("main", ["name", "owner"]))
         .handler(|call: Call<DatabaseCreate>| async move {
             let name = call.params().name.clone();
-            let owner = owner_of(&call, &name).await?;
+            let owner =
+                owner_of(&call, &name, call.params().owner.as_deref(), DATABASE_MAX).await?;
             let account = call.resolve_account(Some(owner.account)).await?;
+            limit::databases(&call, &account).await?;
             let tx = call.tx()?;
             refuse_taken(tx, &name).await?;
             let now = call.require::<dyn Clock>()?.now();

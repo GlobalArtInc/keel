@@ -422,6 +422,22 @@ the mode of the home as they are.
 `host.policy.get` lets a product learn how its section names accounts before it sends a name, and
 `host.user.check` lets a form refuse a name before the transaction that records it; both only read.
 
+KeelPanel asks `host.policy.get` when `hosting` starts, every hour and at the first call that needs
+the answer while it has none, and keeps the answer in memory only, so a switch of the policy needs
+no restart of the kernel. It names bare only when the agent answers `names: bare` with a home root;
+an agent that answers neither, that lacks the operation or that never answered leaves it strict,
+with `hp_`, the homes `keel-panel-<name>` under `www` and the database names that carry their
+hosting user, exactly as before. Under bare names a `before` hook of `hosting.user.create` asks
+`host.user.check` and takes a name only when no account of that name is on the host, its home in
+every home root is free and the panel holds no user of that name; an administrator sees which of
+these stopped it, every other level sees the one answer that the name is taken, so a form never
+tells a customer which accounts the host holds. A `host.user.create` that answers `created: false`
+for a new row leaves the row in `error` with that answer and the account and its home untouched.
+A database or database user names its hosting user in the field `owner`, checked against the
+caller's accounts on the server, its limit counted on that user's account; FTP logins carry no
+prefix. The rows made before keep their names, homes and owners, which the panel reads from its
+tables and never recomputes.
+
 ### MariaDB names and the journal
 
 The agent tells its own databases and logins from the others by a journal on the same server:

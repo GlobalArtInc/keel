@@ -15,8 +15,8 @@ COLLECT_JOB=stats.collect
 SAMPLE_WAIT=360
 STAMP=$(date +%s)
 NAME=vm$STAMP
-USER_NAME=hp_$NAME
-HOME_DIR=$WWW/keel-panel-$NAME
+USER_NAME=$NAME
+HOME_DIR=$WWW/$NAME
 NOLOGIN=/usr/sbin/nologin
 LOGIN_SHELL=/bin/bash
 DOMAIN=$NAME.test
@@ -54,7 +54,7 @@ FTP_DIR=/etc/vsftpd/keel
 FTP_PASSWD=$FTP_DIR/keel-panel-passwd
 FTP_USERS=/etc/vsftpd/keel-users
 FTP_NAME=${NAME}up
-FTP_LOGIN=hp_$FTP_NAME
+FTP_LOGIN=$FTP_NAME
 FTP_PASSWORD=ftp-$STAMP-secret
 FTP_CHROOT=$DOC_ROOT/uploads
 LIB=/var/lib/keel
@@ -626,10 +626,10 @@ db_proof() {
   account=$(call keel.account.create kind=user | field data.id) || fail "keel ctl keel.account.create failed"
   id=$(call hosting.user.create "name=$NAME" "account=$account" | field data.id) || fail "keel ctl hosting.user.create failed"
   check "the hosting user $NAME turns active" eventually state_is "$id" active
-  database=$(call hosting.database.create "name=$DATABASE" | field data.id) || fail "keel ctl hosting.database.create failed"
+  database=$(call hosting.database.create "name=$DATABASE" "owner=$id" | field data.id) || fail "keel ctl hosting.database.create failed"
   check "the database $DATABASE turns active" eventually database_state_is "$database" active
   check "mariadb has the database $DATABASE" database_exists
-  user=$(call hosting.database.user.create "name=$DATABASE_USER" "password=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$DATABASE_PASSWORD")" "databases=[\"$database\"]" | field data.id) || fail "keel ctl hosting.database.user.create failed"
+  user=$(call hosting.database.user.create "name=$DATABASE_USER" "owner=$id" "password=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$DATABASE_PASSWORD")" "databases=[\"$database\"]" | field data.id) || fail "keel ctl hosting.database.user.create failed"
   check "the database user $DATABASE_USER turns active" eventually database_user_state_is "$user" active
   check "mariadb has the user $DATABASE_USER" database_user_exists
   check "$DATABASE_USER creates a table in $DATABASE with its password" reaches_database
@@ -969,7 +969,7 @@ backup_proof() {
   check "the hosting user $NAME turns active" eventually state_is "$id" active
   site=$(call hosting.site.create "user=$id" "domain=$DOMAIN" | field data.id) || fail "keel ctl hosting.site.create failed"
   check "the site $DOMAIN turns active" eventually site_state_is "$site" active
-  database=$(call hosting.database.create "name=$DATABASE" | field data.id) || fail "keel ctl hosting.database.create failed"
+  database=$(call hosting.database.create "name=$DATABASE" "owner=$id" | field data.id) || fail "keel ctl hosting.database.create failed"
   check "the database $DATABASE turns active" eventually database_state_is "$database" active
   check "mariadb has the database $DATABASE" database_exists
   mariadb -e "CREATE TABLE \`$DATABASE\`.proof (v TEXT); INSERT INTO \`$DATABASE\`.proof VALUES ('kept-$STAMP')"

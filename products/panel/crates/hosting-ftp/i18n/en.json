@@ -29,7 +29,7 @@
         "exists": "The login {name} is already taken",
         "hashing": "The password could not be hashed",
         "id": "There is no FTP account {id}",
-        "name": "{name} is not a login: lowercase letters, digits, underscores and dashes, starting with a letter",
+        "name": "{name} is not a login: lowercase letters, digits, underscores and dashes, starting with a letter, {max} characters at most",
         "password": "A password carries no control characters",
         "site": "The site is not one of yours",
         "site_gone": "The site {site} of the FTP account is gone",
@@ -38,7 +38,7 @@
       "list": {
         "title": "FTP accounts"
       },
-      "name": "Login, after hp_",
+      "name": "Login; a host with the strict names puts hp_ before it",
       "page": {
         "main": "FTP account"
       },

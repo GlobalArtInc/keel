@@ -1,5 +1,5 @@
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
 use crate::api::{HostingUser, HostingUsers};
 use crate::user;
@@ -23,6 +23,20 @@ impl HostingUsers for Lookup {
             .await?
             .map(hosting_user)
             .transpose()
+    }
+
+    async fn sole(&self, db: &Db, scope: &AccountScope) -> Result<Option<HostingUser>> {
+        let mut rows = scope
+            .apply(user::Entity::find())
+            .order_by_asc(user::Column::Id)
+            .limit(2)
+            .all(db)
+            .await?;
+        if rows.len() == 1 {
+            rows.pop().map(hosting_user).transpose()
+        } else {
+            Ok(None)
+        }
     }
 }
 

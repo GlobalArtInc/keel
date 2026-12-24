@@ -14,14 +14,13 @@ mod names;
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
 use keel_host::api::HostExecutor;
-use keel_hosting_users::api::HostingUsers;
+use keel_hosting_users::api::{HostNaming, HostingUsers};
 
 use config::{DatabaseConfig, SECTION};
 use host::Dumps;
 use lookup::Lookup;
 
 const PRODUCT: &str = "panel";
-const USER_PREFIX: &str = "hp_";
 const FEATURE: &str = "panel.databases";
 const DATABASE_LIMIT: &str = "hosting.database.max";
 const LOGIN_LIMIT: &str = "hosting.database.user.max";
@@ -45,6 +44,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let attached = Arc::clone(&dumps);
     r.require::<dyn HostExecutor>()
         .require::<dyn HostingUsers>()
+        .require::<dyn HostNaming>()
         .provide::<dyn api::Databases>(Arc::new(Lookup))
         .function(databases::list())
         .function(databases::create())
@@ -68,8 +68,6 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .icon("key")
                 .order(20),
         )
-        .within(databases::CREATE, limit::databases)
-        .within(logins::CREATE, limit::logins)
         .within("hosting.user.delete", limit::refuse_busy_users)
         .contribute(
             LimitDef::new(DATABASE_LIMIT, Unit::Count)

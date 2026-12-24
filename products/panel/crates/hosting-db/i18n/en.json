@@ -21,6 +21,9 @@
         "detached": "The database module is not attached to its host or configuration",
         "exists": "The database {name} already exists",
         "foreign": "Only databases of the same account can be granted",
+        "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
+        "owner": "Choose one of your hosting users",
+        "owner_name": "{name} names another hosting user than {owner}",
         "password": "A password carries no control characters",
         "prefix": "{name} does not start with the name of one of your hosting users and an underscore",
         "user_busy": "The user still owns {databases} database(s) and {users} database user(s); delete them first",
@@ -32,7 +35,8 @@
       "menu": {
         "db": "Databases"
       },
-      "name": "Name: a hosting user, an underscore and up to 16 lowercase letters or digits, as in hp_alice_wp",
+      "name": "Name; a host with the strict names wants a hosting user, an underscore and up to 16 lowercase letters or digits, as in hp_alice_wp",
+      "owner": "Hosting user",
       "page": {
         "main": "Database"
       },
@@ -64,7 +68,8 @@
         "list": {
           "title": "Database users"
         },
-        "name": "Name: a hosting user, an underscore and up to 16 lowercase letters or digits, as in hp_alice_app",
+        "name": "Name; a host with the strict names wants a hosting user, an underscore and up to 16 lowercase letters or digits, as in hp_alice_app",
+        "owner": "Hosting user",
         "page": {
           "grants": "Access",
           "main": "User"

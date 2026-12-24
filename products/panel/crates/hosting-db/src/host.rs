@@ -16,6 +16,10 @@ const DUMP_ROOT: &str = "dumps";
 const DUMP_PREFIX: &str = "keel-panel-";
 const NOT_STARTED: &str = "hosting.database.error.detached";
 const BACKUP_FAILED: &str = "hosting.database.error.backup";
+const DATABASE_TAKEN: &str = "hosting.database.error.exists";
+const LOGIN_TAKEN: &str = "hosting.database.error.user_exists";
+const HOST_EXISTS: &str = "host.error.exists";
+const HOST_POLICY: &str = "host.error.policy";
 
 #[derive(Serialize)]
 #[serde(crate = "keel::sdk::serde", tag = "statement")]
@@ -87,7 +91,8 @@ impl Effects {
                     database: &row.name,
                 },
             )
-            .await;
+            .await
+            .map_err(|error| taken(error, DATABASE_TAKEN, &row.name));
         let (state, error) = outcome(&made, database::STATE_ACTIVE, database::STATE_ERROR);
         database::Entity::update_many()
             .col_expr(database::Column::State, Expr::value(state))
@@ -145,7 +150,8 @@ impl Effects {
                     password: password.expose(),
                 },
             )
-            .await?;
+            .await
+            .map_err(|error| taken(error, LOGIN_TAKEN, &row.name))?;
             for database in &databases {
                 self.run(
                     ctx,
@@ -340,6 +346,19 @@ fn outcome(
         Ok(()) => (active, None),
         Err(error) => (failed, Some(detail(error))),
     }
+}
+
+fn taken(error: KeelError, key: &str, name: &str) -> KeelError {
+    if error.key() != HOST_EXISTS && error.key() != HOST_POLICY {
+        return error;
+    }
+    tracing::warn!(
+        name,
+        error = error.key(),
+        detail = ?error.params().get("detail"),
+        "the host agent refused a new name of the panel on the database server"
+    );
+    KeelError::conflict(key).field("name").param("name", name)
 }
 
 fn detail(error: &KeelError) -> String {

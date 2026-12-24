@@ -12,4 +12,52 @@ pub struct HostingUser {
 pub trait HostingUsers: Send + Sync {
     async fn get(&self, db: &Db, id: &Id) -> Result<Option<HostingUser>>;
     async fn named(&self, db: &Db, name: &str) -> Result<Option<HostingUser>>;
+    async fn sole(&self, db: &Db, scope: &AccountScope) -> Result<Option<HostingUser>>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameMode {
+    Strict,
+    Bare,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Naming {
+    pub mode: NameMode,
+    pub prefix: String,
+    pub home_root: Option<String>,
+    pub name_max: usize,
+}
+
+pub const STRICT_PREFIX: &str = "hp_";
+pub const STRICT_NAME_MAX: usize = 29;
+pub const BARE_NAME_MAX: usize = 32;
+
+impl Naming {
+    pub fn strict() -> Self {
+        Self {
+            mode: NameMode::Strict,
+            prefix: STRICT_PREFIX.to_owned(),
+            home_root: None,
+            name_max: STRICT_NAME_MAX,
+        }
+    }
+
+    pub fn bare(prefix: Option<&str>, home_root: &str) -> Self {
+        Self {
+            mode: NameMode::Bare,
+            prefix: prefix.unwrap_or(STRICT_PREFIX).to_owned(),
+            home_root: Some(home_root.to_owned()),
+            name_max: BARE_NAME_MAX,
+        }
+    }
+
+    pub fn is_bare(&self) -> bool {
+        self.mode == NameMode::Bare
+    }
+}
+
+#[async_trait]
+pub trait HostNaming: Send + Sync {
+    async fn naming(&self) -> Naming;
 }

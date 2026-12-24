@@ -10,8 +10,6 @@ use crate::support::{
     PATIENCE, Site, composed, create, data, eventually, panel, rows, state_becomes,
 };
 
-const CLIENT: &str =
-    "mariadb --batch --sandbox --skip-column-names --default-character-set=utf8mb4";
 const PASSWORD: &str = "it's a \"pass\\word\"";
 
 fn statements(site: &Site) -> Vec<String> {
@@ -25,9 +23,21 @@ fn statements(site: &Site) -> Vec<String> {
         .collect()
 }
 
-async fn statements_reach(site: &Site, count: usize) {
-    eventually(&format!("{count} mariadb lines"), async || {
-        statements(site).len() >= count
+fn once(site: &Site, statement: &str) -> usize {
+    let lines = site.calls();
+    let found: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| *line == statement)
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(found.len(), 1, "{statement} once in {lines:#?}");
+    found[0]
+}
+
+async fn ran(site: &Site, statement: &str) {
+    eventually(statement, async || {
+        site.calls().iter().any(|line| line == statement)
     })
     .await;
 }
@@ -111,17 +121,13 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
     )
     .await;
     state_of(&harness, "hosting_database_user", &app, "active").await;
-    assert_eq!(
-        statements(&site),
-        [
-            CLIENT,
-            "CREATE DATABASE `hp_alice_wp` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
-            CLIENT,
-            "CREATE USER 'hp_alice_app'@'localhost' IDENTIFIED BY 'it\\'s a \\\"pass\\\\word\\\"';",
-            CLIENT,
-            "GRANT ALL PRIVILEGES ON `hp\\_alice\\_wp`.* TO 'hp_alice_app'@'localhost';",
-        ]
-    );
+    let made = [
+        "CREATE DATABASE `hp_alice_wp` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
+        "CREATE USER 'hp_alice_app'@'localhost' IDENTIFIED BY 'it\\'s a \\\"pass\\\\word\\\"';",
+        "GRANT ALL PRIVILEGES ON `hp\\_alice\\_wp`.* TO 'hp_alice_app'@'localhost';",
+    ]
+    .map(|statement| once(&site, statement));
+    assert!(made.is_sorted(), "{made:?}");
     let read = harness
         .call(Who::A1, "hosting.database.user.get", json!({ "id": app }))
         .await;
@@ -156,19 +162,16 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
         )
         .await;
     data(&edited);
-    statements_reach(&site, 15).await;
-    assert_eq!(
-        statements(&site)[8..],
-        [
-            CLIENT,
-            "ALTER USER 'hp_alice_app'@'localhost' IDENTIFIED BY 'an0ther pass';",
-            CLIENT,
-            "GRANT ALL PRIVILEGES ON `hp\\_alice\\_blog`.* TO 'hp_alice_app'@'localhost';",
-            CLIENT,
-            "GRANT SELECT ON `hp\\_alice\\_wp`.* TO 'hp_alice_app'@'localhost';",
-            "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_wp`.* FROM 'hp_alice_app'@'localhost';",
-        ]
-    );
+    let revoked = "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_wp`.* FROM 'hp_alice_app'@'localhost';";
+    ran(&site, revoked).await;
+    let changed = [
+        "ALTER USER 'hp_alice_app'@'localhost' IDENTIFIED BY 'an0ther pass';",
+        "GRANT ALL PRIVILEGES ON `hp\\_alice\\_blog`.* TO 'hp_alice_app'@'localhost';",
+        "GRANT SELECT ON `hp\\_alice\\_wp`.* TO 'hp_alice_app'@'localhost';",
+        revoked,
+    ]
+    .map(|statement| once(&site, statement));
+    assert!(made[2] < changed[0] && changed.is_sorted(), "{changed:?}");
 
     let foreign = harness
         .call(
@@ -227,22 +230,15 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
         .call(Who::A1, "hosting.database.delete", json!({ "ids": [blog] }))
         .await;
     assert_eq!(data(&deleted)["deleted"], json!(1));
-    eventually("hp_alice_blog is dropped", async || {
-        statements(&site)
-            .last()
-            .is_some_and(|line| line == "DROP DATABASE IF EXISTS `hp_alice_blog`;")
-    })
-    .await;
-    assert_eq!(
-        statements(&site)[15..],
-        [
-            CLIENT,
-            "GRANT SELECT ON `hp\\_alice\\_blog`.* TO 'hp_alice_app'@'localhost';",
-            "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_blog`.* FROM 'hp_alice_app'@'localhost';",
-            CLIENT,
-            "DROP DATABASE IF EXISTS `hp_alice_blog`;",
-        ]
-    );
+    let dropped = "DROP DATABASE IF EXISTS `hp_alice_blog`;";
+    ran(&site, dropped).await;
+    let gone = [
+        "GRANT SELECT ON `hp\\_alice\\_blog`.* TO 'hp_alice_app'@'localhost';",
+        "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_blog`.* FROM 'hp_alice_app'@'localhost';",
+        dropped,
+    ]
+    .map(|statement| once(&site, statement));
+    assert!(changed[3] < gone[0] && gone.is_sorted(), "{gone:?}");
     harness.finish().await;
 }
 
@@ -309,13 +305,11 @@ async fn a_name_outside_the_account_prefix_is_refused() {
         .await;
     refused_name(&taken, "hosting.database.error.exists");
     state_of(&harness, "hosting_database", &theirs, "active").await;
-    assert_eq!(
-        statements(&site),
-        [
-            CLIENT,
-            "CREATE DATABASE `hp_bob_wp` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
-        ]
+    once(
+        &site,
+        "CREATE DATABASE `hp_bob_wp` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
     );
+    let before = site.calls().len();
 
     let host = harness
         .registry()
@@ -343,7 +337,7 @@ async fn a_name_outside_the_account_prefix_is_refused() {
         .await
         .expect_err("a product without a user prefix reaches no database");
     assert_eq!(refused.key(), "host.error.policy");
-    assert_eq!(statements(&site).len(), 2);
+    assert_eq!(site.calls().len(), before);
     harness.finish().await;
 }
 

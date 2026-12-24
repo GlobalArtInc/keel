@@ -1,37 +1,46 @@
 use keel::prelude::*;
 use keel::sdk::tokio;
+use keel_hosting_users::api::Naming;
 use rand::TryRng;
 use rand::rngs::SysRng;
 use sha_crypt::{PasswordHasher, ShaCrypt};
 
-pub(crate) const NAME: &str = r"^[a-z][a-z0-9_-]{0,28}$";
-pub(crate) const NAME_MAX: u32 = 29;
+pub(crate) const NAME: &str = r"^[a-z][a-z0-9_-]{0,31}$";
+pub(crate) const NAME_MAX: u32 = 32;
+const STRICT_MAX: usize = 29;
 pub(crate) const DIRECTORY: &str =
     r"^$|^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$";
 pub(crate) const DIRECTORY_MAX: usize = 200;
 pub(crate) const PASSWORD_MIN: u32 = 8;
 pub(crate) const PASSWORD_MAX: u32 = 128;
 
-const LOGIN_PREFIX: &str = "hp_";
 const SALT_BYTES: usize = 12;
 const NAME_ERROR: &str = "hosting.ftp.error.name";
 const DIRECTORY_ERROR: &str = "hosting.ftp.error.directory";
 const PASSWORD: &str = "hosting.ftp.error.password";
 const HASHING: &str = "hosting.ftp.error.hashing";
 
-pub(crate) fn login(name: &str) -> Result<String> {
+pub(crate) fn login(naming: &Naming, name: &str) -> Result<String> {
+    let max = if naming.is_bare() {
+        NAME_MAX as usize
+    } else {
+        STRICT_MAX
+    };
     let mut bytes = name.bytes();
-    let plain = name.len() <= NAME_MAX as usize
+    let plain = name.len() <= max
         && bytes.next().is_some_and(|first| first.is_ascii_lowercase())
         && bytes.all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
         });
-    if plain {
-        Ok(format!("{LOGIN_PREFIX}{name}"))
-    } else {
+    if !plain {
         Err(KeelError::validation(NAME_ERROR)
             .field("name")
-            .param("name", name))
+            .param("name", name)
+            .param("max", max))
+    } else if naming.is_bare() {
+        Ok(name.to_owned())
+    } else {
+        Ok(format!("{}{name}", naming.prefix))
     }
 }
 
@@ -95,6 +104,8 @@ mod tests {
 
     #[test]
     fn a_login_carries_the_prefix_of_the_accounts_of_the_panel() {
+        let strict = Naming::strict();
+        let login = |name: &str| super::login(&strict, name);
         assert_eq!(login("upload").unwrap(), "hp_upload");
         assert_eq!(login("a_1-b").unwrap(), "hp_a_1-b");
         for name in [
@@ -108,6 +119,17 @@ mod tests {
         ] {
             let error = login(name).unwrap_err();
             assert_eq!(error.key(), NAME_ERROR, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_bare_login_is_the_name_itself_up_to_thirty_two_characters() {
+        let bare = Naming::bare(Some("hp_"), "www");
+        assert_eq!(login(&bare, "upload").unwrap(), "upload");
+        let longest = "a".repeat(32);
+        assert_eq!(login(&bare, &longest).unwrap(), longest);
+        for name in ["", "Upload", "1up", "up.load", &"a".repeat(33)] {
+            assert_eq!(login(&bare, name).unwrap_err().key(), NAME_ERROR, "{name}");
         }
     }
 

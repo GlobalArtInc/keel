@@ -7,6 +7,7 @@ mod names;
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
 use keel_host::api::HostExecutor;
+use keel_hosting_users::api::HostNaming;
 use keel_hosting_web::api::Sites;
 
 use host::{Ftp, PASSWD_TEMPLATE, USER_TEMPLATE, VSFTPD_CHECK};
@@ -30,7 +31,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "hosting_ftp",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["host", "hosting_site"],
+    requires: &["host", "hosting", "hosting_site"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -42,6 +43,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let forgetting = Arc::clone(&ftp);
     r.require::<dyn HostExecutor>()
         .require::<dyn Sites>()
+        .require::<dyn HostNaming>()
         .function(functions::list())
         .function(functions::get())
         .function(functions::create(Arc::clone(&ftp)))

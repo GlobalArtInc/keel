@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel_system::cron::ERROR_RUNNING;
 use keel_system::cron::api::{Outcome, Scheduler};
 use keel_testkit::{Builder, Harness, Reply, Who, tokio};
@@ -15,8 +16,10 @@ pub(crate) const FIRST_UID: u32 = 100_000;
 pub(crate) const LAST_UID: u32 = 100_009;
 pub(crate) const PHP: &str = "8.4";
 pub(crate) const OLDER_PHP: &str = "8.3";
+const BARE: &str = ", names: bare, home_roots: [www], home_group: www-data";
+const WEB_GID: u32 = 33;
 
-const GETENT: &str = "db=$1; shift\n[ \"${1:-}\" = -- ] && shift\ncase $db in passwd) file=ROOT/passwd;; group) file=ROOT/group;; *) exit 1;; esac\nif [ $# -eq 0 ]; then cat \"$file\"; exit 0; fi\nline=$(awk -F: -v k=\"$1\" '$1 == k || $3 == k' \"$file\")\n[ -n \"$line\" ] || exit 2\nprintf '%s\\n' \"$line\"\n";
+const GETENT: &str = "db=$1; shift\n[ \"${1:-}\" = -- ] && shift\ncase $db in passwd) file=ROOT/passwd;; group) file=ROOT/group;; *) exit 1;; esac\nif [ $# -eq 0 ]; then cat \"$file\"; exit 0; fi\nif [ -f \"ROOT/hide-$db-$1\" ]; then rm \"ROOT/hide-$db-$1\"; exit 2; fi\nline=$(awk -F: -v k=\"$1\" '$1 == k || $3 == k' \"$file\")\n[ -n \"$line\" ] || exit 2\nprintf '%s\\n' \"$line\"\n";
 const USERADD: &str = "echo \"useradd $*\" >> LOG\nuid=; gid=; shell=; home=\nwhile [ $# -gt 1 ]; do\n  case $1 in\n    --uid) uid=$2; shift 2;;\n    --gid) gid=$2; shift 2;;\n    --shell) shell=$2; shift 2;;\n    --home-dir) home=$2; shift 2;;\n    --create-home) mkdir -p \"$home\"; shift;;\n    --no-create-home) shift;;\n    *) echo \"useradd: unexpected $1\" >&2; exit 3;;\n  esac\ndone\nprintf '%s:x:%s:%s::%s:%s\\n' \"$1\" \"$uid\" \"$gid\" \"$home\" \"$shell\" >> ROOT/passwd\n";
 const USERDEL: &str = "echo \"userdel $*\" >> LOG\nfor last; do :; done\nhome=$(awk -F: -v k=\"$last\" '$1 == k {print $6}' ROOT/passwd)\nif [ \"$1\" = --remove ] && [ -n \"$home\" ]; then rm -rf \"$home\"; fi\nawk -F: -v k=\"$last\" '$1 != k' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd\n";
 const GROUPADD: &str =
@@ -160,7 +163,7 @@ impl Site {
         write_tool(&self.path("bin").join(name), &format!("#!/bin/sh\n{body}"));
     }
 
-    fn policy(&self) -> String {
+    fn policy(&self, panel: &str) -> String {
         let bin = self.path("bin");
         format!(
             "policy:
@@ -170,7 +173,7 @@ impl Site {
   checks: {{ nginx.test: [\"{bin}/nginx\", \"-t\"], php{PHP}-fpm.test: [\"{bin}/php-fpm{PHP}\", \"-t\"], php{OLDER_PHP}-fpm.test: [\"{bin}/php-fpm{OLDER_PHP}\", \"-t\"], named.check: [\"{bin}/named-checkconf\", \"-z\"], postfix.check: [\"{bin}/postfix\", check], dovecot.check: [\"{bin}/doveconf\", -n], vsftpd.check: [\"{bin}/vsftpd\", /etc/vsftpd.conf, -v] }}
   exec_allow: [{{ mariadb: [\"{bin}/mariadb\", --batch, --sandbox, --skip-column-names] }}, {{ mariadb-dump: [\"{bin}/mariadb-dump\", --single-transaction] }}, {{ postmap: [\"{bin}/postmap\", \"hash:{mail}/keel-panel-domains\", \"hash:{mail}/keel-panel-mailboxes\", \"hash:{mail}/keel-panel-aliases\"] }}, {{ mail.archive: [\"{bin}/tar\", --create, --file=-, \"--directory={maildirs}\", .] }}]
   products:
-    panel: {{ user_prefix: hp_, drop_in_prefix: keel-panel-, account_roots: [ftp-users], classes: {{ backup: {{ archives: backups, homes: www, maildirs: maildirs, dumps: dumps }} }} }}
+    panel: {{ user_prefix: hp_, drop_in_prefix: keel-panel-, account_roots: [ftp-users], classes: {{ backup: {{ archives: backups, homes: www, maildirs: maildirs, dumps: dumps }} }}{panel} }}
     dns: {{ drop_in_prefix: keel-dns- }}
   tools:
     getent: {bin}/getent
@@ -205,9 +208,29 @@ impl Site {
     }
 
     pub(crate) fn home(&self, name: &str) -> PathBuf {
+        self.bare_home(&format!("keel-panel-{name}"))
+    }
+
+    pub(crate) fn bare_home(&self, name: &str) -> PathBuf {
         fs::canonicalize(self.path("www"))
             .expect("the www root")
-            .join(format!("keel-panel-{name}"))
+            .join(name)
+    }
+
+    pub(crate) fn add_account(&self, name: &str, uid: u32, home: &Path) {
+        append(
+            &self.path("passwd"),
+            &format!(
+                "{name}:x:{uid}:{uid}::{}:/usr/sbin/nologin\n",
+                home.display()
+            ),
+        );
+        append(&self.path("group"), &format!("{name}:x:{uid}:\n"));
+    }
+
+    pub(crate) fn hide_once(&self, db: &str, name: &str) {
+        fs::write(self.path(&format!("hide-{db}-{name}")), "")
+            .expect("the marker of a hidden entry");
     }
 
     pub(crate) fn passwd_line(&self, user: &str) -> Option<String> {
@@ -262,6 +285,12 @@ impl Site {
     }
 }
 
+fn append(path: &Path, line: &str) {
+    let mut text = fs::read_to_string(path).unwrap_or_default();
+    text.push_str(line);
+    fs::write(path, text).expect("the account file");
+}
+
 fn write_tool(path: &Path, body: &str) {
     let mut tee = Command::new("tee")
         .arg(path)
@@ -283,6 +312,15 @@ pub(crate) async fn panel(site: &Site) -> Harness {
 }
 
 pub(crate) fn composed(site: &Site) -> Builder {
+    composed_with(site, "")
+}
+
+pub(crate) fn composed_bare(site: &Site) -> Builder {
+    append(&site.path("group"), &format!("www-data:x:{WEB_GID}:\n"));
+    composed_with(site, BARE)
+}
+
+fn composed_with(site: &Site, panel: &str) -> Builder {
     Harness::new()
         .product(&keel_panel::MANIFEST)
         .module(&keel_system::tasks::MODULE)
@@ -294,7 +332,7 @@ pub(crate) fn composed(site: &Site) -> Builder {
             "hosting",
             json!({ "transfer_dir": site.path("transfer").display().to_string() }),
         )
-        .agent(&site.policy())
+        .agent(&site.policy(panel))
 }
 
 pub(crate) fn data(reply: &Reply) -> &Value {
@@ -308,6 +346,36 @@ pub(crate) async fn create(harness: &Harness, who: Who, name: &str) -> String {
         .call(who, "hosting.user.create", json!({ "name": name }))
         .await;
     data(&reply)["id"].as_str().expect("an id").to_owned()
+}
+
+pub(crate) async fn seed_user(
+    harness: &Harness,
+    site: &Site,
+    account: Id,
+    name: &str,
+    uid: u32,
+    home: &str,
+) -> String {
+    let home = site.bare_home(home);
+    fs::create_dir_all(&home).expect("the home of a seeded user");
+    site.add_account(name, uid, &home);
+    let id = Id::generate().to_string();
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO hosting_user (id, account_id, name, uid, home, shell, state, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, false, 'active', now(), now())",
+            [
+                id.as_str().into(),
+                account.to_string().into(),
+                name.into(),
+                i64::from(uid).into(),
+                home.display().to_string().into(),
+            ],
+        ))
+        .await
+        .expect("the row of a seeded user");
+    id
 }
 
 pub(crate) async fn rows(harness: &Harness, sql: &str) -> Vec<String> {

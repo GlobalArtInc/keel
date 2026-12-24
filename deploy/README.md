@@ -379,18 +379,47 @@ stops the unit at its namespace setup. The other roots of the policy are written
 agent as root and need no drop-in. The drop-in survives an update, which refreshes the unit
 file alone, and `uninstall.sh` removes it.
 
-A hosting user is an operating-system account named
-`hp_<name>` inside `uid_range`, with its home `/var/www/keel-panel-<name>` under the `www` root
-of `file_roots` and no login shell unless shell access is granted. It is created after the
+A hosting user is an operating-system account inside `uid_range` named as it was typed, `alice`,
+with its home `/var/www/alice` in the home root `www` of the panel section (`names: bare`,
+`home_roots: [www]`, `home_group: www-data` of the shipped `deploy/agent.yaml`), owned by the
+account and the group `www-data` with mode 0710, and no login shell unless shell access is
+granted. Before the transaction the panel asks the agent with `host.user.check` whether the name
+is free on the host and refuses an account, a reserved name or a home that is already there; an
+administrator sees which, everybody else sees that the name is taken. It is created after the
 transaction commits; suspending its account locks it, resuming unlocks it, and deleting the
 user or its account removes the account and its home; the kernel retries the user deletion up to six
-times with a pause of two seconds when the host agent reports `host.error.exec_failed`:
+times with a pause of two seconds when the host agent reports `host.error.exec_failed`, and a home
+the agent may not remove stays on the host with a warning in the journal of the kernel:
 
 ```
 runuser -u keel -- keel ctl hosting.user.create --as <login> name=alice
 runuser -u keel -- keel ctl hosting.user.list --as <login> --out table
-getent passwd hp_alice
+getent passwd alice
 ```
+
+A host whose `agent.yaml` has no `names: bare` in the `panel` section, every host installed before
+the key, stays strict: the panel names a user `hp_<name>` with its home
+`/var/www/keel-panel-<name>`, an FTP login `hp_<name>` and a database after its hosting user, as it
+always did. The panel asks the agent at start, every hour and at the first call it needs the
+answer for, so a switch needs no restart of `keel.service`. To switch an installed host, add the
+three keys `names: bare`, `home_roots: [www]` and `home_group: www-data` to the `panel` section of
+`/etc/keel/agent.yaml` beside `user_prefix: hp_`, which stays as the prefix of the names made
+before, so that the section reads
+
+```
+    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
+```
+
+and restart the privileged unit, which reads the policy at start:
+
+```
+systemctl restart keel-privileged.service
+```
+
+The users, homes, FTP logins and databases made before keep their names and paths, `hp_alice` in
+`/var/www/keel-panel-alice` and `hp_alice_wp`, and keep working: the home is read from the
+panel's own row, and the agent takes the databases and logins under the old prefix into its
+journal once. Nothing is renamed or moved.
 
 A site belongs to a hosting user: a domain with its aliases, a document root inside the user's
 home (the domain unless another relative path is given) and a PHP version or none. After the
@@ -433,7 +462,8 @@ spool of postfix, and keeps the domain in the LMTP lookup, because the distribut
 `20-lmtp.conf` strips it. It also points the INBOX at the maildir root, because the
 distribution's `10-mail.conf` points it at `/var/mail`.
 
-FTP accounts belong to a site and are virtual users of vsftpd, named `hp_<name>` and chrooted to
+FTP accounts belong to a site and are virtual users of vsftpd, named as typed (`hp_<name>` on a
+strict host) and chrooted to
 a directory under the document root of the site, given relative to that root; a directory that
 leaves the site is refused. After each change the user file `keel-panel-passwd`, one `login:hash`
 line per account with a SHA-512 crypt hash, is rendered into `/etc/vsftpd/keel`, the root `ftp`,
@@ -492,8 +522,12 @@ runuser -u keel -- keel ctl hosting.certificate.list --as <login> --out table
 `hack/panel-vm.sh ssl <domain>` proves a certificate from the staging directory on a machine whose
 domain points at it, and `--production` from Let's Encrypt itself.
 
-Databases are MariaDB databases and users per account, named after a hosting user of the
-account, an underscore and up to sixteen lowercase letters or digits (`hp_alice_wp`), created,
+Databases are MariaDB databases and users per account, each owned by the hosting user named in
+the field `owner` (an id or a name; the only hosting user the caller reaches is taken when the
+field is left out) and named freely, `[a-z][a-z0-9_-]` up to 64 characters for a database and 32
+for a database user; on a strict host the name carries its hosting user, an underscore and up to
+sixteen lowercase letters or digits (`hp_alice_wp`), and an `owner` given beside it must be the
+same user. They are created,
 granted, locked and dropped through the agent operation `mariadb.exec` with a fixed statement set;
 a password is never stored by keel. The limits `hosting.database.max` and
 `hosting.database.user.max` are 10 per account. Suspending an account locks its database users,
@@ -811,7 +845,7 @@ records.
 | `hack/product-vm.sh <id> [<function>]` | `keel product disable` and `enable` on the running service: the exit 75, the restart, the dump, the orphaned tables and the function answering again |
 | `hack/host-vm.sh [--cleanup]` | the agent: an account inside the range running a program, a zone rendered, checked, reloaded and served, a broken template rolled back without a restart of `named`, and an operation outside `file_roots` refused and found in the journal |
 | `hack/dns-vm.sh install <archive>`, then `run [--browser-zone <name>]` | KeelDNS on bind: zones created over the control socket and with a token answered by `dig`, and a broken zone template rolled back while `named` keeps answering |
-| `hack/panel-vm.sh install <archive>`, then `run` | `install.sh --product panel` on a clean Debian 13 machine with every package, unit and root checked; KeelPanel's hosting users: an account `hp_<name>` inside the range with its home, the shell granted and taken back, locked by the suspension of its account and unlocked by the resumption, and removed with its home when the account is deleted; a site served through its pool, `403` while suspended |
+| `hack/panel-vm.sh install <archive>`, then `run` | `install.sh --product panel` on a clean Debian 13 machine with every package, unit and root checked; KeelPanel's hosting users: an account `<name>` inside the range with its home `/var/www/<name>`, the shell granted and taken back, locked by the suspension of its account and unlocked by the resumption, and removed with its home when the account is deleted; a site served through its pool, `403` while suspended |
 | `hack/panel-vm.sh ssl <domain> [--production]` | a site on a real domain with a certificate from Let's Encrypt staging, or production with the flag, served over TLS, printing the subject, issuer, expiry and fingerprint nginx served |
 | `hack/panel-vm.sh db`, `mail`, `ftp`, `files`, `backup`, `config`, `services` | each module against the real daemon: MariaDB grants that leave a sibling closed, mail delivery and logins, the FTP chroot, the file manager as the user, a backup restored and refused after a changed byte, a refused and an accepted override, and the units started and stopped |
 | `hack/bridge-vm.sh install <archive>`, then `run` | `panel` beside `dns` on bind, nginx and php-fpm: a site with its zone served by named under one account, a taken zone refused on the domain field, the disable refusal and the switch to `dns-peer` across a restart and back |

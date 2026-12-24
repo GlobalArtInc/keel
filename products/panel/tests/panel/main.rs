@@ -7,6 +7,7 @@ mod files;
 mod ftp;
 mod mail;
 mod menu;
+mod names;
 mod open_neighbour;
 mod services;
 mod sites;

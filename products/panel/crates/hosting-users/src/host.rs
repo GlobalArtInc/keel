@@ -5,9 +5,10 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::tokio;
-use keel_host::api::{Dest, HostExecutor, Origin};
+use keel_host::api::{Dest, HostExecutor, Origin, Removed};
 
-use crate::{PRODUCT, USER_PREFIX, user};
+use crate::api::{HostNaming, Naming};
+use crate::{PRODUCT, user};
 
 const HOME_ROOT: &str = "www";
 const HOME_PREFIX: &str = "keel-panel-";
@@ -16,10 +17,12 @@ const NO_LOGIN: &str = "/usr/sbin/nologin";
 const ERROR_EXEC_FAILED: &str = "host.error.exec_failed";
 const DELETE_ATTEMPTS: usize = 6;
 const DELETE_PAUSE: Duration = Duration::from_secs(2);
+pub(crate) const EXISTS: &str = "hosting.user.error.exists";
 
 pub(crate) struct Effects {
     host: Arc<dyn HostExecutor>,
     clock: Arc<dyn Clock>,
+    naming: Arc<dyn HostNaming>,
 }
 
 impl Effects {
@@ -27,6 +30,7 @@ impl Effects {
         Ok(Self {
             host: call.require::<dyn HostExecutor>()?,
             clock: call.require::<dyn Clock>()?,
+            naming: call.require::<dyn HostNaming>()?,
         })
     }
 
@@ -38,7 +42,8 @@ impl Effects {
         if row.state != user::STATE_PENDING {
             return Ok(());
         }
-        let home = Dest::new(HOME_ROOT, &home_of(&row.name));
+        let naming = self.naming.naming().await;
+        let home = home_of(&naming, &row.name);
         let made = self
             .host
             .on(origin(ctx))
@@ -50,6 +55,23 @@ impl Effects {
             .filter(user::Column::Id.eq(id))
             .filter(user::Column::State.eq(user::STATE_PENDING));
         match made {
+            Ok(created) if !created.created && naming.is_bare() => {
+                tracing::warn!(
+                    user = row.name.as_str(),
+                    uid = created.item.uid,
+                    home = created.item.home.as_str(),
+                    "the host already holds an account of that name; the new hosting user does not take it"
+                );
+                let error = KeelError::conflict(EXISTS)
+                    .field("name")
+                    .param("name", row.name.as_str());
+                update
+                    .col_expr(user::Column::State, Expr::value(user::STATE_ERROR))
+                    .col_expr(user::Column::Error, Expr::value(EXISTS))
+                    .exec(db)
+                    .await?;
+                Err(error)
+            }
             Ok(created) => {
                 update
                     .col_expr(user::Column::State, Expr::value(user::STATE_ACTIVE))
@@ -102,13 +124,19 @@ impl Effects {
         let host = self.host.on(origin(ctx));
         let users = host.users();
         for name in names {
-            delete_with_retry(
-                || users.delete(name, true),
+            let removed = delete_with_retry(
+                || users.remove(name, true),
                 name,
                 DELETE_ATTEMPTS,
                 DELETE_PAUSE,
             )
             .await?;
+            if removed.home_removed == Some(false) {
+                tracing::warn!(
+                    user = name.as_str(),
+                    "the account is removed but the host agent left its home in place; an administrator removes it on the host"
+                );
+            }
         }
         Ok(())
     }
@@ -119,10 +147,10 @@ async fn delete_with_retry<F, Fut>(
     name: &str,
     attempts: usize,
     pause: Duration,
-) -> Result<bool>
+) -> Result<Removed>
 where
     F: FnMut() -> Fut,
-    Fut: Future<Output = Result<bool>>,
+    Fut: Future<Output = Result<Removed>>,
 {
     let mut attempt = 1;
     loop {
@@ -143,11 +171,17 @@ where
     }
 }
 
-fn home_of(name: &str) -> String {
-    format!(
-        "{HOME_PREFIX}{}",
-        name.strip_prefix(USER_PREFIX).unwrap_or(name)
-    )
+pub(crate) fn home_of(naming: &Naming, name: &str) -> Dest {
+    match &naming.home_root {
+        Some(root) if naming.is_bare() => Dest::new(root, name),
+        _ => Dest::new(
+            HOME_ROOT,
+            &format!(
+                "{HOME_PREFIX}{}",
+                name.strip_prefix(naming.prefix.as_str()).unwrap_or(name)
+            ),
+        ),
+    }
 }
 
 fn shell_of(shell: bool) -> &'static str {
@@ -174,6 +208,13 @@ mod tests {
 
     use super::*;
 
+    fn removed() -> Removed {
+        Removed {
+            removed: true,
+            home_removed: Some(true),
+        }
+    }
+
     fn exec_failed() -> KeelError {
         KeelError::with_key(ErrorCode::Internal, ERROR_EXEC_FAILED)
     }
@@ -181,8 +222,8 @@ mod tests {
     async fn run(
         calls: &AtomicUsize,
         attempts: usize,
-        mut outcomes: Vec<Result<bool>>,
-    ) -> Result<bool> {
+        mut outcomes: Vec<Result<Removed>>,
+    ) -> Result<Removed> {
         outcomes.reverse();
         let outcomes = std::sync::Mutex::new(outcomes);
         delete_with_retry(
@@ -198,16 +239,28 @@ mod tests {
         .await
     }
 
+    #[test]
+    fn a_bare_home_carries_the_account_name_in_the_home_root_and_a_strict_one_the_drop_in_prefix() {
+        let bare = Naming::bare(Some("hp_"), "homes");
+        assert_eq!(home_of(&bare, "test"), Dest::new("homes", "test"));
+        assert_eq!(home_of(&bare, "hp_old"), Dest::new("homes", "hp_old"));
+        let strict = Naming::strict();
+        assert_eq!(
+            home_of(&strict, "hp_test"),
+            Dest::new("www", "keel-panel-test")
+        );
+    }
+
     #[tokio::test(crate = "keel::sdk::tokio")]
     async fn a_busy_user_deletion_is_retried_until_the_agent_lets_it_go() {
         let calls = AtomicUsize::new(0);
         let outcome = run(
             &calls,
             DELETE_ATTEMPTS,
-            vec![Err(exec_failed()), Err(exec_failed()), Ok(true)],
+            vec![Err(exec_failed()), Err(exec_failed()), Ok(removed())],
         )
         .await;
-        assert!(outcome.expect("the third attempt succeeds"));
+        assert!(outcome.expect("the third attempt succeeds").removed);
         assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 

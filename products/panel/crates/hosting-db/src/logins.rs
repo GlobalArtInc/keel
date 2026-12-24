@@ -5,10 +5,10 @@ use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
 };
 
-use crate::databases::{Batch, Deleted, MANAGE, OPTIONS, READ};
+use crate::databases::{Batch, Deleted, MANAGE, OPTIONS, READ, USERS};
 use crate::host::{Change, Effects};
-use crate::names::{NAME, check_password, owner_of};
-use crate::{FEATURE, database, grant, login};
+use crate::names::{LOGIN_MAX, NAME, NAME_MAX, OWNER, check_password, owner_of};
+use crate::{FEATURE, database, grant, limit, login};
 
 const LIST: &str = "hosting.database.user.list";
 const GET: &str = "hosting.database.user.get";
@@ -31,8 +31,11 @@ struct Pick {
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 struct DatabaseUserCreate {
-    #[schemars(length(min = 7, max = 64), pattern(NAME))]
+    #[schemars(length(min = 1, max = NAME_MAX), pattern(NAME))]
     name: String,
+    #[serde(default)]
+    #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS })))]
+    owner: Option<String>,
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     password: Secret,
     #[serde(default)]
@@ -144,13 +147,14 @@ pub(crate) fn create() -> FunctionDef {
         .feature(FEATURE)
         .owned::<login::Entity>()
         .ui(Form::new("hosting.database.user.create.title")
-            .page("main", ["name", "password"])
+            .page("main", ["name", "owner", "password"])
             .page("grants", ["databases"]))
         .handler(|call: Call<DatabaseUserCreate>| async move {
             let params = call.params();
             check_password(&params.password)?;
-            let owner = owner_of(&call, &params.name).await?;
+            let owner = owner_of(&call, &params.name, params.owner.as_deref(), LOGIN_MAX).await?;
             let account = call.resolve_account(Some(owner.account)).await?;
+            limit::logins(&call, &account).await?;
             let tx = call.tx()?;
             refuse_taken(tx, &params.name).await?;
             let databases = own_databases(tx, &account, &params.databases).await?;

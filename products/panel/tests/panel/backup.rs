@@ -13,7 +13,10 @@ use keel_testkit::{Harness, Reply, Who, tokio};
 use tar::{Archive, EntryType};
 
 use crate::mail::{domain_of_a1, mail};
-use crate::support::{Site, composed, create, data, eventually, rows, state_becomes};
+use crate::support::{
+    FIRST_UID, Site, composed, composed_bare, create, data, eventually, rows, seed_user,
+    state_becomes,
+};
 
 const DOMAIN: &str = "shop.example.org";
 const ADDRESS: &str = "info@shop.example.org";
@@ -514,5 +517,51 @@ async fn a_panel_backup_taken_without_the_service_started_carries_the_database_d
         "the maildirs of the test\n"
     );
     drop(dir);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn under_bare_names_a_bare_home_and_an_old_prefixed_home_are_packed_and_restored() {
+    let site = Site::new();
+    let harness = mail(&site, composed_bare(&site))
+        .section(
+            "hosting_backup",
+            json!({ "archives_dir": site.path("backups").display().to_string() }),
+        )
+        .boot()
+        .await;
+    let a1 = harness.fixtures().accounts.a1;
+    for (name, uid, home, domain) in [
+        ("shop", FIRST_UID, "shop", "bare.example.org"),
+        ("hp_old", FIRST_UID + 1, "keel-panel-old", "old.example.org"),
+    ] {
+        let user = seed_user(&harness, &site, a1, name, uid, home).await;
+        let id = created(
+            &harness,
+            "hosting.site.create",
+            json!({ "user": user, "domain": domain, "root": "public" }),
+        )
+        .await;
+        state_is(&harness, "hosting_site", &id, "active").await;
+        let root = site.bare_home(home).join("public");
+        fs::create_dir_all(&root).expect("the document root");
+        fs::write(root.join("index.php"), name).expect("an index");
+
+        let backup = backed_up(&harness, &id).await;
+        assert_eq!(backup["state"], "active", "{name}: {backup}");
+        let backup = backup["id"].as_str().expect("the backup id").to_owned();
+        let packed = entries(&archive(&site, &backup));
+        assert_eq!(packed["files/index.php"].1, name.as_bytes(), "{name}");
+        fs::write(root.join("index.php"), "defaced").expect("a changed index");
+        let reply = harness
+            .call(Who::A1, "hosting.backup.restore", json!({ "id": backup }))
+            .await;
+        let restored = finished(&harness, &reply).await;
+        assert_eq!(restored["files"], 1, "{name}: {restored}");
+        assert_eq!(
+            fs::read_to_string(root.join("index.php")).expect("the index"),
+            name
+        );
+    }
     harness.finish().await;
 }

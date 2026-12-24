@@ -7,20 +7,28 @@ use keel::sdk::sea_orm::{
     QuerySelect, Set,
 };
 
-use crate::host::Effects;
-use crate::{FEATURE, USER_PREFIX, user};
+use keel_host::api::{AccountState, HostExecutor, Origin, UserCheck};
+
+use crate::api::{HostNaming, Naming};
+use crate::host::{EXISTS, Effects};
+use crate::naming::Policy;
+use crate::{FEATURE, PRODUCT, user};
 
 const READ: &str = "hosting.user.read";
 const MANAGE: &str = "hosting.user.manage";
 const LIST: &str = "hosting.user.list";
 const GET: &str = "hosting.user.get";
-const CREATE: &str = "hosting.user.create";
+pub(crate) const CREATE: &str = "hosting.user.create";
 const EDIT: &str = "hosting.user.edit";
 const DELETE: &str = "hosting.user.delete";
 const OPTIONS: &str = "hosting.user.options";
 const MAX_OPTIONS: u32 = 100;
-const EXISTS: &str = "hosting.user.error.exists";
-const NAME: &str = r"^[a-z][a-z0-9_-]{0,28}$";
+const NAME_ERROR: &str = "hosting.user.error.name";
+const ON_HOST: &str = "hosting.user.error.host";
+const RESERVED: &str = "hosting.user.error.reserved";
+const HOME_TAKEN: &str = "hosting.user.error.home";
+const REFUSED: &str = "hosting.user.error.refused";
+const NAME: &str = r"^[a-z][a-z0-9_-]{0,31}$";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -33,7 +41,7 @@ struct Pick {
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 struct UserCreate {
-    #[schemars(length(min = 1, max = 29), pattern(NAME))]
+    #[schemars(length(min = 1, max = 32), pattern(NAME))]
     name: String,
     #[serde(default)]
     shell: bool,
@@ -147,7 +155,8 @@ pub(crate) fn create() -> FunctionDef {
             let params = call.params();
             let tx = call.tx()?;
             let account = call.resolve_account(params.account).await?;
-            let name = format!("{USER_PREFIX}{}", params.name);
+            let naming = call.require::<dyn HostNaming>()?.naming().await;
+            let name = system_name(&naming, &params.name)?;
             refuse_taken(tx, &name).await?;
             let now = call.require::<dyn Clock>()?.now();
             let row = user::ActiveModel {
@@ -284,6 +293,81 @@ pub(crate) fn remove_after_commit<P>(call: &Call<P>, names: Vec<String>) -> Resu
     Ok(())
 }
 
+pub(crate) fn system_name(naming: &Naming, typed: &str) -> Result<String> {
+    let mut bytes = typed.bytes();
+    let plain = typed.len() <= naming.name_max
+        && bytes.next().is_some_and(|first| first.is_ascii_lowercase())
+        && bytes.all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+        });
+    if !plain {
+        return Err(KeelError::validation(NAME_ERROR)
+            .field("name")
+            .param("name", typed)
+            .param("max", naming.name_max));
+    }
+    if naming.is_bare() {
+        Ok(typed.to_owned())
+    } else {
+        Ok(format!("{}{typed}", naming.prefix))
+    }
+}
+
+pub(crate) async fn check_name(call: Call<Value>, policy: Arc<Policy>) -> Result<Before> {
+    let naming = policy.naming().await;
+    if !naming.is_bare() {
+        return Ok(Before::Proceed);
+    }
+    let Some(typed) = call.params()["name"].as_str() else {
+        return Ok(Before::Proceed);
+    };
+    let name = system_name(&naming, typed)?;
+    let host = call.require::<dyn HostExecutor>()?;
+    let check = host
+        .on(Origin::new(PRODUCT, call.principal(), call.request_id()))
+        .users()
+        .check(&name)
+        .await?;
+    match refusal(&check) {
+        None => Ok(Before::Proceed),
+        Some(reason) => {
+            tracing::info!(
+                user = name.as_str(),
+                reason,
+                "the host agent does not offer the name for a new hosting user"
+            );
+            let key = if call.principal().level >= Level::Admin {
+                reason
+            } else {
+                EXISTS
+            };
+            let mut error = KeelError::conflict(key)
+                .field("name")
+                .param("name", name.as_str());
+            if key == HOME_TAKEN
+                && let Some(home) = check.homes.iter().find(|home| !home.free)
+            {
+                error = error.param("path", home.path.as_str());
+            }
+            Err(error)
+        }
+    }
+}
+
+fn refusal(check: &UserCheck) -> Option<&'static str> {
+    if !check.valid {
+        Some(REFUSED)
+    } else if check.reserved {
+        Some(RESERVED)
+    } else if check.account != Some(AccountState::Free) {
+        Some(ON_HOST)
+    } else if !check.available || check.homes.iter().any(|home| !home.free) {
+        Some(HOME_TAKEN)
+    } else {
+        None
+    }
+}
+
 async fn refuse_taken<C: ConnectionTrait>(db: &C, name: &str) -> Result<()> {
     let taken = user::Entity::find()
         .filter(user::Column::Name.eq(name))
@@ -302,4 +386,71 @@ async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<user::Model> {
         .one(db)
         .await?
         .ok_or_else(|| KeelError::not_found("keel.error.not_found"))
+}
+
+#[cfg(test)]
+mod tests {
+    use keel_host::api::HomeCheck;
+
+    use super::*;
+
+    #[test]
+    fn a_typed_name_becomes_the_account_name_of_the_mode() {
+        let strict = Naming::strict();
+        let bare = Naming::bare(Some("hp_"), "www");
+        assert_eq!(system_name(&strict, "test").unwrap(), "hp_test");
+        assert_eq!(system_name(&bare, "test").unwrap(), "test");
+        let longest = "a".repeat(32);
+        assert_eq!(system_name(&bare, &longest).unwrap(), longest);
+        assert_eq!(
+            system_name(&strict, &"a".repeat(29)).unwrap(),
+            format!("hp_{}", "a".repeat(29))
+        );
+        for (naming, typed) in [
+            (&strict, "a".repeat(30)),
+            (&bare, "a".repeat(33)),
+            (&bare, "1up".to_owned()),
+            (&bare, "Up".to_owned()),
+            (&bare, String::new()),
+        ] {
+            let error = system_name(naming, &typed).unwrap_err();
+            assert_eq!(error.key(), NAME_ERROR, "{typed}");
+        }
+    }
+
+    fn check(account: Option<AccountState>, reserved: bool, home_free: bool) -> UserCheck {
+        UserCheck {
+            name: "test".to_owned(),
+            valid: true,
+            reserved,
+            account,
+            homes: vec![HomeCheck {
+                root: "www".to_owned(),
+                path: "/var/www/test".to_owned(),
+                free: home_free,
+            }],
+            available: home_free && account != Some(AccountState::Foreign),
+        }
+    }
+
+    #[test]
+    fn only_a_name_free_on_the_host_with_a_free_home_is_offered() {
+        assert_eq!(refusal(&check(Some(AccountState::Free), false, true)), None);
+        assert_eq!(
+            refusal(&check(Some(AccountState::Ours), false, true)),
+            Some(ON_HOST)
+        );
+        assert_eq!(
+            refusal(&check(Some(AccountState::Foreign), false, true)),
+            Some(ON_HOST)
+        );
+        assert_eq!(refusal(&check(None, true, true)), Some(RESERVED));
+        assert_eq!(
+            refusal(&check(Some(AccountState::Free), false, false)),
+            Some(HOME_TAKEN)
+        );
+        let mut invalid = check(None, false, true);
+        invalid.valid = false;
+        assert_eq!(refusal(&invalid), Some(REFUSED));
+    }
 }

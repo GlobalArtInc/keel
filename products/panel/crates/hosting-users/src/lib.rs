@@ -6,6 +6,7 @@ mod host;
 mod lifecycle;
 mod limit;
 mod lookup;
+mod naming;
 mod user;
 
 use keel::prelude::*;
@@ -13,12 +14,12 @@ use keel::sdk::limit::Unit;
 use keel::sdk::system::TaskRunner;
 use keel_host::api::HostExecutor;
 
-use api::HostingUsers;
+use api::{HostNaming, HostingUsers};
 use config::{HostingConfig, SECTION};
 use lookup::Lookup;
+use naming::Policy;
 
 const PRODUCT: &str = "panel";
-const USER_PREFIX: &str = "hp_";
 const FEATURE: &str = "panel.users";
 const LIMIT: &str = "hosting.users";
 const LIMIT_DEFAULT: u64 = 10;
@@ -36,9 +37,13 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    let policy = Arc::new(Policy::default());
+    let started = Arc::clone(&policy);
+    let checking = Arc::clone(&policy);
     r.require::<dyn HostExecutor>()
         .require::<dyn TaskRunner>()
         .provide::<dyn HostingUsers>(Arc::new(Lookup))
+        .provide::<dyn HostNaming>(policy)
         .function(functions::list())
         .function(functions::get())
         .function(functions::create())
@@ -74,7 +79,10 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .icon("users")
                 .order(70),
         )
-        .within("hosting.user.create", limit::enforce)
+        .before(functions::CREATE, move |call| {
+            functions::check_name(call, Arc::clone(&checking))
+        })
+        .within(functions::CREATE, limit::enforce)
         .contribute(
             LimitDef::new(LIMIT, Unit::Count)
                 .default(LIMIT_DEFAULT)
@@ -83,6 +91,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(lifecycle::contribution())
         .contribute(ConfigSection::new::<HostingConfig>(SECTION))
         .i18n("en", include_str!("../i18n/en.json"))
-        .i18n("ru", include_str!("../i18n/ru.json"));
+        .i18n("ru", include_str!("../i18n/ru.json"))
+        .start(move |ctx| async move {
+            started.attach(ctx.require::<dyn HostExecutor>()?);
+            ctx.spawn(started.follow());
+            Ok(())
+        });
     Ok(())
 }

@@ -5,6 +5,7 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::serde_json;
 use keel::types::ErrorCode;
+use keel_hosting_users::api::HostNaming;
 
 use crate::host::{Changed, Ftp};
 use crate::names::{self, DIRECTORY, DIRECTORY_MAX, NAME, NAME_MAX, PASSWORD_MAX, PASSWORD_MIN};
@@ -161,7 +162,8 @@ pub(crate) fn create(ftp: Arc<Ftp>) -> FunctionDef {
             let ftp = Arc::clone(&ftp);
             async move {
                 let params = call.params();
-                let login = names::login(&params.name)?;
+                let naming = call.require::<dyn HostNaming>()?.naming().await;
+                let login = names::login(&naming, &params.name)?;
                 let directory = names::directory(&params.directory)?.to_owned();
                 names::check_password(&params.password)?;
                 let site = site_of(&call, &params.site).await?;

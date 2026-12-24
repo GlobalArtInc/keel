@@ -12,6 +12,7 @@ repository.workspace = true
 [dependencies]
 keel = { workspace = true }
 keel-host = { workspace = true }
+keel-hosting-users = { workspace = true }
 keel-hosting-web = { workspace = true }
 rand = { workspace = true }
 sha-crypt = { workspace = true }

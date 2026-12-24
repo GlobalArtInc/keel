@@ -93,12 +93,17 @@
       "error": {
         "account": "The stored account {account} of a hosting user is not an identifier",
         "exists": "The user {name} already exists",
-        "id": "The stored id {id} of a hosting user is not an identifier"
+        "home": "The home directory {path} is already taken on the host",
+        "host": "The host already has an account named {name}",
+        "id": "The stored id {id} of a hosting user is not an identifier",
+        "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
+        "refused": "The host agent does not accept the name {name}",
+        "reserved": "The name {name} is reserved by the system or by Keel"
       },
       "list": {
         "title": "Users"
       },
-      "name": "Name, without the hp_ prefix",
+      "name": "Name; a host with the strict names puts hp_ before it",
       "page": {
         "main": "User",
         "owner": "Owner"

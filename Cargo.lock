@@ -2489,6 +2489,7 @@ dependencies = [
  "keel",
  "keel-host",
  "keel-hosting-users",
+ "tracing",
 ]
 
 [[package]]
@@ -2497,6 +2498,7 @@ version = "0.7.0-rc.5"
 dependencies = [
  "keel",
  "keel-host",
+ "keel-hosting-users",
  "keel-hosting-web",
  "rand 0.10.2",
  "sha-crypt",
