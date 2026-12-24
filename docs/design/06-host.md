@@ -135,8 +135,8 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   later `Remote`, which speaks the same protocol over mTLS gRPC to a node. The module code is
   identical for both.
 - the typed client API: `users()` (with `check(name)` and `remove(name, remove_home)`, which answers `home_removed`), `fs()`, `services()`, `pkg()`, `cron()`,
-  `quota()`, `template()`, `exec()` (allowlisted), `policy()`, and `op::<A, R>(name)` for
-  product-defined operations;
+  `quota()`, `template()`, `exec()` (allowlisted), `policy()`, `op::<A, R>(name)` for
+  product-defined operations and `stream::<A, R>(name)` for those made with `AgentOp::stream`;
   propagation of `request_id` and mapping of agent errors to i18n keys (`host.error.*`). A call
   goes through `host.on(Origin::new(product, principal, request_id))`: the caller names the
   product that owns it beside the principal and the request id it takes from the `Call` or the
@@ -153,6 +153,11 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   `host.error.timeout`, both `unavailable`; the agent answers `host.error.timeout` and
   `host.error.busy` itself ("Locks and the answer limit" below), with limits of its own, so one above
   the client timeout is never reached by a caller that waits for the answer.
+  `Host::stream` answers the result of the operation and a `ByteStream` of `keel-sdk`, which reads
+  and writes like any stream of tokio and says nothing about where the node is. The client timeout
+  covers the opening alone: an open stream lives until either side ends it, and a call given up
+  while it waits leaves no stream behind. An operation that opens no stream fails such a call with
+  `host.error.frame` after it ran, and an executor that opens none answers `host.error.unavailable`.
 - the `host` module, `keel_host::MODULE` — an ordinary `ModuleDef` with id `host`. It registers `dyn
   HostExecutor` as a service and reads its own section of `config.yaml` through `ConfigSection`:
   `socket` (absolute, default `/run/keel/agent.sock`) and `timeout_seconds` (1 to 3600, default 60).
@@ -202,6 +207,16 @@ on the operating system run only in `after_commit` or as a task. The write trans
 waits for the agent. The `dns.zone.edit` handler in that document shows the pattern — the row is
 saved inside the transaction, and `call.after_commit(...)` hands it to the provider that talks to
 the host.
+
+A stream is opened outside a transaction as well: opening waits for the agent. The caller owns the
+stream from there, and dropping it closes it:
+
+```rust
+let (console, stream) = host
+    .on(Origin::new("vm", call.principal(), call.request_id()))
+    .stream::<ConsoleArgs, Console>("vm.machine.console", &args)
+    .await?;
+```
 
 ## The operation catalogue
 
@@ -995,6 +1010,10 @@ The cluster milestone (M8) does not change the model. `Remote`, the second imple
 time) with a PKI issued by the kernel (rcgen). A node is enrolled with `agent enroll` and a
 one-time token; the node's agent initiates the connection, so nodes need no open ports. A used
 enrolment token is refused on reuse.
+
+`Remote` opens a stream over a bidirectional stream of gRPC, which brings its own back pressure: the
+agent of the node takes the `UnixStream` the operation opened and relays its bytes itself. The module
+and the kernel see the same `ByteStream` as on the local host, so nothing above the executor changes.
 
 `keel-system::cluster` adds the node registry, node drain and status, automatic update of node
 agents when the kernel is updated, and the problem "node unreachable". The acceptance test: `dns`

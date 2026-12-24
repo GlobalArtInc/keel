@@ -78,7 +78,7 @@ pub use registrar::{Before, DescriptorPatch, MenuNode, MenuSection, Registrar};
 pub use secret::Secret;
 pub use settings::{SettingDef, SettingsSource};
 pub use stat::StatCollector;
-pub use stream::Lines;
+pub use stream::{ByteStream, Lines};
 pub use svc::{ServiceKind, ServiceKindDef};
 pub use task::{TaskHandle, TaskOutput, TaskStop};
 pub use ui::{Action, ActionScreen, Column, Form, List, ObjectScreen, ViewSpec};

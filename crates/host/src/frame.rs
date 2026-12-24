@@ -14,7 +14,7 @@ const ERROR_POLICY: &str = "host.error.policy";
 const ERROR_NOT_FOUND: &str = "host.error.not_found";
 const ERROR_RENDER_FAILED: &str = "host.error.render_failed";
 const ERROR_VALIDATE_FAILED: &str = "host.error.validate_failed";
-const ERROR_UNAVAILABLE: &str = "host.error.unavailable";
+pub(crate) const ERROR_UNAVAILABLE: &str = "host.error.unavailable";
 const ERROR_BUSY: &str = "host.error.busy";
 
 #[derive(Serialize)]

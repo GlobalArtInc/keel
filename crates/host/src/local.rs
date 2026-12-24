@@ -61,6 +61,31 @@ impl HostExecutor for Local {
         )?;
         frame::answer(id, &answer)
     }
+
+    async fn open(&self, origin: &Origin, op: &str, args: Value) -> Result<(Value, ByteStream)> {
+        let target = self.target()?;
+        let id = self.next_id();
+        let line = frame::request(id, origin, op, args)?;
+        let (answer, handed) = settled(
+            target,
+            op,
+            tokio::time::timeout(target.timeout, handing(&target.socket, &line)).await,
+        )?;
+        let data = frame::answer(id, &answer)?;
+        let handed = handed.ok_or_else(|| {
+            failure(
+                ERROR_FRAME,
+                format!("the agent answered {op} without a stream"),
+            )
+        })?;
+        let stream = adopted(handed).map_err(|error| {
+            failure(
+                ERROR_UNREACHABLE,
+                format!("the stream the agent opened for {op} cannot be used: {error}"),
+            )
+        })?;
+        Ok((data, stream))
+    }
 }
 
 #[async_trait]
@@ -142,6 +167,12 @@ fn settled<T>(
             ),
         )),
     }
+}
+
+fn adopted(handed: OwnedFd) -> io::Result<ByteStream> {
+    let stream = std::os::unix::net::UnixStream::from(handed);
+    stream.set_nonblocking(true)?;
+    UnixStream::from_std(stream).map(ByteStream::new)
 }
 
 async fn exchange(socket: &Path, line: &[u8]) -> io::Result<Vec<u8>> {
@@ -288,15 +319,15 @@ mod tests {
     use super::*;
     use crate::api::testing::origin;
 
-    fn agent(socket: &Path, answer: &'static str, hand: bool) -> JoinHandle<Value> {
+    fn agent(socket: &Path, answer: &'static str, hand: usize) -> JoinHandle<(Value, StdStream)> {
         let listener = StdListener::bind(socket).unwrap();
         std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut line = String::new();
             io::BufReader::new(&stream).read_line(&mut line).unwrap();
             let (kernel, plugin) = StdStream::pair().unwrap();
-            if hand {
-                let descriptors = [kernel.as_raw_fd()];
+            if hand > 0 {
+                let descriptors = vec![kernel.as_raw_fd(); hand];
                 sendmsg::<()>(
                     stream.as_raw_fd(),
                     &[IoSlice::new(answer.as_bytes())],
@@ -308,13 +339,13 @@ mod tests {
             } else {
                 (&stream).write_all(answer.as_bytes()).unwrap();
             }
-            if hand {
+            if hand > 0 {
                 (&plugin).write_all(b"ready\n").unwrap();
             }
             let mut rest = Vec::new();
             let _ = io::Read::read_to_end(&mut &stream, &mut rest);
             drop(kernel);
-            serde_json::from_str(&line).unwrap()
+            (serde_json::from_str(&line).unwrap(), plugin)
         })
     }
 
@@ -390,11 +421,7 @@ mod tests {
     async fn a_spawn_hands_back_the_socket_of_the_process_with_its_pid() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("agent.sock");
-        let agent = agent(
-            &socket,
-            "{\"id\":1,\"ok\":true,\"data\":{\"pid\":42}}\n",
-            true,
-        );
+        let agent = agent(&socket, "{\"id\":1,\"ok\":true,\"data\":{\"pid\":42}}\n", 1);
         let local = Local::default();
         local.attach(target(&socket, 5));
         let process = local
@@ -411,7 +438,7 @@ mod tests {
             .read_line(&mut line)
             .unwrap();
         assert_eq!(line, "ready\n");
-        let request = agent.join().unwrap();
+        let (request, _) = agent.join().unwrap();
         assert_eq!(request["op"], "host.plugin.spawn");
         assert_eq!(request["product"], "plugin");
         assert_eq!(
@@ -431,17 +458,17 @@ mod tests {
         for (answer, hand, key) in [
             (
                 "{\"id\":1,\"ok\":true,\"data\":{\"pid\":42}}\n",
-                false,
+                0,
                 "host.error.frame",
             ),
             (
                 "{\"id\":1,\"ok\":true,\"data\":{}}\n",
-                true,
+                1,
                 "host.error.frame",
             ),
             (
                 "{\"id\":1,\"ok\":false,\"error\":{\"key\":\"host.error.policy\",\"detail\":\"no\"}}\n",
-                false,
+                0,
                 "host.error.policy",
             ),
         ] {
@@ -473,11 +500,11 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().unwrap();
             let socket = dir.path().join("agent.sock");
-            let agent = agent(&socket, answer, false);
+            let agent = agent(&socket, answer, 0);
             let local = Local::default();
             local.attach(target(&socket, 5));
             assert_eq!(local.stop("acme", Some(9), "req-2").await.unwrap(), code);
-            let request = agent.join().unwrap();
+            let (request, _) = agent.join().unwrap();
             assert_eq!(request["op"], "host.plugin.stop");
             assert_eq!(request["args"], json!({ "plugin": "acme", "pid": 9 }));
         }
@@ -486,13 +513,79 @@ mod tests {
         let agent = agent(
             &socket,
             "{\"id\":1,\"ok\":true,\"data\":{\"name\":\"kp_acme\"}}\n",
-            false,
+            0,
         );
         let local = Local::default();
         local.attach(target(&socket, 5));
         local.account("acme", "req-3").await.unwrap();
-        let request = agent.join().unwrap();
+        let (request, _) = agent.join().unwrap();
         assert_eq!(request["op"], "host.plugin.account");
         assert_eq!(request["args"], json!({ "plugin": "acme" }));
+    }
+
+    #[tokio::test]
+    async fn an_opened_stream_outlives_the_limit_of_the_call_that_opened_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("agent.sock");
+        let agent = agent(
+            &socket,
+            "{\"id\":1,\"ok\":true,\"data\":{\"kind\":\"serial\"}}\n",
+            1,
+        );
+        let local = Local::default();
+        local.attach(target(&socket, 1));
+        let (data, mut stream) = local
+            .open(&origin(), "demo.console.open", json!({ "id": 7 }))
+            .await
+            .unwrap();
+        assert_eq!(data, json!({ "kind": "serial" }));
+        let (request, mut product) = agent.join().unwrap();
+        assert_eq!(request["op"], "demo.console.open");
+        assert_eq!(request["product"], "demo");
+        assert_eq!(request["args"], json!({ "id": 7 }));
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        let mut greeting = [0_u8; 6];
+        stream.read_exact(&mut greeting).await.unwrap();
+        assert_eq!(&greeting, b"ready\n");
+        stream.write_all(b"late").await.unwrap();
+        drop(stream);
+        let mut heard = String::new();
+        io::Read::read_to_string(&mut product, &mut heard).unwrap();
+        assert_eq!(heard, "late");
+    }
+
+    #[tokio::test]
+    async fn an_open_that_fails_answers_its_key_and_keeps_no_descriptor() {
+        for (answer, hand, key) in [
+            (
+                "{\"id\":1,\"ok\":true,\"data\":null}\n",
+                2,
+                "host.error.unreachable",
+            ),
+            (
+                "{\"id\":1,\"ok\":true,\"data\":null}\n",
+                0,
+                "host.error.frame",
+            ),
+            (
+                "{\"id\":1,\"ok\":false,\"error\":{\"key\":\"demo.error.off\",\"detail\":\"no\"}}\n",
+                1,
+                "demo.error.off",
+            ),
+            ("{\"id\":1,\"ok\":true,", 1, "host.error.timeout"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("agent.sock");
+            let agent = agent(&socket, answer, hand);
+            let local = Local::default();
+            local.attach(target(&socket, 1));
+            let error = local
+                .open(&origin(), "demo.console.open", json!({}))
+                .await
+                .unwrap_err();
+            assert_eq!(error.key(), key, "{answer}");
+            let (_, product) = agent.join().unwrap();
+            assert!((&product).write_all(b"late").is_err(), "{answer}");
+        }
     }
 }
