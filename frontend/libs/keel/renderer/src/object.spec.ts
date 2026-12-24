@@ -262,6 +262,27 @@ describe('keel-object', () => {
     expect(element.querySelector('phx-page-header')).toBeNull();
   });
 
+  it('a multi-line text value is shown whole under its label, a one-line one stays in the row', async () => {
+    const lines = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'update.check': answer({ ...STATUS, notes: 'First line\n\n- second' }) },
+    });
+    const multi = await render(lines, {}, CHECK);
+    expect(multi.nativeElement.querySelector('[data-path="notes"] [data-lines]')?.textContent).toBe(
+      'First line\n\n- second',
+    );
+    TestBed.resetTestingModule();
+    const single = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'update.check': answer(STATUS) },
+    });
+    const one = await render(single, {}, CHECK);
+    expect(one.nativeElement.querySelector('[data-path="notes"]')).not.toBeNull();
+    expect(one.nativeElement.querySelector('[data-lines]')).toBeNull();
+  });
+
   it('the screen renders a get descriptor through the object renderer', async () => {
     const client = new KeelMockClient({
       boot: BOOT,

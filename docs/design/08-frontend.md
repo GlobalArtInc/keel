@@ -474,7 +474,8 @@ and zone, a plain date as the wire text, a boolean through the shared value labe
 JSON. A row is labelled by the column key `<module>.<entity>.column.<path>`, since a `get`'s result
 mirrors the row of its list and the dictionaries already carry the column headers, and, when that
 key has no entry, by `<module>.<entity>.<path>`, which is the label of a form field and often a
-longer sentence or the text of a problem.
+longer sentence or the text of a problem. A text value of several lines is shown whole under its
+label across the full width, with its line breaks kept.
 
 The report renderer draws the report's parameters form above the bands, maps each band to
 `phx-list-table` with footer totals computed from its rows and each chart to `phx-chart` fed by

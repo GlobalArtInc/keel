@@ -17,6 +17,7 @@ export interface PropRow {
   items: string[] | null;
   meter: number | null;
   tone: string | null;
+  lines: boolean;
 }
 
 @Component({
@@ -34,14 +35,17 @@ export interface PropRow {
         @for (row of props(); track row.path) {
           <phx-prop
             [label]="row.label"
-            [value]="row.tone === null && row.items === null ? row.value : null"
+            [value]="row.tone === null && row.items === null && !row.lines ? row.value : null"
             [mono]="row.mono"
-            [stacked]="stacked()"
+            [stacked]="stacked() || row.lines"
             [strong]="stacked()"
             [attr.data-path]="row.path"
           >
             @if (row.tone !== null) {
               <span class="badge" [attr.data-tone]="row.tone">{{ row.value }}</span>
+            }
+            @if (row.lines) {
+              <p class="lines" data-lines>{{ row.value.trim() }}</p>
             }
             @if (row.items !== null) {
               <ul class="items" data-items>
@@ -107,6 +111,11 @@ export interface PropRow {
       content: '\\2022';
       color: var(--phx-ink-muted);
     }
+    .lines {
+      margin: 0;
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+    }
     .lone {
       padding-top: 4px;
     }
@@ -138,6 +147,7 @@ export class KeelPropsComponent {
       items: this.bulleted() && row.value.kind === 'list' ? row.value.items : null,
       meter: row.meter,
       tone: row.tone,
+      lines: row.tone === null && row.value.kind === 'text' && row.value.text.trim().includes('\n'),
     })),
   );
 
