@@ -58,4 +58,4 @@ export { KeelPageComponent } from './page.component';
 export { KeelFieldComponent, UPLOADED_KEY, UPLOADING_KEY, UPLOAD_KEY } from './field.component';
 export { KeelOnceComponent, ONCE_TITLE_KEY } from './once.component';
 
-export const KEEL_FORMS_VERSION = '0.7.0-rc.4';
+export const KEEL_FORMS_VERSION = '0.7.0-rc.5';
