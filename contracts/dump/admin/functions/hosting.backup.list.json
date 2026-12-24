@@ -167,7 +167,8 @@
       },
       {
         "key": "error",
-        "type": "text"
+        "type": "text",
+        "message": true
       },
       {
         "key": "accountId",

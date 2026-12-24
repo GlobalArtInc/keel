@@ -1,6 +1,6 @@
 {
   "keel": {
-    "version": "0.7.0-rc.6",
+    "version": "0.7.0-rc.7",
     "api": 1
   },
   "products": [
@@ -729,7 +729,7 @@
       "icon": "save"
     },
     {
-      "screen": "update.apply",
+      "screen": "update.check",
       "label": "update.shortcut.apply",
       "icon": "arrow-up",
       "badge": "update.badge"

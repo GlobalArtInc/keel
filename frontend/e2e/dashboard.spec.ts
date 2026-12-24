@@ -34,6 +34,7 @@ keelTest.describe('dashboard', () => {
       await expect(stat).toHaveText(/^[\d,\s]+$/);
       const card = page.locator(`keel-home phx-widget-card[data-widget-func="${PROBLEMS_WIDGET}"]`);
       await expect(card).toHaveCount(1);
+      await expect(cards(page).locator('phx-skeleton')).toHaveCount(0);
       const shown = await cards(page).count();
 
       const hiding = saved(page);

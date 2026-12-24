@@ -38,4 +38,4 @@ export {
 } from './storybook';
 export type { KeelDecorator, KeelStory, WithKeelOptions } from './storybook';
 
-export const KEEL_TESTING_VERSION = '0.7.0-rc.6';
+export const KEEL_TESTING_VERSION = '0.7.0-rc.7';

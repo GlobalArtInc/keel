@@ -22,7 +22,10 @@
         "$ref": "#/$defs/Channel"
       },
       "latest": {
-        "type": "string",
+        "type": [
+          "string",
+          "null"
+        ],
         "x-ui": {
           "badge": "tone"
         }
@@ -41,7 +44,6 @@
     "required": [
       "version",
       "channel",
-      "latest",
       "tone"
     ],
     "$defs": {

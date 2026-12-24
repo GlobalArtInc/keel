@@ -26,7 +26,8 @@
           "progress": {
             "modules": "Removing the account's data from each module",
             "row": "Removing the account"
-          }
+          },
+          "title": "Delete an account"
         },
         "empty": "No accounts yet",
         "error": {
@@ -201,6 +202,7 @@
         "multi_field": "The field {field} cannot be edited across several rows",
         "multi_unmasked": "The field {field} is not in the mask of the group edit",
         "not_found": "Not found",
+        "nul_character": "The text holds the character U+0000, which is not accepted",
         "on_behalf": "This credential may not act on behalf of a customer",
         "outbox_row": "The outbox row {seq} carries an unreadable {member}",
         "outbox_seq": "The outbox did not answer the sequence number of a written event",
@@ -253,7 +255,8 @@
         "format.json": "JSON",
         "func": "List",
         "params": "Report parameters",
-        "query": "Query"
+        "query": "Query",
+        "title": "Export a list"
       },
       "form": {
         "upload": "Upload a file",
@@ -399,7 +402,8 @@
           "drain": "Waiting for running tasks to finish",
           "dump": "Taking the pre-change dump of the database",
           "request": "Handing the restart to the service manager"
-        }
+        },
+        "title": "Restart"
       },
       "role": "Role",
       "schema": {
@@ -421,6 +425,7 @@
         "uniqueItems": "The items must be unique"
       },
       "screen": {
+        "forbidden": "No access",
         "unsupported": "Screens of kind {kind} are not rendered yet"
       },
       "setup": {
@@ -847,6 +852,7 @@
         "session_only": "This call needs a session",
         "session_principal": "The session names a user that cannot be read",
         "shell_url": "The shell address is not set, so no confirmation link can be mailed; ask the administrator to set auth.shell_url",
+        "su_ended": "You can no longer act as this user. You are back in your own session",
         "su_nested": "You are already acting as another user; return first",
         "token_expires_past": "The expiry must lie in the future",
         "token_level": "The level ceiling {level} must lie between service and your level {caller}",
@@ -1938,12 +1944,17 @@
         "user": "Hosting user"
       },
       "file": {
+        "apply": {
+          "title": "Change files"
+        },
         "content": "File",
         "error": {
+          "detached": "The panel is still starting and cannot reach the home directories yet",
           "exists": "{path} already exists",
           "failed": "The operation on {path} failed: {detail}",
           "homeless": "The hosting user {user} has no home directory yet",
           "missing": "{path} does not exist",
+          "not_directory": "{path} is not a directory the hosting user can open",
           "outside": "{path} leads outside the home directory of the hosting user",
           "transfer": "The file could not be handed between the panel and the host",
           "unreadable": "The uploaded file could not be read"
@@ -2304,10 +2315,13 @@
           "foreign_zone": "{name} lies in a DNS zone of another account",
           "home": "The home directory {home} is not a plain absolute path",
           "name": "{name} is not a host name",
+          "page": "The first page of the site could not be rendered",
           "php": "{php} is not a PHP version",
-          "root": "{root} is not a relative path inside the home directory",
+          "root": "{root} cannot be the document root: it has to be a directory inside the home directory, and no name in it may start with a dot",
+          "root_deep": "The document root is {levels} directories deep; at most {max} are allowed",
           "site_id": "The site id {site} is not an id",
           "tls_path": "The certificate path {path} is not a plain absolute path",
+          "unprepared": "The document root of the site could not be made; save the site again to retry",
           "user": "No such hosting user",
           "user_busy": "The user still serves {sites} site(s); delete them first",
           "user_gone": "The hosting user {user} of the site does not exist on the host",
@@ -2320,6 +2334,7 @@
         "menu": {
           "web": "Sites"
         },
+        "outdated": "The server block of the site {domain} could not be brought up to date: {error}. Until it is, nginx does not check the document root itself, and a link in its place can open files of another account",
         "page": {
           "dns": "DNS",
           "main": "Site",
@@ -2381,6 +2396,9 @@
           "token": "The challenge token {token} is not a plain token"
         },
         "expiring": "The certificate of {domain} expires at {notAfter}",
+        "issue": {
+          "title": "Issue a certificate"
+        },
         "key": "Private key, PEM",
         "kind": {
           "acme": "Let's Encrypt",
@@ -2596,6 +2614,9 @@
         },
         "restore": {
           "title": "Restore a site"
+        },
+        "run": {
+          "title": "Site backup"
         },
         "schedule": {
           "action": {
@@ -3113,6 +3134,9 @@
         "tags": "Tags",
         "title": "Title",
         "updatedAt": "Updated"
+      },
+      "delete": {
+        "title": "Delete notes"
       },
       "due": "Due",
       "edit": {

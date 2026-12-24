@@ -53,7 +53,7 @@
       "session_only": "This call needs a session",
       "session_principal": "The session names a user that cannot be read",
       "shell_url": "The shell address is not set, so no confirmation link can be mailed; ask the administrator to set auth.shell_url",
-      "su_ended": "You no longer act as this user: you may not enter it any more. You are back in your own session",
+      "su_ended": "You can no longer act as this user. You are back in your own session",
       "su_nested": "You are already acting as another user; return first",
       "token_expires_past": "The expiry must lie in the future",
       "token_level": "The level ceiling {level} must lie between service and your level {caller}",

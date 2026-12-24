@@ -171,7 +171,8 @@
           }
         },
         "sortable": true,
-        "primary": true
+        "primary": true,
+        "message": true
       },
       {
         "key": "createdAt",

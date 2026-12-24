@@ -412,6 +412,34 @@
       }
     ],
     "fields": {
+      "apiTokens": {
+        "show_if": {
+          "or": [
+            {
+              "not": {
+                "truthy": "owner"
+              }
+            },
+            {
+              "empty": "ownerLogin"
+            }
+          ]
+        }
+      },
+      "certificates": {
+        "show_if": {
+          "or": [
+            {
+              "not": {
+                "truthy": "owner"
+              }
+            },
+            {
+              "empty": "ownerLogin"
+            }
+          ]
+        }
+      },
       "home": {
         "readonly_if": {
           "eq": [
@@ -427,16 +455,9 @@
       },
       "owner": {
         "show_if": {
-          "or": [
-            {
-              "truthy": "owner"
-            },
-            {
-              "not": {
-                "empty": "ownerLogin"
-              }
-            }
-          ]
+          "not": {
+            "empty": "ownerLogin"
+          }
         }
       },
       "passwordSet": {

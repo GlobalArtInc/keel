@@ -173,11 +173,13 @@
       },
       {
         "key": "error",
-        "type": "text"
+        "type": "text",
+        "message": true
       },
       {
         "key": "zoneError",
-        "type": "text"
+        "type": "text",
+        "message": true
       },
       {
         "key": "accountId",

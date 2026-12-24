@@ -53,7 +53,7 @@
       },
       "content": "File",
       "error": {
-        "detached": "The panel has not started looking after the homes yet",
+        "detached": "The panel is still starting and cannot reach the home directories yet",
         "exists": "{path} already exists",
         "failed": "The operation on {path} failed: {detail}",
         "homeless": "The hosting user {user} has no home directory yet",

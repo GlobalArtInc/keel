@@ -1,7 +1,7 @@
 import type { Boot } from '@globalart/keel/meta';
 
 export const BOOT_NONE: Boot = {
-  keel: { version: '0.7.0-rc.6', api: 1 },
+  keel: { version: '0.7.0-rc.7', api: 1 },
   products: [],
   brand: { name: 'keel.brand', hue: 264, chroma: 0.18 },
   principal: {
@@ -115,12 +115,12 @@ export const BOOT_NONE: Boot = {
   dashboard: [{ kind: 'stat', func: 'keel.widget.accounts' }],
   dashboard_refresh: 60,
   views: [],
-  meta: 'm-b8d6cecf6933f6f7',
+  meta: 'm-c9f7a8951e353f9c',
   problems: null,
 };
 
 export const BOOT_ONE: Boot = {
-  keel: { version: '0.7.0-rc.6', api: 1 },
+  keel: { version: '0.7.0-rc.7', api: 1 },
   products: [
     {
       id: 'demo',
@@ -499,7 +499,7 @@ export const BOOT_ONE: Boot = {
     { screen: 'dns.zone.create', label: 'dns.zone.shortcut.create', icon: 'network' },
     { screen: 'backup.create', label: 'backup.shortcut.create', icon: 'save' },
     {
-      screen: 'update.apply',
+      screen: 'update.check',
       label: 'update.shortcut.apply',
       icon: 'arrow-up',
       badge: 'update.badge',
