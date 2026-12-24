@@ -478,6 +478,7 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
         .filter(login::Column::ServerId.eq(row.id.as_str()))
         .filter(login::Column::AccountId.ne(account.as_str()))
         .filter(login::Column::Name.is_in(roles.iter().copied()))
+        .filter(login::not_refused())
         .into_tuple::<String>()
         .all(tx)
         .await?
@@ -489,7 +490,6 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
             .column(database::Column::OwnerRole)
             .filter(database::Column::ServerId.eq(row.id.as_str()))
             .filter(database::Column::AccountId.ne(account.as_str()))
-            .filter(database::Column::Origin.eq(database::ORIGIN_CREATED))
             .filter(database::Column::OwnerRole.is_in(roles))
             .filter(database::not_refused())
             .into_tuple::<Option<String>>()
@@ -498,7 +498,7 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
             .into_iter()
             .flatten(),
     );
-    let mut owned: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut owners: BTreeSet<String> = BTreeSet::new();
     for (name, held) in open {
         if let Some(role) = held.owner.as_ref().filter(|role| foreign.contains(*role)) {
             answer
@@ -506,9 +506,8 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
                 .push(refusal_of(name, REASON_OWNER_FOREIGN).with("owner", role));
             continue;
         }
-        let id = Id::generate().to_string();
         let inserted = database::Entity::insert(database::ActiveModel {
-            id: Set(id.clone()),
+            id: Set(Id::generate().to_string()),
             account_id: Set(account.clone()),
             user_id: Set(owner.id.to_string()),
             server_id: Set(row.id.clone()),
@@ -534,12 +533,13 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
         }
         answer.adopted.push(name.to_owned());
         if let Some(role) = &held.owner {
-            owned.entry(role.clone()).or_default().push(id);
+            owners.insert(role.clone());
         }
     }
     if params.logins {
         let service = row.login.as_deref().unwrap_or_default();
-        for (role, databases) in &owned {
+        let rows = owned_rows(tx, &row.id, &account, &owners).await?;
+        for role in &owners {
             let refusal = if !valid_name(role) {
                 Some(refusal_of(role, REASON_NAME))
             } else if place.own_role(&own, role) {
@@ -573,10 +573,13 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
             }
             match login_of(tx, &row.id, role, &owner, &account, now).await? {
                 Ok(login) => {
-                    for database in databases {
+                    let reached = found.owned.get(role).ok_or_else(servers::unchecked)?;
+                    for base in rows.iter().filter(|base| {
+                        base.owner_role.as_ref() == Some(role) && reached.contains(&base.name)
+                    }) {
                         grant::Entity::insert(grant::ActiveModel {
                             database_user_id: Set(login.clone()),
-                            database_id: Set(database.clone()),
+                            database_id: Set(base.id.clone()),
                             can_read: Set(true),
                             can_write: Set(true),
                             can_change: Set(true),
@@ -642,6 +645,23 @@ async fn outside(
         .into_iter()
         .collect();
     Ok(owned.iter().find(|name| !kept.contains(*name)).cloned())
+}
+
+async fn owned_rows(
+    tx: &Db,
+    server: &str,
+    account: &str,
+    roles: &BTreeSet<String>,
+) -> Result<Vec<database::Model>> {
+    Ok(database::Entity::find()
+        .filter(database::Column::ServerId.eq(server))
+        .filter(database::Column::AccountId.eq(account))
+        .filter(database::Column::OwnerRole.is_in(roles.iter().map(String::as_str)))
+        .filter(database::Column::OnHost.eq(true))
+        .order_by_asc(database::Column::Name)
+        .lock_shared()
+        .all(tx)
+        .await?)
 }
 
 async fn login_of(

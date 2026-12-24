@@ -17,28 +17,34 @@ use crate::support::{
 };
 
 const ADOPT: &str = "hosting.database.adopt";
-const RELEASE: &str = "hosting.database.release";
-const USER_RELEASE: &str = "hosting.database.user.release";
+pub(crate) const RELEASE: &str = "hosting.database.release";
+pub(crate) const USER_RELEASE: &str = "hosting.database.user.release";
 const USER_CREATE: &str = "hosting.database.user.create";
-const USER_EDIT: &str = "hosting.database.user.edit";
+pub(crate) const USER_EDIT: &str = "hosting.database.user.edit";
 const USER_APPLY: &str = "hosting.database.user.apply";
 const OPTIONS: &str = "hosting.database.options";
 const UNASSIGNED: &str = "hosting.database.unassigned.list";
 const SIZES: &str = "hosting_database.sizes";
 const NAMES: &str = "SELECT name FROM hosting_database_user";
 
-async fn user(harness: &Harness, who: Who, name: &str) -> String {
+pub(crate) async fn user(harness: &Harness, who: Who, name: &str) -> String {
     let id = create(harness, who, name).await;
     state_becomes(harness, &id, "active").await;
     id
 }
 
-async fn adopt(harness: &Harness, server: &str, owner: &str, names: &[&str], own: bool) -> Value {
+pub(crate) async fn adopt(
+    harness: &Harness,
+    server: &str,
+    owner: &str,
+    names: &[&str],
+    own: bool,
+) -> Value {
     let params = json!({ "server": server, "names": names, "owner": owner, "logins": own });
     data(&harness.call(Who::Admin, ADOPT, params).await).clone()
 }
 
-async fn base(harness: &Harness, name: &str) -> String {
+pub(crate) async fn base(harness: &Harness, name: &str) -> String {
     count(
         harness,
         &format!("SELECT id FROM hosting_database WHERE name = '{name}'"),
@@ -46,7 +52,7 @@ async fn base(harness: &Harness, name: &str) -> String {
     .await
 }
 
-fn refusal(key: &str, field: &str) -> (ErrorCode, String, Option<String>) {
+pub(crate) fn refusal(key: &str, field: &str) -> (ErrorCode, String, Option<String>) {
     (
         ErrorCode::Validation,
         format!("hosting.database.error.{key}"),
@@ -54,7 +60,7 @@ fn refusal(key: &str, field: &str) -> (ErrorCode, String, Option<String>) {
     )
 }
 
-async fn trusted(harness: &Harness, scene: &Scene) {
+pub(crate) async fn trusted(harness: &Harness, scene: &Scene) {
     let sql = format!(
         "GRANT \"{}\" TO \"{}\" WITH ADMIN OPTION",
         scene.name("own"),
@@ -82,14 +88,9 @@ async fn an_owner_login_is_taken_over_only_with_every_database_it_reaches() {
     let before = rows(&harness, &role).await;
 
     adopt(&harness, &server, &bob, &[&b], false).await;
-    let mine = adopt(&harness, &server, &alice, &[&a], true).await;
-    assert_eq!(mine["adopted"], json!([a]));
-    assert_eq!(
-        reasons(&mine, "refusedLogins"),
-        [format!("{owner} other_database")]
-    );
-    assert_eq!(mine["refusedLogins"][0]["params"]["database"], json!(b));
-
+    let shared = adopt(&harness, &server, &alice, &[&a], true).await;
+    assert_eq!(shared["adopted"], json!([]));
+    assert_eq!(reasons(&shared, "refused"), [format!("{a} owner_foreign")]);
     data(
         &harness
             .call(
@@ -99,6 +100,13 @@ async fn an_owner_login_is_taken_over_only_with_every_database_it_reaches() {
             )
             .await,
     );
+    let mine = adopt(&harness, &server, &alice, &[&a], true).await;
+    assert_eq!(mine["adopted"], json!([a]));
+    assert_eq!(
+        reasons(&mine, "refusedLogins"),
+        [format!("{owner} other_database")]
+    );
+    assert_eq!(mine["refusedLogins"][0]["params"]["database"], json!(b));
     execute(&harness, &format!("INSERT INTO hosting_database (id, account_id, user_id, server_id, name, state, on_host, created_at, updated_at) VALUES ('{}', '{}', '{alice}', '{server}', '{c}', 'error', false, now(), now())", Id::generate(), harness.fixtures().accounts.a1)).await;
     let claimed = adopt(&harness, &server, &alice, &[&b], true).await;
     assert_eq!(claimed["refusedLogins"][0]["params"]["database"], json!(c));
@@ -112,6 +120,12 @@ async fn an_owner_login_is_taken_over_only_with_every_database_it_reaches() {
     .await;
     let whole = adopt(&harness, &server, &alice, &[&c], true).await;
     assert_eq!(whole["logins"], json!([owner]), "{whole}");
+    let id = login_named(&harness, &owner).await;
+    data(
+        &harness
+            .call(Who::Admin, USER_RELEASE, json!({ "ids": [id] }))
+            .await,
+    );
     let late = scene.database(&harness, "late", "").await;
     let theirs = adopt(&harness, &server, &bob, &[&late], false).await;
     assert_eq!(theirs["adopted"], json!([]));

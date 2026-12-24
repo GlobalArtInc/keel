@@ -28,7 +28,7 @@
           "own": "The database or the role of the panel itself",
           "owner_foreign": "Its owner on the server, {owner}, also gives access to databases of another account",
           "taken": "The name is already taken in the panel",
-          "unalterable": "The login of the panel may not lock it, so a suspension would leave it open. The login of the panel needs CREATEROLE and, from PostgreSQL 16 on, GRANT \"{owner}\" TO \"{login}\" WITH ADMIN OPTION"
+          "unalterable": "The login of the panel may not lock it, so a suspension would leave it open. The login of the panel needs CREATEROLE and, from PostgreSQL 16 on, GRANT \"{owner}\" TO \"{login}\" WITH ADMIN OPTION. Give that right, release its database and take it over again with its login"
         },
         "title": "Take over databases"
       },
@@ -144,6 +144,9 @@
           "notice": "Notes",
           "state": "State",
           "version": "Version"
+        },
+        "confirm": {
+          "delete": "Databases, database users and rights taken over on a server that does not answer, or whose address now belongs to another server, are forgotten together with it, those that wait for a lock or an unlock as well; the audit names them. Nothing changes on that server: a login locked there stays locked. A server that answers is not deleted while it holds rows of the panel, and rows the panel made always keep it."
         },
         "create": {
           "title": "Add a database server"

@@ -100,6 +100,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .before(servers::CREATE, servers::probe_create)
         .before(servers::EDIT, servers::probe_edit)
         .before(servers::CHECK, servers::probe_check)
+        .before(servers::DELETE, servers::probe_delete)
         .before(unassigned::ADOPT, unassigned::probe_adopt)
         .permission(databases::READ, &[Level::User, Level::Reseller])
         .permission(databases::MANAGE, &[Level::User, Level::Reseller])

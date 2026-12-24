@@ -79,7 +79,9 @@ const SIZES: &str = "SELECT d.datname::text, pg_database_size(d.oid) FROM pg_dat
 const LOGINS: &str = concat!(
     "SELECT r.rolname::text, r.rolcanlogin, r.rolsuper, ",
     privileged!(),
-    ", EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid), \
+    " OR EXISTS (SELECT 1 FROM pg_database d \
+    WHERE d.datdba = r.oid AND d.datname || '_owner' = r.rolname), \
+    EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid), \
     COALESCE((SELECT s.rolsuper OR (s.rolcreaterole \
     AND (current_setting('server_version_num')::int < 160000 \
     OR pg_has_role(r.oid, 'MEMBER WITH ADMIN OPTION'))) \

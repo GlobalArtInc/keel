@@ -243,6 +243,17 @@ impl Road {
         }
     }
 
+    pub(crate) async fn holds_login(&self, name: &str) -> Result<bool> {
+        match &self.way {
+            Way::Agent { .. } => Ok(true),
+            Way::Network { client, target } => Ok(client
+                .logins(target)
+                .await?
+                .iter()
+                .any(|login| login.name == name)),
+        }
+    }
+
     pub(crate) async fn drop_database(
         &self,
         name: &str,
@@ -351,8 +362,7 @@ impl Road {
                 }
                 match client.drop_login(target, name).await {
                     Err(missing) if gone(&missing) => {
-                        let logins = client.logins(target).await?;
-                        if logins.iter().any(|login| login.name == name) {
+                        if self.holds_login(name).await? {
                             return Err(missing);
                         }
                         tracing::info!(
@@ -403,6 +413,29 @@ impl Road {
                 };
                 client.set_access(target, &access).await
             }
+        }
+    }
+
+    pub(crate) async fn take_access(
+        &self,
+        login: &str,
+        database: &str,
+        hosts: &[String],
+    ) -> Result<()> {
+        match self.set_access(login, database, Rights::NONE, hosts).await {
+            Err(missing) if gone(&missing) => {
+                if self.holds_database(database, None).await? && self.holds_login(login).await? {
+                    return Err(missing);
+                }
+                tracing::info!(
+                    login,
+                    database,
+                    server = self.server.as_str(),
+                    "a right being taken away was gone from its server with its database or its login"
+                );
+                Ok(())
+            }
+            taken => taken,
         }
     }
 

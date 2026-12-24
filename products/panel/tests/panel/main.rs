@@ -12,6 +12,7 @@ mod db_races;
 mod db_remote;
 mod db_rules;
 mod db_server_rules;
+mod db_ways_out;
 mod dns_peer;
 mod files;
 mod ftp;

@@ -41,16 +41,15 @@ pub(crate) fn release() -> FunctionDef {
         .handler(|call: Call<Release>| async move {
             let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
             let tx = call.tx()?;
-            let named: Vec<(String, String)> = database::Entity::find()
+            let mut named: Vec<(String, String)> = database::Entity::find()
                 .select_only()
                 .column(database::Column::ServerId)
                 .column(database::Column::Name)
                 .filter(database::Column::Id.is_in(ids.iter().cloned()))
-                .order_by_asc(database::Column::Name)
-                .order_by_asc(database::Column::ServerId)
                 .into_tuple()
                 .all(tx)
                 .await?;
+            named.sort_unstable();
             for (server, name) in &named {
                 limit::hold_name(tx, limit::DATABASE_NAME, server, name).await?;
             }
@@ -98,16 +97,15 @@ pub(crate) fn user_release() -> FunctionDef {
         .handler(|call: Call<Release>| async move {
             let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
             let tx = call.tx()?;
-            let named: Vec<(String, String)> = login::Entity::find()
+            let mut named: Vec<(String, String)> = login::Entity::find()
                 .select_only()
                 .column(login::Column::ServerId)
                 .column(login::Column::Name)
                 .filter(login::Column::Id.is_in(ids.iter().cloned()))
-                .order_by_asc(login::Column::Name)
-                .order_by_asc(login::Column::ServerId)
                 .into_tuple()
                 .all(tx)
                 .await?;
+            named.sort_unstable();
             for (server, name) in &named {
                 limit::hold_name(tx, limit::LOGIN_NAME, server, name).await?;
             }

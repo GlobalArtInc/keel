@@ -147,10 +147,13 @@ async fn remove(call: Call<Id>) -> Result<()> {
             gone.deleted, users.deleted
         ))
         .await?;
-        let (locked, open): (Vec<_>, Vec<_>) = users
+        let (settled, unknown): (Vec<_>, Vec<_>) = users
             .left
             .iter()
-            .partition(|row| row.state == login::STATE_SUSPENDED && !row.behind);
+            .partition(|row| login::exists(&row.state) && !row.behind);
+        let (locked, open): (Vec<_>, Vec<_>) = settled
+            .into_iter()
+            .partition(|row| row.state == login::STATE_SUSPENDED);
         for (rows, left) in [
             (
                 locked,
@@ -158,6 +161,10 @@ async fn remove(call: Call<Id>) -> Result<()> {
             ),
             (
                 open,
+                "stay on their servers and can still sign in; an administrator of the server closes one with ALTER ROLE ... NOLOGIN",
+            ),
+            (
+                unknown,
                 "stay on their servers, and no server confirmed their lock; an administrator of the server closes one with ALTER ROLE ... NOLOGIN",
             ),
         ] {

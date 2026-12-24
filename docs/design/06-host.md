@@ -507,9 +507,13 @@ The undo of a create hook whose row was deleted runs after the hook has let its 
 takes one name as the first lock of its transaction, then at most rows of that name, and never waits
 for the lock of an account or for a second name. `hosting.database.adopt` takes several: the
 lock of the account first, then the row of the server `FOR SHARE`, then the names of the databases
-and after them the names of the logins, each group in ascending order, and the row of a login under
-its name. `hosting.database.release` and `hosting.database.user.release` take the names of their rows,
-in ascending order, before the rows themselves and wait for no account. No cycle closes: two adoptions meet their names in the same order, a hook that holds a name
+and after them the names of the logins, each group in ascending order, then `FOR SHARE` the rows of
+the databases its logins own, and the row of a login under its name. `hosting.database.release` and
+`hosting.database.user.release` take the names of their rows, server by server and in ascending
+order, before the rows themselves and wait for no account. The order is that of the bytes, sorted by
+the panel and never by the collation of its database. `hosting.database.server.delete` holds the row
+of the server `FOR UPDATE`, takes no name, and then the rows of databases before those of database
+users. No cycle closes: two adoptions meet their names in the same order, a hook that holds a name
 the adoption waits for needs nothing the adoption holds, since the names are taken before the rows
 they stand for, and whoever else takes the lock of an account, the forms, a suspension, a resumption
 and the end of a create hook, waits for no name while holding it. Every

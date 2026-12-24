@@ -4,13 +4,14 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::escape_like;
+use keel::sdk::futures::future::join_all;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, Set, Statement,
 };
-use keel::sdk::system::{SecretCipher, Texts};
+use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher, Texts};
 use keel::sdk::{serde_json, tokio};
 use keel_dbclient::api::{DbClient, Flavor, Password, Probe, Server, ServerKind, Tls};
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
@@ -20,13 +21,13 @@ use crate::server::{
     self, KIND_MARIADB, KIND_POSTGRESQL, LOCAL, STATE_CONNECTED, STATE_ERROR, TLS_OFF, TLS_VERIFY,
     VIA_AGENT, VIA_NETWORK,
 };
-use crate::{FEATURE, database, login};
+use crate::{FEATURE, database, grant, login};
 
 pub(crate) const LIST: &str = "hosting.database.server.list";
 const GET: &str = "hosting.database.server.get";
 pub(crate) const CREATE: &str = "hosting.database.server.create";
 pub(crate) const EDIT: &str = "hosting.database.server.edit";
-const DELETE: &str = "hosting.database.server.delete";
+pub(crate) const DELETE: &str = "hosting.database.server.delete";
 pub(crate) const CHECK: &str = "hosting.database.server.check";
 const OPTIONS: &str = "hosting.database.server.options";
 pub(crate) const DOWN: &str = "hosting.database.server.down";
@@ -72,6 +73,14 @@ const NOTICE_UNIDENTIFIED: &str = "unidentified";
 const ENCRYPTION_AGENT: &str = "agent";
 const ENCRYPTION_CA: &str = "ca";
 const DETAIL: &str = "detail";
+const SILENCE: [&str; 6] = [
+    "dbclient.error.connect",
+    "dbclient.error.host",
+    "dbclient.error.lost",
+    "dbclient.error.public_address",
+    "dbclient.error.timeout",
+    ERROR_SLOW,
+];
 const PROBE_WAIT: Duration = Duration::from_secs(4);
 const NAME_MAX: usize = 64;
 const LOGIN_MAX: usize = 80;
@@ -276,6 +285,33 @@ struct Pick {
 struct ServerBatch {
     #[schemars(length(min = 1, max = MAX_BATCH))]
     ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    silent: Option<Vec<Silent>>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Silent {
+    id: String,
+    seen: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Forgotten {
+    id: String,
+    name: String,
+    databases: Vec<String>,
+    logins: Vec<String>,
+    rights: Vec<ForgottenRight>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct ForgottenRight {
+    login: String,
+    database: String,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -831,39 +867,173 @@ pub(crate) fn delete() -> FunctionDef {
         .key("ids")
         .unowned()
         .handler(|call: Call<ServerBatch>| async move {
-            let ids = call.params().ids.clone();
+            let params = call.params();
+            let silent = params.silent.as_deref().unwrap_or_default();
             let tx = call.tx()?;
             serialise(tx).await?;
             let rows = server::Entity::find()
-                .filter(server::Column::Id.is_in(ids))
+                .filter(server::Column::Id.is_in(params.ids.iter().cloned()))
                 .order_by_asc(server::Column::Id)
                 .lock_exclusive()
                 .all(tx)
                 .await?;
+            let mut forgotten = Vec::new();
             for row in &rows {
                 fixed(row)?;
-                let databases = database::Entity::find()
-                    .filter(database::Column::ServerId.eq(row.id.as_str()))
-                    .count(tx)
-                    .await?;
-                let logins = login::Entity::find()
-                    .filter(login::Column::ServerId.eq(row.id.as_str()))
-                    .count(tx)
-                    .await?;
-                if databases > 0 || logins > 0 {
+                let held = Held::on(tx, &row.id).await?;
+                if held.is_empty() {
+                    continue;
+                }
+                let unanswered = silent.iter().find(|silent| silent.id == row.id);
+                let Some(unanswered) = unanswered.filter(|_| held.only_adopted()) else {
                     return Err(KeelError::conflict(ERROR_IN_USE)
                         .param("name", row.name.as_str())
-                        .param("databases", databases)
-                        .param("logins", logins));
+                        .param("databases", held.databases)
+                        .param("logins", held.logins));
+                };
+                if unanswered.seen != row.updated_at {
+                    return Err(KeelError::conflict(ERROR_CHANGED).param("name", row.name.as_str()));
                 }
+                forgotten.push(forget(tx, row).await?);
             }
             let deleted = server::Entity::delete_many()
                 .filter(server::Column::Id.is_in(rows.iter().map(|row| row.id.clone())))
                 .exec(tx)
                 .await?
                 .rows_affected;
+            tell(&call, forgotten)?;
             Ok(Deleted { deleted })
         })
+}
+
+struct Held {
+    databases: u64,
+    logins: u64,
+    made: u64,
+}
+
+impl Held {
+    async fn on<C: ConnectionTrait>(db: &C, server: &str) -> Result<Self> {
+        let databases = database::Entity::find().filter(database::Column::ServerId.eq(server));
+        let logins = login::Entity::find().filter(login::Column::ServerId.eq(server));
+        let made = databases
+            .clone()
+            .filter(database::Column::Origin.ne(database::ORIGIN_ADOPTED))
+            .count(db)
+            .await?
+            + logins
+                .clone()
+                .filter(login::Column::Origin.ne(login::ORIGIN_ADOPTED))
+                .count(db)
+                .await?;
+        Ok(Self {
+            databases: databases.count(db).await?,
+            logins: logins.count(db).await?,
+            made,
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.databases == 0 && self.logins == 0
+    }
+
+    fn only_adopted(&self) -> bool {
+        !self.is_empty() && self.made == 0
+    }
+}
+
+async fn forget(tx: &Db, row: &server::Model) -> Result<Forgotten> {
+    let databases = database::Entity::find()
+        .filter(database::Column::ServerId.eq(row.id.as_str()))
+        .order_by_asc(database::Column::Name)
+        .lock_exclusive()
+        .all(tx)
+        .await?;
+    let logins = login::Entity::find()
+        .filter(login::Column::ServerId.eq(row.id.as_str()))
+        .order_by_asc(login::Column::Name)
+        .lock_exclusive()
+        .all(tx)
+        .await?;
+    let grants = grant::Entity::find()
+        .filter(grant::Column::DatabaseUserId.is_in(logins.iter().map(|login| login.id.as_str())))
+        .all(tx)
+        .await?;
+    let bases: HashMap<&str, &str> = databases
+        .iter()
+        .map(|base| (base.id.as_str(), base.name.as_str()))
+        .collect();
+    let users: HashMap<&str, &str> = logins
+        .iter()
+        .map(|login| (login.id.as_str(), login.name.as_str()))
+        .collect();
+    let mut rights: Vec<ForgottenRight> = grants
+        .iter()
+        .filter_map(|grant| {
+            Some(ForgottenRight {
+                login: (*users.get(grant.database_user_id.as_str())?).to_owned(),
+                database: (*bases.get(grant.database_id.as_str())?).to_owned(),
+            })
+        })
+        .collect();
+    rights.sort_unstable();
+    login::Entity::delete_many()
+        .filter(login::Column::Id.is_in(logins.iter().map(|login| login.id.as_str())))
+        .exec(tx)
+        .await?;
+    database::Entity::delete_many()
+        .filter(database::Column::Id.is_in(databases.iter().map(|base| base.id.as_str())))
+        .exec(tx)
+        .await?;
+    Ok(Forgotten {
+        id: row.id.clone(),
+        name: row.name.clone(),
+        databases: databases.into_iter().map(|base| base.name).collect(),
+        logins: logins.into_iter().map(|login| login.name).collect(),
+        rights,
+    })
+}
+
+fn tell(call: &Call<ServerBatch>, forgotten: Vec<Forgotten>) -> Result<()> {
+    if forgotten.is_empty() {
+        return Ok(());
+    }
+    let sink = match call.require::<dyn AuditSink>() {
+        Ok(sink) => sink,
+        Err(absent) => {
+            tracing::warn!(
+                error = absent.key(),
+                forgotten = %json!(forgotten),
+                "a deleted server took its rows with it and there is no audit to name them"
+            );
+            return Ok(());
+        }
+    };
+    let at = call.require::<dyn Clock>()?.now();
+    let events: Vec<AuditEvent> = forgotten
+        .into_iter()
+        .map(|forgotten| AuditEvent {
+            request_id: call.request_id().to_owned(),
+            function: DELETE.to_owned(),
+            module: crate::MODULE.id.to_owned(),
+            mode: call.mode(),
+            principal: call.principal().clone(),
+            client: call.client().cloned(),
+            subject: Some(forgotten.id.clone()),
+            params: json!({ "forgotten": forgotten }),
+            result: None,
+            outcome: AuditOutcome::Committed,
+            at,
+            elapsed: Duration::ZERO,
+        })
+        .collect();
+    call.after_commit(move |_ctx| async move {
+        for event in events {
+            sink.record(event);
+        }
+        Ok(())
+    });
+    Ok(())
 }
 
 pub(crate) fn options() -> FunctionDef {
@@ -973,6 +1143,56 @@ pub(crate) async fn probe_check(call: Call<Value>) -> Result<Before> {
     )
     .await?;
     Ok(Before::Enrich(json!({ "probed": probed })))
+}
+
+pub(crate) async fn probe_delete(call: Call<Value>) -> Result<Before> {
+    let given: ServerBatch = serde_json::from_value(call.params().clone())?;
+    if given.silent.is_some() {
+        return Err(forged());
+    }
+    let rows = server::Entity::find()
+        .filter(server::Column::Id.is_in(given.ids))
+        .filter(server::Column::Via.eq(VIA_NETWORK))
+        .all(call.db())
+        .await?;
+    let mut asked = Vec::new();
+    for row in rows {
+        if Held::on(call.db(), &row.id).await?.only_adopted() {
+            asked.push(row);
+        }
+    }
+    if asked.is_empty() {
+        return Ok(Before::Proceed);
+    }
+    let client = call.require::<dyn DbClient>()?;
+    let cipher = call.require::<dyn SecretCipher>()?;
+    let answers = join_all(
+        asked
+            .iter()
+            .map(|row| probed(client.as_ref(), cipher.as_ref(), row)),
+    )
+    .await;
+    let mut silent = Vec::new();
+    for (row, answer) in asked.into_iter().zip(answers) {
+        if is_silent(&row, &answer?) {
+            silent.push(Silent {
+                id: row.id,
+                seen: row.updated_at,
+            });
+        }
+    }
+    Ok(Before::Enrich(json!({ "silent": silent })))
+}
+
+fn is_silent(row: &server::Model, probed: &Probed) -> bool {
+    match (&probed.found, &probed.failure) {
+        (Some(found), _) => matches!(
+            (found.identity.as_deref(), row.identity.as_deref()),
+            (Some(found), Some(stored)) if found != stored
+        ),
+        (None, Some(failure)) => SILENCE.contains(&failure.key.as_str()),
+        (None, None) => false,
+    }
 }
 
 pub(crate) async fn probed(

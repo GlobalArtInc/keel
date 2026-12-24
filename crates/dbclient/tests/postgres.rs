@@ -1016,8 +1016,9 @@ async fn a_session_of_another_login_makes_a_drop_busy_and_a_wrong_owner_or_hosts
 async fn a_login_tells_whether_it_is_a_member_and_whether_the_service_may_alter_it() {
     with_cluster(|cluster| async move {
         let service = &cluster.server.login;
-        let [plain, granted, member, group] =
-            ["plain", "granted", "inside", "group"].map(|suffix| cluster.name(suffix));
+        let [plain, granted, member, group, shop, owner] =
+            ["plain", "granted", "inside", "group", "shop", "shop_owner"]
+                .map(|suffix| cluster.name(suffix));
         for statement in [
             format!("CREATE ROLE {plain} LOGIN"),
             format!("GRANT {plain} TO {service}"),
@@ -1026,6 +1027,8 @@ async fn a_login_tells_whether_it_is_a_member_and_whether_the_service_may_alter_
             format!("CREATE ROLE {group} NOLOGIN"),
             format!("CREATE ROLE {member} LOGIN"),
             format!("GRANT {group} TO {member}"),
+            format!("CREATE ROLE {owner} LOGIN"),
+            format!("CREATE DATABASE {shop} OWNER {owner}"),
         ] {
             cluster.sql(&statement).await;
         }
@@ -1045,6 +1048,16 @@ async fn a_login_tells_whether_it_is_a_member_and_whether_the_service_may_alter_
             let locked = cluster.client.lock_login(&cluster.server, name).await;
             assert_eq!(locked.is_ok(), alterable, "{name} {locked:?}");
         }
+        let kept: Vec<&str> = listed
+            .iter()
+            .filter(|login| login.name.starts_with(&cluster.prefix) && login.reserved)
+            .map(|login| login.name.as_str())
+            .collect();
+        assert_eq!(
+            kept,
+            [owner.as_str(), service],
+            "the owner role of a database is reserved with LOGIN too"
+        );
     })
     .await;
 }

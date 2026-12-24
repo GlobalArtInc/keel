@@ -23,7 +23,7 @@ pub(crate) use repeat::Repeats;
 use repeat::Turn;
 
 use crate::config::DatabaseConfig;
-use crate::road::{Engine, Lanes, Road, Verdict, Ways};
+use crate::road::{Engine, Lanes, Road, Verdict, Ways, gone};
 use crate::server::{self, LOCAL, UNREACHED, VIA_NETWORK};
 use crate::{PRODUCT, database, grant, limit, login};
 
@@ -602,7 +602,11 @@ impl Effects {
                 .param("owner", base.owner_role.clone().unwrap_or_default()))
         } else {
             let hosts = hosts.unwrap_or(user.hosts.as_slice());
-            road.set_access(&user.name, &base.name, rights, hosts).await
+            if rights == Rights::NONE {
+                road.take_access(&user.name, &base.name, hosts).await
+            } else {
+                road.set_access(&user.name, &base.name, rights, hosts).await
+            }
         };
         if row.is_some() && sent.is_ok() && rights == Rights::NONE {
             grant::Entity::delete_many()
@@ -708,12 +712,12 @@ impl Effects {
         let Some(row) = found.one(&tx).await? else {
             return commit(tx).await;
         };
+        let serving =
+            matches!(touch, Touch::State) && self.in_service(&tx, &row.account_id).await?;
         let sent = match touch {
             Touch::Password(_) if !login::usable(&row) => return commit(tx).await,
             Touch::Password(password) => road.set_password(&row.name, password).await,
-            Touch::State if self.in_service(&tx, &row.account_id).await? => {
-                road.unlock(&row.name).await
-            }
+            Touch::State if serving => road.unlock(&row.name).await,
             Touch::State => road.lock(&row.name).await,
         };
         let failed = match (&sent, touch) {
@@ -733,8 +737,14 @@ impl Effects {
                 .exec(&tx)
                 .await?;
         }
-        let answered = sent.as_ref().err().is_none_or(is_refusal);
-        if matches!(touch, Touch::State) && row.behind && answered {
+        let settled = matches!(touch, Touch::State)
+            && row.behind
+            && match &sent {
+                Ok(()) => true,
+                Err(refused) if serving => lost(&road, &row.name, refused).await,
+                Err(refused) => is_refusal(refused),
+            };
+        if settled {
             login::Entity::update_many()
                 .col_expr(login::Column::Behind, Expr::value(false))
                 .filter(login::Column::Id.eq(id))
@@ -754,7 +764,7 @@ impl Effects {
         let Some(row) = login::Entity::find_by_id(id).one(db).await? else {
             return Ok(());
         };
-        if !login::usable(&row) {
+        if !login::sheds_rights(&row) {
             return Ok(());
         }
         let mut first = None;
@@ -784,7 +794,7 @@ impl Effects {
         }
         for database in &change.revoked {
             if let Err(error) = self
-                .send_right(ctx, id, database, login::usable, None)
+                .send_right(ctx, id, database, login::sheds_rights, None)
                 .await
             {
                 first.get_or_insert(error);
@@ -1032,6 +1042,23 @@ fn transition(previous: Option<Option<bool>>, verdict: Option<Verdict>) -> Optio
         (Some(made), Some(_)) => made,
         (None, Some(Verdict::Unknown)) => None,
         (None, Some(Verdict::Taken | Verdict::Refused)) => Some(false),
+    }
+}
+
+async fn lost(road: &Road, login: &str, refused: &KeelError) -> bool {
+    if !gone(refused) {
+        return false;
+    }
+    match road.holds_login(login).await {
+        Ok(held) => !held,
+        Err(failure) => {
+            tracing::warn!(
+                login,
+                error = failure.key(),
+                "the logins of a server could not be read after an unlock found none; the unlock stays due"
+            );
+            false
+        }
     }
 }
 

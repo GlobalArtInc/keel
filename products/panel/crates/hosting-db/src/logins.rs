@@ -534,13 +534,18 @@ pub(crate) fn edit() -> FunctionDef {
             } else {
                 (Vec::new(), Vec::new())
             };
+            let sheds_only = params.password.is_none()
+                && !moved
+                && touched.is_empty()
+                && !revoked.is_empty()
+                && login::sheds_rights(&current);
             let changes =
                 params.password.is_some() || moved || !touched.is_empty() || !revoked.is_empty();
             if login::making(&current) {
                 if changes {
                     return Err(KeelError::conflict(MAKING).param("name", current.name.as_str()));
                 }
-            } else if !login::usable(&current) {
+            } else if !login::usable(&current) && !sheds_only {
                 return Err(KeelError::conflict(REPAIR_FIRST).param("name", current.name.as_str()));
             }
             if moved

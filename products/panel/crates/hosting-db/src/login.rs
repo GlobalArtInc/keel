@@ -66,6 +66,11 @@ pub(crate) fn usable(row: &Model) -> bool {
     exists(&row.state) && row.on_host != Some(false)
 }
 
+pub(crate) fn sheds_rights(row: &Model) -> bool {
+    usable(row)
+        || (row.origin == ORIGIN_ADOPTED && row.state == STATE_ERROR && row.on_host == Some(true))
+}
+
 pub(crate) fn making(row: &Model) -> bool {
     row.state == STATE_PENDING && row.error.is_none()
 }
