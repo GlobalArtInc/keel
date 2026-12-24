@@ -1,7 +1,7 @@
 # Import from another panel
 
 Status: design for briefs. Stage 1 (DNS) targets 0.6.0, the first release after 0.5.1; stage 2
-(hosting) targets 0.7.0. Nothing here is built yet.
+(hosting) targets 0.8.0. Nothing here is built yet.
 
 The source is named by its directory, `mgr5`; texts say "another panel". Two flavours share one
 reader and one archive format:
@@ -735,7 +735,7 @@ to three times.
 Design document: the coordinator turns this file into `docs/design/12-import.md` and plan steps
 (not code).
 
-### Stage 2 — hosting (0.7.0)
+### Stage 2 — hosting (0.8.0)
 
 **S2.1 Reader, hosting parts and content.** coder-opus, high. Parts `users,web,mail,db,ftp,certs,cron`
 and `--content` (§2). Acceptance adds `a_docroot_outside_the_home_is_skipped`,

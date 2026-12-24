@@ -23,6 +23,12 @@ function dumped(name: string): Descriptor {
   ) as Descriptor;
 }
 
+function split(name: string, screen: string): Descriptor {
+  const list = dumped(name);
+  const detail = { screen, params: { zone_id: '$id' } };
+  return { ...list, ui: { ...list.ui, layout: 'master-detail', detail } } as Descriptor;
+}
+
 const BOOT = JSON.parse(readFileSync(join(FIXTURES, 'boot.json'), 'utf8')) as Boot;
 
 const MESSAGES = {
@@ -44,7 +50,7 @@ function page(rows: Record<string, unknown>[]): Envelope {
 function client(): KeelMockClient {
   return new KeelMockClient({
     boot: BOOT,
-    descriptors: [dumped(ZONES), dumped(RECORDS)],
+    descriptors: [split(ZONES, RECORDS), dumped(RECORDS)],
     catalogue: { lang: 'en', messages: MESSAGES },
     answers: {
       [ZONES]: page([

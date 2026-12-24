@@ -9460,6 +9460,11 @@ named for M7 at the end.
   checksum of the signed manifest, and the three installations took it from 0.5.1 through
   `keel update apply`, `keel doctor` ending with 14 ok on each. On the paired two a new zone answered
   from the secondary after 56 seconds and a deleted one was gone after 58.
+- [x] The DNS screens as one place to work, and the compact menu, for 0.7.0. The name servers, the
+  administrator address and the SOA name of the zones are set in the panel; own and received zones
+  share one list and the records open on a page of their own, read from the primary for a received
+  zone; record types are coloured; a secondary server is added with one code; the sidebar has three
+  groups split by a line, no captions and one item for DNS.
 - [x] The publisher account may replace objects of the release repository, and the repository accepts a
   second write to a path. Both were refused before, so the release run of 0.5.1 ended red at the
   unchanged `install.sh`; `refresh-channel.yml` has since signed both heads again. A leaked publisher
