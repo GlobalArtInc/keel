@@ -220,7 +220,11 @@ fn systemd() -> u32 {
 
 fn private(path: &Path, text: &str) {
     fs::write(path, text).expect("the file is written");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).expect("the mode is set");
+    mode(path, 0o600);
+}
+
+fn mode(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("the mode is set");
 }
 
 fn state(value: Value) -> JobState {
@@ -296,6 +300,64 @@ fn a_temporary_user_reads_and_writes_the_files_of_root_it_is_handed_as_far_as_th
     assert_eq!(
         (read(&disk), read(&copy)),
         ("a disk".into(), "a copy\n".into())
+    );
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_temporary_user_opens_a_handed_file_again_by_its_mode_alone_and_never_by_its_path() {
+    if systemd() < OPEN_FILE_SINCE {
+        eprintln!("skipped: systemd is older than {OPEN_FILE_SINCE} and knows no OpenFile");
+        return;
+    }
+    let host = Host::new();
+    let agent = host.agent();
+    mode(host.root(), 0o700);
+    let [disk, copy, secret] = ["disk", "copy", "secret"].map(|name| host.root().join(name));
+    for (path, text, bits) in [
+        (&disk, "a disk", 0o444),
+        (&copy, "", 0o666),
+        (&secret, "a secret", 0o600),
+    ] {
+        private(path, text);
+        mode(path, bits);
+    }
+    let script = r#"
+denied() { case "$("$@" 2>&1)" in *": Permission denied") ;; *) return 1 ;; esac; }
+[ "$(id -u)" -ne 0 ] || exit 10
+[ "$(cat /proc/self/fd/3)" = "a disk" ] || exit 11
+echo a copy > /proc/self/fd/4 || exit 12
+denied cat "$1" || exit 13
+denied tee "$2" || exit 14
+denied cat /proc/self/fd/5 || exit 15
+[ "$(cat <&5)" = "a secret" ] || exit 16
+"#
+    .replace('\n', ";")
+    .replacen(';', "", 1);
+    let ended = agent.run(
+        "reopened",
+        job("reopened", "/bin/sh")
+            .args([
+                "-c",
+                &script,
+                "job",
+                &disk.display().to_string(),
+                &copy.display().to_string(),
+            ])
+            .env("LC_ALL", "C")
+            .file("disk", &disk, JobFileMode::ReadOnly)
+            .file("copy", &copy, JobFileMode::ReadWrite)
+            .file("secret", &secret, JobFileMode::ReadOnly),
+    );
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+    assert_eq!(
+        fs::read_to_string(&copy).expect("the file is read"),
+        "a copy\n"
     );
 }
 
