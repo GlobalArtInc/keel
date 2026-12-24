@@ -280,13 +280,13 @@
       }
     },
     "menu": {
+      "access": "Access",
       "install": "Installation",
       "logs": "Logs",
       "principals": "Users",
       "server_log": "Server log",
       "settings": "Settings",
-      "tasks": "Tasks",
-      "users": "Users"
+      "tasks": "Tasks"
     },
     "name": "Name",
     "once": {

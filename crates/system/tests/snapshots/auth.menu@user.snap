@@ -7,13 +7,15 @@ source: crates/system/tests/auth_grants.rs
     "label": "auth.token.list.title",
     "func": "auth.token.list",
     "kind": "list",
-    "icon": "key"
+    "icon": "key",
+    "order": 30
   },
   {
     "path": "access/users/sessions",
     "label": "auth.session.list.title",
     "func": "auth.session.list",
     "kind": "list",
-    "icon": "monitor"
+    "icon": "monitor",
+    "order": 40
   }
 ]

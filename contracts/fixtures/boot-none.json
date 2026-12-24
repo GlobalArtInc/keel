@@ -30,24 +30,27 @@
       "items": [
         {
           "path": "access/users",
-          "label": "keel.menu.users",
+          "label": "keel.menu.access",
           "func": "keel.principal.list",
           "kind": "list",
-          "icon": "users",
+          "icon": "key",
+          "order": 10,
           "children": [
             {
               "path": "access/users/principals",
               "label": "keel.menu.principals",
               "func": "keel.principal.list",
               "kind": "list",
-              "icon": "user"
+              "icon": "user",
+              "order": 10
             },
             {
               "path": "access/users/accounts",
               "label": "keel.account.list.title",
               "func": "keel.account.list",
               "kind": "list",
-              "icon": "users"
+              "icon": "users",
+              "order": 20
             }
           ]
         }
@@ -65,13 +68,15 @@
           "func": "keel.logs.stream",
           "kind": "stream",
           "icon": "history",
+          "order": 30,
           "children": [
             {
               "path": "monitor/logs/server",
               "label": "keel.menu.server_log",
               "func": "keel.logs.stream",
               "kind": "stream",
-              "icon": "file-text"
+              "icon": "file-text",
+              "order": 20
             }
           ]
         },
@@ -80,7 +85,8 @@
           "label": "keel.doctor.run.title",
           "func": "keel.doctor.run",
           "kind": "list",
-          "icon": "activity"
+          "icon": "activity",
+          "order": 40
         }
       ]
     },
@@ -96,13 +102,15 @@
           "func": "keel.product.list",
           "kind": "list",
           "icon": "package",
+          "order": 30,
           "children": [
             {
               "path": "system/install/products",
               "label": "keel.product.list.title",
               "func": "keel.product.list",
               "kind": "list",
-              "icon": "package"
+              "icon": "package",
+              "order": 10
             }
           ]
         }

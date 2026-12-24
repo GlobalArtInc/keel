@@ -293,6 +293,7 @@ export interface BootMenuItem {
   kind?: Kind | null;
   icon?: string | null;
   badge?: Badge | null;
+  order?: number;
   children?: BootMenuItem[];
 }
 export interface BootWidget {

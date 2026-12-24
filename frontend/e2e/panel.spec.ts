@@ -7,10 +7,7 @@ const HOSTING_USER_VARIABLE = 'KEEL_E2E_HOSTING_USER';
 const TAKEN_ZONE_VARIABLE = 'KEEL_E2E_DNS_ZONE';
 const WIZARD_SITE_VARIABLE = 'KEEL_E2E_WIZARD_SITE';
 const PLATFORM_BRAND = 'Keel';
-const PRODUCTS = [
-  { id: 'dns', brand: 'KeelDNS', item: 'Zones' },
-  { id: 'panel', brand: 'KeelPanel', item: 'Sites' },
-] as const;
+const PRODUCT_ITEMS = ['DNS', 'Sites'] as const;
 const SITE_LIST = '/f/hosting.site.list';
 const ZONE_LIST = '/f/dns.zone.list';
 const SITE_CREATE = 'hosting.site.create';
@@ -69,20 +66,18 @@ keelTest.describe('panel beside dns', { tag: TAG }, () => {
   keelTest.describe.configure({ mode: 'serial' });
 
   keelTest(
-    'one login sees both products under the platform brand, each with its own group',
+    'one login sees both products under the platform brand, their items in one block without captions',
     async ({ page, keel }) => {
       await keel.asUser();
       const layout = page.locator('keel-layout');
       await expect(layout.locator('phx-brand-logo .brand')).toHaveText(PLATFORM_BRAND);
-      for (const product of PRODUCTS) {
-        const section = layout.locator(`phx-sidebar-group.section[data-product="${product.id}"]`);
-        await expect(section).toHaveCount(1);
-        await expect(section).toContainText(product.brand);
-        await expect(section.getByRole('link', { name: product.item, exact: true })).toBeVisible();
-        for (const other of PRODUCTS.filter((entry) => entry.id !== product.id)) {
-          await expect(section.getByRole('link', { name: other.item, exact: true })).toHaveCount(0);
-        }
+      const main = layout.locator('phx-sidebar-group.group[data-group="main"]');
+      await expect(main).toHaveCount(1);
+      for (const item of PRODUCT_ITEMS) {
+        await expect(main.getByRole('link', { name: item, exact: true })).toBeVisible();
       }
+      await expect(layout.locator('phx-sidebar .eyebrow')).toHaveCount(0);
+      await expect(layout.locator('phx-sidebar-group.section')).toHaveCount(0);
     },
   );
 

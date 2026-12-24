@@ -7,27 +7,31 @@ source: crates/system/tests/auth_grants.rs
     "label": "auth.token.list.title",
     "func": "auth.token.list",
     "kind": "list",
-    "icon": "key"
+    "icon": "key",
+    "order": 30
   },
   {
     "path": "access/users/sessions",
     "label": "auth.session.list.title",
     "func": "auth.session.list",
     "kind": "list",
-    "icon": "monitor"
+    "icon": "monitor",
+    "order": 40
   },
   {
     "path": "access/users/ip-rules",
     "label": "auth.ip_rule.list.title",
     "func": "auth.ip_rule.list",
     "kind": "list",
-    "icon": "shield"
+    "icon": "shield",
+    "order": 50
   },
   {
     "path": "access/users/grants",
     "label": "auth.grant.list.title",
     "func": "auth.grant.list",
     "kind": "list",
-    "icon": "user-cog"
+    "icon": "user-cog",
+    "order": 60
   }
 ]

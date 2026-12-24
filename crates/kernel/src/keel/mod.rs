@@ -110,7 +110,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission("keel.account.manage", &[Level::Reseller])
         .permission("keel.principal.read", &[Level::User, Level::Reseller])
         .permission("keel.principal.manage", &[Level::User, Level::Reseller])
-        .section(MenuSection::new("access/users", "keel.menu.users", "users").order(10))
+        .section(MenuSection::new("access/users", "keel.menu.access", "key").order(10))
         .section(MenuSection::new("monitor/tasks", "keel.menu.tasks", "list-checks").order(20))
         .section(MenuSection::new("monitor/logs", "keel.menu.logs", "history").order(30))
         .section(

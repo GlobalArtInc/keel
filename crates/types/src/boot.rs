@@ -122,8 +122,14 @@ pub struct BootMenuItem {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<Badge>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub order: i32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<BootMenuItem>,
+}
+
+fn is_zero(order: &i32) -> bool {
+    *order == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -194,6 +200,7 @@ mod tests {
                     kind: Some(Kind::List),
                     icon: Some("users".into()),
                     badge: None,
+                    order: 0,
                     children: Vec::new(),
                 }],
             }],
@@ -331,6 +338,7 @@ mod tests {
             kind: None,
             icon: Some("folder".into()),
             badge: None,
+            order: 0,
             children: Vec::new(),
         };
         let wire = serde_json::to_value(&item).unwrap();
@@ -351,6 +359,7 @@ mod tests {
             kind: Some(Kind::List),
             icon: None,
             badge: None,
+            order: 0,
             children: Vec::new(),
         };
         let section = BootMenuItem {
@@ -360,6 +369,7 @@ mod tests {
             kind: Some(Kind::List),
             icon: Some("users".into()),
             badge: None,
+            order: 0,
             children: vec![tab],
         };
         let wire = serde_json::to_value(&section).unwrap();
@@ -377,6 +387,30 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<BootMenuItem>(wire).unwrap(),
             section
+        );
+    }
+
+    #[test]
+    fn a_menu_item_order_is_left_off_the_wire_at_zero_and_read_back_as_zero_when_missing() {
+        let mut item = BootMenuItem {
+            path: "panel/web".into(),
+            label: "hosting.site.menu.web".into(),
+            func: "hosting.site.list".into(),
+            kind: Some(Kind::List),
+            icon: None,
+            badge: None,
+            order: 45,
+            children: Vec::new(),
+        };
+        let wire = serde_json::to_value(&item).unwrap();
+        assert_eq!(wire["order"], json!(45));
+        assert_eq!(serde_json::from_value::<BootMenuItem>(wire).unwrap(), item);
+        item.order = 0;
+        let flat = serde_json::to_value(&item).unwrap();
+        assert!(flat.get("order").is_none());
+        assert_eq!(
+            serde_json::from_value::<BootMenuItem>(flat).unwrap().order,
+            0
         );
     }
 

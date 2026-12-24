@@ -20,7 +20,7 @@ const ZONE_LIST = '/f/dns.zone.browse';
 const RECORD_LIST = '/f/dns.record.list';
 const PARENT = 'zone_id';
 const CLI_ZONE_VARIABLE = 'KEEL_E2E_DNS_ZONE';
-const BRAND = 'KeelDNS';
+const MENU_ITEM = 'DNS';
 const BROWSER_ZONE = 'browser.e2e.test';
 const TOKEN_ZONE = 'token.e2e.test';
 const TOKEN_NAME = 'dns over the API';
@@ -80,8 +80,9 @@ keelTest.describe('dns', () => {
     async ({ page, keel }) => {
       await keel.asUser();
       const sidebar = page.locator('phx-sidebar');
-      await expect(sidebar).toContainText(BRAND);
-      await sidebar.getByRole('link', { name: 'Zones' }).click();
+      const item = sidebar.getByRole('link', { name: MENU_ITEM, exact: true });
+      await expect(item).toBeVisible();
+      await item.click();
       await expect(page).toHaveURL(new RegExp(`${ZONE_LIST.replace(/\./g, '\\.')}$`));
       const zones = page.locator('keel-list[data-list="dns.zone.browse"]');
       await zones.locator('[data-action="create"]').click();

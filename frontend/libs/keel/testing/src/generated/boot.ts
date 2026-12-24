@@ -25,10 +25,11 @@ export const BOOT_NONE: Boot = {
       items: [
         {
           path: 'access/users',
-          label: 'keel.menu.users',
+          label: 'keel.menu.access',
           func: 'keel.principal.list',
           kind: 'list',
-          icon: 'users',
+          icon: 'key',
+          order: 10,
           children: [
             {
               path: 'access/users/principals',
@@ -36,6 +37,7 @@ export const BOOT_NONE: Boot = {
               func: 'keel.principal.list',
               kind: 'list',
               icon: 'user',
+              order: 10,
             },
             {
               path: 'access/users/accounts',
@@ -43,6 +45,7 @@ export const BOOT_NONE: Boot = {
               func: 'keel.account.list',
               kind: 'list',
               icon: 'users',
+              order: 20,
             },
           ],
         },
@@ -60,6 +63,7 @@ export const BOOT_NONE: Boot = {
           func: 'keel.logs.stream',
           kind: 'stream',
           icon: 'history',
+          order: 30,
           children: [
             {
               path: 'monitor/logs/server',
@@ -67,6 +71,7 @@ export const BOOT_NONE: Boot = {
               func: 'keel.logs.stream',
               kind: 'stream',
               icon: 'file-text',
+              order: 20,
             },
           ],
         },
@@ -76,6 +81,7 @@ export const BOOT_NONE: Boot = {
           func: 'keel.doctor.run',
           kind: 'list',
           icon: 'activity',
+          order: 40,
         },
       ],
     },
@@ -91,6 +97,7 @@ export const BOOT_NONE: Boot = {
           func: 'keel.product.list',
           kind: 'list',
           icon: 'package',
+          order: 30,
           children: [
             {
               path: 'system/install/products',
@@ -98,6 +105,7 @@ export const BOOT_NONE: Boot = {
               func: 'keel.product.list',
               kind: 'list',
               icon: 'package',
+              order: 10,
             },
           ],
         },

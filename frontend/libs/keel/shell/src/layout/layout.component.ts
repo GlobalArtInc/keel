@@ -74,35 +74,22 @@ export function plainClick(event: MouseEvent): boolean {
       <phx-sidebar phxSidebar density="compact" [label]="menuLabel()">
         <phx-brand-logo [src]="brand().logo" [alt]="brand().name">
           @if (brand().logo === null) {
-            <span phxLogoFull class="brand">{{ brand().name }}</span>
+            <span phxLogoFull class="brand" [attr.title]="brand().name">{{ brand().name }}</span>
           }
           <span phxLogoMark class="mark" aria-hidden="true">{{ brand().mark }}</span>
         </phx-brand-logo>
-        @for (section of sections(); track section.product) {
-          <phx-sidebar-group
-            class="section"
-            [label]="section.label"
-            [attr.data-product]="section.product"
-          >
-            @for (group of section.groups; track group.id) {
-              <phx-sidebar-group
-                class="group"
-                [label]="group.headed ? group.label : null"
-                [ariaLabel]="group.headed ? null : group.label"
-                [attr.data-group]="group.id"
-              >
-                @for (entry of group.items; track entry.func) {
-                  <phx-sidebar-item
-                    [label]="entry.label"
-                    [icon]="entry.icon"
-                    [href]="entry.url"
-                    [badge]="badgeOf(entry)"
-                    [active]="isActive(entry)"
-                    [attr.data-func]="entry.func"
-                    (click)="open($event, entry)"
-                  />
-                }
-              </phx-sidebar-group>
+        @for (group of groups(); track group.id) {
+          <phx-sidebar-group class="group" [ariaLabel]="group.label" [attr.data-group]="group.id">
+            @for (entry of group.items; track entry.func) {
+              <phx-sidebar-item
+                [label]="entry.label"
+                [icon]="entry.icon"
+                [href]="entry.url"
+                [badge]="badgeOf(entry)"
+                [active]="isActive(entry)"
+                [attr.data-func]="entry.func"
+                (click)="open($event, entry)"
+              />
             }
           </phx-sidebar-group>
         }
@@ -173,11 +160,16 @@ export function plainClick(event: MouseEvent): boolean {
     }
     phx-layout {
       --phx-sidebar-width: 200px;
+      --phx-sidebar-width-collapsed: 56px;
       --phx-rail-width: 56px;
     }
     .brand {
+      display: block;
+      min-width: 0;
+      overflow: hidden;
       font: var(--phx-heading-18);
       color: var(--phx-ink);
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
     .mark {
@@ -190,8 +182,69 @@ export function plainClick(event: MouseEvent): boolean {
       background-color: var(--phx-accent);
       border-radius: var(--phx-radius-medium);
     }
-    .group:last-child {
-      padding-bottom: 0;
+    phx-sidebar.dense ::ng-deep .panel > .header {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      height: 56px;
+      padding: 12px;
+      --phx-control-height: 32px;
+    }
+    phx-sidebar.dense ::ng-deep .panel > .header .logo {
+      flex: 1 1 0;
+      width: auto;
+      min-width: 0;
+      margin: 0;
+      padding-left: 10px;
+    }
+    phx-sidebar.dense ::ng-deep .panel > .header phx-brand-logo {
+      grid-template-columns: minmax(0, 1fr);
+      width: 100%;
+      min-width: 0;
+      --phx-brand-logo-max-width: 100%;
+    }
+    phx-sidebar.dense ::ng-deep .panel > .header .variant {
+      grid-template-columns: minmax(0, 1fr);
+      min-width: 0;
+      max-width: 100%;
+    }
+    phx-sidebar.dense ::ng-deep .panel > .header .actions {
+      flex: none;
+      gap: 4px;
+      padding: 0;
+    }
+    phx-sidebar.dense ::ng-deep .panel > .header:has(phx-sidebar-search.expanded) .logo {
+      display: none;
+    }
+    phx-sidebar.dense ::ng-deep .panel > .header:has(phx-sidebar-search.expanded) .actions {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    phx-sidebar.dense ::ng-deep .panel > .header:has(phx-sidebar-search.expanded) .pin {
+      display: none;
+    }
+    phx-sidebar.dense ::ng-deep .panel > .header phx-sidebar-search.expanded {
+      flex: 1 1 0;
+      width: auto;
+      min-width: 0;
+    }
+    phx-sidebar.dense.compact ::ng-deep .panel > .header {
+      flex-direction: column;
+      gap: 8px;
+      height: auto;
+      padding: 12px 0;
+    }
+    phx-sidebar.dense.compact ::ng-deep .panel > .header .logo {
+      flex: none;
+      width: var(--phx-control-height);
+      padding-left: 0;
+      overflow: hidden;
+    }
+    phx-sidebar.dense.compact ::ng-deep .panel > .header .actions {
+      flex-direction: column;
+    }
+    phx-sidebar.dense.compact ::ng-deep .panel > .header phx-sidebar-search {
+      display: none;
     }
     .acting {
       margin: 0 0 16px;
@@ -231,7 +284,7 @@ export class KeelLayoutComponent {
   protected readonly workspace = inject(KeelWorkspace);
   protected readonly storageKey = SIDEBAR_STORAGE_KEY;
   readonly leaving = this.busy.asReadonly();
-  readonly sections = computed(() => {
+  readonly groups = computed(() => {
     const payload = this.boot.payload();
     return payload === null ? [] : sidebarOf(payload, (key) => this.i18n.t(key));
   });
@@ -248,7 +301,7 @@ export class KeelLayoutComponent {
   );
   protected readonly func = computed(() => screenFunc(this.router.parseUrl(this.url())));
   protected readonly section = computed(() => {
-    const entry = sectionEntryOf(this.sections(), this.func());
+    const entry = sectionEntryOf(this.groups(), this.func());
     return entry !== null && entry.tabs.length > 1 ? entry : null;
   });
   protected readonly selectedTab = computed(() => {

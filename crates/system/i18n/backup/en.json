@@ -30,6 +30,9 @@
     "list": {
       "title": "Backups"
     },
+    "menu": {
+      "title": "Panel backups"
+    },
     "progress": {
       "archive": "Dumping the database and packing the archive",
       "check": "Reading the archive manifest",

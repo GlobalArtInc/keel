@@ -520,8 +520,9 @@ async fn boot_over_the_socket_as_the_owner_carries_the_enabled_product_its_brand
     assert_eq!(access.id, "access");
     assert_eq!(access.label, "menu.access");
     let users = &access.items[0];
-    assert_eq!(users.label, "keel.menu.users");
-    assert_eq!(users.icon.as_deref(), Some("users"));
+    assert_eq!(users.label, "keel.menu.access");
+    assert_eq!(users.icon.as_deref(), Some("key"));
+    assert_eq!(users.order, 10);
     assert_eq!(users.func, "keel.principal.list");
     assert!(users.badge.is_none());
     let tabs: Vec<(&str, &str)> = users

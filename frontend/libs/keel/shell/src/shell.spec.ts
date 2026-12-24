@@ -30,7 +30,7 @@ const MESSAGES = {
     product: { list: { title: 'Products' } },
     doctor: { run: { title: 'Health' } },
     logs: { stream: { title: 'Log' } },
-    menu: { users: 'Users', logs: 'Logs', install: 'Installation' },
+    menu: { access: 'Access', logs: 'Logs', install: 'Installation' },
     shell: { boot_failed: 'The installation did not answer; reload the page' },
   },
   phx: { retry: 'Try again', loading: 'Loading' },
@@ -117,31 +117,31 @@ describe('KeelShellComponent', () => {
 
     const items = [...element.querySelectorAll('keel-layout phx-sidebar-item')];
     expect(items.map((item) => item.querySelector('.label')?.textContent)).toEqual([
-      'Users',
       'Logs',
       'Health',
+      'Access',
       'Installation',
     ]);
     expect(items.map((item) => item.querySelector('a')?.getAttribute('href'))).toEqual([
-      '/f/keel.principal.list',
       '/f/keel.logs.stream',
       '/f/keel.doctor.run',
+      '/f/keel.principal.list',
       '/f/keel.product.list',
     ]);
     expect(items.map((item) => item.querySelector('a')?.classList.contains('item_active'))).toEqual(
-      [true, false, false, false],
+      [false, false, true, false],
     );
     expect(element.querySelector('phx-sidebar nav.menu')?.getAttribute('aria-label')).toBe(
       'System',
     );
 
-    const link = items[1].querySelector<HTMLAnchorElement>('a');
+    const link = items[0].querySelector<HTMLAnchorElement>('a');
     const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
     link?.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
     await settle(fixture);
     expect(router.url).toBe('/f/keel.logs.stream');
-    expect(items[1].querySelector('a')?.classList.contains('item_active')).toBe(true);
+    expect(items[0].querySelector('a')?.classList.contains('item_active')).toBe(true);
 
     const withKey = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
     items[2].dispatchEvent(withKey);

@@ -33,9 +33,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission("dns.template.read", &[Level::User, Level::Reseller])
         .permission("dns.template.manage", &[Level::User, Level::Reseller])
         .menu(
-            MenuNode::new("dns/templates", "dns.template.list")
+            MenuNode::new("dns/zones/templates", "dns.template.list")
                 .icon("layers")
-                .order(20),
+                .order(30),
         )
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));

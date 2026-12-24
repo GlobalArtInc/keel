@@ -417,6 +417,10 @@
             }
           ]
         },
+        "order": {
+          "type": "integer",
+          "format": "int32"
+        },
         "children": {
           "type": "array",
           "items": {

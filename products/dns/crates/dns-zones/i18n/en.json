@@ -290,7 +290,7 @@
         "title": "Zone history"
       },
       "menu": {
-        "zones": "Zones"
+        "dns": "DNS"
       },
       "minimum": "Negative caching TTL, seconds",
       "name": "Name",

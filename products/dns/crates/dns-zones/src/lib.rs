@@ -148,7 +148,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .icon("chart-line")
                 .order(20),
         )
-        .section(MenuSection::new("dns/zones", "dns.zone.menu.zones", "globe").order(10))
+        .section(MenuSection::new("dns/zones", "dns.zone.menu.dns", "network").order(45))
         .within("dns.zone.create", hooks::enforce_limit)
         .within("dns.zone.adopt", hooks::enforce_limit)
         .contribute(ConfigSection::new::<DnsConfig>(SECTION))

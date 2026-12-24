@@ -148,7 +148,7 @@ async fn a_registered_view_is_listed_in_boot_for_the_levels_its_access_admits_an
     assert_eq!(raw["menu"][0]["id"], json!("atlas"));
     assert_eq!(
         items[0],
-        json!({ "path": "atlas/board", "label": "atlas.board.title", "func": "atlas.board" })
+        json!({ "path": "atlas/board", "label": "atlas.board.title", "func": "atlas.board", "order": 10 })
     );
     assert_eq!(items[1]["kind"], json!("list"));
 

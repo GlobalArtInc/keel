@@ -122,6 +122,7 @@ fn section_item(
         kind: first.kind,
         icon: Some(section.icon_name().to_owned()),
         badge: None,
+        order: section.order_value(),
         children,
     })
 }
@@ -155,6 +156,7 @@ fn item(
         badge: node.badge_problem().map(|problem| Badge {
             problem: problem.to_owned(),
         }),
+        order: node.order_value(),
         children: Vec::new(),
     })
 }
@@ -283,6 +285,10 @@ mod tests {
         );
         assert!(section.children.iter().all(|tab| tab.children.is_empty()));
         assert!(items[0].children.is_empty());
+        let orders: Vec<i32> = items.iter().map(|item| item.order).collect();
+        assert_eq!(orders, [1, 5, 6, 9, 99]);
+        let tab_orders: Vec<i32> = section.children.iter().map(|tab| tab.order).collect();
+        assert_eq!(tab_orders, [10, 15, 20]);
     }
 
     #[test]

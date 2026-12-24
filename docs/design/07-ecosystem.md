@@ -1484,8 +1484,9 @@ A sync that succeeds after one that failed clears `error` and `error_params`, so
 `failed_at` is the check's. The problems sit behind the feature like the rest: without it no source
 raises anything, and the next poll clears what is open.
 
-The menu group `dns` reads as one section and the templates: the section `dns/zones` ("Zones")
-holds the tabs `dns/zones/list`, which opens `dns.zone.browse`, and `dns/zones/report`. A level that
+The menu group `dns` reads as one section: the section `dns/zones` is the single sidebar item
+"DNS" (icon `network`, order 45) and holds the tabs `dns/zones/list`, which opens
+`dns.zone.browse`, `dns/zones/report` and `dns/zones/templates`, after the report. A level that
 sees one tab of a section gets a plain item without the tab strip. There is no section for servers:
 the Zones list carries the buttons Settings (`dns.settings.edit`), Secondary servers
 (`dns.secondary.list`) and Primary servers (`dns.primary.list`) above the table, each opening its

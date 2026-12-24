@@ -177,6 +177,9 @@ const CALLS: Record<string, CannedAnswer> = {
   }),
 };
 
+const HEADER_HEIGHT = 56;
+const CONTROL_SIZE = 32;
+
 const FIXTURE_MESSAGES = {
   menu: { dns: 'DNS', hosting: 'Hosting' },
   product: { dns: { brand: 'KeelDNS' }, panel: { brand: 'KeelPanel' } },
@@ -217,24 +220,18 @@ function actingBoot(): Boot {
   return { ...demoOnly(keelDump('user').boot), principal: actingAs(alice, root) };
 }
 
-interface ShownSection {
-  product: string | null;
-  heading: string | null;
-  groups: string[];
-}
-
 function brandTextOf(root: HTMLElement): string | null {
   return root.querySelector('phx-brand-logo .brand')?.textContent?.trim() ?? null;
 }
 
-function sectionsOf(root: HTMLElement): ShownSection[] {
-  return [...root.querySelectorAll<HTMLElement>('phx-sidebar-group.section')].map((section) => ({
-    product: section.dataset['product'] ?? null,
-    heading: section.querySelector(':scope > .eyebrow')?.textContent?.trim() ?? null,
-    groups: [...section.querySelectorAll<HTMLElement>('phx-sidebar-group.group')].map(
-      (group) => group.dataset['group'] ?? '',
-    ),
-  }));
+function groupsOf(root: HTMLElement): string[] {
+  return [...root.querySelectorAll<HTMLElement>('phx-sidebar-group.group')].map(
+    (group) => group.dataset['group'] ?? '',
+  );
+}
+
+function captionsOf(root: HTMLElement): number {
+  return root.querySelectorAll('phx-sidebar .eyebrow').length;
 }
 
 const meta: Meta<ShellArgs> = {
@@ -271,9 +268,8 @@ export const NoProduct: Story = {
     await canvas.findByRole('tree', { name: 'Accounts' });
     await expect(brandTextOf(canvasElement)).toBe('Keel');
     await expect(canvasElement.querySelector('phx-brand-logo img')).toBeNull();
-    await expect(sectionsOf(canvasElement)).toEqual([
-      { product: null, heading: null, groups: ['access', 'monitor', 'system'] },
-    ]);
+    await expect(groupsOf(canvasElement)).toEqual(['monitor', 'system']);
+    await expect(captionsOf(canvasElement)).toBe(0);
     await expect(canvas.getByRole('heading', { name: 'Accounts' })).toBeInTheDocument();
   },
 };
@@ -286,10 +282,8 @@ export const OneProduct: Story = {
     const logo = canvasElement.querySelector('phx-brand-logo img');
     await expect(logo).toHaveAttribute('alt', 'Keel Demo');
     await expect(logo).toHaveAttribute('src', '/brand/logo.svg');
-    await expect(sectionsOf(canvasElement)).toEqual([
-      { product: 'demo', heading: null, groups: ['demo'] },
-      { product: null, heading: null, groups: ['access', 'monitor', 'system'] },
-    ]);
+    await expect(groupsOf(canvasElement)).toEqual(['main', 'monitor', 'system']);
+    await expect(captionsOf(canvasElement)).toBe(0);
     await expect(canvas.getByRole('link', { name: /Notes/ })).toBeInTheDocument();
     await expect(canvas.getByRole('heading', { name: 'Notes' })).toBeInTheDocument();
   },
@@ -309,13 +303,38 @@ export const TwoProducts: Story = {
     await canvas.findByRole('tree', { name: 'Accounts' });
     await expect(brandTextOf(canvasElement)).toBe('Keel');
     await expect(canvasElement.querySelector('phx-brand-logo img')).toBeNull();
-    await expect(sectionsOf(canvasElement)).toEqual([
-      { product: 'dns', heading: 'KeelDNS', groups: ['dns'] },
-      { product: 'panel', heading: 'KeelPanel', groups: ['hosting'] },
-      { product: null, heading: null, groups: ['access', 'system'] },
-    ]);
+    await expect(groupsOf(canvasElement)).toEqual(['main', 'system']);
+    await expect(captionsOf(canvasElement)).toBe(0);
     await expect(canvas.getByRole('link', { name: /Zones/ })).toBeInTheDocument();
     await expect(canvas.getByRole('link', { name: /Sites/ })).toBeInTheDocument();
+  },
+};
+
+export const CompactHeader: Story = {
+  decorators: [
+    withKeel({
+      boot: speaking(KEEL_BOOT.two, 'en'),
+      calls: CALLS,
+      messages: FIXTURE_MESSAGES,
+      routes: routesTo('keel.account.list'),
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByRole('tree', { name: 'Accounts' });
+    const header = canvasElement.querySelector<HTMLElement>('phx-sidebar .panel > .header');
+    await expect(header?.offsetHeight).toBe(HEADER_HEIGHT);
+    const controls = canvasElement.querySelectorAll<HTMLElement>(
+      'phx-sidebar .actions phx-sidebar-search, phx-sidebar .actions button.pin',
+    );
+    await expect([...controls].map((control) => control.offsetHeight)).toEqual([
+      CONTROL_SIZE,
+      CONTROL_SIZE,
+    ]);
+    await expect(canvasElement.querySelector('phx-brand-logo .brand')).toHaveAttribute(
+      'title',
+      'Keel',
+    );
   },
 };
 
@@ -333,10 +352,8 @@ export const ActingAs: Story = {
     await expect(
       canvas.getByRole('button', { name: 'Return to your own session' }),
     ).toBeInTheDocument();
-    await expect(sectionsOf(canvasElement)).toEqual([
-      { product: 'demo', heading: null, groups: ['demo'] },
-      { product: null, heading: null, groups: ['access', 'monitor', 'system'] },
-    ]);
+    await expect(groupsOf(canvasElement)).toEqual(['main', 'monitor', 'system']);
+    await expect(captionsOf(canvasElement)).toBe(0);
   },
 };
 

@@ -197,6 +197,7 @@ pub(super) mod tests {
             kind: None,
             icon: None,
             badge: None,
+            order: 0,
             children: Vec::new(),
         };
         let section = BootMenuItem {

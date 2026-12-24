@@ -463,15 +463,20 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `totp`, the enabled features, the license state, the menu already cut to the principal's level
   with a `product` on every group, the dashboard, the list of custom views, the meta version and
   the count of open problems. With exactly one product enabled the effective brand is that
-  product's brand and `phx-sidebar` shows its groups followed by the platform groups `access`, `monitor` and `system`;
-  with several, the effective brand is the platform brand and the sidebar shows a heading per
-  enabled product, in the order of `/boot.products`, with that product's groups under it and
-  the platform groups last; a heading with no visible item is not shown. With none, the shell
-  shows the platform brand and the platform group only. `phx-layout` and `phx-sidebar` are
-  built from `menu`; a `badge` on a menu item is bound to a problem key and shows the count of
-  open problems with that key from `KeelProblems`. A product's heading and a
-  group's label are the one heading primitive phoenix-ui has, the eyebrow of `phx-sidebar-group`,
-  nested one inside the other. The level label is `product.<id>.level.<level>` while one product
+  product's brand; with several, the effective brand is the platform brand; with none, the shell
+  shows the platform brand and the platform groups only. `phx-layout` and `phx-sidebar` are
+  built from `menu` by `sidebarOf`, which merges the groups into at most three blocks whatever the
+  number of products: the main block holds the items of every enabled product, with no line
+  between products, sorted by the item's `order` (a missing one counts as 0), then by the position
+  of the product in `/boot.products`, then by the position in the group; the `monitor` block;
+  and the system block, the items of the group `access` followed by those of the group `system`
+  (a platform group of another id follows them, so no item is lost). A block without a visible
+  item is not shown, so a user with neither monitor nor system items sees the main block and the
+  access item with one line between them. No caption is printed at any width: the blocks keep
+  accessible names (`ariaLabel`: the effective brand for the main block, the group's label for
+  the others) and are separated by the line of `phx-sidebar-group` (`divided`). A `badge` on a menu
+  item is bound to a problem key and shows the count of open problems with that key from
+  `KeelProblems`. The level label is `product.<id>.level.<level>` while one product
   is enabled and `keel.level.<level>` otherwise, a product key without a translation falling back
   to the platform key.
 - The workspace of open pages is `KeelWorkspace` over `PhxTabsService`, the source of truth of the
@@ -506,9 +511,21 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   screen of a section with two or more tabs the shell draws a strip of tabs, `phx-tab-group` used
   as navigation with empty tabs, each tab keeping its natural width: the strip scrolls sideways
   inside the screen and brings the selected tab into view; with one tab there is no strip.
-- The sidebar is compact (`density="compact"`, 200 px wide, the rail 56 px). In an installation of
-  one product the group captions are not printed (the groups keep their accessible names); with
-  several products each product keeps its heading.
+- The sidebar is compact (`density="compact"`, 200 px wide, the rail 56 px, rows of 32 px, item
+  text of 14 px). The header is one row of 56 px: the name or the logo on the left, the search and
+  the pin on the right as 32 px buttons; a long name is cut with an ellipsis and its full text is
+  its `title`, and the opened search field takes the row and hides the name while it is open. In
+  the rail the header is a column, the mark above the pin and no search. The same holds on a narrow
+  screen, where the menu slides over the page. The header belongs to `phx-sidebar`, whose sources
+  are not here, so `KeelLayoutComponent` restyles it with `::ng-deep` on `phx-sidebar.dense`;
+  in phoenix-ui this is to become a variant of `density="compact"` (a one-row header with 32 px
+  controls, a name that shrinks, a search that fills the row), after which the styles go. The
+  menu says one thing once: the section of `access/users` is "Access" (`keel.menu.access`, icon
+  `key`) with the tab Users inside, the system backups are "Panel backups" (`backup.menu.title`,
+  icon `save`) beside the hosting "Backups", `panel/server` has the icon `server` and `activity`
+  stays with Health, and the DNS section `dns/zones` is the single item "DNS" (icon `network`,
+  order 45, between Databases and Mail) with the tabs Zones, Zone report and Templates
+  (`dns/zones/templates`).
 - The rail carries notifications, tasks, help and the user menu: the login and level, the language
   switch between the languages the catalogue serves, writing `settings.pref.set { key: "lang" }`
   and reloading the catalogue in place; the theme switch on `phx-theme-settings`, writing

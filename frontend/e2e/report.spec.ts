@@ -5,7 +5,7 @@ const REPORT = '/f/dns.report.zones';
 keelTest.describe('report', () => {
   keelTest('the dns zones report opens from the menu and shows a chart', async ({ page, keel }) => {
     await keel.asUser();
-    await page.locator('phx-sidebar').getByRole('link', { name: 'Zones', exact: true }).click();
+    await page.locator('phx-sidebar').getByRole('link', { name: 'DNS', exact: true }).click();
     await page
       .locator('phx-tab-group.section-tabs')
       .getByRole('tab', { name: 'Zone report', exact: true })

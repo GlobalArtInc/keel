@@ -200,7 +200,10 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   `system/settings/webhooks`, is a tab of the menu section `system/settings` declared with
   `r.section(MenuSection::new("system/settings", "keel.menu.settings", "sliders-horizontal").order(10))`;
   the shell shows a section as one sidebar item and its nodes as the tabs of one screen. The label
-  key of a section carries the declaring module's prefix.
+  key of a section carries the declaring module's prefix. The `order` of a node or
+  a section travels in `/boot` and the shell sorts the main block of the sidebar by it across the
+  products ([08-frontend.md](08-frontend.md)), so the orders of one installation's products share one
+  scale: the sections of `panel` take 10 to 80 and the `dns/zones` section 45.
 - i18n dictionaries per language, `r.i18n("en", ...)`; key names follow the convention in
   [08-frontend.md](08-frontend.md).
 - Permission keys with their default levels,

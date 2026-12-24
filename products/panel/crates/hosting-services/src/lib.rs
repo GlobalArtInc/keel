@@ -33,7 +33,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .badge(watch::DOWN),
         )
         .section(
-            MenuSection::new("panel/server", "hosting.service.menu.server", "activity").order(80),
+            MenuSection::new("panel/server", "hosting.service.menu.server", "server").order(80),
         )
         .contribute(watch::problems(Arc::clone(&watch)))
         .contribute(watch::memory(Arc::clone(&watch)))

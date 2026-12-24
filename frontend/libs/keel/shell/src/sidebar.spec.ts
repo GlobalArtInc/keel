@@ -45,6 +45,7 @@ const MESSAGES = {
     logs: { stream: { title: 'Log' } },
     menu: {
       users: 'Users',
+      access: 'Access',
       logs: 'Logs',
       settings: 'Settings',
       install: 'Installation',
@@ -120,34 +121,14 @@ interface ShownGroup {
   items: string[];
 }
 
-interface ShownSection {
-  product: string | null;
-  label: string | null;
-  groups: ShownGroup[];
-}
-
-function eyebrowOf(group: HTMLElement): string | null {
-  return group.querySelector(':scope > .eyebrow')?.textContent?.trim() ?? null;
-}
-
-function nameOf(group: HTMLElement): string | null {
-  return (
-    group.querySelector(':scope > [role="group"]')?.getAttribute('aria-label') ?? eyebrowOf(group)
-  );
-}
-
-function sectionsOf(fixture: ComponentFixture<unknown>): ShownSection[] {
+function groupsOf(fixture: ComponentFixture<unknown>): ShownGroup[] {
   const element: HTMLElement = fixture.nativeElement;
-  return [...element.querySelectorAll<HTMLElement>('phx-sidebar-group.section')].map((section) => ({
-    product: section.dataset['product'] ?? null,
-    label: eyebrowOf(section),
-    groups: [...section.querySelectorAll<HTMLElement>('phx-sidebar-group.group')].map((group) => ({
-      id: group.dataset['group'] ?? '',
-      label: nameOf(group),
-      items: [...group.querySelectorAll('phx-sidebar-item a')].map(
-        (item) => `${item.querySelector('.label')?.textContent} ${item.getAttribute('href')}`,
-      ),
-    })),
+  return [...element.querySelectorAll<HTMLElement>('phx-sidebar-group.group')].map((group) => ({
+    id: group.dataset['group'] ?? '',
+    label: group.querySelector(':scope > [role="group"]')?.getAttribute('aria-label') ?? null,
+    items: [...group.querySelectorAll('phx-sidebar-item a')].map(
+      (item) => `${item.querySelector('.label')?.textContent} ${item.getAttribute('href')}`,
+    ),
   }));
 }
 
@@ -218,41 +199,80 @@ function activeFuncs(fixture: ComponentFixture<unknown>): string[] {
   );
 }
 
-const ACCESS: ShownGroup = {
-  id: 'access',
-  label: 'Users and access',
-  items: ['Users /f/keel.principal.list'],
+const MAIN_DNS: ShownGroup = { id: 'main', label: 'KeelDNS', items: ['Zones /f/dns.zone.list'] };
+const MAIN_UNDER_PLATFORM: ShownGroup = {
+  id: 'main',
+  label: 'Keel',
+  items: ['Zones /f/dns.zone.list'],
+};
+const MAIN_BOTH: ShownGroup = {
+  id: 'main',
+  label: 'Keel',
+  items: ['Zones /f/dns.zone.list', 'Sites /f/hosting.site.list'],
 };
 const MONITOR: ShownGroup = {
   id: 'monitor',
   label: 'Monitoring',
   items: ['Logs /f/keel.logs.stream', 'Health /f/keel.doctor.run'],
 };
-const SYSTEM: ShownGroup = {
-  id: 'system',
-  label: 'System',
-  items: ['Settings /f/settings.list'],
-};
+const SETTINGS = 'Settings /f/settings.list';
+const USERS = 'Users /f/keel.principal.list';
+const SYSTEM: ShownGroup = { id: 'system', label: 'System', items: [USERS, SETTINGS] };
 const INSTALL: ShownGroup = {
   id: 'system',
   label: 'System',
-  items: ['Installation /f/keel.product.list'],
+  items: ['Access /f/keel.principal.list', 'Installation /f/keel.product.list'],
 };
-const DNS: ShownGroup = { id: 'dns', label: 'DNS', items: ['Zones /f/dns.zone.list'] };
-const HOSTING: ShownGroup = {
-  id: 'hosting',
-  label: 'Hosting',
-  items: ['Sites /f/hosting.site.list'],
-};
-const MAIL: ShownGroup = { id: 'mail', label: 'Mail', items: ['Mailboxes /f/mail.box.list'] };
-const PLATFORM: ShownSection = { product: null, label: null, groups: [ACCESS, SYSTEM] };
+
+function entry(path: string, func: string, order?: number): BootMenuItem {
+  return {
+    path,
+    label: `${func}.title`,
+    func,
+    kind: 'list',
+    ...(order === undefined ? {} : { order }),
+  };
+}
+
+function ordered(): Boot {
+  const boot = twoProducts();
+  boot.menu = [
+    {
+      id: 'dns',
+      product: 'dns',
+      label: 'menu.dns',
+      icon: 'globe',
+      items: [entry('dns/zones', 'dns.zone', 45), entry('dns/tail', 'dns.tail', 10)],
+    },
+    {
+      id: 'hosting',
+      product: 'panel',
+      label: 'menu.hosting',
+      icon: 'server',
+      items: [
+        entry('panel/mail', 'panel.mail', 50),
+        entry('panel/web', 'panel.web', 10),
+        entry('panel/db', 'panel.db', 40),
+        entry('panel/plain', 'panel.plain'),
+      ],
+    },
+    {
+      id: 'extra',
+      product: 'panel',
+      label: 'menu.extra',
+      icon: 'server',
+      items: [entry('panel/extra', 'panel.extra', 10)],
+    },
+  ];
+  return boot;
+}
 
 describe('the sidebar rule', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  it('one product shows its groups then the platform groups under the product brand', async () => {
+  it('one product shows its items as the main block, then one block of access and system, under the product brand', async () => {
     const fixture = await render(oneProduct());
-    expect(sectionsOf(fixture)).toEqual([{ product: 'dns', label: null, groups: [DNS] }, PLATFORM]);
+    expect(groupsOf(fixture)).toEqual([MAIN_DNS, SYSTEM]);
     expect(brandShown(fixture)).toEqual({ alt: 'KeelDNS', text: null });
     expect(fixture.nativeElement.querySelector('phx-brand-logo img')?.getAttribute('src')).toBe(
       '/brand/dns/logo.svg',
@@ -261,57 +281,97 @@ describe('the sidebar rule', () => {
     expect(levelShown(fixture)).toBe('Partner');
   });
 
-  it('one product draws no group headings, names its groups for assistive technology and packs the sidebar', async () => {
-    const fixture = await render(oneProduct());
+  it('no caption is printed, every block keeps its accessible name and is divided from the one before and the sidebar is packed', async () => {
+    const fixture = await render(twoProducts());
     const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelectorAll('phx-sidebar .eyebrow')).toHaveLength(0);
     const groups = [...element.querySelectorAll<HTMLElement>('phx-sidebar-group.group')];
-    expect(groups.map((group) => eyebrowOf(group))).toEqual([null, null, null]);
-    expect(groups.map((group) => nameOf(group))).toEqual(['DNS', 'Users and access', 'System']);
+    expect(groups.map((group) => group.classList.contains('divided'))).toEqual([true, true]);
+    expect(groupsOf(fixture).map((group) => group.label)).toEqual(['Keel', 'System']);
     const sidebar = fixture.debugElement.query(By.directive(PhxSidebarComponent))
       .componentInstance as PhxSidebarComponent;
     expect(sidebar.density()).toBe('compact');
   });
 
-  it('two products show a heading per product in boot order with the platform group last and the platform brand', async () => {
+  it('two products share the main block, the platform brand heads the sidebar and no product heading is drawn', async () => {
     const boot = twoProducts();
     boot.menu.reverse();
     const fixture = await render(boot);
-    expect(sectionsOf(fixture)).toEqual([
-      { product: 'dns', label: 'KeelDNS', groups: [DNS] },
-      { product: 'panel', label: 'KeelPanel', groups: [HOSTING] },
-      { product: null, label: null, groups: [SYSTEM, ACCESS] },
-    ]);
+    expect(groupsOf(fixture)).toEqual([MAIN_BOTH, SYSTEM]);
     expect(brandShown(fixture)).toEqual({ alt: null, text: 'Keel' });
     expect(fixture.nativeElement.querySelector('phx-brand-logo img')).toBeNull();
-    expect(
-      fixture.nativeElement.querySelectorAll('phx-sidebar-group.group > .eyebrow'),
-    ).toHaveLength(twoProducts().menu.length);
+    expect(fixture.nativeElement.querySelector('phx-sidebar-group.section')).toBeNull();
     expect(levelShown(fixture)).toBe('Reseller');
   });
 
-  it('a product with several groups keeps them under its heading in menu order', async () => {
-    const boot = withSecondGroup();
-    boot.menu.reverse();
-    const fixture = await render(boot);
-    expect(sectionsOf(fixture)).toEqual([
-      { product: 'dns', label: 'KeelDNS', groups: [DNS] },
-      { product: 'panel', label: 'KeelPanel', groups: [MAIL, HOSTING] },
-      { product: null, label: null, groups: [SYSTEM, ACCESS] },
+  it('the main block is ordered by order, then by the product order of the boot, then by the order inside the group', () => {
+    const label = (key: string) => key;
+    const funcs = (boot: Boot) => sidebarOf(boot, label)[0].items.map((item) => item.func);
+    expect(funcs(ordered())).toEqual([
+      'panel.plain',
+      'dns.tail',
+      'panel.web',
+      'panel.extra',
+      'panel.db',
+      'dns.zone',
+      'panel.mail',
+    ]);
+    const swapped = ordered();
+    swapped.products.reverse();
+    expect(funcs(swapped)).toEqual([
+      'panel.plain',
+      'panel.web',
+      'panel.extra',
+      'dns.tail',
+      'panel.db',
+      'dns.zone',
+      'panel.mail',
     ]);
   });
 
-  it('no product shows the platform groups alone', async () => {
-    const fixture = await render(noProduct());
-    expect(sectionsOf(fixture)).toEqual([{ ...PLATFORM, groups: [ACCESS, MONITOR, INSTALL] }]);
+  it('the platform groups make the monitor block and a system block of access then system whatever the order of the boot', async () => {
+    const boot = noProduct();
+    boot.menu.reverse();
+    const fixture = await render(boot);
+    expect(groupsOf(fixture)).toEqual([MONITOR, INSTALL]);
     expect(brandShown(fixture)).toEqual({ alt: null, text: 'Keel' });
     expect(levelShown(fixture)).toBe('Owner');
   });
 
-  it('a heading without a visible item is omitted', async () => {
+  it('a block without a visible item is left out, so a user without monitor and system sees one divider at most', async () => {
+    const boot = oneProduct();
+    boot.menu = boot.menu.filter((group) => group.id !== 'system');
+    const fixture = await render(boot);
+    expect(groupsOf(fixture)).toEqual([
+      MAIN_DNS,
+      { id: 'system', label: 'Users and access', items: [USERS] },
+    ]);
+    const lone = noProduct();
+    lone.menu = lone.menu.filter((group) => group.id === 'access');
+    expect(sidebarOf(lone, (key) => key).map((group) => group.id)).toEqual(['system']);
+  });
+
+  it('a product with no visible item adds nothing to the main block', async () => {
     const fixture = await render(withoutVisibleItem());
-    expect(sectionsOf(fixture).map((section) => section.product)).toEqual(['dns', null]);
-    expect(sectionsOf(fixture).map((section) => section.label)).toEqual(['KeelDNS', null]);
+    expect(groupsOf(fixture)).toEqual([MAIN_UNDER_PLATFORM, SYSTEM]);
     expect(brandShown(fixture)).toEqual({ alt: null, text: 'Keel' });
+  });
+
+  it('a platform group of an unknown id follows the system block instead of vanishing', () => {
+    const boot = noProduct();
+    boot.menu.push({
+      id: 'extra',
+      product: null,
+      label: 'menu.extra',
+      icon: 'puzzle',
+      items: [entry('extra/one', 'extra.one')],
+    });
+    const items = sidebarOf(boot, (key) => key).find((group) => group.id === 'system')?.items;
+    expect(items?.map((item) => item.func)).toEqual([
+      'keel.principal.list',
+      'keel.product.list',
+      'extra.one',
+    ]);
   });
 
   it('the level label key switches between product.<id>.level.* and keel.level.*', () => {
@@ -330,22 +390,18 @@ describe('the sidebar rule', () => {
   it('sidebarOf and brandOf are pure over the boot payload', () => {
     const label = (key: string) => key;
     const shape = (boot: Boot) =>
-      sidebarOf(boot, label).map((section) => [
-        section.product,
-        section.label,
-        section.groups.map((group) => group.label),
-      ]);
+      sidebarOf(boot, label).map((group) => [group.id, group.label, group.items.length]);
     expect(shape(noProduct())).toEqual([
-      [null, null, ['menu.access', 'menu.monitor', 'menu.system']],
+      ['monitor', 'menu.monitor', 2],
+      ['system', 'menu.system', 2],
     ]);
     expect(shape(oneProduct())).toEqual([
-      ['dns', null, ['menu.dns']],
-      [null, null, ['menu.access', 'menu.system']],
+      ['main', 'product.dns.brand', 1],
+      ['system', 'menu.system', 2],
     ]);
     expect(shape(withSecondGroup())).toEqual([
-      ['dns', 'product.dns.brand', ['menu.dns']],
-      ['panel', 'product.panel.brand', ['menu.hosting', 'menu.mail']],
-      [null, null, ['menu.access', 'menu.system']],
+      ['main', 'keel.brand', 3],
+      ['system', 'menu.system', 2],
     ]);
     const empty = twoProducts();
     empty.menu = [];
@@ -368,10 +424,8 @@ describe('the sections of the menu', () => {
 
   it('a section shows as one item with its own label, linked to its first tab', async () => {
     const fixture = await render(withSection([LIST_TAB, LOG_TAB]));
-    const panel = sectionsOf(fixture).find((section) => section.product === 'panel');
-    expect(panel?.groups.find((group) => group.id === 'mail')?.items).toEqual([
-      'Mail /f/mail.box.list',
-    ]);
+    const main = groupsOf(fixture).find((group) => group.id === 'main');
+    expect(main?.items).toContain('Mail /f/mail.box.list');
   });
 
   it('a section is active on the function of any of its tabs', async () => {
