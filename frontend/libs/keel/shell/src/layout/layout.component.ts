@@ -247,12 +247,16 @@ export function plainClick(event: MouseEvent): boolean {
     phx-sidebar.dense.compact ::ng-deep .panel > .header phx-sidebar-search {
       display: none;
     }
+    phx-layout ::ng-deep .phx-layout__content > .page {
+      padding-top: 16px;
+    }
     .acting {
       margin: 0 0 16px;
     }
     .section-tabs {
       min-width: 0;
       max-width: 100%;
+      margin-bottom: 16px;
     }
     .section-tabs ::ng-deep .header {
       overflow-x: auto;

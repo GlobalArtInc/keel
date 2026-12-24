@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { KeelI18n } from '@globalart/keel/client';
 import type { Descriptor } from '@globalart/keel/meta';
-import { PhxEmptyComponent, type PhxIconName } from '@globalart/phoenix-ui';
+import { PhxEmptyComponent } from '@globalart/phoenix-ui';
 import { KeelListComponent } from '../list/list.component';
 import { DETAIL_EMPTY_KEY } from '../messages';
 import type { ScreenTarget } from '../navigation';
@@ -20,8 +20,6 @@ import { detailOf } from './selection';
 export interface KeelDetailContext {
   $implicit: ScreenTarget;
 }
-
-const DETAIL_ICON: PhxIconName = 'list';
 
 @Component({
   selector: 'keel-master-detail',
@@ -38,7 +36,7 @@ const DETAIL_ICON: PhxIconName = 'list';
       @if (target(); as target) {
         <ng-container *ngTemplateOutlet="detail(); context: { $implicit: target }" />
       } @else {
-        <phx-empty [title]="emptyTitle()" [icon]="icon" />
+        <phx-empty [title]="emptyTitle()" />
       }
     </section>
   `,
@@ -75,7 +73,6 @@ export class KeelMasterDetailComponent {
 
   private readonly i18n = inject(KeelI18n);
 
-  protected readonly icon = DETAIL_ICON;
   readonly current = linkedSignal(() => this.selected());
   readonly target = computed(() => detailOf(this.descriptor(), this.current()));
   protected readonly emptyTitle = computed(() => this.i18n.t(DETAIL_EMPTY_KEY));

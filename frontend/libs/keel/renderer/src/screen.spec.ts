@@ -338,7 +338,6 @@ describe('keel-screen', () => {
     function hostOf(canLeave: boolean): KeelWorkspaceHost {
       return {
         activeId: () => null,
-        visible: () => true,
         expectChild: () => {},
         retitle: () => {},
         leaveChild: () => true,

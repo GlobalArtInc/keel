@@ -379,9 +379,9 @@ describe('a list with tags, link alternatives and fixed rows', () => {
     );
     const element: HTMLElement = fixture.nativeElement;
     expect(element.querySelector('phx-banner.notes')).toBeNull();
-    const placeholder = must(element.querySelector('phx-list-table-placeholder'), 'placeholder');
-    expect(placeholder.textContent).toContain('No zones yet');
-    expect(placeholder.textContent).toContain('Linked to the primary.\nZones appear soon.');
+    const empty = must(element.querySelector('phx-data-table .bare'), 'empty state');
+    expect(empty.textContent).toContain('No zones yet');
+    expect(empty.textContent).toContain('Linked to the primary.\nZones appear soon.');
   });
 
   it('a page without heading and notes leaves the title and shows no banner', async () => {

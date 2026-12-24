@@ -1,4 +1,5 @@
 import { BreakpointObserver } from '@angular/cdk/layout';
+import { NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -42,6 +43,7 @@ import type {
 import {
   PHX_LABELS,
   PhxBannerComponent,
+  PhxButtonComponent,
   PhxDataTableComponent,
   PhxFilterChipListComponent,
   PhxIconButtonComponent,
@@ -53,6 +55,7 @@ import {
   PhxSearchbarComponent,
   PhxSortButtonComponent,
   PhxTableCellDirective,
+  PhxTableEmptyDirective,
   PhxToastService,
   PhxToggleComponent,
   PhxToolbarButtonComponent,
@@ -62,6 +65,7 @@ import {
   type PhxColumn,
   type PhxColumnFilter,
   type PhxDataTablePage,
+  type PhxButtonAppearance,
   type PhxFilterChip,
   type PhxIconName,
   type PhxRowAction,
@@ -116,6 +120,7 @@ import { KEEL_WORKSPACE, type WorkspaceListState } from '../workspace';
 import {
   EXPORT_FUNCTION,
   actionOf,
+  appearanceOf,
   defaultActionOf,
   emptyActionOf,
   iconOf,
@@ -131,7 +136,6 @@ import {
 import { chipsOf, type ChipOptions } from './chips';
 import { markFixedRows } from './fixed';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
-import { menuIconOf, NEUTRAL_EMPTY_ICON } from './empty';
 import { invalidations } from './invalidate';
 import { hasAlternatives, linkOf } from './links';
 import { RemoteLabels, remoteColumnsOf, valuesOf } from './labels';
@@ -172,7 +176,9 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
 @Component({
   selector: 'keel-list',
   imports: [
+    NgTemplateOutlet,
     PhxBannerComponent,
+    PhxButtonComponent,
     PhxPageHeaderComponent,
     PhxDataTableComponent,
     PhxFilterChipListComponent,
@@ -181,6 +187,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     PhxSearchbarComponent,
     PhxSortButtonComponent,
     PhxTableCellDirective,
+    PhxTableEmptyDirective,
     PhxToggleComponent,
     PhxToolbarComponent,
     PhxToolbarButtonComponent,
@@ -200,13 +207,16 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
         [emptyTitle]="emptyTitle()"
         [clickable]="clickable()"
         (rowClick)="onRowClick($event)"
-      />
+      >
+        <ng-template phxTableEmpty>
+          <ng-container *ngTemplateOutlet="bareEmpty; context: { $implicit: null }" />
+        </ng-template>
+      </phx-list-table>
     } @else {
       <phx-page-header
         [title]="heading()"
         [leading]="leading()"
         [menuItems]="menuItems()"
-        [attached]="depth === 0 && (workspace?.visible() ?? false)"
         (leadingClick)="goBack()"
         (menuSelect)="runMenu($event)"
       >
@@ -335,16 +345,19 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
           [reload]="reload"
           [emptyTitle]="emptyTitle()"
           [emptyText]="emptyText()"
-          [emptyIcon]="emptyIcon()"
-          [emptyActionLabel]="emptyActionLabel()"
           (rowClick)="onRowClick($event)"
           (contextMenu)="onContextMenu($event)"
           (rowAction)="onRowAction($event)"
           (cellChange)="onCellChange($event)"
           (linkClick)="onLink($event)"
-          (emptyAction)="runEmpty()"
+          (failed)="onFailed()"
           (loaded)="remember($event)"
         >
+          @if (bareEmptyShown()) {
+            <ng-template phxTableEmpty>
+              <ng-container *ngTemplateOutlet="bareEmpty; context: { $implicit: emptyButton() }" />
+            </ng-template>
+          }
           @for (key of remoteKeys(); track key) {
             <ng-template [phxTableCell]="key" let-value let-row="row">
               <span class="remote" [attr.title]="rawOf(row, key)">{{ value }}</span>
@@ -399,6 +412,28 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
         </phx-data-table>
       }
     }
+    <ng-template #bareEmpty let-action>
+      <div class="bare">
+        <div class="bare-title" role="heading" aria-level="3">
+          {{ emptyTitle() ?? labels.nothingFound }}
+        </div>
+        @if (emptyText(); as text) {
+          <p class="bare-text">{{ text }}</p>
+        }
+        @if (action !== null) {
+          <button
+            [phxButton]="appearanceOf(action)"
+            type="button"
+            data-empty-action
+            [icon]="iconOf(action)"
+            [disabled]="unresolved(action)"
+            (click)="run(action)"
+          >
+            {{ labelOf(action) }}
+          </button>
+        }
+      </div>
+    </ng-template>
   `,
   styles: `
     :host {
@@ -406,6 +441,30 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
       flex-direction: column;
       gap: 16px;
       min-height: 0;
+    }
+    .bare {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 4px;
+      align-items: center;
+      padding: 24px 20px;
+      background-color: var(--phx-surface);
+      border-radius: var(--phx-radius-large);
+    }
+    .bare-title {
+      max-width: 400px;
+      font: var(--phx-heading-14);
+      color: var(--phx-ink);
+      text-align: center;
+    }
+    .bare-text {
+      max-width: 400px;
+      margin: 0;
+      font: var(--phx-text-14);
+      color: var(--phx-ink-muted);
+      text-align: center;
+      white-space: pre-line;
     }
     .notes {
       display: block;
@@ -458,9 +517,6 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     .link:focus-visible {
       outline: var(--phx-focus-ring);
       border-radius: var(--phx-radius-tiny);
-    }
-    :host ::ng-deep phx-list-table-placeholder .text {
-      white-space: pre-line;
     }
     :host ::ng-deep .row[data-idle] {
       cursor: default;
@@ -583,6 +639,8 @@ export class KeelListComponent {
   readonly tableSearch = linkedSignal(() => this.search());
   readonly tableSort = signal<PhxSort | null>(null);
   readonly tableFilters = signal<PhxColumnFilter[]>([]);
+  private readonly loadFailed = signal(false);
+  private failing = false;
   readonly order = signal<string[] | null>(null);
   readonly hiddenColumns = signal<string[] | null>(null);
   readonly width = signal(0);
@@ -789,18 +847,20 @@ export class KeelListComponent {
     const empty = this.descriptor().ui?.empty ?? null;
     return empty === null ? null : this.i18n.t(empty.title);
   });
-  readonly emptyActionLabel = computed(() => {
+  readonly panelActions = computed(() => [
+    ...this.newActions(),
+    ...this.selectionActions(),
+    ...this.otherActions(),
+  ]);
+  readonly emptyButton = computed(() => {
     const action = this.emptyAction();
-    return action === null ? null : this.labelOf(action);
+    return action !== null && !this.panelActions().some((entry) => entry.id === action.id)
+      ? action
+      : null;
   });
-  readonly emptyIcon = computed<PhxIconName>(() => {
-    const action = this.emptyAction();
-    return (
-      (action === null ? null : iconOf(action)) ??
-      menuIconOf(this.boot.menu(), this.descriptor().name) ??
-      NEUTRAL_EMPTY_ICON
-    );
-  });
+  readonly bareEmptyShown = computed(
+    () => this.tableSearch() === '' && this.tableFilters().length === 0 && !this.loadFailed(),
+  );
 
   private readonly rowScope = computed<RowScope>(() => {
     const principal = this.boot.principal();
@@ -1005,6 +1065,10 @@ export class KeelListComponent {
     return iconOf(action);
   }
 
+  protected appearanceOf(action: Action): PhxButtonAppearance {
+    return appearanceOf(action);
+  }
+
   refresh(): void {
     this.refreshes.next();
   }
@@ -1156,11 +1220,8 @@ export class KeelListComponent {
     }
   }
 
-  protected runEmpty(): void {
-    const action = this.emptyAction();
-    if (action !== null) {
-      this.run(action);
-    }
+  protected onFailed(): void {
+    this.failing = true;
   }
 
   protected fixedRow(row: Row): boolean {
@@ -1313,6 +1374,8 @@ export class KeelListComponent {
   }
 
   protected remember(page: PhxDataTablePage<Row>): void {
+    this.loadFailed.set(this.failing);
+    this.failing = false;
     this.wantLabels(page.data);
     this.shownRows.set(page.data);
     const key = this.key();

@@ -281,12 +281,14 @@ read-only; the column order is bound to the preference `columns.<function>`, rea
 `settings.pref.*` keeping the declared order; `actions` with a `role` from `new`, `edit`,
 `delete`, `group`, `button`, `child`, `external`, `export`, `upload`, `download`, `refresh`,
 `confirm` (plain or `{ destructive, items, input }`), `hidden_if`, `default`; `row_actions`; an
-`empty` state with its action; `invalidate_on` patterns that trigger a refetch when a matching
-`data.invalidate` event arrives. Column access is not decided in the browser: the descriptor is
-already projected under the principal by the server, so a column or action above the caller's level
-never reaches the renderer. A list opened with a `search` screen parameter takes it as the search
-text of its table and keeps it out of the scope, which is how a custom view opens a list narrowed to
-a value; the name is reserved for lists, being the member of `ListQuery` a scope key never carries.
+`empty` state, a title and nothing else when the action it names is in the panel of actions (a
+`new` action always is), a plain button when it is not, never an icon; `invalidate_on` patterns that
+trigger a refetch when a matching `data.invalidate` event arrives. Column access is not decided in
+the browser: the descriptor is already projected under the principal by the server, so a column or
+action above the caller's level never reaches the renderer. A list opened with a `search` screen
+parameter takes it as the search text of its table and keeps it out of the scope, which is how a
+custom view opens a list narrowed to a value; the name is reserved for lists, being the member of
+`ListQuery` a scope key never carries.
 
 The actions of a list sit in the header, not in a bar over the table. A round search button
 (shown when `ui.search` is not empty) and a round sort button over the sortable columns come first,
@@ -384,7 +386,7 @@ The list takes two more things from the page it fetched, through `listFetch`: `h
 replaces the title of the descriptor in the page header, and `notes`, plain text lines (never
 HTML) shown as an information block (`phx-banner`, `info`) between the header and the table; when
 the page has no row, the notes go under the title of the empty state instead, one line each
-(`white-space: pre-line` on the text of the placeholder of the table), and the block stays away. Both are absent from a page that does not carry them, and then nothing changes. The `stat`
+(`white-space: pre-line` on the text of the empty state), and the block stays away. Both are absent from a page that does not carry them, and then nothing changes. The `stat`
 widget of the home screen prints the `note` of a `StatValue` under its number when it is not
 empty.
 
@@ -513,9 +515,11 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   survives a logout, and is read defensively: a value that is not JSON, of another version or of
   another shape is an empty workspace. On restore the tab of the current URL becomes the active
   one. Nothing is synchronised between browser tabs and nothing is sent to the server. Below 640 px
-  the strip is hidden and the page header detaches from it (`workspace.visible()` is false); the
-  navigation goes through the menu. Only the list renderer is refreshed by the strip's refresh
-  button for now; `tree`, `report` and `object` follow later.
+  the strip is hidden and the navigation goes through the menu. The layout keeps 16 px between the
+  strip (the top of the page when the strip is hidden) and the first element of a page, and 16 px
+  between the strip of a menu section and the screen below it, so no screen carries a top margin
+  of its own and no page header is attached to the strip. Only the list renderer is refreshed by
+  the strip's refresh button for now; `tree`, `report` and `object` follow later.
 - A menu section is one sidebar item, active while the open function is its own or one of its tabs';
   opened from the sidebar it always opens the section's first tab; if that tab is already open, it
   keeps the same address and selected row; its badge is the count of open problems summed over its

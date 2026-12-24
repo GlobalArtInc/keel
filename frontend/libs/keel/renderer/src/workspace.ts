@@ -11,7 +11,6 @@ export interface WorkspaceListState {
 
 export interface KeelWorkspaceHost {
   activeId(): string | null;
-  visible(): boolean;
   expectChild(openerId: string | null, label?: string): void;
   retitle(func: string, title: string): void;
   leaveChild(): boolean;

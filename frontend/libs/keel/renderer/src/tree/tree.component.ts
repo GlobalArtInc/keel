@@ -45,8 +45,6 @@ import {
 import { invalidations } from '../list/invalidate';
 import { describeError } from '../messages';
 import { KeelNavigation } from '../navigation';
-import { KEEL_SCREEN_DEPTH } from '../depth';
-import { KEEL_WORKSPACE } from '../workspace';
 import { levelQuery, nodesOf, parentOf, rowOf } from './tree';
 
 type TreeRoots =
@@ -55,7 +53,6 @@ type TreeRoots =
   | { phase: 'failed'; error: CallError };
 
 const LOADING: TreeRoots = { phase: 'loading' };
-const EMPTY_ICON: PhxIconName = 'folder';
 
 @Component({
   selector: 'keel-tree',
@@ -70,7 +67,7 @@ const EMPTY_ICON: PhxIconName = 'folder';
     PhxEmptyComponent,
   ],
   template: `
-    <phx-page-header [title]="title()" [attached]="depth === 0 && (workspace?.visible() ?? false)">
+    <phx-page-header [title]="title()">
       @for (action of toolbar(); track action.id) {
         <button
           phxActions
@@ -103,7 +100,7 @@ const EMPTY_ICON: PhxIconName = 'folder';
       }
       @case ('loaded') {
         @if (nodes().length === 0) {
-          <phx-empty [title]="emptyTitle()" [icon]="emptyIcon" />
+          <phx-empty [title]="emptyTitle()" />
         } @else {
           <phx-tree
             [nodes]="nodes()"
@@ -140,8 +137,6 @@ export class KeelTreeComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
 
-  protected readonly depth = inject(KEEL_SCREEN_DEPTH, { optional: true }) ?? -1;
-  protected readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly client = inject(KeelClient);
   private readonly boot = inject(KeelBoot);
   private readonly i18n = inject(KeelI18n);
@@ -151,7 +146,6 @@ export class KeelTreeComponent {
   private readonly toasts = inject(PhxToastService);
   private readonly refreshes = new Subject<void>();
 
-  protected readonly emptyIcon = EMPTY_ICON;
   readonly chosen = signal<PhxTreeNode | null>(null);
   readonly roots = toSignal(
     combineLatest([

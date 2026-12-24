@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { ApplicationRef, signal, type Provider, type WritableSignal } from '@angular/core';
+import { ApplicationRef, type Provider } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import {
@@ -191,7 +191,6 @@ function fakeWorkspace(
   const refreshed = new Subject<void>();
   const host: KeelWorkspaceHost = {
     activeId: () => tab,
-    visible: () => true,
     expectChild: () => undefined,
     retitle: () => undefined,
     leaveChild: () => false,
@@ -224,10 +223,9 @@ const SAVED: WorkspaceListState = {
   page: 2,
 };
 
-function workspaceOf(shown: WritableSignal<boolean>): KeelWorkspaceHost {
+function workspaceOf(): KeelWorkspaceHost {
   return {
     activeId: () => null,
-    visible: () => shown(),
     expectChild: () => undefined,
     retitle: () => undefined,
     leaveChild: () => false,
@@ -351,23 +349,10 @@ describe('the list renderer', () => {
     TestBed.resetTestingModule();
   });
 
-  it('the header of a root list joins the tab bar only while the workspace is visible', async () => {
-    const shown = signal(true);
+  it('the header of a root list is never attached to the tab bar', async () => {
     const fixture = await render(client(), LIST, undefined, [
       { provide: KEEL_SCREEN_DEPTH, useValue: 0 },
-      { provide: KEEL_WORKSPACE, useValue: workspaceOf(shown) },
-    ]);
-    const header: HTMLElement = fixture.nativeElement.querySelector('phx-page-header');
-    expect(header.classList.contains('attached')).toBe(true);
-    shown.set(false);
-    fixture.detectChanges();
-    expect(header.classList.contains('attached')).toBe(false);
-  });
-
-  it('the header of a list nested under a screen never joins the tab bar', async () => {
-    const fixture = await render(client(), LIST, undefined, [
-      { provide: KEEL_SCREEN_DEPTH, useValue: 1 },
-      { provide: KEEL_WORKSPACE, useValue: workspaceOf(signal(true)) },
+      { provide: KEEL_WORKSPACE, useValue: workspaceOf() },
     ]);
     const header: HTMLElement = fixture.nativeElement.querySelector('phx-page-header');
     expect(header.classList.contains('attached')).toBe(false);
@@ -376,7 +361,7 @@ describe('the list renderer', () => {
   it('a root list opened from another screen shows the back arrow and the arrow leaves to the parent', async () => {
     let left = 0;
     const host = {
-      ...workspaceOf(signal(true)),
+      ...workspaceOf(),
       canLeave: () => true,
       leaveChild: () => {
         left += 1;
@@ -397,7 +382,7 @@ describe('the list renderer', () => {
   it('a root list that opens no parent has no back arrow', async () => {
     const fixture = await render(client(), LIST, undefined, [
       { provide: KEEL_SCREEN_DEPTH, useValue: 0 },
-      { provide: KEEL_WORKSPACE, useValue: workspaceOf(signal(true)) },
+      { provide: KEEL_WORKSPACE, useValue: workspaceOf() },
     ]);
     const header: HTMLElement = fixture.nativeElement.querySelector('phx-page-header');
     expect(header.querySelector('button.leading')).toBeNull();
@@ -406,7 +391,7 @@ describe('the list renderer', () => {
   it('a list nested under a screen has no back arrow even when its tab has a parent', async () => {
     const fixture = await render(client(), LIST, undefined, [
       { provide: KEEL_SCREEN_DEPTH, useValue: 1 },
-      { provide: KEEL_WORKSPACE, useValue: { ...workspaceOf(signal(true)), canLeave: () => true } },
+      { provide: KEEL_WORKSPACE, useValue: { ...workspaceOf(), canLeave: () => true } },
     ]);
     const header: HTMLElement = fixture.nativeElement.querySelector('phx-page-header');
     expect(header.querySelector('button.leading')).toBeNull();
@@ -1453,32 +1438,65 @@ describe('the columns that fit the table', () => {
 describe('the empty state of a list', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  function withoutEmpty(): Descriptor {
+  const FAILED: Envelope = { ok: false, error: { code: 'internal', key: 'keel.error.internal' } };
+
+  function emptyClient(descriptor: Descriptor = LIST, answer: Envelope = page([])): KeelMockClient {
+    return client({ descriptors: [descriptor] }).answer(descriptor.name, answer);
+  }
+
+  function offPanel(): Descriptor {
     const ui = LIST.ui;
     if (!ui) {
       throw new Error('the descriptor has no ui');
     }
-    return { ...LIST, ui: { ...ui, empty: null } };
+    return {
+      ...LIST,
+      ui: {
+        ...ui,
+        actions: [...(ui.actions ?? []), { id: 'run', role: 'external', screen: 'dns.zone.edit' }],
+        row_actions: [...(ui.row_actions ?? []), 'run'],
+        empty: { title: 'dns.zone.empty', action: 'run' },
+      },
+    };
   }
 
-  it('without an empty action the icon is the one of the menu entry and never plus', async () => {
-    const fixture = await render(client(), withoutEmpty());
-    expect(fixture.componentInstance.emptyIcon()).toBe('globe');
+  it('an empty list says its title only: no icon and no repeat of the action of the panel', async () => {
+    const fixture = await render(emptyClient());
+    const element: HTMLElement = fixture.nativeElement;
+    const empty = must(element.querySelector('phx-data-table .bare'), 'empty state');
+    expect(empty.querySelector('[role="heading"]')?.textContent?.trim()).toBe('No zones yet');
+    expect(empty.querySelector('phx-icon, button')).toBeNull();
+    expect(element.querySelector('phx-list-table-placeholder')).toBeNull();
+    expect(pill(element).map((button) => button.getAttribute('data-action'))).toContain('create');
   });
 
-  it('without an empty action and a menu entry the icon is neutral', async () => {
-    const descriptor: Descriptor = { ...withoutEmpty(), name: 'dns.zone.hidden' };
-    const mock = client({ descriptors: [descriptor] }).answer(
-      descriptor.name,
-      ok({ data: [], total: 0, totals: null }),
+  it('an empty action that the panel does not hold is a plain button', async () => {
+    const descriptor = offPanel();
+    const fixture = await render(emptyClient(descriptor), descriptor);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(pill(element).map((button) => button.getAttribute('data-action'))).not.toContain('run');
+    const button = must(
+      element.querySelector<HTMLButtonElement>('.bare button[data-empty-action]'),
+      'empty action',
     );
-    const fixture = await render(mock, descriptor);
-    expect(fixture.componentInstance.emptyIcon()).toBe('list');
+    expect(button.textContent?.trim()).toBe('Run');
+    expect(element.querySelector('phx-list-table-placeholder')).toBeNull();
   });
 
-  it('with an empty action the icon is the one of the action', async () => {
-    const fixture = await render(client());
-    expect(fixture.componentInstance.emptyIcon()).toBe('plus');
+  it('a search without a result keeps the message of the table', async () => {
+    const fixture = await render(emptyClient());
+    fixture.componentInstance['searchTable']('x');
+    await settle(fixture);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelector('.bare')).toBeNull();
+    expect(element.querySelector('phx-list-table-placeholder')).not.toBeNull();
+  });
+
+  it('a failed load keeps the retry of the table instead of the empty title', async () => {
+    const fixture = await render(emptyClient(LIST, FAILED));
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelector('.bare')).toBeNull();
+    expect(element.querySelector('phx-list-table-placeholder button')).not.toBeNull();
   });
 });
 
