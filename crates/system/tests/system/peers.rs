@@ -881,6 +881,110 @@ async fn listed_answers_every_active_link_and_link_one_by_its_id() {
     two.finish().await;
 }
 
+async fn listed_codes(harness: &Harness) -> Vec<(String, Option<String>)> {
+    let links = harness
+        .registry()
+        .services()
+        .get::<dyn PeerLinks>()
+        .expect("the peers module answers its links");
+    let db = Db::from_connection(harness.db().clone());
+    links
+        .listed(&db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|link| (link.id.to_string(), link.code.map(|code| code.to_string())))
+        .collect()
+}
+
+#[tokio::test]
+async fn listed_links_carry_the_code_id() {
+    let two = Two::start().await;
+    let issued = two
+        .b
+        .call(Who::Admin, PAIR_CODE, json!({ "scopes": [] }))
+        .await;
+    let issued = data(&issued);
+    let id = issued["id"].as_str().unwrap().to_owned();
+    let created = two
+        .a
+        .call(
+            Who::Admin,
+            CREATE,
+            json!({ "url": two.b_url(), "code": issued["code"] }),
+        )
+        .await;
+    assert_eq!(created.status(), 200, "{created:?}");
+    let a_link = data(&created)["id"].as_str().unwrap().to_owned();
+    let b_link = only_link(&two.b).await;
+    link(
+        &two.b,
+        OLDER,
+        "https://older.example:8443",
+        r#"["dns"]"#,
+        "2026-01-01T00:00:00Z",
+    )
+    .await;
+    two.b
+        .db()
+        .execute_unprepared(&format!(
+            "UPDATE peer_product SET instance_id = '{OLDER_INSTANCE}' WHERE id = '{OLDER}'"
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        listed_codes(&two.b).await,
+        [(OLDER.to_owned(), None), (b_link.clone(), Some(id.clone()))]
+    );
+    assert_eq!(listed_codes(&two.a).await, [(a_link, None)]);
+    for (function, params) in [(LIST, json!({})), (GET, json!({ "id": b_link }))] {
+        let answer = two.b.call(Who::Admin, function, params).await;
+        let text = serde_json::to_string(data(&answer)).unwrap();
+        assert!(!text.contains(&id), "{function}: {text}");
+    }
+
+    two.finish().await;
+}
+
+#[tokio::test]
+async fn a_link_paired_by_a_code_keeps_its_id_and_the_initiators_link_none() {
+    let two = Two::start().await;
+    let stored = "SELECT coalesce(pair_code_id, 'none') FROM peer_product";
+    let mut used = Vec::new();
+    for _ in 0..2 {
+        let issued = two
+            .b
+            .call(Who::Admin, PAIR_CODE, json!({ "scopes": [] }))
+            .await;
+        let issued = data(&issued);
+        let id = issued["id"].as_str().unwrap().to_owned();
+        let created = two
+            .a
+            .call(
+                Who::Admin,
+                CREATE,
+                json!({ "url": two.b_url(), "code": issued["code"] }),
+            )
+            .await;
+        assert_eq!(created.status(), 200, "{created:?}");
+        let a_link = data(&created)["id"].as_str().unwrap().to_owned();
+        let b_link = only_link(&two.b).await;
+        assert_eq!(two.b.database().rows(stored).await, [id.as_str()]);
+        assert_eq!(two.a.database().rows(stored).await, ["none"]);
+        for (harness, link) in [(&two.a, &a_link), (&two.b, &b_link)] {
+            let deleted = harness
+                .call(Who::Admin, DELETE, json!({ "id": link }))
+                .await;
+            assert_eq!(data(&deleted)["deleted"], json!(true));
+        }
+        used.push(id);
+    }
+    assert_ne!(used[0], used[1]);
+
+    two.finish().await;
+}
+
 #[tokio::test]
 async fn rotate_retires_the_old_token_and_delete_answers_401() {
     let two = Two::start().await;
@@ -1372,6 +1476,34 @@ async fn a_pair_code_checks_its_grants_and_only_an_administrator_issues_one() {
         )
         .await;
     error_key(&paired, ErrorCode::Forbidden, "keel.error.token_read_only");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn pair_code_answers_its_id() {
+    let harness = installation().await;
+    let issued = harness
+        .call(Who::Admin, PAIR_CODE, json!({ "scopes": [] }))
+        .await;
+    let issued = data(&issued);
+    let id = issued["id"].as_str().unwrap();
+    assert!(id.parse::<Id>().is_ok(), "{issued}");
+    assert_eq!(
+        harness
+            .database()
+            .rows("SELECT id FROM peer_pair_code")
+            .await,
+        [id]
+    );
+    let registry = harness.registry();
+    let descriptor = registry
+        .function(PAIR_CODE)
+        .expect("peer.pair_code is registered")
+        .descriptor();
+    let result = serde_json::to_value(&descriptor.result).expect("a schema");
+    assert!(result["properties"]["id"].is_object(), "{result}");
+    assert_eq!(result["properties"]["id"]["x-keel"], Value::Null);
+    assert_eq!(result["properties"]["code"]["x-keel"]["once"], json!(true));
     harness.finish().await;
 }
 

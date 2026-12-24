@@ -134,7 +134,8 @@ presents the code in a single request that exchanges everything both sides need.
 1. On the receiving side an administrator runs `peer.pair_code { scopes, level, onBehalf, ttl }`
    with the scopes to grant: masks of functions, a level ceiling (`service` by default), whether
    on-behalf calls are allowed (`false` by default) and a time to live for the code in seconds, 60
-   to 86400, 600 by default. It answers `{ code, expiresAt }`, the code shown once.
+   to 86400, 600 by default. It answers `{ id, code, expiresAt }`, the code shown once and `id`
+   naming it without revealing it.
 2. On the initiating side an administrator runs `peer.create { url, code, subscribe, pull,
    identity, scopes, level, onBehalf }` with the receiver's address, the code, the masks of the
    events to subscribe to, and the scopes it grants back to the token the receiver will call it
@@ -214,17 +215,20 @@ the pull feed, and verifies TLS against the roots of the operating system
 After the exchange each side keeps one row per link,
 `peer_product(id, instance_id, products_json, keel_version, protocol, url, public_key,
 inbound_token_hash, inbound_scopes_json, outbound_token_enc, webhook_secret_enc, status,
-last_seen_at, created_at, principal_id, events, feed_seq, pull_seq, identity)`: the token the other
-side uses to call us is stored as a sha256 hash, like every other token; the token we use to call
-them is stored through the SDK `Secret` type, sealed under the data key
+last_seen_at, created_at, principal_id, events, feed_seq, pull_seq, identity, pair_code_id)`: the
+token the other side uses to call us is stored as a sha256 hash, like every other token; the token
+we use to call them is stored through the SDK `Secret` type, sealed under the data key
 ([04-storage.md](04-storage.md)). `url` and `webhook_secret_enc` are nullable, since an initiator
 behind NAT has neither a reachable address nor a hook, and `webhook_secret_enc` is the secret that
 verifies the deliveries this installation receives, which the initiator alone keeps: the receiver
 keeps its signing secret in the webhook subscription of the link and nowhere else.
 `principal_id` names the link's principal, `events` the masks the peer subscribed to (set on the
 receiving side alone), `feed_seq` the outbox `seq` at pairing, below which the feed never serves,
-`pull_seq` the cursor of a link the initiator pulls, and `identity` the role of "Shared customer
-identity". The one-time codes live in `peer_pair_code(id, code_hash, scopes_json, expires_at,
+`pull_seq` the cursor of a link the initiator pulls, `identity` the role of "Shared customer
+identity", and `pair_code_id` the id of the code the receiver consumed to create the link, null on
+the initiator's side and on a link paired before the column existed; the hidden
+`PeerLinks::listed` answers it as `code`, and neither `peer.list` nor `peer.get` nor the other side
+ever sees it. The one-time codes live in `peer_pair_code(id, code_hash, scopes_json, expires_at,
 created_by, created_at)` until they are used or expire. The only status is `active`.
 
 The module's functions are `peer.list` and `peer.get` (admin, never answering a token hash, a

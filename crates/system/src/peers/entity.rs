@@ -25,6 +25,7 @@ pub mod product {
         pub pull_seq: Option<i64>,
         pub feed_seq: i64,
         pub identity: bool,
+        pub pair_code_id: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

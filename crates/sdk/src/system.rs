@@ -92,6 +92,7 @@ pub struct ListedLink {
     pub instance: Id,
     pub url: Option<String>,
     pub products: Vec<String>,
+    pub code: Option<Id>,
 }
 
 #[async_trait]

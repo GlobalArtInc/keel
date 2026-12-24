@@ -86,6 +86,11 @@ impl PeerLinks for Links {
                     id: row.id.parse().map_err(|_| stored(&row))?,
                     instance: row.instance_id.parse().map_err(|_| stored(&row))?,
                     products: products_of(&row)?,
+                    code: row
+                        .pair_code_id
+                        .as_deref()
+                        .map(|code| code.parse().map_err(|_| stored(&row)))
+                        .transpose()?,
                     url: row.url,
                 })
             })
@@ -136,6 +141,7 @@ mod tests {
             pull_seq: None,
             feed_seq: 0,
             identity: false,
+            pair_code_id: None,
         }
     }
 

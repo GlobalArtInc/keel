@@ -65,6 +65,7 @@ pub(super) struct PairCodeIssue {
 #[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
 #[schemars(crate = "keel_sdk::schemars", rename_all = "camelCase")]
 pub(super) struct PairCode {
+    id: Id,
     #[schemars(extend("x-keel" = json!({ "once": true })))]
     code: String,
     expires_at: DateTime<Utc>,
@@ -239,6 +240,7 @@ struct NewLink<'a> {
     pull: bool,
     identity: bool,
     feed_seq: u64,
+    code: Option<&'a str>,
 }
 
 async fn refused_by_existing(tx: &Db, instance: &str, presented: &InstanceInfo) -> Result<()> {
@@ -293,6 +295,7 @@ async fn insert_link<P>(call: &Call<P>, new: NewLink<'_>) -> Result<product::Mod
         pull_seq: Set(new.pull.then_some(0)),
         feed_seq: Set(i64::try_from(new.feed_seq).unwrap_or(i64::MAX)),
         identity: Set(new.identity),
+        pair_code_id: Set(new.code.map(str::to_owned)),
     })
     .on_conflict(
         OnConflict::column(product::Column::InstanceId)
@@ -337,8 +340,9 @@ pub(super) fn pair_code() -> FunctionDef {
             let ttl = params.ttl.unwrap_or(TTL_DEFAULT);
             let code = codes::generate()?;
             let expires_at = now + Duration::seconds(i64::from(ttl));
+            let id = Id::generate();
             pair_code::ActiveModel {
-                id: Set(Id::generate().to_string()),
+                id: Set(id.to_string()),
                 code_hash: Set(codes::hash(code.expose())),
                 scopes_json: Set(serde_json::to_value(&scope)?),
                 expires_at: Set(expires_at),
@@ -348,6 +352,7 @@ pub(super) fn pair_code() -> FunctionDef {
             .insert(call.tx()?)
             .await?;
             Ok(PairCode {
+                id,
                 code: code.into_inner(),
                 expires_at,
             })
@@ -426,6 +431,7 @@ pub(super) fn pair() -> FunctionDef {
                     pull: false,
                     identity: false,
                     feed_seq,
+                    code: Some(&code.id),
                 },
             )
             .await?;
@@ -593,6 +599,7 @@ pub(super) fn link() -> FunctionDef {
                     pull: params.pull,
                     identity: params.identity,
                     feed_seq: 0,
+                    code: None,
                 },
             )
             .await?;

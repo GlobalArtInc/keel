@@ -167,6 +167,7 @@ mod tests {
             pull_seq: None,
             feed_seq: 0,
             identity: false,
+            pair_code_id: None,
         }
     }
 
