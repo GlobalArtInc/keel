@@ -468,11 +468,14 @@ database user still `pending` when `hosting-db` starts lost the hook that would 
 with the process before: the start of the module turns every such row into `error` with
 `hosting.database.error.interrupted` and leaves `on_host` as it was, so its deletion sends the
 drop. A database user still `pending` refuses a new password and a change of its databases with
-`hosting.database.error.user_pending`, since its hook has read them already. Its `error` holds a key of the panel or of the agent, never the agent's
-detail. Under bare names a refusal turns into the key that the name is taken; on a strict host
-only `host.error.exists` does, and a refusal by policy keeps its key. A refusal by policy also
-asks `host.policy.get` once more, so a switched agent is followed at the next refusal rather than
-within the hour.
+`hosting.database.error.user_pending`, since its hook has read them already.
+Its `error` holds a key of the panel or of the agent, never the agent's detail. `host.error.exists`
+turns into the key that the name is taken. A refusal by policy keeps `host.error.policy` on a
+strict host. Under bare names a database and a database user turn it into the key that the name is
+taken, while a hosting user keeps it in the row: an administrator reads it as it is, since no free
+id in `uid_range` is not a taken name, and a reseller and a user read it as taken. A refusal by
+policy also asks `host.policy.get` once more, so a switched agent is followed at the next refusal
+rather than within the hour.
 Database names are shared by every client of the server and only the rows of the panel say whose
 a name is, so `hosting-db` never sends a right by a name it read earlier. Right before each
 `grant` and `revoke` the hook takes the row of the database by its id and then the row of the
@@ -506,6 +509,16 @@ answer under the advisory lock of the account that the suspension and the resump
 module take as well, then reads the state of the account; when the account is not active it turns
 the row `suspended` in the same transaction and sends `user.lock` after the commit, as a
 suspension does, so a database user made while its account is suspended is never left open.
+Hosting users follow the same rules. When `hosting` starts, every hosting user still `pending`
+moves to `error` with `hosting.user.error.interrupted` and `on_host` left `NULL`, and waits for
+"Retry". A shell changed while the account is being made is applied by the create hook once it has
+made it. The create hook holds a transaction advisory lock on the name, `hosting_user.name:` and
+the name, from its call to the agent until it records `on_host`, and a removal holds the same lock
+while it looks and while it calls: when another row of that name has made its account by then, the
+removal sends nothing and leaves a warning, and a create that finds its row deleted removes the
+account only after it has let the lock go. A lock, an unlock and a shell leave by the id of the
+row, each in a short transaction holding the row `FOR SHARE`, and send what the row says at that
+moment: a suspended row is locked, an active one unlocked, and its shell is the one it holds.
 A database or database user names its hosting user in the field `owner`, checked against the
 caller's accounts on the server, its limit counted on that user's account; FTP logins carry no
 prefix. The rows made before keep their names, homes and owners, which the panel reads from its

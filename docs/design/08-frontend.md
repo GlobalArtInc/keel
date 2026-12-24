@@ -313,13 +313,18 @@ read-only; the column order is bound to the preference `columns.<function>`, rea
 `{ order, hidden }`, the older `{ order }` form being read as before, a composition without
 `settings.pref.*` keeping the declared order; `actions` with a `role` from `new`, `edit`,
 `delete`, `group`, `button`, `child`, `external`, `export`, `upload`, `download`, `refresh`,
-`confirm` (plain or `{ destructive, items, input }`, `input` being `count` for the number of rows or `name` for the value of the primary column of the one row: the dialog names what to type, the button stays off until the typed text equals it, Enter before that sends nothing; an action with the role `delete` and `name` asks for the name when one row is selected and for the count when several are), `hidden_if`, `default`; `row_actions`; an
-`empty` state with its action; `invalidate_on` patterns that trigger a refetch when a matching
-`data.invalidate` event arrives. Column access is not decided in the browser: the descriptor is
-already projected under the principal by the server, so a column or action above the caller's level
-never reaches the renderer. A list opened with a `search` screen parameter takes it as the search
-text of its table and keeps it out of the scope, which is how a custom view opens a list narrowed to
-a value; the name is reserved for lists, being the member of `ListQuery` a scope key never carries.
+`confirm` (plain or `{ destructive, items, input }`, `input` being `count` for the number of rows or
+`name` for the value of the primary column of the one row: the dialog names what to type, the button
+stays off until the typed text equals it, Enter before that sends nothing; an action with the role
+`delete` and `name` asks for the name when one row is selected and for the count when several are),
+`hidden_if`, `default`; `row_actions`; an `empty` state, a title and nothing else when the action it
+names is in the panel of actions (a `new` action always is), a plain button when it is not, never an
+icon; `invalidate_on` patterns that trigger a refetch when a matching `data.invalidate` event
+arrives. Column access is not decided in the browser: the descriptor is already projected under the
+principal by the server, so a column or action above the caller's level never reaches the renderer.
+A list opened with a `search` screen parameter takes it as the search text of its table and keeps it
+out of the scope, which is how a custom view opens a list narrowed to a value; the name is reserved
+for lists, being the member of `ListQuery` a scope key never carries.
 
 The actions of a list sit in the header, not in a bar over the table. A round search button
 (shown when `ui.search` is not empty) and a round sort button over the sortable columns come first,

@@ -255,7 +255,11 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
           [emptyTitle]="emptyTitle()"
           [clickable]="clickable()"
           (rowClick)="onRowClick($event)"
-        />
+        >
+          <ng-template phxTableEmpty>
+            <ng-container *ngTemplateOutlet="bareEmpty; context: { $implicit: null }" />
+          </ng-template>
+        </phx-list-table>
       }
     } @else {
       <phx-page-header
@@ -567,9 +571,6 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
       height: 28px;
       min-height: 28px;
       padding-block: 0;
-    }
-    :host ::ng-deep phx-list-table-placeholder .text {
-      white-space: pre-line;
     }
     :host ::ng-deep .row[data-idle] {
       cursor: default;

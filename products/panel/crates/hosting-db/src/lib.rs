@@ -84,6 +84,9 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(LIMIT_DEFAULT)
                 .unlimited(true),
         )
+        .contribute(limit::database_usage())
+        .contribute(limit::login_usage())
+        .contribute(figure::databases())
         .contribute(widget::per_account())
         .contribute(widget::total())
         .contribute(widget::widget())

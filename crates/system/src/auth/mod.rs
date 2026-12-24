@@ -27,7 +27,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::schemars::{json_schema, schema_for};
 use keel_sdk::system::{
     AddressSource, Authenticator, Caller, PasswordStore, PermissionCatalogue, PermissionSource,
-    PrincipalSource, SecondFactorSource, SecretCipher, SignInReach,
+    PrincipalSource, SecondFactorSource, SecretCipher, SignInReach, Texts,
 };
 
 use api::{Lockout, LoginMethod, RateLimit};

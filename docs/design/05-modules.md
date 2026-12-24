@@ -1194,6 +1194,8 @@ it is `active`, moves the row to `suspended` and locks the account on the host, 
 does, so that a resume finds it. Of an account of unknown origin nothing proves that its files are
 the customer's, so the panel adopts none.
 
+The tiles "New user", "New site" and "New database" and the counters "Sites" and "Databases" come from `hosting`, `hosting_site` and `hosting_database`: a counter names its own series for an account and the installation total for an administrator, and none for a reseller.
+
 The editions `lite` and `pro` grant every feature of the bundle alike; `pro` has none of its own
 yet. The functions of `hosting-services` and the configuration editor are for the operator,
 `Level::Admin` without permission keys, since a service action or an nginx directive reaches
