@@ -12,6 +12,7 @@ export interface KeelListSignals {
   totals: Signal<Totals | null>;
   heading: Signal<string | null>;
   notes: Signal<readonly string[]>;
+  footer: Signal<string | null>;
   total: Signal<number | null>;
 }
 
@@ -42,6 +43,7 @@ export function listFetch<Row>(
   const totals = signal<Totals | null>(null);
   const heading = signal<string | null>(null);
   const notes = signal<readonly string[]>([]);
+  const footer = signal<string | null>(null);
   const total = signal<number | null>(null);
   const fetch: PhxDataTableFetch<Row> = (query) =>
     client.call<Page<Row>>(func, toListQuery(query, scope)).pipe(
@@ -52,6 +54,7 @@ export function listFetch<Row>(
         totals.set(envelope.data.totals ?? null);
         heading.set(envelope.data.heading ?? null);
         notes.set(envelope.data.notes ?? []);
+        footer.set(envelope.data.footer ?? null);
         total.set(envelope.data.total);
         return { data: envelope.data.data, total: envelope.data.total };
       }),
@@ -60,6 +63,7 @@ export function listFetch<Row>(
     totals: totals.asReadonly(),
     heading: heading.asReadonly(),
     notes: notes.asReadonly(),
+    footer: footer.asReadonly(),
     total: total.asReadonly(),
   });
 }

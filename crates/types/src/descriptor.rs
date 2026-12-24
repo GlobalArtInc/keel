@@ -213,6 +213,8 @@ pub struct UiAttrs {
     pub help_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<String>,
 }
 
 impl KeelAttrs {

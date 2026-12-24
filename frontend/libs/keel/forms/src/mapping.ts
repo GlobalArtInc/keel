@@ -18,7 +18,7 @@ export type ControlMapping = { preset: Check | null } & (
   | { component: 'phx-input'; type: InputType }
   | { component: 'phx-textarea' }
   | { component: 'phx-password'; generate: boolean }
-  | { component: 'phx-select'; choices: string[]; remote: string | null }
+  | { component: 'phx-select'; choices: string[]; remote: string | null; multiple?: true }
   | { component: 'phx-toggle' }
   | { component: 'phx-checkbox' }
   | { component: 'phx-switcher'; choices: string[] }
@@ -74,13 +74,18 @@ export function mapControl(field: FieldSchema): ControlMapping {
       return { component: 'phx-textarea', preset };
     case 'password':
       return { component: 'phx-password', generate: field.ui.generate === true, preset };
-    case 'select':
+    case 'select': {
+      const multiple = field.type === 'array';
       return {
         component: 'phx-select',
-        choices: field.keel.options ? [] : (enumOf(field.schema) ?? []),
+        choices: field.keel.options
+          ? []
+          : (enumOf(multiple ? itemsOf(field).schema : field.schema) ?? []),
         remote: field.keel.options ?? null,
+        ...(multiple ? { multiple } : {}),
         preset,
       };
+    }
     case 'toggle':
       return { component: 'phx-toggle', preset };
     case 'checkbox':
@@ -148,6 +153,9 @@ type Inferred = Control | 'number' | 'datetime';
 function inferControl(field: FieldSchema): Inferred {
   if (field.type === 'boolean') {
     return 'toggle';
+  }
+  if (field.keel.options && field.type === 'array' && itemsOf(field).type === 'string') {
+    return 'transfer';
   }
   if (field.keel.options || enumOf(field.schema) !== null) {
     return 'select';

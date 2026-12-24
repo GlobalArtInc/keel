@@ -106,6 +106,8 @@ pub enum ColumnType {
     Datetime,
     Boolean,
     Tag,
+    Bytes,
+    Tags,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -487,6 +489,17 @@ mod tests {
             serde_json::from_value::<Column>(wire).unwrap(),
             moment(true)
         );
+    }
+
+    #[test]
+    fn a_column_of_bytes_and_a_column_of_tags_travel_by_their_wire_names() {
+        for (kind, name) in [(ColumnType::Bytes, "bytes"), (ColumnType::Tags, "tags")] {
+            assert_eq!(serde_json::to_value(kind).ok(), Some(json!(name)));
+            assert_eq!(
+                serde_json::from_value::<ColumnType>(json!(name)).ok(),
+                Some(kind)
+            );
+        }
     }
 
     #[test]

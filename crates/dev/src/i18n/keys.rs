@@ -27,8 +27,19 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
     let properties = properties(&descriptor.params);
     let defs = descriptor.params.get("$defs").and_then(Value::as_object);
     for field in fields(descriptor, properties) {
-        keys.push(&format!("field {field}"), &field);
-        let Some(schema) = properties.and_then(|properties| properties.get(&field)) else {
+        let schema = properties.and_then(|properties| properties.get(&field));
+        let attrs = schema
+            .and_then(|schema| schema.get(X_UI))
+            .and_then(|value| serde_json::from_value::<UiAttrs>(value.clone()).ok());
+        match attrs.as_ref().filter(|attrs| attrs.beside.is_some()) {
+            Some(beside) => {
+                if let Some(caption) = &beside.caption {
+                    keys.explicit(&format!("field {field} {X_UI}.caption"), caption);
+                }
+            }
+            None => keys.push(&format!("field {field}"), &field),
+        }
+        let Some(schema) = schema else {
             continue;
         };
         for value in enum_values(schema, defs, 0) {
@@ -37,10 +48,7 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
                 &format!("{field}.{value}"),
             );
         }
-        if let Some(attrs) = schema
-            .get(X_UI)
-            .and_then(|value| serde_json::from_value::<UiAttrs>(value.clone()).ok())
-        {
+        if let Some(attrs) = attrs {
             if let Some(placeholder) = attrs.placeholder {
                 keys.explicit(&format!("field {field} {X_UI}.placeholder"), &placeholder);
             }
@@ -311,6 +319,40 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_field_beside_another_asks_for_its_caption_and_no_label() {
+        let box_of = |caption: &str, beside: Option<&str>| {
+            let mut ui = json!({ "control": "checkbox", "caption": caption });
+            if let Some(beside) = beside {
+                ui["beside"] = json!(beside);
+            }
+            json!({ "type": "boolean", "x-ui": ui })
+        };
+        let descriptor: Descriptor = serde_json::from_value(json!({
+            "keel": 1,
+            "name": "cook.recipe.share",
+            "module": "cook",
+            "kind": "form",
+            "mode": "write",
+            "access": { "level": "admin" },
+            "params": {
+                "type": "object",
+                "properties": {
+                    "read": box_of("cook.right.read", None),
+                    "write": box_of("cook.right.write", Some("read"))
+                }
+            },
+            "result": { "type": "object" },
+            "ui": { "title": "cook.recipe.share.title" }
+        }))
+        .unwrap();
+        let derived: Vec<String> = of(&descriptor)
+            .into_iter()
+            .map(|derived| derived.key)
+            .collect();
+        assert_eq!(derived, ["cook.recipe.read", "cook.right.write"]);
     }
 
     #[test]

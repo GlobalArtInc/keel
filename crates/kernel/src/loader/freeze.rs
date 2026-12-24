@@ -18,7 +18,7 @@ use keel_sdk::{
 };
 use keel_types::descriptor::{Control, KeelAttrs, UiAttrs, X_KEEL, X_UI};
 use keel_types::ui::{
-    ActionRole, ColumnFilter, Confirm, ConfirmInput, Layout, ScreenResult, ScreenUi,
+    ActionRole, ColumnFilter, ColumnType, Confirm, ConfirmInput, Layout, ScreenResult, ScreenUi,
 };
 use keel_types::{Access, Descriptor, Idempotency, Kind, Level, Mode, Platform, WidgetKind};
 use schemars::Schema;
@@ -281,6 +281,26 @@ pub enum FreezeProblem {
     CheckboxNotBoolean { function: String, field: String },
     #[error("function {function}: field {field} has {X_UI}.caption but not the checkbox control")]
     CaptionWithoutCheckbox { function: String, field: String },
+    #[error("function {function}: field {field} names {target} in {X_UI}.beside, but {problem}")]
+    Beside {
+        function: String,
+        field: String,
+        target: String,
+        problem: &'static str,
+    },
+    #[error("function {function}: field {field} has the select control on an array, but {problem}")]
+    SelectArray {
+        function: String,
+        field: String,
+        problem: &'static str,
+    },
+    #[error("function {function}: {member} {column} holds tags, which take no {what}")]
+    TagsColumn {
+        function: String,
+        member: String,
+        column: String,
+        what: &'static str,
+    },
     #[error(
         "function {function}: page {page} takes its hint from {member} in hint_from, but {problem}"
     )]
@@ -663,11 +683,11 @@ fn is_string(schema: &Value, defs: Option<&Value>, depth: usize) -> bool {
     })
 }
 
-fn is_strings(schema: &Value, defs: Option<&Value>) -> bool {
+fn is_array(schema: &Value, defs: Option<&Value>) -> bool {
     let Some(array) = dereferenced(schema, defs) else {
         return false;
     };
-    let listed = match array.get("type") {
+    match array.get("type") {
         Some(Value::String(kind)) => kind == "array",
         Some(Value::Array(kinds)) => {
             kinds.iter().any(|kind| kind.as_str() == Some("array"))
@@ -676,11 +696,56 @@ fn is_strings(schema: &Value, defs: Option<&Value>) -> bool {
                     .all(|kind| matches!(kind.as_str(), Some("array" | "null")))
         }
         _ => false,
-    };
-    listed
-        && array
-            .get("items")
+    }
+}
+
+fn is_strings(schema: &Value, defs: Option<&Value>) -> bool {
+    is_array(schema, defs)
+        && dereferenced(schema, defs)
+            .and_then(|array| array.get("items"))
             .is_some_and(|items| is_string(items, defs, 0))
+}
+
+fn has_enum_items(schema: &Value, defs: Option<&Value>) -> bool {
+    dereferenced(schema, defs)
+        .and_then(|array| array.get("items"))
+        .and_then(|items| dereferenced(items, defs))
+        .is_some_and(|items| items.get("enum").is_some())
+}
+
+fn drawn_pages<'a>(
+    descriptor: &'a Descriptor,
+    properties: &'a serde_json::Map<String, Value>,
+    attrs: &BTreeMap<&str, UiAttrs>,
+) -> Vec<Vec<&'a str>> {
+    let declared: Vec<Vec<&str>> = match descriptor.ui.as_ref().filter(|ui| !ui.pages.is_empty()) {
+        Some(ui) => ui
+            .pages
+            .iter()
+            .map(|page| page.fields.iter().map(String::as_str).collect())
+            .collect(),
+        None => vec![
+            properties
+                .keys()
+                .map(String::as_str)
+                .filter(|name| descriptor.key.as_deref() != Some(*name))
+                .collect(),
+        ],
+    };
+    let mut seen = BTreeSet::new();
+    declared
+        .into_iter()
+        .map(|mut page| {
+            page.retain(|name| seen.insert(*name));
+            page.sort_by_key(|name| {
+                attrs
+                    .get(name)
+                    .and_then(|attrs| attrs.order)
+                    .map_or(i64::MAX, i64::from)
+            });
+            page
+        })
+        .collect()
 }
 
 fn is_plain_name(name: &str) -> bool {
@@ -1852,6 +1917,7 @@ impl References<'_> {
             self.permission("access.permission", permission);
         }
         self.params(&descriptor.params);
+        self.beside(descriptor);
         self.help_sources(descriptor);
         if descriptor.kind == Kind::Get {
             self.result_attrs(&descriptor.result);
@@ -2113,6 +2179,11 @@ impl References<'_> {
                     self.matrix(field, property, defs, options_named);
                 }
                 Ok(Some(attrs))
+                    if attrs.control == Some(Control::Select) && is_array(property, defs) =>
+                {
+                    self.select_array(field, property, defs, options_named);
+                }
+                Ok(Some(attrs))
                     if attrs.control == Some(Control::Textarea)
                         && !is_string(property, defs, 0) =>
                 {
@@ -2143,6 +2214,78 @@ impl References<'_> {
             self.problems.push(FreezeProblem::CaptionWithoutCheckbox {
                 function: self.function.to_owned(),
                 field: field.to_owned(),
+            });
+        }
+    }
+
+    fn select_array(&mut self, field: &str, property: &Value, defs: Option<&Value>, options: bool) {
+        let problem = if !is_strings(property, defs) {
+            "its items are not strings"
+        } else if !options && !has_enum_items(property, defs) {
+            "it has neither x-keel.options nor an enum"
+        } else {
+            return;
+        };
+        self.problems.push(FreezeProblem::SelectArray {
+            function: self.function.to_owned(),
+            field: field.to_owned(),
+            problem,
+        });
+    }
+
+    fn beside(&mut self, descriptor: &Descriptor) {
+        let Some(properties) = descriptor
+            .params
+            .as_object()
+            .and_then(|schema| schema.get("properties"))
+            .and_then(Value::as_object)
+        else {
+            return;
+        };
+        let attrs: BTreeMap<&str, UiAttrs> = properties
+            .iter()
+            .filter_map(|(name, property)| {
+                let schema = Schema::try_from(property.clone()).ok()?;
+                let attrs = UiAttrs::of(&schema).ok().flatten()?;
+                Some((name.as_str(), attrs))
+            })
+            .collect();
+        let pages = drawn_pages(descriptor, properties, &attrs);
+        for (&field, own) in &attrs {
+            let Some(target) = own.beside.as_deref() else {
+                continue;
+            };
+            let named = attrs.get(target);
+            let checkbox = Some(Control::Checkbox);
+            let problem = if own.control != checkbox {
+                "it is not a checkbox itself"
+            } else if own.caption.is_none() {
+                "it has no x-ui.caption to be read by"
+            } else if target == field {
+                "that is the field itself"
+            } else if !properties.contains_key(target) {
+                "that is not a parameter"
+            } else if named.is_none_or(|named| named.control != checkbox) {
+                "that is not a checkbox"
+            } else if named.is_some_and(|named| named.beside.is_some()) {
+                "that one stands beside another field itself"
+            } else {
+                let places = pages.iter().find_map(|page| {
+                    let own = page.iter().position(|name| *name == field)?;
+                    let named = page.iter().position(|name| *name == target)?;
+                    Some((own, named))
+                });
+                match places {
+                    None => "the two are not on one page",
+                    Some((own, named)) if named > own => "that one is not declared before it",
+                    Some(_) => continue,
+                }
+            };
+            self.problems.push(FreezeProblem::Beside {
+                function: self.function.to_owned(),
+                field: field.to_owned(),
+                target: target.to_owned(),
+                problem,
             });
         }
     }
@@ -2642,6 +2785,23 @@ impl References<'_> {
     }
 
     fn column(&mut self, member: &str, column: &keel_types::Column) {
+        if column.kind == ColumnType::Tags {
+            for (declared, what) in [
+                (column.sortable, "sorting"),
+                (column.edit.is_some(), "editing"),
+                (column.total.is_some(), "total"),
+                (column.filter.is_some(), "filter"),
+            ] {
+                if declared {
+                    self.problems.push(FreezeProblem::TagsColumn {
+                        function: self.function.to_owned(),
+                        member: member.to_owned(),
+                        column: column.key.clone(),
+                        what,
+                    });
+                }
+            }
+        }
         if let Some(edit) = &column.edit {
             self.function(
                 &format!("{member} {} edit", column.key),
@@ -2782,7 +2942,7 @@ mod tests {
     use keel_sdk::runtime::{CallHandle, Invoker, UiError};
     use keel_sdk::ui::{Band, Chart, Report};
     use keel_sdk::{DescriptorPatch, Registrar};
-    use keel_types::{ChartType, ColumnType, Principal};
+    use keel_types::{ChartType, Principal};
     use schemars::json_schema;
 
     use super::*;
@@ -5709,6 +5869,159 @@ mod tests {
             .unwrap();
         assert_eq!(initialised.graph().ids(), ["keel", "base"]);
         assert!(format!("{initialised:?}").contains("base"));
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Rights {
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "boxed.read" })))]
+        read: bool,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "boxed.write", "beside": "read" })))]
+        write: bool,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "boxed.change", "beside": "read" })))]
+        change: bool,
+        #[schemars(extend("x-ui" = json!({ "beside": "read", "caption": "boxed.toggled" })))]
+        toggled: bool,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "beside": "read" })))]
+        unnamed: bool,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "boxed.astray", "beside": "nowhere" })))]
+        astray: bool,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "boxed.plain", "beside": "note" })))]
+        plain: bool,
+        note: String,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "boxed.chained", "beside": "write" })))]
+        chained: bool,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "boxed.early", "beside": "later" })))]
+        early: bool,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "boxed.later" })))]
+        later: bool,
+        #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "boxed.apart", "beside": "read" })))]
+        apart: bool,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    #[serde(rename_all = "lowercase")]
+    enum Flavour {
+        Sweet,
+        Sour,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Picked {
+        #[schemars(extend("x-keel" = json!({ "options": "boxed.item.options" }), "x-ui" = json!({ "control": "select" })))]
+        chosen: Vec<String>,
+        #[schemars(extend("x-ui" = json!({ "control": "select" })))]
+        flavours: Option<Vec<Flavour>>,
+        #[schemars(extend("x-ui" = json!({ "control": "select" })))]
+        loose: Vec<String>,
+        #[schemars(extend("x-keel" = json!({ "options": "boxed.item.options" }), "x-ui" = json!({ "control": "select" })))]
+        counted: Vec<i64>,
+    }
+
+    fn boxed_init(r: &mut Registrar) -> Result<()> {
+        let tags = |key: &str| Column::new(key, ColumnType::Tags);
+        r.function(options("boxed.item.options"))
+            .function(
+                function::<Rights, Nothing>("boxed.item.rights")
+                    .kind(Kind::Form)
+                    .level(Level::User)
+                    .unowned()
+                    .ui(Form::new("boxed.item.rights.title")
+                        .page(
+                            "main",
+                            [
+                                "read", "write", "change", "toggled", "unnamed", "astray", "plain",
+                                "note", "chained", "early", "later",
+                            ],
+                        )
+                        .page("more", ["apart"]))
+                    .handler(|_: Call<Rights>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Picked, Nothing>("boxed.item.pick")
+                    .kind(Kind::Form)
+                    .level(Level::User)
+                    .unowned()
+                    .ui(Form::new("boxed.item.pick.title"))
+                    .handler(|_: Call<Picked>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<ListQuery, Page<Item>>("boxed.item.list")
+                    .kind(Kind::List)
+                    .level(Level::User)
+                    .unowned()
+                    .ui(List::new("boxed.item.list.title")
+                        .column(tags("plain"))
+                        .column(tags("sorted").sortable())
+                        .column(tags("edited").edit("boxed.item.pick"))
+                        .column(tags("summed").total(Total::Count))
+                        .column(tags("filtered").filter_options(["a"])))
+                    .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
+            );
+        Ok(())
+    }
+
+    module!(BOXED, "boxed", [], boxed_init);
+
+    fn boxed_problems(marker: &str) -> Vec<String> {
+        problems(&[&BOXED], &[])
+            .into_iter()
+            .filter(|problem| problem.contains(marker) && !problem.contains("dictionary"))
+            .collect()
+    }
+
+    #[test]
+    fn a_checkbox_stands_beside_an_earlier_checkbox_of_its_page_that_stands_alone() {
+        for (field, target, problem) in [
+            ("toggled", "read", "it is not a checkbox itself"),
+            ("unnamed", "read", "it has no x-ui.caption to be read by"),
+            ("astray", "nowhere", "that is not a parameter"),
+            ("plain", "note", "that is not a checkbox"),
+            (
+                "chained",
+                "write",
+                "that one stands beside another field itself",
+            ),
+            ("early", "later", "that one is not declared before it"),
+            ("apart", "read", "the two are not on one page"),
+        ] {
+            let found: Vec<String> = boxed_problems(&format!("rights: field {field} names"));
+            assert_eq!(
+                found,
+                [format!(
+                    "function boxed.item.rights: field {field} names {target} in x-ui.beside, but {problem}"
+                )]
+            );
+        }
+        for field in ["read", "write", "change"] {
+            assert_eq!(
+                boxed_problems(&format!("rights: field {field} names")),
+                Vec::<String>::new()
+            );
+        }
+    }
+
+    #[test]
+    fn the_select_control_takes_an_array_of_strings_only_with_options_or_an_enum() {
+        assert_eq!(
+            boxed_problems("the select control on an array"),
+            [
+                "function boxed.item.pick: field loose has the select control on an array, but it has neither x-keel.options nor an enum",
+                "function boxed.item.pick: field counted has the select control on an array, but its items are not strings",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_column_of_tags_takes_no_sorting_editing_total_or_filter() {
+        assert_eq!(
+            boxed_problems("holds tags"),
+            [
+                "function boxed.item.list: column sorted holds tags, which take no sorting",
+                "function boxed.item.list: column edited holds tags, which take no editing",
+                "function boxed.item.list: column summed holds tags, which take no total",
+                "function boxed.item.list: column filtered holds tags, which take no filter",
+            ]
+        );
     }
 }
 

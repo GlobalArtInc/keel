@@ -635,6 +635,13 @@
       },
       "title": "Title",
       "type": "Type",
+      "unit": {
+        "b": "B",
+        "gib": "GiB",
+        "kib": "KiB",
+        "mib": "MiB",
+        "tib": "TiB"
+      },
       "updatedAt": "Updated",
       "value": {
         "false": "No",

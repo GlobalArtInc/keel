@@ -23,6 +23,7 @@ import type {
 } from '@globalart/phoenix-ui';
 import type { Row } from './action/runner';
 import { FALSE_KEY, TRUE_KEY } from './messages';
+import { bytesText, widestBytes } from './list/bytes';
 import { TAG_MIN_WIDTH, TAG_PADDING } from './list/tag';
 
 export const COLUMN_TYPES: Readonly<Record<ColumnType, PhxColumnType>> = {
@@ -35,6 +36,8 @@ export const COLUMN_TYPES: Readonly<Record<ColumnType, PhxColumnType>> = {
   datetime: 'date',
   boolean: 'icon',
   tag: 'text',
+  bytes: 'number',
+  tags: 'chips',
 };
 
 export const TONES: Readonly<Record<Tone, PhxTableStatus>> = {
@@ -68,6 +71,8 @@ const STATUS_MARK_WIDTH = 16;
 const STATUS_DEFAULT_LENGTH = 12;
 const NUMBER_LENGTH = 8;
 const ICON_WIDTH = 16;
+const CHIP_PADDING = 18;
+const CHIP_GAP = 4;
 const TOGGLE_WIDTH = 36;
 const SAMPLE_MONTHS = 12;
 const CYRILLIC = /\p{Script=Cyrillic}/u;
@@ -114,6 +119,7 @@ export interface ColumnScope {
   label?(func: string, value: string): string | null;
   needs?: Readonly<Record<string, number>>;
   dense?: boolean;
+  narrow?: boolean;
 }
 
 export interface ColumnTotal {
@@ -191,6 +197,12 @@ export function toColumn(
     case 'tag':
       mapped.value = (row) => shownOf(row[column.key]);
       break;
+    case 'tags':
+      if (joinsTags(scope)) {
+        mapped.type = 'text';
+        mapped.value = (row) => compactOf(row[column.key]);
+      }
+      break;
     default:
       break;
   }
@@ -228,7 +240,8 @@ export function sizingOf(descriptor: Descriptor, column: Column, scope: ColumnSc
   }
   switch (column.type) {
     case 'text':
-    case 'link': {
+    case 'link':
+    case 'tags': {
       return sharedOf(Math.ceil(Math.max(TEXT_MIN_WIDTH, label)), scope.needs?.[column.key]);
     }
     default: {
@@ -251,17 +264,39 @@ export function needsOf(
   const prefix = entityPrefix(descriptor.name);
   const needs: Record<string, number> = {};
   for (const column of descriptor.ui?.columns ?? []) {
-    if (column.type !== 'text' && column.type !== 'link') {
+    if (column.type !== 'text' && column.type !== 'link' && column.type !== 'tags') {
       continue;
     }
-    const value = textValueOf(column, prefix, scope.messages, scope.label?.bind(scope));
+    const value =
+      column.type === 'tags'
+        ? (row: Row) => compactOf(row[column.key])
+        : textValueOf(column, prefix, scope.messages, scope.label?.bind(scope));
     let longest = 0;
     for (const row of rows) {
-      longest = Math.max(longest, textWidthOf(shownOf(value?.(row))));
+      const width =
+        column.type === 'tags' && !joinsTags(scope)
+          ? chipsWidthOf(row[column.key])
+          : textWidthOf(shownOf(value?.(row)));
+      longest = Math.max(longest, width);
     }
     needs[column.key] = Math.ceil(longest + CELL_PADDING);
   }
   return needs;
+}
+
+function joinsTags(scope: Pick<ColumnScope, 'dense' | 'narrow'>): boolean {
+  return scope.dense === true || scope.narrow === true;
+}
+
+function chipsWidthOf(value: unknown): number {
+  if (!Array.isArray(value) || value.length === 0) {
+    return 0;
+  }
+  let width = CHIP_GAP * (value.length - 1);
+  for (const item of value) {
+    width += textWidthOf(shownOf(item)) + CHIP_PADDING;
+  }
+  return width;
 }
 
 function shownOf(value: unknown): string {
@@ -295,8 +330,11 @@ function contentWidthOf(descriptor: Descriptor, column: Column, scope: ColumnSco
     }
     case 'tag':
       return tagWidthOf(column) + editing;
+    case 'bytes':
+      return bytesWidthOf(scope) + editing;
     case 'text':
     case 'link':
+    case 'tags':
       return TEXT_MIN_WIDTH;
   }
 }
@@ -314,6 +352,12 @@ function tagWidthOf(column: Column): number {
     longest = Math.max(longest, textWidthOf(value));
   }
   return Math.max(TAG_MIN_WIDTH, Math.ceil(longest) + TAG_PADDING) + CELL_PADDING;
+}
+
+function bytesWidthOf(scope: Pick<ColumnScope, 'messages' | 'locale'>): number {
+  return (
+    Math.max(...widestBytes().map((value) => textWidthOf(bytesText(value, scope)))) + CELL_PADDING
+  );
 }
 
 function sampleWidthOf(locale: string, format: Intl.DateTimeFormatOptions): number {
@@ -589,7 +633,10 @@ export function totalsOf(
     found.push({
       key: column.key,
       label: columnLabel(descriptor, column.key, scope.messages),
-      value: formatTotal(totals[column.key], scope.locale),
+      value:
+        column.type === 'bytes' && column.total !== 'count'
+          ? bytesText(totals[column.key], scope)
+          : formatTotal(totals[column.key], scope.locale),
     });
   }
   return found;

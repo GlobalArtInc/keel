@@ -87,6 +87,7 @@ impl ListSource for MessageSource {
             totals: page.totals,
             heading: page.heading,
             notes: page.notes,
+            footer: page.footer,
         })
     }
 }
@@ -202,6 +203,7 @@ impl ListSource for ProblemSource {
             totals: page.totals,
             heading: page.heading,
             notes: page.notes,
+            footer: page.footer,
         })
     }
 }

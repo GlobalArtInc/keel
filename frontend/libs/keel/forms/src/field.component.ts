@@ -5,6 +5,7 @@ import {
   DestroyRef,
   ElementRef,
   afterNextRender,
+  booleanAttribute,
   computed,
   effect,
   forwardRef,
@@ -142,268 +143,331 @@ const UNLIMITED_KEY = 'phx.unlimited';
     KeelMatrixComponent,
   ],
   template: `
-    <phx-form-row [label]="label()" [required]="required()">
-      <div class="cell" [class.cell_help]="!!help()">
-        <div class="cell__control">
-          @switch (component()) {
-            @case ('phx-input') {
-              <phx-input
-                [formControl]="control()"
-                [type]="inputType()"
-                [placeholder]="placeholder()"
-                [required]="required()"
-                [error]="error()"
-                width="full"
-              />
-            }
-            @case ('phx-textarea') {
-              <phx-input
-                class="textarea"
-                multiline
-                [rows]="3"
-                [formControl]="control()"
-                [placeholder]="placeholder()"
-                [required]="required()"
-                [error]="error()"
-                width="full"
-              />
-            }
-            @case ('phx-password') {
-              <phx-password
-                [formControl]="control()"
-                [showGenerate]="generate()"
-                [placeholder]="placeholder()"
-                [required]="required()"
-                [error]="error()"
-                width="full"
-              />
-            }
-            @case ('phx-select') {
-              @if (upload(); as upload) {
-                <div class="select-row">
-                  <ng-container [ngTemplateOutlet]="selectControl" />
-                  <div class="upload">
-                    <input
-                      #picker
-                      class="upload__input"
-                      type="file"
-                      tabindex="-1"
-                      aria-hidden="true"
-                      [attr.accept]="upload.accept()"
-                      (change)="pick($event)"
-                    />
-                    <button
-                      phxButton
-                      type="button"
-                      [icon]="upload.busy() ? null : 'upload'"
-                      class="upload__button"
-                      [class.upload__button_held]="upload.busy() || !upload.ready()"
-                      [disabled]="disabled()"
-                      [attr.aria-disabled]="upload.busy() || !upload.ready() ? 'true' : null"
-                      [attr.aria-busy]="upload.busy() ? 'true' : null"
-                      (click)="open(picker)"
-                    >
-                      {{ uploadLabel() }}
-                      @if (upload.busy()) {
-                        <phx-loader [size]="16" />
-                      }
-                    </button>
-                  </div>
-                  <span class="upload__status" role="status" aria-live="polite">{{
-                    uploadStatus()
-                  }}</span>
+    @if (inline()) {
+      <div class="own" [attr.data-control]="field().name">
+        <phx-checkbox
+          [formControl]="control()"
+          [label]="caption()"
+          [required]="required()"
+          [invalid]="invalid()"
+        />
+      </div>
+      @if (error(); as error) {
+        <phx-field-error class="under" [text]="error" />
+      }
+      @if (help(); as help) {
+        <p class="help under" [id]="helpId">{{ help }}</p>
+      }
+    } @else {
+      <phx-form-row [label]="label()" [required]="required()">
+        <div class="cell" [class.cell_help]="!!help() && !row()">
+          <div
+            class="cell__control"
+            [class.cell__control_row]="row()"
+            [attr.data-control]="row() ? null : field().name"
+          >
+            @if (row()) {
+              @if (field().visible()) {
+                <div class="own" [attr.data-control]="field().name">
+                  <phx-checkbox
+                    [formControl]="control()"
+                    [label]="caption()"
+                    [required]="required()"
+                    [invalid]="invalid()"
+                  />
                 </div>
-              } @else {
-                <ng-container [ngTemplateOutlet]="selectControl" />
+                @if (error(); as error) {
+                  <phx-field-error class="under" [text]="error" />
+                }
+                @if (help(); as help) {
+                  <p class="help under" [id]="helpId">{{ help }}</p>
+                }
               }
-              <ng-template #selectControl>
-                <phx-select
+              @for (member of beside(); track member.name) {
+                @if (member.visible()) {
+                  <keel-field inline [field]="member" />
+                }
+              }
+            }
+            @switch (row() ? null : component()) {
+              @case ('phx-input') {
+                <phx-input
                   [formControl]="control()"
-                  [options]="choices()"
-                  [remote]="remote() !== null"
-                  [loading]="loading()"
-                  [more]="more()"
-                  (searchChange)="search($event)"
-                  (loadMore)="loadMore()"
+                  [type]="inputType()"
                   [placeholder]="placeholder()"
                   [required]="required()"
                   [error]="error()"
                   width="full"
                 />
-              </ng-template>
-            }
-            @case ('phx-toggle') {
-              <phx-toggle [formControl]="control()" [required]="required()" [invalid]="invalid()" />
-            }
-            @case ('phx-checkbox') {
-              <phx-checkbox
-                [formControl]="control()"
-                [label]="caption()"
-                [required]="required()"
-                [invalid]="invalid()"
-              />
-            }
-            @case ('phx-switcher') {
-              <phx-switcher
-                [formControl]="control()"
-                [options]="switcherOptions()"
-                [required]="required()"
-                [invalid]="invalid()"
-              />
-            }
-            @case ('phx-slider') {
-              <phx-slider
-                [formControl]="control()"
-                [min]="min() ?? 0"
-                [max]="max() ?? 100"
-                [step]="step()"
-                [unlimited]="unlimited()"
-                [unlimitedValue]="null"
-                [required]="required()"
-                [invalid]="invalid()"
-                width="full"
-              />
-              <phx-number-field
-                [formControl]="mirror"
-                [min]="min()"
-                [max]="max()"
-                [step]="step()"
-                [unlimited]="unlimited()"
-                [required]="required()"
-                [invalid]="invalid()"
-              />
-            }
-            @case ('phx-number-field') {
-              <phx-number-field
-                [formControl]="control()"
-                [min]="min()"
-                [max]="max()"
-                [step]="step()"
-                [unlimited]="unlimited()"
-                [placeholder]="placeholder()"
-                [required]="required()"
-                [error]="error()"
-              />
-            }
-            @case ('phx-date-field') {
-              <phx-date-field
-                [value]="date()"
-                (change)="setDate($event)"
-                [placeholder]="placeholder()"
-                [disabled]="disabled()"
-                [required]="required()"
-                [error]="error()"
-              />
-            }
-            @case ('phx-datetime-field') {
-              <phx-datetime-field
-                [value]="datetime()"
-                (change)="setDatetime($event)"
-                [placeholder]="placeholder()"
-                [disabled]="disabled()"
-                [required]="required()"
-                [error]="error()"
-                [clearable]="!required()"
-              />
-            }
-            @case ('phx-time-field') {
-              <phx-time-field
-                [formControl]="control()"
-                [placeholder]="placeholder()"
-                [required]="required()"
-                [error]="error()"
-              />
-            }
-            @case ('phx-file-field') {
-              <phx-file-field
-                [formControl]="control()"
-                [label]="label()"
-                [accept]="accept()"
-                [maxSize]="maxSize()"
-                [required]="required()"
-                [error]="error()"
-                width="full"
-              />
-            }
-            @case ('phx-list-field') {
-              <phx-list-field
-                [formControl]="control()"
-                [columns]="columns()"
-                [required]="required()"
-                [error]="error()"
-                width="full"
-              />
-            }
-            @case ('phx-code-editor') {
-              @defer (on immediate) {
-                <phx-code-editor
+              }
+              @case ('phx-textarea') {
+                <phx-input
+                  class="textarea"
+                  multiline
+                  [rows]="3"
+                  [formControl]="control()"
+                  [placeholder]="placeholder()"
+                  [required]="required()"
+                  [error]="error()"
+                  width="full"
+                />
+              }
+              @case ('phx-password') {
+                <phx-password
+                  [formControl]="control()"
+                  [showGenerate]="generate()"
+                  [placeholder]="placeholder()"
+                  [required]="required()"
+                  [error]="error()"
+                  width="full"
+                />
+              }
+              @case ('phx-select') {
+                @if (upload(); as upload) {
+                  <div class="select-row">
+                    <ng-container [ngTemplateOutlet]="selectControl" />
+                    <div class="upload">
+                      <input
+                        #picker
+                        class="upload__input"
+                        type="file"
+                        tabindex="-1"
+                        aria-hidden="true"
+                        [attr.accept]="upload.accept()"
+                        (change)="pick($event)"
+                      />
+                      <button
+                        phxButton
+                        type="button"
+                        [icon]="upload.busy() ? null : 'upload'"
+                        class="upload__button"
+                        [class.upload__button_held]="upload.busy() || !upload.ready()"
+                        [disabled]="disabled()"
+                        [attr.aria-disabled]="upload.busy() || !upload.ready() ? 'true' : null"
+                        [attr.aria-busy]="upload.busy() ? 'true' : null"
+                        (click)="open(picker)"
+                      >
+                        {{ uploadLabel() }}
+                        @if (upload.busy()) {
+                          <phx-loader [size]="16" />
+                        }
+                      </button>
+                    </div>
+                    <span class="upload__status" role="status" aria-live="polite">{{
+                      uploadStatus()
+                    }}</span>
+                  </div>
+                } @else {
+                  <ng-container [ngTemplateOutlet]="selectControl" />
+                }
+                <ng-template #selectControl>
+                  <phx-select
+                    [formControl]="control()"
+                    [options]="choices()"
+                    [multiple]="multiple()"
+                    [display]="multiple() ? 'chips' : 'summary'"
+                    [remote]="remote() !== null"
+                    [loading]="loading()"
+                    [more]="more()"
+                    (searchChange)="search($event)"
+                    (loadMore)="loadMore()"
+                    [placeholder]="placeholder()"
+                    [required]="required()"
+                    [error]="error()"
+                    width="full"
+                  />
+                </ng-template>
+              }
+              @case ('phx-toggle') {
+                <phx-toggle
+                  [formControl]="control()"
+                  [required]="required()"
+                  [invalid]="invalid()"
+                />
+              }
+              @case ('phx-checkbox') {
+                <phx-checkbox
+                  [formControl]="control()"
+                  [label]="caption()"
+                  [required]="required()"
+                  [invalid]="invalid()"
+                />
+              }
+              @case ('phx-switcher') {
+                <phx-switcher
+                  [formControl]="control()"
+                  [options]="switcherOptions()"
+                  [required]="required()"
+                  [invalid]="invalid()"
+                />
+              }
+              @case ('phx-slider') {
+                <phx-slider
+                  [formControl]="control()"
+                  [min]="min() ?? 0"
+                  [max]="max() ?? 100"
+                  [step]="step()"
+                  [unlimited]="unlimited()"
+                  [unlimitedValue]="null"
+                  [required]="required()"
+                  [invalid]="invalid()"
+                  width="full"
+                />
+                <phx-number-field
+                  [formControl]="mirror"
+                  [min]="min()"
+                  [max]="max()"
+                  [step]="step()"
+                  [unlimited]="unlimited()"
+                  [required]="required()"
+                  [invalid]="invalid()"
+                />
+              }
+              @case ('phx-number-field') {
+                <phx-number-field
+                  [formControl]="control()"
+                  [min]="min()"
+                  [max]="max()"
+                  [step]="step()"
+                  [unlimited]="unlimited()"
+                  [placeholder]="placeholder()"
+                  [required]="required()"
+                  [error]="error()"
+                />
+              }
+              @case ('phx-date-field') {
+                <phx-date-field
+                  [value]="date()"
+                  (change)="setDate($event)"
+                  [placeholder]="placeholder()"
+                  [disabled]="disabled()"
+                  [required]="required()"
+                  [error]="error()"
+                />
+              }
+              @case ('phx-datetime-field') {
+                <phx-datetime-field
+                  [value]="datetime()"
+                  (change)="setDatetime($event)"
+                  [placeholder]="placeholder()"
+                  [disabled]="disabled()"
+                  [required]="required()"
+                  [error]="error()"
+                  [clearable]="!required()"
+                />
+              }
+              @case ('phx-time-field') {
+                <phx-time-field
                   [formControl]="control()"
                   [placeholder]="placeholder()"
                   [required]="required()"
                   [error]="error()"
                 />
               }
-            }
-            @case ('phx-tags-field') {
-              <phx-tags-field
-                [formControl]="control()"
-                [placeholder]="placeholder()"
-                [required]="required()"
-                [error]="error()"
-                width="full"
-              />
-            }
-            @case ('phx-key-value-field') {
-              <phx-key-value-field
-                [formControl]="control()"
-                [keyPattern]="keyPattern()"
-                [required]="required()"
-                [error]="error()"
-                width="full"
-              />
-            }
-            @case ('phx-transfer-list') {
-              <phx-transfer-list
-                [formControl]="control()"
-                [items]="transferItems()"
-                [loading]="loading()"
-                [required]="required()"
-                [error]="error()"
-                width="full"
-              />
-            }
-            @case ('keel-matrix') {
-              @defer (on immediate) {
-                <keel-matrix
-                  [shape]="matrixShape()"
-                  [columns]="matrixColumns()"
-                  [choices]="matrixChoices()"
-                  [value]="state().value"
-                  [title]="matrixTitle()"
-                  [errors]="matrixErrors()"
-                  [disabled]="disabled()"
-                  [loading]="loading()"
+              @case ('phx-file-field') {
+                <phx-file-field
+                  [formControl]="control()"
+                  [label]="label()"
+                  [accept]="accept()"
+                  [maxSize]="maxSize()"
+                  [required]="required()"
                   [error]="error()"
-                  (valueChange)="setValue($event)"
+                  width="full"
                 />
               }
+              @case ('phx-list-field') {
+                <phx-list-field
+                  [formControl]="control()"
+                  [columns]="columns()"
+                  [required]="required()"
+                  [error]="error()"
+                  width="full"
+                />
+              }
+              @case ('phx-code-editor') {
+                @defer (on immediate) {
+                  <phx-code-editor
+                    [formControl]="control()"
+                    [placeholder]="placeholder()"
+                    [required]="required()"
+                    [error]="error()"
+                  />
+                }
+              }
+              @case ('phx-tags-field') {
+                <phx-tags-field
+                  [formControl]="control()"
+                  [placeholder]="placeholder()"
+                  [required]="required()"
+                  [error]="error()"
+                  width="full"
+                />
+              }
+              @case ('phx-key-value-field') {
+                <phx-key-value-field
+                  [formControl]="control()"
+                  [keyPattern]="keyPattern()"
+                  [required]="required()"
+                  [error]="error()"
+                  width="full"
+                />
+              }
+              @case ('phx-transfer-list') {
+                <phx-transfer-list
+                  [formControl]="control()"
+                  [items]="transferItems()"
+                  [loading]="loading()"
+                  [required]="required()"
+                  [error]="error()"
+                  width="full"
+                />
+              }
+              @case ('keel-matrix') {
+                @defer (on immediate) {
+                  <keel-matrix
+                    [shape]="matrixShape()"
+                    [columns]="matrixColumns()"
+                    [choices]="matrixChoices()"
+                    [value]="state().value"
+                    [title]="matrixTitle()"
+                    [errors]="matrixErrors()"
+                    [disabled]="disabled()"
+                    [loading]="loading()"
+                    [error]="error()"
+                    (valueChange)="setValue($event)"
+                  />
+                }
+              }
             }
-          }
-          @if (bare()) {
-            @if (error(); as error) {
-              <phx-field-error [text]="error" />
+            @if (bare() && !row()) {
+              @if (error(); as error) {
+                <phx-field-error [text]="error" />
+              }
+            }
+          </div>
+          @if (!row()) {
+            @if (help(); as help) {
+              <p class="help" [id]="helpId">{{ help }}</p>
             }
           }
         </div>
-        @if (help(); as help) {
-          <p class="help" [id]="helpId">{{ help }}</p>
-        }
-      </div>
-    </phx-form-row>
+      </phx-form-row>
+    }
   `,
   styles: `
     :host {
       display: block;
+    }
+    :host(.inline) {
+      display: contents;
+    }
+    .own {
+      min-width: 0;
+      max-width: 100%;
+    }
+    .under {
+      order: 1;
+      flex-basis: 100%;
     }
     .select-row {
       display: grid;
@@ -465,6 +529,13 @@ const UNLIMITED_KEY = 'phx.unlimited';
       justify-content: center;
       min-height: var(--phx-control-height);
     }
+    :host(.checkbox) .cell__control_row {
+      flex-flow: row wrap;
+      place-content: flex-start;
+      align-items: center;
+      column-gap: 24px;
+      padding-block: calc((var(--phx-control-height) - 20px) / 2);
+    }
     :host ::ng-deep .field.field_disabled {
       background-color: var(--phx-tonal);
     }
@@ -503,11 +574,15 @@ const UNLIMITED_KEY = 'phx.unlimited';
       .help {
         padding-top: calc((var(--phx-control-height) - 18px) / 2);
       }
+      .help.under {
+        padding-top: 0;
+      }
     }
   `,
   host: {
     '[class.narrow]': 'narrow()',
     '[class.checkbox]': "component() === 'phx-checkbox'",
+    '[class.inline]': 'inline()',
     '[attr.data-field]': 'field().name',
   },
   providers: [
@@ -521,6 +596,8 @@ const UNLIMITED_KEY = 'phx.unlimited';
 })
 export class KeelFieldComponent {
   readonly field = input.required<FormField>();
+  readonly beside = input<readonly FormField[]>([]);
+  readonly inline = input(false, { transform: booleanAttribute });
 
   protected readonly mirror = new FormControl<number | null>(null);
 
@@ -547,7 +624,10 @@ export class KeelFieldComponent {
   protected readonly component = computed(() => this.mapping().component);
   readonly narrow = computed(() => !WIDE_COMPONENTS.includes(this.component()));
   protected readonly required = computed(() => this.field().required());
-  protected readonly label = computed(() => this.i18n.t(this.field().labelKey));
+  protected readonly row = computed(() => this.beside().length > 0);
+  protected readonly label = computed(() =>
+    this.field().ui.beside ? '' : this.i18n.t(this.field().labelKey),
+  );
   protected readonly help = computed(() => {
     const check = this.field().checkHintKey();
     if (check !== null && this.i18n.has(check)) {
@@ -558,6 +638,9 @@ export class KeelFieldComponent {
   protected readonly placeholder = computed(() => this.translate(this.field().placeholderKey));
   protected readonly caption = computed(
     () => this.translate(this.field().ui.caption ?? null) ?? this.label(),
+  );
+  protected readonly multiple = computed(
+    () => member(this.mapping(), 'phx-select')?.multiple === true,
   );
   protected readonly state = computed<ControlState>(() => {
     this.version();
@@ -612,7 +695,10 @@ export class KeelFieldComponent {
     () => member(this.mapping(), 'phx-password')?.generate ?? false,
   );
   protected readonly remote = computed(() => member(this.mapping(), 'phx-select')?.remote ?? null);
-  protected readonly choices = computed<PhxSelectOption<string>[]>(() => {
+  protected readonly choices = computed<PhxSelectOption<string>[]>(() =>
+    this.multiple() ? withSelected(this.listed(), this.state().value) : this.listed(),
+  );
+  private readonly listed = computed<PhxSelectOption<string>[]>(() => {
     const served = this.field().choices();
     if (served !== null) {
       return served.map(toSelectOption);
@@ -814,8 +900,11 @@ export class KeelFieldComponent {
   }
 
   private describe(): void {
-    const root = this.element.nativeElement.querySelector('.cell__control');
-    const target = root === null ? null : describedTarget(root);
+    const name = this.field().name;
+    const root = Array.from(
+      this.element.nativeElement.querySelectorAll<HTMLElement>('[data-control]'),
+    ).find((element) => element.dataset['control'] === name);
+    const target = root === undefined ? null : describedTarget(root);
     if (target === null) {
       return;
     }
@@ -869,6 +958,17 @@ function describedTarget(root: Element): Element | null {
       (element) => element.closest('[aria-hidden="true"]') === null,
     ) ?? null
   );
+}
+
+function withSelected(
+  listed: PhxSelectOption<string>[],
+  value: unknown,
+): PhxSelectOption<string>[] {
+  const known = new Set(listed.map((option) => option.value));
+  const unknown = (Array.isArray(value) ? value : []).filter(
+    (entry): entry is string => typeof entry === 'string' && !known.has(entry),
+  );
+  return [...listed, ...unknown.map((entry) => ({ value: entry, label: entry }))];
 }
 
 function toTransferItem(choice: Choice): PhxTransferItem {

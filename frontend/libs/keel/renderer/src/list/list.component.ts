@@ -139,6 +139,7 @@ import {
   toolbarActionsOf,
   type RowScope,
 } from './actions';
+import { bytesText } from './bytes';
 import { chipsOf, type ChipOptions } from './chips';
 import { NO_COUNTS, countsOf } from './counts';
 import { withDot } from './dot';
@@ -455,6 +456,11 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
               }
             </ng-template>
           }
+          @for (key of bytesKeys(); track key) {
+            <ng-template [phxTableCell]="key" let-value>
+              <span class="bytes" [attr.title]="value">{{ bytesOf(value) }}</span>
+            </ng-template>
+          }
           @for (toggle of readonlyToggles(); track toggle.key) {
             <ng-template [phxTableCell]="toggle.key" let-value>
               <phx-toggle [checked]="!!value" disabled [ariaLabel]="toggle.label" />
@@ -465,6 +471,9 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
               <span class="total" [attr.data-total]="total.key"
                 >{{ total.label }}: {{ total.value }}</span
               >
+            }
+            @if (footerLine(); as line) {
+              <span class="footer-line">{{ line }}</span>
             }
           </span>
         </phx-data-table>
@@ -626,6 +635,20 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     .totals {
       display: contents;
     }
+    .bytes {
+      overflow: hidden;
+      font: var(--phx-text-14);
+      font-variant-numeric: tabular-nums;
+      color: var(--phx-ink);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .footer-line {
+      min-width: 0;
+      font: var(--phx-text-14);
+      color: var(--phx-ink-muted);
+      overflow-wrap: anywhere;
+    }
     .wrapped {
       display: -webkit-box;
       min-width: 0;
@@ -726,6 +749,7 @@ export class KeelListComponent {
   readonly noteLines = computed(() => this.fetch().notes());
   readonly emptyNotes = computed(() => this.fetch().total() === 0 && this.noteLines().length > 0);
   readonly emptyText = computed(() => (this.emptyNotes() ? this.noteLines().join('\n') : null));
+  readonly footerLine = computed(() => (this.fetch().total() === 0 ? null : this.fetch().footer()));
   readonly scope = computed(() => scopeOf(this.params()));
   readonly search = computed(() => searchOf(this.params()));
   readonly tableSearch = linkedSignal(() => this.search());
@@ -841,6 +865,7 @@ export class KeelListComponent {
       choices: (func) => remotes.get(func)?.choices() ?? null,
       label: (func, value) => answers.get(func)?.get(value) ?? null,
       dense: this.compact() !== null,
+      narrow: this.narrow(),
     };
   });
   readonly needs = computed(
@@ -878,6 +903,11 @@ export class KeelListComponent {
   readonly tagKeys = computed(() =>
     (this.descriptor().ui?.columns ?? [])
       .filter((column) => column.type === 'tag')
+      .map((column) => column.key),
+  );
+  readonly bytesKeys = computed(() =>
+    (this.descriptor().ui?.columns ?? [])
+      .filter((column) => column.type === 'bytes')
       .map((column) => column.key),
   );
   readonly linkedKeys = computed(() =>
@@ -1167,6 +1197,10 @@ export class KeelListComponent {
       };
       untracked(() => this.keepState(state));
     });
+  }
+
+  protected bytesOf(value: unknown): string {
+    return bytesText(value, { messages: this.i18n.messages(), locale: this.dates.locale() });
   }
 
   protected formatLabel(format: ExportFormat): string {

@@ -13,6 +13,7 @@ import {
 import type { PhxChartSeries, PhxChartType } from '@globalart/phoenix-ui';
 import type { Row } from '../action/runner';
 import { DAY_FORMAT, MOMENT_FORMAT, type ColumnTotal } from '../columns';
+import { bytesText } from '../list/bytes';
 
 export interface ReportAnswer {
   bands: Readonly<Record<string, readonly Row[]>>;
@@ -86,7 +87,10 @@ export function bandTotals(
     totals.push({
       key: column.key,
       label: lookup(format.messages, key) ?? key,
-      value: formatNumber(aggregate(column.total, values, rows.length), format.locale),
+      value:
+        column.type === 'bytes' && column.total !== 'count'
+          ? bytesText(aggregate(column.total, values, rows.length), format)
+          : formatNumber(aggregate(column.total, values, rows.length), format.locale),
     });
   }
   return totals;

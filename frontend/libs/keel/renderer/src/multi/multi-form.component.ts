@@ -217,7 +217,7 @@ export class KeelMultiFormComponent {
   }
 
   protected labelOf(field: FormField): string {
-    return this.i18n.t(field.labelKey);
+    return this.i18n.t(field.ui.beside ? (field.ui.caption ?? field.labelKey) : field.labelKey);
   }
 
   toggle(field: FormField, on: boolean): void {

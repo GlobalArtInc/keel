@@ -90,6 +90,8 @@ pub struct Page<T> {
     pub heading: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer: Option<String>,
 }
 
 impl<T> Page<T> {
@@ -100,6 +102,7 @@ impl<T> Page<T> {
             totals: None,
             heading: None,
             notes: Vec::new(),
+            footer: None,
         }
     }
 
@@ -114,6 +117,11 @@ impl<T> Page<T> {
         S: Into<String>,
     {
         self.notes = notes.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn footer(mut self, footer: impl Into<String>) -> Self {
+        self.footer = Some(footer.into());
         self
     }
 }
@@ -211,5 +219,15 @@ mod tests {
             serde_json::from_value(json!({ "data": [], "total": 0, "totals": null })).unwrap();
         assert_eq!(old.heading, None);
         assert!(old.notes.is_empty());
+    }
+
+    #[test]
+    fn a_page_names_its_footer_only_when_it_has_one() {
+        let page = Page::new(Vec::<Value>::new(), 0).footer("Sizes as of 11:00");
+        let wire = serde_json::to_value(&page).unwrap();
+        assert_eq!(wire["footer"], json!("Sizes as of 11:00"));
+        assert_eq!(serde_json::from_value::<Page<Value>>(wire).unwrap(), page);
+        let bare = serde_json::to_value(Page::new(Vec::<Value>::new(), 0)).unwrap();
+        assert!(bare.get("footer").is_none());
     }
 }

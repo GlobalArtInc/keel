@@ -1,6 +1,6 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { KeelFieldComponent } from './field.component';
-import type { FormPage } from './model';
+import type { FormField, FormPage } from './model';
 import { KeelNoteComponent } from './note.component';
 
 @Component({
@@ -12,9 +12,9 @@ import { KeelNoteComponent } from './note.component';
         <keel-note [note]="first.note" />
       }
     }
-    @for (field of page().fields; track field.name) {
-      @if (field.visible()) {
-        <keel-field [field]="field" />
+    @for (row of rows(); track row.field.name) {
+      @if (shown(row)) {
+        <keel-field [field]="row.field" [beside]="row.beside" />
       }
     }
     @for (later of page().notesAfter; track $index) {
@@ -39,4 +39,28 @@ import { KeelNoteComponent } from './note.component';
 })
 export class KeelPageComponent {
   readonly page = input.required<FormPage>();
+
+  protected readonly rows = computed(() => rowsOf(this.page().fields));
+
+  protected shown(row: FieldRow): boolean {
+    return row.field.visible() || row.beside.some((field) => field.visible());
+  }
+}
+
+interface FieldRow {
+  field: FormField;
+  beside: FormField[];
+}
+
+function rowsOf(fields: readonly FormField[]): FieldRow[] {
+  const rows = new Map<string, FieldRow>();
+  for (const field of fields) {
+    const host = field.ui.beside ? rows.get(field.ui.beside) : undefined;
+    if (host === undefined) {
+      rows.set(field.name, { field, beside: [] });
+    } else {
+      host.beside.push(field);
+    }
+  }
+  return [...rows.values()];
 }

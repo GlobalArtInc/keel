@@ -391,6 +391,9 @@ export class KeelCompactTableComponent {
   }
 
   protected titleOf(column: CompactColumn, row: Row): string {
+    if (column.title !== undefined) {
+      return column.title(row);
+    }
     const date =
       column.kind === 'moment' || column.kind === 'relative' ? dateOf(column.read(row)) : null;
     return date === null ? this.textOf(column, row) : formatOf(column, column.full, date);

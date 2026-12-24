@@ -171,6 +171,7 @@ impl ListSource for Rows {
             totals: page.totals,
             heading: page.heading,
             notes: page.notes,
+            footer: page.footer,
         })
     }
 }

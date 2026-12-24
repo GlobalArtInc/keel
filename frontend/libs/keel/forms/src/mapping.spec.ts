@@ -318,3 +318,28 @@ describe('mapControl', () => {
     ).toEqual({ component: 'phx-input', type: 'text', preset: 'domain' });
   });
 });
+
+describe('mapControl of several values', () => {
+  const owners = { type: 'array', items: { type: 'string' }, 'x-keel': { options: 'demo.owners' } };
+
+  it('keeps the transfer list the default of an array with an options source', () => {
+    expect(mappingOf(owners).component).toBe('phx-transfer-list');
+  });
+
+  it('turns the select control of an array into a multiple choice', () => {
+    expect(mappingOf({ ...owners, 'x-ui': { control: 'select' } })).toEqual({
+      component: 'phx-select',
+      choices: [],
+      remote: 'demo.owners',
+      multiple: true,
+      preset: null,
+    });
+    expect(
+      mappingOf({
+        type: 'array',
+        items: { type: 'string', enum: ['dns', 'mail'] },
+        'x-ui': { control: 'select' },
+      }),
+    ).toMatchObject({ choices: ['dns', 'mail'], multiple: true });
+  });
+});

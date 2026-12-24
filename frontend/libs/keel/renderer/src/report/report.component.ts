@@ -24,6 +24,7 @@ import {
   PhxLoaderComponent,
   PhxPageHeaderComponent,
   PhxPanelComponent,
+  PhxTableCellDirective,
   type PhxChartType,
   type PhxColumn,
 } from '@globalart/phoenix-ui';
@@ -40,6 +41,7 @@ import {
 import type { Row } from '../action/runner';
 import { toColumn, usableZone, type ColumnTotal } from '../columns';
 import { EXPORT_FUNCTION } from '../list/actions';
+import { bytesText } from '../list/bytes';
 import { KeelExports, formatKeyOf } from '../list/export';
 import { APPLY_KEY, EXPORT_KEY, REPORT_EMPTY_KEY, RETRY_KEY, describeError } from '../messages';
 import {
@@ -69,6 +71,7 @@ interface BandView {
   rows: Row[];
   key: (row: Row) => string | number;
   totals: ColumnTotal[];
+  bytes: readonly string[];
   formats: readonly ExportFormat[];
 }
 
@@ -90,6 +93,7 @@ const NO_CHARTS: readonly ChartState[] = [];
   imports: [
     PhxPageHeaderComponent,
     PhxPanelComponent,
+    PhxTableCellDirective,
     PhxButtonComponent,
     PhxLoaderComponent,
     PhxErrorComponent,
@@ -163,6 +167,11 @@ const NO_CHARTS: readonly ChartState[] = [];
               [label]="band.label"
               [emptyTitle]="emptyLabel()"
             >
+              @for (key of band.bytes; track key) {
+                <ng-template [phxTableCell]="key" let-value>
+                  <span class="bytes" [attr.title]="value">{{ bytesOf(value) }}</span>
+                </ng-template>
+              }
               <span phxTableStats class="totals">
                 @for (total of band.totals; track total.key) {
                   <span class="total" [attr.data-total]="total.key"
@@ -239,6 +248,12 @@ const NO_CHARTS: readonly ChartState[] = [];
     }
     phx-list-table ::ng-deep .card {
       box-shadow: inset 0 0 0 1px var(--phx-line);
+    }
+    .bytes {
+      font: var(--phx-text-14);
+      font-variant-numeric: tabular-nums;
+      color: var(--phx-ink);
+      white-space: nowrap;
     }
     .totals {
       display: contents;
@@ -363,6 +378,7 @@ export class KeelReportComponent {
         rows,
         key: (row: Row) => rowKey(rows, row, primary),
         totals: bandTotals(descriptor, band, rows, scope),
+        bytes: band.columns.filter((column) => column.type === 'bytes').map((column) => column.key),
         formats: band.formats ?? [],
       };
     });
@@ -392,6 +408,10 @@ export class KeelReportComponent {
       const form = this.form();
       onCleanup(() => form.destroy());
     });
+  }
+
+  protected bytesOf(value: unknown): string {
+    return bytesText(value, { messages: this.i18n.messages(), locale: this.dates.locale() });
   }
 
   apply(): void {

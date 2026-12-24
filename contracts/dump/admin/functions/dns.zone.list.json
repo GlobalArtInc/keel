@@ -46,6 +46,12 @@
         "items": {
           "type": "string"
         }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [

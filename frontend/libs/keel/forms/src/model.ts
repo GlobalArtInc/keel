@@ -301,10 +301,12 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
   });
   const labelKey = `${site.prefix}.${name}`;
   const options = remoteOptionsOf(shape, site);
-  if (options !== null && typeof control.value === 'string') {
-    options.resolve(control.value);
-  }
   const mapping = mapControl(shape);
+  if (options !== null) {
+    for (const value of pickedOf(mapping, control.value)) {
+      options.resolve(value);
+    }
+  }
   return {
     name,
     labelKey,
@@ -326,6 +328,12 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
     required,
     readonly: computed(() => holds(own.readonly_if, site.context(), false)),
   };
+}
+
+function pickedOf(mapping: ControlMapping, value: unknown): string[] {
+  const listed = mapping.component === 'phx-select' && mapping.multiple === true;
+  const values = listed && Array.isArray(value) ? value : [value];
+  return values.filter((entry): entry is string => typeof entry === 'string');
 }
 
 function helpOf(ui: UiAttrs, answer: Record<string, unknown>): string | null {
@@ -375,7 +383,7 @@ function remoteUploadOf(
   if (func === null || options === null || site.client === null) {
     return null;
   }
-  if (mapping.component !== 'phx-select') {
+  if (mapping.component !== 'phx-select' || mapping.multiple === true) {
     return null;
   }
   return new RemoteUpload(site.client, func, control, options);

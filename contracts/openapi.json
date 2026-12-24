@@ -240,6 +240,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -712,6 +718,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -1091,6 +1103,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -1990,6 +2008,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -2084,6 +2108,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -2519,6 +2549,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -3239,6 +3275,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -3438,6 +3480,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -3616,6 +3664,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -4510,6 +4564,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -5595,6 +5655,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -6031,6 +6097,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -6125,6 +6197,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -6981,6 +7059,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -8167,6 +8251,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -8460,6 +8550,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -9453,6 +9549,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -10282,6 +10384,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -10920,6 +11028,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -11200,6 +11314,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -11866,6 +11986,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -12551,6 +12677,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -13919,6 +14051,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -14322,6 +14460,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -15112,6 +15256,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -15205,6 +15355,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -16490,6 +16646,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -17981,6 +18143,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -19481,6 +19649,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -20099,6 +20273,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -20830,6 +21010,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -21322,6 +21508,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -21893,6 +22085,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -22822,6 +23020,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -23329,6 +23533,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -24419,6 +24629,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -24924,6 +25140,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -25209,6 +25431,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -25525,6 +25753,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -25688,6 +25922,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -26003,6 +26243,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -26484,6 +26730,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -27174,6 +27426,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -27637,6 +27895,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -30025,6 +30289,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -30818,6 +31088,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -31247,6 +31523,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [

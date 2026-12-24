@@ -258,6 +258,7 @@ impl ListSource for Records {
             totals,
             heading,
             notes: Vec::new(),
+            footer: None,
         })
     }
 }

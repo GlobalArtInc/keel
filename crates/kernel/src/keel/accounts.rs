@@ -321,6 +321,7 @@ impl ListSource for Accounts {
             totals: page.totals,
             heading: page.heading,
             notes: page.notes,
+            footer: page.footer,
         })
     }
 }

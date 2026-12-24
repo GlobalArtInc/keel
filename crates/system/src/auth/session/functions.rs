@@ -117,6 +117,7 @@ impl ListSource for SessionSource {
             totals: page.totals,
             heading: page.heading,
             notes: page.notes,
+            footer: page.footer,
         })
     }
 }
@@ -160,6 +161,7 @@ impl ListSource for ActiveSource {
             totals: page.totals,
             heading: page.heading,
             notes: page.notes,
+            footer: page.footer,
         })
     }
 }

@@ -178,6 +178,7 @@ impl ListSource for Browse {
             totals: page.totals,
             heading: None,
             notes,
+            footer: None,
         })
     }
 }

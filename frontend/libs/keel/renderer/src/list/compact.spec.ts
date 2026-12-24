@@ -104,7 +104,7 @@ describe('the columns of a compact list', () => {
     const made = compactColumnsOf(
       [phx('user', 'text'), phx('lastActivity', 'date'), phx('session', 'text')],
       descriptor,
-      { zone: 'UTC', locale: 'en' },
+      { messages: {}, zone: 'UTC', locale: 'en' },
     );
     expect(made.map((item) => [item.key, item.kind, item.tags.map((tag) => tag.key)])).toEqual([
       ['user', 'text', []],
@@ -114,6 +114,7 @@ describe('the columns of a compact list', () => {
 
   it('a datetime that is not relative stays a moment, and a tag with nothing before it stands alone', () => {
     const made = compactColumnsOf([phx('session', 'text'), phx('at', 'date')], descriptor, {
+      messages: {},
       zone: 'UTC',
       locale: 'en',
     });

@@ -973,7 +973,9 @@
         "date",
         "datetime",
         "boolean",
-        "tag"
+        "tag",
+        "bytes",
+        "tags"
       ]
     },
     "Confirm": {
@@ -2534,6 +2536,12 @@
           "items": {
             "type": "string"
           }
+        },
+        "footer": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -3213,6 +3221,12 @@
           ]
         },
         "caption": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "beside": {
           "type": [
             "string",
             "null"

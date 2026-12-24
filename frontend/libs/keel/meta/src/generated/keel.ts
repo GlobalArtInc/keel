@@ -52,7 +52,17 @@ export type Expr =
 export type ExportFormat = 'csv' | 'json';
 export type ActorVia = 'su' | 'socket' | 'peer';
 export type ColumnType =
-  'text' | 'number' | 'link' | 'status' | 'toggle' | 'date' | 'datetime' | 'boolean' | 'tag';
+  | 'text'
+  | 'number'
+  | 'link'
+  | 'status'
+  | 'toggle'
+  | 'date'
+  | 'datetime'
+  | 'boolean'
+  | 'tag'
+  | 'bytes'
+  | 'tags';
 export type Total = 'sum' | 'avg' | 'min' | 'max' | 'count';
 export type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 export type ColumnFilter =
@@ -567,6 +577,7 @@ export interface Page {
   totals?: Record<string, unknown> | null;
   heading?: string | null;
   notes?: string[];
+  footer?: string | null;
 }
 export interface HomeLine {
   key: string;
@@ -705,4 +716,5 @@ export interface UiAttrs {
   implies?: string[];
   helpFrom?: string | null;
   caption?: string | null;
+  beside?: string | null;
 }

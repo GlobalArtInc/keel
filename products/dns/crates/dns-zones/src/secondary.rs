@@ -466,6 +466,7 @@ impl ListSource for Listing {
             totals: page.totals,
             heading: page.heading,
             notes,
+            footer: page.footer,
         })
     }
 }

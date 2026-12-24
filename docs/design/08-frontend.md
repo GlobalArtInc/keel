@@ -167,13 +167,20 @@ Turns the parameter schema and the `ui` block of a descriptor into an Angular re
 `phx-form-sheet`, `phx-form-section` and `phx-form-row` with phoenix fields: input, password with
 `generate`, select with remote options from a function, toggle, switcher, slider with `unlimited`,
 date, time, file, list field, code field, tags, transfer list, matrix, multiline text. The `control` value from `x-ui` is a closed enum and
-maps to a component; `x-ui` attributes (`control`, `placeholder`, `help`, `order`, `unlimited`) are
+maps to a component; `x-ui` attributes (`control`, `placeholder`, `help`, `order`, `unlimited`, `beside`) are
 presentation only and may be ignored without breaking anything, while the `x-keel` attributes (`level`, `secret`,
 `once`, `check`, `options`) carry protocol semantics that the server enforces.
 
 An optional number is offered with the switch that sets it to unlimited, null; `x-ui.unlimited: false`
 says that the number is plain and the field draws no switch (the priority, weight and port of a
-record).
+record), and no value is an empty field, sent as null.
+
+`x-ui.beside: "<field>"` on a checkbox puts it on the row of the named one, to its right, the row
+wrapping when the boxes do not fit. The row has the label of the named field; the field that stands
+beside has no label of its own, is named by its `x-ui.caption` and needs no label text in the
+catalogue. `show_if`, `readonly_if`, the error of the server and the reset work per field, and the
+errors and help of all of them stand under the row. The named field is a checkbox of the same page
+or section, declared earlier and not beside another itself; the freeze refuses anything else.
 
 A form with a `ui.read` loads its values when it opens: by its key when it has one, and, when it has none, by calling the reader once without parameters (`loadValues` in `forms/src/load.ts`); the form is not shown, and so not savable, until the answer arrives, and a failed read lands on the same error state in both cases. A form without a `ui.read` loads nothing.
 
@@ -205,7 +212,7 @@ components, with the schema deciding what the descriptor leaves open:
 |-----------|-----------|-----------------|
 | `input` | `phx-input` | `type` `email` or `url` from `format`, `text` otherwise |
 | `password` | `phx-password` | forced by `x-keel.secret` whatever the control says; `generate` from `x-ui.generate` |
-| `select` | `phx-select` | the `enum` as local choices, or the remote mode when `x-keel.options` names a function |
+| `select` | `phx-select` | the `enum` as local choices, or the remote mode when `x-keel.options` names a function; on an array of strings a choice of several shown as chips, its choices from the options function or the `enum` of the items, a value the source does not know shown as it is and kept; the freeze refuses it on an array without either |
 | `toggle` | `phx-toggle` | |
 | `checkbox` | `phx-checkbox` | a `boolean` only; the box and the text of `x-ui.caption` stand in the control column, the label of the field stays in the first one, the caption falling back to the label when it is absent |
 | `switcher` | `phx-switcher` | the `enum` as choices |
@@ -220,7 +227,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `matrix` | `keel-matrix`, built from `phx-checkbox`, `phx-searchbar` and the tokens of the theme | an array whose items are an object with one string property marked `x-ui.key` and one or more booleans; its rows from the choices a recompute served, else from the options function of `x-keel.options`, every page of it, with `hint` after the label muted and `locked` naming the boxes of that row that stay disabled and keep what the form holds; the value holds only the rows with a box set and the body sends the same; a property that has `x-ui.implies` sets what it names when it is set and is cleared when one it implies is cleared, a locked box never moving; the header carries the `<field>.title` key and the short label of each column (`<field>.<property>`, the full one `<field>.<property>.full` as the tooltip and the name of the box with the row's label); more than 200 rows put a filter above the table; at 640 px and below a row wraps, the name above and the boxes below with their short labels; an error at `field[i]` or `field[i].property` shows at the i-th row of the body |
 | `tags` | `phx-tags-field` | |
 | `textarea` | `phx-input` with `multiline`, never lower than three rows, also with a short text, and growing with the text | a string; the limits of the schema (`minLength`, `maxLength`, `pattern`) work as for the input |
-| none | inferred | a `boolean` is a toggle; an `enum` or `x-keel.options` a select; an `integer` or `number` a `phx-number-field` with the bounds, `unlimited` for a nullable field; a `string` with `format: date` a date and with `format: date-time` a `phx-datetime-field` that shows the zone of the browser and keeps the value an RFC 3339 instant in UTC, null when empty; an array of strings the tags field; anything else an input |
+| none | inferred | a `boolean` is a toggle; an array of strings with `x-keel.options` a transfer list; an `enum` or `x-keel.options` a select; an `integer` or `number` a `phx-number-field` with the bounds, `unlimited` for a nullable field; a `string` with `format: date` a date and with `format: date-time` a `phx-datetime-field` that shows the zone of the browser and keeps the value an RFC 3339 instant in UTC, null when empty; an array of strings the tags field; anything else an input |
 
 - Pages. `ui.page(...)` groups fields into pages; a page or a field may carry `show_if`,
   `required_if` or `readonly_if`, evaluated by the `/meta` interpreter with `$mode` set to the
@@ -396,7 +403,13 @@ The column mapping is `COLUMN_TYPES` in `columns.ts`: `text`, `number`, `link`, 
 `toggle` map onto the `PhxColumn.type` of the same name; `date` onto `date`, formatted in UTC so
 the calendar day stays as written; `datetime` onto `date`, formatted in the principal's zone and
 language; `boolean` onto `icon`, labelled through the shared `keel.value.true` and
-`keel.value.false`; `tag` onto `text`, drawn through its own cell template; a `datetime` column that is `relative` is told as an age (`now`, `4 h ago`, `3 d ago`, by `Intl.RelativeTimeFormat` in the language of the page) in the compact list of a home card, with the full moment for the pointer and the age renewed every 30 seconds while the page is open. A `status` value is mapped through `map` onto the tone and labelled through
+`keel.value.false`; `tag` onto `text`, drawn through its own cell template; `bytes` onto `number`,
+drawn through its own cell template in B, KiB, MiB, GiB and TiB (the units are `keel.unit.b` to
+`keel.unit.tib`; one decimal below a hundred of a unit and none from there on or for bytes, as the
+summary of the server does), with the raw number in the title of the cell, the same text in the card
+of the home screen and in the sum, average, minimum and maximum of the column, a count staying a
+count, and the raw number in an export; `tags` onto `chips`, joined by a comma into plain text in
+the card of the home screen and on a narrow screen, with no sorting, editing, total or filter; a `datetime` column that is `relative` is told as an age (`now`, `4 h ago`, `3 d ago`, by `Intl.RelativeTimeFormat` in the language of the page) in the compact list of a home card, with the full moment for the pointer and the age renewed every 30 seconds while the page is open. A `status` value is mapped through `map` onto the tone and labelled through
 `<module>.<entity>.<column>.<value>`, a `link` column opens its target as an object tab through
 `PhxTabsService`, and a column with a `total` shows the page's footer aggregate.
 
@@ -458,7 +471,9 @@ The list takes two more things from the page it fetched, through `listFetch`: `h
 replaces the title of the descriptor in the page header, and `notes`, plain text lines (never
 HTML) shown as an information block (`phx-banner`, `info`) between the header and the table; when
 the page has no row, the notes go under the title of the empty state instead, one line each
-(`white-space: pre-line` on the text of the empty state), and the block stays away. Both are absent from a page that does not carry them, and then nothing changes. The `stat`
+(`white-space: pre-line` on the text of the empty state), and the block stays away. Both are absent from a page that does not carry them, and then nothing changes.
+`footer`, one translated line of the page, stands muted after the totals at the foot of the list and
+wraps on a narrow screen; it is drawn without totals too and not on an empty list. The `stat`
 widget of the home screen prints the `note` of a `StatValue` under its number when it is not
 empty.
 

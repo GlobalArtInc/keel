@@ -33,8 +33,19 @@ pub fn of(descriptor: &Descriptor, patched: &BTreeMap<String, String>) -> Vec<De
         let owner = patched
             .get(&field)
             .map(|module| patched_prefix(&prefix, module));
-        keys.push_under(owner.as_deref(), &format!("field {field}"), &field);
-        let Some(schema) = properties.and_then(|properties| properties.get(&field)) else {
+        let schema = properties.and_then(|properties| properties.get(&field));
+        let attrs = schema
+            .and_then(|schema| schema.get(X_UI))
+            .and_then(|value| serde_json::from_value::<UiAttrs>(value.clone()).ok());
+        match attrs.as_ref().filter(|attrs| attrs.beside.is_some()) {
+            Some(beside) => {
+                if let Some(caption) = &beside.caption {
+                    keys.explicit(&format!("field {field} {X_UI}.caption"), caption);
+                }
+            }
+            None => keys.push_under(owner.as_deref(), &format!("field {field}"), &field),
+        }
+        let Some(schema) = schema else {
             continue;
         };
         for value in enum_values(schema, defs, 0) {
@@ -44,10 +55,7 @@ pub fn of(descriptor: &Descriptor, patched: &BTreeMap<String, String>) -> Vec<De
                 &format!("{field}.{value}"),
             );
         }
-        if let Some(attrs) = schema
-            .get(X_UI)
-            .and_then(|value| serde_json::from_value::<UiAttrs>(value.clone()).ok())
-        {
+        if let Some(attrs) = attrs {
             if let Some(placeholder) = attrs.placeholder {
                 keys.explicit(&format!("field {field} {X_UI}.placeholder"), &placeholder);
             }
@@ -259,6 +267,32 @@ mod tests {
         keys.iter()
             .map(|key| (key.key.as_str(), key.shared.as_deref()))
             .collect()
+    }
+
+    #[test]
+    fn a_field_beside_another_asks_for_its_caption_and_no_label() {
+        #[derive(Deserialize, Serialize, JsonSchema)]
+        struct Rights {
+            #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "cook.right.read" })))]
+            read: bool,
+            #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "cook.right.write", "beside": "read" })))]
+            write: bool,
+        }
+        let descriptor = function::<Rights, Nothing>("cook.recipe.share")
+            .kind(Kind::Form)
+            .unowned()
+            .ui(Form::new("cook.recipe.share.title"))
+            .handler(|_: Call<Rights>| async { Ok(Nothing {}) })
+            .descriptor()
+            .unwrap();
+        let keys = of(&descriptor, &BTreeMap::new());
+        assert_eq!(
+            pairs(&keys),
+            [
+                ("cook.recipe.read", Some("keel.read")),
+                ("cook.right.write", None),
+            ]
+        );
     }
 
     #[test]

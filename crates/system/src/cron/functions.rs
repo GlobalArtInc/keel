@@ -181,6 +181,7 @@ impl ListSource for JobSource {
             totals: None,
             heading: None,
             notes: Vec::new(),
+            footer: None,
         })
     }
 }
@@ -276,6 +277,7 @@ impl ListSource for RunSource {
             totals: page.totals,
             heading: page.heading,
             notes: page.notes,
+            footer: page.footer,
         })
     }
 }

@@ -2,6 +2,7 @@ import type { Choice, Descriptor, Page } from '@globalart/keel/meta';
 import type { PhxColumn } from '@globalart/phoenix-ui';
 import { MOMENT_FORMAT, usableZone, type ColumnScope } from '../columns';
 import type { Row } from '../action/runner';
+import { bytesText } from './bytes';
 
 export type CompactKind = 'text' | 'number' | 'moment' | 'relative' | 'status' | 'icon' | 'tag';
 
@@ -19,6 +20,7 @@ export interface CompactColumn {
   format: Intl.DateTimeFormatOptions;
   full: Intl.DateTimeFormatOptions;
   tags: readonly CompactColumn[];
+  title?: (row: Row) => string;
 }
 
 export interface CompactStage {
@@ -31,7 +33,7 @@ export interface CompactStage {
 export function compactColumnsOf(
   columns: readonly PhxColumn<Row>[],
   descriptor: Descriptor,
-  scope: Pick<ColumnScope, 'zone' | 'locale'>,
+  scope: Pick<ColumnScope, 'messages' | 'zone' | 'locale'>,
 ): CompactColumn[] {
   const wire = new Map((descriptor.ui?.columns ?? []).map((column) => [column.key, column]));
   const made: CompactColumn[] = columns.map((column) => {
@@ -40,6 +42,7 @@ export function compactColumnsOf(
     const zone = usableZone(scope.zone);
     const locale = column.locale ?? scope.locale;
     const format = { ...(column.dateFormat ?? MOMENT_FORMAT) };
+    const bytes = source?.type === 'bytes';
     let kind: CompactKind = 'text';
     if (source?.type === 'tag') {
       kind = 'tag';
@@ -54,15 +57,17 @@ export function compactColumnsOf(
     } else if (column.type === 'number') {
       kind = 'number';
     }
+    const read = column.value ?? ((row: Row) => row[key]);
     return {
       key,
       label: column.label,
       kind,
-      read: column.value ?? ((row: Row) => row[key]),
+      read: bytes ? (row: Row) => bytesText(row[key], { messages: scope.messages, locale }) : read,
       locale,
       format: kind === 'relative' ? { ...MOMENT_FORMAT, timeZone: zone } : format,
       full: { ...MOMENT_FORMAT, timeZone: zone },
       tags: [],
+      ...(bytes ? { title: (row: Row) => String(row[key] ?? '') } : {}),
     };
   });
   return attachTags(made);
