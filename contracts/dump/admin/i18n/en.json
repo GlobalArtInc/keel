@@ -288,7 +288,8 @@
         "principals": "Users",
         "server_log": "Server log",
         "settings": "Settings",
-        "tasks": "Tasks"
+        "tasks": "Tasks",
+        "users": "Users"
       },
       "name": "Name",
       "once": {
@@ -1343,6 +1344,7 @@
       "primary": {
         "action": {
           "add": "Add server",
+          "create": "New server",
           "delete": "Delete",
           "edit": "Edit",
           "sync": "Sync now"
@@ -1480,8 +1482,10 @@
       "secondary": {
         "action": {
           "add": "Add server",
+          "create": "New server",
           "delete": "Delete",
           "edit": "Edit",
+          "pair_code": "Pairing code",
           "rotate": "Rotate key"
         },
         "add": {
@@ -1529,6 +1533,9 @@
         },
         "list": {
           "title": "Secondary servers"
+        },
+        "menu": {
+          "servers": "Name servers"
         },
         "nameserver": "Name server",
         "note": {
@@ -1650,7 +1657,8 @@
           "title": "Zone history"
         },
         "menu": {
-          "dns": "DNS"
+          "dns": "DNS",
+          "zones": "Zones"
         },
         "minimum": "Negative caching TTL, seconds",
         "name": "Name",
