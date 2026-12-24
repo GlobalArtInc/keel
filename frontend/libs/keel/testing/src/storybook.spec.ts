@@ -15,12 +15,13 @@ import {
   keelStoryClient,
   keelStoryProviders,
   mergeMessages,
+  okEnvelope,
   readDump,
   registerKeelDumps,
   withKeel,
   type KeelDecorator,
 } from '@globalart/keel/testing';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, of } from 'rxjs';
 
 const DUMP = resolve(__dirname, '../../../../../contracts/dump');
 
@@ -88,6 +89,17 @@ describe('the Storybook decorator', () => {
     expect(messages['product.dns.brand']).toBe('KeelDNS');
     expect((await firstValueFrom(client.call('note.list'))).ok).toBe(true);
     expect(() => keelStoryClient({ level: 'admin', boot: undefined }).boot()).not.toThrow();
+  });
+
+  it('the story client answers the count of a button with null unless the story gives its own, and serves the home it was given', async () => {
+    const home = () => of({ cards: [], badges: { 'note.list': '2' }, descriptors: [] });
+    const client = keelStoryClient({ home });
+    expect(await firstValueFrom(client.call('note.tag.count'))).toEqual(
+      okEnvelope({ count: null }),
+    );
+    const counted = keelStoryClient({ calls: { 'note.tag.count': okEnvelope({ count: 3 }) } });
+    expect(await firstValueFrom(counted.call('note.tag.count'))).toEqual(okEnvelope({ count: 3 }));
+    expect((await firstValueFrom(client.home())).badges).toEqual({ 'note.list': '2' });
   });
 
   it('mergeMessages keeps the nested keys of both sides', () => {

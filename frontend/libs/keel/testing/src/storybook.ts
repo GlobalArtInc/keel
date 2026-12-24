@@ -21,7 +21,8 @@ import type { Boot, Descriptor, Messages } from '@globalart/keel/meta';
 import { GUEST_LANG, KeelWorkspace, applyBrand, provideKeelLabels } from '@globalart/keel/shell';
 import { PhxThemeService } from '@globalart/phoenix-ui';
 import { catalogueOf, type DumpLevel, type KeelDump } from './dump';
-import { KeelMockClient, type CannedAnswer } from './mock-client';
+import { okEnvelope } from './envelopes';
+import { KeelMockClient, type CannedAnswer, type CannedHome } from './mock-client';
 
 export const DEFAULT_LEVEL: DumpLevel = 'admin';
 
@@ -29,6 +30,7 @@ export interface WithKeelOptions {
   level?: DumpLevel;
   boot?: Boot;
   calls?: Record<string, CannedAnswer>;
+  home?: CannedHome;
   messages?: Messages;
   routes?: Routes;
 }
@@ -61,6 +63,18 @@ export function descriptorOf(dump: KeelDump, func: string): Descriptor {
     throw new Error(`the dump of ${dump.level} has no descriptor ${func}`);
   }
   return descriptor;
+}
+
+function countsOf(descriptors: Descriptor[]): Record<string, CannedAnswer> {
+  const answers: Record<string, CannedAnswer> = {};
+  for (const descriptor of descriptors) {
+    for (const action of descriptor.ui?.actions ?? []) {
+      if (action.count_from) {
+        answers[action.count_from] = okEnvelope({ count: null });
+      }
+    }
+  }
+  return answers;
 }
 
 export function mergeMessages(base: Messages, extra: Messages): Messages {
@@ -135,7 +149,8 @@ export function keelStoryClient(options: WithKeelOptions = {}): KeelMockClient {
     boot: options.boot ?? dump.boot,
     descriptors: dump.descriptors,
     catalogue,
-    answers: options.calls ?? {},
+    answers: { ...countsOf(dump.descriptors), ...options.calls },
+    home: options.home,
   });
 }
 

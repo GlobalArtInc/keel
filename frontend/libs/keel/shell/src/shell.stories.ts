@@ -1,12 +1,13 @@
 import type { Routes } from '@angular/router';
 import type { TaskRow } from '@globalart/keel/client';
-import type { Boot, Choices } from '@globalart/keel/meta';
+import type { Boot, Choices, HomePayload } from '@globalart/keel/meta';
 import { SCREEN_PATH } from '@globalart/keel/renderer';
 import {
   ACCOUNT_ID,
   KEEL_BOOT,
   KEEL_PRINCIPALS,
   actingAs,
+  descriptorOf,
   errorEnvelope,
   keelDump,
   okEnvelope,
@@ -15,6 +16,7 @@ import {
   type CannedAnswer,
 } from '@globalart/keel/testing';
 import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
+import { of } from 'rxjs';
 import { expect, screen, userEvent, waitFor, within } from 'storybook/test';
 import { KeelHomeComponent } from './home/home.component';
 import { KeelLayoutComponent } from './layout/layout.component';
@@ -477,11 +479,54 @@ export const Notifications: Story = {
   },
 };
 
+const HOME_CARD_CALLS = [
+  'keel.widget.accounts',
+  'stats.series',
+  'dns.widget.zones',
+  'auth.session.active',
+  'note.list',
+];
+
+const HOME: HomePayload = {
+  cards: [
+    {
+      func: 'notify.problem.list',
+      title: 'notify.problem.list.title',
+      target: 'notify.problem.list.title',
+      state: {
+        phase: 'ready',
+        body: {
+          kind: 'list',
+          page: { data: [{ ...PROBLEM, text: PROBLEM_TEXT }], total: 1 },
+          labels: {},
+        },
+      },
+    },
+    {
+      func: 'keel.widget.accounts',
+      title: 'keel.widget.accounts.title',
+      target: 'keel.widget.accounts.title',
+      state: {
+        phase: 'ready',
+        body: { kind: 'stat', stat: { value: 42, unit: 'count' }, points: [38, 40, 42] },
+      },
+    },
+  ],
+  badges: {},
+  descriptors: [
+    descriptorOf(keelDump('admin'), 'notify.problem.list'),
+    descriptorOf(keelDump('admin'), 'keel.widget.accounts'),
+  ],
+};
+
 export const Home: Story = {
   decorators: [
     withKeel({
       boot: KEEL_BOOT.one,
-      calls: CALLS,
+      calls: Object.fromEntries(
+        Object.entries(CALLS).filter(([func]) => !HOME_CARD_CALLS.includes(func)),
+      ),
+      home: () => of(HOME),
       routes: [
         { path: SCREEN_PATH, children: screenRoutes([]) },
         { path: '', pathMatch: 'full', component: KeelHomeComponent },
