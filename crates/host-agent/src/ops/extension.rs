@@ -1,15 +1,29 @@
+use std::borrow::Cow;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::Value;
 
 use super::{Call, Dest};
-use crate::protocol::Failure;
+use crate::policy::Product;
+use crate::protocol::{ERROR_IO, Failure};
 
 type Handler = dyn Fn(&OperationCall<'_>, Value) -> Result<Value, Failure> + Send + Sync;
+type Accessor = dyn Fn(&Value) -> Result<Access, Failure> + Send + Sync;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Host,
+    Object(String),
+}
 
 pub struct Operation {
     name: String,
     class: String,
+    access: Box<Accessor>,
+    limit: Option<Duration>,
     handler: Box<Handler>,
 }
 
@@ -22,8 +36,23 @@ impl Operation {
         Self {
             name: name.to_owned(),
             class: class.to_owned(),
+            access: Box::new(|_| Ok(Access::Host)),
+            limit: None,
             handler: Box::new(handler),
         }
+    }
+
+    pub fn access(
+        mut self,
+        access: impl Fn(&Value) -> Result<Access, Failure> + Send + Sync + 'static,
+    ) -> Self {
+        self.access = Box::new(access);
+        self
+    }
+
+    pub fn answers_within(mut self, limit: Duration) -> Self {
+        self.limit = Some(limit);
+        self
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -32,6 +61,36 @@ impl Operation {
 
     pub(crate) fn class(&self) -> &str {
         &self.class
+    }
+
+    pub(super) fn limit(&self) -> Option<Duration> {
+        self.limit
+    }
+
+    pub(super) fn access_of(&self, args: &Value) -> Result<Access, Failure> {
+        let args = given(args);
+        catch_unwind(AssertUnwindSafe(|| (self.access)(&args))).unwrap_or_else(|_| {
+            Err(Failure::new(
+                ERROR_IO,
+                format!(
+                    "{} panicked while it named the object it changes",
+                    self.name
+                ),
+            ))
+        })
+    }
+
+    pub(super) fn granted<'a>(
+        &self,
+        product: &'a Product,
+        product_id: &str,
+    ) -> Result<&'a Value, Failure> {
+        product.classes.get(&self.class).ok_or_else(|| {
+            Failure::policy(format!(
+                "the product {product_id} is not granted the policy class {} of {}",
+                self.class, self.name
+            ))
+        })
     }
 }
 
@@ -90,16 +149,14 @@ impl OperationCall<'_> {
 }
 
 pub(super) fn run(call: &Call<'_>, operation: &Operation, args: &Value) -> Result<Value, Failure> {
-    let policy = call.product.classes.get(&operation.class).ok_or_else(|| {
-        Failure::policy(format!(
-            "the product {} is not granted the policy class {} of {}",
-            call.product_id, operation.class, operation.name
-        ))
-    })?;
-    let args = if args.is_null() {
-        Value::Object(Default::default())
+    let policy = operation.granted(call.product, call.product_id)?;
+    (operation.handler)(&OperationCall { call, policy }, given(args).into_owned())
+}
+
+fn given(args: &Value) -> Cow<'_, Value> {
+    if args.is_null() {
+        Cow::Owned(Value::Object(Default::default()))
     } else {
-        args.clone()
-    };
-    (operation.handler)(&OperationCall { call, policy }, args)
+        Cow::Borrowed(args)
+    }
 }

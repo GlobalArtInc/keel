@@ -37,7 +37,7 @@ pub(super) fn template() -> ConfigTemplate {
 }
 
 pub(super) fn stat_op() -> AgentOp {
-    AgentOp::new::<StatArgs, Stat>(DIGEST_STAT, stat).policy(DIGEST_CLASS)
+    AgentOp::read::<StatArgs, Stat>(DIGEST_STAT, stat).policy(DIGEST_CLASS)
 }
 
 fn stat(scope: &dyn AgentScope, args: StatArgs) -> std::result::Result<Stat, AgentOpError> {

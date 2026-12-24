@@ -245,8 +245,11 @@ pub(super) fn list(call: &Call<'_>, args: List) -> Result<Value, Failure> {
         if !shown.admits(call, &name) {
             continue;
         }
-        let meta = fs::symlink_metadata(entry.path())
-            .map_err(|error| Failure::io(entry.path().display(), &error))?;
+        let meta = match fs::symlink_metadata(entry.path()) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(Failure::io(entry.path().display(), &error)),
+        };
         entries.push(json!({
             "name": name,
             "kind": kind(&meta),

@@ -4,7 +4,9 @@ use std::io::{self, IoSlice};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixListener as StdUnixListener;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,13 +15,16 @@ use nix::sys::stat::Mode;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Interest};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::oneshot;
 
 use crate::accounts::Accounts;
 use crate::journal;
 use crate::ops::{self, Context, Operation, Template, plugin};
 use crate::peer;
 use crate::policy::Policy;
-use crate::protocol::{Answer, ERROR_FRAME, ERROR_IO, Failure, LINE_LIMIT, Request, parse_request};
+use crate::protocol::{
+    Answer, ERROR_FRAME, ERROR_IO, ERROR_TIMEOUT, Failure, LINE_LIMIT, Request, parse_request,
+};
 
 pub const DEFAULT_TEMPLATES: &str = "/etc/keel/templates";
 pub const DEFAULT_USER: &str = "keel";
@@ -31,6 +36,8 @@ const SOCKET_MODE: Mode = Mode::from_bits_truncate(0o666);
 const SOCKET_WATCH: Duration = Duration::from_secs(2);
 #[cfg(target_os = "linux")]
 const EXIT_POLL: Duration = Duration::from_secs(1);
+
+type Outcome = Result<serde_json::Value, Failure>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
@@ -288,7 +295,7 @@ async fn answer(
             Err(failure) => (Err(failure), None),
         },
         plugin::OP_STOP => (stop(context, &request).await, None),
-        _ => (execute(context, &request).await, None),
+        _ => (execute(context, peer, &request, started).await, None),
     };
     journal::operation(
         peer,
@@ -304,16 +311,72 @@ async fn answer(
     (answer, launched)
 }
 
-async fn execute(context: &Arc<Context>, request: &Request) -> Result<serde_json::Value, Failure> {
-    let executed = {
+async fn execute(
+    context: &Arc<Context>,
+    peer: u32,
+    request: &Request,
+    started: Instant,
+) -> Outcome {
+    let claim = context.claim(request)?;
+    let limit = context.answer_limit(&request.op);
+    let mut expired = pin!(tokio::time::sleep(limit));
+    let held = claim.hold(limit, expired.as_mut()).await?;
+    let (sender, mut receiver) = oneshot::channel();
+    {
         let context = Arc::clone(context);
         let request = request.clone();
-        tokio::task::spawn_blocking(move || ops::execute(&context, &request)).await
-    };
-    executed.unwrap_or_else(|error| {
+        tokio::task::spawn_blocking(move || {
+            let outcome = unwound(|| ops::execute(&context, &request));
+            drop(held);
+            if let Err(outcome) = sender.send(outcome) {
+                journal::returned_late(
+                    peer,
+                    &request,
+                    context.class_of(&request.op),
+                    &outcome,
+                    started.elapsed(),
+                );
+            }
+        });
+    }
+    tokio::select! {
+        biased;
+        sent = &mut receiver => sent.unwrap_or_else(|error| {
+            Err(Failure::new(
+                ERROR_IO,
+                format!("the operation did not finish: {error}"),
+            ))
+        }),
+        () = &mut expired => {
+            receiver.close();
+            receiver.try_recv().unwrap_or_else(|_| {
+                Err(Failure::new(
+                    ERROR_TIMEOUT,
+                    format!(
+                        "the operation did not return within {limit:?}; it goes on and keeps {} until it returns",
+                        claim.names()
+                    ),
+                ))
+            })
+        }
+    }
+}
+
+fn unwound(operation: impl FnOnce() -> Outcome) -> Outcome {
+    catch_unwind(AssertUnwindSafe(operation)).unwrap_or_else(|payload| {
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied());
+        let task = tokio::task::id();
         Err(Failure::new(
             ERROR_IO,
-            format!("the operation did not finish: {error}"),
+            match message {
+                Some(message) => format!(
+                    "the operation did not finish: task {task} panicked with message {message:?}"
+                ),
+                None => format!("the operation did not finish: task {task} panicked"),
+            },
         ))
     })
 }

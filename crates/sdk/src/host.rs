@@ -1,6 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use keel_types::without_value;
 use schemars::{JsonSchema, Schema, schema_for};
@@ -13,6 +14,7 @@ use serde_json::Value;
 
 const ERROR_ARGS: &str = "host.error.args";
 const ERROR_RESULT: &str = "host.error.io";
+const KEY_LIMIT: usize = 256;
 
 pub trait AgentScope {
     fn product(&self) -> &str;
@@ -48,7 +50,15 @@ impl AgentOpError {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentAccess {
+    Read,
+    Host,
+    Object(String),
+}
+
 type Handler = dyn Fn(&dyn AgentScope, Value) -> Result<Value, AgentOpError> + Send + Sync;
+type Accessor = dyn Fn(&Value) -> Result<AgentAccess, AgentOpError> + Send + Sync;
 
 #[derive(Clone)]
 pub struct AgentOp {
@@ -56,6 +66,8 @@ pub struct AgentOp {
     class: Option<String>,
     args: Schema,
     result: Schema,
+    access: Arc<Accessor>,
+    limit: Option<Duration>,
     handler: Arc<Handler>,
 }
 
@@ -69,9 +81,7 @@ impl AgentOp {
         R: Serialize + JsonSchema,
     {
         let erased = move |scope: &dyn AgentScope, args: Value| {
-            let args = A::deserialize(Strict(&args))
-                .map_err(|error| AgentOpError::new(ERROR_ARGS, without_value(&error)))?;
-            let result = handler(scope, args)?;
+            let result = handler(scope, decoded(&args)?)?;
             serde_json::to_value(result)
                 .map_err(|error| AgentOpError::new(ERROR_RESULT, error.to_string()))
         };
@@ -80,8 +90,44 @@ impl AgentOp {
             class: None,
             args: schema_for!(A),
             result: schema_for!(R),
+            access: Arc::new(|_| Ok(AgentAccess::Host)),
+            limit: None,
             handler: Arc::new(erased),
         }
+    }
+
+    pub fn read<A, R>(
+        name: &str,
+        handler: impl Fn(&dyn AgentScope, A) -> Result<R, AgentOpError> + Send + Sync + 'static,
+    ) -> Self
+    where
+        A: DeserializeOwned + JsonSchema,
+        R: Serialize + JsonSchema,
+    {
+        Self {
+            access: Arc::new(|_| Ok(AgentAccess::Read)),
+            ..Self::new(name, handler)
+        }
+    }
+
+    pub fn on_object<A, R>(
+        name: &str,
+        key: impl Fn(&A) -> String + Send + Sync + 'static,
+        handler: impl Fn(&dyn AgentScope, A) -> Result<R, AgentOpError> + Send + Sync + 'static,
+    ) -> Self
+    where
+        A: DeserializeOwned + JsonSchema,
+        R: Serialize + JsonSchema,
+    {
+        Self {
+            access: Arc::new(move |args| object(key(&decoded(args)?))),
+            ..Self::new(name, handler)
+        }
+    }
+
+    pub fn answers_within(mut self, limit: Duration) -> Self {
+        self.limit = Some(limit);
+        self
     }
 
     pub fn policy(mut self, class: &str) -> Self {
@@ -111,9 +157,32 @@ impl AgentOp {
         &self.result
     }
 
+    pub fn access(&self, args: &Value) -> Result<AgentAccess, AgentOpError> {
+        (self.access)(args)
+    }
+
+    pub fn answer_limit(&self) -> Option<Duration> {
+        self.limit
+    }
+
     pub fn run(&self, scope: &dyn AgentScope, args: Value) -> Result<Value, AgentOpError> {
         (self.handler)(scope, args)
     }
+}
+
+fn decoded<A: DeserializeOwned>(args: &Value) -> Result<A, AgentOpError> {
+    A::deserialize(Strict(args))
+        .map_err(|error| AgentOpError::new(ERROR_ARGS, without_value(&error)))
+}
+
+fn object(key: String) -> Result<AgentAccess, AgentOpError> {
+    if key.is_empty() || key.len() > KEY_LIMIT {
+        return Err(AgentOpError::new(
+            ERROR_ARGS,
+            format!("the key of the object is between 1 and {KEY_LIMIT} bytes"),
+        ));
+    }
+    Ok(AgentAccess::Object(key))
 }
 
 impl fmt::Debug for AgentOp {
@@ -466,6 +535,55 @@ mod tests {
             AgentOpError::new("host.error.policy", "no greeting")
         );
         assert!(format!("{op:?}").contains("vm.libvirt.create"));
+    }
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Machine {
+        #[serde(alias = "machine")]
+        id: u32,
+    }
+
+    fn start(_: &dyn AgentScope, args: Machine) -> Result<u32, AgentOpError> {
+        Ok(args.id)
+    }
+
+    #[test]
+    fn an_agent_op_changes_the_host_reads_or_changes_the_object_its_decoded_arguments_name() {
+        let limit = Duration::from_secs(5);
+        let host = AgentOp::new::<Machine, u32>("vm.host.tune", start);
+        assert_eq!(host.access(&json!({ "id": 7 })), Ok(AgentAccess::Host));
+        assert_eq!(host.answer_limit(), None);
+        let read = AgentOp::read::<Machine, u32>("vm.machine.get", start).answers_within(limit);
+        assert_eq!(read.access(&json!({ "id": 7 })), Ok(AgentAccess::Read));
+        assert_eq!(read.answer_limit(), Some(limit));
+        let key = |args: &Machine| args.id.to_string();
+        let object = AgentOp::on_object::<Machine, u32>("vm.machine.start", key, start);
+        let scope = Scope(json!({}));
+        for spelling in [r#"{"id":7}"#, r#"{ "\u0069d": 7 }"#, r#"{"machine":7}"#] {
+            let args: Value = serde_json::from_str(spelling).unwrap();
+            let access = object.access(&args);
+            assert_eq!(
+                access,
+                Ok(AgentAccess::Object("7".to_owned())),
+                "{spelling}"
+            );
+            assert_eq!(object.run(&scope, args), Ok(json!(7)), "{spelling}");
+        }
+        for refused in [json!({}), json!({ "id": "7" }), json!({ "id": 7, "x": 1 })] {
+            let error = object.access(&refused).unwrap_err();
+            assert_eq!(error.key(), "host.error.args", "{refused}");
+            assert_eq!(object.run(&scope, refused).unwrap_err(), error);
+        }
+        let sized = AgentOp::on_object::<Machine, u32>(
+            "vm.machine.stop",
+            |args| "k".repeat(args.id as usize),
+            start,
+        );
+        assert!(sized.access(&json!({ "id": 256 })).is_ok());
+        for bytes in [0, 257] {
+            let error = sized.access(&json!({ "id": bytes })).unwrap_err();
+            assert_eq!(error.key(), "host.error.args", "{bytes}");
+        }
     }
 
     #[derive(Deserialize, JsonSchema)]

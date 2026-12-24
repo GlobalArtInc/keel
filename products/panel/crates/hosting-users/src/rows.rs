@@ -475,5 +475,6 @@ mod tests {
         assert_eq!(problem_of(HOST_POLICY), PROBLEM_POLICY);
         assert_eq!(problem_of("host.error.exec_failed"), PROBLEM_FAILED);
         assert_eq!(problem_of("host.error.timeout"), PROBLEM_FAILED);
+        assert_eq!(problem_of("host.error.busy"), PROBLEM_FAILED);
     }
 }

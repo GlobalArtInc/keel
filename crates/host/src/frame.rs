@@ -15,6 +15,7 @@ const ERROR_NOT_FOUND: &str = "host.error.not_found";
 const ERROR_RENDER_FAILED: &str = "host.error.render_failed";
 const ERROR_VALIDATE_FAILED: &str = "host.error.validate_failed";
 const ERROR_UNAVAILABLE: &str = "host.error.unavailable";
+const ERROR_BUSY: &str = "host.error.busy";
 
 #[derive(Serialize)]
 #[serde(crate = "keel_sdk::serde")]
@@ -101,7 +102,9 @@ fn code(key: &str) -> ErrorCode {
         ERROR_POLICY => ErrorCode::Forbidden,
         ERROR_ARGS | ERROR_RENDER_FAILED | ERROR_VALIDATE_FAILED => ErrorCode::Validation,
         ERROR_NOT_FOUND => ErrorCode::NotFound,
-        ERROR_UNAVAILABLE | ERROR_UNREACHABLE | ERROR_TIMEOUT => ErrorCode::Unavailable,
+        ERROR_UNAVAILABLE | ERROR_UNREACHABLE | ERROR_TIMEOUT | ERROR_BUSY => {
+            ErrorCode::Unavailable
+        }
         _ => ErrorCode::Internal,
     }
 }
@@ -182,6 +185,7 @@ mod tests {
             ("host.error.unavailable", ErrorCode::Unavailable),
             ("host.error.unreachable", ErrorCode::Unavailable),
             ("host.error.timeout", ErrorCode::Unavailable),
+            ("host.error.busy", ErrorCode::Unavailable),
             ("host.error.reload_failed", ErrorCode::Internal),
             ("host.error.exec_failed", ErrorCode::Internal),
             ("host.error.io", ErrorCode::Internal),

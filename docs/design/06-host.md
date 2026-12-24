@@ -150,9 +150,9 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   `unavailable` is `unavailable`, and any other key, a product operation's own included, is
   `internal`. The client adds `host.error.unreachable` (the socket is missing, refuses, or closes
   without an answer, which is how the agent turns away a peer it does not admit) and
-  `host.error.timeout`, both `unavailable`; the agent answers `host.error.timeout` itself when a
-  process it runs outlasts its limit of the `timeouts` section, so a limit above the client
-  timeout is never reached by a caller that waits for the answer.
+  `host.error.timeout`, both `unavailable`; the agent answers `host.error.timeout` and
+  `host.error.busy` itself ("Locks and the answer limit" below), with limits of its own, so one above
+  the client timeout is never reached by a caller that waits for the answer.
 - the `host` module, `keel_host::MODULE` — an ordinary `ModuleDef` with id `host`. It registers `dyn
   HostExecutor` as a service and reads its own section of `config.yaml` through `ConfigSection`:
   `socket` (absolute, default `/run/keel/agent.sock`) and `timeout_seconds` (1 to 3600, default 60).
@@ -274,9 +274,60 @@ policy constrains the operation: the product's section of `agent.yaml` grants it
 `classes`, a map from class to a free-form section the agent hands to the handler, as in
 `demo: { drop_in_prefix: keel-demo-, classes: { note: { root: notes } } }`; the handler resolves
 files through the same `file_roots` rules as `host.fs`, and the journal line carries `class=`.
+An operation made with `AgentOp::new` changes the host as a whole. One that changes nothing is made
+with `AgentOp::read`, and one that changes a single object with `AgentOp::on_object`, which takes the
+function that names the object:
+
+```rust
+AgentOp::on_object::<StartArgs, Started>("vm.machine.start", |args| args.id.to_string(), ops::start)
+    .policy("vm")
+    .answers_within(Duration::from_secs(120))
+```
+
 `keel-host-agent` cannot depend on `keel-sdk`, whose database types would enter the agent's
 graph, so the agent has operation and template types of its own and `keel privileged` adapts the
 contributions of the frozen registry of every product the binary carries to them.
+
+### Locks and the answer limit
+
+An operation takes one lock at most, and which one follows from what it does:
+
+| Access | Lock | Operations |
+|--------|------|------------|
+| read | none; at most 8 calls of one operation run at once, whichever product sends them | `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `AgentOp::read` |
+| host | one for the host | every other operation of the catalogue, `AgentOp::new` |
+| object | one per policy class and key, independent of the lock of the host; at most 64 changes of objects run at once | `AgentOp::on_object` |
+
+The operations of the catalogue share one lock because they meet on the host: a check such as
+`nginx -t` reads the whole configuration, and accounts live in one file. A product declares an object
+only for work that meets nothing else, such as starting one machine. The key is computed by the agent
+from the decoded arguments, never sent by the kernel, so two spellings of one value give one key;
+bringing equal values to one form, as with letter case, is up to the function. A key is 1 to 256
+bytes. A read may see the moment between two steps of a change beside it, so a handler of a read
+expects an entry it listed to be gone.
+
+`host.home.list` works as a process of the account, and `host.user.delete` first ends every process
+of the account and then runs `userdel`, which refuses while one is left. So the two exclude each
+other: a deletion waits for the lists that run, and a list that comes later waits for the deletion.
+
+What the policy refuses — a product without a section, an operation it does not know, a class not
+granted, arguments that name no object — is refused before any lock is waited for.
+
+Every call is answered within its limit, which covers the wait for the lock and the work:
+
+- the operation did not start in time: `host.error.busy`. Nothing was done;
+- it started and has not returned: `host.error.timeout`. It goes on and keeps its lock until it
+  returns, since its work cannot be taken back halfway, and the end is written to the journal as
+  `outcome=returned_late` with the `result` and the time it took. The same key answers a process
+  that was killed at its own limit, where the operation is over; in both cases the caller does not
+  know how much was done, and the detail tells the two apart.
+
+The limit is `answer_seconds` of the `timeouts` section, by default the longest limit of a process
+plus a minute, so with the shipped policy 3660 seconds; `answers_within` gives a product operation
+its own. The kernel's client waits 60 seconds by default, less than that: a call it gave up on stays
+in the queue of the agent and may still run. `host.plugin.spawn` and `host.plugin.stop` have no limit
+and take no lock. An agent that is told to stop waits for the operations that run, as long as systemd
+lets it, and drops the calls that still wait for a lock.
 
 ## Policy: agent.yaml
 
@@ -313,7 +364,7 @@ over `uid_range`.
 | `exec_allow` | entries `host.exec` and cron jobs may run: a binary name, or `name: [binary, arguments…]`; a name appearing twice fails the policy |
 | `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` clears, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, and `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default; the tests point them at stubs |
 | `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; the `host.plugin.*` operations alone take the `plugins` section in its place, under the product `plugin`, which has no section. |
-| `timeouts` | `{ default_seconds, tools }`: the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
+| `timeouts` | `{ default_seconds, tools, answer_seconds }`: `answer_seconds` is the answer limit of "Locks and the answer limit", 1 to 86400; the others are the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the operation returns `host.error.timeout`, which its journal line carries as the outcome, and its lock is released. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
 | `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
 | `packages` | `{ allow }`: the package names `host.pkg.install`, `remove` and `get` accept, each a valid package name; a request naming another package is refused with `host.error.policy` before any tool runs, and without the section no package is allowed |
 | `plugins` | `{ root, user_prefix }`: `root`, the directory holding one directory per plugin, `/var/lib/keel/plugins` as shipped; `user_prefix`, the prefix of the plugin accounts, `kp_` as shipped, refused when it is a prefix of the `user_prefix` of a product or that one of it, so a plugin account is never a product's account; a plugin id longer than 29 characters gives no account name and its start fails; without the section every `host.plugin.*` operation answers `host.error.policy` |
@@ -326,11 +377,10 @@ owner are read from one no-follow handle. A mode is octal up to `1777` for a fil
 a directory; nothing carries the setuid bit, a file carries no setgid bit and never the
 other-write bit, and a directory carries the other-write bit only with the sticky bit. A file the
 agent reads for `host.fs.read`, `host.fs.write` or `host.template.apply` is read up to 8 MiB and
-refused beyond. Operations run one at a time behind one lock, every tool runs with a cleared
-environment, a fixed `PATH` and a process group of its own, which a timeout kills whole, and
-account lookups go through `getent` as a process, so the static build is not tied to the C
-library's name service. A service name starting with `-` never
-reaches `systemctl`.
+refused beyond. Changes of the host run one at a time ("Locks and the answer limit"), every tool
+runs with a cleared environment, a fixed `PATH` and a process group of its own, which a timeout kills
+whole, and account lookups go through `getent` as a process, so the static build is not tied to the C
+library's name service. A service name starting with `-` never reaches `systemctl`.
 
 Everything outside the policy is refused. The agent does not hold a copy of the kernel's principal
 or account model: the policy is about the host, and who may call a function is decided by the

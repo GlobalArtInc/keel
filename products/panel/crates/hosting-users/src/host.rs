@@ -458,6 +458,7 @@ mod tests {
         for key in [
             ERROR_EXEC_FAILED,
             "host.error.timeout",
+            "host.error.busy",
             "host.error.unreachable",
         ] {
             assert_eq!(refused_as(key), None, "{key}");

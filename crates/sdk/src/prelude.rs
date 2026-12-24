@@ -23,7 +23,7 @@ pub use crate::download::{Download, DownloadOutcome};
 pub use crate::error::{KeelError, Result};
 pub use crate::function::{FunctionDef, function};
 pub use crate::guard::Guard;
-pub use crate::host::{AgentOp, AgentOpError, AgentScope, ConfigTemplate};
+pub use crate::host::{AgentAccess, AgentOp, AgentOpError, AgentScope, ConfigTemplate};
 pub use crate::lifecycle::AccountLifecycle;
 pub use crate::limit::{LimitDef, LimitUsage, UsageSource};
 pub use crate::list::{ListSource, ListSpec, entity_source, fetch_page};

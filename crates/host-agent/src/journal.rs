@@ -70,6 +70,45 @@ pub(crate) fn operation(
     }
 }
 
+pub(crate) fn returned_late(
+    peer: u32,
+    request: &Request,
+    class: Option<&str>,
+    outcome: &Result<Value, Failure>,
+    elapsed: Duration,
+) {
+    let elapsed_ms = elapsed.as_millis();
+    match outcome {
+        Ok(_) => tracing::info!(
+            target: AUDIT,
+            op = %request.op,
+            actor = %request.actor.login,
+            level = %request.actor.level,
+            request_id = %request.request_id,
+            product = %request.product,
+            class = class.map(tracing::field::display),
+            peer_uid = peer,
+            outcome = %"returned_late",
+            result = %"ok",
+            elapsed_ms,
+        ),
+        Err(failure) => tracing::warn!(
+            target: AUDIT,
+            op = %request.op,
+            actor = %request.actor.login,
+            level = %request.actor.level,
+            request_id = %request.request_id,
+            product = %request.product,
+            class = class.map(tracing::field::display),
+            peer_uid = peer,
+            outcome = %"returned_late",
+            result = %failure.key,
+            detail = ?clip(&failure.detail),
+            elapsed_ms,
+        ),
+    }
+}
+
 pub(crate) struct Stop<'a> {
     pub(crate) op: &'a str,
     pub(crate) actor: &'a str,

@@ -31,6 +31,7 @@ const DEFAULT_KEEL: &str = "/proc/self/exe";
 const VERSION_WILDCARD: char = '*';
 const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
 const MAX_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
+const ANSWER_MARGIN_SECONDS: u64 = 60;
 const PACKAGE_NAME_LIMIT: usize = 128;
 
 pub(crate) mod tool {
@@ -172,6 +173,8 @@ struct Timeouts {
     default_seconds: u64,
     #[serde(default, deserialize_with = "timeout_tools")]
     tools: BTreeMap<String, u64>,
+    #[serde(default)]
+    answer_seconds: Option<u64>,
 }
 
 fn timeout_tools<'de, D>(deserializer: D) -> Result<BTreeMap<String, u64>, D::Error>
@@ -206,6 +209,7 @@ impl Default for Timeouts {
         Self {
             default_seconds: DEFAULT_TIMEOUT_SECONDS,
             tools: BTreeMap::new(),
+            answer_seconds: None,
         }
     }
 }
@@ -665,13 +669,21 @@ impl Policy {
             }
         }
         for (name, seconds) in
-            std::iter::once(("default_seconds", &policy.timeouts.default_seconds)).chain(
-                policy
-                    .timeouts
-                    .tools
-                    .iter()
-                    .map(|(name, seconds)| (name.as_str(), seconds)),
-            )
+            std::iter::once(("default_seconds", &policy.timeouts.default_seconds))
+                .chain(
+                    policy
+                        .timeouts
+                        .answer_seconds
+                        .iter()
+                        .map(|seconds| ("answer_seconds", seconds)),
+                )
+                .chain(
+                    policy
+                        .timeouts
+                        .tools
+                        .iter()
+                        .map(|(name, seconds)| (name.as_str(), seconds)),
+                )
         {
             if !(1..=MAX_TIMEOUT_SECONDS).contains(seconds) {
                 return Err(PolicyError::Timeout {
@@ -788,6 +800,18 @@ impl Policy {
                 .copied()
                 .unwrap_or(self.timeouts.default_seconds),
         )
+    }
+
+    pub(crate) fn answer_limit(&self) -> Duration {
+        let timeouts = &self.timeouts;
+        Duration::from_secs(timeouts.answer_seconds.unwrap_or_else(|| {
+            timeouts
+                .tools
+                .values()
+                .copied()
+                .fold(timeouts.default_seconds, u64::max)
+                + ANSWER_MARGIN_SECONDS
+        }))
     }
 
     pub(crate) fn allows_package(&self, name: &str) -> bool {
@@ -1097,6 +1121,39 @@ policy:
             PolicyError::TimeoutTool(name) if name == "certbot"
         ));
         assert!(Policy::parse("policy:\n  timeouts: { default_seconds: 86400 }\n").is_ok());
+    }
+
+    #[test]
+    fn the_answer_limit_is_bounded_and_by_default_a_minute_over_the_longest_process_limit() {
+        for (timeouts, seconds) in [
+            ("{ answer_seconds: 5 }", 5),
+            ("{ answer_seconds: 86400 }", 86400),
+            ("{ default_seconds: 30 }", 90),
+            (
+                "{ default_seconds: 30, tools: { apt_get: 1800, keel: 9 } }",
+                1860,
+            ),
+            ("{ tools: { keel: 9 } }", 180),
+        ] {
+            let policy = Policy::parse(&format!("policy:\n  timeouts: {timeouts}\n")).unwrap();
+            assert_eq!(
+                policy.answer_limit(),
+                Duration::from_secs(seconds),
+                "{timeouts}"
+            );
+        }
+        let policy = Policy::parse("policy: {}\n").unwrap();
+        assert_eq!(policy.answer_limit(), Duration::from_secs(180));
+        for refused in ["0", "86401"] {
+            let text = format!("policy:\n  timeouts: {{ answer_seconds: {refused} }}\n");
+            assert!(
+                matches!(
+                    Policy::parse(&text).unwrap_err(),
+                    PolicyError::Timeout { name } if name == "answer_seconds"
+                ),
+                "{refused}"
+            );
+        }
     }
 
     #[test]

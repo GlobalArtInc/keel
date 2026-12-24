@@ -255,7 +255,7 @@ an agent error reaches the form as its key (`host.error.*`) with the tool's outp
 While no enabled product loads `host`, `keel doctor` reports the agent as not in use.
 
 Every process an operation runs has a time limit, so a tool that never exits cannot hold the
-lock all operations take; a plugin the agent spawns is a long-lived service by design, not a
+lock all changes of the host take; a plugin the agent spawns is a long-lived service by design, not a
 process of an operation, and has no limit. When the limit passes, the process and its process group are killed, the
 lock is released, the operation answers `host.error.timeout` and its journal line carries that
 outcome. The limits are the `timeouts` section: `default_seconds`, 120 when the section is
@@ -264,8 +264,11 @@ a check such as `nginx.test`, an entry of `exec_allow` such as `certbot`, or one
 agent runs, `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`,
 `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill` and `keel`; a name the policy
 does not know, a limit of zero and one over 86400 seconds are refused when the policy is read. The
-limit holds for each process, so an operation that runs several may take their sum. The release
-ships:
+limit holds for each process, so an operation that runs several may take their sum. `answer_seconds`
+of the same section bounds the answer of an operation, the wait for the lock included, by default the
+longest limit of a process plus 60 seconds: past it a call that did not start answers
+`host.error.busy`, and one that did answers `host.error.timeout`, goes on under its lock and leaves a
+second journal line, `outcome=returned_late`, when it returns. The release ships:
 
 | Tool | Seconds | Used by |
 |---|---|---|

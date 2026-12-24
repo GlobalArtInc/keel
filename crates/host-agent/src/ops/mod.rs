@@ -6,6 +6,7 @@ mod fs;
 mod group;
 mod home;
 mod homedir;
+mod locks;
 mod mariadb;
 mod names;
 mod pkg;
@@ -20,7 +21,8 @@ mod user;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::time::Duration;
 
 use keel_types::without_value;
 use serde::Deserialize;
@@ -32,7 +34,8 @@ use crate::agent::AgentError;
 use crate::policy::{Naming, Policy, Product, UidRange};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
 
-pub use extension::{Operation, OperationCall, Template};
+pub use extension::{Access, Operation, OperationCall, Template};
+pub(crate) use locks::Claim;
 
 const OP_USER_CREATE: &str = "host.user.create";
 const OP_USER_DELETE: &str = "host.user.delete";
@@ -86,7 +89,7 @@ pub(crate) struct Context {
     templates: PathBuf,
     compiled: BTreeMap<String, Template>,
     operations: BTreeMap<String, Operation>,
-    serial: Mutex<()>,
+    locks: locks::Locks,
     processes: Arc<plugin::Processes>,
     gauge: system::Gauge,
 }
@@ -144,7 +147,7 @@ impl Context {
             templates,
             compiled: BTreeMap::new(),
             operations: BTreeMap::new(),
-            serial: Mutex::new(()),
+            locks: locks::Locks::default(),
             processes: Arc::default(),
             gauge: system::Gauge::default(),
         }
@@ -188,14 +191,100 @@ impl Context {
     pub(crate) fn class_of(&self, op: &str) -> Option<&str> {
         self.operations.get(op).map(Operation::class)
     }
+
+    pub(crate) fn answer_limit(&self, op: &str) -> Duration {
+        self.operations
+            .get(op)
+            .and_then(Operation::limit)
+            .unwrap_or_else(|| self.policy.answer_limit())
+    }
+
+    pub(crate) fn claim(&self, request: &Request) -> Result<Claim, Failure> {
+        let op = request.op.as_str();
+        if let Some(access) = built_in(op) {
+            if !matches!(op, plugin::OP_ACCOUNT | OP_SYSTEM_INFO) {
+                self.section(&request.product)?;
+            }
+            let claim = match access {
+                Access::Read => self.locks.read(op),
+                Access::Host | Access::Object(_) => self.locks.host(),
+            };
+            return Ok(match op {
+                OP_HOME_LIST => claim.then(self.locks.shared_accounts()),
+                OP_USER_DELETE => claim.then(self.locks.accounts_alone()),
+                _ => claim,
+            });
+        }
+        let (product, _) = self.section(&request.product)?;
+        let operation = self.operations.get(op).ok_or_else(|| unknown(op))?;
+        operation.granted(product, &request.product)?;
+        Ok(match operation.access_of(&request.args)? {
+            Access::Read => self.locks.read(op),
+            Access::Host => self.locks.host(),
+            Access::Object(key) => self.locks.object(operation.class(), &key),
+        })
+    }
+
+    fn section(&self, product: &str) -> Result<(&Product, &Naming), Failure> {
+        self.policy
+            .product(product)
+            .zip(self.policy.naming(product))
+            .ok_or_else(|| {
+                Failure::policy(format!(
+                    "the product {product} has no section in the policy"
+                ))
+            })
+    }
+}
+
+fn built_in(op: &str) -> Option<Access> {
+    match op {
+        OP_USER_GET | OP_USER_LIST | OP_USER_CHECK | OP_POLICY_GET | OP_GROUP_GET
+        | OP_GROUP_LIST | OP_FS_READ | OP_FS_LIST | OP_HOME_LIST | OP_SERVICE_LIST
+        | OP_SERVICE_STATUS | OP_PKG_GET | OP_CRON_LIST | OP_QUOTA_LIST | OP_SYSTEM_INFO => {
+            Some(Access::Read)
+        }
+        OP_USER_CREATE
+        | OP_USER_DELETE
+        | OP_USER_MODIFY
+        | OP_GROUP_CREATE
+        | OP_GROUP_DELETE
+        | OP_FS_WRITE
+        | OP_FS_REMOVE
+        | OP_FS_MKDIR
+        | OP_HOME_MKDIR
+        | OP_HOME_RENAME
+        | OP_HOME_REMOVE
+        | OP_HOME_CHMOD
+        | OP_HOME_READ
+        | OP_HOME_WRITE
+        | OP_SERVICE_RELOAD
+        | OP_SERVICE_RESTART
+        | OP_SERVICE_START
+        | OP_SERVICE_STOP
+        | OP_TEMPLATE_APPLY
+        | OP_PKG_INSTALL
+        | OP_PKG_REMOVE
+        | OP_PKG_REFRESH
+        | OP_CRON_WRITE
+        | OP_CRON_REMOVE
+        | OP_QUOTA_SET
+        | OP_EXEC
+        | OP_MARIADB_EXEC
+        | plugin::OP_ACCOUNT => Some(Access::Host),
+        _ => None,
+    }
+}
+
+fn unknown(op: &str) -> Failure {
+    Failure::new(
+        ERROR_UNKNOWN_OP,
+        format!("{op} is not an operation of the catalogue"),
+    )
 }
 
 pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Failure> {
     if request.op == plugin::OP_ACCOUNT {
-        let _serial = context
-            .serial
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         return plugin::account(context, parse(&request.args)?);
     }
     if request.op == OP_SYSTEM_INFO {
@@ -205,15 +294,7 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
             parse::<Empty>(&request.args).map(drop)?,
         );
     }
-    let (Some(product), Some(naming)) = (
-        context.policy.product(&request.product),
-        context.policy.naming(&request.product),
-    ) else {
-        return Err(Failure::policy(format!(
-            "the product {} has no section in the policy",
-            request.product
-        )));
-    };
+    let (product, naming) = context.section(&request.product)?;
     let call = Call {
         policy: &context.policy,
         admitted: context.admitted,
@@ -223,10 +304,6 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         naming,
         product_id: &request.product,
     };
-    let _serial = context
-        .serial
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let args = &request.args;
     match request.op.as_str() {
         OP_USER_CREATE => user::create(&call, parse(args)?),
@@ -279,10 +356,7 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         OP_MARIADB_EXEC => mariadb::exec(&call, parse(args)?),
         other => match context.operations.get(other) {
             Some(operation) => extension::run(&call, operation, args),
-            None => Err(Failure::new(
-                ERROR_UNKNOWN_OP,
-                format!("{other} is not an operation of the catalogue"),
-            )),
+            None => Err(unknown(other)),
         },
     }
 }
@@ -583,6 +657,61 @@ fn parse_mode(text: &str, limit: u32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{Actor, ERROR_POLICY};
+
+    #[test]
+    fn every_built_in_operation_has_its_access_and_an_invented_one_leaves_no_entry() {
+        for (access, names) in [
+            (
+                Access::Read,
+                "host.user.get host.user.list host.user.check host.policy.get host.group.get \
+                 host.group.list host.fs.read host.fs.list host.home.list host.service.list \
+                 host.service.status host.pkg.get host.cron.list host.quota.list host.system.info",
+            ),
+            (
+                Access::Host,
+                "host.user.create host.user.delete host.user.modify host.group.create \
+                 host.group.delete host.fs.write host.fs.remove host.fs.mkdir host.home.mkdir \
+                 host.home.rename host.home.remove host.home.chmod host.home.read host.home.write \
+                 host.service.reload host.service.restart host.service.start host.service.stop \
+                 host.template.apply host.pkg.install host.pkg.remove host.pkg.refresh \
+                 host.cron.write host.cron.remove host.quota.set host.exec mariadb.exec \
+                 host.plugin.account",
+            ),
+        ] {
+            for name in names.split_whitespace() {
+                assert_eq!(built_in(name).as_ref(), Some(&access), "{name}");
+            }
+        }
+        let policy = Policy::parse("policy:\n  products:\n    demo: {}\n").unwrap();
+        let context = Context::new(policy, 0, PathBuf::new());
+        let claim = |op: &str, product: &str| {
+            context.claim(&Request {
+                id: 1,
+                op: op.to_owned(),
+                actor: Actor {
+                    login: "alice".to_owned(),
+                    level: "user".to_owned(),
+                },
+                request_id: "r".to_owned(),
+                product: product.to_owned(),
+                args: Value::Null,
+            })
+        };
+        for (op, product, key) in [
+            ("host.invented", "demo", ERROR_UNKNOWN_OP),
+            ("demo.invented", "demo", ERROR_UNKNOWN_OP),
+            ("host.fs.read", "absent", ERROR_POLICY),
+        ] {
+            let Err(failure) = claim(op, product) else {
+                panic!("{op} of {product} was admitted");
+            };
+            assert_eq!(failure.key, key, "{op}");
+        }
+        assert_eq!(context.locks.entries(), (0, 0));
+        assert!(claim("host.system.info", "host").is_ok());
+        assert_eq!(context.locks.entries(), (0, 1));
+    }
 
     #[test]
     fn a_refusal_of_the_arguments_does_not_repeat_the_value_that_was_sent() {

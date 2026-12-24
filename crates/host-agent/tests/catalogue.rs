@@ -6,10 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
-use keel_host_agent::{Agent, AgentError, Failure, Operation, OperationCall, Policy, Template};
+use keel_host_agent::{
+    Access, Agent, AgentError, Failure, Operation, OperationCall, Policy, Template,
+};
 use keel_kernel::Composition;
 use keel_sdk::schemars::JsonSchema;
-use keel_sdk::{AgentOp, AgentOpError, AgentScope, ConfigTemplate, ModuleDef, Registrar};
+use keel_sdk::{
+    AgentAccess, AgentOp, AgentOpError, AgentScope, ConfigTemplate, ModuleDef, Registrar,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -102,7 +106,7 @@ fn peek(_: &dyn AgentScope, args: PeekArgs) -> Result<Peek, AgentOpError> {
 
 fn note_init(r: &mut Registrar) -> keel_sdk::Result<()> {
     r.contribute(ConfigTemplate::new(DIGEST_TEMPLATE, DIGEST_TEXT).validate(DIGEST_CHECK))
-        .contribute(AgentOp::new::<StatArgs, Stat>(DIGEST_STAT, stat).policy(DIGEST_CLASS))
+        .contribute(AgentOp::read::<StatArgs, Stat>(DIGEST_STAT, stat).policy(DIGEST_CLASS))
         .contribute(AgentOp::new::<PeekArgs, Peek>(DIGEST_PEEK, peek).policy(DIGEST_CLASS));
     Ok(())
 }
@@ -199,19 +203,30 @@ fn demo_contributions() -> (Vec<AgentOp>, Vec<ConfigTemplate>) {
     )
 }
 
+fn operation(op: AgentOp) -> Operation {
+    let name = op.name().to_owned();
+    let class = op.class().to_owned();
+    let limit = op.answer_limit();
+    let named = op.clone();
+    let operation = Operation::new(&name, &class, move |call, args| {
+        op.run(&Scope(call), args)
+            .map_err(|error| Failure::new(error.key(), error.detail()))
+    })
+    .access(move |args| match named.access(args) {
+        Ok(AgentAccess::Read) => Ok(Access::Read),
+        Ok(AgentAccess::Host) => Ok(Access::Host),
+        Ok(AgentAccess::Object(key)) => Ok(Access::Object(key)),
+        Err(error) => Err(Failure::new(error.key(), error.detail())),
+    });
+    match limit {
+        Some(limit) => operation.answers_within(limit),
+        None => operation,
+    }
+}
+
 fn demo_catalogue() -> (Vec<Operation>, Vec<Template>) {
     let (ops, templates) = demo_contributions();
-    let operations = ops
-        .into_iter()
-        .map(|op| {
-            let name = op.name().to_owned();
-            let class = op.class().to_owned();
-            Operation::new(&name, &class, move |call, args| {
-                op.run(&Scope(call), args)
-                    .map_err(|error| Failure::new(error.key(), error.detail()))
-            })
-        })
-        .collect();
+    let operations = ops.into_iter().map(operation).collect();
     let templates = templates
         .iter()
         .map(|template| Template::new(template.id(), template.text(), template.check()))
