@@ -1097,7 +1097,7 @@ async fn a_retry_names_the_removal_command_only_for_an_account_the_agent_calls_o
 }
 
 #[tokio::test]
-async fn an_untouched_form_of_a_reseller_without_api_tokens_is_not_refused() {
+async fn an_untouched_form_of_a_reseller_without_api_tokens_or_certificates_is_not_refused() {
     let site = Site::new();
     let harness = panel(&site).await;
     let mut tokenless = harness.principal(Who::Reseller).clone();
@@ -1117,6 +1117,23 @@ async fn an_untouched_form_of_a_reseller_without_api_tokens_is_not_refused() {
     form["password"] = json!(PASSWORD);
     form.as_object_mut().expect("an object").remove("mailLink");
     let made = harness.call_as_principal(&tokenless, PROVISION, form).await;
+    quiet(&made);
+    assert!(made.data().is_some(), "{:?}", made.error());
+
+    let mut bare = harness.principal(Who::Reseller).clone();
+    bare.grants
+        .insert("hosting.certificate.manage".to_owned(), false);
+    let defaults = harness
+        .call_as_principal(&bare, "hosting.user.defaults", json!({}))
+        .await;
+    let mut form = data(&defaults).clone();
+    assert_eq!(form["certificates"], json!(true));
+    assert_eq!(data(&holder)["certificates"], json!(true));
+    form["login"] = json!("uncertified");
+    form["password"] = json!(PASSWORD);
+    let object = form.as_object_mut().expect("an object");
+    object.remove("mailLink");
+    let made = harness.call_as_principal(&bare, PROVISION, form).await;
     quiet(&made);
     assert!(made.data().is_some(), "{:?}", made.error());
     harness.finish().await;

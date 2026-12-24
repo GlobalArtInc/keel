@@ -112,6 +112,7 @@ pub fn password_set(passwords: Arc<Passwords>) -> FunctionDef {
                 let params = call.params();
                 let (target, login) = match params.principal {
                     Some(target) => {
+                        reach::password_of_another(call.principal())?;
                         let target = below_caller(&call, target).await?;
                         (target, login_of(&call, target).await?)
                     }
@@ -127,6 +128,10 @@ pub fn password_set(passwords: Arc<Passwords>) -> FunctionDef {
                 let held = password::hold(tx, target).await?;
                 if verified.is_some_and(|verified| held != Some(verified)) {
                     return Err(credentials());
+                }
+                if params.principal.is_some() {
+                    reach::hold(tx, target).await?;
+                    below_caller(&call, target).await?;
                 }
                 let keep = match params.principal {
                     Some(_) => None,

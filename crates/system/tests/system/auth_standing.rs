@@ -643,6 +643,35 @@ async fn a_sign_in_or_a_change_that_checked_a_hash_replaced_before_its_lock_is_r
 }
 
 #[tokio::test]
+async fn a_password_is_not_set_for_a_target_raised_to_the_level_of_the_caller_before_the_write() {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).id;
+    let reseller = signed_in(&http, Who::Reseller).await;
+    let held = Db::from_transaction(harness.db().begin().await.expect("a transaction"));
+    held.execute_unprepared(&format!(
+        "UPDATE keel_principal SET level = 'reseller' WHERE id = '{a1}'"
+    ))
+    .await
+    .expect("the level is raised");
+    let (late, ()) = tokio::join!(
+        call(
+            &http,
+            &reseller,
+            "auth.password.set",
+            json!({ "principal": a1, "password": RENEWED }),
+        ),
+        async {
+            until_waiting(&harness).await;
+            commit(held).await;
+        }
+    );
+    refused(&late, 403, "auth.error.not_below");
+    assert_eq!(login(&http, "a1", RENEWED).await.status, 401);
+    assert_eq!(login(&http, "a1", PASSWORD).await.status, 200);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn every_request_refuses_a_principal_under_a_suspended_or_deleting_ancestor() {
     let (harness, http) = boot().await;
     let accounts = harness.fixtures().accounts.clone();

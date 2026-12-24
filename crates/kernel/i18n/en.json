@@ -199,6 +199,7 @@
       "multi_field": "The field {field} cannot be edited across several rows",
       "multi_unmasked": "The field {field} is not in the mask of the group edit",
       "not_found": "Not found",
+      "nul_character": "The text holds the character U+0000, which is not accepted",
       "on_behalf": "This credential may not act on behalf of a customer",
       "outbox_row": "The outbox row {seq} carries an unreadable {member}",
       "outbox_seq": "The outbox did not answer the sequence number of a written event",

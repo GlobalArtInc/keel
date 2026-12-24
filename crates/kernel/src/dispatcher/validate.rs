@@ -14,6 +14,8 @@ use super::schema::{Node, Tree, push_index, push_segment};
 pub const FILE_TOO_LARGE_KEY: &str = "keel.error.file_too_large";
 pub const FILE_TYPE_KEY: &str = "keel.error.file_type";
 pub const FILE_ENCODING_KEY: &str = "keel.error.file_encoding";
+pub const NUL_KEY: &str = "keel.error.nul_character";
+const NUL: char = '\0';
 
 pub struct ParamsValidator {
     schema: Validator,
@@ -89,6 +91,36 @@ impl ParamsValidator {
             return Ok(());
         }
         Err(KeelError::new(ErrorCode::Validation).fields(fields))
+    }
+}
+
+pub fn refuse_nul(params: &Value) -> Result<(), KeelError> {
+    if !holds_nul(params) {
+        return Ok(());
+    }
+    let refused = KeelError::validation(NUL_KEY);
+    let field = params.as_object().and_then(|object| {
+        object
+            .iter()
+            .find(|(name, value)| {
+                !name.contains(NUL) && value.as_str().is_some_and(|text| text.contains(NUL))
+            })
+            .map(|(name, _)| name.as_str())
+    });
+    Err(match field {
+        Some(name) => refused.field(name),
+        None => refused,
+    })
+}
+
+fn holds_nul(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains(NUL),
+        Value::Array(items) => items.iter().any(holds_nul),
+        Value::Object(object) => object
+            .iter()
+            .any(|(name, nested)| name.contains(NUL) || holds_nul(nested)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }
 
@@ -624,6 +656,30 @@ mod tests {
             file_encoding("text").key.as_deref(),
             Some(FILE_ENCODING_KEY)
         );
+    }
+
+    #[test]
+    fn a_nul_is_refused_in_a_value_and_in_a_key_at_any_depth_and_names_a_top_level_field() {
+        refuse_nul(
+            &json!({ "name": "a\\u0000b", "ttl": 1, "nested": [null, { "x": "\u{fffd}" }] }),
+        )
+        .unwrap();
+        let named = refuse_nul(&json!({ "deep": ["\0"], "name": "a\0" })).unwrap_err();
+        assert_eq!(named.code(), ErrorCode::Validation);
+        assert_eq!(named.key(), NUL_KEY);
+        assert_eq!(named.field_path(), Some("name"));
+        for params in [
+            json!({ "records": [{ "ip": "\0" }] }),
+            json!({ "records": [{ "i\0p": "10.0.0.1" }] }),
+            json!({ "na\0me": "a" }),
+            json!({ "na\0me": "a\0" }),
+            json!(["\0"]),
+            json!("\0"),
+        ] {
+            let refused = refuse_nul(&params).unwrap_err();
+            assert_eq!(refused.key(), NUL_KEY, "{params}");
+            assert_eq!(refused.field_path(), None, "{params}");
+        }
     }
 
     #[test]

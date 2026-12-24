@@ -789,7 +789,11 @@ function attribute ([06-host.md](06-host.md)).
   a bounded channel of 10 000 events and returns at once, the worker writes batches of up to 200
   rows or every 250 milliseconds with one multi-row insert into `audit_call`, a full channel
   drops the event and counts it in the log rather than slowing a call, and `stop` drains the
-  channel; `api::Flush` awaits the worker for tests and for the support bundle. Functions with
+  channel; `api::Flush` awaits the worker for tests and for the support bundle. One row never
+  costs another: U+0000 is written as U+FFFD in every text and in the JSON of a row, and a batch
+  the database refuses is written again row by row, so only a row that fails alone is dropped,
+  with its function and request id in the log and never its parameters. When the connection itself
+  is lost, the rest of that batch is dropped the same way without waiting for each row. Functions with
   `mode: read` are not audited by default.
 - Masking follows the `secret` attribute in the schema; the same flag drives logs and the
   support bundle. Failed calls are recorded too, with the password masked.

@@ -507,6 +507,67 @@ async fn flush_returns_after_the_batch_is_written_and_a_stop_leaves_no_event_unw
     database.finish().await;
 }
 
+#[tokio::test]
+async fn a_guest_signing_in_with_a_nul_is_refused_at_the_field_and_audited() {
+    let (harness, http) = boot().await;
+    let refused = http
+        .request(
+            "POST",
+            "/api/v1/call/auth.login",
+            &[JSON],
+            Some(r#"{"login":"nul\u0000probe","password":"x"}"#),
+        )
+        .await;
+    assert_eq!(refused.status, 422, "{}", refused.body);
+    let field = refused.json()["error"]["fields"][0].clone();
+    assert_eq!(field["path"], json!("login"), "{}", refused.body);
+    assert_eq!(field["key"], json!("keel.error.nul_character"));
+    flush(&harness).await;
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT principal_login || ' ' || status || ' ' || error_code || ' ' || (params_redacted ->> 'login') FROM audit_call WHERE {RECENT}")
+        )
+        .await,
+        ["nul\u{fffd}probe failed validation nul\u{fffd}probe"]
+    );
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_row_the_database_refuses_costs_no_other_row_of_its_batch() {
+    let harness = Harness::new().module(&MODULE).boot().await;
+    harness
+        .database()
+        .rows("ALTER TABLE audit_call ADD CONSTRAINT refused CHECK (request_id <> 'req-flood-1')")
+        .await;
+    let sink = harness
+        .registry()
+        .services()
+        .get::<dyn AuditSink>()
+        .expect("the audit module provides the sink");
+    let a1 = harness.principal(Who::A1).clone();
+    let at = harness.clock().now();
+    for n in 0..3 {
+        let mut event = event(at, &a1, n);
+        if n == 2 {
+            event.params = json!({ "kind": "nul\0" });
+        }
+        sink.record(event);
+    }
+    flush(&harness).await;
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT request_id || ' ' || (params_redacted ->> 'kind') FROM audit_call WHERE request_id LIKE 'req-flood-%' ORDER BY 1"
+        )
+        .await,
+        ["req-flood-0 user", "req-flood-2 nul\u{fffd}"]
+    );
+    harness.finish().await;
+}
+
 struct CallFixture;
 
 #[async_trait]

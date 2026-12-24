@@ -3,6 +3,7 @@ use keel_sdk::system::PrincipalSource;
 use keel_sdk::types::{ActorVia, MetaActor, MetaPrincipal, Via};
 
 use super::functions::{Nothing, below_caller, session_client};
+use super::reach;
 use super::session;
 
 pub const PERMISSION: &str = "auth.su";
@@ -45,6 +46,7 @@ pub fn su() -> FunctionDef {
                 .by_id(target, call.db())
                 .await?
                 .ok_or_else(|| KeelError::not_found("keel.error.not_found").field("principal"))?;
+            reach::strictly_below(entered.level, caller)?;
             let tx = call.tx()?;
             let parent = session::row(tx, &id_hash)
                 .await?

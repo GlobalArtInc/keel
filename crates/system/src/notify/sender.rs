@@ -48,6 +48,7 @@ pub fn reason_of(error: &KeelError) -> String {
         .and_then(Value::as_str)
         .map(|reason| format!("{}: {reason}", error.key()))
         .unwrap_or_else(|| error.to_string())
+        .replace('\0', "\u{fffd}")
 }
 
 pub async fn run(started: Arc<Started>) {
@@ -292,6 +293,8 @@ mod tests {
         );
         let error = KeelError::unavailable("notify.error.email_send").param("reason", "refused");
         assert_eq!(reason_of(&error), "notify.error.email_send: refused");
+        let nul = KeelError::unavailable("notify.error.email_send").param("reason", "no\0");
+        assert_eq!(reason_of(&nul), "notify.error.email_send: no\u{fffd}");
         let bare = KeelError::not_found(ERROR_CHANNEL_GONE).param("id", "01J");
         assert_eq!(
             reason_of(&bare),

@@ -1930,6 +1930,53 @@ async fn the_audit_event_is_raised_after_commit_and_after_rollback_with_the_outc
 }
 
 #[tokio::test]
+async fn a_nul_in_the_parameters_is_refused_before_the_row_is_looked_up_and_the_refusal_is_audited()
+{
+    let bench = bench().await;
+    for (id, params, path) in [
+        (
+            "nul-field",
+            json!({ "title": "a\0", "pages": 1 }),
+            Some("title"),
+        ),
+        (
+            "nul-key",
+            json!({ "id": "\0", "title": "a", "pages": 1 }),
+            Some("id"),
+        ),
+        (
+            "nul-group",
+            json!({ "ids": ["\0"], "fields": {}, "mask": [] }),
+            None,
+        ),
+    ] {
+        let refused = bench
+            .call_with(
+                principal(Level::User, CUSTOMER),
+                "shelf.book.edit",
+                params,
+                request(id),
+            )
+            .await;
+        assert_eq!(code(&refused), ErrorCode::Validation, "{id}");
+        let error = refused.error().expect("a refusal");
+        match path {
+            Some(path) => {
+                assert_eq!(error.fields.len(), 1, "{id}: {error:?}");
+                assert_eq!(error.fields[0].path, path);
+                assert_eq!(error.fields[0].key.as_deref(), Some(dispatcher::NUL_KEY));
+            }
+            None => assert_eq!(error.key, dispatcher::NUL_KEY, "{id}: {error:?}"),
+        }
+        let events = RECORDER.audit_of(id);
+        assert_eq!(events.len(), 1, "{id}");
+        assert!(!events[0].outcome.is_committed(), "{id}");
+    }
+    assert!(bench.titles().await.is_empty());
+    bench.finish().await;
+}
+
+#[tokio::test]
 async fn secret_fields_are_masked_in_the_response_in_a_replay_and_in_the_audit_event() {
     let bench = bench().await;
     let alice = principal(Level::User, CUSTOMER);

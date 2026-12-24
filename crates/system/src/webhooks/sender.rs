@@ -370,7 +370,7 @@ async fn drain(mut response: reqwest::Response) -> String {
             Ok(None) | Err(_) => break,
         }
     }
-    let text = String::from_utf8_lossy(&read);
+    let text = String::from_utf8_lossy(&read).replace('\0', "\u{fffd}");
     truncate(text.trim(), ERROR_CAP / 2)
 }
 
@@ -396,6 +396,12 @@ mod tests {
             ]
         );
         assert_eq!(MAX_ATTEMPTS, 6);
+    }
+
+    #[tokio::test]
+    async fn a_nul_in_the_answer_of_a_target_is_replaced() {
+        let answer = axum::http::Response::new("a\0b");
+        assert_eq!(drain(answer.into()).await, "a\u{fffd}b");
     }
 
     #[test]

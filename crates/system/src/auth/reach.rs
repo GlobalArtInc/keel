@@ -86,11 +86,39 @@ fn read_refusal(caller: &Principal, permissions: &dyn PermissionCatalogue) -> Op
 pub(super) fn refusal(standing: Option<Standing>, caller: &Principal) -> Result<Id> {
     match standing {
         Some(Standing::Below(account)) => Ok(account),
-        Some(Standing::NotBelow(level)) => Err(KeelError::forbidden("auth.error.not_below")
-            .param("level", level.as_str())
-            .param("caller", caller.level.as_str())),
+        Some(Standing::NotBelow(level)) => Err(not_below(level, caller)),
         Some(Standing::Unseen) | None => Err(KeelError::not_found("keel.error.not_found")),
     }
+}
+
+fn not_below(level: Level, caller: &Principal) -> KeelError {
+    KeelError::forbidden("auth.error.not_below")
+        .param("level", level.as_str())
+        .param("caller", caller.level.as_str())
+}
+
+pub(super) fn strictly_below(level: Level, caller: &Principal) -> Result<()> {
+    if level >= caller.level {
+        return Err(not_below(level, caller));
+    }
+    Ok(())
+}
+
+pub(super) fn password_of_another(caller: &Principal) -> Result<()> {
+    if caller.level < PASSWORD_OF_ANOTHER {
+        return Err(
+            KeelError::forbidden("keel.error.level").param("level", PASSWORD_OF_ANOTHER.as_str())
+        );
+    }
+    Ok(())
+}
+
+pub(super) async fn hold(tx: &Db, target: Id) -> Result<()> {
+    principal::Entity::find_by_id(target.to_string())
+        .lock_shared()
+        .one(tx)
+        .await?;
+    Ok(())
 }
 
 fn admitted(caller: &Principal, function: &str) -> bool {
@@ -98,7 +126,7 @@ fn admitted(caller: &Principal, function: &str) -> bool {
 }
 
 fn may_set_password(caller: &Principal, permissions: &dyn PermissionCatalogue) -> bool {
-    caller.level >= PASSWORD_OF_ANOTHER
+    password_of_another(caller).is_ok()
         && permissions.holds(caller, PASSWORD_MANAGE)
         && admitted(caller, PASSWORD_SET)
 }
@@ -263,6 +291,27 @@ mod tests {
         let mut refused = caller(Level::Reseller, Scope::Full);
         refused.grants.insert(PASSWORD_MANAGE.to_owned(), false);
         assert!(!may_set_password(&refused, &Defaults));
+    }
+
+    #[test]
+    fn setting_a_password_of_another_is_refused_under_the_reseller_level() {
+        for level in [Level::Reseller, Level::Admin] {
+            assert!(password_of_another(&caller(level, Scope::Full)).is_ok());
+        }
+        let refused = password_of_another(&caller(Level::User, Scope::Full)).unwrap_err();
+        assert_eq!(refused.key(), "keel.error.level");
+        assert_eq!(refused.params()["level"], json!("reseller"));
+    }
+
+    #[test]
+    fn a_level_read_again_passes_only_strictly_below_the_caller() {
+        let me = caller(Level::Reseller, Scope::Full);
+        assert!(strictly_below(Level::User, &me).is_ok());
+        for level in [Level::Reseller, Level::Admin] {
+            let refused = strictly_below(level, &me).unwrap_err();
+            assert_eq!(refused.key(), "auth.error.not_below");
+            assert_eq!(refused.params()["level"], json!(level.as_str()));
+        }
     }
 
     #[test]

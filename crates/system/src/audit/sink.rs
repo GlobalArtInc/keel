@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{EntityTrait, Set};
+use keel_sdk::sea_orm::{DbErr, EntityTrait, RuntimeErr, Set, SqlxError};
 use keel_sdk::system::{AuditEvent, AuditOutcome, AuditSink};
 use keel_sdk::types::Via;
 use tokio::sync::mpsc::error::TrySendError;
@@ -18,6 +18,8 @@ pub const BATCH_WAIT: Duration = Duration::from_millis(250);
 pub const STATUS_COMMITTED: &str = "committed";
 pub const STATUS_FAILED: &str = "failed";
 const CLAIMED_LOGIN_CHARS: usize = 64;
+const NUL: char = '\0';
+const REPLACEMENT: &str = "\u{fffd}";
 
 enum Message {
     Event(Box<AuditEvent>),
@@ -150,10 +152,75 @@ async fn write(db: &Db, rows: Vec<call::ActiveModel>) {
     let mut rows = rows.into_iter().peekable();
     while rows.peek().is_some() {
         let chunk: Vec<call::ActiveModel> = rows.by_ref().take(BATCH_ROWS).collect();
-        let count = chunk.len();
-        if let Err(error) = call::Entity::insert_many(chunk).exec(db).await {
-            tracing::error!(count, error = %error, "an audit batch could not be written");
+        if let Err(error) = insert(db, chunk.clone()).await {
+            tracing::warn!(
+                count = chunk.len(),
+                error = %error,
+                "an audit batch could not be written; its rows are written one by one"
+            );
+            write_one_by_one(db, chunk).await;
         }
+    }
+}
+
+async fn write_one_by_one(db: &Db, rows: Vec<call::ActiveModel>) {
+    let mut away = false;
+    for row in rows {
+        let function = row.function.try_as_ref().cloned();
+        let request_id = row.request_id.try_as_ref().cloned();
+        if away {
+            tracing::error!(
+                function,
+                request_id,
+                "the database is away; an audit row is dropped"
+            );
+            continue;
+        }
+        if let Err(error) = insert(db, vec![row]).await {
+            away = is_away(&error);
+            tracing::error!(
+                function,
+                request_id,
+                error = %error,
+                "an audit row could not be written; it is dropped"
+            );
+        }
+    }
+}
+
+async fn insert(db: &Db, rows: Vec<call::ActiveModel>) -> Result<(), DbErr> {
+    call::Entity::insert_many(rows).exec(db).await.map(|_| ())
+}
+
+fn is_away(error: &DbErr) -> bool {
+    matches!(
+        error,
+        DbErr::ConnectionAcquire(_)
+            | DbErr::Conn(_)
+            | DbErr::Exec(RuntimeErr::SqlxError(SqlxError::Io(_)))
+            | DbErr::Query(RuntimeErr::SqlxError(SqlxError::Io(_)))
+    )
+}
+
+fn text(text: String) -> String {
+    if text.contains(NUL) {
+        text.replace(NUL, REPLACEMENT)
+    } else {
+        text
+    }
+}
+
+fn document(value: Value) -> Value {
+    match value {
+        Value::String(found) => Value::String(text(found)),
+        Value::Array(items) => Value::Array(items.into_iter().map(document).collect()),
+        Value::Object(object) => Value::Object(
+            object
+                .into_iter()
+                .map(|(name, nested)| (text(name), document(nested)))
+                .collect(),
+        ),
+        other => other,
     }
 }
 
@@ -164,7 +231,7 @@ pub fn row_of(event: AuditEvent) -> call::ActiveModel {
         AuditOutcome::Failed { error } => (
             STATUS_FAILED,
             Some(error.code.as_str().to_owned()),
-            Some(error.key),
+            Some(text(error.key)),
         ),
     };
     let actor = principal.actor.as_deref();
@@ -173,22 +240,22 @@ pub fn row_of(event: AuditEvent) -> call::ActiveModel {
     call::ActiveModel {
         id: Set(Id::generate().to_string()),
         at: Set(event.at),
-        request_id: Set(event.request_id),
-        function: Set(event.function),
-        module: Set(event.module),
+        request_id: Set(text(event.request_id)),
+        function: Set(text(event.function)),
+        module: Set(text(event.module)),
         principal_id: Set((principal.level != Level::Guest).then(|| principal.id.to_string())),
-        principal_login: Set(login),
+        principal_login: Set(text(login)),
         account_id: Set(principal.account_id.to_string()),
         actor_principal_id: Set(actor.map(|actor| actor.id.to_string())),
-        actor_login: Set(actor.map(|actor| actor.login.clone())),
-        via: Set(via_text(&principal.via)),
+        actor_login: Set(actor.map(|actor| text(actor.login.clone()))),
+        via: Set(text(via_text(&principal.via))),
         ip: Set(event
             .client
             .and_then(|client| client.ip)
             .map(|ip| ip.to_string())),
-        params_redacted: Set(event.params),
-        subject: Set(event.subject),
-        after: Set(event.result),
+        params_redacted: Set(document(event.params)),
+        subject: Set(event.subject.map(text)),
+        after: Set(event.result.map(document)),
         status: Set(status.to_owned()),
         error_code: Set(error_code),
         error_key: Set(error_key),
@@ -351,6 +418,36 @@ mod tests {
         known.function = "auth.login".into();
         known.params = json!({ "login": "alice" });
         assert_eq!(set(&row_of(known).principal_login), "a1");
+    }
+
+    #[test]
+    fn a_nul_is_replaced_in_every_text_and_in_the_keys_and_values_of_the_json() {
+        let mut claim = event(principal(Level::Guest, "guest"), AuditOutcome::Committed);
+        claim.function = "auth.login".into();
+        claim.request_id = "req\0".into();
+        claim.params = json!({ "login": "nul\0probe", "k\0": [{ "deep": "\0" }], "n": 1 });
+        claim.subject = Some("s\0".into());
+        claim.result = Some(json!({ "id": "\0" }));
+        let row = row_of(claim);
+        assert_eq!(set(&row.request_id), "req\u{fffd}");
+        assert_eq!(set(&row.principal_login), "nul\u{fffd}probe");
+        assert_eq!(set(&row.subject).as_deref(), Some("s\u{fffd}"));
+        assert_eq!(set(&row.after), Some(json!({ "id": "\u{fffd}" })));
+        assert_eq!(
+            set(&row.params_redacted),
+            json!({ "login": "nul\u{fffd}probe", "k\u{fffd}": [{ "deep": "\u{fffd}" }], "n": 1 })
+        );
+    }
+
+    #[test]
+    fn a_lost_connection_is_told_from_a_row_the_database_refuses() {
+        let io = || SqlxError::Io(std::io::Error::other("reset"));
+        assert!(is_away(&DbErr::Exec(RuntimeErr::SqlxError(io()))));
+        assert!(is_away(&DbErr::Conn(RuntimeErr::SqlxError(io()))));
+        assert!(!is_away(&DbErr::Exec(RuntimeErr::Internal("row".into()))));
+        assert!(!is_away(&DbErr::Query(RuntimeErr::SqlxError(
+            SqlxError::RowNotFound
+        ))));
     }
 
     #[test]

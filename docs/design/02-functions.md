@@ -338,7 +338,11 @@ A function declares `mode: read | write`, and the mode decides which stages exis
 1. **Resolve.** The name is looked up in the frozen registry; kind and mode are read from the
    descriptor. An unknown name ends the call here.
 2. **Guards.** Level, permission, feature, token scope, module guards, and `OwnedGuard` for
-   functions with a `key`. Any failure ends the call here.
+   functions with a `key`. Any failure ends the call here. Between the module guards and
+   `OwnedGuard` a string or an object key holding U+0000 anywhere in the parameters is refused with
+   `validation` and the key `keel.error.nul_character`, on the field when it is the value of a
+   top-level one: PostgreSQL stores the character neither in `text` nor in `jsonb`. The check is the
+   same for HTTP, the socket and a nested `invoke`.
 3. **Strip and validate.** Fields above the caller's level are handled first — removed on the
    way out, `forbidden_field` on the way in — then the parameters are validated against the
    schema and the `check` presets.

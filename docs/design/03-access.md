@@ -223,7 +223,9 @@ the caller itself unless a peer token raised its level above its stored one. It
   `auth.su` would (also `auth.su` held, no actor, a session rather than a token); an id out of
   reach answers as an unknown one, both false. `password_set_at` gives the moment of the stored
   password of one principal in reach, to a caller of level `reseller` or above. The answer only
-  decides what a screen offers; the functions refuse by themselves.
+  decides what a screen offers; the functions refuse by themselves. `auth.password.set` for
+  another principal asks the rule again under a `FOR SHARE` lock on the target, taken after the lock
+  on its password, and `auth.su` compares the level again on the principal it enters.
 - The audit record contains both sides: the effective principal and the actor.
 - A guest has no principal, so `audit_call.principal_id` is `NULL` and `principal_login` is
   `guest`, except for `auth.login`: its row carries the text of `params.login` cut to 64

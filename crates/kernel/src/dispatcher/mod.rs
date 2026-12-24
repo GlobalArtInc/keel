@@ -56,7 +56,7 @@ pub use raw::{
 pub use strip::MASK;
 pub use task::BATCH_LOG_PREFIX;
 pub(crate) use unit::Unit;
-pub use validate::{FILE_ENCODING_KEY, FILE_TOO_LARGE_KEY, FILE_TYPE_KEY, SchemaError};
+pub use validate::{FILE_ENCODING_KEY, FILE_TOO_LARGE_KEY, FILE_TYPE_KEY, NUL_KEY, SchemaError};
 
 pub(crate) use strip::Plan;
 pub(crate) use validate::{file_encoding, file_too_large, file_type};
@@ -762,6 +762,7 @@ impl Inner {
                 }
             }
         }
+        validate::refuse_nul(params)?;
         guards::owned(handle.db(), handle.account_scope(), function.def(), params).await?;
         target
             .prepared
@@ -792,6 +793,7 @@ impl Inner {
                 guard.hook.check(function.name(), &probe).await?;
             }
         }
+        validate::refuse_nul(params)?;
         let Some(key) = def.key() else {
             return Err(KeelError::internal(GROUP_READ_KEY).param("function", def.name()));
         };

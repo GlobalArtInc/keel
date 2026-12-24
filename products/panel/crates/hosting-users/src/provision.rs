@@ -256,7 +256,8 @@ pub(crate) fn defaults(offered: Arc<Offered>) -> FunctionDef {
                     hints: offered.defaults(&call)?,
                     shell: false,
                     mail_link: false,
-                    certificates: form::holds(&call, caller, CERTIFICATES.1)?,
+                    certificates: form::holds(&call, caller, CERTIFICATES.1)?
+                        || form::by_default(&call, caller, Level::User, CERTIFICATES.1)?,
                     api_tokens: !form::holds(&call, caller, API_TOKENS.1)?
                         && form::by_default(&call, caller, Level::User, API_TOKENS.1)?,
                     limits,
