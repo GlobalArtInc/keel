@@ -686,7 +686,7 @@ mod tests {
             product: "host".to_owned(),
             args: Value::Null,
         };
-        let answer = execute(&context, &request).unwrap();
+        let answer = execute(&context, &request).unwrap().data;
         let disks = answer["disks"].as_array().unwrap();
         assert_eq!(disks[0]["mount"], "/", "{answer}");
         let mut expected: Vec<_> = [Path::new(ROOT), &first, &second]

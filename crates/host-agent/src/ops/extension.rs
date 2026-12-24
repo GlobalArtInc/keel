@@ -1,8 +1,10 @@
 use std::borrow::Cow;
+use std::os::fd::OwnedFd;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use rustix::io::{FdFlags, fcntl_setfd};
 use serde_json::Value;
 
 use super::{Call, Dest, Jobs};
@@ -10,7 +12,25 @@ use crate::policy::Product;
 use crate::protocol::{ERROR_IO, Failure};
 
 type Handler = dyn Fn(&OperationCall<'_>, Value) -> Result<Value, Failure> + Send + Sync;
+type Opener = dyn Fn(&OperationCall<'_>, Value) -> Result<(Value, OwnedFd), Failure> + Send + Sync;
 type Accessor = dyn Fn(&Value) -> Result<Access, Failure> + Send + Sync;
+
+enum Answering {
+    Plain(Box<Handler>),
+    Stream(Box<Opener>),
+}
+
+#[derive(Debug)]
+pub(crate) struct Returned {
+    pub(crate) data: Value,
+    pub(crate) stream: Option<OwnedFd>,
+}
+
+impl Returned {
+    pub(super) fn plain(data: Value) -> Self {
+        Self { data, stream: None }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Access {
@@ -24,7 +44,7 @@ pub struct Operation {
     class: String,
     access: Box<Accessor>,
     limit: Option<Duration>,
-    handler: Box<Handler>,
+    handler: Answering,
 }
 
 impl Operation {
@@ -38,7 +58,24 @@ impl Operation {
             class: class.to_owned(),
             access: Box::new(|_| Ok(Access::Host)),
             limit: None,
-            handler: Box::new(handler),
+            handler: Answering::Plain(Box::new(handler)),
+        }
+    }
+
+    pub fn stream(
+        name: &str,
+        class: &str,
+        handler: impl Fn(&OperationCall<'_>, Value) -> Result<(Value, OwnedFd), Failure>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self {
+            name: name.to_owned(),
+            class: class.to_owned(),
+            access: Box::new(|_| Ok(Access::Read)),
+            limit: None,
+            handler: Answering::Stream(Box::new(handler)),
         }
     }
 
@@ -152,9 +189,26 @@ impl OperationCall<'_> {
     }
 }
 
-pub(super) fn run(call: &Call<'_>, operation: &Operation, args: &Value) -> Result<Value, Failure> {
+pub(super) fn run(
+    call: &Call<'_>,
+    operation: &Operation,
+    args: &Value,
+) -> Result<Returned, Failure> {
     let policy = operation.granted(call.product, call.product_id)?;
-    (operation.handler)(&OperationCall { call, policy }, given(args).into_owned())
+    let call = OperationCall { call, policy };
+    let args = given(args).into_owned();
+    match &operation.handler {
+        Answering::Plain(handler) => handler(&call, args).map(Returned::plain),
+        Answering::Stream(opener) => {
+            let (data, stream) = opener(&call, args)?;
+            fcntl_setfd(&stream, FdFlags::CLOEXEC)
+                .map_err(|error| Failure::io("the flags of the stream", &error.into()))?;
+            Ok(Returned {
+                data,
+                stream: Some(stream),
+            })
+        }
+    }
 }
 
 fn given(args: &Value) -> Cow<'_, Value> {
@@ -162,5 +216,43 @@ fn given(args: &Value) -> Cow<'_, Value> {
         Cow::Owned(Value::Object(Default::default()))
     } else {
         Cow::Borrowed(args)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixStream;
+
+    use rustix::io::fcntl_getfd;
+
+    use super::super::{Context, execute};
+    use super::*;
+    use crate::policy::Policy;
+    use crate::protocol::{Actor, Request};
+
+    #[test]
+    fn a_stream_is_close_on_exec_whatever_its_handler_left() {
+        let policy =
+            Policy::parse("policy:\n  products:\n    demo: { classes: { probe: {} } }\n").unwrap();
+        let mut context = Context::new(policy, 0, PathBuf::from("/nonexistent"));
+        let inherited = Operation::stream("probe.open", "probe", |_, args| {
+            let (kernel, _) = UnixStream::pair().unwrap();
+            fcntl_setfd(&kernel, FdFlags::empty()).unwrap();
+            Ok((args, OwnedFd::from(kernel)))
+        });
+        context.extend(vec![inherited], Vec::new()).unwrap();
+        let request = Request {
+            id: 1,
+            op: "probe.open".to_owned(),
+            actor: Actor {
+                login: "alice".to_owned(),
+                level: "user".to_owned(),
+            },
+            request_id: "req-1".to_owned(),
+            product: "demo".to_owned(),
+            args: Value::Null,
+        };
+        let stream = execute(&context, &request).unwrap().stream.unwrap();
+        assert_eq!(fcntl_getfd(&stream).unwrap(), FdFlags::CLOEXEC);
     }
 }

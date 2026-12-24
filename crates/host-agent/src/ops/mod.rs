@@ -35,6 +35,7 @@ use crate::agent::AgentError;
 use crate::policy::{Naming, Policy, Product, UidRange};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
 
+pub(crate) use extension::Returned;
 pub use extension::{Access, Operation, OperationCall, Template};
 pub use jobs::Jobs;
 pub(crate) use locks::Claim;
@@ -306,7 +307,16 @@ fn unknown(op: &str) -> Failure {
     )
 }
 
-pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Failure> {
+pub(crate) fn execute(context: &Context, request: &Request) -> Result<Returned, Failure> {
+    match context.operations.get(&request.op) {
+        Some(operation) => {
+            extension::run(&context.call(&request.product)?, operation, &request.args)
+        }
+        None => catalogue(context, request).map(Returned::plain),
+    }
+}
+
+fn catalogue(context: &Context, request: &Request) -> Result<Value, Failure> {
     if request.op == plugin::OP_ACCOUNT {
         return plugin::account(context, parse(&request.args)?);
     }
@@ -368,10 +378,7 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         OP_QUOTA_LIST => quota::list(&call, parse(args)?),
         OP_EXEC => exec::exec(&call, parse(args)?),
         OP_MARIADB_EXEC => mariadb::exec(&call, parse(args)?),
-        other => match context.operations.get(other) {
-            Some(operation) => extension::run(&call, operation, args),
-            None => Err(unknown(other)),
-        },
+        other => Err(unknown(other)),
     }
 }
 

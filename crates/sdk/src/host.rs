@@ -1,4 +1,6 @@
 use std::fmt;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -107,8 +109,42 @@ pub enum AgentAccess {
     Object(String),
 }
 
+pub struct AgentStream(UnixStream);
+
+impl From<UnixStream> for AgentStream {
+    fn from(stream: UnixStream) -> Self {
+        Self(stream)
+    }
+}
+
+impl From<OwnedFd> for AgentStream {
+    fn from(descriptor: OwnedFd) -> Self {
+        Self(UnixStream::from(descriptor))
+    }
+}
+
+impl From<AgentStream> for OwnedFd {
+    fn from(stream: AgentStream) -> Self {
+        Self::from(stream.0)
+    }
+}
+
+impl fmt::Debug for AgentStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentStream").finish_non_exhaustive()
+    }
+}
+
 type Handler = dyn Fn(&dyn AgentScope, Value) -> Result<Value, AgentOpError> + Send + Sync;
+type Opener =
+    dyn Fn(&dyn AgentScope, Value) -> Result<(Value, AgentStream), AgentOpError> + Send + Sync;
 type Accessor = dyn Fn(&Value) -> Result<AgentAccess, AgentOpError> + Send + Sync;
+
+#[derive(Clone)]
+enum Answering {
+    Plain(Arc<Handler>),
+    Stream(Arc<Opener>),
+}
 
 #[derive(Clone)]
 pub struct AgentOp {
@@ -118,7 +154,7 @@ pub struct AgentOp {
     result: Schema,
     access: Arc<Accessor>,
     limit: Option<Duration>,
-    handler: Arc<Handler>,
+    handler: Answering,
 }
 
 impl AgentOp {
@@ -130,19 +166,24 @@ impl AgentOp {
         A: DeserializeOwned + JsonSchema,
         R: Serialize + JsonSchema,
     {
-        let erased = move |scope: &dyn AgentScope, args: Value| {
-            let result = handler(scope, decoded(&args)?)?;
-            serde_json::to_value(result)
-                .map_err(|error| AgentOpError::new(ERROR_RESULT, error.to_string()))
-        };
+        let erased =
+            move |scope: &dyn AgentScope, args: Value| encoded(handler(scope, decoded(&args)?)?);
+        Self::answering::<A, R>(name, AgentAccess::Host, Answering::Plain(Arc::new(erased)))
+    }
+
+    fn answering<A: JsonSchema, R: JsonSchema>(
+        name: &str,
+        access: AgentAccess,
+        handler: Answering,
+    ) -> Self {
         Self {
             name: name.to_owned(),
             class: None,
             args: schema_for!(A),
             result: schema_for!(R),
-            access: Arc::new(|_| Ok(AgentAccess::Host)),
+            access: Arc::new(move |_| Ok(access.clone())),
             limit: None,
-            handler: Arc::new(erased),
+            handler,
         }
     }
 
@@ -173,6 +214,24 @@ impl AgentOp {
             access: Arc::new(move |args| object(key(&decoded(args)?))),
             ..Self::new(name, handler)
         }
+    }
+
+    pub fn stream<A, R>(
+        name: &str,
+        handler: impl Fn(&dyn AgentScope, A) -> Result<(R, AgentStream), AgentOpError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self
+    where
+        A: DeserializeOwned + JsonSchema,
+        R: Serialize + JsonSchema,
+    {
+        let erased = move |scope: &dyn AgentScope, args: Value| {
+            let (result, stream) = handler(scope, decoded(&args)?)?;
+            Ok((encoded(result)?, stream))
+        };
+        Self::answering::<A, R>(name, AgentAccess::Read, Answering::Stream(Arc::new(erased)))
     }
 
     pub fn answers_within(mut self, limit: Duration) -> Self {
@@ -215,14 +274,42 @@ impl AgentOp {
         self.limit
     }
 
+    pub fn is_stream(&self) -> bool {
+        matches!(self.handler, Answering::Stream(_))
+    }
+
     pub fn run(&self, scope: &dyn AgentScope, args: Value) -> Result<Value, AgentOpError> {
-        (self.handler)(scope, args)
+        match &self.handler {
+            Answering::Plain(handler) => handler(scope, args),
+            Answering::Stream(_) => Err(AgentOpError::new(
+                ERROR_RESULT,
+                format!("{} answers with a stream", self.name),
+            )),
+        }
+    }
+
+    pub fn open(
+        &self,
+        scope: &dyn AgentScope,
+        args: Value,
+    ) -> Result<(Value, AgentStream), AgentOpError> {
+        match &self.handler {
+            Answering::Stream(opener) => opener(scope, args),
+            Answering::Plain(_) => Err(AgentOpError::new(
+                ERROR_RESULT,
+                format!("{} answers without a stream", self.name),
+            )),
+        }
     }
 }
 
 fn decoded<A: DeserializeOwned>(args: &Value) -> Result<A, AgentOpError> {
     A::deserialize(Strict(args))
         .map_err(|error| AgentOpError::new(ERROR_ARGS, without_value(&error)))
+}
+
+fn encoded<R: Serialize>(result: R) -> Result<Value, AgentOpError> {
+    serde_json::to_value(result).map_err(|error| AgentOpError::new(ERROR_RESULT, error.to_string()))
 }
 
 fn object(key: String) -> Result<AgentAccess, AgentOpError> {
@@ -509,6 +596,9 @@ impl ConfigTemplate {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::sync::mpsc;
+
     use serde::Deserialize;
     use serde_json::json;
 
@@ -651,6 +741,48 @@ mod tests {
             let error = sized.access(&json!({ "id": bytes })).unwrap_err();
             assert_eq!(error.key(), "host.error.args", "{bytes}");
         }
+    }
+
+    #[test]
+    fn a_stream_operation_reads_and_opens_a_working_stream_beside_its_result() {
+        let (hand, handed) = mpsc::channel();
+        let console = AgentOp::stream::<Machine, u32>("vm.machine.console", move |_, args| {
+            let (kernel, product) = UnixStream::pair()
+                .map_err(|error| AgentOpError::new("host.error.io", error.to_string()))?;
+            hand.send(product)
+                .map_err(|error| AgentOpError::new("host.error.io", error.to_string()))?;
+            Ok((args.id, AgentStream::from(OwnedFd::from(kernel))))
+        });
+        let scope = Scope(json!({}));
+        assert!(console.is_stream());
+        assert_eq!(console.access(&json!({ "id": 7 })), Ok(AgentAccess::Read));
+        let (data, stream) = console.open(&scope, json!({ "id": 7 })).unwrap();
+        assert_eq!(data, json!(7));
+        assert_eq!(format!("{stream:?}"), "AgentStream { .. }");
+        let mut kernel = UnixStream::from(OwnedFd::from(stream));
+        kernel.write_all(b"ping").unwrap();
+        drop(kernel);
+        let mut read = String::new();
+        let mut product = handed.recv().unwrap();
+        product.read_to_string(&mut read).unwrap();
+        assert_eq!(read, "ping");
+        let refused = console
+            .open(&scope, json!({ "id": 7, "x": 1 }))
+            .unwrap_err();
+        assert_eq!(refused.key(), "host.error.args");
+        assert_eq!(
+            console.run(&scope, json!({ "id": 7 })),
+            Err(AgentOpError::new(
+                "host.error.io",
+                "vm.machine.console answers with a stream"
+            ))
+        );
+        let plain = AgentOp::new::<Machine, u32>("vm.machine.start", start);
+        assert!(!plain.is_stream());
+        assert_eq!(
+            plain.open(&scope, json!({ "id": 7 })).unwrap_err(),
+            AgentOpError::new("host.error.io", "vm.machine.start answers without a stream")
+        );
     }
 
     #[derive(Deserialize, JsonSchema)]

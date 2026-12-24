@@ -284,6 +284,20 @@ AgentOp::on_object::<StartArgs, Started>("vm.machine.start", |args| args.id.to_s
     .answers_within(Duration::from_secs(120))
 ```
 
+An operation whose answer is a channel of bytes, such as the screen or the serial port of a machine,
+is made with `AgentOp::stream`. Its handler returns the result and an `AgentStream`, made from a
+connected unix socket or from the descriptor of one that a library already opened:
+
+```rust
+AgentOp::stream::<ConsoleArgs, Console>("vm.machine.console", ops::console).policy("vm")
+```
+
+Opening a stream changes nothing, so the operation takes the access of a read and no lock of the
+host; its class, its limit and its journal record are those of any other operation. The agent closes
+a stream nobody can receive: its handler returned after the limit, or the answer did not reach the
+client. The agent marks the stream close-on-exec, but the handler still opens it with that flag where
+the library allows, because the agent may start another process before the handler returns.
+
 `keel-host-agent` cannot depend on `keel-sdk`, whose database types would enter the agent's
 graph, so the agent has operation and template types of its own and `keel privileged` adapts the
 contributions of the frozen registry of every product the binary carries to them.
@@ -294,7 +308,7 @@ An operation takes one lock at most, and which one follows from what it does:
 
 | Access | Lock | Operations |
 |--------|------|------------|
-| read | none; at most 8 calls of one operation run at once, whichever product sends them | `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `AgentOp::read` |
+| read | none; at most 8 calls of one operation run at once, whichever product sends them | `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `AgentOp::read`, `AgentOp::stream` |
 | host | one for the host | every other operation of the catalogue, `AgentOp::new` |
 | object | one per policy class and key, independent of the lock of the host; at most 64 changes of objects run at once | `AgentOp::on_object` |
 
@@ -961,13 +975,18 @@ field the operation does not know with `host.error.args`. The answers
 of the catalogue are `created`, `removed`, `changed`, `entries` and `services`, as each operation
 fits.
 
-One answer carries a descriptor: the answer to `host.plugin.spawn` goes out with `sendmsg` and
-one `SCM_RIGHTS` control message holding the kernel's end of the plugin's socket pair; the client
-reads it with `recvmsg` and marks it close-on-exec. The agent closes its copy when the client
-sends its next line or hangs up.
+Two kinds of answers carry a descriptor: the answer to `host.plugin.spawn` hands the kernel's end
+of the plugin's socket pair, and the answer of an operation made with `AgentOp::stream` hands the
+stream it opened. Either goes out with `sendmsg` as the ordinary line and one `SCM_RIGHTS` control
+message holding exactly one descriptor; the client reads it with `recvmsg` and marks it
+close-on-exec. The agent closes its copy when the client sends its next line or hangs up. An answer
+that is an error carries no descriptor. The line beside a descriptor fits in 64 KiB, or the client
+refuses the answer, so an operation that opens a stream returns no large data. A stream the operation
+relays itself, such as a serial port, ends with the agent, while one handed as a ready descriptor
+does not.
 
-Streaming, progress and cancellation of long agent operations are not fixed by this revision; on
-the kernel side a long host operation is a task.
+Progress and cancellation of long agent operations are not fixed by this revision; on the kernel
+side a long host operation is a task.
 
 ## Cluster
 

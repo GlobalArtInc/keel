@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
@@ -146,11 +147,19 @@ fn operation(op: AgentOp) -> Operation {
     let class = op.class().to_owned();
     let limit = op.answer_limit();
     let named = op.clone();
-    let operation = Operation::new(&name, &class, move |call, args| {
-        op.run(&Scope(call), args)
-            .map_err(|error| Failure::new(error.key(), error.detail()))
-    })
-    .access(move |args| match named.access(args) {
+    let operation = if op.is_stream() {
+        Operation::stream(&name, &class, move |call, args| {
+            op.open(&Scope(call), args)
+                .map(|(data, stream)| (data, OwnedFd::from(stream)))
+                .map_err(|error| Failure::new(error.key(), error.detail()))
+        })
+    } else {
+        Operation::new(&name, &class, move |call, args| {
+            op.run(&Scope(call), args)
+                .map_err(|error| Failure::new(error.key(), error.detail()))
+        })
+    };
+    let operation = operation.access(move |args| match named.access(args) {
         Ok(AgentAccess::Read) => Ok(Access::Read),
         Ok(AgentAccess::Host) => Ok(Access::Host),
         Ok(AgentAccess::Object(key)) => Ok(Access::Object(key)),

@@ -1,3 +1,4 @@
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 
 use keel_host_agent::{Access, Failure, Operation, OperationCall, Template};
@@ -94,11 +95,19 @@ fn operation(op: AgentOp) -> Operation {
     let class = op.class().to_owned();
     let limit = op.answer_limit();
     let named = op.clone();
-    let operation = Operation::new(&name, &class, move |call, args| {
-        op.run(&Scope(call), args)
-            .map_err(|error| Failure::new(error.key(), error.detail()))
-    })
-    .access(move |args| match named.access(args) {
+    let operation = if op.is_stream() {
+        Operation::stream(&name, &class, move |call, args| {
+            op.open(&Scope(call), args)
+                .map(|(data, stream)| (data, OwnedFd::from(stream)))
+                .map_err(|error| Failure::new(error.key(), error.detail()))
+        })
+    } else {
+        Operation::new(&name, &class, move |call, args| {
+            op.run(&Scope(call), args)
+                .map_err(|error| Failure::new(error.key(), error.detail()))
+        })
+    };
+    let operation = operation.access(move |args| match named.access(args) {
         Ok(AgentAccess::Read) => Ok(Access::Read),
         Ok(AgentAccess::Host) => Ok(Access::Host),
         Ok(AgentAccess::Object(key)) => Ok(Access::Object(key)),
@@ -206,6 +215,43 @@ mod tests {
         assert_eq!(waiting["error"]["key"], "host.error.busy", "{waiting}");
 
         drop(release);
+        stop.send(()).unwrap();
+        agent.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stream_operation_of_a_product_answers_with_its_own_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("agent.yaml"),
+            "policy:\n  products:\n    demo: { classes: { probe: {} } }\n",
+        )
+        .unwrap();
+        let console = AgentOp::stream::<Value, String>("probe.console", |scope, _| {
+            let (kernel, _) = std::os::unix::net::UnixStream::pair()
+                .map_err(|error| AgentOpError::new("host.error.io", error.to_string()))?;
+            Ok((scope.product().to_owned(), kernel.into()))
+        });
+        let socket = root.join("agent.sock");
+        let bound = Agent::new(
+            Policy::load(&root.join("agent.yaml")).unwrap(),
+            fs::metadata(root).unwrap().uid(),
+            root.join("templates"),
+        )
+        .extend(vec![operation(console)], Vec::new())
+        .unwrap()
+        .bind(&socket)
+        .await
+        .unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let agent = tokio::spawn(bound.serve(async {
+            stopped.await.ok();
+        }));
+
+        let answer = call(&socket, "probe.console").await;
+        assert_eq!(answer, json!({ "id": 1, "ok": true, "data": "demo" }));
+
         stop.send(()).unwrap();
         agent.await.unwrap();
     }

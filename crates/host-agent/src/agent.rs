@@ -19,7 +19,7 @@ use tokio::sync::oneshot;
 
 use crate::accounts::Accounts;
 use crate::journal;
-use crate::ops::{self, Context, Operation, Template, plugin};
+use crate::ops::{self, Context, Operation, Returned, Template, plugin};
 use crate::peer;
 use crate::policy::Policy;
 use crate::protocol::{
@@ -37,7 +37,31 @@ const SOCKET_WATCH: Duration = Duration::from_secs(2);
 #[cfg(target_os = "linux")]
 const EXIT_POLL: Duration = Duration::from_secs(1);
 
-type Outcome = Result<serde_json::Value, Failure>;
+type Outcome = Result<Returned, Failure>;
+
+enum Handed {
+    Nothing,
+    Plugin(plugin::Launched),
+    Stream(OwnedFd),
+}
+
+impl Handed {
+    fn descriptor(&self) -> Option<&OwnedFd> {
+        match self {
+            Self::Nothing => None,
+            Self::Plugin(launched) => Some(&launched.descriptor),
+            Self::Stream(stream) => Some(stream),
+        }
+    }
+
+    fn into_descriptor(self) -> Option<OwnedFd> {
+        match self {
+            Self::Nothing => None,
+            Self::Plugin(launched) => Some(launched.descriptor),
+            Self::Stream(stream) => Some(stream),
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
@@ -267,41 +291,44 @@ async fn connection(stream: UnixStream, context: Arc<Context>) {
         if payload.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        let (answer, launched) = answer(peer, payload, &context).await;
-        let descriptor = launched.as_ref().map(|launched| &launched.descriptor);
-        if send(&mut write, &answer, descriptor).await.is_err() {
-            if let Some(launched) = launched {
+        let (answer, handed) = answer(peer, payload, &context).await;
+        if send(&mut write, &answer, handed.descriptor())
+            .await
+            .is_err()
+        {
+            if let Handed::Plugin(launched) = handed {
                 plugin::abandon(&context, launched).await;
             }
             break;
         }
-        held = launched.map(|launched| launched.descriptor);
+        held = handed.into_descriptor();
     }
 }
 
-async fn answer(
-    peer: u32,
-    line: &[u8],
-    context: &Arc<Context>,
-) -> (Answer, Option<plugin::Launched>) {
+async fn answer(peer: u32, line: &[u8], context: &Arc<Context>) -> (Answer, Handed) {
     let request = match parse_request(line) {
         Ok(request) => request,
         Err((id, failure)) => {
             journal::frame(peer, id, &failure);
-            return (Answer::failed(id, failure), None);
+            return (Answer::failed(id, failure), Handed::Nothing);
         }
     };
     let started = Instant::now();
-    let (outcome, launched) = match request.op.as_str() {
+    let (outcome, handed) = match request.op.as_str() {
         plugin::OP_SPAWN => match spawn(context, &request).await {
             Ok(launched) => (
                 Ok(serde_json::json!({ "pid": launched.pid })),
-                Some(launched),
+                Handed::Plugin(launched),
             ),
-            Err(failure) => (Err(failure), None),
+            Err(failure) => (Err(failure), Handed::Nothing),
         },
-        plugin::OP_STOP => (stop(context, &request).await, None),
-        _ => (execute(context, peer, &request, started).await, None),
+        plugin::OP_STOP => (stop(context, &request).await, Handed::Nothing),
+        _ => match execute(context, peer, &request, started).await {
+            Ok(Returned { data, stream }) => {
+                (Ok(data), stream.map_or(Handed::Nothing, Handed::Stream))
+            }
+            Err(failure) => (Err(failure), Handed::Nothing),
+        },
     };
     journal::operation(
         peer,
@@ -314,7 +341,7 @@ async fn answer(
         Ok(data) => Answer::ok(request.id, data),
         Err(failure) => Answer::failed(request.id, failure),
     };
-    (answer, launched)
+    (answer, handed)
 }
 
 async fn execute(
@@ -335,6 +362,10 @@ async fn execute(
             let outcome = unwound(|| ops::execute(&context, &request));
             drop(held);
             if let Err(outcome) = sender.send(outcome) {
+                let outcome = outcome.map(|Returned { data, stream }| {
+                    drop(stream);
+                    data
+                });
                 journal::returned_late(
                     peer,
                     &request,
