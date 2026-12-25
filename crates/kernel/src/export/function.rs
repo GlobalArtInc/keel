@@ -191,7 +191,13 @@ fn resolve(call: &Call<ExportParams>) -> Result<Target> {
         .filter(|function| matches!(function.def().kind(), Kind::List | Kind::Report))
         .ok_or_else(not_found)?;
     let projection = Projection::new(&registry, call.principal());
-    projection.admit(function).map_err(|_| not_found())?;
+    projection.admit(function).map_err(|error| {
+        if error.key() == guards::COMPONENT_OFF {
+            error
+        } else {
+            not_found()
+        }
+    })?;
     guards::scope(function.name(), function.def().mode(), call.principal())
         .map_err(|_| not_found())?;
     let descriptor = projection.project(function);

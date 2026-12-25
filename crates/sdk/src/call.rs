@@ -51,6 +51,7 @@ pub(crate) struct CallState {
     task: Option<TaskHandle>,
     events: Mutex<Vec<Emitted>>,
     after_commit: Mutex<Vec<AfterCommitHook>>,
+    on_commit: Mutex<Vec<CommitHook>>,
     session: Mutex<Option<SessionChange>>,
     resolved: Mutex<Option<Id>>,
     list: Mutex<Option<Arc<crate::list::ListSpec>>>,
@@ -73,6 +74,9 @@ pub struct Emitted {
     pub subject: Option<EventSubject>,
     pub data: Value,
 }
+
+#[doc(hidden)]
+pub type CommitHook = Box<dyn FnOnce() + Send>;
 
 pub type AfterCommitHook = Box<dyn FnOnce(AfterContext) -> BoxFuture<'static, Result<()>> + Send>;
 
@@ -215,6 +219,15 @@ impl<P> Call<P> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(Box::new(move |context| Box::pin(hook(context))));
+    }
+
+    #[doc(hidden)]
+    pub fn on_commit(&self, hook: impl FnOnce() + Send + 'static) {
+        self.state
+            .on_commit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Box::new(hook));
     }
 
     pub fn require<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Arc<T>> {
@@ -511,6 +524,7 @@ impl CallBuilder {
             task: self.task,
             events: Mutex::new(Vec::new()),
             after_commit: Mutex::new(Vec::new()),
+            on_commit: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             resolved: Mutex::new(None),
             list: Mutex::new(None),
@@ -633,6 +647,17 @@ impl CallHandle {
             &mut *self
                 .0
                 .after_commit
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn take_on_commit(&self) -> Vec<CommitHook> {
+        std::mem::take(
+            &mut *self
+                .0
+                .on_commit
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
         )

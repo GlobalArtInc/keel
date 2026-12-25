@@ -44,6 +44,7 @@ impl Dispatcher {
         }
         let mut hooks = take(&after);
         hooks.extend(handle.take_after_commit());
+        after.joined(&handle);
         let context = handle
             .after_context()
             .with_db(Db::from_connection(inner.db.clone()));
@@ -54,6 +55,7 @@ impl Dispatcher {
             })?
             .ok_or_else(|| KeelError::internal("keel.error.write_call_without_transaction"))?;
         transaction.commit().await?;
+        after.committed();
         if let (Some(feed), Some(seq)) = (&inner.outbox, after.written()) {
             feed.publish(seq);
         }

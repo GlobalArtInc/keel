@@ -8,7 +8,7 @@ use axum::{Extension, Json};
 use keel_sdk::KeelError;
 use keel_sdk::runtime::property_names;
 use keel_types::descriptor::MemberAccess;
-use keel_types::{Access, Column, Descriptor, Level, Principal, ScreenUi};
+use keel_types::{Access, Column, Confirm, Descriptor, Level, Principal, ScreenUi};
 use serde_json::{Map, Value};
 
 use super::Shared;
@@ -36,7 +36,22 @@ impl<'a> Projection<'a> {
         if function.def().is_internal() {
             return Err(guards::internal_only(function.name()));
         }
-        self.admits(&function.descriptor().access)
+        self.admits(&function.descriptor().access)?;
+        guards::component(self.registry, function.name(), self.principal)
+    }
+
+    pub(crate) fn describe(&self, name: &str) -> Result<&'a Function, KeelError> {
+        if let Some(function) = self.registry.function(name) {
+            return self.admit(function).map(|()| function);
+        }
+        let turned_off = self
+            .registry
+            .view(name)
+            .and_then(|view| self.admits_view(view).err())
+            .filter(|error| error.key() == guards::COMPONENT_OFF);
+        Err(turned_off.unwrap_or_else(|| {
+            KeelError::not_found("keel.error.function_not_found").param("function", name)
+        }))
     }
 
     fn admits(&self, access: &Access) -> Result<(), KeelError> {
@@ -45,7 +60,8 @@ impl<'a> Projection<'a> {
     }
 
     pub(crate) fn admits_view(&self, view: &View) -> Result<(), KeelError> {
-        self.admits(view.access())
+        self.admits(view.access())?;
+        guards::component(self.registry, view.name(), self.principal)
     }
 
     pub(super) fn callable(&self, name: &str) -> bool {
@@ -64,13 +80,14 @@ impl<'a> Projection<'a> {
 
     pub fn project(&self, function: &Function) -> Descriptor {
         let level = self.principal.level;
+        let hidden = |property: &Value| above(property, level) || self.belongs_off(property);
         let mut descriptor = function.descriptor().clone();
         if let Some(params) = descriptor.params.as_object_mut() {
-            strip_schema(params, level, 0);
+            strip_schema(params, &hidden, 0);
             drop_uploads(params, &|name| self.callable(name), 0);
         }
         if let Some(result) = descriptor.result.as_object_mut() {
-            strip_schema(result, level, 0);
+            strip_schema(result, &hidden, 0);
         }
         let fields = property_names(&descriptor.params);
         if let Some(ui) = &mut descriptor.ui {
@@ -98,6 +115,14 @@ impl<'a> Projection<'a> {
                 {
                     action.count_from = None;
                 }
+                if let Some(Confirm::Detailed(details)) = &mut action.confirm
+                    && details
+                        .from
+                        .as_deref()
+                        .is_some_and(|name| !self.callable(name))
+                {
+                    details.from = None;
+                }
             }
             let kept: BTreeSet<&str> = ui.actions.iter().map(|action| action.id.as_str()).collect();
             ui.row_actions.retain(|id| kept.contains(id.as_str()));
@@ -119,7 +144,13 @@ impl<'a> Projection<'a> {
     }
 
     fn columns(&self, columns: &mut Vec<Column>) {
-        columns.retain(|column| self.member_visible(column.access.as_ref()));
+        columns.retain(|column| {
+            self.member_visible(column.access.as_ref())
+                && column
+                    .component
+                    .as_deref()
+                    .is_none_or(|key| self.shown(key))
+        });
         for column in columns {
             if column
                 .edit
@@ -141,6 +172,18 @@ impl<'a> Projection<'a> {
         }
     }
 
+    fn shown(&self, key: &str) -> bool {
+        guards::turned_off(self.registry, key, self.principal).is_none()
+    }
+
+    fn belongs_off(&self, property: &Value) -> bool {
+        property
+            .get(keel_types::descriptor::X_KEEL)
+            .and_then(|attrs| attrs.get("component"))
+            .and_then(Value::as_str)
+            .is_some_and(|key| !self.shown(key))
+    }
+
     fn member_visible(&self, access: Option<&MemberAccess>) -> bool {
         let Some(access) = access else {
             return true;
@@ -158,7 +201,7 @@ impl<'a> Projection<'a> {
     }
 }
 
-fn strip_schema(schema: &mut Map<String, Value>, level: Level, depth: usize) {
+fn strip_schema(schema: &mut Map<String, Value>, hidden: &dyn Fn(&Value) -> bool, depth: usize) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -166,7 +209,7 @@ fn strip_schema(schema: &mut Map<String, Value>, level: Level, depth: usize) {
     if let Some(Value::Object(properties)) = schema.get_mut("properties") {
         removed = properties
             .iter()
-            .filter(|(_, property)| above(property, level))
+            .filter(|(_, property)| hidden(property))
             .map(|(name, _)| name.clone())
             .collect();
         for name in &removed {
@@ -174,7 +217,7 @@ fn strip_schema(schema: &mut Map<String, Value>, level: Level, depth: usize) {
         }
         for property in properties.values_mut() {
             if let Value::Object(nested) = property {
-                strip_schema(nested, level, depth + 1);
+                strip_schema(nested, hidden, depth + 1);
             }
         }
     }
@@ -191,11 +234,11 @@ fn strip_schema(schema: &mut Map<String, Value>, level: Level, depth: usize) {
             Some(Value::Object(nested)) if key == "$defs" => {
                 for definition in nested.values_mut() {
                     if let Value::Object(definition) = definition {
-                        strip_schema(definition, level, depth + 1);
+                        strip_schema(definition, hidden, depth + 1);
                     }
                 }
             }
-            Some(Value::Object(nested)) => strip_schema(nested, level, depth + 1),
+            Some(Value::Object(nested)) => strip_schema(nested, hidden, depth + 1),
             _ => {}
         }
     }
@@ -203,7 +246,7 @@ fn strip_schema(schema: &mut Map<String, Value>, level: Level, depth: usize) {
         if let Some(Value::Array(branches)) = schema.get_mut(key) {
             for branch in branches {
                 if let Value::Object(branch) = branch {
-                    strip_schema(branch, level, depth + 1);
+                    strip_schema(branch, hidden, depth + 1);
                 }
             }
         }
@@ -289,16 +332,11 @@ pub(super) async fn one(
     Extension(principal): Extension<Principal>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(function) = live.registry.function(&name) else {
-        return reply::error(
-            KeelError::not_found("keel.error.function_not_found").param("function", name),
-            &request_id,
-        );
-    };
     let projection = Projection::new(&live.registry, &principal);
-    if let Err(error) = projection.admit(function) {
-        return reply::error(error, &request_id);
-    }
+    let function = match projection.describe(&name) {
+        Ok(function) => function,
+        Err(error) => return reply::error(error, &request_id),
+    };
     let version = match state.meta_version(&live.registry, &principal).await {
         Ok(version) => version,
         Err(error) => return reply::error(error, &request_id),
@@ -356,10 +394,14 @@ mod tests {
             }
         });
         let mut untouched = schema.clone();
-        strip_schema(untouched.as_object_mut().unwrap(), Level::Admin, 0);
+        strip_schema(
+            untouched.as_object_mut().unwrap(),
+            &|property| above(property, Level::Admin),
+            0,
+        );
         assert_eq!(untouched, schema);
         let object = schema.as_object_mut().unwrap();
-        strip_schema(object, Level::Reseller, 0);
+        strip_schema(object, &|property| above(property, Level::Reseller), 0);
         let properties = object["properties"].as_object().unwrap();
         assert!(properties.contains_key("title"));
         assert!(properties.contains_key("account"));

@@ -100,8 +100,8 @@ values of eight ASCII bytes, kept in one place in `keel-kernel`: `keelmigr` is t
 held on a pinned connection for the whole migration step of a boot (kernel catalogue first, then
 the modules), `keelledg` is the per-catalogue lock sqlmig takes underneath for the kernel ledger,
 `keelschm` is the transaction lock around the creation of the schema `keel`, and `keelinst`
-the transaction lock around the first-start rows of `keel_kv` and around every write of the
-enabled product set by `keel product enable|disable`, `keeltask` is the session lock the task
+the transaction lock around the first-start rows of `keel_kv`, around every write of the
+enabled product set by `keel product enable|disable` and around every change of `components`, `keeltask` is the session lock the task
 worker holds while it is the leader, `keelcron` the session lock of the cron leader, `keelprin`
 the transaction lock under which a login is deleted or an administrator demoted, and `keeloutb` the
 transaction lock the dispatcher takes before the first outbox row of a call, so that the
@@ -245,7 +245,7 @@ prefix.
 | `keel_principal` | Person or token holder, member of one account with a role | `id`, `account_id`, `login`, `level`, `role`, `state`, `lang`, `origin`, `external_id`, `acl_gen` |
 | `keel_migration` | sqlmig ledger of the kernel's own migrations | sqlmig's own layout |
 | `keel_module` | Registry of modules that ever ran against this database; a module outside the loaded set is `orphaned` | `id`, `version`, `state` |
-| `keel_kv` | Instance-level values: instance id, wrapped key, enabled products, version history, monotonic time | `key`, `value` |
+| `keel_kv` | Instance-level values: instance id, wrapped key, enabled products, components turned off, version history, monotonic time | `key`, `value` |
 | `keel_outbox` | Events written in the call transaction, delivered at least once, and the events of paired installations relayed onto the bus | `seq`, `id`, `type`, `module`, `actor_json`, `subject_json`, `data_json`, `instance_id` |
 | `keel_idempotency` | Recorded responses for `Idempotency-Key` replays | `principal_id`, `key`, `func`, `request_hash`, `status`, `response_json`, `expires_at` |
 | `keel_limit` | Per-account values of the limits modules contribute through `LimitDef`, inherited along `path` | `account_id`, `key`, `value` |
@@ -319,6 +319,14 @@ reads it once before validation and hands the ids to the loader
 map is disabled: its modules are neither migrated nor initialised, and their `keel_module` rows
 are `orphaned`. The set lives in `keel_kv` rather than in a ninth table because it is one
 instance-level value consulted once at boot, like the instance id.
+
+`components` holds the components a person turned off, `{ "<id>": { "at": "<RFC 3339>", "by":
+"<login>" } }`, and nothing about the ones that are off only because they need one of those
+([05-modules.md](05-modules.md)). Turning on or off is one read-modify-write in the transaction of
+the call under the `keelinst` lock. The kernel reads the value once at start. No row means that
+everything is turned on; an id no loaded module declares is kept and ignored, so disabling a product
+does not lose its choice. A value that cannot be read is logged as an error and counts as everything
+turned on, because it decides only what is shown, and the next change writes over it.
 
 ### keel_outbox
 

@@ -34,7 +34,7 @@ pub enum ComponentsError {
     Unknown { id: String },
     #[error("the component {id} needs {needs}, which is turned off")]
     Needs { id: String, needs: String },
-    #[error("keel_kv holds an unreadable {KEY} value: {reason}")]
+    #[error("the {KEY} value of keel_kv cannot be written: {reason}")]
     Stored { reason: String },
     #[error("the database refused a query: {0}")]
     Database(#[from] DbErr),
@@ -96,6 +96,15 @@ impl Switches {
         self.current().off.clone()
     }
 
+    pub(crate) fn all_on(&self) -> bool {
+        self.current().off.is_empty()
+    }
+
+    pub(crate) fn turned_off(&self, key: &str) -> Option<&ComponentDef> {
+        self.covering(key)
+            .filter(|def| self.current().off.contains(def.id()))
+    }
+
     pub async fn states<C: ConnectionTrait>(
         &self,
         db: &C,
@@ -144,15 +153,14 @@ impl Switches {
         let turn = self.turns.fetch_add(1, Ordering::SeqCst) + 1;
         let changed = self.apply(&mut record, ids, off)?;
         if !changed.is_empty() {
-            let value = serde_json::to_value(&record).map_err(unreadable)?;
+            let value = serde_json::to_value(&record).map_err(|error| ComponentsError::Stored {
+                reason: error.to_string(),
+            })?;
             kv::set(tx, KEY, &value).await?;
         }
         let next = self.snapshot(turn, &record);
         let switches = self.clone();
-        call.after_commit(move |_| async move {
-            switches.replace(next);
-            Ok(())
-        });
+        call.on_commit(move || switches.replace(next));
         Ok(changed)
     }
 
@@ -251,22 +259,22 @@ impl Switches {
 
 impl Components for Switches {
     fn shown(&self, key: &str) -> bool {
-        self.covering(key)
-            .is_none_or(|def| !self.current().off.contains(def.id()))
+        self.turned_off(key).is_none()
     }
 }
 
 async fn read<C: ConnectionTrait>(db: &C) -> Result<Record, ComponentsError> {
-    match kv::get(db, KEY).await? {
-        Some(value) => serde_json::from_value(value).map_err(unreadable),
-        None => Ok(Record::new()),
-    }
-}
-
-fn unreadable(error: serde_json::Error) -> ComponentsError {
-    ComponentsError::Stored {
-        reason: error.to_string(),
-    }
+    let Some(value) = kv::get(db, KEY).await? else {
+        return Ok(Record::new());
+    };
+    Ok(serde_json::from_value(value).unwrap_or_else(|error| {
+        tracing::error!(
+            key = KEY,
+            error = %error,
+            "the stored state of the components is unreadable; every component counts as turned on"
+        );
+        Record::new()
+    }))
 }
 
 fn covers(prefix: &str, key: &str) -> bool {

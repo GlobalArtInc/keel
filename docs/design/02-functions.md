@@ -384,8 +384,8 @@ A function declares `mode: read | write`, and the mode decides which stages exis
 
 1. **Resolve.** The name is looked up in the frozen registry; kind and mode are read from the
    descriptor. An unknown name ends the call here.
-2. **Guards.** Level, permission, token scope, module guards, and `OwnedGuard` for
-   functions with a `key`. Any failure ends the call here. Between the module guards and
+2. **Guards.** Level, permission, component, token scope, module guards, and `OwnedGuard`
+   for functions with a `key`. Any failure ends the call here. Between the module guards and
    `OwnedGuard` a string or an object key holding U+0000 anywhere in the parameters is refused with
    `validation` and the key `keel.error.nul_character`, on the field when it is the value of a
    top-level one: PostgreSQL stores the character neither in `text` nor in `jsonb`. The check is the
@@ -436,6 +436,16 @@ The guard stage runs the checks a function's `access` and its registrations impl
 - **Permission.** `access.permission` is a key such as `dns.zone.manage`, with defaults per
   level supplied by the module that registers it and stored by the `auth` module through
   `PermissionSource` (see [03-access.md](03-access.md)).
+- **Component.** A function or a view whose name a component covers that a person turned off
+  ([05-modules.md](05-modules.md)) answers `403`, `code: forbidden`, `keel.error.component_off` with
+  `params: { component, name }`, `name` being the title in the caller's language. The guard stands
+  after level and permission, so a caller without the right learns nothing about components, in every
+  place that admits a name: a call, a group call, `keel.export` for the function it names, a
+  download, an upload, a stream, and the projection that answers the descriptors, the menu, the
+  views, the home and the shortcuts. It decides what people see and is not a protection: it refuses
+  only a call that enters from outside, the control socket included. A nested `invoke`, a call
+  through `Caller` (cron and the kernel, `Via::Internal`), a call inside a task and a call under
+  `Scope::Peer` pass, so what already exists keeps working and work that was queued ends.
 - **Token scope.** An API token or a peer token may be limited to a mask of functions, a level
   ceiling and on-behalf rights; a token scoped to one function receives `403` on another,
   `keel.error.token_scope` with the function in `params`, and a read-only token receives
@@ -650,6 +660,18 @@ fields as well, so an object edit records what it left behind while the results 
 forms never reach the trail; the `before` snapshot of the object-history screen stays `NULL` at
 M1, and both snapshots are described with the module in [05-modules.md](05-modules.md).
 
+### Fields of a component that is turned off
+
+A property with `x-keel.component: "<key>"` is treated like one above the caller's level while the
+component that covers the key is off, for the same calls the component guard refuses: it leaves both
+schemas and its mentions in `ui`, it is cut from the response, and a request that sends it answers
+`forbidden_field` with its path, `null` counting as absent. In a group edit its name in `mask`
+answers `keel.error.multi_field`. A nested call sees and passes the field whole, so a group edit of
+another field keeps the hidden value. Such a parameter must be optional, and a handler must read its
+absence as "unchanged": the form that is saved while the component is off does not carry it.
+`Column::component(key)` takes only the column out of the descriptor; the rows and the query of the
+list stay as they are.
+
 ### `after_commit`, host operations and tasks
 
 Anything that talks to the operating system through the host agent, to a peer product, or to
@@ -687,7 +709,7 @@ each code originates in the pipeline.
 
 | Stage                | Codes                                                                                  |
 |----------------------|----------------------------------------------------------------------------------------|
-| Guards               | `unauthenticated` 401, `forbidden` 403, `rate_limited` 429 (module guard)                |
+| Guards               | `unauthenticated` 401, `forbidden` 403 (level, permission, component, token scope), `rate_limited` 429 (module guard) |
 | OwnedGuard, handler  | `not_found` 404                                                                        |
 | Strip and validate   | `forbidden_field` 403, `validation` 422                                                |
 | Idempotency          | `idempotency_mismatch` 409                                                             |

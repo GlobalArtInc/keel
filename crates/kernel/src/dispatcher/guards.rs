@@ -1,14 +1,16 @@
 use std::collections::BTreeMap;
 
 use keel_sdk::runtime::{Db, Ownership, PermissionDef};
-use keel_sdk::system::PermissionCatalogue;
-use keel_sdk::{AccountScope, FunctionDef, KeelError};
+use keel_sdk::system::{PermissionCatalogue, Texts};
+use keel_sdk::{AccountScope, ComponentDef, FunctionDef, KeelError};
+use keel_types::descriptor::KeelAttrs;
 use keel_types::{Access, Id, Level, Mode, Principal, Scope, Via};
 use sea_orm::{ConnectionTrait, DbBackend, Statement, Value as DbValue};
 use serde_json::Value;
 
 use crate::registry::Registry;
 
+pub(crate) const COMPONENT_OFF: &str = "keel.error.component_off";
 pub const TOKEN_LEVEL: &str = "keel.error.token_level";
 pub const TOKEN_ON_BEHALF: &str = "keel.error.token_on_behalf";
 
@@ -35,6 +37,42 @@ pub fn permission(
     } else {
         Err(KeelError::forbidden("keel.error.permission").param("permission", key.as_str()))
     }
+}
+
+pub(crate) fn component(
+    registry: &Registry,
+    key: &str,
+    principal: &Principal,
+) -> Result<(), KeelError> {
+    let Some(def) = turned_off(registry, key, principal) else {
+        return Ok(());
+    };
+    let name = registry
+        .services()
+        .get::<dyn Texts>()
+        .and_then(|texts| texts.text(&principal.lang, def.title_key(), &Value::Null))
+        .unwrap_or_else(|| def.title_key().to_owned());
+    Err(KeelError::forbidden(COMPONENT_OFF)
+        .param("component", def.id())
+        .param("name", name))
+}
+
+pub(crate) fn turned_off<'a>(
+    registry: &'a Registry,
+    key: &str,
+    principal: &Principal,
+) -> Option<&'a ComponentDef> {
+    if principal.via == Via::Internal || matches!(principal.scope, Scope::Peer(_)) {
+        return None;
+    }
+    registry.components().turned_off(key)
+}
+
+pub(crate) fn hides(registry: &Registry, attrs: &KeelAttrs, principal: &Principal) -> bool {
+    attrs
+        .component
+        .as_deref()
+        .is_some_and(|key| turned_off(registry, key, principal).is_some())
 }
 
 pub fn internal_only(function: &str) -> KeelError {

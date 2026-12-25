@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use keel_sdk::KeelError;
 use keel_types::{Id, Level, Principal};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
@@ -7,12 +9,14 @@ use crate::registry::{ModuleInfo, Registry};
 
 const VERSION_PREFIX: &str = "m-";
 const VERSION_HEX_LEN: usize = 16;
+static ALL_ON: BTreeSet<String> = BTreeSet::new();
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MetaKey<'a> {
     pub(crate) build: &'a str,
     pub(crate) modules: &'a [ModuleInfo],
     pub(crate) products: &'a [&'a str],
+    pub(crate) turned_off: &'a BTreeSet<String>,
     pub(crate) lang: &'a str,
     pub(crate) principal: Id,
     pub(crate) acl_gen: i32,
@@ -28,6 +32,7 @@ pub(crate) async fn version(
         build: &registry.platform().version,
         modules: registry.modules(),
         products: &registry.product_ids(),
+        turned_off: &registry.components().off(),
         lang: &principal.lang,
         principal: principal.id,
         acl_gen,
@@ -40,6 +45,7 @@ pub(crate) fn catalogue_version(registry: &Registry, lang: &str) -> String {
         build: &registry.platform().version,
         modules: registry.modules(),
         products: &registry.product_ids(),
+        turned_off: &ALL_ON,
         lang,
         principal: Id::ROOT_ACCOUNT,
         acl_gen: 0,
@@ -57,6 +63,7 @@ impl MetaKey<'_> {
         modules.sort_unstable();
         let mut products: Vec<&str> = self.products.to_vec();
         products.sort_unstable();
+        let turned_off: Vec<&str> = self.turned_off.iter().map(String::as_str).collect();
         let mut hasher = Sha256::new();
         let lines = [
             self.build.to_owned(),
@@ -66,7 +73,8 @@ impl MetaKey<'_> {
             self.principal.to_string(),
             self.acl_gen.to_string(),
         ];
-        for line in lines {
+        let turned_off = (!turned_off.is_empty()).then(|| turned_off.join(","));
+        for line in lines.into_iter().chain(turned_off) {
             hasher.update(line.as_bytes());
             hasher.update(b"\n");
         }
@@ -118,6 +126,7 @@ mod tests {
             build: "0.1.0",
             modules,
             products,
+            turned_off: &ALL_ON,
             lang: "en",
             principal: Id::ROOT_ACCOUNT,
             acl_gen: 0,
@@ -153,6 +162,10 @@ mod tests {
             },
             MetaKey {
                 products: &["dns"],
+                ..base.clone()
+            },
+            MetaKey {
+                turned_off: &BTreeSet::from(["dns".to_owned()]),
                 ..base.clone()
             },
             MetaKey {

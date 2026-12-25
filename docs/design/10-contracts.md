@@ -144,9 +144,14 @@ delivered and hidden. The projection goes further than `access` members: a field
 `required` entry, and with it every mention in `ui.fields`, `ui.pages` and `ui.multi`; an action
 whose `function` or `screen` the caller may not call is cut, and so is its entry in
 `row_actions` and in `empty.action`; a column's inline `edit` is dropped when its function is
-not callable. A descriptor of a function above the caller is not served at all: a guest asking
+not callable. A field with `x-keel.component` and a column with `component` leave the same way while
+the component that covers the key is turned off ([05-modules.md](05-modules.md)). A descriptor of a
+function above the caller is not served at all: a guest asking
 for it receives `401 unauthenticated`, a lower principal `403 forbidden`, and the list under
-`/api/v1/functions` carries only what the caller may call. The three parts of a descriptor —
+`/api/v1/functions` carries only what the caller may call. A function of a component that is turned
+off answers `403` with `keel.error.component_off`, and so does the name of a view of such a
+component, which has no descriptor, when the caller could open the view otherwise: the interface
+shows from it that the part is turned off. Every other unknown name answers `404`. The three parts of a descriptor —
 the parameter schema, the `x-keel` / `x-ui` field attributes inside it, and the separate `ui`
 block — are explained in [02-functions.md](02-functions.md). Conditions (`hidden_if`,
 `show_if`, `required_if`, `readonly_if`) are delivered as the compiled JSON AST, never as the
@@ -186,9 +191,9 @@ source string.
 | `key` | the row key column; its presence makes the function owned, so `OwnedGuard` loads the row's account before the handler ([02-functions.md](02-functions.md)); a function with `ui.read` must name one of its `params` here, since the form loads its values by it: the kernel does not start with a module that breaks the rule and refuses a plugin that does |
 | `params`, `result` | JSON Schema; `keel://ListQuery` is the shared list query, and the result of a list is the page schema, titled `Page_<Row>` after the Rust row type, with `data`, `total`, `totals` and, only when set, `heading` (replaces the title of the screen), `notes` (text lines shown as an information block above the table, or under the empty title when there is no row) and `footer` (one line, in the language of the caller, after the totals at the foot of the list); the example abbreviates its body |
 | `ui.title`, `ui.search` | title key and the columns full-text search runs over |
-| `ui.columns[]` | `key`, `type` (mapped onto `PhxColumn.type`; `tag` is a coloured pill, `bytes` a whole number of bytes told in binary units, `tags` an array of strings drawn as chips that takes no `sortable`, `edit`, `total` or `filter`), `sortable`, `primary`, `relative` (a `datetime` column only; the compact list of a home card tells the moment as an age), `message` (`text` and `link` columns only; the value names words of the catalogue, or is the text of an error, and is shown as words, see [08-frontend](08-frontend.md)), `icon_from` (`text` and `link` columns only; names the field of the row that holds the name of the icon of the value), `empty_text` (`text`, `date` and `datetime` columns only; the key of the word shown for an empty value), `total` (footer aggregate), `map` (value → status tone), `hues` (`tag` columns: value → slot 1 to 10, a value outside the slots is a registration error), `filter` with either static `options` or a `remote` options function, `to` for `link` columns (target `screen` with `params`), `links` (an ordered list of `{ when, screen?, params? }`: the first alternative whose condition holds for the row wins, one without a `screen` makes the cell plain text, none holding falls back to `to`), `edit` for in-cell editing through another function, and `access` that projects the column away for callers below it |
+| `ui.columns[]` | `key`, `type` (mapped onto `PhxColumn.type`; `tag` is a coloured pill, `bytes` a whole number of bytes told in binary units, `tags` an array of strings drawn as chips that takes no `sortable`, `edit`, `total` or `filter`), `sortable`, `primary`, `relative` (a `datetime` column only; the compact list of a home card tells the moment as an age), `message` (`text` and `link` columns only; the value names words of the catalogue, or is the text of an error, and is shown as words, see [08-frontend](08-frontend.md)), `icon_from` (`text` and `link` columns only; names the field of the row that holds the name of the icon of the value), `empty_text` (`text`, `date` and `datetime` columns only; the key of the word shown for an empty value), `component` (a key; the column is left out while the component that covers it is turned off), `beside` (`status` columns only; the narrow list also draws the value as a small tag beside the primary value of the row, when its tone is not `success`), `text_from` (`status` columns only; names the field of the row whose text is shown instead of the word of the value when the row has it, the tone still coming from `map`), `total` (footer aggregate), `map` (value → status tone), `hues` (`tag` columns: value → slot 1 to 10, a value outside the slots is a registration error), `filter` with either static `options` or a `remote` options function, `to` for `link` columns (target `screen` with `params`), `links` (an ordered list of `{ when, screen?, params? }`: the first alternative whose condition holds for the row wins, one without a `screen` makes the cell plain text, none holding falls back to `to`), `edit` for in-cell editing through another function, and `access` that projects the column away for callers below it |
 | `ui.fixed_if` | a condition over the row: a row for which it holds has no checkbox, no row actions and no default action, and no group action receives it |
-| `ui.actions[]` | `id`, `role`, and either a `screen` to open or a `function` to call; `icon`; `default` marks the action a row opens, and without one the row opens the link of its primary column; `params` for child screens; `confirm` as `true` or `{ destructive, items, input }` (show the affected items by the named column and ask the user to type their count, or with `input: name` the value of the primary column of the one row); `hidden_if` as a condition AST; `formats` for `export`; `count_from` naming a `get` without parameters whose `{ count }` the button shows; `row_only` keeps the action to the menu of a row, and the freeze refuses it on an action outside `ui.row_actions` or one that `ui.empty.action` names |
+| `ui.actions[]` | `id`, `role`, and either a `screen` to open or a `function` to call; `icon`; `default` marks the action a row opens, and without one the row opens the link of its primary column; `params` for child screens; `confirm` as `true` or `{ destructive, items, input, from }` (show the affected items by the named column and ask the user to type their count, or with `input: name` the value of the primary column of the one row; `from` names a `get` the client calls with the parameters of the action before the dialog opens, see below); `hidden_if` as a condition AST; `formats` for `export`; `count_from` naming a `get` without parameters whose `{ count }` the button shows; `row_only` keeps the action to the menu of a row, and the freeze refuses it on an action outside `ui.row_actions` or one that `ui.empty.action` names |
 | `ui.row_actions` | which actions appear on a row; the rest are toolbar and group actions |
 | `ui.empty` | empty-state title and the action it offers |
 | `ui.invalidate_on` | event masks; a matching `data.invalidate` on the event stream refreshes the list |
@@ -233,6 +238,12 @@ a long selection, says that nothing is selected and calls nothing.
 action, for a caller who may not call the function. A `count` of `null` and a refused call show no
 number, `0` shows `0`.
 
+`confirm.from` is called with exactly the parameters the action will be called with and answers a
+`ConfirmPreview { title?, banner?, text?, items }`, every string already in the language of the
+caller; the dialog shows the title, the banner, the text and the items in this order. The freeze
+refuses a function that is not registered or not a `get`, and a descriptor leaves `from` out,
+keeping the action and its confirmation, for a caller who may not call the function.
+
 `filter.remote` names a `kind: options` function (see form dynamics below).
 
 ## Metadata version and caching
@@ -240,12 +251,14 @@ number, `0` shows `0`.
 Descriptor responses depend on who asks, so they are cached per principal and invalidated when
 the principal's rights change:
 
-- `ETag = hash(build, modules, products, lang, principal_id, acl_gen)`, rendered as
+- `ETag = hash(build, modules, products, components, lang, principal_id, acl_gen)`, rendered as
   `m-<16 hex>` and quoted as an entity tag; a request whose `If-None-Match` names it is answered
   `304`;
 - `build` is the platform version, the one version of the binary and of every product on it;
   `modules` is the loaded module set with versions and `products` the enabled product ids, so
-  enabling a product changes the key;
+  enabling a product changes the key; `components` is the sorted list of the components that are
+  off, so turning one on or off changes it, and the reply of the call that does it carries the new
+  value;
 - `acl_gen` is a column of `keel_principal`, incremented in the same transaction that changes the
   principal's permissions, role, level or account, and on any change of an ancestor account;
   for a reseller's subtree the increment is applied by `path`;
@@ -255,7 +268,8 @@ the principal's rights change:
 The same value is exposed as `X-Keel-Meta-Version` on call responses and as `meta` in `/boot`,
 which carries it as its `ETag` too; the shell keys its metadata cache by it
 ([08-frontend.md](08-frontend.md)). The catalogue under `/api/v1/i18n` carries the same hash
-computed without a principal, so it changes with the loaded set and the language only. The
+computed without a principal and without the components, so it changes with the loaded set and the
+language only. The
 principal is part of the hash on purpose: a metadata ETag that ignored the principal while the
 body depended on the caller's rights would violate cache semantics — after `auth.su` in the same
 browser the client would show the delegated user another principal's menu. See
@@ -331,8 +345,8 @@ The request side follows these rules:
 | Code | HTTP | Raised when |
 |------|------|-------------|
 | `validation` | 422 | schema validation, `check` presets, `required_if`, or a handler error attached to a field |
-| `forbidden` | 403 | level, permission, token scope or a module guard rejects the call |
-| `forbidden_field` | 403 | a write carries a field whose `x-keel.level` is above the caller's level; `fields[].path` names it — the field is never silently dropped |
+| `forbidden` | 403 | level, permission, token scope or a module guard rejects the call, or the function belongs to a component that is turned off: `keel.error.component_off` with `params: { component, name }`, `name` in the language of the caller |
+| `forbidden_field` | 403 | a write carries a field whose `x-keel.level` is above the caller's level or whose `x-keel.component` is turned off; `fields[].path` names it — the field is never silently dropped |
 | `unauthenticated` | 401 | no valid session, token or cookie |
 | `not_found` | 404 | the row does not exist, or belongs to an account outside the caller's scope (`OwnedGuard` does not reveal existence) |
 | `conflict` | 409 | a uniqueness or state conflict raised by the handler |

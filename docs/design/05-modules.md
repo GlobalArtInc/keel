@@ -260,6 +260,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `CronJob` | A periodic job: id, schedule, handler | `cron` |
 | `DashboardWidget` | A widget for the `dashboard` block of `GET /api/v1/boot`: `stat`, `list`, `props` or `chart` over a function, with an optional title key, an optional screen its link opens, an optional `headerless` that hides the column header of a `list`, fixed equality filters for a `list` and `series` for a `chart` over `StatCollector` keys, an `order` (default 0, a stable sort by it comes before the layout the user saved), `aside` for the right column of the page, `stacked` for a `props` card that puts each label above its value, and for a `list` `columns` (names of columns of the list function in the order shown) and `row_action` (the one row action the card shows as a button); the freeze checks the function, the screen, the filter keys, the series keys, the column names and the row action | the shell ([08-frontend.md](08-frontend.md)) |
 | `DashboardShortcut` | A tile of the home screen: the screen (a function or a view), the label key and a phoenix icon, and an `order` (default 0, a stable sort); shown to a principal who may open the screen, and the freeze refuses an unknown screen, a duplicate or an unknown icon | the shell ([08-frontend.md](08-frontend.md)) |
+| `ComponentDef` | A part of a product a person can turn off: an id, a title key, an icon, an order, what it needs and the names it covers ([Components](#components)) | the kernel |
 | `ProblemSource` | A source of problems for the problem registry | `notify` |
 | `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of its letters without depending on `notify` | `notify` |
 | `ConfigTemplate` | A configuration file template with its validate command, overridable in `/etc/keel/templates/`; ids are unique across the loaded set | `keel-host` ([06-host.md](06-host.md)) |
@@ -282,6 +283,51 @@ naming `settings` in `requires`, as the `dns` example at the end of this documen
 resolution of a setting is the public trait `SettingsSource` behind `call.setting::<T>(key)`. The
 other points are declared by modules in their `pub mod api`. The last column names where each
 contribution is consumed.
+
+### Components
+
+A component is a set of name prefixes a person turns off and on while the installation runs, such as
+the web server of the panel. A module contributes it:
+
+```rust
+r.contribute(
+    ComponentDef::new("hosting.site", "hosting.site.component.title")
+        .icon("globe")
+        .order(10)
+        .covers(["hosting.certificate", "dns_peer", "dns_local"])
+        .facts(|call| async move {
+            Ok(ComponentFacts::new()
+                .package("nginx", version(&call).await?)
+                .holds("hosting.site.component.sites", count(&call).await?))
+        }),
+);
+```
+
+- The id is a prefix the component covers itself, `covers` adds more. A name belongs to the component
+  with the longest prefix that matches it by whole segments: `dns` covers `dns.record.list` and not
+  `dnsx.list`, and `hosting.file` covers `hosting.file-manager` only when it is listed.
+- A component is off when a person turned it off or when one of its `needs` is off, at any depth.
+  Only the first is stored ([04-storage.md](04-storage.md)), so turning the needed one on again
+  brings the rest back except what was turned off by hand. A component does not turn on while one it
+  needs stays off.
+- `facts` gathers what the page of components shows: the packages it runs on with their versions and
+  how much of what it holds.
+- The guard of a component is described in [02-functions.md](02-functions.md): people and their
+  tokens no longer see or call its functions, while its data, its cron jobs, its tasks and the calls
+  of other modules go on. A module asks `call.require::<dyn Components>()?.shown(key)` to leave
+  something out of its own answer.
+- `x-keel.component` on a property and `Column::component(key)` name the component a field or a
+  column of another module belongs to; a key no loaded component covers is always shown.
+- The state changes between the commit of the call and its reply, so the metadata version of that
+  reply is already the new one ([10-contracts.md](10-contracts.md)) and open tabs read their menu
+  again. If the request is cancelled while the commit is on its way, the memory may stay behind the
+  database until the next change or a restart.
+
+The freeze refuses an id declared twice, prefixes of two components that overlap, a component that
+covers no registered function or view, a prefix of a module outside the product bundles, so the
+platform cannot be turned off, a need no module declares, a cycle of needs, an icon outside the set
+and a title key without `en`. A prefix of a module that is not loaded is allowed, because of the two
+sides of a bridge only one exists.
 
 ## Isolation rules
 

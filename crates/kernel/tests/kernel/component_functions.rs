@@ -136,7 +136,6 @@ static PRODUCT: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[],
     i18n: &[],
     assets: &[],
 };

@@ -289,19 +289,12 @@ impl Socket {
                 let request_id = generate_request_id();
                 let registry = self.dispatcher.registry();
                 let projection = Projection::new(registry, &principal);
-                match registry.function(&name) {
-                    Some(function) => match projection.admit(function) {
-                        Ok(()) => {
-                            let descriptor = projection.project(function);
-                            ok_envelope(&descriptor, &request_id, &principal)
-                        }
-                        Err(error) => error_envelope(error, &request_id),
-                    },
-                    None => error_envelope(
-                        KeelError::not_found("keel.error.function_not_found")
-                            .param("function", name),
-                        &request_id,
-                    ),
+                match projection.describe(&name) {
+                    Ok(function) => {
+                        let descriptor = projection.project(function);
+                        ok_envelope(&descriptor, &request_id, &principal)
+                    }
+                    Err(error) => error_envelope(error, &request_id),
                 }
             }
             Frame::I18n { lang } => {

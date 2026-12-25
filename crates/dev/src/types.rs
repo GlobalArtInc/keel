@@ -5,9 +5,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use keel_types::{
-    Account, ActionRole, Boot, CallError, Check, Choices, ColumnType, Context, Control,
-    DashboardLayout, Descriptor, DownloadFile, DownloadRef, Envelope, ErrorCode, Event, Expr,
-    FileAttrs, GroupResult, HomePayload, HomeQuery, InstanceInfo, KeelAttrs, Kind, Level,
+    Account, ActionRole, Boot, CallError, Check, Choices, ColumnType, ConfirmPreview, Context,
+    Control, DashboardLayout, Descriptor, DownloadFile, DownloadRef, Envelope, ErrorCode, Event,
+    Expr, FileAttrs, GroupResult, HomePayload, HomeQuery, InstanceInfo, KeelAttrs, Kind, Level,
     ListQuery, LogLine, Mode, NotificationFrame, OptionsQuery, Page, Principal, ProvenInstance,
     ScreenResult, ScreenUi, StatValue, TaskProgress, TaskRef, TaskState, Tone, Total, UiAttrs,
 };
@@ -127,6 +127,7 @@ pub fn document() -> Result<Document, Error> {
         root::<KeelAttrs>(&mut generator)?,
         root::<FileAttrs>(&mut generator)?,
         root::<UiAttrs>(&mut generator)?,
+        root::<ConfirmPreview>(&mut generator)?,
         root::<Envelope<Value>>(&mut generator)?,
         root::<CallError>(&mut generator)?,
         root::<ListQuery>(&mut generator)?,
@@ -306,7 +307,7 @@ mod tests {
         assert_eq!(document.schema["$schema"], json!(META_SCHEMA));
         assert_eq!(document.schema["$id"], json!(DOCUMENT));
         let definitions = document.schema["$defs"].as_object().unwrap();
-        assert_eq!(document.roots.len(), 42);
+        assert_eq!(document.roots.len(), 43);
         for root in &document.roots {
             assert!(definitions.contains_key(root), "{root} is under $defs");
         }
@@ -383,7 +384,7 @@ mod tests {
     #[test]
     fn every_per_type_file_is_one_ref_into_the_document() {
         let files = files().unwrap();
-        assert_eq!(files.len(), 43);
+        assert_eq!(files.len(), 44);
         for (name, content) in &files {
             if name == DOCUMENT {
                 continue;
@@ -436,11 +437,11 @@ mod tests {
         let temporary = tempfile::tempdir().unwrap();
         let out = temporary.path().join("schema");
         let outcome = run(&out, false).unwrap();
-        assert_eq!(outcome.files.len(), 43);
+        assert_eq!(outcome.files.len(), 44);
         assert!(
             outcome
                 .to_string()
-                .starts_with("43 schema files written to")
+                .starts_with("44 schema files written to")
         );
         let stale = out.join("Gone.json");
         fs::write(&stale, "{}\n").unwrap();

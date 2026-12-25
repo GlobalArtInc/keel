@@ -1,3 +1,5 @@
+#[doc(hidden)]
+pub use crate::call::CommitHook;
 pub use crate::call::{
     AfterCommitHook, CallBuilder, CallHandle, Emitted, Invoked, Invoker, StillShared,
     TASKS_UNAVAILABLE_KEY,

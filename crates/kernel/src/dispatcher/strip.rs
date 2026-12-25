@@ -57,8 +57,16 @@ impl Plan {
     }
 
     pub fn forbidden(&self, level: Level, params: &Value) -> Result<(), KeelError> {
+        self.refuse(&|attrs| above(attrs, level), params)
+    }
+
+    pub fn refuse(
+        &self,
+        hidden: &dyn Fn(&KeelAttrs) -> bool,
+        params: &Value,
+    ) -> Result<(), KeelError> {
         let mut paths = Vec::new();
-        collect_forbidden(&self.0, level, params, &mut String::new(), &mut paths);
+        collect_forbidden(&self.0, hidden, params, &mut String::new(), &mut paths);
         if paths.is_empty() {
             return Ok(());
         }
@@ -75,7 +83,11 @@ impl Plan {
     }
 
     pub fn strip(&self, level: Level, value: &mut Value) {
-        strip(&self.0, level, value);
+        self.cut(&|attrs| above(attrs, level), value);
+    }
+
+    pub fn cut(&self, hidden: &dyn Fn(&KeelAttrs) -> bool, value: &mut Value) {
+        cut(&self.0, hidden, value);
     }
 
     pub fn mask(&self, value: &mut Value) {
@@ -93,11 +105,14 @@ impl Plan {
     }
 
     pub fn visible(&self, name: &str, level: Level) -> bool {
+        self.shows(name, &|attrs| above(attrs, level))
+    }
+
+    pub fn shows(&self, name: &str, hidden: &dyn Fn(&KeelAttrs) -> bool) -> bool {
         self.0
             .fields
             .get(name)
-            .and_then(|node| node.attrs.level)
-            .is_none_or(|required| level >= required)
+            .is_none_or(|node| !hidden(&node.attrs))
     }
 
     pub fn file_fields(&self) -> Vec<(String, FileAttrs)> {
@@ -134,25 +149,28 @@ impl Plan {
     }
 }
 
-fn strip(tree: &Tree, level: Level, value: &mut Value) {
+fn above(attrs: &KeelAttrs, level: Level) -> bool {
+    attrs.level.is_some_and(|required| level < required)
+}
+
+fn cut(tree: &Tree, hidden: &dyn Fn(&KeelAttrs) -> bool, value: &mut Value) {
     match value {
         Value::Object(object) => {
             object.retain(|name, _| {
                 tree.fields
                     .get(name)
-                    .and_then(|node| node.attrs.level)
-                    .is_none_or(|required| level >= required)
+                    .is_none_or(|node| !hidden(&node.attrs))
             });
             for (name, nested) in object.iter_mut() {
                 if let Some(node) = tree.fields.get(name) {
-                    strip(&node.nested, level, nested);
+                    cut(&node.nested, hidden, nested);
                 }
             }
         }
         Value::Array(items) => {
             if let Some(nested) = &tree.items {
                 for item in items {
-                    strip(nested, level, item);
+                    cut(nested, hidden, item);
                 }
             }
         }
@@ -205,7 +223,7 @@ fn collect_secret(tree: &Tree, path: &mut String, into: &mut Vec<String>) {
 
 fn collect_forbidden(
     tree: &Tree,
-    level: Level,
+    hidden: &dyn Fn(&KeelAttrs) -> bool,
     value: &Value,
     path: &mut String,
     into: &mut Vec<String>,
@@ -218,12 +236,12 @@ fn collect_forbidden(
                 };
                 let start = path.len();
                 push_segment(path, name);
-                if node.attrs.level.is_some_and(|required| level < required) {
+                if hidden(&node.attrs) {
                     if !nested.is_null() {
                         into.push(path.clone());
                     }
                 } else {
-                    collect_forbidden(&node.nested, level, nested, path, into);
+                    collect_forbidden(&node.nested, hidden, nested, path, into);
                 }
                 path.truncate(start);
             }
@@ -233,7 +251,7 @@ fn collect_forbidden(
                 for (index, item) in items.iter().enumerate() {
                     let start = path.len();
                     push_index(path, index);
-                    collect_forbidden(nested, level, item, path, into);
+                    collect_forbidden(nested, hidden, item, path, into);
                     path.truncate(start);
                 }
             }

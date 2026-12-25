@@ -24,12 +24,13 @@ use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use futures::future::BoxFuture;
 use keel_sdk::runtime::{
-    AfterCommitHook, Before, CallBuilder, CallHandle, Invoked, Invoker, Stored,
+    AfterCommitHook, Before, CallBuilder, CallHandle, CommitHook, Invoked, Invoker, Stored,
 };
 use keel_sdk::system::{AuditEvent, AuditOutcome, AuditSink, Client, SessionChange, TaskRunner};
 use keel_sdk::{
     AfterContext, Db, Download, FunctionDef, KeelError, Lines, SettingsSource, TaskHandle,
 };
+use keel_types::descriptor::KeelAttrs;
 use keel_types::{
     CallError, Envelope, ErrorCode, EventSubject, GroupResult, Id, Idempotency, Kind, Level, Meta,
     MetaPrincipal, Mode, Principal, Via,
@@ -280,6 +281,7 @@ fn subject_kind(function: &str) -> &str {
 #[derive(Default)]
 struct CallShared {
     after: Mutex<Vec<AfterCommitHook>>,
+    committed: Mutex<Vec<CommitHook>>,
     outbox: AtomicU64,
     function: String,
     handled: Arc<AtomicBool>,
@@ -302,6 +304,25 @@ impl CallShared {
     fn entered(&self, function: &str) {
         if self.function == function {
             self.handled.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn joined(&self, handle: &CallHandle) {
+        self.committed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(handle.take_on_commit());
+    }
+
+    fn committed(&self) {
+        let hooks = std::mem::take(
+            &mut *self
+                .committed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for hook in hooks {
+            hook();
         }
     }
 
@@ -431,6 +452,7 @@ impl Dispatcher {
                 &request_id,
             );
         };
+        let outside = options.task.is_none();
         let handled = Arc::new(AtomicBool::new(false));
         let signed_in = SignedIn::default();
         let recorded =
@@ -470,7 +492,10 @@ impl Dispatcher {
             ));
         }
         match outcome {
-            Ok(executed) => {
+            Ok(mut executed) => {
+                if let Some(hidden) = self.inner.hidden(&principal, outside) {
+                    target.prepared.result.cut(&hidden, &mut executed.data);
+                }
                 if let Some(context) = executed.context
                     && !executed.after.is_empty()
                 {
@@ -780,6 +805,7 @@ impl Inner {
             }) => {
                 let mut hooks = take(after);
                 hooks.extend(handle.take_after_commit());
+                after.joined(&handle);
                 let context = handle
                     .after_context()
                     .with_db(Db::from_connection(self.db.clone()));
@@ -794,6 +820,7 @@ impl Inner {
                         KeelError::internal("keel.error.write_call_without_transaction")
                     })?;
                 transaction.commit().await?;
+                after.committed();
                 if let (Some(feed), Some(seq)) = (&self.outbox, after.written()) {
                     feed.publish(seq);
                 }
@@ -830,6 +857,10 @@ impl Inner {
         guards::internal(function.def(), handle.principal())?;
         guards::level(access, handle.principal())?;
         guards::permission(&self.registry, access, handle.principal())?;
+        let outside = entered && handle.task().is_none();
+        if outside {
+            guards::component(&self.registry, function.name(), handle.principal())?;
+        }
         if entered {
             guards::scope(function.name(), function.def().mode(), handle.principal())?;
             if !self.registry.guards().is_empty() {
@@ -845,7 +876,19 @@ impl Inner {
             .prepared
             .params
             .forbidden(handle.principal().level, params)?;
+        if let Some(hidden) = self.hidden(handle.principal(), outside) {
+            target.prepared.params.refuse(&hidden, params)?;
+        }
         target.prepared.validator.validate(params)
+    }
+
+    fn hidden<'a>(
+        &'a self,
+        principal: &'a Principal,
+        outside: bool,
+    ) -> Option<impl Fn(&KeelAttrs) -> bool + 'a> {
+        (outside && !self.registry.components().all_on())
+            .then_some(|attrs: &KeelAttrs| guards::hides(&self.registry, attrs, principal))
     }
 
     async fn admit_group(
@@ -861,6 +904,10 @@ impl Inner {
         guards::internal(def, handle.principal())?;
         guards::level(&descriptor.access, handle.principal())?;
         guards::permission(&self.registry, &descriptor.access, handle.principal())?;
+        let outside = handle.task().is_none();
+        if outside {
+            guards::component(&self.registry, function.name(), handle.principal())?;
+        }
         guards::scope(function.name(), def.mode(), handle.principal())?;
         if !self.registry.guards().is_empty() {
             let probe = handle.call(params.clone());
@@ -884,12 +931,14 @@ impl Inner {
             .as_ref()
             .map(|ui| ui.multi.as_slice())
             .unwrap_or_default();
-        group::check_mask(
-            group,
-            multi,
-            &target.prepared.params,
-            handle.principal().level,
-        )?;
+        let hidden = self.hidden(handle.principal(), outside);
+        group::check_mask(group, multi, |name| {
+            let params = &target.prepared.params;
+            params.visible(name, handle.principal().level)
+                && hidden
+                    .as_ref()
+                    .is_none_or(|hidden| params.shows(name, hidden))
+        })?;
         if let Some(validator) = &target.prepared.group {
             validator.validate_at(group::FIELDS, &Value::Object(group.fields.clone()))?;
         }
@@ -1188,6 +1237,7 @@ impl Inner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .extend(handle.take_after_commit());
+        after.joined(&handle);
         Ok(performed.data)
     }
 }
