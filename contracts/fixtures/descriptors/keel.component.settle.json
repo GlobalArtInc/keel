@@ -1,0 +1,59 @@
+{
+  "keel": 1,
+  "name": "keel.component.settle",
+  "module": "keel",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Settle",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1
+      },
+      "raise": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "required": [
+      "ids"
+    ]
+  },
+  "result": {
+    "title": "Settled",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "stopped": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "started": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "ids",
+      "stopped",
+      "started"
+    ]
+  }
+}

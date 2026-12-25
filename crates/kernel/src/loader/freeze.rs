@@ -1952,6 +1952,13 @@ impl Freezer {
                 def.title_key().to_owned(),
                 None,
             ));
+            if let Some(keeps) = def.keeps_key() {
+                required.push((
+                    format!("component {} when it stops", def.id()),
+                    keeps.to_owned(),
+                    None,
+                ));
+            }
         }
         for bundle in products {
             required.push((
@@ -3241,7 +3248,9 @@ mod tests {
     use keel_sdk::prelude::*;
     use keel_sdk::runtime::{CallHandle, Invoker, UiError};
     use keel_sdk::ui::{Band, Chart, Report};
-    use keel_sdk::{DescriptorPatch, Registrar};
+    use keel_sdk::{
+        ComponentServices, DescriptorPatch, Registrar, ServiceNow, ServiceOutcome, ServiceTarget,
+    };
     use keel_types::{ChartType, Principal};
     use schemars::json_schema;
 
@@ -4533,6 +4542,23 @@ mod tests {
         Ok(())
     }
 
+    struct Idle;
+
+    #[async_trait]
+    impl ComponentServices for Idle {
+        fn names(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn look(&self, _: Call<()>) -> Result<Vec<ServiceNow>> {
+            Ok(Vec::new())
+        }
+
+        async fn bring(&self, _: Call<()>, _: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
+            Ok(Vec::new())
+        }
+    }
+
     fn torn_init(r: &mut Registrar) -> Result<()> {
         let part = |id: &str| ComponentDef::new(id, "yard.component.title");
         r.function(get("torn.site.get"))
@@ -4547,7 +4573,9 @@ mod tests {
             .contribute(part("torn.back").covers(["keel.component", "hall.way.door"]))
             .contribute(part("torn.loop").needs(["torn.ring", "torn.gone"]))
             .contribute(
-                ComponentDef::new("torn.ring", "torn.component.title").needs(["torn.loop"]),
+                ComponentDef::new("torn.ring", "torn.component.title")
+                    .needs(["torn.loop"])
+                    .switch("torn.component.keeps", Idle),
             );
         Ok(())
     }
@@ -4624,6 +4652,7 @@ mod tests {
                 "the component torn.ring needs itself through torn.loop",
                 "the component torn.log names the icon no-such-icon, which is outside the phoenix icon set",
                 "component torn.ring: the en dictionary has no entry for torn.component.title",
+                "component torn.ring when it stops: the en dictionary has no entry for torn.component.keeps",
             ]
         );
     }

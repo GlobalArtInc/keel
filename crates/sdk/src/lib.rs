@@ -54,7 +54,9 @@ pub use access::{AccountScope, DefaultScopePolicy, Owned, ScopePolicy, scope_by_
 pub use backup::{BackupDir, BackupSource};
 pub use call::{AfterContext, Call};
 pub use clock::Clock;
-pub use component::{ComponentDef, ComponentFacts};
+pub use component::{
+    ComponentDef, ComponentFacts, ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget,
+};
 pub use config::ConfigSection;
 pub use context::Context;
 pub use dashboard::{DashboardShortcut, DashboardWidget};

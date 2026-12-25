@@ -100,20 +100,29 @@
           },
           "blocked": {
             "type": "boolean"
+          },
+          "startable": {
+            "type": "boolean"
+          },
+          "stoppable": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "name",
           "state",
-          "blocked"
+          "blocked",
+          "startable",
+          "stoppable"
         ]
       },
       "Switch": {
         "type": "string",
         "enum": [
           "on",
-          "off"
+          "off",
+          "hidden"
         ]
       }
     }
@@ -131,6 +140,7 @@
         "key": "state",
         "type": "status",
         "map": {
+          "hidden": "neutral",
           "off": "neutral",
           "on": "success"
         },
@@ -156,19 +166,9 @@
         "role": "group",
         "function": "keel.component.on",
         "hidden_if": {
-          "or": [
-            {
-              "eq": [
-                "state",
-                "on"
-              ]
-            },
-            {
-              "eq": [
-                "blocked",
-                true
-              ]
-            }
+          "eq": [
+            "startable",
+            false
           ]
         }
       },
@@ -181,8 +181,8 @@
         },
         "hidden_if": {
           "eq": [
-            "state",
-            "off"
+            "stoppable",
+            false
           ]
         }
       }

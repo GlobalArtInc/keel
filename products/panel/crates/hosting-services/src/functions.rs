@@ -279,6 +279,7 @@ mod tests {
             installed: true,
             memory,
             since: memory.map(|_| 1_790_000_000),
+            enabled: None,
         })
     }
 

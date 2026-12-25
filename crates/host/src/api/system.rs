@@ -17,6 +17,8 @@ pub struct ServiceStatus {
     pub installed: bool,
     pub memory: Option<u64>,
     pub since: Option<i64>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -132,6 +134,20 @@ impl<'a> Services<'a> {
 
     pub async fn stop(&self, name: &str) -> Result<()> {
         self.act("host.service.stop", name, None).await
+    }
+
+    pub async fn enable(&self, name: &str) -> Result<()> {
+        self.host
+            .call::<Value>("host.service.start", json!({ "name": name, "boot": true }))
+            .await
+            .map(drop)
+    }
+
+    pub async fn disable(&self, name: &str) -> Result<()> {
+        self.host
+            .call::<Value>("host.service.stop", json!({ "name": name, "boot": true }))
+            .await
+            .map(drop)
     }
 
     pub async fn list(&self) -> Result<Vec<ServiceState>> {
@@ -351,7 +367,7 @@ mod tests {
             json!({ "name": "nginx", "start": true }),
             json!({ "name": "nginx", "stop": true }),
             json!({ "services": [
-                { "name": "nginx", "state": "active", "installed": true, "memory": 7340032, "since": 1790000000 },
+                { "name": "nginx", "state": "active", "installed": true, "memory": 7340032, "since": 1790000000, "enabled": true },
                 { "name": "vsftpd", "state": "inactive", "installed": false, "memory": null, "since": null }
             ] }),
         ]);
@@ -369,6 +385,7 @@ mod tests {
                     installed: true,
                     memory: Some(7_340_032),
                     since: Some(1_790_000_000),
+                    enabled: Some(true),
                 },
                 ServiceStatus {
                     name: "vsftpd".to_owned(),
@@ -376,6 +393,7 @@ mod tests {
                     installed: false,
                     memory: None,
                     since: None,
+                    enabled: None,
                 }
             ]
         );

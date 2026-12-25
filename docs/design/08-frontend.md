@@ -876,13 +876,18 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   they arrive, and the mail address.
 - Components is the kernel's `keel.component.list`, a generic list and the first tab of
   `system/install`, so Installation opens on it. A row is a component with its icon, its state (a
-  `beside` status that shows `stateText`, "Off with {name}", when only a needed component holds it
-  off), the sections it hides (the labels of its menu nodes, in menu order), what is on this server
-  and what it needs. `keel.component.on` and `keel.component.off` are `group` actions over
-  `{ ids }`: Turn on is hidden for a row that is on or whose needed component is off, Turn off for a
-  row that is off. Turn off is confirmed from `keel.component.preview`. Both emit
-  `keel.component.changed`, which refreshes the list; the menu and the descriptors reload through
-  the meta version.
+  `beside` status, `on`, `off` for a component whose services were stopped or `hidden` for one that
+  only left the screens; it shows `stateText` when only a needed component holds it there, "Off with
+  {name}" or "Hidden with {name}", and when a service does not match, does not answer or is on its
+  way, such as "Off, {services} is still running" or "Stopping {services}"), the sections it hides (the labels of its menu nodes, in menu
+  order), what is on this server and what it needs. `keel.component.on` and `keel.component.off` are
+  `group` actions over `{ ids }`: Turn on is hidden for a row whose needed component is off and for
+  one that is on with its services running, Turn off for a row that is off with its services stopped
+  and for a hidden one that has no services; the row says so in `startable` and `stoppable`. Turn
+  off is confirmed from `keel.component.preview`. Both emit `keel.component.changed`, and
+  `keel.component.settled` follows when the services have stopped or started; each refreshes the
+  list, and the menu and the descriptors reload through the meta version. A hidden component whose
+  service runs gets a note over the list that says so and how to stop it.
   "On this server" is what the `facts` of each component answer, all asked at once with 3 s each; a
   component whose facts fail, panic or do not come reads "Unknown" and the list still arrives. The
   words of a held count are the module's, under the key it passes to `holds`: the key itself with
@@ -890,7 +895,11 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   and the zero counts beside it are left out. A component that is on, has none of its packages and
   holds nothing gets a note over the list. For the dialog a module may add `<key>_kept` and
   `<key>_kept_one`, a clause about what keeps working while the component is off; the clauses of the
-  counts above zero make up the banner, and the kernel adds none of its own.
+  counts above zero make up the banner, and the kernel adds none of its own. The dialog of a
+  component that stops services names them and what is kept in the banner and lists the consequences
+  under "What this changes": `<key>_lost` and `<key>_lost_one`, such as "4 FTP accounts can no longer
+  sign in", then the sections that leave the menu. The `_kept` clauses of a component whose services
+  are not installed or already stopped are left out, because nothing of it works.
 - The shell consumes the event stream: the progress modal, the task drawer and the notification
   centre above, scope-filtered `data.invalidate` through the lists, and catch-up by
   `Last-Event-ID`; the shell arms `KeelEvents` once and the client binds the stream to the
