@@ -241,6 +241,14 @@ impl<'a> Containers<'a> {
         answer.body.json(ANSWER_LIMIT)
     }
 
+    pub fn init(&self, id: &str) -> Result<Change, Error> {
+        if self.engine.kind() != Kind::Podman {
+            return Err(Error::Unsupported("preparing a container without a start"));
+        }
+        let path = Path::libpod().fixed("containers").name(CONTAINER, id)?;
+        self.change(path.fixed("init"))
+    }
+
     pub fn start(&self, id: &str) -> Result<Change, Error> {
         self.change(self.of(id)?.fixed("start"))
     }

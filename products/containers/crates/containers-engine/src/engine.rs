@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::ControlFlow;
 use std::path::{Path as FilePath, PathBuf};
@@ -75,6 +76,7 @@ pub struct Info {
     pub cgroup_version: String,
     pub cgroup_driver: String,
     pub memory_total: i64,
+    pub insecure_registries: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -124,11 +126,74 @@ struct SaidInfo {
     #[serde(default, deserialize_with = "or_default")]
     cgroup_driver: String,
     mem_total: i64,
+    registry_config: Option<DockerRegistries>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DockerRegistries {
+    index_configs: Option<BTreeMap<String, DockerRegistry>>,
+    #[serde(rename = "InsecureRegistryCIDRs")]
+    insecure_ranges: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DockerRegistry {
+    secure: Option<bool>,
+}
+
+impl DockerRegistries {
+    fn insecure(self) -> Option<Vec<String>> {
+        let mut found = Vec::new();
+        for (name, registry) in self.index_configs? {
+            if !registry.secure? {
+                found.push(plain(&name));
+            }
+        }
+        found.extend(self.insecure_ranges?.iter().map(|range| plain(range)));
+        Some(found)
+    }
 }
 
 #[derive(Deserialize)]
 struct SaidPodmanInfo {
     store: PodmanStore,
+    registries: Option<BTreeMap<String, PodmanRegistry>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PodmanRegistry {
+    Search(Vec<String>),
+    #[serde(rename_all = "PascalCase")]
+    Configured {
+        insecure: Option<bool>,
+        mirrors: Option<Vec<PodmanMirror>>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct PodmanMirror {
+    insecure: Option<bool>,
+}
+
+fn insecure_in_podman(registries: BTreeMap<String, PodmanRegistry>) -> Option<Vec<String>> {
+    let mut found = Vec::new();
+    for (name, registry) in registries {
+        let PodmanRegistry::Configured { insecure, mirrors } = registry else {
+            continue;
+        };
+        let mut without_tls = insecure?;
+        for mirror in mirrors.unwrap_or_default() {
+            without_tls |= mirror.insecure?;
+        }
+        if without_tls {
+            found.push(plain(&name));
+        }
+    }
+    Some(found)
 }
 
 #[derive(Deserialize)]
@@ -223,9 +288,16 @@ impl Engine {
 
     pub fn info(&self, within: Timeouts) -> Result<Info, Error> {
         let said: SaidInfo = self.read(self.path().fixed("info"), within)?;
-        let podman: Option<SaidPodmanInfo> = match self.kind {
-            Kind::Podman => Some(self.read(Path::libpod().fixed("info"), within)?),
-            Kind::Docker => None,
+        let (root_dir, insecure_registries) = match self.kind {
+            Kind::Podman => {
+                let podman: SaidPodmanInfo = self.read(Path::libpod().fixed("info"), within)?;
+                let insecure = podman.registries.and_then(insecure_in_podman);
+                (podman.store.graph_root, insecure)
+            }
+            Kind::Docker => {
+                let insecure = said.registry_config.and_then(DockerRegistries::insecure);
+                (said.docker_root_dir, insecure)
+            }
         };
         let has = |option: &str| {
             said.security_options
@@ -243,14 +315,12 @@ impl Engine {
             userns_remap: has("name=userns"),
             rootless: has("name=rootless"),
             storage_driver: said.driver,
-            root_dir: match podman {
-                Some(podman) => podman.store.graph_root,
-                None => said.docker_root_dir,
-            },
+            root_dir,
             security_options: said.security_options,
             cgroup_version: said.cgroup_version,
             cgroup_driver: said.cgroup_driver,
             memory_total: said.mem_total,
+            insecure_registries,
         })
     }
 

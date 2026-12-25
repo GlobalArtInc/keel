@@ -276,6 +276,154 @@ fn a_container_is_created_through_the_interface_of_its_engine() {
 }
 
 #[test]
+fn a_container_is_prepared_only_by_podman() {
+    let (fake, engine) = Fake::podman(vec![
+        raw("HTTP/1.1 204 No Content\r\n\r\n"),
+        raw("HTTP/1.1 304 Not Modified\r\n\r\n"),
+        sized(
+            "404 Not Found",
+            &json!({ "cause": "no such container", "message": "no container", "response": 404 }),
+        ),
+    ]);
+    let containers = engine.containers(QUICK);
+    assert_eq!(containers.init(ID), Ok(Change::Done));
+    assert!(fake.request().starts_with(&format!(
+        "POST /v5.0.0/libpod/containers/{ID}/init HTTP/1.1\r\n"
+    )));
+    assert_eq!(containers.init(ID), Ok(Change::Already));
+    assert!(matches!(containers.init(ID), Err(Error::NotFound { .. })));
+    assert!(matches!(containers.init("../x"), Err(Error::Invalid(_))));
+
+    let (_fake, engine) = Fake::docker(vec![]);
+    let refused = engine.containers(QUICK).init(ID);
+    assert!(matches!(refused, Err(Error::Unsupported(_))));
+}
+
+#[test]
+fn a_network_of_podman_has_its_real_name_and_interface() {
+    let answer = |text: &str| sized("200 OK", &serde_json::from_str(text).expect("JSON"));
+    let (fake, engine) = Fake::podman(vec![
+        answer(include_str!("answers/podman-5.4.2/networks.json")),
+        answer(include_str!("answers/podman-5.4.2/network.json")),
+    ]);
+    let networks = engine.networks(QUICK);
+    let listed = networks.list().expect("the networks");
+    let named: Vec<_> = listed
+        .iter()
+        .map(|network| (network.name.as_str(), network.interface.as_deref()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("podman", Some("podman0")),
+            ("keel-test-a", Some("podman1")),
+            ("keel-test-m", None),
+        ]
+    );
+    assert!(
+        fake.request()
+            .starts_with("GET /v5.0.0/libpod/networks/json HTTP/1.1\r\n")
+    );
+
+    let inspect = networks.inspect("keel-test-a").expect("the network");
+    assert!(
+        fake.request()
+            .starts_with("GET /v5.0.0/libpod/networks/keel-test-a/json HTTP/1.1\r\n")
+    );
+    let network = inspect.typed;
+    assert_eq!(network.id, listed[1].id);
+    assert_eq!(network.interface.as_deref(), Some("podman1"));
+    assert_eq!(network.labels["keel"], "1");
+    let members: Vec<_> = network.containers.values().collect();
+    assert_eq!(members[0].name, "keel-test-c");
+    assert_eq!(members[0].ipv4_address, "10.89.0.2/24");
+    assert!(matches!(networks.inspect("../x"), Err(Error::Invalid(_))));
+}
+
+#[test]
+fn a_network_of_docker_has_an_interface_only_when_the_engine_names_it() {
+    let recorded = include_str!("answers/docker-26.1.4/networks.json");
+    let mut said: serde_json::Value = serde_json::from_str(recorded).expect("JSON");
+    let list = |said: &serde_json::Value| {
+        let (_fake, engine) = Fake::docker(vec![sized("200 OK", said)]);
+        let listed = engine.networks(QUICK).list().expect("the networks");
+        listed
+            .into_iter()
+            .map(|network| (network.name, network.interface))
+            .collect::<Vec<_>>()
+    };
+    let named =
+        |name: &str, interface: Option<&str>| (name.to_owned(), interface.map(str::to_owned));
+    assert_eq!(
+        list(&said),
+        [
+            named("none", None),
+            named("host", None),
+            named("bridge", Some("docker0")),
+            named("keel-test-a", None),
+            named("keel-test-b", Some("keelb0")),
+        ]
+    );
+    for hostile in ["", "..", "../../etc", "a b", "a\n", "sixteen-letters-"] {
+        said[4]["Options"]["com.docker.network.bridge.name"] = hostile.into();
+        assert_eq!(list(&said)[4], named("keel-test-b", None), "{hostile:?}");
+    }
+}
+
+#[test]
+fn unknown_insecure_registries_are_told_from_none() {
+    type Edit = fn(&mut serde_json::Value);
+    let compat = || json!({ "DockerRootDir": "/var/lib/docker", "MemTotal": 1 });
+    let docker = |edit: Edit| {
+        let recorded = include_str!("answers/docker-26.1.4/registries.json");
+        let mut said = compat();
+        said["RegistryConfig"] = serde_json::from_str(recorded).expect("JSON");
+        edit(&mut said["RegistryConfig"]);
+        let (_fake, engine) = Fake::docker(vec![sized("200 OK", &said)]);
+        engine.info(QUICK).expect("the information")
+    };
+    let podman = |edit: Edit| {
+        let recorded = include_str!("answers/podman-5.4.2/registries.json");
+        let mut said = json!({ "store": { "graphRoot": "/var/lib/containers/storage" } });
+        said["registries"] = serde_json::from_str(recorded).expect("JSON");
+        edit(&mut said["registries"]);
+        let replies = vec![sized("200 OK", &compat()), sized("200 OK", &said)];
+        let (_fake, engine) = Fake::podman(replies);
+        engine.info(QUICK).expect("the information")
+    };
+    let told = |list: &[&str]| Some(list.iter().map(|&name| name.to_owned()).collect::<Vec<_>>());
+
+    assert_eq!(
+        docker(|_| {}).insecure_registries,
+        told(&["registry.test:5000", "10.20.0.0/16", "127.0.0.0/8"])
+    );
+    let unknown: [Edit; 4] = [
+        |said| *said = json!(null),
+        |said| said["IndexConfigs"] = json!(null),
+        |said| said["InsecureRegistryCIDRs"] = json!(null),
+        |said| said["IndexConfigs"]["docker.io"] = json!({}),
+    ];
+    for edit in unknown {
+        assert_eq!(docker(edit).insecure_registries, None);
+    }
+
+    assert_eq!(
+        podman(|_| {}).insecure_registries,
+        told(&["mirrored.test", "registry.test:5000"])
+    );
+    let only_search: Edit = |said| *said = json!({ "search": ["docker.io"] });
+    assert_eq!(podman(only_search).insecure_registries, told(&[]));
+    let unknown: [Edit; 3] = [
+        |said| *said = json!(null),
+        |said| said["safe.test"] = json!({}),
+        |said| said["mirrored.test"]["Mirrors"] = json!([{}]),
+    ];
+    for edit in unknown {
+        assert_eq!(podman(edit).insecure_registries, None);
+    }
+}
+
+#[test]
 fn an_inspected_container_keeps_the_whole_answer_out_of_its_debug_form() {
     let (_fake, engine) = Fake::docker(vec![container(false)]);
     let inspect = engine.containers(QUICK).inspect(ID).expect("a container");

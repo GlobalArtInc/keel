@@ -135,6 +135,7 @@ fn a_container_lives_its_whole_life() {
     let info = engine.info(ORDINARY).expect("the information");
     println!("{info:?}");
     assert!(info.root_dir.starts_with('/') && info.memory_total > 0);
+    assert!(info.insecure_registries.is_some());
 
     let images = engine.images(ORDINARY);
     stand.pulled = matches!(images.inspect(IMAGE), Err(Error::NotFound { .. }));
@@ -191,12 +192,26 @@ fn a_container_lives_its_whole_life() {
     let network = networks
         .create(&json!({ "Name": name, "Driver": "bridge" }))
         .expect("the network");
+    let listed = networks.list().expect("the networks");
+    let by_default = match engine.kind() {
+        Kind::Docker => ("bridge", Some("docker0")),
+        Kind::Podman => ("podman", Some("podman0")),
+    };
     assert!(
-        networks
-            .list()
-            .expect("the networks")
+        listed
             .iter()
-            .any(|n| n.id == network.id)
+            .any(|n| (n.name.as_str(), n.interface.as_deref()) == by_default)
+    );
+    let mine = listed
+        .iter()
+        .find(|n| n.id == network.id)
+        .expect("the network is listed");
+    assert_eq!(mine.name, name);
+    assert_eq!(mine.interface.is_some(), engine.kind() == Kind::Podman);
+    let described = networks.inspect(&name).expect("the network").typed;
+    assert_eq!(
+        (&described.id, &described.interface),
+        (&mine.id, &mine.interface)
     );
 
     for tty in [false, true] {
@@ -211,6 +226,17 @@ fn a_container_lives_its_whole_life() {
         containers.create(&name, &stand.body()),
         Err(Error::Conflict { .. } | Error::Refused { .. })
     ));
+    match engine.kind() {
+        Kind::Docker => assert!(matches!(containers.init(id), Err(Error::Unsupported(_)))),
+        Kind::Podman => {
+            assert_eq!(containers.init(id), Ok(Change::Done));
+            assert_eq!(containers.init(id), Ok(Change::Already));
+            let prepared = containers.inspect(id).expect("the container");
+            assert!(!prepared.typed.state.running);
+            let config = prepared.raw["OCIConfigPath"].as_str();
+            assert!(config.is_some_and(|path| path.ends_with("/config.json")));
+        }
+    }
     assert_eq!(containers.start(id), Ok(Change::Done));
     assert_eq!(containers.start(id), Ok(Change::Already));
     let inspect = containers.inspect(id).expect("the container");

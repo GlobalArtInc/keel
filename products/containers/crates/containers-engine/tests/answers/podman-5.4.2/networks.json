@@ -1,0 +1,58 @@
+[
+  {
+    "name": "keel-test-a",
+    "id": "436b66781bf766ed5dccd52b7a8d28c7da533b764259ec6efb584e9044b19ab9",
+    "driver": "bridge",
+    "network_interface": "podman1",
+    "created": "2026-12-25T19:36:42.76528852Z",
+    "subnets": [
+      {
+        "subnet": "10.89.0.0/24",
+        "gateway": "10.89.0.1"
+      }
+    ],
+    "ipv6_enabled": false,
+    "internal": false,
+    "dns_enabled": true,
+    "labels": {
+      "keel": "1"
+    },
+    "options": {
+      "isolate": "true"
+    },
+    "ipam_options": {
+      "driver": "host-local"
+    }
+  },
+  {
+    "name": "keel-test-m",
+    "id": "e1c872ec0d4651005348c0cc02befc5f0048da978075db335da205536709871f",
+    "driver": "macvlan",
+    "created": "2026-12-25T19:36:42.771892956Z",
+    "ipv6_enabled": false,
+    "internal": false,
+    "dns_enabled": false,
+    "ipam_options": {
+      "driver": "dhcp"
+    }
+  },
+  {
+    "name": "podman",
+    "id": "2f259bab93aaaaa2542ba43ef33eb990d0999ee1b9924b557b7be53c0b7a1bb9",
+    "driver": "bridge",
+    "network_interface": "podman0",
+    "created": "2026-12-25T19:36:42.778665226Z",
+    "subnets": [
+      {
+        "subnet": "10.88.0.0/16",
+        "gateway": "10.88.0.1"
+      }
+    ],
+    "ipv6_enabled": false,
+    "internal": false,
+    "dns_enabled": false,
+    "ipam_options": {
+      "driver": "host-local"
+    }
+  }
+]
