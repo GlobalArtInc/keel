@@ -136,8 +136,8 @@ async fn a_module_is_installed_by_one_job_at_a_time_and_a_repeat_changes_nothing
     let gd = module(&server, "gd").await;
     assert_eq!(gd.version.as_deref(), Some("8.4.29-1~deb13u1"));
     assert_eq!(
-        server.calls_of("systemctl restart"),
-        [format!("systemctl restart {FPM}")]
+        server.calls_of("systemctl try-restart"),
+        [format!("systemctl try-restart {FPM}")]
     );
 
     let again = software.install("php", &["gd"]).await.unwrap();
@@ -167,6 +167,7 @@ async fn a_removal_takes_the_module_away_and_leaves_a_stopped_fpm_stopped() {
     assert!(!module(&server, "zip").await.installed);
     assert_eq!(server.software.unit_state(FPM).unwrap(), "inactive");
     assert!(server.calls_of("systemctl restart").is_empty());
+    assert!(server.calls_of("systemctl try-restart").is_empty());
     server.harness.finish().await;
 }
 
@@ -250,7 +251,7 @@ async fn a_failed_job_leaves_fpm_running_or_stopped_as_it_was_meant_to_be() {
         ("active", "inactive", "inactive", 0),
     ] {
         server.software.unit(FPM, before).unwrap();
-        server.software.leaves_fpm(left).unwrap();
+        server.software.leaves_fpm(left, "enabled").unwrap();
         let restarted = server.calls_of("systemctl restart").len();
         software.install("php", &["gd"]).await.unwrap();
         assert_eq!(server.software.run_job().unwrap(), FAILED);
@@ -262,6 +263,90 @@ async fn a_failed_job_leaves_fpm_running_or_stopped_as_it_was_meant_to_be() {
             (after, restarts),
             "{before}, {left}"
         );
+    }
+    server.harness.finish().await;
+}
+
+#[tokio::test]
+async fn what_an_earlier_job_left_is_taken_over_only_while_the_host_agrees() {
+    let server = Server::php().await;
+    let executor = server.executor();
+    let host = executor.on(origin());
+    let software = host.software();
+    let fpm: &[&str] = &["php8.4-fpm"];
+    let gone: &[&str] = &["php8.3-fpm"];
+    let none: &[&str] = &[];
+    for (module, running, resting, state, file, after) in [
+        ("gd", none, fpm, "active", "enabled", "active"),
+        ("zip", fpm, none, "inactive", "disabled", "inactive"),
+        ("xml", fpm, none, "inactive", "enabled", "active"),
+        ("curl", gone, gone, "active", "enabled", "active"),
+    ] {
+        let lost = software.install("php", &[module]).await.unwrap();
+        server.software.lose_job().unwrap();
+        assert_eq!(software.list().await.unwrap().job, None);
+        server
+            .software
+            .job_left_services(&lost, running, resting)
+            .unwrap();
+        server.software.unit(FPM, state).unwrap();
+        server.software.unit_file(FPM, file).unwrap();
+        server.software.leaves_fpm(state, file).unwrap();
+        software.install("php", &[module]).await.unwrap();
+        assert_eq!(server.software.run_job().unwrap(), DONE, "{module}");
+        assert_eq!(server.software.unit_state(FPM).unwrap(), after, "{module}");
+    }
+    assert!(server.calls_of("systemctl stop").is_empty());
+    server.harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_fpm_turned_on_while_the_job_runs_is_not_stopped_at_its_end() {
+    let server = Server::php().await;
+    let executor = server.executor();
+    let host = executor.on(origin());
+    for (module, file, after) in [("gd", "enabled", "active"), ("zip", "disabled", "inactive")] {
+        server.software.unit(FPM, "inactive").unwrap();
+        server.software.unit_file(FPM, "disabled").unwrap();
+        server.software.leaves_fpm("active", file).unwrap();
+        host.software().install("php", &[module]).await.unwrap();
+        assert_eq!(server.software.run_job().unwrap(), DONE);
+        assert_eq!(server.software.unit_state(FPM).unwrap(), after, "{file}");
+    }
+    server.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_service_the_policy_does_not_allow_is_named_and_not_handed_to_the_next_job() {
+    let server = Server::php().await;
+    let without = policy(&server.software, "software: { allow: [php] }")
+        .replace("services: [php*-fpm]", "services: [nginx]");
+    let executor = server.executor();
+    let host = executor.on(origin());
+    let software = host.software();
+    server.software.leaves_fpm("failed", "enabled").unwrap();
+    let job = software.install("php", &["gd"]).await.unwrap();
+    assert_eq!(server.software.run_job_under(&without).unwrap(), FAILED);
+    let progress = software.progress(&job, 0).await.unwrap();
+    assert_eq!(failure(&progress).key, "host.error.policy");
+    assert_eq!(failure(&progress).detail.lines().count(), 1);
+
+    server.software.unit(FPM, "inactive").unwrap();
+    server.software.leaves_fpm("active", "enabled").unwrap();
+    let job = software.install("php", &["zip"]).await.unwrap();
+    assert_eq!(server.software.run_job_under(&without).unwrap(), DONE);
+    let progress = software.progress(&job, 0).await.unwrap();
+    assert!(
+        progress
+            .log
+            .lines
+            .iter()
+            .any(|line| line.contains("the policy does not allow the service")),
+        "{:?}",
+        progress.log.lines
+    );
+    for verb in ["restart", "stop", "reset-failed"] {
+        assert!(server.calls_of(&format!("systemctl {verb}")).is_empty());
     }
     server.harness.finish().await;
 }
