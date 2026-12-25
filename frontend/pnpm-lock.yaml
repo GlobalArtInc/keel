@@ -55,8 +55,8 @@ importers:
         specifier: ^5.2.0
         version: 5.3.0
       '@globalart/phoenix-ui':
-        specifier: 0.6.3
-        version: 0.6.3(42d7d3903c57ea69392f4a42f445a3b8)
+        specifier: 0.6.4
+        version: 0.6.4(42d7d3903c57ea69392f4a42f445a3b8)
       lucide-angular:
         specifier: ^1.0.0
         version: 1.0.0(@angular/common@19.2.25(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1))
@@ -193,8 +193,8 @@ importers:
         specifier: ~19.2.25
         version: 19.2.25(@angular/common@19.2.25(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1))(@angular/platform-browser@19.2.25(@angular/animations@19.2.25(@angular/common@19.2.25(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1)))(@angular/common@19.2.25(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1)))(rxjs@7.8.2)
       '@globalart/phoenix-ui':
-        specifier: 0.6.3
-        version: 0.6.3(42d7d3903c57ea69392f4a42f445a3b8)
+        specifier: 0.6.4
+        version: 0.6.4(42d7d3903c57ea69392f4a42f445a3b8)
       '@playwright/test':
         specifier: ^1.62.0
         version: 1.63.0
@@ -223,8 +223,8 @@ importers:
         specifier: workspace:^
         version: link:../../libs/keel
       '@globalart/phoenix-ui':
-        specifier: 0.6.3
-        version: 0.6.3(42d7d3903c57ea69392f4a42f445a3b8)
+        specifier: 0.6.4
+        version: 0.6.4(42d7d3903c57ea69392f4a42f445a3b8)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
@@ -259,8 +259,8 @@ importers:
         specifier: workspace:^
         version: link:../../libs/keel
       '@globalart/phoenix-ui':
-        specifier: 0.6.3
-        version: 0.6.3(42d7d3903c57ea69392f4a42f445a3b8)
+        specifier: 0.6.4
+        version: 0.6.4(42d7d3903c57ea69392f4a42f445a3b8)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
@@ -1681,8 +1681,8 @@ packages:
   '@fontsource/ibm-plex-sans@5.3.0':
     resolution: {integrity: sha512-CbE4CbbEEZJX860XyUiRpsksXIQR8Rp2XDva2VO53NJox9tVNtusrysd2x5YkUEY3ErQ66W1IiiQL8/wihhw5w==}
 
-  '@globalart/phoenix-ui@0.6.3':
-    resolution: {integrity: sha512-6sR8uDeKis27tj0Na0zKTE/1cD5FfIIIiUu74t8zHCVQo2NMblsSiqjZbK7j+9BbZcVqO+1HzaNSA7D++xEunA==}
+  '@globalart/phoenix-ui@0.6.4':
+    resolution: {integrity: sha512-iJp9YQ4axUQCf6fTyErjnYvHG1wVNFwjTI6/F2ZCuXOg354Q+SVs1elZr/sO2zWwGKfCZD+Kl1m9W4DuTWKKkQ==}
     peerDependencies:
       '@angular/animations': ~19.2.25
       '@angular/cdk': ~19.2.19
@@ -9567,7 +9567,7 @@ snapshots:
 
   '@fontsource/ibm-plex-sans@5.3.0': {}
 
-  '@globalart/phoenix-ui@0.6.3(42d7d3903c57ea69392f4a42f445a3b8)':
+  '@globalart/phoenix-ui@0.6.4(42d7d3903c57ea69392f4a42f445a3b8)':
     dependencies:
       '@angular/animations': 19.2.25(@angular/common@19.2.25(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1))
       '@angular/cdk': 19.2.19(@angular/common@19.2.25(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@19.2.25(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2)

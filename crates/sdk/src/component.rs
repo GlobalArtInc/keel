@@ -3,10 +3,11 @@ use std::future::Future;
 use std::iter;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use futures::future::BoxFuture;
 
 use crate::call::Call;
-use crate::error::Result;
+use crate::error::{KeelError, Result};
 
 type Gather = Arc<dyn Fn(Call<()>) -> BoxFuture<'static, Result<ComponentFacts>> + Send + Sync>;
 
@@ -19,6 +20,58 @@ pub struct ComponentDef {
     needs: Vec<String>,
     covers: Vec<String>,
     facts: Option<Gather>,
+    switch: Option<Switch>,
+}
+
+#[derive(Clone)]
+struct Switch {
+    keeps: String,
+    services: Arc<dyn ComponentServices>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceTarget {
+    Stopped,
+    Running,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServiceNow {
+    pub name: String,
+    pub running: bool,
+    pub enabled: Option<bool>,
+}
+
+impl ServiceNow {
+    pub fn is(&self, target: ServiceTarget) -> bool {
+        match target {
+            ServiceTarget::Stopped => !self.running && self.enabled != Some(true),
+            ServiceTarget::Running => self.running && self.enabled != Some(false),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct ServiceOutcome {
+    pub now: ServiceNow,
+    pub error: Option<KeelError>,
+}
+
+impl ServiceOutcome {
+    pub fn unchanged(now: ServiceNow) -> Self {
+        Self { now, error: None }
+    }
+
+    pub fn is(&self, target: ServiceTarget) -> bool {
+        self.now.is(target) && (self.error.is_none() || self.now.enabled.is_some())
+    }
+}
+
+#[async_trait]
+pub trait ComponentServices: Send + Sync {
+    fn names(&self) -> Vec<String>;
+    async fn look(&self, call: Call<()>) -> Result<Vec<ServiceNow>>;
+    async fn bring(&self, call: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>>;
 }
 
 impl ComponentDef {
@@ -31,6 +84,7 @@ impl ComponentDef {
             needs: Vec::new(),
             covers: Vec::new(),
             facts: None,
+            switch: None,
         }
     }
 
@@ -71,6 +125,14 @@ impl ComponentDef {
         self
     }
 
+    pub fn switch(mut self, keeps: &str, services: impl ComponentServices + 'static) -> Self {
+        self.switch = Some(Switch {
+            keeps: keeps.to_owned(),
+            services: Arc::new(services),
+        });
+        self
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -95,6 +157,14 @@ impl ComponentDef {
         iter::once(self.id.as_str()).chain(self.covers.iter().map(String::as_str))
     }
 
+    pub fn services(&self) -> Option<&Arc<dyn ComponentServices>> {
+        self.switch.as_ref().map(|switch| &switch.services)
+    }
+
+    pub fn keeps_key(&self) -> Option<&str> {
+        self.switch.as_ref().map(|switch| switch.keeps.as_str())
+    }
+
     pub async fn gather(&self, call: Call<()>) -> Result<Option<ComponentFacts>> {
         match &self.facts {
             Some(gather) => gather(call).await.map(Some),
@@ -110,6 +180,10 @@ impl fmt::Debug for ComponentDef {
             .field("needs", &self.needs)
             .field("covers", &self.covers)
             .field("facts", &self.facts.is_some())
+            .field(
+                "services",
+                &self.services().map(|services| services.names()),
+            )
             .finish()
     }
 }
@@ -147,7 +221,34 @@ impl ComponentFacts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::KeelError;
+
+    #[test]
+    fn a_service_has_reached_its_target_when_it_runs_or_rests_now_and_after_a_restart() {
+        let now = |running, enabled| ServiceNow {
+            name: "vsftpd".to_owned(),
+            running,
+            enabled,
+        };
+        for (service, stopped, running) in [
+            (now(false, Some(false)), true, false),
+            (now(false, Some(true)), false, false),
+            (now(true, Some(false)), false, false),
+            (now(true, Some(true)), false, true),
+            (now(false, None), true, false),
+            (now(true, None), false, true),
+        ] {
+            assert_eq!(service.is(ServiceTarget::Stopped), stopped, "{service:?}");
+            assert_eq!(service.is(ServiceTarget::Running), running, "{service:?}");
+        }
+        for (enabled, known) in [(Some(false), true), (None, false)] {
+            let refused = ServiceOutcome {
+                now: now(false, enabled),
+                error: Some(KeelError::unavailable("host.error.args")),
+            };
+            assert_eq!(refused.is(ServiceTarget::Stopped), known);
+            assert!(ServiceOutcome::unchanged(refused.now).is(ServiceTarget::Stopped));
+        }
+    }
 
     #[tokio::test]
     async fn a_component_covers_its_own_id_and_gathers_what_it_was_told_to() {
@@ -156,6 +257,7 @@ mod tests {
         assert_eq!((bare.icon_name(), bare.order_value()), (None, 0));
         let call = || crate::tests::read_handle().call(());
         assert_eq!(bare.gather(call()).await.unwrap(), None);
+        assert!(bare.services().is_none() && bare.keeps_key().is_none());
 
         let site = ComponentDef::new("hosting.site", "hosting.site.component.title")
             .icon("globe")

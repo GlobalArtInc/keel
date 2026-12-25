@@ -356,8 +356,10 @@ read-only; the column order is bound to the preference `columns.<function>`, rea
 stays off until the typed text equals it, Enter before that sends nothing; an action with the role
 `delete` and `name` asks for the name when one row is selected and for the count when several are;
 `from` names a read function that is called with exactly the parameters of the action before the
-dialog opens, and the `ConfirmPreview` it answers fills the title, the `info` banner, the text and
-the items, the button keeping the label of the action; when the call fails the failure is shown as
+dialog opens, and the `ConfirmPreview` it answers fills the title, the banner (in the tone
+`banner_status`, `info` unless it says `warning`), the text and the items, the first six of them in
+sight and the rest one press away, the button keeping the label of the action; an `option` in the
+answer is drawn as a checkbox with its hint, as described in [10-contracts.md](10-contracts.md); when the call fails the failure is shown as
 a failed action's and the action does not run, and while it is pending no other confirmation
 opens), `hidden_if`, `default`; `row_actions`; an `empty` state, a title and nothing else when the action it
 names is in the panel of actions (a `new` action always is), a plain button when it is not, never an
@@ -406,6 +408,15 @@ column cannot be hidden, and the export still carries every column.
 
 A column with `icon_from` draws before its value the icon whose name the row holds in that field,
 and a column with `empty_text` shows the word of that key, muted, where a row has no value.
+
+The primary column, of type `text` or `link`, may carry `nested_from`, the name of a boolean member
+of the row. A row where it is `true` is drawn under the row above it: its main value is indented, in
+the normal weight and without the icon, and while the loaded page holds such a row the main values
+of the other rows are bold. The narrow list shows the same on its cards. The order of the rows is the
+server's, so a list that nests rows answers them in the order they are read; nothing is added to the
+value itself, which search, sorting and the export see as it is. The compact list of the home screen
+draws no indent. The freeze refuses `nested_from` on a column that is not the primary one and a name
+the row schema does not have as a boolean.
 
 A `message` column is left out while no row of the loaded page has a value in it and comes back with
 one, on a narrow screen and in the card of the home screen too; the decision is made on loaded rows
@@ -865,13 +876,18 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   they arrive, and the mail address.
 - Components is the kernel's `keel.component.list`, a generic list and the first tab of
   `system/install`, so Installation opens on it. A row is a component with its icon, its state (a
-  `beside` status that shows `stateText`, "Off with {name}", when only a needed component holds it
-  off), the sections it hides (the labels of its menu nodes, in menu order), what is on this server
-  and what it needs. `keel.component.on` and `keel.component.off` are `group` actions over
-  `{ ids }`: Turn on is hidden for a row that is on or whose needed component is off, Turn off for a
-  row that is off. Turn off is confirmed from `keel.component.preview`. Both emit
-  `keel.component.changed`, which refreshes the list; the menu and the descriptors reload through
-  the meta version.
+  `beside` status, `on`, `off` for a component whose services were stopped or `hidden` for one that
+  only left the screens; it shows `stateText` when only a needed component holds it there, "Off with
+  {name}" or "Hidden with {name}", and when a service does not match, does not answer or is on its
+  way, such as "Off, {services} is still running" or "Stopping {services}"), the sections it hides (the labels of its menu nodes, in menu
+  order), what is on this server and what it needs. `keel.component.on` and `keel.component.off` are
+  `group` actions over `{ ids }`: Turn on is hidden for a row whose needed component is off and for
+  one that is on with its services running, Turn off for a row that is off with its services stopped
+  and for a hidden one that has no services; the row says so in `startable` and `stoppable`. Turn
+  off is confirmed from `keel.component.preview`. Both emit `keel.component.changed`, and
+  `keel.component.settled` follows when the services have stopped or started; each refreshes the
+  list, and the menu and the descriptors reload through the meta version. A hidden component whose
+  service runs gets a note over the list that says so and how to stop it.
   "On this server" is what the `facts` of each component answer, all asked at once with 3 s each; a
   component whose facts fail, panic or do not come reads "Unknown" and the list still arrives. The
   words of a held count are the module's, under the key it passes to `holds`: the key itself with
@@ -879,7 +895,11 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   and the zero counts beside it are left out. A component that is on, has none of its packages and
   holds nothing gets a note over the list. For the dialog a module may add `<key>_kept` and
   `<key>_kept_one`, a clause about what keeps working while the component is off; the clauses of the
-  counts above zero make up the banner, and the kernel adds none of its own.
+  counts above zero make up the banner, and the kernel adds none of its own. The dialog of a
+  component that stops services names them and what is kept in the banner and lists the consequences
+  under "What this changes": `<key>_lost` and `<key>_lost_one`, such as "4 FTP accounts can no longer
+  sign in", then the sections that leave the menu. The `_kept` clauses of a component whose services
+  are not installed or already stopped are left out, because nothing of it works.
 - The shell consumes the event stream: the progress modal, the task drawer and the notification
   centre above, scope-filtered `data.invalidate` through the lists, and catch-up by
   `Last-Event-ID`; the shell arms `KeelEvents` once and the client binds the stream to the

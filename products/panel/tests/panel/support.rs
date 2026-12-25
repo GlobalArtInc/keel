@@ -43,10 +43,17 @@ case $1 in
       else
         printf 'LoadState=loaded\nActiveState=active\nMemoryCurrent=7340032\nActiveEnterTimestamp=@1790000000\n'
       fi
+      if [ -e "ROOT/disabled-$unit" ]; then echo UnitFileState=disabled; else echo UnitFileState=enabled; fi
     done
     ;;
   stop) : > "ROOT/stopped-$2" ;;
   start | restart) rm -f "ROOT/stopped-$2" ;;
+  disable)
+    if [ -e "ROOT/stuck-$3" ]; then echo "Job for $3.service canceled." >&2; exit 1; fi
+    : > "ROOT/disabled-$3"
+    : > "ROOT/stopped-$3"
+    ;;
+  enable) rm -f "ROOT/disabled-$3" "ROOT/stopped-$3" ;;
 esac
 exit 0
 "#;
@@ -370,6 +377,11 @@ pub(crate) async fn panel(site: &Site) -> Harness {
 
 pub(crate) fn composed(site: &Site) -> Builder {
     composed_with(site, "")
+}
+
+pub(crate) fn composed_ftp(site: &Site) -> Builder {
+    let policy = site.policy("").replace("dovecot]\n", "dovecot, vsftpd]\n");
+    composed_with_policy(site, &policy).module(&keel_system::audit::MODULE)
 }
 
 pub(crate) fn composed_bare(site: &Site) -> Builder {

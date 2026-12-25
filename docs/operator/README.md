@@ -269,13 +269,28 @@ and in forms, and a call of a person or of an API token to it, `keel ctl` includ
 with `keel.error.component_off`. FTP server and Site backups need Web server: they go off with it
 and come back with it, except one that was turned off by hand.
 
-Nothing is stopped, deleted or uninstalled. Data, configuration, packages and services stay: sites
-are served, certificates renewed, scheduled backups made, zones replicated to linked servers, and
-tasks already queued finish. A billing system gets no new orders for a part that is off, and what
-it sold before can still be suspended, resumed and closed. Problems about a part that is off are
-not reported: the open ones close without a message and are raised again after it is turned on. A
-user who still has sites cannot be deleted while Web server is off; turn it on and delete them
-first.
+Turning FTP server off stops `vsftpd` and takes it out of the start of the server, so it stays
+stopped after a reboot; open FTP sessions end. Accounts, passwords and files are kept, and turning
+the part on starts the service again. A service that did not stop or start leaves the state `Off,
+vsftpd is still running` or `On, vsftpd is stopped`, the reason is in the log of the task, and the
+action can be repeated. The panel does not watch the service afterwards: one that root starts by hand
+keeps running. Version 0.8.0-rc.2 only hides a part, so after going back to it FTP is started with
+`systemctl enable --now vsftpd`. To hide the part and leave the service alone, pass `hide=true`:
+
+```
+runuser -u keel -- keel ctl keel.component.off ids='["hosting.ftp"]' hide=true
+```
+
+A part that is only hidden shows `Hidden`; the other parts are always of this kind, and so is a part
+turned off by 0.8.0-rc.2 or earlier. Hiding stops, deletes and uninstalls nothing. Data,
+configuration, packages and services stay: sites are served, certificates renewed, scheduled backups
+made, zones replicated to linked servers, and tasks already queued finish. When a service of a hidden
+part still runs, the screen says so, and Turn off stops it.
+
+A billing system gets no new orders for a part that is off, and what it sold before can still be
+suspended, resumed and closed. Problems about a part that is off are not reported: the open ones
+close without a message and are raised again after it is turned on. A user who still has sites cannot
+be deleted while Web server is off; turn it on and delete them first.
 
 A part can be turned on from the shell as well:
 
