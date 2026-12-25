@@ -316,8 +316,9 @@ M0 acceptance criterion.
 
 A product that drives daemons of its own is prepared by the installer between the policy and the
 units: for `panel` the step `prepare_products` answers the mailer question of postfix, installs
-`nginx`, `php-fpm`, `mariadb-server`, `mariadb-client`, `postfix`, `dovecot-core`,
-`dovecot-imapd`, `dovecot-lmtpd`, `vsftpd` and `libpam-pwdfile` in one `apt-get install`,
+`nginx`, `php-fpm` with the modules `curl`, `gd`, `intl`, `mbstring`, `mysql`, `xml` and `zip`,
+`mariadb-server`, `mariadb-client`, `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd`,
+`vsftpd` and `libpam-pwdfile` in one `apt-get install`,
 creates the roots of the policy's `panel` section (`/var/www` and `/var/lib/keel-panel-acme`
 root's with `0755`, `/var/lib/keel-panel-dumps` and `/var/lib/keel-panel-backups` root's with
 `0711`, `/etc/ssl/keel` root's with `0700`, `/var/lib/keel-panel-transfer` keel's with `0700`, the
@@ -600,6 +601,10 @@ under `deploy/`, writes the `.sha256`, signs the manifest of the version and the
 `expires_at` through `keel-release sign`, verifies both against the compiled keys (the head with
 `verify --head`) and uploads the archive, its digest, the version's manifest and the head in that
 order, then `install.sh` to the channel root. A
+request that a network error breaks off or that is answered 429, 502, 503 or 504 is made up to
+four times, and before an upload is repeated the path is read: the same bytes there count as
+uploaded, and other bytes at a path under `versions/` stop the publication unless `--replace` is
+given. A
 version with a pre-release suffix lands on `beta`, any other on `stable`; the release notes are
 the tag's annotation; a version the channel already carries is refused without `--replace`, and a
 head never moves backwards. `contract` and `min_upgrade_from` of the next release live in

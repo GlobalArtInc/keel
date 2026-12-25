@@ -298,7 +298,7 @@ policy:
     dns: { drop_in_prefix: keel-dns- }
     panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
   timeouts: { default_seconds: 120, tools: { apt_get: 1800, certbot: 600, keel: 600, mariadb: 3600, mariadb-dump: 3600, mail.archive: 3600 } }
-  packages: { allow: [curl, ca-certificates, openssl, zstd, postgresql, nginx, php-fpm, mariadb-server, mariadb-client, postfix, dovecot-core, dovecot-imapd, dovecot-lmtpd, vsftpd, libpam-pwdfile] }
+  packages: { allow: [curl, ca-certificates, openssl, zstd, postgresql, nginx, php-fpm, php-curl, php-gd, php-intl, php-mbstring, php-mysql, php-xml, php-zip, mariadb-server, mariadb-client, postfix, dovecot-core, dovecot-imapd, dovecot-lmtpd, vsftpd, libpam-pwdfile, bind9, bind9-utils, bind9-dnsutils] }
 ```
 
 This is `deploy/agent.yaml` as the release ships it; the installer writes the range it allotted
