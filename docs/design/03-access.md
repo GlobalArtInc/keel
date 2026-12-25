@@ -292,8 +292,8 @@ that demonstrate each item.
 
 Descriptors and `/api/v1/boot` depend on the principal's rights, so their cache key must include
 the principal. The ETag is `hash(build, modules, products, lang, principal_id, acl_gen)`, where
-`modules` is the loaded module set and `products` the enabled products with their editions, so
-enabling a product or changing its edition changes the key. `acl_gen` is a counter in
+`modules` is the loaded module set and `products` the enabled products, so enabling a product
+changes the key. `acl_gen` is a counter in
 `keel_principal` that is incremented in the same transaction that changes the principal's
 permissions, role or account; when an account subtree changes, every principal in that subtree is
 bumped by `path`. Responses are `private, no-store`, and the SSE event `meta.invalidate` tells
@@ -609,7 +609,8 @@ The stored values are read and written by `keel.limit.get { account }` and `keel
 `keel.account.manage` with the ownership guard of `keel.account.*` on `account`: an account outside
 the caller's subtree answers `not_found`, the caller's own account `keel.limit.error.own_account`
 and the root `keel.account.error.root_immutable`, so an account's limits are set only from above.
-`get` answers, for every declared limit in key order, the key, the unit, the account's own value
+`get` answers, for every declared limit in key order except those of a component that is off
+([05-modules.md](05-modules.md)), which stay enforced all the same, the key, the unit, the account's own value
 `own` (`{ kind: "inherit" }` when no row is stored, `{ kind: "value", value }` or `{ kind:
 "unlimited" }`), the effective value (`null` for no limit), the largest value this caller may set,
 `max` (`null` for no ceiling), and whether this caller may set `unlimited`. `set` takes exactly one

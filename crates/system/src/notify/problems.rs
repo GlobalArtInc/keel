@@ -1,6 +1,9 @@
+use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::Expr;
-use keel_sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use keel_sdk::sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+};
 use keel_sdk::serde_json;
 use keel_sdk::system::Texts;
 
@@ -10,6 +13,7 @@ use super::api::{
 };
 use super::entity::problem;
 use super::functions::internal::MESSAGE_CREATE;
+use super::poll::{Sources, quiet};
 
 pub const ERROR_ID: &str = "notify.error.id";
 pub const ERROR_ACCOUNT: &str = "notify.error.account";
@@ -95,6 +99,63 @@ pub(super) async fn open_of_source(db: &Db, source: &str) -> Result<Vec<problem:
         .await?)
 }
 
+pub(super) async fn hidden(db: &Db, sources: &Sources) -> Result<Vec<String>> {
+    let open: Vec<(String, String, String, String)> = problem::Entity::find()
+        .select_only()
+        .columns([
+            problem::Column::Id,
+            problem::Column::Key,
+            problem::Column::Source,
+            problem::Column::Subject,
+        ])
+        .filter(problem::Column::ClearedAt.is_null())
+        .into_tuple()
+        .all(db)
+        .await?;
+    Ok(open
+        .into_iter()
+        .filter(|(_, key, source, subject)| quiet(sources, key, source, subject))
+        .map(|(id, ..)| id)
+        .collect())
+}
+
+async fn close(db: &Db, ids: Vec<String>, now: DateTime<Utc>) -> Result<()> {
+    problem::Entity::update_many()
+        .filter(problem::Column::Id.is_in(ids))
+        .filter(problem::Column::ClearedAt.is_null())
+        .col_expr(problem::Column::ClearedAt, Expr::value(Some(now)))
+        .col_expr(problem::Column::UpdatedAt, Expr::value(now))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn hush(db: &Db, sources: &Sources, now: DateTime<Utc>) -> Result<()> {
+    let hidden = hidden(db, sources).await?;
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    close(db, hidden, now).await
+}
+
+fn unkept(raise: &Raise, now: DateTime<Utc>) -> Problem {
+    Problem {
+        id: Id::generate(),
+        key: raise.key.clone(),
+        subject: raise.subject.clone(),
+        severity: raise.severity,
+        params: raise.params.clone(),
+        account_id: raise.account,
+        source: raise.source.clone(),
+        count: 0,
+        open: false,
+        raised_at: now,
+        updated_at: now,
+        cleared_at: Some(now),
+        text: None,
+    }
+}
+
 async fn reload(db: &Db, id: &str) -> Result<Problem> {
     let row = problem::Entity::find_by_id(id.to_owned())
         .one(db)
@@ -131,10 +192,13 @@ async fn announce(
     Ok(())
 }
 
-pub(super) async fn raise(call: &Call<Raise>) -> Result<Problem> {
+pub(super) async fn raise(call: &Call<Raise>, sources: &Sources) -> Result<Problem> {
     let tx = call.tx()?;
     let now = call.require::<dyn Clock>()?.now();
     let raise = call.params();
+    if quiet(sources, &raise.key, &raise.source, &raise.subject) {
+        return Ok(unkept(raise, now));
+    }
     let account = raise.account.map(|account| account.to_string());
     if let Some(open) = open_pair(tx, &raise.key, &raise.subject).await? {
         problem::Entity::update_many()
@@ -188,7 +252,7 @@ pub(super) async fn raise(call: &Call<Raise>) -> Result<Problem> {
     Ok(problem)
 }
 
-pub(super) async fn clear(call: &Call<Pair>) -> Result<Cleared> {
+pub(super) async fn clear(call: &Call<Pair>, sources: &Sources) -> Result<Cleared> {
     let tx = call.tx()?;
     let now = call.require::<dyn Clock>()?.now();
     let pair = call.params();
@@ -198,22 +262,19 @@ pub(super) async fn clear(call: &Call<Pair>) -> Result<Cleared> {
             problem: None,
         });
     };
-    problem::Entity::update_many()
-        .filter(problem::Column::Id.eq(open.id.clone()))
-        .col_expr(problem::Column::ClearedAt, Expr::value(Some(now)))
-        .col_expr(problem::Column::UpdatedAt, Expr::value(now))
-        .exec(tx)
-        .await?;
+    close(tx, vec![open.id.clone()], now).await?;
     let problem = reload(tx, &open.id).await?;
-    call.emit(EVENT_PROBLEM_CLEARED, &problem)?;
-    announce(
-        call,
-        &problem,
-        recipients_of(&problem),
-        KEY_PROBLEM_CLEARED,
-        keel_sdk::types::NotificationLevel::Info,
-    )
-    .await?;
+    if !quiet(sources, &problem.key, &problem.source, &problem.subject) {
+        call.emit(EVENT_PROBLEM_CLEARED, &problem)?;
+        announce(
+            call,
+            &problem,
+            recipients_of(&problem),
+            KEY_PROBLEM_CLEARED,
+            keel_sdk::types::NotificationLevel::Info,
+        )
+        .await?;
+    }
     Ok(Cleared {
         cleared: true,
         problem: Some(problem),

@@ -28,6 +28,17 @@ const SOURCE: &str = "probe.disk";
 
 static REPORTED: Mutex<Option<HashMap<String, Vec<Raise>>>> = Mutex::new(None);
 static BROKEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static HUSHED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+fn hush(subject: &str, hushed: bool) {
+    let mut set = HUSHED.lock().unwrap_or_else(PoisonError::into_inner);
+    let set = set.get_or_insert_with(HashSet::new);
+    if hushed {
+        set.insert(subject.to_owned());
+    } else {
+        set.remove(subject);
+    }
+}
 
 fn report(harness: &Harness, raises: Vec<Raise>) {
     REPORTED
@@ -73,7 +84,7 @@ static PROBE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
-    r.contribute(ProblemSource::new(SOURCE, |db| async move {
+    let source = ProblemSource::new(SOURCE, |db| async move {
         let name = database_name(&db).await?;
         if BROKEN
             .lock()
@@ -89,7 +100,15 @@ fn init(r: &mut Registrar) -> Result<()> {
             .as_ref()
             .and_then(|map| map.get(&name).cloned())
             .unwrap_or_default())
-    }))
+    })
+    .silent_when(|subject| {
+        HUSHED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|set| set.contains(subject))
+    });
+    r.contribute(source)
     .function(
         function::<Nothing, Nothing>("probe.notify.fail")
             .kind(Kind::Action)
@@ -1182,5 +1201,51 @@ async fn the_notify_descriptors_match_their_snapshots_and_the_internal_functions
             );
         }
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_subject_its_source_calls_silent_is_not_listed_counted_raised_or_told_as_cleared() {
+    let harness = boot().await;
+    let subject = "/hushed";
+    report(
+        &harness,
+        vec![
+            Raise::new("probe.disk", "/", Severity::Warning),
+            Raise::new("probe.disk", subject, Severity::Warning),
+        ],
+    );
+    run_poll(&harness).await;
+    assert_eq!(
+        open_problems(&harness).await,
+        ["probe.disk / 1", "probe.disk /hushed 1"]
+    );
+    let told = messages(&harness, Who::Admin).await.len();
+
+    hush(subject, true);
+    let listed = harness
+        .call(
+            Who::Admin,
+            PROBLEM_LIST,
+            json!({ "filters": [{ "key": "open", "value": "true" }] }),
+        )
+        .await;
+    assert_eq!(data(&listed)["total"], json!(1));
+    assert_eq!(
+        boot_of(&harness, Who::Admin).await["problems"]["open"],
+        json!(1)
+    );
+    run_poll(&harness).await;
+    assert_eq!(open_problems(&harness).await, ["probe.disk / 2"]);
+    assert_eq!(messages(&harness, Who::Admin).await.len(), told);
+    assert!(events(&harness, EVENT_PROBLEM_CLEARED).await.is_empty());
+
+    hush(subject, false);
+    run_poll(&harness).await;
+    assert_eq!(
+        open_problems(&harness).await,
+        ["probe.disk / 3", "probe.disk /hushed 1"]
+    );
+    assert_eq!(messages(&harness, Who::Admin).await.len(), told + 1);
     harness.finish().await;
 }

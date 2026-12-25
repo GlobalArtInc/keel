@@ -4,7 +4,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::schemars::Schema;
 use keel_sdk::{InstanceInfoSource, ServiceKindDef};
 
-use super::functions::{self, CLOSE, LOGIN, OPEN, RESUME, SET_PARAMS, STAT, SUSPEND};
+use super::functions::{self, CLOSE, LOGIN, OPEN, Parts, RESUME, SET_PARAMS, STAT, SUSPEND};
 use super::{ERROR_KIND, KINDS};
 
 const IDENTITY: [&str; 2] = ["origin", "externalId"];
@@ -47,7 +47,11 @@ pub struct Functions {
     pub login: String,
 }
 
-pub(super) fn derive(mut kinds: Vec<ServiceKindDef>, r: &mut Registrar) -> Result<()> {
+pub(super) fn derive(
+    mut kinds: Vec<ServiceKindDef>,
+    parts: &Parts,
+    r: &mut Registrar,
+) -> Result<()> {
     kinds.sort_by_key(|def| def.kind());
     let mut seen = BTreeSet::new();
     for def in &kinds {
@@ -57,7 +61,7 @@ pub(super) fn derive(mut kinds: Vec<ServiceKindDef>, r: &mut Registrar) -> Resul
         }
     }
     for def in &kinds {
-        for function in functions::all(def) {
+        for function in functions::all(def, parts) {
             r.function(function);
         }
         r.contribute(InstanceInfoSource::new().service_kind(def.kind()));
@@ -153,8 +157,12 @@ fn catalogue(kinds: &[ServiceKindDef]) -> FunctionDef {
         .kind(Kind::Get)
         .level(Level::Admin)
         .unowned()
-        .handler(move |_: Call<Nothing>| {
-            let catalogue = catalogue.clone();
-            async move { Ok(catalogue) }
+        .handler(move |call: Call<Nothing>| {
+            let mut catalogue = catalogue.clone();
+            async move {
+                let components = call.require::<dyn Components>()?;
+                catalogue.data.retain(|entry| components.shown(&entry.kind));
+                Ok(catalogue)
+            }
         })
 }

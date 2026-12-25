@@ -141,8 +141,13 @@ impl ListSource for JobSource {
         let scheduler = call.require::<Scheduler>()?;
         let now = call.require::<dyn Clock>()?.now();
         let search = query.search.to_lowercase();
+        let components = call.require::<dyn Components>()?;
         let mut rows = Vec::new();
-        for row in job_rows(&scheduler, call.db(), now).await? {
+        for row in job_rows(&scheduler, call.db(), now)
+            .await?
+            .into_iter()
+            .filter(|row| components.shown(&row.id))
+        {
             let searched = search.is_empty()
                 || spec.search.iter().any(|key| {
                     column_text(&row, key).is_some_and(|text| text.to_lowercase().contains(&search))

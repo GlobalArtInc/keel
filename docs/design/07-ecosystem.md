@@ -729,6 +729,14 @@ the OpenAPI entry. Its entries are sorted by kind, each schema without its `$sch
                  "stat": "svc.dns.zones.stat", "login": "svc.dns.zones.login" } } ] }
 ```
 
+A kind of a component that is off ([05-modules.md](05-modules.md)) is not sold. The catalogue
+leaves it out, asked on every call, and `svc.<kind>.open` answers `403 forbidden` with the key
+`keel.error.component_off` and the params `component` and `name`, whoever calls, a linked peer
+included. `suspend`, `resume`, `close`, `set_params`, `stat` and `login` go on serving what was
+already sold. A component covers a kind by the name of the kind itself, not by the names of its
+`svc` functions, so one whose prefix does not reach it by whole segments, as `hosting.site` does
+not reach `hosting.sites`, names the kind in `covers`.
+
 ### Semantics of the service functions
 
 Every function but `open` names its service by `externalId` within the kind. The functions are
@@ -1596,7 +1604,7 @@ at most two statements, one over asked replicas whose `loaded` or behind changed
 a new `loaded` when it is next read, which a `dns.replica.*` event such as a new serial triggers.
 The next pull of a linked primary carries the names of its replicas behind for 15 minutes or longer,
 the oldest first and at most 100, so a zone edited a minute ago raises nothing on the primary.
-Without the feature the run neither pulls nor asks. All problems are about the root account, and
+All problems are about the root account, and
 there is one per server rather than one per zone, so a stopped bind on a secondary of a thousand
 zones raises one warning:
 
@@ -1610,8 +1618,7 @@ zones raises one warning:
 | `dns.secondary.unaddressed` | warning | a link used the code of an invite and no address of it is known; `panel`, the host of the link's address or its instance id |
 
 A sync that succeeds after one that failed clears `error` and `error_params`, so an `error` without
-`failed_at` is the check's. The problems sit behind the feature like the rest: without it no source
-raises anything, and the next poll clears what is open.
+`failed_at` is the check's.
 
 The menu group `dns` reads as one section: the section `dns/zones` is the single sidebar item
 "DNS" (icon `network`, order 45) and holds the tabs `dns/zones/list`, which opens

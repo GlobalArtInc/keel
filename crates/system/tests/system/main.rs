@@ -55,6 +55,13 @@ mod auth_totp;
 mod backup;
 #[cfg(feature = "backup")]
 mod backup_alone;
+#[cfg(all(
+    feature = "cron",
+    feature = "notify",
+    feature = "settings",
+    feature = "svc"
+))]
+mod components;
 #[cfg(feature = "cron")]
 mod cron;
 #[cfg(feature = "cron")]

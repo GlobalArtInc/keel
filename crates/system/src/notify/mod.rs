@@ -84,14 +84,15 @@ fn init(r: &mut Registrar) -> Result<()> {
     let mailer: direct::Mailer = Arc::new(OnceLock::new());
     let running = mailer.clone();
     let consuming = mailer.clone();
-    r.provide::<dyn ProblemCounter>(Arc::new(counter::Counter))
+    r.provide::<dyn ProblemCounter>(Arc::new(counter::Counter(sources.clone())))
         .require::<dyn Caller>()
+        .require::<dyn Components>()
         .require::<dyn LiveEvents>()
         .require::<dyn PrincipalSource>()
         .require::<dyn SecretCipher>()
         .require::<dyn Texts>()
         .require::<dyn OutboxSubscriber>()
-        .contribute(poll::job(sources))
+        .contribute(poll::job(sources.clone()))
         .contribute(AccountLifecycle::new().on_delete(lifecycle::forget))
         .contribute(PrincipalLifecycle::new().on_delete(lifecycle::forget_principals))
         .contribute(
@@ -103,14 +104,14 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .aside()
                 .columns(["severity", "text", "raisedAt"]),
         )
-        .function(functions::internal::problem_raise())
-        .function(functions::internal::problem_clear())
+        .function(functions::internal::problem_raise(sources.clone()))
+        .function(functions::internal::problem_clear(sources.clone()))
         .function(functions::internal::message_create())
         .function(functions::internal::send_to(mailer))
         .function(functions::message_list())
         .function(functions::message_mark())
         .function(functions::message_clear())
-        .function(functions::problem_list())
+        .function(functions::problem_list(sources))
         .function(functions::problem_get())
         .function(functions::channels::channel_list())
         .function(functions::channels::channel_get())
@@ -135,7 +136,12 @@ fn init(r: &mut Registrar) -> Result<()> {
         .start(move |ctx| async move {
             let contributed: Vec<api::ProblemSource> =
                 ctx.contributions::<api::ProblemSource>().cloned().collect();
-            if started.set(contributed).is_err() {
+            let polled = poll::Polled {
+                components: ctx.require::<dyn Components>()?,
+                clock: ctx.require::<dyn Clock>()?,
+                sources: contributed,
+            };
+            if started.set(polled).is_err() {
                 tracing::warn!("the notify module was started twice; the first sources stand");
             }
             let shipped = templates::shipped();
@@ -287,7 +293,8 @@ mod tests {
             .iter()
             .map(|key| key.name())
             .collect();
-        assert_eq!(required.len(), 6);
+        assert_eq!(required.len(), 7);
+        assert!(required.iter().any(|name| name.ends_with("Components")));
         assert!(required.iter().any(|name| name.ends_with("Caller")));
         assert!(required.iter().any(|name| name.ends_with("LiveEvents")));
         assert!(required.iter().any(|name| name.ends_with("SecretCipher")));
