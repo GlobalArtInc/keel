@@ -16,7 +16,7 @@ use super::reap::{self, Stopped};
 use super::{Call, Dest, OP_USER_DELETE};
 use crate::accounts::{Accounts, User};
 use crate::journal::{self, Stop};
-use crate::policy::{UidRange, tool};
+use crate::policy::{Policy, UidRange, tool};
 use crate::process;
 use crate::protocol::{ERROR_EXEC_FAILED, ERROR_NOT_FOUND, Failure};
 
@@ -26,6 +26,7 @@ const EXPIRED_SINCE_EPOCH_DAY: &str = "1";
 const NEVER_EXPIRES: &str = "";
 const USER_BUSY: &str = "currently used by process";
 const DELETE_ROUNDS: usize = 5;
+const SILENCE_ROUNDS: usize = 2;
 const ROUND_PAUSE: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Deserialize)]
@@ -336,7 +337,7 @@ pub(super) fn delete(call: &Call<'_>, who: Who<'_>, args: Delete) -> Result<Valu
         ],
         call.policy.timeout(tool::USERMOD),
     )?;
-    drop_crontab(call, &args.name)?;
+    drop_crontab(call.policy, &args.name)?;
     let mut argv = Vec::new();
     if remove_home {
         argv.push("--remove");
@@ -368,8 +369,21 @@ pub(super) fn delete(call: &Call<'_>, who: Who<'_>, args: Delete) -> Result<Valu
     Ok(json!({ "removed": true }))
 }
 
-fn drop_crontab(call: &Call<'_>, name: &str) -> Result<(), Failure> {
-    let spool = &call.policy.tools().cron_spool;
+pub(crate) fn silence(
+    policy: &Policy,
+    proc_root: &Path,
+    uid: u32,
+    name: &str,
+) -> Result<(), Failure> {
+    for _ in 0..SILENCE_ROUNDS {
+        drop_crontab(policy, name)?;
+        reap::stop_account(proc_root, uid, name)?;
+    }
+    Ok(())
+}
+
+fn drop_crontab(policy: &Policy, name: &str) -> Result<(), Failure> {
+    let spool = &policy.tools().cron_spool;
     let failed = |errno: Errno| Failure::io(spool.join(name).display(), &io::Error::from(errno));
     let dir = match at::open(
         spool,

@@ -314,9 +314,9 @@ over `uid_range`.
 | `services` | units the service operations may act on, an entry carrying at most one `*` for a version |
 | `checks` | named validation commands with a fixed argument vector; `validate` in a request refers to a check by name |
 | `exec_allow` | entries `host.exec` and cron jobs may run: a binary name, or `name: [binary, arguments…]`; a name appearing twice fails the policy |
-| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` clears, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default, `runuser`, `pg_createcluster`, `pg_dropcluster`, `pg_lsclusters`, `systemd_tmpfiles` and `psql`, `/usr/lib/postgresql/17/bin/psql` by default, for the server for clients, and `system_root`, the directory its files are under, `/` by default and always absolute; the tests point them at stubs |
+| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` and the server for clients clear, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default, `runuser`, `pg_createcluster`, `pg_lsclusters`, `systemd_tmpfiles` and `psql`, `/usr/lib/postgresql/17/bin/psql` by default, for the server for clients, and `system_root`, the directory its files are under, `/` by default and always absolute; the tests point them at stubs |
 | `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; the `host.plugin.*` operations alone take the `plugins` section in its place, under the product `plugin`, which has no section. |
-| `timeouts` | `{ default_seconds, tools }`: the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `runuser`, `pg_createcluster`, `pg_dropcluster`, `pg_lsclusters`, `systemd_tmpfiles`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
+| `timeouts` | `{ default_seconds, tools }`: the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `runuser`, `pg_createcluster`, `pg_lsclusters`, `systemd_tmpfiles`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
 | `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
 | `packages` | `{ allow }`: the package names `host.pkg.install`, `remove` and `get` accept, each a valid package name; a request naming another package is refused with `host.error.policy` before any tool runs, and without the section no package is allowed |
 | `plugins` | `{ root, user_prefix }`: `root`, the directory holding one directory per plugin, `/var/lib/keel/plugins` as shipped; `user_prefix`, the prefix of the plugin accounts, `kp_` as shipped, refused when it is a prefix of the `user_prefix` of a product or that one of it, so a plugin account is never a product's account; a plugin id longer than 29 characters gives no account name and its start fails; without the section every `host.plugin.*` operation answers `host.error.policy` |
@@ -710,7 +710,8 @@ request can name another cluster, user or path.
 | What | Where |
 |---|---|
 | owner and only superuser | the system user `keel-panel-pg`, no shell, no home |
-| data and configuration | `/var/lib/postgresql/17/clients`, `/etc/postgresql/17/clients` |
+| data | `/var/lib/postgresql/17/clients`, of `keel-panel-pg` |
+| configuration | `/etc/postgresql/17/clients`, of `root:keel-panel-pg`, directories `0755` and files `0640` |
 | settings of the panel, the mark that the cluster is its own | `conf.d/keel-panel.conf` there, written by root |
 | socket and PID file | `/run/keel-panel-pg`, made by `/etc/tmpfiles.d/keel-panel-pg.conf` |
 | unit | `postgresql@17-clients`, with the drop-in `postgresql@17-clients.service.d/keel-panel.conf` for the PID file |
@@ -720,19 +721,38 @@ request can name another cluster, user or path.
   one included, of any listening program, and 5432 are refused with `host.error.port` before a job
   starts, and checked again before the cluster is made. A repeat on an existing cluster keeps its
   port and refuses another one.
+- **Release.** The server needs the package `postgresql-17`. When it is neither installed nor among the
+  packages `apt-get --simulate` would install, as on Debian 12, the first step of the job answers
+  `host.error.unsupported`, before any package or account changes.
 - **Repeats.** The mark `postgresql-17-clients.unfinished` in `software_dir` is written before the
-  first change and removed after the last. While it is there the program is `partial`, the service and
-  `host.postgres.login` answer `host.error.interrupted`, and the next install clears what is left and
-  starts over; without the mark an install never clears anything. A cluster without the settings of the
-  panel, or whose data belongs to another user, is `host.error.foreign` for every operation.
+  first change and removed after the server has started and answered; until then `start.conf` says
+  `manual`, so a reboot does not start it. While the mark is there the program is `partial`, the
+  service and `host.postgres.login` answer `host.error.interrupted`, and the next install clears what
+  is left and starts over; without the mark an install never clears anything. A cluster whose data
+  belongs to another user or whose `postgresql.conf` names another data directory is
+  `host.error.foreign` for every operation, with the mark or without it, and so is a finished one
+  without the settings of the panel.
 - **Remove** takes a running, empty cluster only. The agent asks the server itself for databases and
   roles besides its own, stops it, looks through the files once more, and starts it again with
   `host.error.held` when something appeared meanwhile; a stopped one is `host.error.stopped`, since it
-  cannot be asked. The user and all packages stay.
-- **The owner is not trusted by root.** The user `keel-panel-pg` may write to its configuration, and
-  `pg_dropcluster` run by root deletes what that configuration names. So root opens every file there
-  relative to a directory descriptor without following links, and replaces the whole configuration by
-  one of its own before `pg_dropcluster` reads it.
+  cannot be asked. `start.conf` says `disabled` before anything is deleted, so a removal cut short by a
+  reboot does not bring the server back. The user and all packages stay.
+- **The owner is not trusted by root.** Whoever controls `keel-panel-pg` controls the data, and the
+  scripts of `postgresql-common` that systemd runs as root follow the configuration: a
+  `data_directory` or a link `pgdata` in it makes them stop another server, `environment` and
+  `pg_ctl.conf` reach the command line. So the whole configuration is handed to root before the first
+  start, through directory descriptors and without following links, and the server only reads it
+  through its group. A configuration with one entry that is not of root, or that others may write to,
+  is `partial` and used by no operation; an install stops the server without the scripts, writes the
+  configuration anew, keeps the data and the port, and starts it.
+- **Nothing of the owner runs while root works on its files.** Before a cluster is made, repaired or
+  deleted, the agent stops the service, deletes the crontab of `keel-panel-pg`, ends every process of
+  its uid and refuses to go on while one is left. Jobs of `at` are not looked for. `pg_dropcluster`
+  is not used, because it deletes what the configuration and the links in the data name: the
+  directories and the log are deleted from the descriptor of their parent, a link as a link.
+- **Errors.** `pg_lsclusters` reads `postgresql.auto.conf`, which the owner writes and can turn into a
+  link, and prints the line it does not understand. The answer carries a fixed sentence, the text goes
+  to the journal of the agent only.
 - **Service.** `systemctl` cannot enable an instance of a cluster, so `boot` writes `start.conf`
   instead: `disabled` before the stop, `auto` before the start, and `enabled` of `host.service.status`
   comes from there. A plain start of a disabled cluster is `host.error.stopped`.

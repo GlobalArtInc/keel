@@ -26,7 +26,6 @@ const DEFAULT_SYSTEMD_RUN: &str = "systemd-run";
 const DEFAULT_SOFTWARE_DIR: &str = "/var/lib/keel-software";
 const DEFAULT_RUNUSER: &str = "runuser";
 const DEFAULT_PG_CREATECLUSTER: &str = "pg_createcluster";
-const DEFAULT_PG_DROPCLUSTER: &str = "pg_dropcluster";
 const DEFAULT_PG_LSCLUSTERS: &str = "pg_lsclusters";
 const DEFAULT_PSQL: &str = "/usr/lib/postgresql/17/bin/psql";
 const DEFAULT_SYSTEMD_TMPFILES: &str = "systemd-tmpfiles";
@@ -63,11 +62,10 @@ pub(crate) mod tool {
     pub(crate) const SYSTEMD_RUN: &str = "systemd_run";
     pub(crate) const RUNUSER: &str = "runuser";
     pub(crate) const PG_CREATECLUSTER: &str = "pg_createcluster";
-    pub(crate) const PG_DROPCLUSTER: &str = "pg_dropcluster";
     pub(crate) const PG_LSCLUSTERS: &str = "pg_lsclusters";
     pub(crate) const SYSTEMD_TMPFILES: &str = "systemd_tmpfiles";
 
-    pub(super) const RUN: [&str; 20] = [
+    pub(super) const RUN: [&str; 19] = [
         SYSTEMCTL,
         GETENT,
         USERADD,
@@ -85,7 +83,6 @@ pub(crate) mod tool {
         SYSTEMD_RUN,
         RUNUSER,
         PG_CREATECLUSTER,
-        PG_DROPCLUSTER,
         PG_LSCLUSTERS,
         SYSTEMD_TMPFILES,
     ];
@@ -464,8 +461,6 @@ pub(crate) struct Tools {
     pub(crate) runuser: PathBuf,
     #[serde(default = "default_pg_createcluster")]
     pub(crate) pg_createcluster: PathBuf,
-    #[serde(default = "default_pg_dropcluster")]
-    pub(crate) pg_dropcluster: PathBuf,
     #[serde(default = "default_pg_lsclusters")]
     pub(crate) pg_lsclusters: PathBuf,
     #[serde(default = "default_psql")]
@@ -564,10 +559,6 @@ fn default_pg_createcluster() -> PathBuf {
     PathBuf::from(DEFAULT_PG_CREATECLUSTER)
 }
 
-fn default_pg_dropcluster() -> PathBuf {
-    PathBuf::from(DEFAULT_PG_DROPCLUSTER)
-}
-
 fn default_pg_lsclusters() -> PathBuf {
     PathBuf::from(DEFAULT_PG_LSCLUSTERS)
 }
@@ -609,7 +600,6 @@ impl Default for Tools {
             software_dir: default_software_dir(),
             runuser: default_runuser(),
             pg_createcluster: default_pg_createcluster(),
-            pg_dropcluster: default_pg_dropcluster(),
             pg_lsclusters: default_pg_lsclusters(),
             psql: default_psql(),
             systemd_tmpfiles: default_systemd_tmpfiles(),
@@ -852,7 +842,6 @@ impl Policy {
             ("software_dir", &policy.tools.software_dir),
             ("runuser", &policy.tools.runuser),
             ("pg_createcluster", &policy.tools.pg_createcluster),
-            ("pg_dropcluster", &policy.tools.pg_dropcluster),
             ("pg_lsclusters", &policy.tools.pg_lsclusters),
             ("psql", &policy.tools.psql),
             ("systemd_tmpfiles", &policy.tools.systemd_tmpfiles),

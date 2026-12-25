@@ -24,6 +24,12 @@ const HELD: &str = "held";
 const SQL: &str = "sql";
 const CUT_SHORT: &str = "cut-short";
 const SQL_FAILS: &str = "sql-fails";
+const START_BREAKS: &str = "start-breaks";
+const LISTING_FAILS: &str = "listing-fails";
+const POSTGRES: &str = "postgres-release";
+const POSTGRES_RELEASE: &str = "17";
+const SPOOL: &str = "spool";
+const PROCESSES: &str = "proc/self";
 
 const LOCKED: &str = r#"if [ -s ROOT/busy ]; then
   left=$(($(cat ROOT/busy) - 1))
@@ -46,7 +52,7 @@ while [ $# -gt 0 ]; do
 done
 [ "$verb" = update ] && exit 0
 if [ "$verb" = install ]; then
-  for name in $names; do case $name in php-*) names="$names php8.4-${name#php-}" ;; postgresql) names="$names postgresql-17" ;; esac; done
+  for name in $names; do case $name in php-*) names="$names php8.4-${name#php-}" ;; postgresql) names="$names postgresql-$(cat ROOT/postgres-release)" ;; esac; done
 fi
 if [ $mode = plan ]; then
   for name in $names; do
@@ -84,7 +90,8 @@ for unit; do
     show) printf 'LoadState=loaded\nActiveState=%s\n\n' "$state" ;;
     is-active) echo "$state" ;;
     start | restart)
-      if [ $file = postgresql@17-clients.service ] && grep -qx disabled ROOT/system/etc/postgresql/17/clients/start.conf; then
+      if [ $file = postgresql@17-clients.service ] && { [ -e ROOT/start-breaks ] || grep -qx disabled ROOT/system/etc/postgresql/17/clients/start.conf; }; then
+        rm -f ROOT/start-breaks
         echo "Job for $file failed because the control process exited with error code." >&2
         exit 1
       fi
@@ -108,24 +115,26 @@ const SYSTEMD_TMPFILES: &str = r#"mkdir -p "$(awk '{ print $2 }' "ROOT/system/et
 "#;
 const PG_CREATECLUSTER: &str = r#"conf=ROOT/system/etc/postgresql/$1/$2
 data=ROOT/system/var/lib/postgresql/$1/$2
-while [ "$1" != -p ]; do shift; done
+log=ROOT/system/var/log/postgresql/postgresql-$1-$2.log
+start=auto
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p) port=$2 ;;
+    --start-conf) start=$2 ;;
+  esac
+  shift
+done
 if [ -e $conf/postgresql.conf ] || [ -e $data/PG_VERSION ]; then echo "Error: cluster configuration already exists" >&2; exit 1; fi
-mkdir -p $conf/conf.d $data/base/1 $data/pg_tblspc $data/pg_wal
+mkdir -p $conf/conf.d $data/base/1 $data/pg_tblspc $data/pg_wal "${log%/*}"
 echo 17 > $data/PG_VERSION
 if [ -e ROOT/cut-short ]; then rm ROOT/cut-short; echo "Error: initdb failed" >&2; exit 1; fi
-printf "data_directory = '%s'\nport = %s\ninclude_dir 'conf.d'\n" "$data" "$2" > $conf/postgresql.conf
+printf "data_directory = '%s'\nport = %s\ninclude_dir 'conf.d'\n" "$data" "$port" > $conf/postgresql.conf
 echo "local all all peer" > $conf/pg_hba.conf
-echo auto > $conf/start.conf
+echo $start > $conf/start.conf
+: > $log
 "#;
-const PG_DROPCLUSTER: &str = r#"conf=ROOT/system/etc/postgresql/$1/$2
-[ -d $conf ] || { echo "Error: specified cluster does not exist" >&2; exit 1; }
-if grep -qx active "ROOT/units/postgresql@$1-$2.service" 2>/dev/null; then echo "Error: This cluster is still running" >&2; exit 1; fi
-data=$(sed -n "s/^data_directory = '\(.*\)'$/\1/p" $conf/postgresql.conf)
-[ -d "$data" ] && rm -r "$data"
-rm -f $conf/postgresql.conf $conf/pg_hba.conf $conf/start.conf
-rmdir $conf
-"#;
-const PG_LSCLUSTERS: &str = r#"for conf in ROOT/system/etc/postgresql/*/*/postgresql.conf; do
+const PG_LSCLUSTERS: &str = r#"if [ -f ROOT/listing-fails ]; then cat ROOT/listing-fails >&2; exit 1; fi
+for conf in ROOT/system/etc/postgresql/*/*/postgresql.conf; do
   [ -f "$conf" ] || continue
   dir=${conf%/postgresql.conf}
   version=${dir%/*}
@@ -173,8 +182,11 @@ impl SoftwareHost {
         let host = Self {
             root: root.to_owned(),
         };
-        fs::create_dir_all(root.join(UNITS))?;
+        for folder in [root.join(UNITS), root.join(SPOOL), host.system(PROCESSES)] {
+            fs::create_dir_all(folder)?;
+        }
         host.set(CALLS, "")?;
+        host.set(POSTGRES, POSTGRES_RELEASE)?;
         for name in [PACKAGES, PASSWD, GROUP, HELD, SQL] {
             host.set(name, "")?;
         }
@@ -191,7 +203,6 @@ impl SoftwareHost {
             ("useradd", USERADD),
             ("systemd-tmpfiles", SYSTEMD_TMPFILES),
             ("pg_createcluster", PG_CREATECLUSTER),
-            ("pg_dropcluster", PG_DROPCLUSTER),
             ("pg_lsclusters", PG_LSCLUSTERS),
             ("runuser", RUNUSER),
             ("psql", PSQL),
@@ -208,7 +219,7 @@ impl SoftwareHost {
     pub fn tools(&self) -> String {
         let root = self.root.display();
         format!(
-            "apt_get: {root}/apt-get, dpkg: {root}/dpkg, dpkg_query: {root}/dpkg-query, systemctl: {root}/systemctl, systemd_run: {root}/systemd-run, software_dir: {root}/{JOBS}, getent: {root}/getent, groupadd: {root}/groupadd, useradd: {root}/useradd, systemd_tmpfiles: {root}/systemd-tmpfiles, pg_createcluster: {root}/pg_createcluster, pg_dropcluster: {root}/pg_dropcluster, pg_lsclusters: {root}/pg_lsclusters, runuser: {root}/runuser, psql: {root}/psql, system_root: {root}/{SYSTEM}"
+            "apt_get: {root}/apt-get, dpkg: {root}/dpkg, dpkg_query: {root}/dpkg-query, systemctl: {root}/systemctl, systemd_run: {root}/systemd-run, software_dir: {root}/{JOBS}, getent: {root}/getent, groupadd: {root}/groupadd, useradd: {root}/useradd, systemd_tmpfiles: {root}/systemd-tmpfiles, pg_createcluster: {root}/pg_createcluster, pg_lsclusters: {root}/pg_lsclusters, runuser: {root}/runuser, psql: {root}/psql, cron_spool: {root}/{SPOOL}, system_root: {root}/{SYSTEM}"
         )
     }
 
@@ -261,6 +272,22 @@ impl SoftwareHost {
 
     pub fn postgres_creation_breaks(&self) -> io::Result<()> {
         self.set(CUT_SHORT, "")
+    }
+
+    pub fn postgres_start_breaks(&self) -> io::Result<()> {
+        self.set(START_BREAKS, "")
+    }
+
+    pub fn postgres_release(&self, version: &str) -> io::Result<()> {
+        self.set(POSTGRES, version)
+    }
+
+    pub fn postgres_listing_fails(&self, stderr: &str) -> io::Result<()> {
+        self.set(LISTING_FAILS, stderr)
+    }
+
+    pub fn crontab(&self, user: &str) -> PathBuf {
+        self.root.join(SPOOL).join(user)
     }
 
     pub fn sql_fails(&self) -> io::Result<()> {

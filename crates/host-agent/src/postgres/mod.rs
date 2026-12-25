@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::accounts::{Accounts, User};
+use crate::journal;
 use crate::policy::{Policy, tool};
 use crate::process;
 use crate::protocol::{
@@ -18,7 +19,7 @@ use crate::protocol::{
     ERROR_STOPPED, ERROR_UNAVAILABLE, Failure,
 };
 use crate::software::{self, Store};
-use files::{Folder, Found, drop_if_empty, is_directory, is_link, look};
+use files::{Folder, Found, PUBLIC, SHARED, drop_if_empty, is_directory, is_link, look};
 
 pub(crate) use login::login;
 
@@ -36,12 +37,19 @@ const LOWEST_PORT: u16 = 1024;
 const UNFINISHED: &str = "postgresql-17-clients.unfinished";
 const CONF: &str = "postgresql.conf";
 const HBA: &str = "pg_hba.conf";
+const IDENT: &str = "pg_ident.conf";
+const PG_CTL_CONF: &str = "pg_ctl.conf";
+const ENVIRONMENT: &str = "environment";
 const START_CONF: &str = "start.conf";
 const CONF_D: &str = "conf.d";
 const OWN_CONF: &str = "keel-panel.conf";
+const DATA_DIRECTORY: &str = "data_directory";
 const BASE: &str = "base";
 const TABLESPACES: &str = "pg_tblspc";
 const WAL: &str = "pg_wal";
+const LOG_DIR: &str = "var/log/postgresql";
+const LOG: &str = "postgresql-17-clients.log";
+const STOP_WITHOUT_SCRIPTS: &str = "ExecStop=\nKillSignal=SIGINT\nTimeoutStopSec=20\n";
 const FIRST_OID: u32 = 16384;
 const RUNNING: [&str; 2] = ["active", "reloading"];
 const ASK_LIMIT: Duration = Duration::from_secs(20);
@@ -58,6 +66,7 @@ const CLOSE: &str = "REVOKE ALL ON DATABASE postgres, template1 FROM PUBLIC;\n";
 pub(crate) enum State {
     Absent,
     Unfinished,
+    Loose,
     Ours,
     Foreign(String),
 }
@@ -182,61 +191,110 @@ impl<'p> Cluster<'p> {
             .join(format!("{SERVICE}.service.d"))
     }
 
+    pub(crate) fn proc_root(&self) -> PathBuf {
+        self.system("proc")
+    }
+
+    pub(crate) fn log(&self) -> PathBuf {
+        self.system(LOG_DIR).join(LOG)
+    }
+
     pub(crate) fn state(&self) -> Result<State, Failure> {
         let store = Store::open(&self.policy.tools().software_dir)?;
-        if let Some(store) = store
-            && store.flagged(UNFINISHED)?
-        {
-            return Ok(State::Unfinished);
+        let unfinished = match &store {
+            Some(store) => self.unfinished(store)?,
+            None => false,
+        };
+        if !unfinished {
+            return self.standing();
         }
-        self.standing()
+        Ok(match self.elsewhere()? {
+            Some(reason) => State::Foreign(reason),
+            None => State::Unfinished,
+        })
+    }
+
+    pub(crate) fn unfinished(&self, store: &Store) -> Result<bool, Failure> {
+        store.flagged(UNFINISHED)
+    }
+
+    fn elsewhere(&self) -> Result<Option<String>, Failure> {
+        let (conf_dir, data_dir) = (self.conf_dir(), self.data_dir());
+        if look(&conf_dir)?.is_some_and(|stat| !is_directory(&stat)) {
+            return Ok(Some(format!("{} is not a directory", conf_dir.display())));
+        }
+        if self.holds_files()? && !self.owned()? {
+            return Ok(Some(format!(
+                "{} belongs to another user than {OWNER}",
+                data_dir.display()
+            )));
+        }
+        let stated = match Folder::open(&conf_dir)? {
+            Some(folder) => data_directory(&folder)?,
+            None => None,
+        };
+        Ok(stated.filter(|stated| *stated != data_dir).map(|_| {
+            format!(
+                "{} names another data directory than {}",
+                conf_dir.join(CONF).display(),
+                data_dir.display()
+            )
+        }))
     }
 
     fn standing(&self) -> Result<State, Failure> {
+        if let Some(reason) = self.elsewhere()? {
+            return Ok(State::Foreign(reason));
+        }
         let (conf_dir, data_dir) = (self.conf_dir(), self.data_dir());
-        let folder = match look(&conf_dir)? {
-            Some(stat) if !is_directory(&stat) => {
-                return Ok(State::Foreign(format!(
-                    "{} is not a directory",
-                    conf_dir.display()
-                )));
-            }
-            Some(_) => Folder::open(&conf_dir)?,
-            None => None,
-        };
+        let folder = Folder::open(&conf_dir)?;
         let configured = match &folder {
             Some(folder) => folder.stat(CONF)?.is_some() || folder.stat(HBA)?.is_some(),
             None => false,
         };
-        if !configured {
-            if self.holds_files()? {
-                return Ok(State::Foreign(format!(
-                    "{} holds files and has no configuration",
-                    data_dir.display()
-                )));
-            }
-            return match folder {
-                Some(folder) if !folder.names()?.is_empty() && !signed(&folder)? => {
-                    Ok(State::Foreign(format!(
-                        "{} holds files that are not of the panel",
-                        conf_dir.display()
-                    )))
-                }
-                _ => Ok(State::Absent),
-            };
-        }
+        let Some(folder) = folder.filter(|_| configured) else {
+            return self.unconfigured();
+        };
         if !self.owned()? {
             return Ok(State::Foreign(format!(
-                "{} is missing or belongs to another user than {OWNER}",
+                "{} is missing or empty",
                 data_dir.display()
             )));
         }
-        match folder {
-            Some(folder) if signed(&folder)? => Ok(State::Ours),
-            _ => Ok(State::Foreign(format!(
+        if !signed(&folder)? {
+            return Ok(State::Foreign(format!(
                 "{} has no {CONF_D}/{OWN_CONF} written by the panel",
                 conf_dir.display()
-            ))),
+            )));
+        }
+        if !folder.sealed()? {
+            return Ok(State::Loose);
+        }
+        if data_directory(&folder)?.is_none() {
+            return Ok(State::Foreign(format!(
+                "{} names no data directory",
+                conf_dir.join(CONF).display()
+            )));
+        }
+        Ok(State::Ours)
+    }
+
+    fn unconfigured(&self) -> Result<State, Failure> {
+        let conf_dir = self.conf_dir();
+        if self.holds_files()? {
+            return Ok(State::Foreign(format!(
+                "{} holds files and has no configuration",
+                self.data_dir().display()
+            )));
+        }
+        match Folder::open(&conf_dir)? {
+            Some(folder) if !folder.names()?.is_empty() && !signed(&folder)? => {
+                Ok(State::Foreign(format!(
+                    "{} holds files that are not of the panel",
+                    conf_dir.display()
+                )))
+            }
+            _ => Ok(State::Absent),
         }
     }
 
@@ -268,6 +326,7 @@ impl<'p> Cluster<'p> {
                 ERROR_INTERRUPTED,
                 format!("the PostgreSQL server for clients, {VERSION}/{NAME}, is not finished"),
             )),
+            State::Loose => Err(loose()),
             State::Foreign(reason) => Err(foreign(&reason)),
         }
     }
@@ -313,13 +372,20 @@ impl<'p> Cluster<'p> {
     }
 
     pub(crate) fn set_start(&self, start: Start) -> Result<(), Failure> {
-        let folder = Folder::open(&self.conf_dir())?.ok_or_else(absent)?;
+        let folder = self.conf()?;
         let text = match folder.find(START_CONF)? {
             Found::File { text, .. } => text,
             Found::Nothing | Found::Odd => String::new(),
         };
-        folder.put(START_CONF, &start.stated_in(&text))?;
+        folder.put(START_CONF, &start.stated_in(&text), SHARED)?;
         self.reload_units()
+    }
+
+    pub(crate) fn hold_down(&self) -> Result<(), Failure> {
+        if look(&self.conf_dir())?.is_none() {
+            return Ok(());
+        }
+        self.set_start(Start::Disabled)
     }
 
     pub(crate) fn reload_units(&self) -> Result<(), Failure> {
@@ -360,21 +426,15 @@ impl<'p> Cluster<'p> {
             &[],
             self.policy.timeout(tool::PG_LSCLUSTERS),
         ) {
-            Ok(output) => process::checked(program, output)?,
+            Ok(output) if output.status.success() => output,
+            Ok(output) => return Err(unlisted(&process::detail(program, &output))),
             Err(failure) if failure.key == ERROR_UNAVAILABLE => return Ok(Vec::new()),
             Err(failure) => return Err(failure),
         };
         process::stdout(&output)
             .lines()
             .filter(|line| !line.trim().is_empty())
-            .map(|line| {
-                Listed::parse(line).ok_or_else(|| {
-                    Failure::new(
-                        ERROR_EXEC_FAILED,
-                        format!("{} answered a line {line:?}", program.display()),
-                    )
-                })
-            })
+            .map(|line| Listed::parse(line).ok_or_else(|| unlisted(line)))
             .collect()
     }
 
@@ -394,7 +454,11 @@ impl<'p> Cluster<'p> {
             };
         }
         let listed = self.listed()?;
-        if let Some(port) = asked {
+        let kept = listed
+            .iter()
+            .find(|cluster| state == State::Loose && cluster.is(NAME))
+            .and_then(|cluster| cluster.port);
+        if let Some(port) = asked.or(kept) {
             return match refusal(&listed, port)? {
                 Some(reason) => Err(Failure::new(ERROR_PORT, reason)),
                 None => Ok(port),
@@ -474,29 +538,10 @@ impl<'p> Cluster<'p> {
                 path.display()
             )));
         }
-        let Some(data) = Folder::open(&path)? else {
-            return Ok(());
-        };
-        if data.stat(WAL)?.is_some_and(|stat| is_link(&stat)) {
-            return Err(holds(&format!("{WAL} outside of {}", path.display())));
+        match Folder::open(&path)? {
+            Some(data) => spare(&data, &path),
+            None => Ok(()),
         }
-        if let Some(spaces) = data.inner(TABLESPACES)?
-            && !spaces.names()?.is_empty()
-        {
-            return Err(holds("tablespaces"));
-        }
-        let created = match data.inner(BASE)? {
-            Some(base) => base
-                .names()?
-                .iter()
-                .filter(|name| name.parse::<u32>().is_ok_and(|oid| oid >= FIRST_OID))
-                .count(),
-            None => 0,
-        };
-        if created > 0 {
-            return Err(holds(&format!("{created} database(s) in its files")));
-        }
-        Ok(())
     }
 
     pub(crate) fn begin(&self, store: &Store) -> Result<(), Failure> {
@@ -506,6 +551,7 @@ impl<'p> Cluster<'p> {
     pub(crate) fn finish(&self, store: &Store) -> Result<(), Failure> {
         match self.standing()? {
             State::Ours => self.forget(store),
+            State::Loose => Err(loose()),
             State::Foreign(reason) => Err(foreign(&reason)),
             State::Absent | State::Unfinished => Err(absent()),
         }
@@ -515,27 +561,22 @@ impl<'p> Cluster<'p> {
         store.unflag(UNFINISHED)
     }
 
-    pub(crate) fn seal(&self) -> Result<bool, Failure> {
-        let (conf_dir, data_dir) = (self.conf_dir(), self.data_dir());
-        drop_if_empty(&data_dir)?;
-        let configured = look(&conf_dir)?.is_some();
-        if !configured && look(&data_dir)?.is_none() {
-            return Ok(false);
+    pub(crate) fn erase(&self) -> Result<(), Failure> {
+        if let Some(conf) = Folder::open(&self.conf_dir())? {
+            conf.remove(CONF)?;
         }
-        if configured {
-            fs::remove_dir_all(&conf_dir)
-                .map_err(|error| Failure::io(conf_dir.display(), &error))?;
+        for place in ["etc/postgresql", "var/lib/postgresql"] {
+            if let Some(folder) = Folder::open(&self.system(place).join(VERSION))? {
+                folder.erase(NAME)?;
+            }
         }
-        Folder::make(&conf_dir)?.put(
-            CONF,
-            &format!(
-                "data_directory = '{}'\nexternal_pid_file = '{}'\nunix_socket_directories = '{}'\n",
-                data_dir.display(),
-                self.pid_file().display(),
-                self.run_dir().display()
-            ),
-        )?;
-        Ok(true)
+        let Some(logs) = Folder::open(&self.system(LOG_DIR))? else {
+            return Ok(());
+        };
+        for name in logs.names()?.iter().filter(|name| is_log(name)) {
+            logs.remove(name)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn gone(&self) -> Result<(), Failure> {
@@ -554,13 +595,21 @@ impl<'p> Cluster<'p> {
         Folder::make(&self.tmpfiles_dir())?.put(
             TMPFILES,
             &format!("d {} 0755 {OWNER} {OWNER} -\n", self.run_dir().display()),
+            PUBLIC,
         )?;
+        self.write_drop_in("")
+    }
+
+    pub(crate) fn stop_without_scripts(&self) -> Result<(), Failure> {
+        self.write_drop_in(STOP_WITHOUT_SCRIPTS)?;
+        self.reload_units()
+    }
+
+    fn write_drop_in(&self, more: &str) -> Result<(), Failure> {
         Folder::make(&self.drop_in_dir())?.put(
             OWN_CONF,
-            &format!(
-                "[Service]\nPIDFile={}\nTimeoutStartSec=30\n",
-                self.pid_file().display()
-            ),
+            &format!("[Service]\nPIDFile={}\n{more}", self.pid_file().display()),
+            PUBLIC,
         )
     }
 
@@ -577,23 +626,69 @@ impl<'p> Cluster<'p> {
     }
 
     pub(crate) fn write_access(&self) -> Result<(), Failure> {
-        Folder::open(&self.conf_dir())?.ok_or_else(absent)?.put(
+        self.conf()?.put(
             HBA,
             &format!("local all {OWNER} peer\nhost all all {HOST}/32 scram-sha-256\n"),
+            SHARED,
         )
     }
 
     pub(crate) fn write_settings(&self) -> Result<(), Failure> {
-        Folder::open(&self.conf_dir())?
-            .ok_or_else(absent)?
-            .make_inner(CONF_D)?
-            .put(
-                OWN_CONF,
-                &format!(
-                    "external_pid_file = '{}'\nlisten_addresses = '{HOST}'\npassword_encryption = 'scram-sha-256'\n",
-                    self.pid_file().display()
-                ),
-            )
+        self.conf()?.make_inner(CONF_D)?.put(
+            OWN_CONF,
+            &format!(
+                "external_pid_file = '{}'\nlisten_addresses = '{HOST}'\npassword_encryption = 'scram-sha-256'\n",
+                self.pid_file().display()
+            ),
+            SHARED,
+        )
+    }
+
+    pub(crate) fn rewrite(&self, port: u16) -> Result<(), Failure> {
+        let start = self.start_mode()?.unwrap_or(Start::Auto).stated_in("");
+        let conf_dir = self.conf_dir();
+        let settings = format!(
+            "data_directory = '{}'\nhba_file = '{}'\nident_file = '{}'\nport = {port}\nunix_socket_directories = '{}'\ninclude_dir = '{CONF_D}'\n",
+            self.data_dir().display(),
+            conf_dir.join(HBA).display(),
+            conf_dir.join(IDENT).display(),
+            self.run_dir().display()
+        );
+        let conf = self.conf()?;
+        for (name, text) in [
+            (CONF, settings.as_str()),
+            (IDENT, ""),
+            (PG_CTL_CONF, ""),
+            (ENVIRONMENT, ""),
+            (START_CONF, start.as_str()),
+        ] {
+            conf.put(name, text, SHARED)?;
+        }
+        conf.keep_only(&[
+            CONF,
+            HBA,
+            IDENT,
+            PG_CTL_CONF,
+            ENVIRONMENT,
+            START_CONF,
+            CONF_D,
+        ])?;
+        conf.make_inner(CONF_D)?.keep_only(&[OWN_CONF])
+    }
+
+    pub(crate) fn sealed(&self) -> Result<bool, Failure> {
+        match Folder::open(&self.conf_dir())? {
+            Some(folder) => folder.sealed(),
+            None => Ok(false),
+        }
+    }
+
+    pub(crate) fn hand_over(&self, group: u32) -> Result<(), Failure> {
+        self.conf()?.hand_over(group)
+    }
+
+    fn conf(&self) -> Result<Folder, Failure> {
+        Folder::open(&self.conf_dir())?.ok_or_else(absent)
     }
 
     pub(crate) fn creation(&self, port: u16) -> Vec<String> {
@@ -615,7 +710,7 @@ impl<'p> Cluster<'p> {
             "--encoding",
             "UTF8",
             "--start-conf",
-            "auto",
+            Start::Manual.as_str(),
             "--",
             "--auth-local=peer",
             "--auth-host=scram-sha-256",
@@ -650,6 +745,29 @@ impl<'p> Cluster<'p> {
     }
 }
 
+fn spare(data: &Folder, path: &Path) -> Result<(), Failure> {
+    if data.stat(WAL)?.is_some_and(|stat| is_link(&stat)) {
+        return Err(holds(&format!("{WAL} outside of {}", path.display())));
+    }
+    if let Some(spaces) = data.inner(TABLESPACES)?
+        && !spaces.names()?.is_empty()
+    {
+        return Err(holds("tablespaces"));
+    }
+    let created = match data.inner(BASE)? {
+        Some(base) => base
+            .names()?
+            .iter()
+            .filter(|name| name.parse::<u32>().is_ok_and(|oid| oid >= FIRST_OID))
+            .count(),
+        None => 0,
+    };
+    if created > 0 {
+        return Err(holds(&format!("{created} database(s) in its files")));
+    }
+    Ok(())
+}
+
 fn signed(folder: &Folder) -> Result<bool, Failure> {
     if !folder.stat(CONF_D)?.is_some_and(|stat| is_directory(&stat)) {
         return Ok(false);
@@ -657,6 +775,39 @@ fn signed(folder: &Folder) -> Result<bool, Failure> {
     Ok(match folder.inner(CONF_D)? {
         Some(inner) => matches!(inner.find(OWN_CONF)?, Found::File { own: true, .. }),
         None => false,
+    })
+}
+
+fn data_directory(folder: &Folder) -> Result<Option<PathBuf>, Failure> {
+    Ok(match folder.find(CONF)? {
+        Found::File { text, .. } => assigned(&text, DATA_DIRECTORY).map(PathBuf::from),
+        Found::Nothing | Found::Odd => None,
+    })
+}
+
+fn assigned<'t>(text: &'t str, name: &str) -> Option<&'t str> {
+    let splits = |c: char| c == '=' || c.is_whitespace();
+    text.lines()
+        .filter_map(|line| {
+            let (key, value) = line.trim_start().split_once(splits)?;
+            let value = value.trim_start_matches(splits);
+            if !key.eq_ignore_ascii_case(name) {
+                return None;
+            }
+            match value.strip_prefix('\'') {
+                Some(quoted) => quoted.split_once('\'').map(|(value, _)| value),
+                None => value.split(|c: char| c == '#' || c.is_whitespace()).next(),
+            }
+        })
+        .next_back()
+}
+
+fn is_log(name: &str) -> bool {
+    name.strip_prefix(LOG).is_some_and(|rest| {
+        rest.is_empty()
+            || rest
+                .strip_prefix('.')
+                .is_some_and(|rotated| rotated.starts_with(|c: char| c.is_ascii_digit()))
     })
 }
 
@@ -733,6 +884,26 @@ fn absent() -> Failure {
     )
 }
 
+pub(crate) fn loose() -> Failure {
+    Failure::new(
+        ERROR_INTERRUPTED,
+        format!(
+            "the configuration of the PostgreSQL server for clients, {VERSION}/{NAME}, does not belong to root, and an installation writes it anew"
+        ),
+    )
+}
+
+fn unlisted(detail: &str) -> Failure {
+    tracing::warn!(
+        detail = ?journal::clip(detail),
+        "the PostgreSQL servers of this host could not be listed"
+    );
+    Failure::new(
+        ERROR_EXEC_FAILED,
+        "the PostgreSQL servers of this host could not be listed, the journal of the agent says why",
+    )
+}
+
 pub(crate) fn foreign(reason: &str) -> Failure {
     Failure::new(
         ERROR_FOREIGN,
@@ -749,6 +920,8 @@ fn holds(what: &str) -> Failure {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::symlink;
+
     use super::*;
 
     #[test]
@@ -813,6 +986,81 @@ mod tests {
         }
         for name in [SERVICE, "mariadb", "nginx"] {
             assert!(!of_the_panel(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn files_that_lead_out_of_the_data_directory_are_never_spare() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(NAME);
+        for inner in ["base/1", "pg_tblspc", "pg_wal"] {
+            fs::create_dir_all(path.join(inner)).unwrap();
+        }
+        let checked = || {
+            let data = Folder::open(&path).unwrap().unwrap();
+            spare(&data, &path).map_err(|failure| failure.key)
+        };
+        assert_eq!(checked(), Ok(()));
+        let space = path.join("pg_tblspc/16400");
+        symlink(dir.path(), &space).unwrap();
+        assert_eq!(checked(), Err(ERROR_HELD.to_owned()));
+        fs::remove_file(&space).unwrap();
+        fs::remove_dir(path.join(WAL)).unwrap();
+        symlink(dir.path(), path.join(WAL)).unwrap();
+        assert_eq!(checked(), Err(ERROR_HELD.to_owned()));
+    }
+
+    #[test]
+    fn the_owner_is_neither_root_nor_an_account_of_a_client() {
+        let policy = Policy::parse("policy:\n  uid_range: { from: 20000, to: 29999 }\n").unwrap();
+        let fits = |uid| {
+            let user = User {
+                name: OWNER.to_owned(),
+                uid,
+                gid: uid,
+                home: "/nonexistent".to_owned(),
+                shell: "/usr/sbin/nologin".to_owned(),
+            };
+            Cluster::new(&policy)
+                .account_fits(&user)
+                .map_err(|failure| failure.key)
+        };
+        assert_eq!(fits(997), Ok(()));
+        for uid in [0, 20000, 29999] {
+            assert_eq!(fits(uid), Err(ERROR_FOREIGN.to_owned()), "{uid}");
+        }
+    }
+
+    #[test]
+    fn the_last_data_directory_a_configuration_names_counts() {
+        let named = |text| assigned(text, DATA_DIRECTORY);
+        assert_eq!(named("#data_directory = 'ConfigDir'\nport = 5433\n"), None);
+        assert_eq!(
+            named("data_directory = '/srv/a b'\t\t# use data in another directory\n"),
+            Some("/srv/a b")
+        );
+        assert_eq!(
+            named("data_directory = '/one'\n  Data_Directory=/two # moved\n"),
+            Some("/two")
+        );
+    }
+
+    #[test]
+    fn only_the_log_of_this_server_and_its_rotations_are_its_log() {
+        for name in [
+            LOG,
+            "postgresql-17-clients.log.1",
+            "postgresql-17-clients.log.12.gz",
+        ] {
+            assert!(is_log(name), "{name}");
+        }
+        for name in [
+            "postgresql-17-main.log",
+            "postgresql-17-clients.log.d",
+            "postgresql-17-clients.logs",
+            "postgresql-17-clients2.log",
+        ] {
+            assert!(!is_log(name), "{name}");
         }
     }
 }

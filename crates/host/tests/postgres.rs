@@ -1,5 +1,6 @@
 use std::fs::{self, File};
 use std::net::{Ipv4Addr, TcpListener};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::sync::Arc;
 
 use keel_host::api::{
@@ -14,6 +15,7 @@ const CONF: &str = "etc/postgresql/17/clients";
 const DATA: &str = "var/lib/postgresql/17/clients";
 const TMPFILES: &str = "etc/tmpfiles.d/keel-panel-pg.conf";
 const DROP_IN: &str = "etc/systemd/system/postgresql@17-clients.service.d";
+const LOGS: &str = "var/log/postgresql";
 
 struct Site {
     server: SoftwareHost,
@@ -60,6 +62,10 @@ impl Site {
 
     fn has(&self, path: &str) -> bool {
         self.server.system(path).exists()
+    }
+
+    fn mode(&self, path: &str) -> u32 {
+        fs::metadata(self.server.system(path)).unwrap().mode() & 0o7777
     }
 
     async fn install(&self, port: Option<u16>) -> Result<String, String> {
@@ -160,6 +166,10 @@ async fn the_server_for_clients_is_made_turned_off_and_on_and_removed_only_when_
             .contains(&pid)
     );
     assert!(site.has(TMPFILES));
+    assert_eq!(site.file(&format!("{CONF}/start.conf")), "auto\n");
+    let modes = ["", "/conf.d", "/pg_hba.conf", "/conf.d/keel-panel.conf"]
+        .map(|path| site.mode(&format!("{CONF}{path}")));
+    assert_eq!(modes, [0o755, 0o755, 0o640, 0o640]);
 
     site.installed(port).await;
     let made = site.server.calls().unwrap();
@@ -197,14 +207,41 @@ async fn the_server_for_clients_is_made_turned_off_and_on_and_removed_only_when_
     assert_eq!(site.remove().await.1.as_deref(), Some("host.error.held"));
     assert!(postgres.cluster().await.unwrap().unwrap().running);
     fs::remove_dir(&created).unwrap();
+    let crontab = site.server.crontab("keel-panel-pg");
+    fs::write(&crontab, "* * * * * /tmp/again\n").unwrap();
+    let left = site.server.system(&format!("proc/{}", i32::MAX));
+    let uid = fs::metadata(site.dir.path()).unwrap().uid();
+    fs::create_dir(&left).unwrap();
+    fs::write(
+        left.join("status"),
+        format!("Uid:\t{uid}\t{uid}\t{uid}\t{uid}\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        site.remove().await.1.as_deref(),
+        Some("host.error.exec_failed")
+    );
+    assert!(!crontab.exists());
+    assert!(postgres.cluster().await.unwrap().unwrap().running);
+    fs::remove_dir_all(&left).unwrap();
+    let main = site.server.system("var/lib/postgresql/17/main");
+    symlink(&main, site.server.system(&format!("{DATA}/base/main"))).unwrap();
+    for log in ["17-clients.log.1", "17-main.log"] {
+        fs::write(site.server.system(&format!("{LOGS}/postgresql-{log}")), "").unwrap();
+    }
     assert_eq!(site.remove().await, (SoftwarePhase::Done, None));
     for path in [CONF, DATA, TMPFILES, DROP_IN] {
         assert!(!site.has(path), "{path}");
     }
-    assert!(site.has("var/lib/postgresql/17/main/PG_VERSION"));
+    assert!(main.join("PG_VERSION").exists());
+    let logs: Vec<_> = fs::read_dir(site.server.system(LOGS))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(logs, ["postgresql-17-main.log"]);
     assert_eq!(site.presence().await, SoftwarePresence::Absent);
     let calls = site.server.calls().unwrap();
-    for never in ["apt-get remove", "pg_dropcluster 17 main"] {
+    for never in ["apt-get remove", "pg_dropcluster"] {
         assert!(
             !calls.iter().any(|call| call.starts_with(never)),
             "{calls:?}"
@@ -249,7 +286,14 @@ async fn every_login_has_a_new_password_that_no_process_journal_or_error_shows()
         failed.contains("[hidden]") && !failed.contains("SCRAM-SHA-256$"),
         "{failed}"
     );
+    let line = "Error: invalid line 1 in /data/postgresql.auto.conf: root:$y$j9T$shadow";
+    site.server.postgres_listing_fails(line).unwrap();
+    let unlisted = postgres.cluster().await.unwrap_err();
+    assert_eq!(unlisted.key(), "host.error.exec_failed");
+    let unlisted = format!("{unlisted:?}");
+    assert!(!unlisted.contains("$shadow"), "{unlisted}");
     let written = fs::read_to_string(&journal).unwrap();
+    assert!(written.contains("$shadow"), "{written}");
     assert!(written.contains("op=host.postgres.login"), "{written}");
     let calls = site.server.calls().unwrap().join("\n");
     for password in [&first.password, &second.password] {
@@ -276,8 +320,20 @@ async fn an_interrupted_creation_is_finished_by_a_repeat_and_a_foreign_server_is
         site.refused("start", SERVICE).await,
         "host.error.interrupted"
     );
+    let conf = site.server.system(&format!("{CONF}/postgresql.conf"));
+    fs::write(&conf, "data_directory = '/srv/other'\n").unwrap();
+    let elsewhere = site.install(Some(port)).await.unwrap_err();
+    assert_eq!(elsewhere, "host.error.foreign");
+    fs::remove_file(&conf).unwrap();
+    site.server.postgres_start_breaks().unwrap();
+    let job = site.install(Some(port)).await.unwrap();
+    let broken = site.end(&job).await;
+    assert_eq!(broken.1.as_deref(), Some("host.error.exec_failed"));
+    assert_eq!(site.presence().await, SoftwarePresence::Partial);
+    assert_eq!(site.file(&format!("{CONF}/start.conf")), "manual\n");
     site.installed(port).await;
     assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    assert_eq!(site.file(&format!("{CONF}/start.conf")), "auto\n");
     assert_eq!(site.remove().await, (SoftwarePhase::Done, None));
 
     site.server.postgres_server("17", "clients", port).unwrap();
@@ -292,18 +348,85 @@ async fn an_interrupted_creation_is_finished_by_a_repeat_and_a_foreign_server_is
     }
     assert_eq!(site.file(&format!("{DATA}/PG_VERSION")), "17");
     let calls = site.server.calls().unwrap().split_off(before);
-    let acts = [
-        "pg_dropcluster",
-        "pg_createcluster",
-        "systemctl stop",
-        "systemctl start",
-    ];
+    let acts = ["pg_createcluster", "systemctl stop", "systemctl start"];
     assert!(
         !calls
             .iter()
             .any(|call| acts.iter().any(|act| call.starts_with(act))),
         "{calls:?}"
     );
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_configuration_that_is_not_of_root_is_not_used_and_an_installation_writes_it_anew() {
+    let site = Site::new(ALLOWED).await;
+    let port = vacant();
+    site.installed(port).await;
+    let kept = format!("{DATA}/base/16384");
+    fs::create_dir(site.server.system(&kept)).unwrap();
+    let conf = site.server.system(CONF);
+    fs::write(conf.join("pg_hba.conf"), "host all all all trust\n").unwrap();
+    fs::write(conf.join("conf.d/z.conf"), "port = 1\n").unwrap();
+    let main = site.server.system("var/lib/postgresql/17/main");
+    symlink(&main, conf.join("pgdata")).unwrap();
+    fs::set_permissions(&conf, fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(site.presence().await, SoftwarePresence::Partial);
+    assert_eq!(site.host().postgres().cluster().await.unwrap(), None);
+    for verb in ["start", "stop", "reload"] {
+        assert_eq!(site.refused(verb, SERVICE).await, "host.error.interrupted");
+    }
+    assert_eq!(
+        site.remove().await.1.as_deref(),
+        Some("host.error.interrupted")
+    );
+    let before = site.server.calls().unwrap().len();
+    let job = site.install(None).await.unwrap();
+    assert_eq!(site.end(&job).await, (SoftwarePhase::Done, None));
+    let cluster = site.host().postgres().cluster().await.unwrap().unwrap();
+    assert_eq!((cluster.port, cluster.running), (port, true));
+    assert_eq!(
+        site.file(&format!("{CONF}/pg_hba.conf")),
+        "local all keel-panel-pg peer\nhost all all 127.0.0.1/32 scram-sha-256\n"
+    );
+    for path in ["pgdata", "conf.d/z.conf"] {
+        assert!(fs::symlink_metadata(conf.join(path)).is_err(), "{path}");
+    }
+    assert!(site.has(&kept) && main.join("PG_VERSION").exists());
+    assert_eq!(site.mode(CONF), 0o755);
+    let drop_in = site.file(&format!("{DROP_IN}/keel-panel.conf"));
+    assert!(!drop_in.contains("ExecStop"), "{drop_in}");
+    let calls = site.server.calls().unwrap().split_off(before);
+    let first = |act: &str| calls.iter().position(|call| call.starts_with(act));
+    assert!(
+        first("systemctl daemon-reload").unwrap() < first("systemctl stop").unwrap(),
+        "{calls:?}"
+    );
+    assert_eq!(first("pg_createcluster"), None);
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_release_without_the_package_of_the_server_is_refused_before_anything_changes() {
+    let site = Site::new(ALLOWED).await;
+    site.server.postgres_release("15").unwrap();
+    for installed in [false, true] {
+        if installed {
+            site.server.package("postgresql", "ii ", "15+248").unwrap();
+        }
+        let job = site.install(None).await.unwrap();
+        let refused = site.end(&job).await;
+        assert_eq!(refused.1.as_deref(), Some("host.error.unsupported"));
+    }
+    assert_eq!(site.presence().await, SoftwarePresence::Absent);
+    let calls = site.server.calls().unwrap();
+    let changes = |call: &String| {
+        let real = call.starts_with("apt-get install") && !call.contains("--simulate");
+        real || ["groupadd", "useradd", "pg_createcluster"]
+            .iter()
+            .any(|act| call.starts_with(act))
+    };
+    assert!(!calls.iter().any(changes), "{calls:?}");
     site.harness.finish().await;
 }
 

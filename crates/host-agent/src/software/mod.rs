@@ -135,7 +135,7 @@ pub(crate) fn planned_removals(text: &str) -> Result<Vec<String>, Failure> {
 fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
     let cluster = match Cluster::new(policy).state()? {
         postgres::State::Ours => Presence::Installed,
-        postgres::State::Unfinished => Presence::Partial,
+        postgres::State::Unfinished | postgres::State::Loose => Presence::Partial,
         postgres::State::Absent | postgres::State::Foreign(_) => Presence::Absent,
     };
     let inventory = inventory(policy)?.with_cluster(cluster);

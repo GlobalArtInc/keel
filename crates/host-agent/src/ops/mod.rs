@@ -35,6 +35,7 @@ use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
 use crate::software;
 
 pub use extension::{Operation, OperationCall, Template};
+pub(crate) use user::silence;
 
 const OP_USER_CREATE: &str = "host.user.create";
 const OP_USER_DELETE: &str = "host.user.delete";

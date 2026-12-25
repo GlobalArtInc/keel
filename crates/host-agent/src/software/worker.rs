@@ -17,7 +17,8 @@ use super::{
 use crate::policy::{Policy, tool};
 use crate::process::{self, Stream};
 use crate::protocol::{
-    ERROR_BUSY, ERROR_CONFLICT, ERROR_EXEC_FAILED, ERROR_NO_SPACE, ERROR_NOT_FOUND, Failure,
+    ERROR_BUSY, ERROR_CONFLICT, ERROR_EXEC_FAILED, ERROR_NO_SPACE, ERROR_NOT_FOUND,
+    ERROR_UNSUPPORTED, Failure,
 };
 
 const EXIT_DONE: u8 = 0;
@@ -161,6 +162,8 @@ impl<'p> Run<'p> {
         }
         if needed {
             self.plan(&order, &packages)?;
+        } else if self.job.action == Action::Install {
+            offered(order.program, &Plan::default(), &found)?;
         }
         if needed && self.job.action == Action::Install {
             self.room(&packages)?;
@@ -233,15 +236,13 @@ impl<'p> Run<'p> {
     fn plan(&self, order: &Order, packages: &[String]) -> Result<(), Failure> {
         let text = self.dry(&apt::change(self.job.action, &[apt::SIMULATE], packages))?;
         let plan = apt::plan(&text).map_err(|detail| Failure::new(ERROR_EXEC_FAILED, detail))?;
-        match foreign(
-            self.job.action,
-            order.program,
-            packages,
-            &plan,
-            &inventory(self.policy)?,
-        ) {
-            Some(detail) => Err(Failure::new(ERROR_CONFLICT, detail)),
-            None => Ok(()),
+        let inventory = inventory(self.policy)?;
+        if let Some(detail) = foreign(self.job.action, order.program, packages, &plan, &inventory) {
+            return Err(Failure::new(ERROR_CONFLICT, detail));
+        }
+        match self.job.action {
+            Action::Install => offered(order.program, &plan, &inventory),
+            Action::Remove => Ok(()),
         }
     }
 
@@ -571,6 +572,24 @@ fn foreign(
             program.title
         )
     })
+}
+
+fn offered(program: &Program, plan: &Plan, inventory: &Inventory) -> Result<(), Failure> {
+    let server = program.versioned_by;
+    if program.kind != Kind::Cluster
+        || inventory.state(server).is_some()
+        || plan.unpacked.iter().any(|package| package.name == server)
+    {
+        return Ok(());
+    }
+    Err(Failure::new(
+        ERROR_UNSUPPORTED,
+        format!(
+            "{} needs the package {server}, which is not installed, and apt-get does not install it with {} on this release of the system",
+            program.title,
+            program.packages.join(", ")
+        ),
+    ))
 }
 
 #[derive(Clone, Copy)]

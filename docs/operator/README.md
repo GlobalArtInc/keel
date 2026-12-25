@@ -306,7 +306,8 @@ The ids are `hosting.site`, `hosting.file`, `hosting.ftp`, `hosting.database`, `
 Installing PostgreSQL in the panel makes a second server for the databases of clients. The database of
 the panel stays in the server that was there before, `17/main`, and the panel cannot stop or remove
 that one. The port is the first free one from 5433 unless you name another; both servers listen on
-this host only.
+this host only. The system must offer the package `postgresql-17`, as Debian 13 does; elsewhere the
+installation ends before it changes anything.
 
 | What | Where |
 |---|---|
@@ -317,26 +318,38 @@ this host only.
 | Log | `/var/log/postgresql/postgresql-17-clients.log` |
 | Files of the panel | `/etc/tmpfiles.d/keel-panel-pg.conf`, `/etc/systemd/system/postgresql@17-clients.service.d/keel-panel.conf`, `conf.d/keel-panel.conf` in the configuration |
 
-`pg_lsclusters` shows both servers and their ports. To get in as root, with the port it shows:
+`pg_lsclusters` run as root shows both servers and their ports; other users may not read the
+configuration of the second one. To get in as root, with the port it shows:
 
 ```
 runuser -u keel-panel-pg -- psql -h /run/keel-panel-pg -p 5433 -d postgres
 ```
 
 The panel signs in as the role `keel` with a password it sets itself. An installation that was cut
-short is finished by installing again.
+short is finished by installing again. The configuration belongs to root and only root may write to it:
+when an entry in it has another owner, the panel shows PostgreSQL as unfinished, and installing again
+writes the configuration anew and keeps the databases. Settings of your own are lost then, so keep
+them owned by root.
 
 Remove in the panel works while the server runs and holds no databases and no roles of clients. It
 leaves the packages and the user `keel-panel-pg`. To take everything back by hand, **with every
 database of the clients**, run as root:
 
 ```
-pg_dropcluster --stop 17 clients
+systemctl stop postgresql@17-clients
+rm -f /var/spool/cron/crontabs/keel-panel-pg
+pkill -KILL -U keel-panel-pg
+userdel keel-panel-pg
+rm -rf /etc/postgresql/17/clients /var/lib/postgresql/17/clients
+rm -f /var/log/postgresql/postgresql-17-clients.log*
 rm -f /etc/tmpfiles.d/keel-panel-pg.conf
 rm -rf /etc/systemd/system/postgresql@17-clients.service.d /run/keel-panel-pg
 systemctl daemon-reload
-userdel keel-panel-pg
 ```
+
+`pkill` finding nothing is fine; `userdel` must succeed before you delete the files, since it refuses
+while a process of the user is left. Do not run `pg_dropcluster` while the user exists: it runs as
+root and deletes whatever the files of that user point to.
 
 `keel backup` holds the database of the panel, not this server.
 

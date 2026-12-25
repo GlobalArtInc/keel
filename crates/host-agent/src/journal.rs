@@ -195,7 +195,7 @@ pub(crate) fn refused_peer(peer: Option<u32>, admitted: u32, reason: &str) {
     }
 }
 
-fn clip(detail: &str) -> &str {
+pub(crate) fn clip(detail: &str) -> &str {
     match detail.char_indices().nth(DETAIL_LIMIT) {
         Some((end, _)) => &detail[..end],
         None => detail,
