@@ -528,6 +528,31 @@ async fn an_export_streams_every_page_under_the_screens_scope_and_strip_with_tra
 }
 
 #[keel_testkit::tokio::test]
+async fn an_export_filtered_by_a_column_above_the_callers_level_never_reaches_the_list() {
+    let harness = Harness::new().module(&STOCK).boot().await;
+    let http = harness.http().await;
+    let export = async |who: Who, key: &str| {
+        let filters = json!([{ "key": key, "op": "gte", "value": "x" }]);
+        let body = json!({ "func": "stock.item.list", "query": { "filters": filters } });
+        http.post(who, ROUTE, &body).await
+    };
+    for key in ["accountId", "nothing"] {
+        let refused = export(Who::A1, key).await;
+        assert_eq!(refused.status, 422, "{}", refused.body);
+        let error = &refused.json()["error"];
+        assert_eq!(error["fields"][0]["path"], json!("filters[0].key"));
+        assert_eq!(
+            error["fields"][0]["key"],
+            json!("keel.error.list.not_filterable")
+        );
+        assert_eq!(error["fields"][0]["params"], json!({ "field": key }));
+    }
+    assert!(queries_of(harness.principal(Who::A1)).is_empty());
+    assert_eq!(export(Who::Reseller, "accountId").await.status, 200);
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
 async fn an_export_above_the_row_threshold_answers_a_task_ref_and_writes_the_file_inside_the_job() {
     let harness = Harness::new().module(&STOCK_WITH_RUNNER).boot().await;
     let caller = harness.principal(Who::A1).clone();

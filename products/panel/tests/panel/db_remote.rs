@@ -248,6 +248,20 @@ async fn the_detail_of_a_network_refusal_reaches_administrators_alone() {
     let detail = admin["detail"].as_str().expect("the detail");
     assert!(detail.contains(&taken), "{detail}");
     assert!(!detail.contains(PASSWORD));
+    for who in [Who::A1, Who::Reseller] {
+        for key in ["detail", "nothing"] {
+            let guess = json!({ "filters": [{ "key": key, "op": "gte", "value": "" }] });
+            let guessed = harness.call(who, LIST, guess).await;
+            assert_eq!(
+                refused(&guessed),
+                (
+                    ErrorCode::Validation,
+                    "keel.error.list.not_filterable".to_owned(),
+                    Some("filters[0].key".to_owned())
+                )
+            );
+        }
+    }
     clean(&harness, &remote).await;
     harness.finish().await;
 }

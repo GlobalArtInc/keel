@@ -1043,6 +1043,11 @@ impl Inner {
                 (hook.hook)(handle.call(params.clone())).await?;
             }
         }
+        let level = handle.principal().level;
+        let visible = |key: &str| target.prepared.result.row_visible(key, level);
+        if let Some(spec) = list::admitted(def, visible, &params)? {
+            handle.set_list(spec);
+        }
         handle.set_invoked(Invoked {
             function: def.name().to_owned(),
             params: params.clone(),

@@ -230,10 +230,11 @@ static SHELF: ModuleDef = ModuleDef {
 const EN: &str = r#"{ "shelf": { "book": {
     "list": { "title": "Books" }, "edit": { "title": "Book" }, "empty": "No books",
     "pages": "Pages", "account": "Account", "note": "Note", "site": "Site", "token": "Token",
-    "column": { "pages": "Pages", "account_id": "Account" } } } }"#;
+    "column": { "pages": "Pages", "account_id": "Account", "note": "Note" } } } }"#;
 
 fn init(r: &mut Registrar) -> Result<()> {
     r.function(list())
+        .function(ledger())
         .function(get())
         .function(edit())
         .function(batch())
@@ -300,6 +301,26 @@ fn list() -> FunctionDef {
             .empty("shelf.book.empty", None))
         .default_sort("title", SortDir::Asc)
         .max_page_size(2)
+        .source(entity_source::<book::Entity>())
+}
+
+fn ledger() -> FunctionDef {
+    function::<ListQuery, Page<book::Model>>("shelf.book.ledger")
+        .kind(Kind::List)
+        .access(Level::User, "shelf.book.read")
+        .owned::<book::Entity>()
+        .ui(List::new("shelf.book.list.title")
+            .search(["title", "note"])
+            .column(Column::new("title", ColumnType::Text).sortable().primary())
+            .column(Column::new("note", ColumnType::Text).sortable())
+            .column(
+                Column::new("pages", ColumnType::Number)
+                    .sortable()
+                    .total(Total::Sum)
+                    .level(Level::Reseller),
+            )
+            .empty("shelf.book.empty", None))
+        .default_sort("note", SortDir::Desc)
         .source(entity_source::<book::Entity>())
 }
 
@@ -2318,6 +2339,70 @@ async fn list_execution_enforces_sortable_columns_page_size_default_sort_and_tot
         .await;
     assert_eq!(all.data().unwrap()["total"], json!(1));
     assert_eq!(all.data().unwrap()["totals"], json!({ "pages": 100 }));
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_column_above_the_callers_level_answers_a_list_query_as_one_that_does_not_exist() {
+    let bench = bench().await;
+    for (title, note) in [("draft", "x"), ("alpha", "z"), ("gamma", "y")] {
+        bench
+            .save(
+                Level::Admin,
+                ROOT,
+                json!({ "title": title, "pages": 1, "note": note, "account": CUSTOMER }),
+            )
+            .await;
+    }
+    book::Entity::update_many()
+        .col_expr(book::Column::Title, "beta".into())
+        .filter(book::Column::Title.eq("draft"))
+        .exec(bench.storage.db())
+        .await
+        .expect("the first row moves behind the others");
+    let ledger = async |level, account, query: Value| {
+        bench.call(level, account, "shelf.book.ledger", query).await
+    };
+    let filter = |key: &str| json!({ "key": key, "op": "gte", "value": "y" });
+    let queries: [&dyn Fn(&str) -> Value; 4] = [
+        &|key| json!({ "filters": [filter("title"), filter(key)] }),
+        &|key| json!({ "filters": [filter("nothing"), filter(key)] }),
+        &|key| json!({ "sort": { "key": key, "dir": "asc" } }),
+        &|key| json!({ "page": 0, "sort": { "key": key, "dir": "asc" } }),
+    ];
+    for query in queries {
+        let refused = async |key: &str| {
+            let reply = ledger(Level::User, CUSTOMER, query(key)).await;
+            let mut error = reply.error().expect("a refused query").clone();
+            assert_eq!(error.code, ErrorCode::Validation);
+            error.request_id = None;
+            serde_json::to_string(&error).unwrap().replace(key, "?")
+        };
+        let unknown = refused("nowhere").await;
+        assert_eq!(refused("note").await, unknown);
+        assert_eq!(refused("pages").await, unknown);
+    }
+    let titles = |reply: &Reply| -> Vec<String> {
+        let rows = reply.data().expect("a page")["data"].as_array().unwrap();
+        rows.iter()
+            .map(|row| row["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let noted = json!({ "filters": [filter("note")], "sort": { "key": "note", "dir": "asc" } });
+    let shown = ledger(Level::Admin, ROOT, noted).await;
+    assert_eq!(titles(&shown), ["gamma", "alpha"]);
+
+    let opened = ledger(Level::User, CUSTOMER, json!({})).await;
+    assert_eq!(titles(&opened), ["beta", "alpha", "gamma"]);
+    assert_eq!(opened.data().unwrap()["totals"], json!({}));
+    let ordered = ledger(Level::Admin, ROOT, json!({})).await;
+    assert_eq!(titles(&ordered), ["alpha", "gamma", "beta"]);
+
+    let search = json!({ "search": "z" });
+    let blind = ledger(Level::User, CUSTOMER, search.clone()).await;
+    assert_eq!(blind.data().unwrap()["total"], json!(0));
+    let found = ledger(Level::Admin, ROOT, search).await;
+    assert_eq!(titles(&found), ["alpha"]);
     bench.finish().await;
 }
 

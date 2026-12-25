@@ -379,7 +379,7 @@ where
         let enforced = spec.clone();
         let erased: ErasedHandler = Arc::new(move |call: Call<Value>| {
             let source = source.clone();
-            let spec = enforced.clone();
+            let spec = call.list_spec().unwrap_or_else(|| enforced.clone());
             Box::pin(async move {
                 let (state, raw) = call.into_parts();
                 let query: ListQuery = serde_json::from_value(raw).map_err(|error| {

@@ -491,7 +491,14 @@ caller:
 - in a request: sending it is an error, `403` with `code: forbidden_field` and the offending
   paths in `fields[]`, never a silent drop. A client that silently lost a field would believe
   the write succeeded as sent. A field sent as `null` counts as absent, so a client that
-  round-trips an object it read does not have to know which fields were cut.
+  round-trips an object it read does not have to know which fields were cut;
+- in a list query: a filter or a sort by the column is refused before the list runs, exactly as one
+  by a column the list does not have (`keel.error.list.not_filterable`,
+  `keel.error.list.not_sortable`). The `ListSpec` a `ListSource` receives is cut for the caller:
+  its search, totals and default sort leave the column out, and `fetch_page` orders by the primary
+  key when no sort is left. A list that reads the query itself (a `.handler`, a plugin) answers for
+  not searching by a column the caller is not shown, and so does every reader of `scope` for not
+  selecting by one: `keel.account.list` refuses a `scope.parentId` to a caller without the column.
 
 Validation errors from the same stage are `422` with `code: validation` and one entry per
 field: `path`, `code` (`check.ip`, or a module key), the i18n `key` and `params`. A schema

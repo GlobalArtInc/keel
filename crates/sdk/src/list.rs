@@ -9,8 +9,8 @@ use schemars::JsonSchema;
 use sea_orm::sea_query::extension::postgres::PgExpr;
 use sea_orm::sea_query::{Condition, Expr, SimpleExpr};
 use sea_orm::{
-    ColumnTrait, ColumnType, EntityTrait, Order, PaginatorTrait, QueryFilter, QueryOrder, Select,
-    Value,
+    ColumnTrait, ColumnType, EntityTrait, Iterable, Order, PaginatorTrait, PrimaryKeyToColumn,
+    QueryFilter, QueryOrder, Select, Value,
 };
 use serde::Serialize;
 
@@ -173,6 +173,10 @@ where
             SortDir::Desc => Order::Desc,
         };
         select = select.order_by(column::<E>(&sort.key, "sort.key")?, order);
+    } else {
+        for key in E::PrimaryKey::iter() {
+            select = select.order_by_asc(key.into_column());
+        }
     }
     let paginator = select.paginate(call.db(), u64::from(query.page_size));
     let total = paginator.num_items().await?;

@@ -49,6 +49,7 @@ pub(crate) struct CallState {
     after_commit: Mutex<Vec<AfterCommitHook>>,
     session: Mutex<Option<SessionChange>>,
     resolved: Mutex<Option<Id>>,
+    list: Mutex<Option<Arc<crate::list::ListSpec>>>,
     download: Mutex<Option<Download>>,
     lines: Mutex<Option<Lines>>,
     invoked: Mutex<Option<Invoked>>,
@@ -365,6 +366,14 @@ impl<P> Call<P> {
             .unwrap_or_else(PoisonError::into_inner) = Some(lines);
     }
 
+    pub(crate) fn list_spec(&self) -> Option<Arc<crate::list::ListSpec>> {
+        self.state
+            .list
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     pub(crate) fn into_parts(self) -> (Arc<CallState>, P) {
         (self.state, self.params)
     }
@@ -480,6 +489,7 @@ impl CallBuilder {
             after_commit: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             resolved: Mutex::new(None),
+            list: Mutex::new(None),
             download: Mutex::new(None),
             lines: Mutex::new(None),
             invoked: Mutex::new(None),
@@ -563,6 +573,11 @@ impl CallHandle {
             .resolved
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[doc(hidden)]
+    pub fn set_list(&self, spec: crate::list::ListSpec) {
+        *self.0.list.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(spec));
     }
 
     pub fn take_download(&self) -> Option<Download> {

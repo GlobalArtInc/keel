@@ -301,7 +301,7 @@ impl ListSource for Accounts {
         match call.params().scope.get(PARENT) {
             None => {}
             Some(Value::Null) => select = select.filter(top_of(scope)),
-            Some(Value::String(parent)) => {
+            Some(Value::String(parent)) if spec.filterable.iter().any(|key| key == PARENT) => {
                 select = select.filter(account::Column::ParentId.eq(parent.as_str()));
             }
             Some(_) => {

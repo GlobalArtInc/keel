@@ -1,6 +1,40 @@
 use keel_sdk::runtime::ListSpec;
-use keel_types::Total;
+use keel_sdk::{FunctionDef, KeelError};
+use keel_types::{Kind, ListQuery, Total};
 use serde_json::{Map, Number, Value};
+
+pub fn admitted(
+    def: &FunctionDef,
+    visible: impl Fn(&str) -> bool,
+    params: &Value,
+) -> Result<Option<ListSpec>, KeelError> {
+    if let Some(spec) = def.list_spec() {
+        return Ok(Some(seen(spec, visible)));
+    }
+    if def.kind() == Kind::List {
+        let declared = ListSpec {
+            default_sort: None,
+            ..ListSpec::new(def.ui(), def.limits())
+        };
+        let seen = seen(&declared, visible);
+        if seen != declared {
+            let query: ListQuery = serde_json::from_value(params.clone())
+                .map_err(|error| KeelError::validation("keel.error.validation").source(error))?;
+            seen.check(query)?;
+        }
+    }
+    Ok(None)
+}
+
+fn seen(spec: &ListSpec, visible: impl Fn(&str) -> bool) -> ListSpec {
+    let mut seen = spec.clone();
+    seen.search.retain(|key| visible(key));
+    seen.sortable.retain(|key| visible(key));
+    seen.filterable.retain(|key| visible(key));
+    seen.totals.retain(|(key, _)| visible(key));
+    seen.default_sort.take_if(|sort| !visible(&sort.key));
+    seen
+}
 
 pub fn totals(spec: &ListSpec, visible: impl Fn(&str) -> bool, page: &mut Value) {
     if spec.totals.is_empty() {
@@ -76,7 +110,8 @@ fn aggregate(total: Total, values: &[&Number]) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use keel_sdk::prelude::*;
+    use keel_types::ColumnType;
 
     use super::*;
 
@@ -88,6 +123,30 @@ mod tests {
                 .collect(),
             ..ListSpec::default()
         }
+    }
+
+    #[test]
+    fn a_list_that_reads_its_own_query_is_refused_a_hidden_column_before_it_runs() {
+        let def = function::<ListQuery, Page<Value>>("t.item.list")
+            .kind(Kind::List)
+            .level(Level::User)
+            .unowned()
+            .ui(List::new("t.item.list.title")
+                .column(Column::new("title", ColumnType::Text))
+                .column(Column::new("note", ColumnType::Text).level(Level::Admin)))
+            .handler(|_: Call<ListQuery>| async { unreachable!() });
+        let by = |key: &str| json!({ "filters": [{ "key": key, "value": "x" }] });
+        for key in ["note", "nothing"] {
+            let refused = admitted(&def, |key| key != "note", &by(key)).unwrap_err();
+            assert_eq!(refused.key(), "keel.error.list.not_filterable");
+            assert_eq!(refused.field_path(), Some("filters[0].key"));
+            assert!(admitted(&def, |_| true, &by(key)).unwrap().is_none());
+        }
+        assert!(
+            admitted(&def, |key| key != "note", &by("title"))
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

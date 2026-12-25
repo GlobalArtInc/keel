@@ -284,6 +284,22 @@ async fn the_account_tree_opens_at_the_top_of_the_callers_reach_and_lists_the_ch
             "keel.account.error.parent_scope".to_owned()
         )
     );
+    let mut answers = Vec::new();
+    for guess in [bench.reseller, bench.other, root] {
+        let guessed = bench
+            .call(
+                &principal(Level::User, bench.customer),
+                "keel.account.list",
+                level(json!(guess)),
+            )
+            .await;
+        let mut error = guessed.error().expect("a refused guess").clone();
+        error.request_id = None;
+        answers.push(error);
+    }
+    assert_eq!(answers[0].fields[0].path, "scope.parentId");
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(answers[0], answers[2]);
     bench.finish().await;
 }
 
