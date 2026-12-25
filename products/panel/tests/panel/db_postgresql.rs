@@ -512,6 +512,20 @@ async fn while_the_databases_are_off_the_server_gets_no_lock_and_catches_up_when
 
     switch(&harness, "off", "hosting.database").await;
     assert_eq!(fake.calls("host.service.stop"), 1);
+    for verb in ["start", "restart", "reload"] {
+        let reply = harness
+            .call(
+                Who::Admin,
+                &format!("hosting.service.{verb}"),
+                json!({ "name": SERVICE }),
+            )
+            .await;
+        assert_eq!(
+            refused(&reply).1,
+            "hosting.service.error.component_off",
+            "{verb}"
+        );
+    }
     turn(&harness, "suspend").await;
     run_job(&harness, SIZES).await;
     let owed = format!("SELECT state || ' ' || behind::text FROM {LOGINS} WHERE id = '{login}'");
