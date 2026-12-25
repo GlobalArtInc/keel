@@ -308,18 +308,34 @@ are taken from this server: from MariaDB and, when PostgreSQL was installed from
 cluster `17/clients`. Databases on other servers are not in the archive, and the log of the task
 names them; back them up where they are.
 
-A database server that does not answer fails the backup: it is listed as failed, and the older
-archives stay. Archives made before PostgreSQL was supported restore as before.
+One database that cannot be dumped, of MariaDB or of PostgreSQL, fails the whole backup: it is listed
+as failed and leaves no archive, not even of the files, and the older archives stay. Its error names
+the reason; put the database right or delete it, then back the site up again. Archives made before
+PostgreSQL was supported restore as before.
 
 Restoring replaces a PostgreSQL database as a whole: tables made after the backup are gone, and open
 connections to it are ended once, at the end. The site keeps using the present database until the
-restored one is complete, so an error leaves it as it was. This needs free space for a second copy
-of the database. An object only a superuser of PostgreSQL can make, such as an extension that is not
-trusted, stops the restore with its name in the log.
+restored one is complete, so an error leaves that database as it was. An object only a superuser of
+PostgreSQL can make, such as an extension that is not trusted, stops the restore with its name in the
+log. A session that keeps the database locked for more than a minute stops it too; restore again when
+that session has ended. A PostgreSQL database of the backup that is left alone, because it has been
+deleted since or belongs to another role, is named in the log.
 
-The panel waits `host.timeout_seconds` of `config.yaml` for a database, 60 by default and at most
-3600. Raise it when databases take longer: the task fails when the time passes, though the server
-finishes the database it works on.
+The rights given in the panel on a PostgreSQL database come back with it. Rights the customer granted
+or revoked with SQL inside the database do not; they only ever apply between logins of the same
+account, and the customer gives them again.
+
+A restore of a PostgreSQL database needs one and a half times its size and 1 GiB more on the volume
+of the cluster, and a backup needs its size and 1 GiB more on the volume of
+`/var/lib/keel-panel-dumps`. With less the task fails before it touches that database; a restore has
+put back the files and the databases before it by then.
+
+A dump or a restore of a database takes as long as the limits `mariadb` and `mariadb-dump` of the
+section `timeouts` in `/etc/keel/agent.yaml` allow, an hour each as shipped; PostgreSQL uses
+`mariadb-dump` for both. The panel waits for the answer. Backups and restores of all sites run one
+after another, so a database that uses up its limit holds the others back for as long; lower the limit
+when that is too much. Packing and unpacking the archive itself is bounded by `host.timeout_seconds` of
+`config.yaml`, 60 by default and at most 3600: raise it when a large site fails with a timeout there.
 
 The backup of the installation, `keel backup`, does not hold the PostgreSQL databases of the
 accounts.

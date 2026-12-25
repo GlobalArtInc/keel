@@ -1,16 +1,18 @@
-use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::Path;
+use std::path::PathBuf;
+use std::sync::PoisonError;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Dump, Import, dump, import, room};
-use crate::ops::{Call, parse, seal};
+use super::script::key;
+use super::{DETAIL_LIMIT, Turns};
+use crate::ops::{Context, execute, seal};
 use crate::policy::Policy;
 use crate::protocol::{
-    ERROR_EXEC_FAILED, ERROR_IO, ERROR_NO_SPACE, ERROR_NOT_FOUND, ERROR_POLICY, ERROR_UNAVAILABLE,
-    Failure,
+    ERROR_ARGS, ERROR_BUSY, ERROR_EXEC_FAILED, ERROR_IO, ERROR_NO_SPACE, ERROR_NOT_FOUND,
+    ERROR_POLICY, ERROR_UNAVAILABLE, ERROR_UNSUPPORTED, Failure,
 };
 use crate::stub::write_tool;
 
@@ -24,11 +26,12 @@ exec "$@"
 const PSQL: &str = r#"#!/bin/sh
 input=$(cat)
 case $input in
+  *server_version_num*) printf ' version\n' >> ROOT/log; cat ROOT/version;;
   *data_directory*) printf ' held\n' >> ROOT/log; cat ROOT/held;;
   *'CREATE ROLE'*) printf ' create\n' >> ROOT/log;;
   *'SET ROLE'*) printf ' grant\n' >> ROOT/log; printf '%s\n' "$input" > ROOT/grant;;
-  *'BEGIN;'*) printf ' swap\n' >> ROOT/log;;
-  *) printf ' sweep\n' >> ROOT/log;;
+  *'BEGIN;'*) printf ' swap\n' >> ROOT/log; if [ -e ROOT/locked ]; then cat ROOT/locked >&2; exit 3; fi;;
+  *) printf ' sweep\n' >> ROOT/log; echo 'ERROR:  role "x" cannot be dropped' >&2;;
 esac
 "#;
 const PG_DUMP: &str = r#"#!/bin/sh
@@ -38,13 +41,14 @@ printf 'PGDMP'
 const PG_RESTORE: &str = r#"#!/bin/sh
 printf ' pg_restore %s\n' "$*" >> ROOT/log
 cat > ROOT/restored
-if [ -e ROOT/broken ]; then echo "pg_restore: error: no right, $PGPASSWORD" >&2; exit 1; fi
+if [ -e ROOT/broken ]; then printf '%s%s\n' "$(cat ROOT/broken)" "$PGPASSWORD" >&2; exit 1; fi
 "#;
 const ADDRESS: &str = "--no-password --dbname=";
+const SIZE: u64 = 8192;
 
 struct Site {
     dir: tempfile::TempDir,
-    policy: Policy,
+    context: Context,
 }
 
 impl Site {
@@ -68,42 +72,64 @@ impl Site {
         for socket in [".s.PGSQL.5433", ".s.PGSQL.5433.lock"] {
             fs::write(dir.path().join("run").join(socket), "").unwrap();
         }
-        fs::write(dir.path().join("held"), format!("16400|t|{root}\n")).unwrap();
+        fs::write(dir.path().join("version"), "170006\n").unwrap();
+        fs::write(dir.path().join("held"), format!("16400|t|{SIZE}|{root}\n")).unwrap();
         let policy = Policy::parse(&format!(
             "policy:\n  file_roots: {{ dumps: {root}/dumps, notes: {root}/notes }}\n  software: {{ allow: [{allowed}] }}\n  products:\n    panel: {{ drop_in_prefix: keel-panel- }}\n  tools: {{ setpriv: {root}/bin/setpriv, postgresql_bin: {root}/bin, postgresql_socket: {root}/run }}\n"
         ))
         .unwrap();
-        Self { dir, policy }
+        let uid = fs::metadata(dir.path()).unwrap().uid();
+        Self {
+            dir,
+            context: Context::new(policy, uid, PathBuf::from("/nonexistent")),
+        }
     }
 
-    fn call<T>(&self, run: impl FnOnce(&Call<'_>) -> T) -> T {
-        let compiled = BTreeMap::new();
-        run(&Call {
-            policy: &self.policy,
-            admitted: fs::metadata(self.dir.path()).unwrap().uid(),
-            templates: Path::new("/nonexistent"),
-            compiled: &compiled,
-            product: self.policy.product("panel").unwrap(),
-            naming: self.policy.naming("panel").unwrap(),
-            product_id: "panel",
-        })
+    fn run(&self, op: &str, args: Value) -> Result<Value, Failure> {
+        let request = serde_json::from_value(json!({
+            "id": 1,
+            "op": op,
+            "actor": { "login": "alice", "level": "user" },
+            "request_id": "req-1",
+            "product": "panel",
+            "args": args,
+        }))
+        .unwrap();
+        let _others = self
+            .context
+            .serial
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        execute(&self.context, &request)
     }
 
     fn dump(&self, database: &str, root: &str) -> Result<Value, Failure> {
-        let args: Dump = parse(&json!({
-            "database": database,
-            "dest": { "root": root, "name": "keel-panel-1.dump" },
-        }))?;
-        self.call(|call| dump(call, args))
+        self.run(
+            "host.postgres.dump",
+            json!({
+                "database": database,
+                "dest": { "root": root, "name": "keel-panel-1.dump" },
+            }),
+        )
+    }
+
+    fn import_with(&self, size: u64, access: Value) -> Result<Value, Failure> {
+        self.run(
+            "host.postgres.import",
+            json!({
+                "database": "shop",
+                "source": { "root": "dumps", "name": "keel-panel-1.dump" },
+                "size": size,
+                "access": access,
+            }),
+        )
     }
 
     fn import(&self) -> Result<Value, Failure> {
-        let args: Import = parse(&json!({
-            "database": "shop",
-            "source": { "root": "dumps", "name": "keel-panel-1.dump" },
-            "access": [{ "login": "shop'app", "write": true }, { "login": "reader", "write": false }],
-        }))?;
-        self.call(|call| import(call, args))
+        self.import_with(
+            SIZE,
+            json!([{ "login": "shop'app", "write": true }, { "login": "reader", "write": false }]),
+        )
     }
 
     fn sealed(&self) {
@@ -139,12 +165,16 @@ fn refused(answer: Result<Value, Failure>, key: &str, what: &str) -> String {
 fn a_dump_runs_as_the_user_of_the_cluster_over_its_socket_and_is_sealed() {
     let site = Site::new("postgresql");
     let run = site.dir.path().join("run").display().to_string();
-    assert_eq!(site.dump("shop", "dumps").unwrap(), json!({ "bytes": 5 }));
+    assert_eq!(
+        site.dump("shop", "dumps").unwrap(),
+        json!({ "bytes": 5, "size": SIZE })
+    );
     assert_eq!(
         site.log(),
         [
-            "keel-panel-pg sweep".to_owned(),
+            "keel-panel-pg version".to_owned(),
             "keel-panel-pg held".to_owned(),
+            "keel-panel-pg sweep".to_owned(),
             format!(
                 "keel-panel-pg pg_dump --format=custom --compress=0 --no-privileges --lock-wait-timeout=30000 --host={run} --port=5433 --username=keel-panel-pg {ADDRESS}shop"
             ),
@@ -178,10 +208,12 @@ fn a_dump_is_refused_by_name_root_program_and_owner_before_pg_dump_runs() {
     refused(closed.dump("shop", "dumps"), ERROR_POLICY, "the program");
     assert_eq!(site.log().len() + closed.log().len(), 0);
 
-    site.write("held", "16400|f|/tmp\n");
+    site.write("held", "16400|f|8192|/tmp\n");
     refused(site.dump("shop", "dumps"), ERROR_POLICY, "another owner");
     site.write("held", "");
     refused(site.dump("shop", "dumps"), ERROR_NOT_FOUND, "no database");
+    site.write("held", &format!("16400|t|{}|/tmp\n", u64::MAX));
+    refused(site.dump("shop", "dumps"), ERROR_NO_SPACE, "a full disk");
     assert!(!site.log().iter().any(|line| line.contains("pg_dump")));
 
     fs::remove_file(site.dir.path().join("run/.s.PGSQL.5433")).unwrap();
@@ -190,52 +222,126 @@ fn a_dump_is_refused_by_name_root_program_and_owner_before_pg_dump_runs() {
 }
 
 #[test]
+fn a_cluster_of_another_version_is_refused_before_anything_else_is_asked_of_it() {
+    let site = Site::new("postgresql");
+    site.sealed();
+    for version in ["160010\n", "180000\n", "devel\n"] {
+        site.write("version", version);
+        refused(site.dump("shop", "dumps"), ERROR_UNSUPPORTED, version);
+        refused(site.import(), ERROR_UNSUPPORTED, version);
+        assert_eq!(site.log(), ["keel-panel-pg version"; 2]);
+    }
+}
+
+#[test]
 fn an_import_restores_as_nobody_next_to_the_database_and_swaps_only_afterwards() {
     let site = Site::new("postgresql");
     site.sealed();
     assert_eq!(site.import().unwrap(), json!({}));
+    let log = site.log();
+    let name = log
+        .iter()
+        .find_map(|line| line.rsplit_once("--dbname="))
+        .map(|(_, name)| name.to_owned())
+        .unwrap();
     assert_eq!(
-        site.log(),
+        log,
         [
-            "keel-panel-pg sweep".to_owned(),
+            "keel-panel-pg version".to_owned(),
             "keel-panel-pg held".to_owned(),
+            "keel-panel-pg sweep".to_owned(),
             "keel-panel-pg create".to_owned(),
             format!(
-                "nobody pg_restore --format=custom --exit-on-error --no-owner --no-privileges --role=shop_owner --host=127.0.0.1 --port=5433 --username=keel.restore.16400 {ADDRESS}keel.restore.16400"
+                "nobody pg_restore --format=custom --exit-on-error --no-owner --no-privileges --role=shop_owner --host=127.0.0.1 --port=5433 --username={name} {ADDRESS}{name}"
             ),
             "nobody grant".to_owned(),
             "keel-panel-pg swap".to_owned(),
             "keel-panel-pg sweep".to_owned(),
         ]
     );
+    let of_shop = format!("keel.restore.{}.", key("shop"));
+    assert!(name.starts_with(&of_shop), "{name}");
     let read = |name: &str| fs::read_to_string(site.dir.path().join(name)).unwrap();
     assert_eq!(read("restored"), "PGDMP");
     assert!(read("grant").contains("('shop''app', true), ('reader', false)"));
+
+    site.import().unwrap();
+    let again = site.log();
+    assert!(!again.iter().any(|line| line.contains(&name)), "{again:?}");
 }
 
 #[test]
-fn a_failed_restore_is_swept_away_and_never_swapped_in() {
+fn a_failed_restore_is_swept_away_never_swapped_in_and_never_shows_its_password() {
     let site = Site::new("postgresql");
     site.sealed();
-    site.write("broken", "");
-    let detail = refused(site.import(), ERROR_EXEC_FAILED, "a broken dump");
-    assert_eq!(detail, "pg_restore: error: no right, ***");
-    let log = site.log();
-    assert!(!log.iter().any(|line| line.contains("swap")), "{log:?}");
-    assert_eq!(log.last().map(String::as_str), Some("keel-panel-pg sweep"));
+    let long = "x".repeat(DETAIL_LIMIT - 10);
+    for told in ["pg_restore: error: no right, ", long.as_str()] {
+        site.write("broken", &format!("{told}."));
+        let detail = refused(site.import(), ERROR_EXEC_FAILED, "a broken dump");
+        assert_eq!(detail, format!("{told}.***"));
+        let log = site.log();
+        assert!(!log.iter().any(|line| line.contains("swap")), "{log:?}");
+        assert_eq!(log.last().map(String::as_str), Some("keel-panel-pg sweep"));
+    }
 }
 
 #[test]
-fn a_dump_the_agent_did_not_seal_or_the_disk_cannot_hold_twice_is_not_restored() {
+fn a_lock_another_session_keeps_is_told_as_a_busy_database() {
+    let site = Site::new("postgresql");
+    site.sealed();
+    site.write(
+        "locked",
+        "ERROR:  canceling statement due to lock timeout\n",
+    );
+    let detail = refused(site.import(), ERROR_BUSY, "a held lock");
+    assert!(detail.contains("stays as it was"), "{detail}");
+    site.write("locked", "ERROR:  permission denied\n");
+    refused(site.import(), ERROR_EXEC_FAILED, "another error");
+}
+
+#[test]
+fn an_import_is_refused_by_its_seal_its_logins_and_the_room_before_a_copy_is_made() {
     let site = Site::new("postgresql");
     refused(site.import(), ERROR_IO, "no dump");
     site.sealed();
     site.write("dumps/keel-panel-1.dump", "PGDMQ");
     refused(site.import(), ERROR_POLICY, "a changed dump");
+    site.sealed();
+    let named = |login: &str| json!([{ "login": login, "write": false }]);
+    for login in [String::new(), "a".repeat(64), "a\nb".to_owned()] {
+        refused(
+            site.import_with(SIZE, named(&login)),
+            ERROR_ARGS,
+            login.as_str(),
+        );
+    }
+    let many: Vec<Value> = (0..1001)
+        .map(|n| json!({ "login": format!("l{n}"), "write": false }))
+        .collect();
+    refused(
+        site.import_with(SIZE, json!(many)),
+        ERROR_ARGS,
+        "too many logins",
+    );
     assert_eq!(site.log().len(), 0);
     refused(
-        room(site.dir.path(), u64::MAX).map(|()| json!({})),
+        site.import_with(u64::MAX, json!([])),
         ERROR_NO_SPACE,
-        "a dump larger than the disk",
+        "a database larger than the disk",
     );
+    let log = site.log();
+    assert!(!log.iter().any(|line| line.contains("create")), "{log:?}");
+    site.import_with(SIZE, named(&"a".repeat(63))).unwrap();
+}
+
+#[test]
+fn a_turn_holds_back_its_own_database_and_no_other() {
+    let turns = Turns::default();
+    let soon = || Instant::now() + Duration::from_millis(50);
+    let shop = turns.take("shop", soon()).unwrap();
+    assert!(turns.take("shop", soon()).is_none());
+    assert!(turns.take("shop", soon()).is_none());
+    assert!(turns.take("blog", soon()).is_some());
+    drop(shop);
+    assert!(turns.take("shop", soon()).is_some());
 }

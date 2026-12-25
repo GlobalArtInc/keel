@@ -12,6 +12,7 @@ mod seal;
 mod tree;
 
 use keel::prelude::*;
+use keel::sdk::system::Texts;
 use keel_host::api::HostExecutor;
 use keel_hosting_db::api::Databases;
 use keel_hosting_mail::api::Mailboxes;
@@ -57,9 +58,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Sites>()
         .require::<dyn Databases>()
         .require::<dyn Mailboxes>()
+        .require::<dyn Texts>()
         .function(functions::list())
         .function(functions::create())
         .function(functions::restore())
+        .function(functions::preview())
         .function(functions::delete())
         .function(functions::download())
         .function(functions::sites())

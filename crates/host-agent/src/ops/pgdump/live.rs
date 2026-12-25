@@ -1,16 +1,18 @@
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::net::TcpListener;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Dump, Import, dump, import};
-use crate::ops::{Call, parse};
+use super::Cluster;
+use super::script::Staging;
+use crate::ops::{Context, execute};
 use crate::policy::Policy;
-use crate::protocol::{ERROR_EXEC_FAILED, Failure};
+use crate::protocol::{ERROR_BUSY, ERROR_EXEC_FAILED, Failure};
 use crate::stub::write_tool;
 
 const BINARIES: &str = "KEEL_TEST_POSTGRESQL_BIN";
@@ -20,7 +22,7 @@ const LEFT: &str = "SELECT count(*) FROM (SELECT datname FROM pg_database UNION 
 struct Live {
     dir: tempfile::TempDir,
     bin: PathBuf,
-    policy: Policy,
+    context: Context,
 }
 
 fn ran<S: AsRef<OsStr>>(program: &Path, args: &[S]) -> Result<String, String> {
@@ -82,55 +84,87 @@ impl Live {
             bin = bin.display()
         ))
         .unwrap();
-        Self { dir, bin, policy }
+        let uid = std::fs::metadata(dir.path()).unwrap().uid();
+        Self {
+            dir,
+            bin,
+            context: Context::new(policy, uid, PathBuf::from("/nonexistent")),
+        }
+    }
+
+    fn session(&self, user: &str, database: &str, sql: &str) -> [String; 7] {
+        let port = super::port(&self.dir.path().join("run")).unwrap();
+        [
+            "-XAtq".to_owned(),
+            "--set=ON_ERROR_STOP=1".to_owned(),
+            format!("--host={}/run", self.dir.path().display()),
+            format!("--port={port}"),
+            format!("--username={user}"),
+            format!("--dbname={database}"),
+            format!("--command={sql}"),
+        ]
     }
 
     fn sql(&self, user: &str, database: &str, sql: &str) -> Result<String, String> {
-        let port = super::port(&self.dir.path().join("run")).unwrap();
-        ran(
-            &self.bin.join("psql"),
-            &[
-                "-XAtq".to_owned(),
-                "--set=ON_ERROR_STOP=1".to_owned(),
-                format!("--host={}/run", self.dir.path().display()),
-                format!("--port={port}"),
-                format!("--username={user}"),
-                format!("--dbname={database}"),
-                format!("--command={sql}"),
-            ],
+        ran(&self.bin.join("psql"), &self.session(user, database, sql))
+    }
+
+    fn root(&self, sql: &str) -> String {
+        self.sql(ROOT, "postgres", sql).unwrap()
+    }
+
+    fn shop(&self) {
+        for sql in [
+            "CREATE ROLE shop_owner NOLOGIN",
+            "CREATE ROLE app LOGIN",
+            "CREATE ROLE reader LOGIN",
+            "CREATE DATABASE shop OWNER shop_owner TEMPLATE template0 ENCODING 'UTF8'",
+            "REVOKE ALL ON DATABASE shop FROM PUBLIC",
+            "GRANT CONNECT, TEMPORARY ON DATABASE shop TO app, reader",
+            "ALTER DATABASE shop CONNECTION LIMIT 40",
+            "GRANT shop_owner TO app WITH INHERIT TRUE, SET TRUE",
+            "ALTER ROLE app IN DATABASE shop SET role = 'shop_owner'",
+        ] {
+            self.root(sql);
+        }
+    }
+
+    fn run(&self, op: &str, args: Value) -> Result<Value, Failure> {
+        let request = serde_json::from_value(json!({
+            "id": 1,
+            "op": op,
+            "actor": { "login": "alice", "level": "user" },
+            "request_id": "req-1",
+            "product": "panel",
+            "args": args,
+        }))
+        .unwrap();
+        execute(&self.context, &request)
+    }
+
+    fn dump(&self) -> u64 {
+        self.run(
+            "host.postgres.dump",
+            json!({
+                "database": "shop",
+                "dest": { "root": "dumps", "name": "keel-panel-1.dump" },
+            }),
         )
+        .unwrap()["size"]
+            .as_u64()
+            .unwrap()
     }
 
-    fn call<T>(&self, run: impl FnOnce(&Call<'_>) -> T) -> T {
-        let compiled = BTreeMap::new();
-        run(&Call {
-            policy: &self.policy,
-            admitted: std::fs::metadata(self.dir.path()).unwrap().uid(),
-            templates: Path::new("/nonexistent"),
-            compiled: &compiled,
-            product: self.policy.product("panel").unwrap(),
-            naming: self.policy.naming("panel").unwrap(),
-            product_id: "panel",
-        })
-    }
-
-    fn dump(&self) {
-        let args: Dump = parse(&json!({
-            "database": "shop",
-            "dest": { "root": "dumps", "name": "keel-panel-1.dump" },
-        }))
-        .unwrap();
-        self.call(|call| dump(call, args)).unwrap();
-    }
-
-    fn import(&self) -> Result<Value, Failure> {
-        let args: Import = parse(&json!({
-            "database": "shop",
-            "source": { "root": "dumps", "name": "keel-panel-1.dump" },
-            "access": [{ "login": "app", "write": true }, { "login": "reader", "write": false }],
-        }))
-        .unwrap();
-        self.call(|call| import(call, args))
+    fn import(&self, size: u64) -> Result<Value, Failure> {
+        self.run(
+            "host.postgres.import",
+            json!({
+                "database": "shop",
+                "source": { "root": "dumps", "name": "keel-panel-1.dump" },
+                "size": size,
+                "access": [{ "login": "app", "write": true }, { "login": "reader", "write": false }],
+            }),
+        )
     }
 }
 
@@ -150,26 +184,15 @@ impl Drop for Live {
 #[ignore = "needs the PostgreSQL 17 binaries in KEEL_TEST_POSTGRESQL_BIN"]
 fn a_live_cluster_gets_the_dumped_state_back_and_gives_a_dump_no_superuser() {
     let live = Live::start();
-    for sql in [
-        "CREATE ROLE shop_owner NOLOGIN",
-        "CREATE ROLE app LOGIN",
-        "CREATE ROLE reader LOGIN",
-        "CREATE DATABASE shop OWNER shop_owner TEMPLATE template0 ENCODING 'UTF8'",
-        "REVOKE ALL ON DATABASE shop FROM PUBLIC",
-        "GRANT CONNECT, TEMPORARY ON DATABASE shop TO app, reader",
-        "ALTER DATABASE shop CONNECTION LIMIT 40",
-        "GRANT shop_owner TO app WITH INHERIT TRUE, SET TRUE",
-        "ALTER ROLE app IN DATABASE shop SET role = 'shop_owner'",
-    ] {
-        live.sql(ROOT, "postgres", sql).unwrap();
-    }
+    live.shop();
     let app = |sql: &str| live.sql("app", "shop", sql);
     let reader = |sql: &str| live.sql("reader", "shop", sql);
     app("CREATE TABLE goods (id int PRIMARY KEY); INSERT INTO goods VALUES (1), (2); CREATE SCHEMA crm; CREATE TABLE crm.leads (id int); CREATE EXTENSION pg_trgm").unwrap();
-    live.dump();
+    let size = live.dump();
+    assert!(size > 1024 * 1024, "{size}");
 
     app("CREATE TABLE later (id int REFERENCES goods); DELETE FROM goods").unwrap();
-    live.import().unwrap();
+    live.import(size).unwrap();
     assert_eq!(app("SELECT count(*) FROM goods").unwrap(), "2");
     assert_eq!(app("SELECT to_regclass('later') IS NULL").unwrap(), "t");
     assert_eq!(app("SELECT current_user").unwrap(), "shop_owner");
@@ -184,7 +207,7 @@ fn a_live_cluster_gets_the_dumped_state_back_and_gives_a_dump_no_superuser() {
     app("CREATE TABLE fresh (id int)").unwrap();
     reader("SELECT * FROM goods, crm.leads, fresh").unwrap();
     assert!(reader("INSERT INTO goods VALUES (3)").is_err());
-    assert_eq!(live.sql(ROOT, "postgres", LEFT).unwrap(), "0");
+    assert_eq!(live.root(LEFT), "0");
 
     live.sql(
         ROOT,
@@ -194,7 +217,7 @@ fn a_live_cluster_gets_the_dumped_state_back_and_gives_a_dump_no_superuser() {
     .unwrap();
     live.dump();
     app("INSERT INTO goods VALUES (3)").unwrap();
-    let failure = live.import().unwrap_err();
+    let failure = live.import(size).unwrap_err();
     assert_eq!(failure.key, ERROR_EXEC_FAILED, "{}", failure.detail);
     assert!(
         failure.detail.contains("permission denied"),
@@ -202,5 +225,128 @@ fn a_live_cluster_gets_the_dumped_state_back_and_gives_a_dump_no_superuser() {
         failure.detail
     );
     assert_eq!(app("SELECT count(*) FROM goods").unwrap(), "3");
-    assert_eq!(live.sql(ROOT, "postgres", LEFT).unwrap(), "0");
+    assert_eq!(live.root(LEFT), "0");
+}
+
+#[test]
+#[ignore = "needs the PostgreSQL 17 binaries in KEEL_TEST_POSTGRESQL_BIN"]
+fn a_live_cluster_keeps_a_neighbour_out_of_a_restore_and_disarms_a_role_it_holds_on_to() {
+    let live = Live::start();
+    live.shop();
+    for sql in [
+        "CREATE ROLE neighbour LOGIN",
+        "CREATE DATABASE other OWNER neighbour",
+    ] {
+        live.root(sql);
+    }
+    live.sql("app", "shop", "CREATE TABLE goods (id int)")
+        .unwrap();
+    live.sql("neighbour", "other", "CREATE TABLE bait (id int)")
+        .unwrap();
+    let size = live.dump();
+
+    let cluster = Cluster::open(&live.context.policy).unwrap();
+    let held = cluster.held("shop").unwrap();
+    let staging = Staging::new("shop", held.oid, "0011223344556677", "secret".to_owned());
+    let keeper = |script: &str| {
+        cluster
+            .keeper(script, None, cluster.left().unwrap())
+            .unwrap()
+    };
+    let name = staging.name();
+    let script = staging.create();
+    let (made, opened) = script.split_once("BEGIN;").unwrap();
+    keeper(made);
+    let early = live.sql("neighbour", name, "SELECT 1").unwrap_err();
+    assert!(
+        early.contains("not currently accepting connections"),
+        "{early}"
+    );
+    keeper(&format!("BEGIN;{opened}"));
+    let late = live.sql("neighbour", name, "SELECT 1").unwrap_err();
+    assert!(late.contains("permission denied for database"), "{late}");
+
+    live.sql(
+        "neighbour",
+        "other",
+        &format!("GRANT SELECT ON bait TO \"{name}\""),
+    )
+    .unwrap();
+    live.sql(name, name, "ALTER ROLE CURRENT_USER PASSWORD 'known'")
+        .unwrap();
+    let stale = Staging::new(
+        "shop",
+        held.oid + 1,
+        "0011223344556677",
+        "secret".to_owned(),
+    );
+    let mistaken = cluster
+        .keeper(&stale.swap(), None, cluster.left().unwrap())
+        .unwrap_err();
+    assert!(
+        mistaken.detail.contains("another one than when"),
+        "{}",
+        mistaken.detail
+    );
+    keeper(&staging.swap());
+    cluster.sweep("shop");
+    assert_eq!(
+        live.root("SELECT datname FROM pg_database WHERE datname LIKE 'keel.%'"),
+        ""
+    );
+    assert_eq!(
+        live.root(&format!("SELECT rolcanlogin, rolpassword IS NULL, (SELECT count(*) FROM pg_auth_members m WHERE m.member = r.oid) FROM pg_authid r WHERE rolname = '{name}'")),
+        "f|t|0"
+    );
+    let signed = live.sql(name, "postgres", "SELECT 1").unwrap_err();
+    assert!(signed.contains("not permitted to log in"), "{signed}");
+
+    live.import(size).unwrap();
+    assert_eq!(live.root(LEFT), "1");
+    live.sql("app", "shop", "SELECT * FROM goods").unwrap();
+    live.sql(
+        "neighbour",
+        "other",
+        &format!("REVOKE SELECT ON bait FROM \"{name}\""),
+    )
+    .unwrap();
+    live.dump();
+    assert_eq!(live.root(LEFT), "0");
+}
+
+#[test]
+#[ignore = "needs the PostgreSQL 17 binaries in KEEL_TEST_POSTGRESQL_BIN"]
+fn a_live_cluster_gives_up_on_a_database_another_session_keeps_locked() {
+    let live = Live::start();
+    live.shop();
+    live.sql("app", "shop", "CREATE TABLE goods (id int)")
+        .unwrap();
+    let size = live.dump();
+    live.sql("app", "shop", "INSERT INTO goods VALUES (1)")
+        .unwrap();
+    let mut holder = Command::new(live.bin.join("psql"))
+        .args(live.session(
+            "app",
+            "postgres",
+            "BEGIN; COMMENT ON DATABASE shop IS 'held'; SELECT pg_sleep(600)",
+        ))
+        .spawn()
+        .unwrap();
+    let patience = Instant::now() + Duration::from_secs(20);
+    while live.root("SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep'") != "1" {
+        assert!(Instant::now() < patience, "the lock was not taken");
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    let outcome = live.import(size);
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+    let failure = outcome.unwrap_err();
+    assert_eq!(failure.key, ERROR_BUSY, "{}", failure.detail);
+    assert_eq!(
+        live.sql("app", "shop", "SELECT count(*) FROM goods")
+            .unwrap(),
+        "1"
+    );
+    assert_eq!(live.root(LEFT), "0");
 }

@@ -911,7 +911,7 @@ fn postgres_dumps_and_imports_are_closed_where_the_policy_does_not_allow_the_pro
         ),
         (
             "host.postgres.import",
-            json!({ "database": "shop", "source": dump, "access": [] }),
+            json!({ "database": "shop", "source": dump, "size": 1, "access": [] }),
         ),
     ] {
         let detail = refused(&site.call(op, "demo", args), "host.error.policy");

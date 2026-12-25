@@ -1,23 +1,30 @@
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::time::Duration;
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use nix::fcntl::OFlag;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use self::script::{HELD, SWEEP, Staging};
-use super::{Call, Dest, exec, seal};
+use self::script::{HELD, Staging, VERSION};
+use super::{Call, Dest, exec, parse, seal};
 use crate::policy::Policy;
 use crate::process::{self, Input};
-use crate::protocol::{ERROR_NO_SPACE, ERROR_NOT_FOUND, ERROR_UNAVAILABLE, Failure};
+use crate::protocol::{
+    ERROR_BUSY, ERROR_EXEC_FAILED, ERROR_NO_SPACE, ERROR_NOT_FOUND, ERROR_TIMEOUT,
+    ERROR_UNAVAILABLE, ERROR_UNSUPPORTED, Failure, Request,
+};
 use crate::software;
 
 mod script;
 
+const OP_DUMP: &str = "host.postgres.dump";
+const OP_IMPORT: &str = "host.postgres.import";
 const PROGRAM: &str = "postgresql";
 const LIMIT: &str = "mariadb-dump";
 const DUMPS_ROOT: &str = "dumps";
@@ -50,9 +57,10 @@ const RESTORE_FLAGS: [&str; 4] = [
     "--no-owner",
     "--no-privileges",
 ];
-const SESSION: &str =
-    "-c role=none -c search_path=pg_catalog -c local_preload_libraries= -c statement_timeout=0";
-const KEEPER_SESSION: &str = "-c role=none -c search_path=pg_catalog -c local_preload_libraries= -c statement_timeout=0 -c lock_timeout=0 -c log_statement=none -c log_min_error_statement=panic -c log_min_duration_statement=-1";
+const SESSION: &str = "-c role=none -c search_path=pg_catalog -c local_preload_libraries= -c standard_conforming_strings=on -c statement_timeout=0";
+const KEEPER_SESSION: &str = "-c role=none -c search_path=pg_catalog -c local_preload_libraries= -c standard_conforming_strings=on -c statement_timeout=0 -c lock_timeout=60s -c lc_messages=C -c log_statement=none -c log_min_error_statement=panic -c log_min_duration_statement=-1";
+const LOCK_PASSED: &str = "canceling statement due to lock timeout";
+const PASSWORD: &str = "PGPASSWORD";
 const SOCKET: &str = ".s.PGSQL.";
 const LOOPBACK: &str = "127.0.0.1";
 const MAINTENANCE: &str = "postgres";
@@ -63,22 +71,39 @@ const LOGIN_LIMIT: usize = 63;
 const ACCESS_LIMIT: usize = 1000;
 const RANDOM: &str = "/dev/urandom";
 const SECRET_BYTES: usize = 32;
+const MARK_BYTES: usize = 8;
 const REDACTED: &str = "***";
 const DETAIL_LIMIT: usize = 2000;
-const ROOM: u64 = 2;
+const RESERVE: u64 = 1024 * 1024 * 1024;
+const MAJOR: u32 = 17;
+const MAJOR_DIVISOR: u32 = 10_000;
+const SWAP_LIMIT: Duration = Duration::from_secs(10 * 60);
+const SWEEP_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Default)]
+pub(super) struct Turns {
+    taken: Mutex<BTreeSet<String>>,
+    freed: Condvar,
+}
+
+struct Turn<'t> {
+    turns: &'t Turns,
+    database: &'t str,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Dump {
+struct Dump {
     database: String,
     dest: Dest,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Import {
+struct Import {
     database: String,
     source: Dest,
+    size: u64,
     #[serde(default)]
     access: Vec<Access>,
 }
@@ -92,6 +117,7 @@ struct Access {
 
 struct Held {
     oid: u32,
+    size: u64,
     data: PathBuf,
 }
 
@@ -99,19 +125,52 @@ struct Cluster<'p> {
     policy: &'p Policy,
     port: u16,
     limit: Duration,
+    deadline: Instant,
 }
 
-pub(super) fn dump(call: &Call<'_>, args: Dump) -> Result<Value, Failure> {
+struct Errand<'a> {
+    identity: [&'a str; 3],
+    program: &'a str,
+    args: Vec<String>,
+    env: &'a [(&'a str, &'a str)],
+    input: Input,
+    out: Option<File>,
+    secret: Option<&'a str>,
+    limit: Duration,
+}
+
+pub(super) fn execute(
+    call: &Call<'_>,
+    turns: &Turns,
+    request: &Request,
+) -> Option<Result<Value, Failure>> {
+    let args = &request.args;
+    match request.op.as_str() {
+        OP_DUMP => Some(parse(args).and_then(|args| dump(call, turns, args))),
+        OP_IMPORT => Some(parse(args).and_then(|args| import(call, turns, args))),
+        _ => None,
+    }
+}
+
+fn dump(call: &Call<'_>, turns: &Turns, args: Dump) -> Result<Value, Failure> {
     let cluster = Cluster::open(call.policy)?;
     let database = database_name(&args.database)?;
     dumps_root(&args.dest)?;
-    cluster.sweep();
-    cluster.held(database)?;
+    let target = call.resolve(&args.dest)?;
+    let _turn = cluster.turn(turns, database)?;
+    cluster.supported()?;
+    let held = cluster.held(database)?;
+    cluster.sweep(database);
+    room(
+        target.parent().unwrap_or(&target),
+        held.size.saturating_add(RESERVE),
+        "the dump of the database",
+    )?;
     let bytes = exec::capture_with(call, &args.dest, true, |file| cluster.dump(database, file))?;
-    Ok(json!({ "bytes": bytes }))
+    Ok(json!({ "bytes": bytes, "size": held.size }))
 }
 
-pub(super) fn import(call: &Call<'_>, args: Import) -> Result<Value, Failure> {
+fn import(call: &Call<'_>, turns: &Turns, args: Import) -> Result<Value, Failure> {
     let cluster = Cluster::open(call.policy)?;
     let database = database_name(&args.database)?;
     logins(&args.access)?;
@@ -123,32 +182,117 @@ pub(super) fn import(call: &Call<'_>, args: Import) -> Result<Value, Failure> {
         .open(&path)
         .map_err(|error| Failure::io(path.display(), &error))?;
     seal::verify(&path, &mut file)?;
-    let size = file
-        .metadata()
-        .map_err(|error| Failure::io(path.display(), &error))?
-        .len();
-    cluster.sweep();
+    let _turn = cluster.turn(turns, database)?;
+    cluster.supported()?;
     let held = cluster.held(database)?;
-    room(&held.data, size)?;
-    let staging = Staging::new(database, held.oid, secret()?);
+    cluster.sweep(database);
+    room(
+        &held.data,
+        args.size
+            .saturating_add(args.size / 2)
+            .saturating_add(RESERVE),
+        "the database, restored next to the one in use,",
+    )?;
+    let staging = Staging::new(
+        database,
+        held.oid,
+        &random::<MARK_BYTES>()?,
+        random::<SECRET_BYTES>()?,
+    );
     let restored = cluster.restore(&staging, file, &args.access);
-    cluster.sweep();
-    restored.map_err(|failure| conceal(failure, staging.secret()))?;
+    cluster.sweep(database);
+    restored?;
     Ok(json!({}))
+}
+
+impl Turns {
+    fn take<'t>(&'t self, database: &'t str, deadline: Instant) -> Option<Turn<'t>> {
+        let taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut taken, _) = self
+            .freed
+            .wait_timeout_while(
+                taken,
+                deadline.saturating_duration_since(Instant::now()),
+                |taken| taken.contains(database),
+            )
+            .unwrap_or_else(PoisonError::into_inner);
+        taken.insert(database.to_owned()).then(|| Turn {
+            turns: self,
+            database,
+        })
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.turns
+            .taken
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(self.database);
+        self.turns.freed.notify_all();
+    }
 }
 
 impl<'p> Cluster<'p> {
     fn open(policy: &'p Policy) -> Result<Self, Failure> {
         software::permitted(policy, PROGRAM)?;
+        let limit = policy.timeout(LIMIT);
         Ok(Self {
             policy,
             port: port(&policy.tools().postgresql_socket)?,
-            limit: policy.timeout(LIMIT),
+            limit,
+            deadline: Instant::now() + limit,
         })
     }
 
+    fn turn<'t>(&self, turns: &'t Turns, database: &'t str) -> Result<Turn<'t>, Failure> {
+        turns.take(database, self.deadline).ok_or_else(|| {
+            Failure::new(
+                ERROR_BUSY,
+                format!(
+                    "another dump or restore of the PostgreSQL database {database} did not end within {} s",
+                    self.limit.as_secs()
+                ),
+            )
+        })
+    }
+
+    fn left(&self) -> Result<Duration, Failure> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Failure::new(
+                ERROR_TIMEOUT,
+                format!(
+                    "the operation did not finish within {} s",
+                    self.limit.as_secs()
+                ),
+            ));
+        }
+        Ok(left)
+    }
+
+    fn supported(&self) -> Result<(), Failure> {
+        let answer = self.keeper(VERSION, None, self.left()?)?;
+        let version = answer.trim();
+        let major = version.parse::<u32>().ok().map(|n| n / MAJOR_DIVISOR);
+        if major == Some(MAJOR) {
+            return Ok(());
+        }
+        Err(Failure::new(
+            ERROR_UNSUPPORTED,
+            format!(
+                "the agent dumps and restores databases of PostgreSQL {MAJOR} only, and the cluster of the accounts reports the version number {version:?}"
+            ),
+        ))
+    }
+
     fn held(&self, database: &str) -> Result<Held, Failure> {
-        let answer = self.keeper(&format!("{HELD}{};\n", script::literal(database)))?;
+        let answer = self.keeper(
+            &format!("{HELD}{};\n", script::literal(database)),
+            None,
+            self.left()?,
+        )?;
         let row = answer.trim_end_matches('\n');
         if row.is_empty() {
             return Err(Failure::new(
@@ -156,10 +300,11 @@ impl<'p> Cluster<'p> {
                 format!("there is no PostgreSQL database {database}"),
             ));
         }
-        let mut fields = row.splitn(3, '|');
-        let (Some(oid), Some(own), Some(data)) = (
+        let mut fields = row.splitn(4, '|');
+        let (Some(oid), Some(own), Some(size), Some(data)) = (
             fields.next().and_then(|oid| oid.parse().ok()),
             fields.next(),
+            fields.next().and_then(|size| size.parse().ok()),
             fields.next(),
         ) else {
             return Err(Failure::new(
@@ -176,6 +321,7 @@ impl<'p> Cluster<'p> {
         }
         Ok(Held {
             oid,
+            size,
             data: PathBuf::from(data),
         })
     }
@@ -183,19 +329,21 @@ impl<'p> Cluster<'p> {
     fn dump(&self, database: &str, file: File) -> Result<(), Failure> {
         let mut args = owned(&DUMP_FLAGS);
         args.extend(self.address(&self.socket(), KEEPER, database));
-        self.client(
-            &AS_KEEPER,
-            PG_DUMP,
+        self.run(Errand {
+            identity: AS_KEEPER,
+            program: PG_DUMP,
             args,
-            &[("PGOPTIONS", SESSION)],
-            Input::Bytes(Vec::new()),
-            Some(file),
-        )
+            env: &[("PGOPTIONS", SESSION)],
+            input: Input::Bytes(Vec::new()),
+            out: Some(file),
+            secret: None,
+            limit: self.left()?,
+        })
         .map(drop)
     }
 
     fn restore(&self, staging: &Staging, file: File, access: &[Access]) -> Result<(), Failure> {
-        self.keeper(&staging.create())?;
+        self.keeper(&staging.create(), Some(staging.secret()), self.left()?)?;
         let mut args = owned(&RESTORE_FLAGS);
         args.push(format!("--role={}", staging.owner()));
         self.stranger(staging, PG_RESTORE, args, Input::File(file))?;
@@ -211,31 +359,57 @@ impl<'p> Cluster<'p> {
                 Input::Bytes(staging.grant(&logins).into_bytes()),
             )?;
         }
-        self.keeper(&staging.swap()).map(drop)
+        self.left()?;
+        self.keeper(&staging.swap(), None, SWAP_LIMIT).map(drop)
     }
 
-    fn sweep(&self) {
-        if let Err(failure) = self.keeper(SWEEP) {
+    fn sweep(&self, database: &str) {
+        let left = match self.psql(&script::sweep(&script::key(database)), None, SWEEP_LIMIT) {
+            Ok(output) => cut(String::from_utf8_lossy(&output.stderr).trim()).to_owned(),
+            Err(failure) => failure.detail,
+        };
+        if !left.is_empty() {
             tracing::warn!(
-                key = %failure.key,
-                detail = %failure.detail,
-                "the working copies of a PostgreSQL restore stay behind; the next dump or import removes them"
+                database,
+                detail = %left,
+                "something of a PostgreSQL restore stays behind; the next dump or restore of the database tries to remove it again"
             );
         }
     }
 
-    fn keeper(&self, script: &str) -> Result<String, Failure> {
+    fn keeper(
+        &self,
+        script: &str,
+        secret: Option<&str>,
+        limit: Duration,
+    ) -> Result<String, Failure> {
+        match self.psql(script, secret, limit) {
+            Ok(output) => Ok(process::stdout(&output)),
+            Err(failure)
+                if failure.key == ERROR_EXEC_FAILED && failure.detail.contains(LOCK_PASSED) =>
+            {
+                Err(Failure::new(
+                    ERROR_BUSY,
+                    "another session keeps the PostgreSQL database locked for longer than 60 s, so the database stays as it was; repeat the restore when that session has ended",
+                ))
+            }
+            Err(failure) => Err(failure),
+        }
+    }
+
+    fn psql(&self, script: &str, secret: Option<&str>, limit: Duration) -> Result<Output, Failure> {
         let mut args = owned(&PSQL_FLAGS);
         args.extend(self.address(&self.socket(), KEEPER, MAINTENANCE));
-        self.client(
-            &AS_KEEPER,
-            PSQL,
+        self.run(Errand {
+            identity: AS_KEEPER,
+            program: PSQL,
             args,
-            &[("PGOPTIONS", KEEPER_SESSION), ("PGCLIENTENCODING", "UTF8")],
-            Input::Bytes(script.as_bytes().to_vec()),
-            None,
-        )
-        .map(|output| process::stdout(&output))
+            env: &[("PGOPTIONS", KEEPER_SESSION), ("PGCLIENTENCODING", "UTF8")],
+            input: Input::Bytes(script.as_bytes().to_vec()),
+            out: None,
+            secret,
+            limit,
+        })
     }
 
     fn stranger(
@@ -246,41 +420,45 @@ impl<'p> Cluster<'p> {
         input: Input,
     ) -> Result<(), Failure> {
         args.extend(self.address(LOOPBACK, staging.name(), staging.name()));
-        self.client(
-            &AS_NOBODY,
+        self.run(Errand {
+            identity: AS_NOBODY,
             program,
             args,
-            &[
+            env: &[
                 ("PGOPTIONS", SESSION),
-                ("PGPASSWORD", staging.secret()),
+                (PASSWORD, staging.secret()),
                 ("PGREQUIREAUTH", "scram-sha-256"),
                 ("PGSSLMODE", "disable"),
                 ("PGGSSENCMODE", "disable"),
             ],
             input,
-            None,
-        )
+            out: None,
+            secret: Some(staging.secret()),
+            limit: self.left()?,
+        })
         .map(drop)
     }
 
-    fn client(
-        &self,
-        identity: &[&str],
-        program: &str,
-        args: Vec<String>,
-        env: &[(&str, &str)],
-        input: Input,
-        out: Option<File>,
-    ) -> Result<Output, Failure> {
+    fn run(&self, errand: Errand<'_>) -> Result<Output, Failure> {
+        let Errand {
+            identity,
+            program,
+            args,
+            env,
+            input,
+            out,
+            secret,
+            limit,
+        } = errand;
         let tools = self.policy.tools();
-        let mut argv = owned(identity);
+        let mut argv = owned(&identity);
         argv.extend(owned(&["--no-new-privs", "--"]));
         argv.push(tools.postgresql_bin.join(program).display().to_string());
         argv.extend(args);
-        process::piped(&tools.setpriv, &argv, env, input, out, self.limit)
+        process::piped(&tools.setpriv, &argv, env, input, out, limit)
             .map_err(|failure| Failure::new(&failure.key, format!("{program}: {}", failure.detail)))
             .and_then(|output| process::checked(Path::new(program), output))
-            .map_err(short)
+            .map_err(|failure| told(&failure, secret))
     }
 
     fn socket(&self) -> String {
@@ -334,29 +512,28 @@ fn port(socket: &Path) -> Result<u16, Failure> {
     }
 }
 
-fn room(data: &Path, dump: u64) -> Result<(), Failure> {
-    let vfs = rustix::fs::statvfs(data)
-        .map_err(|error| Failure::io(data.display(), &io::Error::from(error)))?;
+fn room(volume: &Path, needed: u64, what: &str) -> Result<(), Failure> {
+    let vfs = rustix::fs::statvfs(volume)
+        .map_err(|error| Failure::io(volume.display(), &io::Error::from(error)))?;
     let free = vfs.f_bavail.saturating_mul(vfs.f_frsize);
-    let needed = dump.saturating_mul(ROOM);
     if free < needed {
         return Err(Failure::new(
             ERROR_NO_SPACE,
             format!(
-                "the database is restored next to the one in use, which needs {needed} bytes in {}, and {free} are free",
-                data.display()
+                "{what} needs {needed} bytes in {}, and {free} are free",
+                volume.display()
             ),
         ));
     }
     Ok(())
 }
 
-fn secret() -> Result<String, Failure> {
-    let mut random = [0_u8; SECRET_BYTES];
+fn random<const BYTES: usize>() -> Result<String, Failure> {
+    let mut random = [0_u8; BYTES];
     File::open(RANDOM)
         .and_then(|mut source| source.read_exact(&mut random))
         .map_err(|error| Failure::io(RANDOM, &error))?;
-    Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(script::hex(&random))
 }
 
 fn dumps_root(dest: &Dest) -> Result<(), Failure> {
@@ -407,15 +584,19 @@ fn owned(flags: &[&str]) -> Vec<String> {
     flags.iter().map(|flag| (*flag).to_owned()).collect()
 }
 
-fn short(failure: Failure) -> Failure {
-    match failure.detail.char_indices().nth(DETAIL_LIMIT) {
-        Some((end, _)) => Failure::new(&failure.key, &failure.detail[..end]),
-        None => failure,
-    }
+fn told(failure: &Failure, secret: Option<&str>) -> Failure {
+    let detail = match secret {
+        Some(secret) => failure.detail.replace(secret, REDACTED),
+        None => failure.detail.clone(),
+    };
+    Failure::new(&failure.key, cut(&detail))
 }
 
-fn conceal(failure: Failure, secret: &str) -> Failure {
-    Failure::new(&failure.key, failure.detail.replace(secret, REDACTED))
+fn cut(detail: &str) -> &str {
+    match detail.char_indices().nth(DETAIL_LIMIT) {
+        Some((end, _)) => &detail[..end],
+        None => detail,
+    }
 }
 
 #[cfg(test)]

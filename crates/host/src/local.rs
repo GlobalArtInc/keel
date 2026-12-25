@@ -3,6 +3,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use keel_sdk::prelude::*;
 use keel_sdk::system::{PluginLauncher, PluginProcess};
@@ -22,6 +23,11 @@ const PLUGINS: &str = "plugin";
 const OP_PLUGIN_ACCOUNT: &str = "host.plugin.account";
 const OP_PLUGIN_SPAWN: &str = "host.plugin.spawn";
 const OP_PLUGIN_STOP: &str = "host.plugin.stop";
+const OP_POSTGRES_DUMP: &str = "host.postgres.dump";
+const OP_POSTGRES_IMPORT: &str = "host.postgres.import";
+const OP_MARIADB: &str = "mariadb.exec";
+const DATABASE_COPIES: [&str; 2] = ["dump", "import"];
+const DATABASE_COPY_WAIT: Duration = Duration::from_secs(25 * 60 * 60);
 
 #[derive(Default)]
 pub(crate) struct Local {
@@ -52,12 +58,14 @@ impl Local {
 impl HostExecutor for Local {
     async fn execute(&self, origin: &Origin, op: &str, args: Value) -> Result<Value> {
         let target = self.target()?;
+        let wait = wait_of(target, op, &args);
         let id = self.next_id();
         let line = frame::request(id, origin, op, args)?;
         let answer = settled(
             target,
             op,
-            tokio::time::timeout(target.timeout, exchange(&target.socket, &line)).await,
+            wait,
+            tokio::time::timeout(wait, exchange(&target.socket, &line)).await,
         )?;
         frame::answer(id, &answer)
     }
@@ -87,6 +95,7 @@ impl PluginLauncher for Local {
         let (answer, handed) = settled(
             target,
             OP_PLUGIN_SPAWN,
+            target.timeout,
             tokio::time::timeout(target.timeout, handing(&target.socket, &line)).await,
         )?;
         let data = frame::answer(id, &answer)?;
@@ -122,9 +131,26 @@ impl PluginLauncher for Local {
     }
 }
 
+fn wait_of(target: &Target, op: &str, args: &Value) -> Duration {
+    let copies = match op {
+        OP_POSTGRES_DUMP | OP_POSTGRES_IMPORT => true,
+        OP_MARIADB => args
+            .get("statement")
+            .and_then(Value::as_str)
+            .is_some_and(|statement| DATABASE_COPIES.contains(&statement)),
+        _ => false,
+    };
+    if copies {
+        DATABASE_COPY_WAIT
+    } else {
+        target.timeout
+    }
+}
+
 fn settled<T>(
     target: &Target,
     op: &str,
+    wait: Duration,
     outcome: std::result::Result<io::Result<T>, Elapsed>,
 ) -> Result<T> {
     match outcome {
@@ -138,7 +164,7 @@ fn settled<T>(
             format!(
                 "{op} got no answer from {} within {}s",
                 target.socket.display(),
-                target.timeout.as_secs()
+                wait.as_secs()
             ),
         )),
     }
@@ -278,7 +304,6 @@ mod tests {
     use std::io::{BufRead, IoSlice, Write};
     use std::os::unix::net::{UnixListener as StdListener, UnixStream as StdStream};
     use std::thread::JoinHandle;
-    use std::time::Duration;
 
     use keel_sdk::serde_json;
     use keel_sdk::types::ErrorCode;
@@ -322,6 +347,27 @@ mod tests {
         Target {
             socket: socket.to_owned(),
             timeout: Duration::from_secs(seconds),
+        }
+    }
+
+    #[test]
+    fn a_copy_of_a_database_outwaits_every_limit_of_the_agent_and_the_rest_waits_as_configured() {
+        let target = target(Path::new("/nonexistent"), 60);
+        let wait = |op: &str, args: Value| wait_of(&target, op, &args).as_secs();
+        for (op, args) in [
+            ("host.postgres.dump", json!({ "database": "shop" })),
+            ("host.postgres.import", json!({ "database": "shop" })),
+            ("mariadb.exec", json!({ "statement": "dump" })),
+            ("mariadb.exec", json!({ "statement": "import" })),
+        ] {
+            assert!(wait(op, args) > 24 * 60 * 60, "{op}");
+        }
+        for (op, args) in [
+            ("mariadb.exec", json!({ "statement": "grant" })),
+            ("mariadb.exec", Value::Null),
+            ("host.fs.remove", json!({ "statement": "dump" })),
+        ] {
+            assert_eq!(wait(op, args), 60, "{op}");
         }
     }
 

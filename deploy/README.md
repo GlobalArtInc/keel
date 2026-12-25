@@ -273,12 +273,14 @@ ships:
 | `certbot` | 600 | `host.exec` of the entry `certbot` |
 | `keel` | 600 | `host.home.*`, the helper that lists, reads and writes a hosting user's files for the file manager |
 | `mariadb` | 3600 | the statements and the `import` of `mariadb.exec` |
-| `mariadb-dump` | 3600 | the `dump` statement of `mariadb.exec`; every process of `host.postgres.dump` and `host.postgres.import` |
+| `mariadb-dump` | 3600 | the `dump` statement of `mariadb.exec`; the whole of `host.postgres.dump` and `host.postgres.import` |
 | `mail.archive` | 3600 | `host.exec` of the entry `mail.archive`, the archive of the maildirs |
 | every other tool, check and entry | 120 | `default_seconds` |
 
 The kernel's own `host.timeout_seconds` (60 by default, at most 3600) also bounds how long a
-caller waits for an answer, whatever the limit of a tool in this table.
+caller waits for an answer, whatever the limit of a tool in this table. The dumps and imports of
+databases are the exception: the caller waits until the agent answers, so `mariadb` and
+`mariadb-dump` are the limits to raise for them.
 
 A tool whose output, stdout and stderr together, exceeds 16 MiB, the frame limit of the client, is
 killed and answers `host.error.io`. A tool that exits while a descendant still holds its output
@@ -757,11 +759,11 @@ the directories every loaded module contributes through `BackupSource`. A source
 configuration of its module from the context it runs in. The command runs the attach hooks of
 the modules, never their start hooks, so the archive is written with the service running or
 stopped. The sources of the panel product reach the agent socket the same way, without any
-module starting. The kernel's `host.timeout_seconds` (60 by default) also bounds the database
-dump and the mail archive of a CLI backup, so a large database or mailbox needs it raised in the
-`host` section of `config.yaml`. A CLI backup must not run at the same time as a backup of the
-running service. `secret.key` is included only with `--with-secret-key`, sealed under a passphrase read from
-`KEEL_BACKUP_PASSPHRASE` or asked for on the terminal; API tokens and sessions are stored as
+module starting. The kernel's `host.timeout_seconds` (60 by default) also bounds the mail archive
+of a CLI backup, so a large mailbox needs it raised in the `host` section of `config.yaml`; the dump
+of a database is bounded by the limit `mariadb-dump` of `agent.yaml` alone. A CLI backup must not
+run at the same time as a backup of the running service. `secret.key` is included only with
+`--with-secret-key`, sealed under a passphrase read from `KEEL_BACKUP_PASSPHRASE` or asked for on the terminal; API tokens and sessions are stored as
 hashes, so an archive without the key holds nothing that opens a session, and only `Secret`
 values (the second factor's seed, channel passwords) need it. `keel backup inspect <archive>`
 prints the manifest. The same backup runs from the screen "Backups" of the system group or with

@@ -144,15 +144,19 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   to the bundle that loaded it. `Local` opens one connection per request, which survives a
   restart of the privileged unit without reconnect logic, reads one answer line of at most
   16 MiB and checks its id. The client timeout is `timeout_seconds` of the section, 60 by
-  default. An agent error surfaces in the call envelope as its key with the detail as the
-  parameter `detail`, and the code follows the key: `host.error.policy` is `forbidden`, `args`,
+  default. The copies of databases, `host.postgres.dump`, `host.postgres.import` and the statements
+  `dump` and `import` of `mariadb.exec`, are waited for 25 hours instead, longer than any limit
+  `agent.yaml` accepts: the agent ends them at its own limit and answers, and a client that gave up
+  earlier would report a failure of a copy that still runs. An agent that stops closes the connection,
+  which ends the wait at once. An agent error surfaces in the call envelope as its key with the
+  detail as the parameter `detail`, and the code follows the key: `host.error.policy` is `forbidden`, `args`,
   `render_failed` and `validate_failed` are `validation`, `not_found` is `not_found`,
   `unavailable` is `unavailable`, and any other key, a product operation's own included, is
   `internal`. The client adds `host.error.unreachable` (the socket is missing, refuses, or closes
   without an answer, which is how the agent turns away a peer it does not admit) and
   `host.error.timeout`, both `unavailable`; the agent answers `host.error.timeout` itself when a
-  process it runs outlasts its limit of the `timeouts` section, so a limit above the client
-  timeout is never reached by a caller that waits for the answer.
+  process it runs outlasts its limit of the `timeouts` section, so outside the copies of databases a
+  limit above the client timeout is never reached by a caller that waits for the answer.
 - the `host` module, `keel_host::MODULE` — an ordinary `ModuleDef` with id `host`. It registers `dyn
   HostExecutor` as a service and reads its own section of `config.yaml` through `ConfigSection`:
   `socket` (absolute, default `/run/keel/agent.sock`) and `timeout_seconds` (1 to 3600, default 60).
@@ -229,7 +233,7 @@ the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `proces
 | `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits |
 | `host.plugin.*` | the process of a plugin: `account`, `spawn` and `stop`, built-in operations under the `plugins` section of the policy, sent by the kernel with the product `plugin` and the installation as actor | `account` creates `kp_<id>` (the `user_prefix` of `plugins` and the plugin id) through the code of `host.user.create`, uid and gid inside `uid_range`, home `/nonexistent`, shell `nologin`, and answers the existing account when it is there; `spawn` takes the plugin id and the run command, at most 64 arguments of at most 4096 bytes without a NUL, resolves its first word as a relative path canonicalised inside `<root>/<id>` to a regular file (an absolute path, a parent or a link leaving the directory answering `host.error.policy`), and starts `keel agent-exec --uid <uid> --policy <file> -- <program> <arguments>` from the tool `keel`, with a cleared environment, `/` as its working directory and a process group of its own; one end of a socket pair is the process's stdin and stdout, the other travels back with the answer `{ pid }` as `SCM_RIGHTS`, and when that answer cannot be sent the agent stops the process at once; its stderr is read by the agent (see "Audit"); at most 16 running and 16 ended processes are kept per plugin; `stop` sends `SIGKILL` to the process group of one pid or of every process of the plugin and answers how many were running and, for one pid, the exit code; a stop without a pid also runs `kill -s KILL -- -1` from the tool `kill` as the account through `agent-exec`, so a process that left its group ends too, and answers `host.error.exec_failed` with the output when that run exits non-zero for any reason other than `No such process` (nothing was left to kill); when the leader of a group ends, the agent kills what is left of the group while the ended leader still holds the pid (`waitid` with `WNOWAIT` and `WNOHANG` on Linux, checked again on every `SIGCHLD` and once a second, so a running process holds no thread) and reaps it afterwards, so the signal never reaches a group that reuses the pid; stopping the agent kills every plugin process |
 | `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `database.list`, `user.create`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `user.list`, `grant`, `revoke`, `privileges.set`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, or by the rules of "MariaDB names and the journal" under `names: bare`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'host'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script sets the session `sql_mode` to `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`, whatever the server's global mode, sent on stdin and redacted from a failure, which also drops the statement the client echoes: a password of 4 characters or more is masked in the client's text, and for a shorter one the client's text is withheld whole; the client always runs with `--sandbox` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed; the agent keeps the journal `keel_agent.owned` of what it made in both modes and, under `names: bare`, acts only on what the journal names |
-| `host.postgres.dump`, `host.postgres.import` | `{ database, dest }` and `{ database, source, access }`: one database of the PostgreSQL cluster of the accounts, `17/clients`, into a sealed dump of the root `dumps`, and back out of one; `access` lists `{ login, write }`, the logins that get their rights back | only where the policy allows the program `postgresql` of the software catalogue; a name of at most 57 bytes, a lowercase letter and then `[a-z0-9_-]`, not `pg_…` and not a reserved one, whose database belongs to `<name>_owner`, a role that neither logs in nor holds a privilege; no statement, role or file of the cluster comes from the request (see "PostgreSQL dumps") |
+| `host.postgres.dump`, `host.postgres.import` | `{ database, dest }` and `{ database, source, size, access }`: one database of the PostgreSQL cluster of the accounts, `17/clients`, into a sealed dump of the root `dumps`, and back out of one; the dump answers `{ bytes, size }`, the bytes of the file and of the database, and the import takes that `size` to ask for room; `access` lists `{ login, write }`, the logins that get their rights back | only where the policy allows the program `postgresql` of the software catalogue; a name of at most 57 bytes, a lowercase letter and then `[a-z0-9_-]`, not `pg_…` and not a reserved one, whose database belongs to `<name>_owner`, a role that neither logs in nor holds a privilege; no statement, role or file of the cluster comes from the request (see "PostgreSQL dumps") |
 
 ### Resource identifiers instead of paths
 
@@ -327,9 +331,10 @@ owner are read from one no-follow handle. A mode is octal up to `1777` for a fil
 a directory; nothing carries the setuid bit, a file carries no setgid bit and never the
 other-write bit, and a directory carries the other-write bit only with the sticky bit. A file the
 agent reads for `host.fs.read`, `host.fs.write` or `host.template.apply` is read up to 8 MiB and
-refused beyond. Operations run one at a time behind one lock, every tool runs with a cleared
-environment, a fixed `PATH` and a process group of its own, which a timeout kills whole, and
-account lookups go through `getent` as a process, so the static build is not tied to the C
+refused beyond. Operations run one at a time behind one lock, except `host.system.info`, the
+operations on software, and `host.postgres.dump` and `host.postgres.import`, which take a lock per
+database (see "PostgreSQL dumps"). Every tool runs with a cleared environment, a fixed `PATH` and a
+process group of its own, which a timeout kills whole, and account lookups go through `getent` as a process, so the static build is not tied to the C
 library's name service. A service name starting with `-` never
 reaches `systemctl`.
 
@@ -602,7 +607,7 @@ anything changes, even under `--force`, and
 the answer carries the reason without the script the client echoes on a failure. A statement over
 every address of a login reads the addresses first, and its block checks that the journal still
 holds exactly those before it acts. `dump` and `import` check in one run and start `mariadb-dump`
-or the client in the next. Between two runs the agent's lock, which serialises every operation, and
+or the client in the next. Between two runs the agent's lock, which serialises every statement, and
 a journal only the agent writes leave nothing that can change the answer. Inside a block an object
 is made before its row and dropped before its row is deleted, so a stop of the server in between
 leaves at worst an object without a row or a row without an object, never a row for something the
@@ -663,34 +668,64 @@ that name.
 
 `host.postgres.dump` runs `pg_dump` as the system user of the cluster, `keel-panel-pg`, over its
 socket; the port is the one the socket carries, and a cluster without a socket answers
-`host.error.unavailable`. The format is `custom`: `pg_restore` sends its statements to the server
-itself, so the meta-commands of `psql`, `\!` among them, mean nothing to it, while a plain dump would
-have to go through `psql`. It is not compressed, since the archive of a site is. A table locked for
-more than 30 seconds fails the dump. The dump takes no privileges: the import gives them. Dumps
-of both engines share the limit `mariadb-dump`, so an `agent.yaml` that names no other needs no change.
+`host.error.unavailable`. The first question is the version: a cluster that is not PostgreSQL 17
+answers `host.error.unsupported` before anything is changed. The format is `custom`: `pg_restore`
+sends its statements to the server itself, so the meta-commands of `psql`, `\!` among them, mean
+nothing to it, while a plain dump would have to go through `psql`. It is not compressed, since the
+archive of a site is. A table locked for more than 30 seconds fails the dump. The dump takes no
+privileges: the import gives the logins what the panel gives, and what a client granted or revoked
+with SQL inside the database is not kept.
 
 A dump is a program of the client, whatever its seal says: the client wrote the functions, triggers
 and defaults in it. `host.postgres.import` therefore never runs it with the rights of the cluster:
 
-1. The superuser makes a role `keel.restore.<oid>` with a random password for this one import and an
-   empty database of the same name, with the encoding and the locale of the present one, owned by
-   `<name>_owner`. The role holds nothing except `SET ROLE` to that owner.
+1. The superuser makes a role `keel.restore.<key>.<mark>` with a random password for this one import
+   and an empty database of the same name, with the encoding and the locale of the present one, owned
+   by `<name>_owner`. `<key>` is the start of the SHA-256 of the name of the database, `<mark>` is
+   random. The role holds nothing except `SET ROLE` to that owner. The database is created closed to
+   every connection and opened in the transaction that takes `CONNECT` from `PUBLIC` and gives it to
+   the role, so no other client of the cluster gets in at any moment.
 2. `pg_restore` runs as the system user `nobody` and signs in over `127.0.0.1` as that role with
    `--role=<name>_owner --no-owner --exit-on-error`, so every object belongs to the owner. A dump
    that says `RESET ROLE` is back at the empty role, never at the superuser, and `COPY ... FROM
    PROGRAM`, server files, untrusted languages and extensions that need a superuser are refused.
 3. The same role gives the logins of `access` what the panel gives at that level, on the present
    objects and by default on later ones.
-4. The superuser, connected to `postgres` and never to the restored database, drops the role, which
-   fails while the dump left anything that belongs to it, copies the grants, the settings per login and
-   the connection limit of the present database, ends the sessions of both and renames the two in one
-   transaction. The database that was replaced is dropped after that.
+4. The superuser, connected to `postgres` and never to the restored database, disarms the role in
+   one transaction with the exchange: it takes the owner, the sign-in and the password from it, copies
+   the grants, the settings per login and the connection limit of the present database, ends the
+   sessions of both and renames the two. The exchange is refused when the name belongs to another
+   database than at the start.
 
-Until the rename the present database serves its sites unchanged, so a dump that fails, a limit that
-passes, a full disk or a stop of the agent costs it nothing. The price is room for two copies: with
-less free than twice the dump the import is refused with `host.error.no_space` before it starts.
-What a stop leaves, databases `keel.restore.<oid>` and `keel.replaced.<oid>` and roles
-`keel.restore.<oid>`, the next dump or import removes; no name the panel gives carries a dot.
+A role is visible to every client of the cluster while it exists, and a client can grant it a right
+on an object of its own, after which `DROP ROLE` fails; the dump itself can give the role a password.
+So nothing rests on the removal of the role: it is disarmed first and dropped apart from that. A role
+that cannot be dropped stays without a sign-in, a password and a membership, its name is never used
+again, and the agent logs a warning.
+
+The replaced database and the role are removed after the exchange, one statement at a time: an error
+in one is logged and stops neither the rest nor the operation. What a stop of the agent leaves,
+databases `keel.restore.*` and `keel.replaced.*` and roles `keel.restore.*`, the next dump or import
+of the same database removes the same way; no name the panel gives carries a dot.
+
+The two operations stand outside the lock of the agent, since the code of a client runs in them: a
+constraint or a materialized view that sleeps would hold every other operation. Each takes a lock of
+its own database instead, so different databases do not wait for each other, and what is removed is
+only what carries the `<key>` of that database. The limit `mariadb-dump`, which the dumps of both
+engines share, so that an `agent.yaml` that names no other needs no change, bounds the whole
+operation, the wait for the lock of the database included. An exchange that has begun before the limit
+gets up to 10 minutes and a removal up to 5, so an answer says what the database holds.
+
+A lock another session keeps on the database is waited for up to 60 seconds. After that the import
+answers `host.error.busy` and the database stays as it was.
+
+Until the exchange the present database serves its sites unchanged, so a dump that fails, a limit
+that passes or a stop of the agent costs it nothing. A full disk does: the copy lies on the volume of
+the cluster, and a volume without room stops the writes of every database on it. The import is
+therefore refused with `host.error.no_space` before it starts unless that volume has one and a half
+times the size the database had when it was dumped, and 1 GiB more; the size comes from
+`manifest.json` of the archive. A dump asks the volume of `dumps` for the present size and 1 GiB more.
+Imports of several databases at once ask separately, and none of them counts the others.
 
 ### What `panel` places on the host
 

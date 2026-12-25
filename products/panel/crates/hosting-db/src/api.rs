@@ -8,8 +8,14 @@ pub async fn local_postgres<C: ConnectionTrait>(_db: &C) -> Result<Option<Id>> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PostgresDatabase {
     pub name: String,
-    pub restorable: bool,
+    pub barred: Option<PostgresBar>,
     pub access: Vec<PostgresAccess>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostgresBar {
+    Name,
+    Owner,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

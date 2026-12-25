@@ -4,7 +4,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder};
 use keel_dbclient::api::Rights;
 
-use crate::api::{Databases, PostgresAccess, PostgresDatabase, local_postgres};
+use crate::api::{Databases, PostgresAccess, PostgresBar, PostgresDatabase, local_postgres};
 use crate::database::{self, STATE_ACTIVE};
 use crate::place::plain_database;
 use crate::server::LOCAL;
@@ -32,6 +32,16 @@ impl Lookup {
 
 fn names(rows: Vec<database::Model>) -> Vec<String> {
     rows.into_iter().map(|row| row.name).collect()
+}
+
+fn barred(row: &database::Model) -> Option<PostgresBar> {
+    if !plain_database(&row.name) {
+        Some(PostgresBar::Name)
+    } else if !database::owns_itself(row) {
+        Some(PostgresBar::Owner)
+    } else {
+        None
+    }
 }
 
 fn described(
@@ -65,7 +75,7 @@ fn described(
             let mut access = access.remove(&row.id).unwrap_or_default();
             access.sort_by(|a, b| a.login.cmp(&b.login));
             PostgresDatabase {
-                restorable: plain_database(&row.name) && database::owns_itself(&row),
+                barred: barred(&row),
                 name: row.name,
                 access,
             }
@@ -199,21 +209,26 @@ mod tests {
             found,
             [PostgresDatabase {
                 name: "shop".to_owned(),
-                restorable: true,
+                barred: None,
                 access: vec![access("reader_name", false), access("writer_name", true)],
             }]
         );
     }
 
     #[test]
-    fn a_database_of_another_role_or_with_a_name_the_panel_would_not_give_is_not_restorable() {
-        let restorable = |name: &str, owner: Option<&str>| {
-            described(vec![base("d1", name, owner)], Vec::new(), Vec::new())[0].restorable
+    fn a_database_is_barred_by_a_name_the_panel_would_not_give_or_by_another_owner() {
+        let barred = |name: &str, owner: Option<&str>| {
+            described(vec![base("d1", name, owner)], Vec::new(), Vec::new())[0].barred
         };
-        assert!(restorable("shop", Some("shop_owner")));
-        assert!(!restorable("shop", Some("alice")));
-        assert!(!restorable("1shop", Some("1shop_owner")));
-        assert!(!restorable("pg_shop", Some("pg_shop_owner")));
-        assert!(!restorable("keel", Some("keel_owner")));
+        assert_eq!(barred("shop", Some("shop_owner")), None);
+        assert_eq!(barred("shop", Some("alice")), Some(PostgresBar::Owner));
+        for name in ["1shop", "pg_shop", "keel"] {
+            let owner = format!("{name}_owner");
+            assert_eq!(
+                barred(name, Some(&owner)),
+                Some(PostgresBar::Name),
+                "{name}"
+            );
+        }
     }
 }

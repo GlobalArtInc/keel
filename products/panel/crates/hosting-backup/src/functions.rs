@@ -4,7 +4,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::serde_json;
-use keel::sdk::system::{TaskRunner, TaskSpec};
+use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
 use keel::sdk::tokio;
 
 use crate::config::BackupConfig;
@@ -19,11 +19,14 @@ pub(crate) const DUE: &str = "hosting.backup.due";
 
 const CREATE: &str = "hosting.backup.create";
 const RESTORE: &str = "hosting.backup.restore";
+const PREVIEW: &str = "hosting.backup.preview";
 const DELETE: &str = "hosting.backup.delete";
 const DOWNLOAD: &str = "hosting.backup.download";
 const RUN: &str = "hosting.backup.run";
 const SITE_LIST: &str = "hosting.site.list";
 const GONE: &str = "hosting.backup.error.gone";
+const RESTORES: &str = "hosting.backup.confirm.restore";
+const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
 const CONTENT_TYPE: &str = "application/zstd";
 const CHOICES: u32 = 20;
 
@@ -121,7 +124,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: true,
                         items: Some("domain".to_owned()),
                         input: None,
-                        ..ConfirmDetails::default()
+                        from: Some(PREVIEW.to_owned()),
                     }),
             )
             .action(
@@ -169,6 +172,35 @@ pub(crate) fn restore() -> FunctionDef {
             let id = call.params().id;
             run::restore(&call, &id).await
         })
+}
+
+pub(crate) fn preview() -> FunctionDef {
+    function::<Pick, ConfirmPreview>(PREVIEW)
+        .kind(Kind::Get)
+        .access(Level::User, MANAGE)
+        .owned::<backup::Entity>()
+        .handler(|call: Call<Pick>| async move {
+            let row = run::load(call.db(), &call.params().id).await?;
+            let texts = call.require::<dyn Texts>()?;
+            let lang = &call.principal().lang;
+            Ok(previewed(row, |key| texts.text(lang, key, &Value::Null)))
+        })
+}
+
+fn previewed(row: backup::Model, say: impl Fn(&str) -> Option<String>) -> ConfirmPreview {
+    let mut keys = vec![RESTORES];
+    if !row.postgres.0.is_empty() {
+        keys.push(RESTORES_POSTGRES);
+    }
+    let text: Vec<String> = keys
+        .into_iter()
+        .map(|key| say(key).unwrap_or_else(|| key.to_owned()))
+        .collect();
+    ConfirmPreview {
+        text: Some(text.join(" ")),
+        items: vec![row.domain],
+        ..ConfirmPreview::default()
+    }
 }
 
 pub(crate) fn delete() -> FunctionDef {
@@ -319,5 +351,36 @@ mod tests {
             assert_eq!(def.mode(), Mode::Read, "{}", def.name());
             assert_eq!(def.class(), CLASS, "{}", def.name());
         }
+    }
+
+    #[test]
+    fn a_restore_names_the_rights_it_leaves_out_only_where_the_backup_holds_postgres() {
+        let now = keel::sdk::chrono::Utc::now();
+        let shown = |postgres: &[&str]| {
+            let row = backup::Model {
+                id: "b1".to_owned(),
+                account_id: "a1".to_owned(),
+                site_id: "s1".to_owned(),
+                domain: "a.org".to_owned(),
+                file: "keel-panel-b1.tar.zst".to_owned(),
+                bytes: None,
+                databases: backup::Names(vec!["wp".to_owned()]),
+                postgres: backup::Names(postgres.iter().map(|name| (*name).to_owned()).collect()),
+                mailboxes: backup::Names::default(),
+                scheduled: false,
+                state: STATE_ACTIVE.to_owned(),
+                error: None,
+                created_at: now,
+                updated_at: now,
+            };
+            previewed(row, |key| Some(format!("<{key}>")))
+        };
+        let plain = shown(&[]);
+        assert_eq!(plain.text, Some(format!("<{RESTORES}>")));
+        assert_eq!(plain.items, ["a.org"]);
+        assert_eq!(
+            shown(&["shop"]).text,
+            Some(format!("<{RESTORES}> <{RESTORES_POSTGRES}>"))
+        );
     }
 }

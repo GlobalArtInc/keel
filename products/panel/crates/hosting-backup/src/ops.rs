@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use keel::prelude::*;
@@ -25,6 +25,7 @@ const DATABASES_DIR: &str = "databases";
 const POSTGRES_DIR: &str = "postgresql";
 const MAIL_DIR: &str = "mail";
 const MANIFEST: &str = "manifest.json";
+const MANIFEST_LIMIT: u64 = 16 * 1024 * 1024;
 const DUMP_SUFFIX: &str = ".sql";
 const POSTGRES_SUFFIX: &str = ".dump";
 const LEVEL: i32 = 3;
@@ -47,6 +48,24 @@ pub(crate) struct DatabaseDump {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
 #[schemars(crate = "keel::sdk::schemars")]
+pub(crate) struct PostgresDump {
+    pub(crate) database: String,
+    pub(crate) dump: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) size: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+pub(crate) struct PostgresCopy {
+    pub(crate) database: String,
+    pub(crate) size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
+#[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct MailboxDir {
     pub(crate) address: String,
     pub(crate) maildir: String,
@@ -63,7 +82,7 @@ pub(crate) struct SiteArchive {
     #[serde(default)]
     pub(crate) databases: Vec<DatabaseDump>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) postgres: Vec<DatabaseDump>,
+    pub(crate) postgres: Vec<PostgresDump>,
     #[serde(default)]
     pub(crate) mailboxes: Vec<MailboxDir>,
 }
@@ -76,7 +95,7 @@ pub(crate) struct Contents {
     pub(crate) files: u64,
     pub(crate) databases: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) postgres: Vec<String>,
+    pub(crate) postgres: Vec<PostgresCopy>,
     pub(crate) mailboxes: Vec<String>,
 }
 
@@ -86,8 +105,15 @@ struct Manifest<'a> {
     domain: &'a str,
     databases: Vec<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    postgres: Vec<&'a str>,
+    postgres: Vec<PostgresCopy>,
     mailboxes: Vec<&'a str>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Described {
+    #[serde(default)]
+    postgres: Vec<PostgresCopy>,
 }
 
 struct Resolved {
@@ -110,13 +136,14 @@ pub(crate) fn unpack_op() -> AgentOp {
 
 fn pack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
     let resolved = resolve(scope, &args)?;
+    let copies = copies(&args.postgres)?;
     let temporary = resolved
         .archive
         .with_file_name(format!(".{}.tmp", args.archive));
     discard(&temporary).map_err(|error| failed(&temporary, &error))?;
     let file = tree::create_file(&temporary, resolved.owner)
         .map_err(|error| failed(&temporary, &error))?;
-    let written = write(file, &args, &resolved).and_then(|(contents, digest)| {
+    let written = write(file, &args, copies, &resolved).and_then(|(contents, digest)| {
         seal::record(&resolved.archive, &digest)?;
         std::fs::rename(&temporary, &resolved.archive)?;
         Ok(contents)
@@ -136,16 +163,39 @@ fn pack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpEr
     }
 }
 
-fn write(file: File, args: &SiteArchive, resolved: &Resolved) -> io::Result<(Contents, String)> {
+fn copies(dumps: &[PostgresDump]) -> Result<Vec<PostgresCopy>, AgentOpError> {
+    dumps
+        .iter()
+        .map(|dump| {
+            let size = dump.size.ok_or_else(|| {
+                AgentOpError::new(
+                    ERROR_ARGS,
+                    format!("the size of the database {} is not stated", dump.database),
+                )
+            })?;
+            Ok(PostgresCopy {
+                database: dump.database.clone(),
+                size,
+            })
+        })
+        .collect()
+}
+
+fn write(
+    file: File,
+    args: &SiteArchive,
+    copies: Vec<PostgresCopy>,
+    resolved: &Resolved,
+) -> io::Result<(Contents, String)> {
     let mut builder = Builder::new(zstd::Encoder::new(Hashing::new(file), LEVEL)?);
     let manifest = Manifest {
         domain: &args.domain,
         databases: named(&resolved.dumps),
-        postgres: named(&resolved.postgres),
+        postgres: copies,
         mailboxes: named(&resolved.maildirs),
     };
-    let manifest = serde_json::to_vec_pretty(&manifest).map_err(io::Error::other)?;
-    tree::append_bytes(&mut builder, Path::new(MANIFEST), &manifest, 0)?;
+    let described = serde_json::to_vec_pretty(&manifest).map_err(io::Error::other)?;
+    tree::append_bytes(&mut builder, Path::new(MANIFEST), &described, 0)?;
     let home = tree::open_dir(&resolved.home)?;
     let files = match tree::descend(&home, &resolved.root, None)? {
         Some(root) => tree::pack(
@@ -157,7 +207,7 @@ fn write(file: File, args: &SiteArchive, resolved: &Resolved) -> io::Result<(Con
         None => 0,
     };
     let databases = append_dumps(&mut builder, DATABASES_DIR, DUMP_SUFFIX, &resolved.dumps)?;
-    let postgres = append_dumps(
+    append_dumps(
         &mut builder,
         POSTGRES_DIR,
         POSTGRES_SUFFIX,
@@ -185,7 +235,7 @@ fn write(file: File, args: &SiteArchive, resolved: &Resolved) -> io::Result<(Con
             bytes: 0,
             files,
             databases,
-            postgres,
+            postgres: manifest.postgres,
             mailboxes,
         },
         digest,
@@ -247,6 +297,7 @@ fn read(file: File, resolved: &Resolved) -> io::Result<Contents> {
     let dumps = by_name(&resolved.dumps);
     let postgres = by_name(&resolved.postgres);
     let maildirs = by_name(&resolved.maildirs);
+    let mut sizes = BTreeMap::new();
     let mut opened = BTreeMap::new();
     let mut contents = Contents {
         bytes: 0,
@@ -261,6 +312,18 @@ fn read(file: File, resolved: &Resolved) -> io::Result<Contents> {
         let path = entry.path()?.into_owned();
         let parts = tree::names(&path)?;
         match parts.as_slice() {
+            [name] if *name == MANIFEST => {
+                let described: Described = serde_json::from_reader(
+                    (&mut entry).take(MANIFEST_LIMIT),
+                )
+                .map_err(|error| io::Error::other(format!("{MANIFEST} cannot be read: {error}")))?;
+                sizes.extend(
+                    described
+                        .postgres
+                        .into_iter()
+                        .map(|copy| (copy.database, copy.size)),
+                );
+            }
             [section, rest @ ..] if *section == FILES_DIR && !rest.is_empty() => {
                 let relative: PathBuf = rest.iter().collect();
                 if tree::unpack(&mut entry, &root, &relative, placement)? {
@@ -273,12 +336,15 @@ fn read(file: File, resolved: &Resolved) -> io::Result<Contents> {
                     .extend(extract_dump(&mut entry, file, DUMP_SUFFIX, &dumps)?);
             }
             [section, file] if *section == POSTGRES_DIR => {
-                contents.postgres.extend(extract_dump(
-                    &mut entry,
-                    file,
-                    POSTGRES_SUFFIX,
-                    &postgres,
-                )?);
+                if let Some(database) = extract_dump(&mut entry, file, POSTGRES_SUFFIX, &postgres)?
+                {
+                    let size = sizes.get(&database).copied().ok_or_else(|| {
+                        io::Error::other(format!(
+                            "{MANIFEST} does not state the size of the database {database}"
+                        ))
+                    })?;
+                    contents.postgres.push(PostgresCopy { database, size });
+                }
             }
             [section, address, rest @ ..] if *section == MAIL_DIR && !rest.is_empty() => {
                 let Some(address) = address.to_str() else {
@@ -366,25 +432,25 @@ fn resolve(scope: &dyn AgentScope, args: &SiteArchive) -> Result<Resolved, Agent
             format!("{} is not a document root under the home", args.root),
         ));
     }
-    let placed = |dumps: &[DatabaseDump]| {
-        dumps
-            .iter()
-            .map(|dump| {
-                if !database_name(&dump.database) {
-                    return Err(AgentOpError::new(
-                        ERROR_ARGS,
-                        format!("{} is not a database name", dump.database),
-                    ));
-                }
-                Ok((
-                    dump.database.clone(),
-                    scope.resolve(root(DUMPS)?, &dump.dump)?,
-                ))
-            })
-            .collect::<Result<Vec<_>, AgentOpError>>()
+    let placed = |database: &str, dump: &str| {
+        if !database_name(database) {
+            return Err(AgentOpError::new(
+                ERROR_ARGS,
+                format!("{database} is not a database name"),
+            ));
+        }
+        Ok((database.to_owned(), scope.resolve(root(DUMPS)?, dump)?))
     };
-    let dumps = placed(&args.databases)?;
-    let postgres = placed(&args.postgres)?;
+    let dumps = args
+        .databases
+        .iter()
+        .map(|dump| placed(&dump.database, &dump.dump))
+        .collect::<Result<Vec<_>, _>>()?;
+    let postgres = args
+        .postgres
+        .iter()
+        .map(|dump| placed(&dump.database, &dump.dump))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut maildirs = Vec::with_capacity(args.mailboxes.len());
     for mailbox in &args.mailboxes {
         if !address(&mailbox.address) {
@@ -528,6 +594,21 @@ mod tests {
         .unwrap();
     }
 
+    fn copy_of(database: &str, size: u64) -> PostgresCopy {
+        PostgresCopy {
+            database: database.to_owned(),
+            size,
+        }
+    }
+
+    fn unsized_args() -> SiteArchive {
+        let mut args = args();
+        for dump in &mut args.postgres {
+            dump.size = None;
+        }
+        args
+    }
+
     fn args() -> SiteArchive {
         SiteArchive {
             archive: "keel-panel-b1.tar.zst".to_owned(),
@@ -538,9 +619,10 @@ mod tests {
                 database: "hp_alice_wp".to_owned(),
                 dump: "keel-panel-b1-0.sql".to_owned(),
             }],
-            postgres: vec![DatabaseDump {
+            postgres: vec![PostgresDump {
                 database: "hp_alice_wp".to_owned(),
                 dump: "keel-panel-b1-pg0.dump".to_owned(),
+                size: Some(8192),
             }],
             mailboxes: vec![
                 MailboxDir {
@@ -563,7 +645,7 @@ mod tests {
         let packed = pack(&scope, args()).unwrap();
         assert_eq!(packed.files, 1);
         assert_eq!(packed.databases, ["hp_alice_wp"]);
-        assert_eq!(packed.postgres, ["hp_alice_wp"]);
+        assert_eq!(packed.postgres, [copy_of("hp_alice_wp", 8192)]);
         assert_eq!(packed.mailboxes, ["info@a.org"]);
         let archive = scope.path("backups/keel-panel-b1.tar.zst");
         assert_eq!(packed.bytes, fs::metadata(&archive).unwrap().len());
@@ -581,10 +663,10 @@ mod tests {
         fs::remove_file(scope.path("dumps/keel-panel-b1-0.sql")).unwrap();
         fs::remove_file(scope.path("dumps/keel-panel-b1-pg0.dump")).unwrap();
         fs::remove_dir_all(scope.path("maildirs/keel-panel-m1")).unwrap();
-        let unpacked = unpack(&scope, args()).unwrap();
+        let unpacked = unpack(&scope, unsized_args()).unwrap();
         assert_eq!(unpacked.files, 1);
         assert_eq!(unpacked.databases, ["hp_alice_wp"]);
-        assert_eq!(unpacked.postgres, ["hp_alice_wp"]);
+        assert_eq!(unpacked.postgres, [copy_of("hp_alice_wp", 8192)]);
         assert_eq!(unpacked.mailboxes, ["info@a.org"]);
         assert_eq!(
             fs::read_to_string(scope.path("www/keel-panel-alice/public_html/index.php")).unwrap(),
@@ -754,5 +836,7 @@ mod tests {
         assert_eq!(pack(&refused, args()).unwrap_err().key(), ERROR_POLICY);
         let missing = unpack(&scope, args()).unwrap_err();
         assert_eq!(missing.key(), ERROR_NOT_FOUND);
+        let unstated = pack(&scope, unsized_args()).unwrap_err();
+        assert_eq!(unstated.key(), ERROR_ARGS, "{}", unstated.detail());
     }
 }

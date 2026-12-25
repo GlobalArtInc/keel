@@ -30,6 +30,7 @@
         "title": "Site backups"
       },
       "confirm": {
+        "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
         "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten."
       },
       "create": {

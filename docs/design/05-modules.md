@@ -1840,14 +1840,17 @@ while those already open stay. The backups of sites
 cover the databases of this host: the local MariaDB and the PostgreSQL cluster the panel installed,
 which `local_postgres` of the `api` names. A backup names the databases of other servers it left out
 and why in its task, and so it does with a database of that cluster that does not belong to
-`<name>_owner`, taken over from another role. A server that does not answer fails the backup, whose
-row turns `error`; the older archives of the site are removed only after a backup that succeeded. The
-databases of that cluster are kept apart from those of MariaDB in the row (`postgres`), in
-`manifest.json` and in the archive (`postgresql/`), which a version without them skips. A restore puts
-a PostgreSQL database back as a whole, what was made in it after the backup included, and gives its
-logins the rights they have in the panel at that moment. The backup source `hosting_database.dumps`
-covers the local MariaDB only. The `detail` of a client error is kept in a column apart and shown
-to administrators only; no password reaches an answer, an error, a task, the audit or a log line.
+`<name>_owner`, taken over from another role, or whose name the panel would not give. A restore names
+the same way each PostgreSQL database of the backup it leaves alone. A database that cannot be dumped,
+of either engine, fails the backup, whose row turns `error`; the older archives of the site are
+removed only after a backup that succeeded. The databases of that cluster are kept apart from those of
+MariaDB in the row (`postgres`), in `manifest.json`, which also states the size of each, and in the
+archive (`postgresql/`), which a version without them skips. A restore puts a PostgreSQL database back
+as a whole, what was made in it after the backup included, and gives its logins the rights they have
+in the panel at that moment; rights granted or revoked with SQL inside the database are lost, and the
+confirmation, read from `hosting.backup.preview`, says so when the backup holds such a database. The
+backup source `hosting_database.dumps` covers the local MariaDB only. The `detail` of a client error
+is kept in a column apart and shown to administrators only; no password reaches an answer, an error, a task, the audit or a log line.
 
 `hosting.user.provision` is a reseller-level form under `keel.account.manage` that also requires
 `hosting.user.manage` before it calls anything. In the caller's transaction it calls, each through

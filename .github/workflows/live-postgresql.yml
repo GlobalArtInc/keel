@@ -1,0 +1,62 @@
+name: Live PostgreSQL
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'crates/host-agent/**'
+      - '.github/workflows/live-postgresql.yml'
+  pull_request:
+    paths:
+      - 'crates/host-agent/**'
+      - '.github/workflows/live-postgresql.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-postgresql-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUST_BACKTRACE: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dumps:
+    name: dumps and restores against PostgreSQL 17
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: task
+
+      - name: Install PostgreSQL 17
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install --yes --no-install-recommends postgresql-17
+          /usr/lib/postgresql/17/bin/postgres --version
+
+      - name: Test
+        env:
+          KEEL_TEST_POSTGRESQL_BIN: /usr/lib/postgresql/17/bin
+        run: |
+          test "$(id -u)" -ne 0
+          cargo test --package keel-host-agent --lib a_live_cluster -- --ignored | tee "$RUNNER_TEMP/live.log"
+          grep -qE '(^|[^0-9])[1-9][0-9]* passed' "$RUNNER_TEMP/live.log"

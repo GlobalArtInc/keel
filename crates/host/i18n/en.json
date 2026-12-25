@@ -2,7 +2,7 @@
   "host": {
     "error": {
       "args": "The host operation does not accept these arguments: {detail}",
-      "busy": "The host is still busy with another change of its software: {detail}",
+      "busy": "The host is still busy: {detail}",
       "conflict": "The change would touch packages of other programs: {detail}",
       "exec_failed": "The program allowed on the host failed: {detail}",
       "frame": "The host agent and the kernel did not understand each other: {detail}",
