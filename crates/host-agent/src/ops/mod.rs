@@ -23,19 +23,21 @@ mod turns;
 mod unfinished;
 mod user;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use keel_types::without_value;
+use keel_types::{Id, without_value};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use self::turns::Object;
 use crate::accounts::{Accounts, User};
 use crate::agent::AgentError;
+use crate::contact::{Contact, Contacts, Moment, Seen};
+use crate::node::{self, Node, Updates};
 use crate::peer::{Caller, Peer};
 use crate::policy::{Naming, Policy, Product, UidRange};
 use crate::postgres::{self, Cluster};
@@ -93,17 +95,82 @@ const OP_MARIADB_EXEC: &str = "mariadb.exec";
 const OP_POSTGRES_CLUSTER: &str = "host.postgres.cluster";
 const OP_POSTGRES_LOGIN: &str = "host.postgres.login";
 const OP_SYSTEM_INFO: &str = "host.system.info";
+const OP_NODE_FACTS: &str = "host.node.facts";
+const OP_PANEL_SEEN: &str = "host.panel.seen";
 const CATALOGUE_PREFIX: &str = "host.";
 const CATALOGUE_CLASS: &str = "host";
 const SOFTWARE: &str = "software";
 const COPY_ANSWER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60 + 30 * 60);
 
+const BUILT_IN: [(&str, BuiltIn); 55] = [
+    (OP_USER_GET, BuiltIn::Read),
+    (OP_USER_LIST, BuiltIn::Read),
+    (OP_USER_CHECK, BuiltIn::Read),
+    (OP_POLICY_GET, BuiltIn::Read),
+    (OP_GROUP_GET, BuiltIn::Read),
+    (OP_GROUP_LIST, BuiltIn::Read),
+    (OP_FS_READ, BuiltIn::Read),
+    (OP_FS_LIST, BuiltIn::Read),
+    (OP_SERVICE_LIST, BuiltIn::Read),
+    (OP_SERVICE_STATUS, BuiltIn::Read),
+    (OP_PKG_GET, BuiltIn::Read),
+    (OP_CRON_LIST, BuiltIn::Read),
+    (OP_QUOTA_LIST, BuiltIn::Read),
+    (OP_SYSTEM_INFO, BuiltIn::Read),
+    (OP_POSTGRES_CLUSTER, BuiltIn::Read),
+    (software::OP_LIST, BuiltIn::Read),
+    (software::OP_PROGRESS, BuiltIn::Read),
+    (OP_NODE_FACTS, BuiltIn::Read),
+    (OP_PANEL_SEEN, BuiltIn::Contact),
+    (OP_HOME_LIST, BuiltIn::HomeList),
+    (software::OP_INSTALL, BuiltIn::Software),
+    (software::OP_REMOVE, BuiltIn::Software),
+    (pgdump::OP_DUMP, BuiltIn::PostgresCopy),
+    (pgdump::OP_IMPORT, BuiltIn::PostgresCopy),
+    (OP_MARIADB_EXEC, BuiltIn::Mariadb),
+    (OP_FS_REMOVE, BuiltIn::Removal),
+    (OP_USER_DELETE, BuiltIn::Deletion),
+    (OP_USER_CREATE, BuiltIn::Host),
+    (OP_USER_MODIFY, BuiltIn::Host),
+    (OP_GROUP_CREATE, BuiltIn::Host),
+    (OP_GROUP_DELETE, BuiltIn::Host),
+    (OP_FS_WRITE, BuiltIn::Host),
+    (OP_FS_MKDIR, BuiltIn::Host),
+    (OP_HOME_MKDIR, BuiltIn::Host),
+    (OP_HOME_RENAME, BuiltIn::Host),
+    (OP_HOME_REMOVE, BuiltIn::Host),
+    (OP_HOME_CHMOD, BuiltIn::Host),
+    (OP_HOME_READ, BuiltIn::Host),
+    (OP_HOME_WRITE, BuiltIn::Host),
+    (OP_SERVICE_RELOAD, BuiltIn::Host),
+    (OP_SERVICE_RESTART, BuiltIn::Host),
+    (OP_SERVICE_START, BuiltIn::Host),
+    (OP_SERVICE_STOP, BuiltIn::Host),
+    (OP_TEMPLATE_APPLY, BuiltIn::Host),
+    (OP_PKG_INSTALL, BuiltIn::Host),
+    (OP_PKG_REMOVE, BuiltIn::Host),
+    (OP_PKG_REFRESH, BuiltIn::Host),
+    (OP_CRON_WRITE, BuiltIn::Host),
+    (OP_CRON_REMOVE, BuiltIn::Host),
+    (OP_QUOTA_SET, BuiltIn::Host),
+    (OP_EXEC, BuiltIn::Host),
+    (OP_POSTGRES_LOGIN, BuiltIn::Host),
+    (plugin::OP_ACCOUNT, BuiltIn::Host),
+    (plugin::OP_SPAWN, BuiltIn::Process),
+    (plugin::OP_STOP, BuiltIn::Process),
+];
+
 const NAME_LIMIT: usize = 32;
+const KEPT_MODE: u32 = 0o600;
 
 pub(crate) struct Context {
     policy: Policy,
+    unread: Option<String>,
     admitted: u32,
-    node: bool,
+    node: Option<Node>,
+    run: Id,
+    opt: PathBuf,
+    contacts: Contacts,
     templates: PathBuf,
     compiled: BTreeMap<String, Template>,
     operations: BTreeMap<String, Operation>,
@@ -163,6 +230,7 @@ struct Empty {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BuiltIn {
     Read,
+    Contact,
     HomeList,
     Host,
     Software,
@@ -170,6 +238,13 @@ enum BuiltIn {
     Mariadb,
     Removal,
     Deletion,
+    Process,
+}
+
+impl BuiltIn {
+    fn reads(self) -> bool {
+        matches!(self, Self::Read | Self::HomeList)
+    }
 }
 
 pub(crate) enum Ended {
@@ -181,8 +256,12 @@ impl Context {
     pub(crate) fn new(policy: Policy, admitted: u32, templates: PathBuf) -> Self {
         Self {
             policy,
+            unread: None,
             admitted,
-            node: false,
+            node: None,
+            run: Id::generate(),
+            opt: PathBuf::from(node::DEFAULT_OPT),
+            contacts: Contacts::of(Path::new(node::DEFAULT_STATE)),
             templates,
             compiled: BTreeMap::new(),
             operations: BTreeMap::new(),
@@ -198,9 +277,37 @@ impl Context {
         &self.templates
     }
 
-    pub(crate) fn on_node(mut self, node: bool) -> Self {
-        self.node = node;
+    pub(crate) fn on_node(mut self, node: Node) -> Self {
+        self.node = Some(node);
         self
+    }
+
+    pub(crate) fn without_policy(mut self, reason: &str) -> Self {
+        self.policy = Policy::default();
+        self.unread = Some(node::plain(reason));
+        self
+    }
+
+    pub(crate) fn kept_in(mut self, opt: PathBuf, state: &Path) -> Self {
+        self.opt = opt;
+        self.contacts = Contacts::of(state);
+        self
+    }
+
+    pub(crate) fn recall_contact(&self) {
+        self.contacts.recall();
+    }
+
+    pub(crate) fn node(&self) -> Option<Id> {
+        self.node.as_ref().and_then(|node| node.node)
+    }
+
+    pub(crate) fn contact(&self) -> Option<Contact> {
+        let known = self.contacts.last(Moment::now);
+        match self.node {
+            Some(_) => Some(known.unwrap_or_default()),
+            None => known,
+        }
     }
 
     pub(crate) fn admitted(&self) -> u32 {
@@ -208,7 +315,7 @@ impl Context {
     }
 
     pub(crate) fn peer(&self, uid: u32) -> Option<Peer> {
-        Peer::of(uid, self.admitted, self.node)
+        Peer::of(uid, self.admitted, self.node.is_some())
     }
 
     pub(crate) fn extend(
@@ -260,7 +367,27 @@ impl Context {
     }
 
     pub(crate) fn admit(&self, caller: Caller, request: &Request) -> Result<(), Failure> {
+        self.addressed(caller, request)?;
         let op = request.op.as_str();
+        match (op, caller) {
+            (OP_NODE_FACTS, Caller::Kernel) => {
+                return Err(Failure::policy(format!(
+                    "{op} is an operation of a node, and this host is not a node of a cluster"
+                )));
+            }
+            (OP_PANEL_SEEN, Caller::Console) => {
+                return Err(Failure::policy(format!(
+                    "{op} tells what the panel recorded, and the console of the host is not the panel"
+                )));
+            }
+            (OP_NODE_FACTS | OP_PANEL_SEEN, _) => return Ok(()),
+            _ => {}
+        }
+        if let Some(reason) = &self.unread {
+            return Err(Failure::policy(format!(
+                "the policy of this node was not read, so it does nothing but tell of itself: {reason}"
+            )));
+        }
         let operation = self.operations.get(op);
         let at_console = operation.is_some_and(Operation::is_at_console);
         match caller {
@@ -277,11 +404,7 @@ impl Context {
                         )));
                     }
                     Some(operation) => operation.access_of(&request.args) == Ok(Access::Read),
-                    None if matches!(op, plugin::OP_SPAWN | plugin::OP_STOP) => false,
-                    None => match built_in(op) {
-                        None => return Err(unknown(op)),
-                        Some(known) => matches!(known, BuiltIn::Read | BuiltIn::HomeList),
-                    },
+                    None => built_in(op).ok_or_else(|| unknown(op))?.reads(),
                 };
                 if reads {
                     Ok(())
@@ -294,13 +417,41 @@ impl Context {
         }
     }
 
+    fn addressed(&self, caller: Caller, request: &Request) -> Result<(), Failure> {
+        let named = request.node.as_deref();
+        if caller != Caller::Link {
+            return match named {
+                None => Ok(()),
+                Some(_) => Err(Failure::policy(format!(
+                    "the request names a node, and the {caller} of a host speaks to that host alone"
+                ))),
+            };
+        }
+        if named.is_none() && is_service(&request.op) {
+            return Ok(());
+        }
+        let own = self
+            .node()
+            .ok_or_else(|| Failure::policy("the node is not enrolled yet"))?
+            .to_string();
+        match named {
+            Some(named) if named == own => Ok(()),
+            Some(named) => Err(Failure::policy(format!(
+                "the request is for the node {named}, and this host is the node {own}"
+            ))),
+            None => Err(Failure::policy(format!(
+                "the request names no node, and this host is the node {own}"
+            ))),
+        }
+    }
+
     pub(crate) fn claim(&self, request: &Request) -> Result<Claim, Failure> {
         let op = request.op.as_str();
         let args = &request.args;
         let locks = &self.locks;
         match op {
             plugin::OP_ACCOUNT => return Ok(locks.host()),
-            OP_SYSTEM_INFO => return Ok(locks.read(op)),
+            OP_SYSTEM_INFO | OP_NODE_FACTS | OP_PANEL_SEEN => return Ok(locks.read(op)),
             _ => {}
         }
         let call = self.call(&request.product)?;
@@ -308,7 +459,7 @@ impl Context {
             return extension::claim(&call, locks, operation, args);
         }
         match built_in(op).ok_or_else(|| unknown(op))? {
-            BuiltIn::Read => Ok(locks.read(op)),
+            BuiltIn::Read | BuiltIn::Contact => Ok(locks.read(op)),
             BuiltIn::HomeList => Ok(locks.read(op).then(locks.shared_accounts())),
             BuiltIn::Host => Ok(locks.host()),
             BuiltIn::Software => Ok(locks.objects([Object::Named {
@@ -319,7 +470,33 @@ impl Context {
             BuiltIn::Mariadb => mariadb::claim(&call, locks, &parse(args)?),
             BuiltIn::Removal => fs::claim(&call, locks, &parse(args)?),
             BuiltIn::Deletion => user::claim(&call, locks, &parse(args)?),
+            BuiltIn::Process => Err(unknown(op)),
         }
+    }
+
+    fn facts(&self) -> Value {
+        let now = Moment::now();
+        let updates = Updates::read(self.contacts.state());
+        let ops: BTreeSet<&str> = BUILT_IN
+            .iter()
+            .map(|(name, _)| *name)
+            .chain(self.operations.keys().map(String::as_str))
+            .collect();
+        json!({
+            "run": self.run,
+            "bootId": now.boot,
+            "uptimeMs": now.uptime_ms(),
+            "version": env!("CARGO_PKG_VERSION"),
+            "previous": node::previous(&self.opt),
+            "arch": std::env::consts::ARCH,
+            "os": node::os(),
+            "host": node::host(),
+            "ops": ops,
+            "policyError": self.unread,
+            "held": updates.held,
+            "trial": updates.trial,
+            "lastUpdate": updates.last,
+        })
     }
 
     fn section(&self, product: &str) -> Result<(&Product, &Naming), Failure> {
@@ -349,58 +526,10 @@ impl Context {
 }
 
 fn built_in(op: &str) -> Option<BuiltIn> {
-    Some(match op {
-        OP_USER_GET
-        | OP_USER_LIST
-        | OP_USER_CHECK
-        | OP_POLICY_GET
-        | OP_GROUP_GET
-        | OP_GROUP_LIST
-        | OP_FS_READ
-        | OP_FS_LIST
-        | OP_SERVICE_LIST
-        | OP_SERVICE_STATUS
-        | OP_PKG_GET
-        | OP_CRON_LIST
-        | OP_QUOTA_LIST
-        | OP_SYSTEM_INFO
-        | OP_POSTGRES_CLUSTER
-        | software::OP_LIST
-        | software::OP_PROGRESS => BuiltIn::Read,
-        OP_HOME_LIST => BuiltIn::HomeList,
-        software::OP_INSTALL | software::OP_REMOVE => BuiltIn::Software,
-        pgdump::OP_DUMP | pgdump::OP_IMPORT => BuiltIn::PostgresCopy,
-        OP_MARIADB_EXEC => BuiltIn::Mariadb,
-        OP_FS_REMOVE => BuiltIn::Removal,
-        OP_USER_DELETE => BuiltIn::Deletion,
-        OP_USER_CREATE
-        | OP_USER_MODIFY
-        | OP_GROUP_CREATE
-        | OP_GROUP_DELETE
-        | OP_FS_WRITE
-        | OP_FS_MKDIR
-        | OP_HOME_MKDIR
-        | OP_HOME_RENAME
-        | OP_HOME_REMOVE
-        | OP_HOME_CHMOD
-        | OP_HOME_READ
-        | OP_HOME_WRITE
-        | OP_SERVICE_RELOAD
-        | OP_SERVICE_RESTART
-        | OP_SERVICE_START
-        | OP_SERVICE_STOP
-        | OP_TEMPLATE_APPLY
-        | OP_PKG_INSTALL
-        | OP_PKG_REMOVE
-        | OP_PKG_REFRESH
-        | OP_CRON_WRITE
-        | OP_CRON_REMOVE
-        | OP_QUOTA_SET
-        | OP_EXEC
-        | OP_POSTGRES_LOGIN
-        | plugin::OP_ACCOUNT => BuiltIn::Host,
-        _ => return None,
-    })
+    BUILT_IN
+        .iter()
+        .find(|(name, _)| *name == op)
+        .map(|(_, known)| *known)
 }
 
 fn copies_a_database(request: &Request) -> bool {
@@ -409,6 +538,10 @@ fn copies_a_database(request: &Request) -> bool {
         OP_MARIADB_EXEC => mariadb::copies(&request.args),
         _ => false,
     }
+}
+
+fn is_service(op: &str) -> bool {
+    matches!(op, OP_NODE_FACTS | OP_PANEL_SEEN)
 }
 
 fn unknown(op: &str) -> Failure {
@@ -427,12 +560,13 @@ pub(crate) fn run(
     let args = &request.args;
     if let Some(operation) = context.operations.get(&request.op) {
         let call = context.call(&request.product)?;
-        return extension::run(&call, peer, operation, args).map(Ended::Returned);
+        return extension::run(context, &call, peer, operation, args).map(Ended::Returned);
     }
     if request.op == OP_USER_DELETE {
         let who = user::Who {
             actor: &request.actor.login,
             request_id: &request.request_id,
+            node: context.node(),
         };
         let call = context.call(&request.product)?;
         let deleted = user::delete(&call, held, who, parse(args)?)?;
@@ -442,6 +576,14 @@ pub(crate) fn run(
 }
 
 fn execute(context: &Context, request: &Request, held: &mut Held) -> Result<Value, Failure> {
+    if request.op == OP_NODE_FACTS {
+        return parse::<Map<String, Value>>(&request.args).map(|_| context.facts());
+    }
+    if request.op == OP_PANEL_SEEN {
+        let seen: Seen = parse(&request.args)?;
+        context.contacts.seen(&seen, &Moment::now())?;
+        return Ok(json!({}));
+    }
     if request.op == plugin::OP_ACCOUNT {
         return plugin::account(context, parse(&request.args)?);
     }
@@ -453,7 +595,8 @@ fn execute(context: &Context, request: &Request, held: &mut Held) -> Result<Valu
         );
     }
     let call = context.call(&request.product)?;
-    if let Some(answer) = software::execute(&context.policy, &context.software, request) {
+    let node = context.node();
+    if let Some(answer) = software::execute(&context.policy, &context.software, node, request) {
         return answer;
     }
     if let Some(answer) = pgdump::execute(&call, held.since(), request) {
@@ -791,6 +934,14 @@ impl Call<'_> {
     }
 }
 
+pub(crate) fn kept(path: &Path) -> Result<Option<Vec<u8>>, Failure> {
+    files::Previous::read(path).map(|file| file.map(|file| file.content))
+}
+
+pub(crate) fn keep(path: &Path, content: &[u8]) -> Result<(), Failure> {
+    files::place(path, content, KEPT_MODE, None)
+}
+
 fn plain_target(dir: &Path, name: &str) -> Result<PathBuf, Failure> {
     let target = dir.join(name);
     if let Ok(meta) = std::fs::symlink_metadata(&target)
@@ -840,6 +991,8 @@ mod tests {
     use crate::protocol::{Actor, ERROR_ARGS, ERROR_POLICY};
     use crate::stub::write_tool;
 
+    const NODE: &str = "01J9Q3W6B1R8N5X2K4T7M0V9Z3";
+
     fn asked(op: &str, product: &str, args: Value) -> Request {
         Request {
             id: 1,
@@ -850,22 +1003,40 @@ mod tests {
             },
             request_id: "r".to_owned(),
             product: product.to_owned(),
+            node: None,
             args,
         }
+    }
+
+    fn own_node() -> Node {
+        Node {
+            version: 1,
+            panel: "panel.example.net:1501".to_owned(),
+            ca: "sha256:00".to_owned(),
+            instance: None,
+            node: Some(NODE.parse().unwrap()),
+            release_key: None,
+        }
+    }
+
+    fn admitted(context: &Context, request: &Request) -> [bool; 3] {
+        [Caller::Kernel, Caller::Link, Caller::Console].map(|caller| {
+            let node = (caller == Caller::Link).then(|| NODE.to_owned());
+            let request = Request {
+                node,
+                ..request.clone()
+            };
+            context.admit(caller, &request).is_ok()
+        })
     }
 
     #[test]
     fn every_built_in_operation_has_its_access_and_its_callers_and_an_invented_one_leaves_no_entry()
     {
         let policy = Policy::parse("policy:\n  products:\n    demo: {}\n").unwrap();
-        let context = Context::new(policy, 0, PathBuf::new());
-        let callers = |op: &str| {
-            [Caller::Kernel, Caller::Link, Caller::Console].map(|caller| {
-                context
-                    .admit(caller, &asked(op, "demo", Value::Null))
-                    .is_ok()
-            })
-        };
+        let context = Context::new(policy, 0, PathBuf::new()).on_node(own_node());
+        let callers = |op: &str| admitted(&context, &asked(op, "demo", Value::Null));
+        let mut listed = 0;
         for (known, names) in [
             (
                 BuiltIn::Read,
@@ -896,13 +1067,24 @@ mod tests {
             (BuiltIn::Mariadb, "mariadb.exec"),
             (BuiltIn::Removal, "host.fs.remove"),
             (BuiltIn::Deletion, "host.user.delete"),
+            (BuiltIn::Process, "host.plugin.spawn host.plugin.stop"),
         ] {
             let read = matches!(known, BuiltIn::Read | BuiltIn::HomeList);
             for name in names.split_whitespace() {
                 assert_eq!(built_in(name), Some(known), "{name}");
                 assert_eq!(callers(name), [true, true, read], "{name}");
+                listed += 1;
             }
         }
+        for (known, name, called) in [
+            (BuiltIn::Read, "host.node.facts", [false, true, true]),
+            (BuiltIn::Contact, "host.panel.seen", [true, true, false]),
+        ] {
+            assert_eq!(built_in(name), Some(known), "{name}");
+            assert_eq!(callers(name), called, "{name}");
+            listed += 1;
+        }
+        assert_eq!(BUILT_IN.len(), listed);
         let claim = |op: &str, product: &str| context.claim(&asked(op, product, Value::Null));
         for (op, product, key) in [
             ("host.postgres.dump", "demo", ERROR_ARGS),
@@ -931,7 +1113,7 @@ mod tests {
         };
         let pack = |name| Operation::new(name, "probe", |_, args| Ok(args)).access(home);
         let kept = pack("probe.kept").at_console();
-        let mut context = Context::new(Policy::default(), 0, PathBuf::new());
+        let mut context = Context::new(Policy::default(), 0, PathBuf::new()).on_node(own_node());
         context
             .extend(vec![pack("probe.pack"), kept], Vec::new())
             .unwrap();
@@ -940,9 +1122,7 @@ mod tests {
             ("probe.kept", [false, false, true]),
         ] {
             let request = asked(op, "demo", Value::Null);
-            let admitted = [Caller::Kernel, Caller::Link, Caller::Console]
-                .map(|caller| context.admit(caller, &request).is_ok());
-            assert_eq!(admitted, called, "{op}");
+            assert_eq!(admitted(&context, &request), called, "{op}");
         }
     }
 

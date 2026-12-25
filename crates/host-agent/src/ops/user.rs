@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
+use keel_types::Id;
 use nix::unistd::geteuid;
 use rustix::fs::{self as at, AtFlags, Mode, OFlags};
 use rustix::io::Errno;
@@ -313,6 +314,7 @@ fn allowed_shell(call: &Call<'_>, shell: &str) -> Result<(), Failure> {
 pub(super) struct Who<'a> {
     pub(super) actor: &'a str,
     pub(super) request_id: &'a str,
+    pub(super) node: Option<Id>,
 }
 
 fn standing(call: &Call<'_>, name: &str) -> Result<Option<(User, PathBuf)>, Failure> {
@@ -510,6 +512,7 @@ fn report(call: &Call<'_>, who: &Who<'_>, user: &User, stopped: Stopped, rounds:
             actor: who.actor,
             request_id: who.request_id,
             product: call.product_id,
+            node: who.node,
             peer_uid: call.admitted,
             user: &user.name,
             uid: user.uid,

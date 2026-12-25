@@ -2,6 +2,7 @@ use std::error::Error;
 use std::io;
 use std::time::Duration;
 
+use keel_types::Id;
 use serde_json::Value;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::Directive;
@@ -37,6 +38,7 @@ fn filter(from_env: Option<EnvFilter>) -> Result<EnvFilter, JournalError> {
 
 pub(crate) fn operation(
     peer: Peer,
+    node: Option<Id>,
     request: &Request,
     class: Option<&str>,
     outcome: &Result<Value, Failure>,
@@ -65,6 +67,7 @@ pub(crate) fn operation(
             job = job.map(tracing::field::display),
             peer_uid = peer.uid,
             caller = %peer.caller,
+            node = node.map(tracing::field::display),
             outcome = %"ok",
             elapsed_ms,
         ),
@@ -81,6 +84,7 @@ pub(crate) fn operation(
             job = job.map(tracing::field::display),
             peer_uid = peer.uid,
             caller = %peer.caller,
+            node = node.map(tracing::field::display),
             outcome = %failure.key,
             detail = ?clip(&failure.detail),
             elapsed_ms,
@@ -90,6 +94,7 @@ pub(crate) fn operation(
 
 pub(crate) fn returned_late(
     peer: Peer,
+    node: Option<Id>,
     request: &Request,
     class: Option<&str>,
     outcome: &Result<Value, Failure>,
@@ -107,6 +112,7 @@ pub(crate) fn returned_late(
             class = class.map(tracing::field::display),
             peer_uid = peer.uid,
             caller = %peer.caller,
+            node = node.map(tracing::field::display),
             outcome = %"returned_late",
             result = %"ok",
             elapsed_ms,
@@ -121,6 +127,7 @@ pub(crate) fn returned_late(
             class = class.map(tracing::field::display),
             peer_uid = peer.uid,
             caller = %peer.caller,
+            node = node.map(tracing::field::display),
             outcome = %"returned_late",
             result = %failure.key,
             detail = ?clip(&failure.detail),
@@ -129,11 +136,38 @@ pub(crate) fn returned_late(
     }
 }
 
+pub(crate) fn abandoned(
+    peer: Peer,
+    node: Option<Id>,
+    request: &Request,
+    class: Option<&str>,
+    awaited: &str,
+    elapsed: Duration,
+) {
+    let elapsed_ms = elapsed.as_millis();
+    tracing::info!(
+        target: AUDIT,
+        op = %request.op,
+        actor = %request.actor.login,
+        level = %request.actor.level,
+        request_id = %request.request_id,
+        product = %request.product,
+        class = class.map(tracing::field::display),
+        peer_uid = peer.uid,
+        caller = %peer.caller,
+        node = node.map(tracing::field::display),
+        outcome = %"abandoned",
+        awaited = ?awaited,
+        elapsed_ms,
+    );
+}
+
 pub(crate) struct Stop<'a> {
     pub(crate) op: &'a str,
     pub(crate) actor: &'a str,
     pub(crate) request_id: &'a str,
     pub(crate) product: &'a str,
+    pub(crate) node: Option<Id>,
     pub(crate) peer_uid: u32,
     pub(crate) user: &'a str,
     pub(crate) uid: u32,
@@ -150,6 +184,7 @@ pub(crate) fn processes_stopped(stop: &Stop<'_>) {
         request_id = %stop.request_id,
         product = %stop.product,
         peer_uid = stop.peer_uid,
+        node = stop.node.map(tracing::field::display),
         user = %stop.user,
         uid = stop.uid,
         sigterm = stop.sigterm,
@@ -165,6 +200,7 @@ pub(crate) struct SoftwareEnd<'a> {
     pub(crate) level: &'a str,
     pub(crate) request_id: &'a str,
     pub(crate) product: &'a str,
+    pub(crate) node: Option<Id>,
     pub(crate) program: &'a str,
     pub(crate) modules: &'a str,
     pub(crate) job: &'a str,
@@ -185,6 +221,7 @@ pub(crate) fn software_ended(end: &SoftwareEnd<'_>) {
             program = %end.program,
             modules = %end.modules,
             job = %end.job,
+            node = end.node.map(tracing::field::display),
             outcome = %"software_done",
             elapsed_ms,
         ),
@@ -198,6 +235,7 @@ pub(crate) fn software_ended(end: &SoftwareEnd<'_>) {
             program = %end.program,
             modules = %end.modules,
             job = %end.job,
+            node = end.node.map(tracing::field::display),
             outcome = %failure.key,
             detail = ?clip(&failure.detail),
             elapsed_ms,
@@ -205,7 +243,7 @@ pub(crate) fn software_ended(end: &SoftwareEnd<'_>) {
     }
 }
 
-pub(crate) fn frame(peer: Peer, id: u64, failure: &Failure) {
+pub(crate) fn frame(peer: Peer, node: Option<Id>, id: u64, failure: &Failure) {
     tracing::warn!(
         target: AUDIT,
         op = "-",
@@ -215,6 +253,7 @@ pub(crate) fn frame(peer: Peer, id: u64, failure: &Failure) {
         product = "-",
         peer_uid = peer.uid,
         caller = %peer.caller,
+        node = node.map(tracing::field::display),
         id,
         outcome = %failure.key,
         detail = ?clip(&failure.detail),
@@ -297,12 +336,14 @@ mod tests {
             },
             request_id: "req-1".to_owned(),
             product: "panel".to_owned(),
+            node: None,
             args,
         };
         let peer = Peer {
             uid: 0,
-            caller: Caller::Kernel,
+            caller: Caller::Link,
         };
+        let node = Id::generate();
         let install = request(
             "host.software.install",
             json!({ "program": "php", "modules": ["zip", "gd"] }),
@@ -310,28 +351,28 @@ mod tests {
         let text = recorded(|| {
             operation(
                 peer,
+                Some(node),
                 &install,
                 None,
                 &Ok(json!({ "job": "00676c0f2a1b2c3d" })),
                 Duration::ZERO,
             );
         });
-        assert!(
-            text.contains(
-                "program=php modules=gd,zip job=00676c0f2a1b2c3d peer_uid=0 caller=kernel outcome=ok"
-            ),
-            "{text}"
-        );
+        let caller = format!("peer_uid=0 caller=link node={node} outcome=ok");
+        let changed = format!("program=php modules=gd,zip job=00676c0f2a1b2c3d {caller}");
+        assert!(text.contains(&changed), "{text}");
         let get = request("host.pkg.get", json!({ "name": "nginx" }));
-        let text = recorded(|| operation(peer, &get, None, &Ok(json!({})), Duration::ZERO));
+        let text = recorded(|| operation(peer, None, &get, None, &Ok(json!({})), Duration::ZERO));
         assert!(!text.contains("program="), "{text}");
+        assert!(!text.contains("node="), "{text}");
         let failure = Failure::new("host.error.interrupted", "the unit ended");
-        let end = |error| SoftwareEnd {
+        let end = |node, error| SoftwareEnd {
             op: "host.software.install",
             actor: "alice",
             level: "admin",
             request_id: "req-1",
             product: "panel",
+            node,
             program: "php",
             modules: "gd,zip",
             job: "00676c0f2a1b2c3d",
@@ -339,13 +380,21 @@ mod tests {
             elapsed: Duration::from_secs(5),
         };
         let text = recorded(|| {
-            software_ended(&end(None));
-            software_ended(&end(Some(&failure)));
+            software_ended(&end(None, None));
+            software_ended(&end(Some(node), None));
+            software_ended(&end(Some(node), Some(&failure)));
         });
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 2, "{text}");
+        let of_the_node = format!("job=00676c0f2a1b2c3d node={node} ");
+        assert_eq!(lines.len(), 3, "{text}");
         assert!(lines[0].contains("job=00676c0f2a1b2c3d outcome=software_done elapsed_ms=5000"));
-        assert!(lines[1].contains("outcome=host.error.interrupted detail=\"the unit ended\""));
+        assert!(
+            lines[1].contains(&format!("{of_the_node}outcome=software_done")),
+            "{text}"
+        );
+        assert!(lines[2].contains(&format!(
+            "{of_the_node}outcome=host.error.interrupted detail=\"the unit ended\""
+        )));
     }
 
     #[test]

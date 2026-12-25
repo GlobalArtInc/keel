@@ -8,12 +8,12 @@ use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use keel_host_agent::{
-    Access, Agent, AgentError, Caller, Failure, Operation, OperationCall, Policy, Template,
+    Access, Agent, AgentError, Caller, Failure, Node, Operation, OperationCall, Policy, Template,
 };
 use keel_kernel::Composition;
 use keel_sdk::schemars::JsonSchema;
 use keel_sdk::{
-    AgentAccess, AgentCaller, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
+    AgentAccess, AgentCaller, AgentContact, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
     ConfigTemplate, JobState, ModuleDef, Registrar,
 };
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,9 @@ const DIGEST_CLASS: &str = "note";
 const JOB_STATE: &str = "note.job.state";
 const JOB_CLASS: &str = "note.job";
 const CALLER: &str = "note.caller";
+const CONTACT: &str = "note.contact";
 const PURGE: &str = "note.purge";
+const NODE: &str = "01J9Q3W6B1R8N5X2K4T7M0V9Z3";
 const PURGED_FILE: &str = "keel-demo-purged";
 const SIGN: &str = "note.sign";
 const SIGN_CLASS: &str = "sign";
@@ -129,6 +131,11 @@ fn caller(scope: &dyn AgentScope, _: Value) -> Result<String, AgentOpError> {
     Ok(format!("{:?}", scope.caller()))
 }
 
+fn contact(scope: &dyn AgentScope, _: Value) -> Result<Option<bool>, AgentOpError> {
+    let contact = scope.contact();
+    Ok(contact.map(|contact| contact.recorded_at.is_some()))
+}
+
 fn purge(scope: &dyn AgentScope, _: Value) -> Result<(), AgentOpError> {
     fs::write(scope.resolve("notes", PURGED_FILE)?, "")
         .map_err(|error| AgentOpError::new("host.error.io", error.to_string()))
@@ -168,6 +175,7 @@ fn note_init(r: &mut Registrar) -> keel_sdk::Result<()> {
         .contribute(AgentOp::new::<PeekArgs, Peek>(DIGEST_PEEK, peek).policy(DIGEST_CLASS))
         .contribute(AgentOp::read::<JobArgs, JobState>(JOB_STATE, job_state).policy(JOB_CLASS))
         .contribute(AgentOp::read::<Value, String>(CALLER, caller))
+        .contribute(AgentOp::read::<Value, Option<bool>>(CONTACT, contact))
         .contribute(AgentOp::new::<Value, ()>(PURGE, purge).at_console())
         .contribute(AgentOp::new::<SignArgs, Signed>(SIGN, sign).policy(SIGN_CLASS))
         .contribute(AgentOp::new::<SignArgs, Signed>(MARK, sign).policy(MARK_CLASS));
@@ -256,6 +264,17 @@ impl AgentScope for Scope<'_, '_> {
             Caller::Link => AgentCaller::Link,
             Caller::Console => AgentCaller::Console,
         }
+    }
+
+    fn contact(&self) -> Option<AgentContact> {
+        self.0.contact().map(|contact| {
+            let known = AgentContact::new(contact.recorded_at, contact.age, contact.revoked_at);
+            if contact.this_boot {
+                known.of_this_boot()
+            } else {
+                known
+            }
+        })
     }
 
     fn jobs(&self) -> &dyn AgentJobs {
@@ -373,6 +392,7 @@ struct Site {
     stop: Option<oneshot::Sender<()>>,
     next_id: u64,
     prefix: String,
+    node: bool,
 }
 
 impl Site {
@@ -412,10 +432,16 @@ impl Site {
             root = root.display()
         );
         fs::write(root.join("agent.yaml"), policy).expect("the policy");
-        let policy = Policy::load(&root.join("agent.yaml")).expect("the policy parses");
+        if node {
+            let file = format!("version: 1\npanel: p\nca: c\nnode: {NODE}\n");
+            fs::write(root.join("node.yaml"), file).expect("the file of the node");
+        }
+        let policy = Policy::load(&root.join("agent.yaml"));
+        let file = Node::load(&root.join("node.yaml")).expect("the file of the node parses");
         let (operations, templates) = demo_catalogue();
-        let agent = Agent::for_user(policy, "tester", root.join("templates"), node)
+        let agent = Agent::for_user(policy, "tester", root.join("templates"), file)
             .expect("the admitted account is found")
+            .kept_in(root.join("opt"), &root.join("state"))
             .extend(operations, templates)
             .expect("the demo catalogue extends the agent");
         let socket = root.join("run/agent.sock");
@@ -438,6 +464,7 @@ impl Site {
             stop: Some(stop),
             next_id: 1,
             prefix: prefix.to_owned(),
+            node,
         }
     }
 
@@ -468,7 +495,7 @@ impl Site {
     fn call(&mut self, op: &str, product: &str, args: Value) -> Value {
         let id = self.next_id;
         self.next_id += 1;
-        let request = json!({
+        let mut request = json!({
             "id": id,
             "op": op,
             "actor": { "login": "alice", "level": "user" },
@@ -476,6 +503,9 @@ impl Site {
             "product": product,
             "args": args,
         });
+        if self.node {
+            request["node"] = json!(NODE);
+        }
         let mut stream = UnixStream::connect(&self.socket).expect("a connection");
         stream
             .set_read_timeout(Some(Duration::from_secs(30)))
@@ -1462,6 +1492,12 @@ fn an_operation_kept_for_the_console_is_closed_to_the_admitted_uid_which_its_han
         let mut site = Site::start_on(prefix, node);
         let answer = site.call(CALLER, "demo", json!({}));
         assert_eq!(data(&answer), caller);
+        let answer = site.call(CONTACT, "demo", json!({}));
+        assert_eq!(data(&answer), &json!(node.then_some(false)));
+        let seen = json!({ "recordedAt": 1_800_000_000_000_i64, "term": 1 });
+        data(&site.call("host.panel.seen", "host", seen));
+        let answer = site.call(CONTACT, "demo", json!({}));
+        assert_eq!(data(&answer), true);
         let answer = site.call(PURGE, "demo", json!({}));
         let detail = refused(&answer, "host.error.policy");
         assert!(detail.contains("console"), "{detail}");
@@ -1470,6 +1506,22 @@ fn an_operation_kept_for_the_console_is_closed_to_the_admitted_uid_which_its_han
         let named = format!("caller={}", caller.to_lowercase());
         assert!(line.contains(&named), "{named} in {line}");
         assert!(line.contains("outcome=host.error.policy"), "{line}");
+    }
+}
+
+#[test]
+fn the_facts_of_a_node_name_every_operation_its_products_contribute() {
+    let mut site = Site::start_on("facts", true);
+    let answer = site.call("host.node.facts", "host", json!({}));
+    let named: Vec<&str> = data(&answer)["ops"]
+        .as_array()
+        .expect("the operations")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let (contributed, _) = demo_contributions();
+    for op in contributed.iter().map(AgentOp::name) {
+        assert!(named.contains(&op), "{op} in {named:?}");
     }
 }
 

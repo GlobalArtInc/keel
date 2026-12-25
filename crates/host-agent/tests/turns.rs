@@ -331,6 +331,31 @@ fn a_deletion_whose_account_moved_while_it_waited_waits_for_the_new_home_too() {
 }
 
 #[test]
+fn a_deletion_whose_caller_leaves_while_it_waits_for_the_new_home_is_never_done() {
+    let site = Site::start();
+    let former = site.working(ALICE, "former");
+    let present = site.working("keel-demo-moved", "present");
+    let left = site.demo(DELETE, json!({ "name": "kd_alice" }));
+    site.eventually("the account is looked up", || {
+        site.called("getent kd_alice") > 0
+    });
+    site.homes("keel-demo-moved");
+    site.open("former");
+    former.done();
+    site.eventually("the new home is looked up", || {
+        site.called("getent kd_alice") > 2
+    });
+    drop(left);
+    let again = site.demo(DELETE, json!({ "name": "kd_alice" }));
+    assert_eq!(site.called("usermod kd_alice"), 0);
+
+    site.open("present");
+    present.done();
+    assert_eq!(again.done(), json!({ "removed": true }));
+    assert_eq!(site.called("userdel kd_alice"), 1);
+}
+
+#[test]
 fn what_gets_no_turn_within_the_limit_of_its_answer_is_busy_and_never_done() {
     let site = Site::within(3);
     let former = site.working(ALICE, "former");
