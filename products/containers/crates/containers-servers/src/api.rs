@@ -8,6 +8,10 @@ use crate::server::{STATE_ERROR, STATE_NO_ENGINE, STATE_NO_POLICY, STATE_SILENT}
 
 pub const STATE_CONNECTED: &str = "connected";
 
+pub fn is_agent_answering(state: &str) -> bool {
+    [STATE_CONNECTED, STATE_ERROR].contains(&state)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Server {
     pub id: String,

@@ -9,7 +9,7 @@ use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, TaskRunner, TaskSpec, Texts};
 use keel::sdk::tokio::time::{Instant, sleep};
 use keel::types::{ErrorCode, Scope, TaskLink};
-use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers};
+use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers, is_agent_answering};
 use keel_host::api::{Host, HostExecutor, Origin};
 use keel_system::tasks::api::Drain;
 
@@ -35,6 +35,7 @@ const CANCELLED: &str = "containers.container.error.cancelled";
 const STOPPED: &str = "containers.container.error.stopped";
 const STALLED: &str = "containers.container.error.stalled";
 const STUCK: &str = "containers.container.error.stuck";
+const UNRECORDED: &str = "containers.container.error.unrecorded";
 const ROLLED_BACK: &str = "containers.container.error.rolled_back";
 const NOT_REVERTED: &str = "containers.container.error.not_reverted";
 const NONE_RUNS: &str = "containers.container.error.none_runs";
@@ -43,6 +44,7 @@ const PULLING: &str = "containers.container.progress.pull";
 const SAME: &str = "containers.container.progress.same";
 const UNDOING: &str = "containers.container.progress.undo";
 const NOT_UNDONE: &str = "containers.container.progress.stuck";
+const NOT_RECORDED: &str = "containers.container.progress.unrecorded";
 const NOT_FOUND: &str = "containers.failed.not_found";
 const NOT_A_CHANGE: &str = "containers.failed.not_a_change";
 const NOT_RETURNED: &str = "containers.failed.not_returned";
@@ -61,9 +63,10 @@ const STEPS: [(&str, u64, &str); 6] = [
     ("create", 2, "containers.container.progress.create"),
     ("start", 3, "containers.container.progress.start"),
     ("check", 4, "containers.container.progress.check"),
-    ("commit", 5, "containers.container.progress.check"),
+    (COMMIT, 5, "containers.container.progress.check"),
 ];
 const EVERY_STEP: u64 = 6;
+const COMMIT: &str = "commit";
 const UNDO: &str = "undo-";
 const WHOLE: u64 = 100;
 const TICK: Duration = Duration::from_secs(1);
@@ -186,7 +189,7 @@ enum Ending {
     Refused(Told),
     Lost,
     Stalled,
-    Stuck(Told),
+    Stuck(&'static str, Told),
     Stopped,
     Left,
 }
@@ -224,8 +227,14 @@ struct Still {
     since: DateTime<Utc>,
 }
 
-pub(crate) fn connected(server: &Server) -> Result<()> {
-    if server.state == STATE_CONNECTED {
+fn is_open_to(order: &Order) -> Result<()> {
+    let state = order.server.state.as_str();
+    let is_open = if order.op == ops::ENGINE_RESTART {
+        is_agent_answering(state)
+    } else {
+        state == STATE_CONNECTED
+    };
+    if is_open {
         Ok(())
     } else {
         Err(KeelError::conflict(ERROR_NOT_CONNECTED))
@@ -233,7 +242,7 @@ pub(crate) fn connected(server: &Server) -> Result<()> {
 }
 
 pub(crate) async fn start<P>(call: &Call<P>, order: Order) -> Result<Accepted> {
-    connected(&order.server)?;
+    is_open_to(&order)?;
     let tx = call.tx()?;
     let now = call.require::<dyn Clock>()?.now();
     let runner = call.require::<dyn TaskRunner>()?;
@@ -410,10 +419,10 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
         }
         Ending::Lost => (State::Lost, named(LOST, &[])),
         Ending::Stalled => (State::Lost, named(STALLED, &[("command", LOOK)])),
-        Ending::Stuck(told) => {
+        Ending::Stuck(key, told) => {
             let cause = courier.words_of(told);
             let more = [("cause", cause.as_str()), ("command", LOOK)];
-            (State::Lost, named(STUCK, &more))
+            (State::Lost, named(key, &more))
         }
     };
     close(&voice, &row, state, reason.clone(), made).await?;
@@ -608,7 +617,12 @@ impl Courier<'_> {
                 Ok(Underway { step, stuck, .. }) => {
                     unreached = 0;
                     if still.is_over(step.as_ref(), self.clock.now()) {
-                        return stuck.map_or(Ending::Stalled, Ending::Stuck);
+                        let key = if step.as_deref() == Some(COMMIT) {
+                            UNRECORDED
+                        } else {
+                            STUCK
+                        };
+                        return stuck.map_or(Ending::Stalled, |told| Ending::Stuck(key, told));
                     }
                     let sight = Sight {
                         step,
@@ -774,8 +788,13 @@ impl Courier<'_> {
             self.report(done, Some(WHOLE), PULLING).await;
         } else if let Some(cause) = &sight.stuck {
             let told = json!({ "cause": cause });
-            let words = say(self.texts, self.lang, NOT_UNDONE, told);
-            self.report(0, None, &words).await;
+            let (done, total, key) = if step == Some(COMMIT) {
+                (EVERY_STEP - 1, Some(EVERY_STEP), NOT_RECORDED)
+            } else {
+                (0, None, NOT_UNDONE)
+            };
+            let words = say(self.texts, self.lang, key, told);
+            self.report(done, total, &words).await;
         } else if let Some((_, done, words)) =
             STEPS.into_iter().find(|(name, ..)| Some(*name) == step)
         {

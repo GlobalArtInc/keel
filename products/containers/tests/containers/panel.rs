@@ -597,7 +597,71 @@ async fn why_the_former_version_does_not_return_is_shown_while_it_is_tried() {
 }
 
 #[tokio::test]
-async fn a_revert_that_failed_tells_which_version_works() {
+async fn an_outcome_that_is_not_written_down_is_not_told_as_a_way_back() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    let stuck = json!({ "key": "containers.failed.no_room", "params": {} });
+    updated(&agent, &harness, at("commit", &stuck)).await;
+    let shown = "5|6|The chosen version is in place, but the outcome could not be written down yet, it is being tried again. The reason: There is too little free space on the disk of the server";
+    eventually("the reason is shown", async || {
+        rows(&harness, PROGRESS).await == [shown]
+    })
+    .await;
+    harness.clock().advance(TimeDelta::minutes(16));
+    settled(&harness, "containers.container.update|web|lost").await;
+    let reasons = rows(&harness, REASONS).await;
+    let reason: Value = serde_json::from_str(&reasons[0]).expect("a reason");
+    assert_eq!(
+        reason["key"],
+        json!("containers.container.error.unrecorded")
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_stopped_engine_is_started_from_the_panel_while_the_agent_answers() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    agent.answers("containers.engine.restart", running());
+    let restart = "containers.server.engine_restart";
+    let volume = json!({ "name": "fresh" });
+    let engine = json!({ "engine": "Docker", "command": "systemctl start docker.service" });
+    for (answer, may_restart) in [
+        (Answer::Silent, false),
+        (
+            Answer::Refuses("containers.failed.engine_stopped", engine),
+            true,
+        ),
+    ] {
+        agent.answers("containers.engine.info", answer);
+        polled(&harness).await;
+        polled(&harness).await;
+        let servers = listed(&harness, "containers.server.list").await;
+        let server = &servers["data"][0];
+        assert_eq!(server["canRestart"], json!(may_restart), "{server}");
+        assert_eq!(
+            refused(&harness, "containers.volume.create", volume.clone()).await,
+            "containers.server.error.not_connected"
+        );
+        let one = json!({ "id": server["id"] });
+        if may_restart {
+            crate::data(&harness, restart, one).await;
+        } else {
+            assert_eq!(
+                refused(&harness, restart, one).await,
+                "containers.server.error.not_connected"
+            );
+        }
+    }
+    settled(&harness, &format!("{restart}|docker|done")).await;
+    assert_eq!(agent.asked("containers.engine.restart").len(), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_revert_that_failed_tells_which_version_is_left() {
     let agent = Agent::start();
     let harness = agent.boot().await;
     let mut web = own("web", 'a', true, 1);
