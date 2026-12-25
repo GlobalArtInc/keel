@@ -2402,7 +2402,11 @@ name = "keel-containers-stacks"
 version = "0.8.0-rc.2"
 dependencies = [
  "keel",
+ "keel-containers-compose",
  "keel-containers-core",
+ "keel-containers-rules",
+ "keel-containers-servers",
+ "tracing",
 ]
 
 [[package]]
