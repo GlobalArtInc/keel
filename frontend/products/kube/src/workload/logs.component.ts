@@ -147,6 +147,10 @@ function boundsOf(period: KeelLogPeriod): Bounds {
     .pick {
       width: min(100%, 320px);
     }
+    .previous {
+      align-items: center;
+      min-height: var(--phx-control-height);
+    }
     .notice {
       display: block;
       margin-bottom: 12px;

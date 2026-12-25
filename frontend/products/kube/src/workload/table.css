@@ -18,6 +18,9 @@ td {
   border-bottom: 1px solid var(--phx-line);
   overflow-wrap: anywhere;
 }
+tbody tr:last-child td {
+  border-bottom: 0;
+}
 th:last-child,
 td:last-child {
   padding-right: 0;
