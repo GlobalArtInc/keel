@@ -343,8 +343,9 @@ A zone whose check fails turns to `error` with the tool's output, raises the pro
 
 `--product panel` installs the bundle and the daemons it drives. Before the units of keel are
 installed, the installer answers the mailer question of postfix with `Internet Site`, installs
-`nginx php-fpm mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd
-vsftpd libpam-pwdfile` from the distribution in one `apt-get install`, and prepares what the
+`nginx php-fpm php-curl php-gd php-intl php-mbstring php-mysql php-xml php-zip mariadb-server
+mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd vsftpd libpam-pwdfile` from the
+distribution in one `apt-get install`, and prepares what the
 roots of `file_roots` in `/etc/keel/agent.yaml` need: `/var/www`, `/var/lib/keel-panel-acme`,
 `/var/lib/keel-panel-dumps` and `/var/lib/keel-panel-backups` for root, `/etc/ssl/keel` for root
 alone and `/var/lib/keel-panel-transfer` for `keel` alone. The kernel unit is sandboxed with
