@@ -8,7 +8,7 @@ use crate::client::Client;
 use crate::credential::{Credential, SecretText};
 use crate::error::{Error, Outcome};
 use crate::model::Kind;
-use crate::tls::{Authority, CertificateFault};
+use crate::tls::{Authority, Certificate, CertificateFault};
 
 fn version() -> Reply {
     Reply::Json(200, json!({ "gitVersion": "v1.33.6" }))
@@ -93,6 +93,35 @@ async fn the_key_reaches_the_cluster_and_nothing_it_points_to() {
     ));
     assert_eq!(error.outcome(), Outcome::Refused);
     assert!(elsewhere.seen().is_empty());
+}
+
+#[tokio::test]
+async fn the_certificate_of_the_cluster_is_the_one_shown_in_the_connection() {
+    let shown = async |common: Option<&str>| {
+        let ca = Ca::new();
+        let pair = ca.issue("127.0.0.1", |params| {
+            let host = "kubernetes.default".try_into().unwrap();
+            params.subject_alt_names.push(rcgen::SanType::DnsName(host));
+            params.not_after = rcgen::date_time_ymd(2090, 2, 3);
+            params.distinguished_name = rcgen::DistinguishedName::new();
+            if let Some(common) = common {
+                let name = rcgen::DnType::CommonName;
+                params.distinguished_name.push(name, common);
+            }
+        });
+        let cluster = Cluster::with(ca, &pair, |_| version());
+        cluster.client().certificate().await.unwrap()
+    };
+    for (common, name) in [
+        (Some("kube-apiserver"), "kube-apiserver"),
+        (None, "kubernetes.default"),
+    ] {
+        let expected = Certificate {
+            name: name.to_owned(),
+            not_after: "2090-02-03T00:00:00Z".parse().unwrap(),
+        };
+        assert_eq!(shown(common).await, expected);
+    }
 }
 
 #[test]

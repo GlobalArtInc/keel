@@ -99,8 +99,15 @@ rules:
   resources:
   - daemonsets
   - deployments
-  - deployments/scale
   - statefulsets
+  verbs:
+  - create
+  - patch
+  - update
+- apiGroups:
+  - apps
+  resources:
+  - deployments/scale
   - statefulsets/scale
   verbs:
   - patch
@@ -110,7 +117,8 @@ rules:
   - cronjobs
   - jobs
   verbs:
-  - patch
+  - create
+  - update
 - apiGroups:
   - ""
   resources:

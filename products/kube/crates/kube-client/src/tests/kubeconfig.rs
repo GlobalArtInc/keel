@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::server::{Ca, Pair, TOKEN};
 use crate::credential::Credential;
-use crate::kubeconfig::{Reason, read};
+use crate::kubeconfig::{Connection, Reason, Refusal, read};
 
 fn packed(text: &str) -> String {
     STANDARD.encode(text)
@@ -37,9 +37,10 @@ fn yaml(value: &Value) -> String {
     serde_yaml_ng::to_string(value).unwrap()
 }
 
-fn reason(text: &str) -> (Option<String>, Reason) {
-    let refusal = read(text).unwrap_err();
-    (refusal.context, refusal.reason)
+fn only(file: &Value) -> Result<Connection, Vec<Reason>> {
+    let mut contexts = read(&yaml(file)).unwrap();
+    assert_eq!((contexts.len(), contexts[0].name.as_str()), (1, "office"));
+    contexts.remove(0).connection
 }
 
 #[test]
@@ -53,18 +54,19 @@ fn a_file_that_holds_everything_itself_is_read() {
     let contexts = read(&text).unwrap();
     let context = &contexts[0];
     assert_eq!((context.name.as_str(), context.current), ("office", true));
-    assert_eq!(context.server.as_str(), "https://198.51.100.80:6443");
-    assert_eq!(context.authority.pem(), ca.pem().trim());
-    assert!(matches!(&context.credential, Credential::Token(token) if token.expose() == TOKEN));
+    let connection = context.connection.as_ref().unwrap();
+    assert_eq!(connection.server.as_str(), "https://198.51.100.80:6443");
+    assert_eq!(connection.authority.pem(), ca.pem().trim());
+    assert!(matches!(&connection.credential, Credential::Token(token) if token.expose() == TOKEN));
     assert!(!format!("{contexts:?}").contains(&TOKEN[..8]));
 
     let user = json!({ "client-certificate-data": packed(&cert), "client-key-data": packed(&key) });
-    let contexts = read(&yaml(&file(cluster(&ca), user))).unwrap();
+    let connection = only(&file(cluster(&ca), user)).unwrap();
     assert!(matches!(
-        &contexts[0].credential,
+        &connection.credential,
         Credential::ClientCertificate { key: read, .. } if read.expose() == key.trim()
     ));
-    assert!(!format!("{contexts:?}").contains("PRIVATE"));
+    assert!(!format!("{connection:?}").contains("PRIVATE"));
 }
 
 #[test]
@@ -142,18 +144,72 @@ fn everything_that_reaches_outside_the_file_is_refused_by_name() {
             "client_certificate_data",
         ),
     ] {
-        let (context, reason) = reason(&yaml(&file));
-        assert_eq!(reason.key(), expected);
-        assert_eq!(context.as_deref(), Some("office"), "{expected}");
+        let reasons = only(&file).unwrap_err();
+        let keys: Vec<_> = reasons.into_iter().map(Reason::key).collect();
+        assert_eq!(keys, [expected]);
     }
 
     let mut lost = file(cluster(&ca), token());
     lost["contexts"][0]["context"]["user"] = json!("nobody");
-    assert_eq!(reason(&yaml(&lost)).1, Reason::User);
+    assert_eq!(only(&lost).unwrap_err(), [Reason::User]);
     let mut double = file(cluster(&ca), token());
     let twin = double["clusters"][0].clone();
     double["clusters"].as_array_mut().unwrap().push(twin);
-    assert_eq!(reason(&yaml(&double)).1, Reason::Cluster);
+    assert_eq!(only(&double).unwrap_err(), [Reason::Cluster]);
+}
+
+#[test]
+fn a_context_that_cannot_be_used_does_not_hide_the_others() {
+    let ca = Ca::new();
+    let mut file = file(cluster(&ca), json!({ "token": TOKEN }));
+    let push = |file: &mut Value, section: &str, entry: Value| {
+        file[section].as_array_mut().unwrap().push(entry);
+    };
+    let far = with(cluster(&ca), "proxy-url", json!("http://203.0.113.9"));
+    push(
+        &mut file,
+        "clusters",
+        json!({ "name": "far", "cluster": far }),
+    );
+    let user = json!({ "exec": { "command": "sh" }, "username": "admin", "password": "hunter2" });
+    push(&mut file, "users", json!({ "name": "cloud", "user": user }));
+    for (name, cluster, user) in [
+        ("cloud", "far", "cloud"),
+        ("twin", "office-cluster", "office-user"),
+        ("twin", "office-cluster", "office-user"),
+        ("", "office-cluster", "office-user"),
+        ("two\nlines", "office-cluster", "office-user"),
+        ("last", "office-cluster", "office-user"),
+    ] {
+        let context = json!({ "cluster": cluster, "user": user });
+        push(
+            &mut file,
+            "contexts",
+            json!({ "name": name, "context": context }),
+        );
+    }
+    let contexts = read(&yaml(&file)).unwrap();
+    let shown: Vec<_> = contexts
+        .iter()
+        .map(|context| {
+            let reasons = context.connection.as_ref().err().cloned();
+            (context.name.as_str(), reasons.unwrap_or_default())
+        })
+        .collect();
+    let cloud = vec![Reason::Proxy, Reason::Exec, Reason::Password];
+    assert_eq!(
+        shown,
+        [
+            ("office", vec![]),
+            ("cloud", cloud),
+            ("twin", vec![Reason::Name]),
+            ("twin", vec![Reason::Name]),
+            ("", vec![Reason::Name]),
+            ("twolines", vec![Reason::Name]),
+            ("last", vec![]),
+        ]
+    );
+    assert!(!format!("{contexts:?}").contains("hunter2"));
 }
 
 #[test]
@@ -179,35 +235,35 @@ fn a_file_that_is_too_large_or_unfolds_is_refused_quickly() {
         yaml(&file)
     };
     for (text, expected) in [
-        ("x".repeat((256 << 10) + 1), Reason::TooLarge),
-        (format!("{nested}{good}"), Reason::Unreadable),
-        (strings, Reason::Unreadable),
-        ("[".repeat(200_000), Reason::Unreadable),
-        ("{a: ".repeat(60_000), Reason::Unreadable),
+        ("x".repeat((256 << 10) + 1), Refusal::TooLarge),
+        (format!("{nested}{good}"), Refusal::Anchors),
+        (strings, Refusal::Anchors),
+        ("[".repeat(200_000), Refusal::Unreadable),
+        ("{a: ".repeat(60_000), Refusal::Unreadable),
         (
             format!("{}{}", "[".repeat(100), "a, ".repeat(80_000)),
-            Reason::Unreadable,
+            Refusal::Unreadable,
         ),
         (
             (0..40_000).map(|key| format!("{key:x}:\n")).collect(),
-            Reason::Empty,
+            Refusal::Empty,
         ),
-        ("- ".repeat(120_000), Reason::Unreadable),
-        ("? ".repeat(120_000), Reason::Unreadable),
-        ("&a ".repeat(80_000), Reason::Unreadable),
-        (format!("{good}---\n{good}"), Reason::Unreadable),
-        (format!("{good}kind: Config\n"), Reason::Unreadable),
+        ("- ".repeat(120_000), Refusal::Unreadable),
+        ("? ".repeat(120_000), Refusal::Unreadable),
+        ("&a ".repeat(80_000), Refusal::Unreadable),
+        (format!("{good}---\n{good}"), Refusal::Unreadable),
+        (format!("{good}kind: Config\n"), Refusal::Unreadable),
         (
             good.replace("token: ", "token: !secret "),
-            Reason::Unreadable,
+            Refusal::Unreadable,
         ),
-        (many, Reason::TooMany),
-        ("contexts: []\n".to_owned(), Reason::Empty),
-        ("contexts: 5\n".to_owned(), Reason::Unreadable),
-        (String::new(), Reason::Unreadable),
+        (many, Refusal::TooMany),
+        ("contexts: []\n".to_owned(), Refusal::Empty),
+        ("contexts: 5\n".to_owned(), Refusal::Unreadable),
+        (String::new(), Refusal::Unreadable),
     ] {
         let started = Instant::now();
-        assert_eq!(reason(&text).1, expected, "{text:.60}");
+        assert_eq!(read(&text).unwrap_err(), expected, "{text:.60}");
         let spent = started.elapsed();
         assert!(spent < Duration::from_secs(2), "{spent:?} {text:.60}");
     }
@@ -241,9 +297,9 @@ proptest! {
         prop_assume!(!known.contains(&key.as_str()));
         let (mut place, mut user) = (cluster(&ca), json!({ "token": TOKEN }));
         (if in_user { &mut user } else { &mut place })[&key] = json!(value);
-        let refusal = read(&yaml(&file(place, user))).unwrap_err();
-        prop_assert_eq!(refusal.context.as_deref(), Some("office"));
-        let shown = format!("{refusal:?} {refusal}");
+        let contexts = read(&yaml(&file(place, user))).unwrap();
+        prop_assert!(contexts[0].connection.is_err());
+        let shown = format!("{contexts:?}");
         prop_assert!(!shown.contains(&TOKEN[..8]));
     }
 }

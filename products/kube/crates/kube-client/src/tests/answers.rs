@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::server::{Cluster, HASTY, Reply, TOKEN, client, name, shop, token};
 use crate::address::Scope;
 use crate::client::Client;
-use crate::error::{Error, FieldOwner, Outcome};
+use crate::error::{Error, Outcome};
 use crate::model::Kind;
 
 async fn restart(client: Client) -> Error {
@@ -150,23 +150,20 @@ async fn a_list_without_an_end_stops_at_the_limit() {
 #[tokio::test]
 async fn refusals_of_the_cluster_keep_their_meaning() {
     let causes = json!({ "causes": [
-        { "reason": "FieldManagerConflict", "field": ".spec.replicas",
-          "message": "conflict with \"kustomize-controller\" using apps/v1 at 2026-12-25T16:58:00Z" },
         { "reason": "FieldValueInvalid", "field": "spec.replicas", "message": "must be positive" },
     ] });
-    let managers = vec![FieldOwner {
-        manager: "kustomize-controller".to_owned(),
-        field: ".spec.replicas".to_owned(),
-    }];
-    let untyped = "failed to create typed patch object (shop/checkout; apps/v1, Kind=Deployment): .spec.foo: field not declared in schema";
     for (status, message, expected, outcome) in [
         (401, "Unauthorized", "Unauthorized", Outcome::Refused),
         (403, "is forbidden", "Forbidden", Outcome::Refused),
         (404, "not found", "NotFound", Outcome::Refused),
-        (409, "Apply failed", "Conflict", Outcome::Refused),
+        (
+            409,
+            "please apply your changes to the latest version",
+            "Conflict",
+            Outcome::Refused,
+        ),
         (422, "is invalid", "Invalid", Outcome::Refused),
         (400, "strict decoding error", "Invalid", Outcome::Refused),
-        (500, untyped, "Invalid", Outcome::Refused),
         (429, "slow down", "Broken", Outcome::Refused),
         (
             500,
@@ -186,9 +183,6 @@ async fn refusals_of_the_cluster_keep_their_meaning() {
         );
         assert_eq!(error.outcome(), outcome, "{status} {message}");
         match &error {
-            Error::Conflict {
-                managers: found, ..
-            } => assert_eq!(*found, managers),
             Error::Forbidden {
                 verb,
                 resource,
@@ -198,7 +192,7 @@ async fn refusals_of_the_cluster_keep_their_meaning() {
                 (*verb, resource.as_str(), namespace.as_deref()),
                 ("patch", "deployments.apps", Some("shop"))
             ),
-            Error::Invalid { fields, .. } => assert_eq!(fields[1].path, "spec.replicas"),
+            Error::Invalid { fields, .. } => assert_eq!(fields[0].path, "spec.replicas"),
             _ => {}
         }
     }
@@ -210,7 +204,7 @@ async fn the_key_never_shows_in_errors_or_debug_even_if_the_cluster_repeats_it()
     for status in [400, 401, 403, 404, 409, 422, 429, 500] {
         for text in [TOKEN, long.as_str()] {
             let body = json!({ "message": text, "details": { "causes": [
-                { "reason": "FieldManagerConflict", "message": format!("conflict with \"{TOKEN}\""), "field": TOKEN },
+                { "message": format!("not {TOKEN}"), "field": TOKEN },
             ] } });
             let page = format!(
                 "HTTP/1.1 {status} {TOKEN}\r\nContent-Length: {}\r\n\r\n{text}",

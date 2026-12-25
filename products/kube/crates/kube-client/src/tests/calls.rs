@@ -9,7 +9,7 @@ use crate::client::Access;
 use crate::error::Error;
 use crate::logs::LogQuery;
 use crate::model::Kind;
-use crate::objects::Object;
+use crate::objects::{Object, owners};
 use crate::ownership::{Owner, Tool};
 use crate::source::Source;
 
@@ -42,6 +42,7 @@ fn deployment() -> Value {
             },
             "template": { "spec": { "containers": [{ "name": "checkout", "image": "shop/checkout:3.8.1" }] } },
         },
+        "status": { "replicas": 3 },
     })
 }
 
@@ -148,7 +149,7 @@ async fn pods_are_found_by_the_selector_and_never_by_guessing() {
 }
 
 #[tokio::test]
-async fn an_edit_is_applied_as_keel_against_the_version_that_was_read() {
+async fn an_edit_replaces_the_version_that_was_read_and_a_new_object_has_none() {
     let cluster = Cluster::start(|seen| match seen.method.as_str() {
         "GET" => Reply::Json(200, deployment()),
         _ => Reply::Json(200, seen.json()),
@@ -159,28 +160,99 @@ async fn an_edit_is_applied_as_keel_against_the_version_that_was_read() {
         .await
         .unwrap();
     assert_eq!(object.resource_version(), Some("41"));
-    assert_eq!(object.value().pointer("/metadata/managedFields"), None);
-    client.dry_run(&object, false).await.unwrap();
-    client.apply(&object, true).await.unwrap();
-    let seen = cluster.seen();
-    let place = "/apis/apps/v1/namespaces/shop/deployments/checkout?fieldManager=keel&fieldValidation=Strict";
-    assert_eq!(seen[1].target, format!("{place}&force=false&dryRun=All"));
-    assert_eq!(seen[2].target, format!("{place}&force=true"));
-    for write in &seen[1..] {
-        assert_eq!(write.method, "PATCH");
-        assert_eq!(
-            write.header("content-type"),
-            Some("application/apply-patch+yaml")
-        );
-        assert_eq!(write.json()["metadata"]["resourceVersion"], "41");
-    }
-
+    client.dry_run(&object).await.unwrap();
+    client.apply(&object).await.unwrap();
+    assert!(matches!(
+        client.create(&object).await,
+        Err(Error::Invalid { .. })
+    ));
     let mut unread = object.into_value();
     unread["metadata"]["resourceVersion"] = json!("");
     let unread = Object::new(unread).unwrap();
-    let error = client.apply(&unread, false).await.unwrap_err();
-    assert!(matches!(error, Error::Invalid { .. }));
-    assert_eq!(cluster.seen().len(), 3);
+    for refused in [client.dry_run(&unread).await, client.apply(&unread).await] {
+        assert!(matches!(refused, Err(Error::Invalid { .. })));
+    }
+    client.dry_run_create(&unread).await.unwrap();
+    client.create(&unread).await.unwrap();
+
+    let place = "/apis/apps/v1/namespaces/shop/deployments";
+    let query = "fieldManager=keel&fieldValidation=Strict";
+    let expected = [
+        ("PUT", format!("{place}/checkout?{query}&dryRun=All"), "41"),
+        ("PUT", format!("{place}/checkout?{query}"), "41"),
+        ("POST", format!("{place}?{query}&dryRun=All"), ""),
+        ("POST", format!("{place}?{query}"), ""),
+    ];
+    let seen = cluster.seen();
+    assert_eq!(seen.len(), 1 + expected.len());
+    for (write, (method, target, version)) in seen[1..].iter().zip(expected) {
+        assert_eq!((write.method.as_str(), &write.target), (method, &target));
+        assert_eq!(write.header("content-type"), Some("application/json"));
+        let sent = write.json();
+        assert_eq!(sent["metadata"]["resourceVersion"], version);
+        assert_eq!(sent.pointer("/metadata/managedFields"), None);
+        assert_eq!(sent.get("status"), None);
+    }
+}
+
+#[test]
+fn the_owner_of_a_field_is_found_by_its_place() {
+    let mut value = deployment();
+    value["spec"]["template"]["spec"]["containers"][0]["command"] = json!(["serve", "--fast"]);
+    value["spec"]["template"]["spec"]["containers"][0]["ports"] = json!([{ "containerPort": 80 }]);
+    value["metadata"]["finalizers"] = json!(["example.com/a", "example.com/b"]);
+    value["metadata"]["managedFields"] = json!([
+        {
+            "manager": "kustomize-controller", "operation": "Apply", "time": "2026-12-25T16:58:00Z",
+            "fieldsType": "FieldsV1",
+            "fieldsV1": {
+                "f:metadata": {
+                    "f:labels": { "f:kustomize.toolkit.fluxcd.io/name": {} },
+                    "f:finalizers": { "v:\"example.com/a\"": {} },
+                },
+                "f:spec": { "f:template": { "f:spec": { "f:containers": {
+                    "k:{\"name\":\"checkout\"}": {
+                        ".": {}, "f:name": {}, "f:image": {}, "f:command": {},
+                        "f:ports": { "k:{\"containerPort\":80,\"protocol\":\"TCP\"}": { ".": {} } },
+                    },
+                    "k:{\"name\":\"sidecar\"}": { ".": {}, "f:env": {} },
+                } } } },
+            },
+        },
+        {
+            "manager": "kube-controller-manager", "operation": "Update", "subresource": "scale",
+            "fieldsV1": { "f:spec": { "f:replicas": {} } },
+        },
+        { "manager": "kubectl-edit", "operation": "Update", "fieldsV1": { "f:spec": { "f:replicas": {} } } },
+        { "manager": "broken" },
+    ]);
+    let object = Object::new(value).unwrap();
+    let (flux, scaler) = ("kustomize-controller", "kube-controller-manager");
+    for (place, expected) in [
+        ("/spec/replicas", vec![scaler, "kubectl-edit"]),
+        ("/spec", vec![flux, scaler, "kubectl-edit"]),
+        (
+            "/metadata/labels/kustomize.toolkit.fluxcd.io~1name",
+            vec![flux],
+        ),
+        ("/metadata/labels/app", vec![]),
+        ("/metadata/finalizers/0", vec![flux]),
+        ("/metadata/finalizers/1", vec![]),
+        ("/spec/template/spec/containers/0/image", vec![flux]),
+        ("/spec/template/spec/containers/0/command/1", vec![flux]),
+        ("/spec/template/spec/containers/0/ports/0", vec![flux]),
+        ("/spec/template/spec/containers/0/env", vec![]),
+        ("/spec/template/spec/containers/1/image", vec![]),
+        ("/spec/paused", vec![]),
+    ] {
+        let found = owners(&object, place);
+        let names: Vec<_> = found.iter().map(|owner| owner.name.as_str()).collect();
+        assert_eq!(names, expected, "{place}");
+    }
+    assert_eq!(
+        owners(&object, "/spec/replicas")[0].subresource.as_deref(),
+        Some("scale")
+    );
 }
 
 #[tokio::test]

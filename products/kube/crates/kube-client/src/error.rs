@@ -5,9 +5,6 @@ use crate::tls::CertificateFault;
 
 const TEXT_CAP: usize = 500;
 const CAUSE_CAP: usize = 100;
-const OWNER_CONFLICT: &str = "FieldManagerConflict";
-const OWNER_PREFIX: &str = "conflict with \"";
-const UNTYPED: &str = "failed to create typed patch object";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -28,23 +25,14 @@ pub enum Error {
     },
     #[error("the cluster has no such object: {text}")]
     NotFound { text: String },
-    #[error("the object was changed or belongs to another manager: {text}")]
-    Conflict {
-        managers: Vec<FieldOwner>,
-        text: String,
-    },
+    #[error("the cluster holds another state of the object: {text}")]
+    Conflict { text: String },
     #[error("the request is not valid: {text}")]
     Invalid { fields: Vec<Field>, text: String },
     #[error("the answer of the cluster is too large")]
     TooLarge,
     #[error("the answer of the cluster is not understood: {text}")]
     Broken { status: Option<u16>, text: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FieldOwner {
-    pub manager: String,
-    pub field: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,7 +124,6 @@ struct Details {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Cause {
-    reason: Option<String>,
     message: Option<String>,
     field: Option<String>,
 }
@@ -173,21 +160,10 @@ pub(crate) fn refused(
             text,
         },
         StatusCode::NOT_FOUND => Error::NotFound { text },
-        StatusCode::CONFLICT => Error::Conflict {
-            managers: causes
-                .iter()
-                .take(CAUSE_CAP)
-                .filter_map(|cause| owner(cause, say))
-                .collect(),
-            text,
-        },
+        StatusCode::CONFLICT => Error::Conflict { text },
         StatusCode::BAD_REQUEST
         | StatusCode::UNPROCESSABLE_ENTITY
         | StatusCode::PAYLOAD_TOO_LARGE => Error::Invalid {
-            fields: fields(&causes, say),
-            text,
-        },
-        StatusCode::INTERNAL_SERVER_ERROR if text.starts_with(UNTYPED) => Error::Invalid {
             fields: fields(&causes, say),
             text,
         },
@@ -197,18 +173,6 @@ pub(crate) fn refused(
             text,
         },
     }
-}
-
-fn owner(cause: &Cause, say: impl Fn(&Option<String>) -> String) -> Option<FieldOwner> {
-    if cause.reason.as_deref() != Some(OWNER_CONFLICT) {
-        return None;
-    }
-    let message = say(&cause.message);
-    let manager = message.strip_prefix(OWNER_PREFIX)?.split('"').next()?;
-    Some(FieldOwner {
-        manager: manager.to_owned(),
-        field: say(&cause.field),
-    })
 }
 
 fn fields(causes: &[Cause], say: impl Fn(&Option<String>) -> String) -> Vec<Field> {

@@ -20,6 +20,8 @@ metadata:
   labels:
     kustomize.toolkit.fluxcd.io/name: apps
     kustomize.toolkit.fluxcd.io/namespace: flux-system
+  annotations:
+    example.com/note: written by flux
 spec:
   replicas: 1
   selector:
@@ -54,10 +56,16 @@ KEEL_TEST_KUBE_SERVER=$(kubectl config view --raw -o jsonpath='{.clusters[0].clu
 KEEL_TEST_KUBE_AUTHORITY=$(kubectl config view --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d)
 export KEEL_TEST_KUBE_SERVER KEEL_TEST_KUBE_AUTHORITY
 
+manifest() {
+  cargo run --quiet -p keel-kube-client --example manifest -- "$@"
+}
+
+cleanup=$(manifest cleanup)
+known=''
 prove() {
   local level=$1
-  kubectl delete clusterrolebinding,rolebinding --all-namespaces -l app.kubernetes.io/managed-by=keelkube
-  cargo run --quiet -p keel-kube-client --example manifest -- "$@" | kubectl apply -f -
+  bash -euc "$cleanup"
+  manifest "$@" | kubectl apply -f -
   local token=''
   for _ in $(seq 30); do
     token=$(kubectl -n keel-access get secret keel -o jsonpath='{.data.token}' | base64 -d)
@@ -65,9 +73,12 @@ prove() {
     sleep 1
   done
   test -n "$token"
+  test "$token" = "${known:-$token}"
+  known=$token
   KEEL_TEST_KUBE_TOKEN="$token" cargo test -p keel-kube-client --test live -- --ignored --exact "$level"
 }
 
 prove view
 prove work shop
 prove full
+prove view

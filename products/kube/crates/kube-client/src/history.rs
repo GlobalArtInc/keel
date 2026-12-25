@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::address::{Name, Namespace, Path, Resource, Scope};
-use crate::client::{Call, Client, MANAGER, STRATEGIC_PATCH};
+use crate::client::{Call, Client, FIELD_MANAGER, STRATEGIC_PATCH};
 use crate::error::Error;
 use crate::model::{Kind, Meta, Template};
 
@@ -78,7 +78,7 @@ impl Client {
         let patch = json!({ "metadata": { "uid": uid }, "spec": { "template": template } });
         let path = Path::of(kind.resource(), Some(namespace))
             .name(name)
-            .query("fieldManager", MANAGER);
+            .query("fieldManager", FIELD_MANAGER);
         self.wire
             .change(Call::new(Method::PATCH, "patch", path).json(STRATEGIC_PATCH, &patch)?)
             .await

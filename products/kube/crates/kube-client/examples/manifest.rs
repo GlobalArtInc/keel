@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::process::ExitCode;
 
-use keel_kube_client::account::{Level, manifest};
+use keel_kube_client::account::{Level, cleanup, manifest};
 use keel_kube_client::{Namespace, Scope};
 
 fn main() -> ExitCode {
@@ -10,8 +10,12 @@ fn main() -> ExitCode {
         Some("view") => Level::View,
         Some("work") => Level::Work,
         Some("full") => Level::Full,
+        Some("cleanup") => {
+            println!("{}", cleanup());
+            return ExitCode::SUCCESS;
+        }
         _ => {
-            eprintln!("usage: manifest view|work|full [namespace ...]");
+            eprintln!("usage: manifest cleanup|view|work|full [namespace ...]");
             return ExitCode::from(2);
         }
     };

@@ -1,11 +1,23 @@
 use serde_json::{Value, json};
 
 use crate::address::Scope;
+use crate::credential::{Bearer, Credential, SecretText};
+use crate::document::{self, Fault, Node, decoded};
+use crate::tls::Authority;
 
 pub const NAMESPACE: &str = "keel-access";
 pub const ACCOUNT: &str = "keel";
 pub const TOKEN_COMMAND: &str = "kubectl -n keel-access get secret keel -o yaml";
 
+const LABEL: &str = "app.kubernetes.io/managed-by";
+const LABEL_VALUE: &str = "keelkube";
+const TOKEN_TYPE: &str = "kubernetes.io/service-account-token";
+const RIGHTS: [&str; 4] = [
+    "clusterrolebindings",
+    "rolebindings",
+    "clusterroles",
+    "roles",
+];
 const RBAC: &str = "rbac.authorization.k8s.io/v1";
 const RBAC_GROUP: &str = "rbac.authorization.k8s.io";
 const VIEW_ROLE: &str = "keel-view";
@@ -38,19 +50,18 @@ const VIEW_RULES: [Rule; 9] = [
     ),
     ("argoproj.io", &["applications"], GET),
 ];
-const WORK_RULES: [Rule; 3] = [
+const WORK_RULES: [Rule; 4] = [
     (
         "apps",
-        &[
-            "daemonsets",
-            "deployments",
-            "deployments/scale",
-            "statefulsets",
-            "statefulsets/scale",
-        ],
+        &["daemonsets", "deployments", "statefulsets"],
+        &["create", "patch", "update"],
+    ),
+    (
+        "apps",
+        &["deployments/scale", "statefulsets/scale"],
         &["patch"],
     ),
-    ("batch", &["cronjobs", "jobs"], &["patch"]),
+    ("batch", &["cronjobs", "jobs"], &["create", "update"]),
     ("", &["pods"], &["delete"]),
 ];
 const SECRET_RULES: [Rule; 1] = [("", &["secrets"], LOOK)];
@@ -113,7 +124,7 @@ pub fn manifest(level: Level, scope: &Scope, secrets: bool) -> String {
             "labels": labels(),
             "annotations": { "kubernetes.io/service-account.name": ACCOUNT },
         },
-        "type": "kubernetes.io/service-account-token",
+        "type": TOKEN_TYPE,
     }));
     documents
         .iter()
@@ -122,8 +133,93 @@ pub fn manifest(level: Level, scope: &Scope, secrets: bool) -> String {
         .join("---\n")
 }
 
+pub fn cleanup() -> String {
+    let rights = RIGHTS.map(|kind| format!("{kind}.{RBAC_GROUP}")).join(",");
+    format!("kubectl delete {rights} --all-namespaces -l {LABEL}={LABEL_VALUE}")
+}
+
+#[derive(Debug)]
+pub struct Answer {
+    pub authority: Authority,
+    pub credential: Credential,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    #[error("the answer is too large")]
+    TooLarge,
+    #[error("the anchors of the answer unfold into too much")]
+    Anchors,
+    #[error("the answer cannot be read")]
+    Unreadable,
+    #[error("the answer is not a Secret")]
+    Kind,
+    #[error("the Secret does not hold the token of a service account")]
+    Type,
+    #[error("the Secret holds no token yet")]
+    NoToken,
+    #[error("the token in the Secret is not readable")]
+    Token,
+    #[error("the certificate of the cluster in the Secret is missing or not readable")]
+    Authority,
+}
+
+impl Refusal {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::TooLarge => "too_large",
+            Self::Anchors => "anchors",
+            Self::Unreadable => "unreadable",
+            Self::Kind => "kind",
+            Self::Type => "type",
+            Self::NoToken => "no_token",
+            Self::Token => "token",
+            Self::Authority => "authority",
+        }
+    }
+}
+
+impl From<Fault> for Refusal {
+    fn from(fault: Fault) -> Self {
+        match fault {
+            Fault::TooLarge => Self::TooLarge,
+            Fault::Unfolds => Self::Anchors,
+            Fault::Unreadable => Self::Unreadable,
+        }
+    }
+}
+
+pub fn read_answer(text: &str) -> Result<Answer, Refusal> {
+    let root = document::read(text)?;
+    let word = |key: &str| root.get(key).and_then(Node::text);
+    if word("kind") != Some("Secret") || word("apiVersion") != Some("v1") {
+        return Err(Refusal::Kind);
+    }
+    if word("type") != Some(TOKEN_TYPE) {
+        return Err(Refusal::Type);
+    }
+    let data = |key: &str| {
+        root.get("data")
+            .and_then(|data| data.entry(key))
+            .filter(|value| !value.is_unset())
+    };
+    let token = data("token").ok_or(Refusal::NoToken)?;
+    let token = token.text().and_then(decoded).ok_or(Refusal::Token)?;
+    let token = SecretText::from(token);
+    Bearer::of(&token).ok_or(Refusal::Token)?;
+    let authority = data("ca.crt")
+        .and_then(Node::text)
+        .and_then(decoded)
+        .and_then(|pem| Authority::from_pem(&pem).ok())
+        .ok_or(Refusal::Authority)?;
+    Ok(Answer {
+        authority,
+        credential: Credential::Token(token),
+    })
+}
+
 fn labels() -> Value {
-    json!({ "app.kubernetes.io/managed-by": "keelkube" })
+    json!({ LABEL: LABEL_VALUE })
 }
 
 fn metadata(name: &str, namespace: Option<&str>) -> Value {
@@ -309,6 +405,26 @@ mod tests {
         ] {
             let documents = documents(&manifest(level, &scope, false));
             assert_eq!(bindings(&documents), expected, "{level:?} {scope:?}");
+        }
+    }
+
+    #[test]
+    fn the_cleanup_takes_every_right_and_leaves_the_account_and_its_token() {
+        let cleanup = cleanup();
+        assert_eq!(
+            cleanup,
+            "kubectl delete clusterrolebindings.rbac.authorization.k8s.io,\
+             rolebindings.rbac.authorization.k8s.io,clusterroles.rbac.authorization.k8s.io,\
+             roles.rbac.authorization.k8s.io --all-namespaces \
+             -l app.kubernetes.io/managed-by=keelkube"
+        );
+        for level in [Level::View, Level::Work, Level::Full] {
+            for document in documents(&manifest(level, &named(&["shop"]), true)) {
+                let kind = document["kind"].as_str().unwrap().to_lowercase();
+                assert_eq!(document["metadata"]["labels"], labels(), "{kind}");
+                let taken = cleanup.contains(&format!("{kind}s.{RBAC_GROUP}"));
+                assert_eq!(taken, document["apiVersion"] == RBAC, "{kind}");
+            }
         }
     }
 

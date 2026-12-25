@@ -6,6 +6,7 @@ use std::time::Duration;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::redirect::Policy;
+use reqwest::tls::TlsInfo;
 use reqwest::{Method, Response};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -17,13 +18,12 @@ use crate::address::{Namespace, Path, Resource, Scope, Server};
 use crate::credential::{Bearer, Credential};
 use crate::error::{Error, clip, refused};
 use crate::model::Page;
-use crate::tls::{self, Authority};
+use crate::tls::{self, Authority, Certificate};
 
 pub(crate) const JSON: &str = "application/json";
 pub(crate) const MERGE_PATCH: &str = "application/merge-patch+json";
 pub(crate) const STRATEGIC_PATCH: &str = "application/strategic-merge-patch+json";
-pub(crate) const APPLY_PATCH: &str = "application/apply-patch+yaml";
-pub(crate) const MANAGER: &str = "keel";
+pub const FIELD_MANAGER: &str = "keel";
 const METADATA: &str = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1";
 const METADATA_KIND: &str = "PartialObjectMetadataList";
 const AGENT: &str = "keel-kube-client";
@@ -152,6 +152,7 @@ impl Client {
         let http = reqwest::Client::builder()
             .user_agent(AGENT)
             .tls_backend_preconfigured(tls)
+            .tls_info(true)
             .https_only(true)
             .no_proxy()
             .redirect(Policy::none())
@@ -184,6 +185,17 @@ impl Client {
         Ok(Version {
             text: clip(answer.git_version.trim_start_matches('v')),
         })
+    }
+
+    pub async fn certificate(&self) -> Result<Certificate, Error> {
+        let call = Call::new(Method::GET, "get", Path::version());
+        let response = self.wire.accepted(call, self.wire.limits.answer).await?;
+        response
+            .extensions()
+            .get::<TlsInfo>()
+            .and_then(TlsInfo::peer_certificate)
+            .and_then(Certificate::read)
+            .ok_or_else(|| Error::broken("the certificate of the cluster is not readable"))
     }
 
     pub async fn can_i(&self, accesses: &[Access]) -> Result<Vec<bool>, Error> {

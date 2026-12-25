@@ -2,15 +2,19 @@ use std::error::Error as StdError;
 use std::io;
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use rustls::client::ResolvesClientCert;
 use rustls::crypto::ring;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::{AlertDescription, CertificateError, ClientConfig, RootCertStore};
+use x509_parser::extensions::GeneralName;
+use x509_parser::prelude::{FromDer, X509Certificate};
 use zeroize::Zeroize;
 
 use crate::credential::{Credential, SecretText};
+use crate::error::clip;
 
 const ALPN: &[u8] = b"http/1.1";
 const PRIVATE: &str = "PRIVATE KEY-----";
@@ -78,6 +82,37 @@ impl Authority {
                 .map_err(|_| CertificateFault::Authority)?;
         }
         Ok(roots)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Certificate {
+    pub name: String,
+    pub not_after: DateTime<Utc>,
+}
+
+impl Certificate {
+    pub(crate) fn read(der: &[u8]) -> Option<Self> {
+        let (_, certificate) = X509Certificate::from_der(der).ok()?;
+        let common = certificate
+            .subject()
+            .iter_common_name()
+            .find_map(|name| name.as_str().ok());
+        let alternative = certificate.subject_alternative_name().ok().flatten();
+        let host = alternative.iter().find_map(|names| {
+            names
+                .value
+                .general_names
+                .iter()
+                .find_map(|name| match name {
+                    GeneralName::DNSName(name) => Some(*name),
+                    _ => None,
+                })
+        });
+        Some(Self {
+            name: clip(common.or(host).unwrap_or_default()),
+            not_after: DateTime::from_timestamp(certificate.validity().not_after.timestamp(), 0)?,
+        })
     }
 }
 

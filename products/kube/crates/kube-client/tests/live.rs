@@ -5,14 +5,15 @@ use futures::StreamExt;
 use keel_kube_client::ownership::Tool;
 use keel_kube_client::status::{self, Status};
 use keel_kube_client::{
-    Access, Authority, Client, Credential, Error, Kind, LogQuery, Name, Namespace, Object, Scope,
-    SecretText, Server, Subject,
+    Access, Authority, Client, Credential, Error, FIELD_MANAGER, Kind, LogQuery, Name, Namespace,
+    Object, Scope, SecretText, Server, Subject, owners,
 };
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
 const WORKLOAD: &str = "storefront";
 const FLUX: &str = "kustomize-controller";
+const NOTE: &str = "example.com/note";
 
 fn client() -> Client {
     let read = |key: &str| env::var(key).unwrap_or_else(|_| panic!("{key} is not set"));
@@ -46,6 +47,16 @@ async fn granted(client: &Client, access: Access) {
     panic!("the cluster never granted {access:?}");
 }
 
+async fn withdrawn(client: &Client, access: Access) {
+    for _ in 0..60 {
+        if client.can_i(std::slice::from_ref(&access)).await == Ok(vec![false]) {
+            return;
+        }
+        sleep(Duration::from_millis(500)).await;
+    }
+    panic!("the cluster never took back {access:?}");
+}
+
 async fn settled(client: &Client) {
     for _ in 0..120 {
         let found = client
@@ -65,8 +76,13 @@ async fn settled(client: &Client) {
 async fn view() {
     let client = client();
     let shop = namespace("shop");
+    withdrawn(&client, Access::new("list", "", "secrets")).await;
+    withdrawn(&client, Access::new("patch", "apps", "deployments")).await;
     granted(&client, Access::new("list", "apps", "deployments")).await;
     assert!(client.version().await.unwrap().text.starts_with("1."));
+    let certificate = client.certificate().await.unwrap();
+    assert_eq!(certificate.name, "kube-apiserver");
+    assert!(certificate.not_after > chrono::Utc::now());
     let namespaces = client.namespaces().await.unwrap();
     assert!(namespaces.iter().any(|namespace| namespace.name == "shop"));
     let nodes = client.nodes().await.unwrap();
@@ -126,7 +142,7 @@ async fn view() {
         .get(Kind::Deployment, &shop, &workload())
         .await
         .unwrap();
-    assert!(is_forbidden(&client.dry_run(&object, false).await));
+    assert!(is_forbidden(&client.dry_run(&object).await));
     assert!(is_forbidden(&client.secrets(&shop).await));
     assert!(is_forbidden(&client.releases(&Scope::All).await));
 }
@@ -135,6 +151,28 @@ fn edited(object: &Object, change: impl Fn(&mut Value)) -> Object {
     let mut value = object.value().clone();
     change(&mut value);
     Object::new(value).unwrap()
+}
+
+fn owned(object: &Object, place: &str) -> Vec<String> {
+    let owners = owners(object, place);
+    owners.into_iter().map(|owner| owner.name).collect()
+}
+
+fn planned(namespace: &str) -> Object {
+    Object::new(json!({
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": { "name": "planned", "namespace": namespace },
+        "spec": {
+            "schedule": "0 3 * * *",
+            "suspend": true,
+            "jobTemplate": { "spec": { "template": { "spec": {
+                "restartPolicy": "Never",
+                "containers": [{ "name": "planned", "image": "registry.k8s.io/pause:3.10" }],
+            } } } },
+        },
+    }))
+    .unwrap()
 }
 
 #[tokio::test]
@@ -159,28 +197,43 @@ async fn work() {
     settled(&client).await;
 
     let object = client.get(kind, &shop, &workload()).await.unwrap();
-    let grown = edited(&object, |value| value["spec"]["replicas"] = json!(2));
-    match client.dry_run(&grown, false).await {
-        Err(Error::Conflict { managers, .. }) => {
-            assert!(managers.iter().any(|owner| owner.manager == FLUX));
-        }
-        other => panic!("the owner of the field was not named: {other:?}"),
-    }
-    let checked = client.dry_run(&grown, true).await.unwrap();
+    let (replicas, image) = ("/spec/replicas", "/spec/template/spec/containers/0/image");
+    assert_eq!(owned(&object, replicas), [FLUX]);
+    let changed = edited(&object, |value| {
+        value["spec"]["replicas"] = json!(2);
+        value["metadata"]["annotations"]
+            .as_object_mut()
+            .unwrap()
+            .remove(NOTE)
+            .unwrap();
+    });
+    let checked = client.dry_run(&changed).await.unwrap();
     assert_eq!(checked.value()["spec"]["replicas"], 2);
+    assert_eq!(checked.value()["metadata"]["annotations"].get(NOTE), None);
     let unknown = edited(&object, |value| value["spec"]["replicaz"] = json!(2));
     assert!(matches!(
-        client.dry_run(&unknown, true).await,
+        client.dry_run(&unknown).await,
         Err(Error::Invalid { .. })
     ));
-    let before = client.workload(kind, &shop, &workload()).await.unwrap();
-    assert_eq!(before.wanted, 1);
+    let before = client.get(kind, &shop, &workload()).await.unwrap();
+    assert_eq!(before.value()["spec"]["replicas"], 1);
 
-    client.apply(&grown, true).await.unwrap();
-    match client.apply(&grown, true).await {
-        Err(Error::Conflict { managers, .. }) => assert!(managers.is_empty()),
-        other => panic!("an edit of an old version was accepted: {other:?}"),
+    client.apply(&changed).await.unwrap();
+    for late in [client.dry_run(&changed).await, client.apply(&changed).await] {
+        assert!(matches!(late, Err(Error::Conflict { .. })), "{late:?}");
     }
+    let after = client.get(kind, &shop, &workload()).await.unwrap();
+    assert_eq!(after.value()["metadata"]["annotations"].get(NOTE), None);
+    assert_eq!(owned(&after, replicas), [FIELD_MANAGER]);
+    assert_eq!(owned(&after, image), [FLUX]);
+
+    client.dry_run_create(&planned("shop")).await.unwrap();
+    client.create(&planned("shop")).await.unwrap();
+    assert!(matches!(
+        client.create(&planned("shop")).await,
+        Err(Error::Conflict { .. })
+    ));
+    assert!(is_forbidden(&client.create(&planned("data")).await));
     settled(&client).await;
     client.scale(kind, &shop, &workload(), 1).await.unwrap();
     settled(&client).await;
