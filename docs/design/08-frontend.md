@@ -675,19 +675,25 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   is the path and the query parameters sorted by key, without `selected` (that is the master-detail
   choice, not another page); the full last URL, `selected` included, is the tab's `url`. The root
   `/` with widgets is a pinned `home` tab, and the login, logout and unknown routes, the modals and
-  the drawers create none. A tab is titled by its menu entry (the function name when the menu has
-  none); a function that is a tab of a menu section lives in one workspace tab whose id is the
-  section's path (with its `_tab` number, below) and whose title is the section's label, so moving
-  between the section's tabs replaces the route of that workspace tab, and the saved list state of
-  such a screen is kept per function; an object tab is titled by the label `KeelNavigation.object`
-  gives it; a tab that still carries the function name takes the title of its screen (`ui.title`,
-  through `KeelWorkspaceHost.retitle`) as soon as the descriptor of a root screen is known, a tab
-  with a label of its own keeping it. When the function of such a tab is unknown or refused, the
-  tab is titled "Not found" (`keel.error.not_found`) or "No access" (`keel.screen.forbidden`, the
-  heading of a refusal on the page too), is marked as `failed` in the stored state, and takes the
-  title of the screen, or the function name when it has none, once the screen loads. A screen of a
-  turned off component renames its tab even when it had a label. A tab whose section has left the
-  menu is still the tab of its last URL, so activating it does not open a second one.
+  the drawers create none. A tab is titled by its menu entry; a function that is a tab of a menu
+  section lives in one workspace tab whose id is the section's path (with its `_tab` number, below)
+  and whose title is the section's label, so moving between the section's tabs replaces the route
+  of that workspace tab, and the saved list state of such a screen is kept per function; an object
+  tab is titled by the label `KeelNavigation.object` gives it; a function the menu does not hold is
+  titled by its own `ui.title` (the title of its component for a view), without one by the name of
+  its list, and by the function name only when there is neither. The list is `<prefix>.list`,
+  `<prefix>` being the function name without its last segment, and its name is the label of the
+  menu item that opens it (a section headed by the list included), else of the section tab that
+  opens it, so nothing is requested for it (`titleKeyOf`, the one rule of the screen and the
+  workspace); a tab that still carries the function name takes that title (through
+  `KeelWorkspaceHost.retitle`) as soon as the descriptor of a root screen is known, a tab with a
+  label of its own keeping it. When the function of such a tab is unknown or refused, the tab is
+  titled "Not found" (`keel.error.not_found`) or "No access" (`keel.screen.forbidden`, the heading
+  of a refusal on the page too), is marked as `failed` in the stored state, and takes the title of
+  the screen, by the same rule, once the screen loads. A stored tab that carries the function name
+  is renamed on restore by the same rule. A screen of a turned off component renames its tab even
+  when it had a label. A tab whose section has left the menu is still the tab of its last URL, so
+  activating it does not open a second one.
 - A tab of a menu entry carries the icon of the entry (`home` its own, `layout-dashboard`); a child
   carries none. A page opened from another page (`KeelNavigation.screen` or `.object`: a child
   action, a link, a row action, announced through `expectChild` just before the navigation) is the
