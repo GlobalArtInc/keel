@@ -104,6 +104,9 @@ for image in "${IMAGES[@]}"; do
   done
 done
 
+if [ "$engine" = podman ]; then
+  inside chmod 0700 /var/lib/containers/storage
+fi
 inside mkdir -m 0755 /srv/containers
 docker cp "$live" "$MACHINE:/usr/local/bin/live"
 docker cp "$root" "$MACHINE:/usr/local/bin/root"
