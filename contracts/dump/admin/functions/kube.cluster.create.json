@@ -147,6 +147,9 @@
       "access": {
         "type": "string"
       },
+      "scope": {
+        "$ref": "#/$defs/ClusterReach"
+      },
       "namespaces": {
         "type": "array",
         "items": {
@@ -171,10 +174,20 @@
       "name",
       "server",
       "access",
+      "scope",
       "namespaces",
       "secrets",
       "state"
-    ]
+    ],
+    "$defs": {
+      "ClusterReach": {
+        "type": "string",
+        "enum": [
+          "all",
+          "named"
+        ]
+      }
+    }
   },
   "ui": {
     "title": "kube.cluster.create.title",
@@ -233,6 +246,20 @@
           "eq": [
             "way",
             "kubeconfig"
+          ]
+        }
+      },
+      "server": {
+        "show_if": {
+          "eq": [
+            "way",
+            "account"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "way",
+            "account"
           ]
         }
       }

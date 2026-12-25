@@ -39,6 +39,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .provide::<dyn api::Clusters>(stored)
         .attach(move |ctx| async move { opening.attach(&ctx) })
         .function(connect::manifest())
+        .function(connect::get())
         .function(connect::check())
         .function(connect::create())
         .function(connect::access())

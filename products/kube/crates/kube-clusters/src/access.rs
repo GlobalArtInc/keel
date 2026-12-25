@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
-use std::fmt;
+use std::{fmt, io};
 
 use keel::prelude::*;
+use keel::sdk::serde::Deserializer;
 use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
 use keel_kube_client::account;
@@ -110,9 +111,28 @@ struct Sealing<'a> {
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
 struct Opened {
     kind: String,
-    token: Option<String>,
+    #[serde(default, deserialize_with = "secret")]
+    token: Option<SecretText>,
     cert: Option<String>,
-    key: Option<String>,
+    #[serde(default, deserialize_with = "secret")]
+    key: Option<SecretText>,
+}
+
+fn secret<'de, D: Deserializer<'de>>(from: D) -> Result<Option<SecretText>, D::Error> {
+    Ok(Option::<String>::deserialize(from)?.map(SecretText::new))
+}
+
+struct Length(usize);
+
+impl io::Write for Length {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 pub(crate) fn seal(credential: &Credential, cipher: &dyn SecretCipher) -> Result<String> {
@@ -130,9 +150,13 @@ pub(crate) fn seal(credential: &Credential, cipher: &dyn SecretCipher) -> Result
             key: Some(key.expose()),
         },
     };
-    let plain = serde_json::to_vec(&sealing)
-        .map(SecretBytes::from)
-        .map_err(|_| KeelError::internal(ERROR_CREDENTIAL))?;
+    let broken = |_: serde_json::Error| KeelError::internal(ERROR_CREDENTIAL);
+    let mut length = Length(0);
+    serde_json::to_writer(&mut length, &sealing).map_err(broken)?;
+    let mut plain = Vec::with_capacity(length.0);
+    let written = serde_json::to_writer(&mut plain, &sealing);
+    let plain = SecretBytes::from(plain);
+    written.map_err(broken)?;
     cipher.seal(plain.expose())
 }
 
@@ -144,11 +168,10 @@ fn unseal(row: &cluster::Model, cipher: &dyn SecretCipher) -> Result<Credential,
         .map_err(|_| Refused::Sealed)?;
     let opened: Opened = serde_json::from_slice(plain.expose()).map_err(|_| Refused::Sealed)?;
     match (opened.kind.as_str(), opened.token, opened.cert, opened.key) {
-        (TOKEN, Some(token), None, None) => Ok(Credential::Token(SecretText::new(token))),
-        (CERTIFICATE, None, Some(cert), Some(key)) => Ok(Credential::ClientCertificate {
-            cert,
-            key: SecretText::new(key),
-        }),
+        (TOKEN, Some(token), None, None) => Ok(Credential::Token(token)),
+        (CERTIFICATE, None, Some(cert), Some(key)) => {
+            Ok(Credential::ClientCertificate { cert, key })
+        }
         _ => Err(Refused::Sealed),
     }
 }
@@ -250,6 +273,7 @@ mod tests {
             server: "https://10.0.0.7:6443".to_owned(),
             authority: String::new(),
             credential_sealed: sealed,
+            own_account: false,
             access: "work".to_owned(),
             namespaces: Some(json!(["shop"])),
             secrets: false,

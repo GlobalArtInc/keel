@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::schemars::JsonSchema;
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel_sdk::serde::{Deserialize, Serialize};
 use keel_sdk::serde_json::{self, Value};
 use keel_sdk::system::{Caller, CallerOptions};
@@ -12,6 +13,8 @@ use keel_sdk::types::NotificationLevel;
 use keel_sdk::{Db, Id, KeelError, Result};
 
 use super::super::cron::api::owner;
+use super::channels::email_of;
+use super::entity::channel;
 use super::functions::internal::{MESSAGE_CREATE, PROBLEM_CLEAR, PROBLEM_RAISE};
 use super::problems::{open_of_source, problem_of};
 
@@ -268,6 +271,23 @@ impl Notifier {
             .await?;
         let created: Created = serde_json::from_value(answered)?;
         Ok(created.ids)
+    }
+}
+
+pub struct Channels;
+
+impl Channels {
+    pub async fn email_hosts(db: &Db) -> Result<Vec<String>> {
+        channel::Entity::find()
+            .filter(channel::Column::Enabled.eq(true))
+            .filter(channel::Column::Kind.eq(ChannelKind::Email.as_str()))
+            .order_by_asc(channel::Column::CreatedAt)
+            .order_by_asc(channel::Column::Id)
+            .all(db)
+            .await?
+            .iter()
+            .map(|row| email_of(row).map(|email| email.host))
+            .collect()
     }
 }
 

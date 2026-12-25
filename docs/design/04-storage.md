@@ -321,12 +321,16 @@ are `orphaned`. The set lives in `keel_kv` rather than in a ninth table because 
 instance-level value consulted once at boot, like the instance id.
 
 `components` holds the components a person turned off, `{ "<id>": { "at": "<RFC 3339>", "by":
-"<login>" } }`, and nothing about the ones that are off only because they need one of those
-([05-modules.md](05-modules.md)). Turning on or off is one read-modify-write in the transaction of
-the call under the `keelinst` lock. The kernel reads the value once at start. No row means that
-everything is turned on; an id no loaded module declares is kept and ignored, so disabling a product
-does not lose its choice. A value that cannot be read is logged as an error and counts as everything
-turned on, because it decides only what is shown, and the next change writes over it.
+"<login>", "mode": "stopped" | "hidden", "stopped": ["<service>"] } }`, and nothing about the ones
+that are off only because they need one of those ([05-modules.md](05-modules.md)). `stopped` names
+the services that were told to stop with it, its own and those of the components that need it, and
+is left out when there are none. A record without `mode`, as 0.8.0-rc.2 wrote it, is `hidden`, and
+that version reads a newer record and ignores both fields. Turning on or off is one
+read-modify-write in the transaction of the call under the `keelinst` lock. The kernel reads the
+value once at start. No row means that everything is turned on; an id no loaded module declares is
+kept and ignored, so disabling a product does not lose its choice. A value that cannot be read is
+logged as an error and counts as everything turned on for what is shown, and the next change writes
+over it; the task that stops and starts services refuses to act on it.
 
 ### keel_outbox
 

@@ -4,6 +4,7 @@ CREATE TABLE kube_cluster (
     server            TEXT NOT NULL CHECK (server LIKE 'https://%'),
     authority         TEXT NOT NULL,
     credential_sealed TEXT,
+    own_account       BOOLEAN NOT NULL DEFAULT false,
     access            TEXT NOT NULL CHECK (access IN ('view', 'work', 'full')),
     namespaces        JSONB,
     secrets           BOOLEAN NOT NULL DEFAULT false,

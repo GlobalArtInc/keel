@@ -129,6 +129,12 @@
     "title": "ClusterChecked",
     "type": "object",
     "properties": {
+      "server": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "contexts": {
         "type": "array",
         "items": {

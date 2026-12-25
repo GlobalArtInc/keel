@@ -11,6 +11,7 @@ use keel::sdk::schemars::json_schema;
 use keel::sdk::system::{SecretCipher, TaskRunner};
 use keel_host::api::HostExecutor;
 use keel_hosting_web::api::{SiteCertificates, Sites};
+use keel_system::cron::api::Scheduler;
 
 use config::{CertificateConfig, SECTION};
 use install::Store;
@@ -38,6 +39,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Sites>()
         .require::<dyn SecretCipher>()
         .require::<dyn TaskRunner>()
+        .require::<Scheduler>()
         .provide::<dyn SiteCertificates>(Arc::clone(&store) as Arc<dyn SiteCertificates>)
         .function(functions::list())
         .function(functions::request(Arc::clone(&store)))

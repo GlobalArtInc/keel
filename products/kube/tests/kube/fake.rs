@@ -54,7 +54,11 @@ impl Authority {
             "apiVersion": "v1",
             "kind": "Secret",
             "type": "kubernetes.io/service-account-token",
-            "metadata": { "name": "keel", "namespace": "keel-access" },
+            "metadata": {
+                "name": "keel",
+                "namespace": "keel-access",
+                "labels": { "app.kubernetes.io/managed-by": "keelkube" },
+            },
             "data": { "ca.crt": packed(&self.0.pem()), "token": packed(TOKEN) },
         })
         .to_string()

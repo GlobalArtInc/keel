@@ -15,7 +15,12 @@ fn answer(ca: &Ca) -> Value {
         "apiVersion": "v1",
         "kind": "Secret",
         "type": "kubernetes.io/service-account-token",
-        "metadata": { "name": "keel", "namespace": "keel-access", "uid": "s-1" },
+        "metadata": {
+            "name": "keel",
+            "namespace": "keel-access",
+            "uid": "s-1",
+            "labels": { "app.kubernetes.io/managed-by": "keelkube" },
+        },
         "data": {
             "ca.crt": packed(&ca.pem()),
             "namespace": packed("keel-access"),
@@ -36,6 +41,18 @@ fn a_pasted_answer_is_read_from_yaml_and_from_json() {
         assert_eq!(read.authority.pem(), ca.pem().trim());
         assert!(matches!(&read.credential, Credential::Token(token) if token.expose() == TOKEN));
         assert!(!format!("{read:?}").contains(&TOKEN[..8]));
+        assert!(read.of_manifest);
+    }
+    for (pointer, other) in [
+        ("/metadata/namespace", json!("default")),
+        ("/metadata/name", json!("robot")),
+        ("/metadata/labels", Value::Null),
+        ("/metadata", Value::Null),
+    ] {
+        let mut answer = answer.clone();
+        *answer.pointer_mut(pointer).unwrap() = other;
+        let read = read_answer(&answer.to_string()).unwrap();
+        assert!(!read.of_manifest, "{pointer}");
     }
 }
 

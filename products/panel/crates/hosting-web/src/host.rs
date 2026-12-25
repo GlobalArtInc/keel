@@ -20,7 +20,7 @@ pub(crate) const SERVER_TEMPLATE: &str = "panel/nginx-site.conf.j2";
 pub(crate) const POOL_TEMPLATE: &str = "panel/php-fpm-pool.conf.j2";
 pub(crate) const NGINX_CHECK: &str = "nginx.test";
 
-const NGINX: &str = "nginx";
+pub(crate) const NGINX: &str = "nginx";
 const VHOSTS: &str = "vhosts";
 const DROP_IN_PREFIX: &str = "keel-panel-";
 const SOCKETS: &str = "/run/php";
@@ -481,11 +481,11 @@ impl Effects {
             }
         }
         if removed {
-            host.services().reload(NGINX, Some(NGINX_CHECK)).await?;
+            host.services().refresh(NGINX, Some(NGINX_CHECK)).await?;
         }
         for version in emptied {
             host.services()
-                .reload(&pool_service(version), Some(&pool_check(version)))
+                .refresh(&pool_service(version), Some(&pool_check(version)))
                 .await?;
         }
         Ok(())
@@ -646,7 +646,7 @@ async fn remove_pool(host: &Host<'_>, file: &str, version: &str) -> Result<()> {
         .await?
     {
         host.services()
-            .reload(&pool_service(version), Some(&pool_check(version)))
+            .refresh(&pool_service(version), Some(&pool_check(version)))
             .await?;
     }
     Ok(())
