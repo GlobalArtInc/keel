@@ -1,0 +1,262 @@
+---
+source: products/containers/crates/containers-rules/tests/body.rs
+expression: "body::podman(&prepared).unwrap()"
+---
+{
+  "name": "magazine-01jfz3qk5v8n2m4r6t7w9xyzab",
+  "image": "docker.io/library/ghost@sha256:4f1c09e2a92e4f1c09e2a92e4f1c09e2a92e4f1c09e2a92e4f1c09e2a92eabcd",
+  "entrypoint": [
+    "docker-entrypoint.sh"
+  ],
+  "command": [
+    "node",
+    "current/index.js"
+  ],
+  "env": {
+    "NODE_ENV": "production",
+    "mail__auth__pass": "a=b\n\"c\""
+  },
+  "env_host": false,
+  "httpproxy": false,
+  "labels": {
+    "com.docker.compose.project": "shop",
+    "io.containers.autoupdate": "",
+    "org.opencontainers.image.title": "Magazine",
+    "scheduler.enabled": ""
+  },
+  "terminal": false,
+  "stdin": false,
+  "systemd": "false",
+  "remove": false,
+  "restart_policy": "no",
+  "init": true,
+  "hostname": "magazine",
+  "user": "1000:1000",
+  "work_dir": "/var/lib/ghost",
+  "stop_timeout": 45,
+  "healthconfig": {
+    "Test": [
+      "CMD-SHELL",
+      "wget -qO- http://localhost:2368/"
+    ],
+    "Interval": 60000000000,
+    "Timeout": 30000000000,
+    "Retries": 3,
+    "StartPeriod": 20000000000
+  },
+  "privileged": false,
+  "cap_drop": [
+    "ALL"
+  ],
+  "cap_add": [
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "NET_BIND_SERVICE",
+    "NET_RAW",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+    "SYS_CHROOT"
+  ],
+  "no_new_privileges": true,
+  "read_only_filesystem": true,
+  "read_write_tmpfs": false,
+  "userns": {
+    "nsmode": "private"
+  },
+  "idmappings": {
+    "HostUIDMapping": false,
+    "HostGIDMapping": false,
+    "UIDMap": [
+      {
+        "container_id": 0,
+        "host_id": 700458752,
+        "size": 65536
+      }
+    ],
+    "GIDMap": [
+      {
+        "container_id": 0,
+        "host_id": 700458752,
+        "size": 65536
+      }
+    ],
+    "AutoUserNs": false
+  },
+  "pidns": {
+    "nsmode": "private"
+  },
+  "ipcns": {
+    "nsmode": "private"
+  },
+  "utsns": {
+    "nsmode": "private"
+  },
+  "cgroupns": {
+    "nsmode": "private"
+  },
+  "cgroup_parent": "keel-containers.slice",
+  "log_configuration": {
+    "driver": "k8s-file",
+    "size": 31457280
+  },
+  "resource_limits": {
+    "memory": {
+      "limit": 536870912
+    },
+    "cpu": {
+      "quota": 150000,
+      "period": 100000
+    },
+    "pids": {
+      "limit": 512
+    }
+  },
+  "image_volume_mode": "anonymous",
+  "volumes": [
+    {
+      "Name": "magazine-content",
+      "Dest": "/var/lib/ghost/content",
+      "Options": [
+        "rw",
+        "bind",
+        "rprivate",
+        "nosuid",
+        "nodev",
+        "idmap"
+      ]
+    },
+    {
+      "Name": "Shared_Media",
+      "Dest": "/media",
+      "Options": [
+        "ro",
+        "bind",
+        "rprivate",
+        "nosuid",
+        "nodev",
+        "idmap"
+      ]
+    }
+  ],
+  "mounts": [
+    {
+      "type": "bind",
+      "source": "/srv/containers/shop/data",
+      "destination": "/data",
+      "options": [
+        "rw",
+        "bind",
+        "rprivate",
+        "nosuid",
+        "nodev",
+        "idmap"
+      ]
+    },
+    {
+      "type": "bind",
+      "source": "/opt/app/data",
+      "destination": "/app-data",
+      "options": [
+        "ro",
+        "bind",
+        "rprivate",
+        "nosuid",
+        "nodev",
+        "idmap"
+      ]
+    },
+    {
+      "type": "bind",
+      "source": "/var/lib/keel-containers/files/shop/587cb980af76fdc7e52369fd0b9d926dff266976b6f8ac631e358fecc49ff8cf",
+      "destination": "/var/lib/ghost/config.production.json",
+      "options": [
+        "ro",
+        "bind",
+        "rprivate",
+        "nosuid",
+        "nodev"
+      ]
+    },
+    {
+      "type": "bind",
+      "source": "/var/lib/keel-containers/files/shop/47facce23a4e378e2db6678d49886c2c01fb69ec0fba65258571f9c19c06eb7f",
+      "destination": "/run/secrets/db-password",
+      "options": [
+        "ro",
+        "bind",
+        "rprivate",
+        "nosuid",
+        "nodev"
+      ]
+    },
+    {
+      "type": "tmpfs",
+      "source": "tmpfs",
+      "destination": "/tmp",
+      "options": [
+        "rw",
+        "rprivate",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "size=67108864"
+      ]
+    },
+    {
+      "type": "tmpfs",
+      "source": "tmpfs",
+      "destination": "/run",
+      "options": [
+        "rw",
+        "rprivate",
+        "nosuid",
+        "nodev",
+        "noexec"
+      ]
+    }
+  ],
+  "publish_image_ports": false,
+  "portmappings": [
+    {
+      "host_ip": "10.20.0.5",
+      "host_port": 32768,
+      "container_port": 2368,
+      "protocol": "tcp",
+      "range": 1
+    },
+    {
+      "host_ip": "203.0.113.7",
+      "host_port": 32768,
+      "container_port": 2368,
+      "protocol": "tcp",
+      "range": 1
+    },
+    {
+      "host_ip": "127.0.0.1",
+      "host_port": 5353,
+      "container_port": 53,
+      "protocol": "udp",
+      "range": 1
+    }
+  ],
+  "netns": {
+    "nsmode": "bridge"
+  },
+  "Networks": {
+    "proxy": {
+      "aliases": [],
+      "interface_name": ""
+    },
+    "shop_default": {
+      "aliases": [
+        "magazine",
+        "blog"
+      ],
+      "interface_name": ""
+    }
+  }
+}

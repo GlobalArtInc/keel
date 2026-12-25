@@ -1,0 +1,15 @@
+---
+source: products/containers/crates/containers-rules/tests/ports.rs
+expression: "table(&published, &local)"
+---
+add table inet keel_containers
+flush table inet keel_containers
+table inet keel_containers {
+    chain prerouting {
+        type filter hook prerouting priority -310; policy accept;
+        iifname != "lo" ip daddr 127.0.0.0/8 drop
+    }
+    chain output {
+        type filter hook output priority -310; policy accept;
+    }
+}

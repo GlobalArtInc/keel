@@ -1,0 +1,200 @@
+---
+source: products/containers/crates/containers-rules/tests/body.rs
+expression: "body::docker(&prepared)"
+---
+{
+  "Image": "docker.io/library/ghost@sha256:4f1c09e2a92e4f1c09e2a92e4f1c09e2a92e4f1c09e2a92e4f1c09e2a92eabcd",
+  "Hostname": "magazine",
+  "User": "1000:1000",
+  "WorkingDir": "/var/lib/ghost",
+  "Entrypoint": [
+    "docker-entrypoint.sh"
+  ],
+  "Cmd": [
+    "node",
+    "current/index.js"
+  ],
+  "Env": [
+    "NODE_ENV=production",
+    "mail__auth__pass=a=b\n\"c\""
+  ],
+  "Labels": {
+    "com.docker.compose.project": "shop",
+    "io.containers.autoupdate": "",
+    "org.opencontainers.image.title": "Magazine",
+    "scheduler.enabled": ""
+  },
+  "Tty": false,
+  "OpenStdin": false,
+  "StopTimeout": 45,
+  "Healthcheck": {
+    "Test": [
+      "CMD-SHELL",
+      "wget -qO- http://localhost:2368/"
+    ],
+    "Interval": 60000000000,
+    "Timeout": 30000000000,
+    "Retries": 3,
+    "StartPeriod": 20000000000
+  },
+  "ExposedPorts": {
+    "2368/tcp": {},
+    "53/udp": {}
+  },
+  "HostConfig": {
+    "Privileged": false,
+    "CapDrop": [
+      "ALL"
+    ],
+    "CapAdd": [
+      "CHOWN",
+      "DAC_OVERRIDE",
+      "FOWNER",
+      "FSETID",
+      "KILL",
+      "NET_BIND_SERVICE",
+      "NET_RAW",
+      "SETGID",
+      "SETPCAP",
+      "SETUID",
+      "SYS_CHROOT"
+    ],
+    "SecurityOpt": [
+      "no-new-privileges"
+    ],
+    "ReadonlyRootfs": true,
+    "PidMode": "",
+    "UTSMode": "",
+    "UsernsMode": "",
+    "IpcMode": "private",
+    "CgroupnsMode": "private",
+    "CgroupParent": "keel-containers.slice",
+    "RestartPolicy": {
+      "Name": "no"
+    },
+    "AutoRemove": false,
+    "PublishAllPorts": false,
+    "Init": true,
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {
+        "max-size": "10m",
+        "max-file": "3"
+      }
+    },
+    "Memory": 536870912,
+    "NanoCpus": 1500000000,
+    "PidsLimit": 512,
+    "Mounts": [
+      {
+        "Type": "volume",
+        "Source": "magazine-content",
+        "Target": "/var/lib/ghost/content",
+        "ReadOnly": false,
+        "VolumeOptions": {
+          "DriverConfig": {
+            "Name": "local"
+          }
+        }
+      },
+      {
+        "Type": "volume",
+        "Source": "Shared_Media",
+        "Target": "/media",
+        "ReadOnly": true,
+        "VolumeOptions": {
+          "DriverConfig": {
+            "Name": "local"
+          }
+        }
+      },
+      {
+        "Type": "bind",
+        "Source": "/srv/containers/shop/data",
+        "Target": "/data",
+        "ReadOnly": false,
+        "BindOptions": {
+          "Propagation": "rprivate",
+          "NonRecursive": true,
+          "CreateMountpoint": false
+        }
+      },
+      {
+        "Type": "bind",
+        "Source": "/opt/app/data",
+        "Target": "/app-data",
+        "ReadOnly": true,
+        "BindOptions": {
+          "Propagation": "rprivate",
+          "NonRecursive": true,
+          "CreateMountpoint": false
+        }
+      },
+      {
+        "Type": "bind",
+        "Source": "/var/lib/keel-containers/files/shop/587cb980af76fdc7e52369fd0b9d926dff266976b6f8ac631e358fecc49ff8cf",
+        "Target": "/var/lib/ghost/config.production.json",
+        "ReadOnly": true,
+        "BindOptions": {
+          "Propagation": "rprivate",
+          "NonRecursive": true,
+          "CreateMountpoint": false
+        }
+      },
+      {
+        "Type": "bind",
+        "Source": "/var/lib/keel-containers/files/shop/47facce23a4e378e2db6678d49886c2c01fb69ec0fba65258571f9c19c06eb7f",
+        "Target": "/run/secrets/db-password",
+        "ReadOnly": true,
+        "BindOptions": {
+          "Propagation": "rprivate",
+          "NonRecursive": true,
+          "CreateMountpoint": false
+        }
+      },
+      {
+        "Type": "tmpfs",
+        "Target": "/tmp",
+        "TmpfsOptions": {
+          "SizeBytes": 67108864
+        }
+      },
+      {
+        "Type": "tmpfs",
+        "Target": "/run"
+      }
+    ],
+    "PortBindings": {
+      "2368/tcp": [
+        {
+          "HostIp": "10.20.0.5",
+          "HostPort": "32768"
+        },
+        {
+          "HostIp": "203.0.113.7",
+          "HostPort": "32768"
+        }
+      ],
+      "53/udp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "5353"
+        }
+      ]
+    },
+    "NetworkMode": "shop_default"
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "proxy": {
+        "Aliases": []
+      },
+      "shop_default": {
+        "Aliases": [
+          "magazine",
+          "blog"
+        ]
+      }
+    }
+  }
+}

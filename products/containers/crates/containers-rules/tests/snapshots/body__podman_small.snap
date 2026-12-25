@@ -1,0 +1,90 @@
+---
+source: products/containers/crates/containers-rules/tests/body.rs
+expression: "body::podman(&prepared).unwrap()"
+---
+{
+  "name": "magazine-01jfz3qk5v8n2m4r6t7w9xyzab",
+  "image": "docker.io/library/ghost@sha256:4f1c09e2a92e4f1c09e2a92e4f1c09e2a92e4f1c09e2a92e4f1c09e2a92eabcd",
+  "env": {},
+  "env_host": false,
+  "httpproxy": false,
+  "labels": {
+    "com.example.kept": "",
+    "io.containers.autoupdate": "",
+    "scheduler.enabled": ""
+  },
+  "terminal": false,
+  "stdin": false,
+  "systemd": "false",
+  "remove": false,
+  "restart_policy": "no",
+  "init": false,
+  "privileged": false,
+  "cap_drop": [
+    "ALL"
+  ],
+  "cap_add": [
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "NET_BIND_SERVICE",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+    "SYS_CHROOT"
+  ],
+  "no_new_privileges": true,
+  "read_only_filesystem": false,
+  "read_write_tmpfs": false,
+  "userns": {
+    "nsmode": "private"
+  },
+  "idmappings": {
+    "HostUIDMapping": false,
+    "HostGIDMapping": false,
+    "UIDMap": [
+      {
+        "container_id": 0,
+        "host_id": 700458752,
+        "size": 65536
+      }
+    ],
+    "GIDMap": [
+      {
+        "container_id": 0,
+        "host_id": 700458752,
+        "size": 65536
+      }
+    ],
+    "AutoUserNs": false
+  },
+  "pidns": {
+    "nsmode": "private"
+  },
+  "ipcns": {
+    "nsmode": "private"
+  },
+  "utsns": {
+    "nsmode": "private"
+  },
+  "cgroupns": {
+    "nsmode": "private"
+  },
+  "cgroup_parent": "keel-containers.slice",
+  "log_configuration": {
+    "driver": "k8s-file",
+    "size": 31457280
+  },
+  "resource_limits": {},
+  "image_volume_mode": "anonymous",
+  "volumes": [],
+  "mounts": [],
+  "publish_image_ports": false,
+  "portmappings": [],
+  "netns": {
+    "nsmode": "none"
+  },
+  "Networks": {}
+}
