@@ -633,7 +633,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [docker]
+        engine: [docker, podman]
 
     steps:
       - name: Checkout

@@ -197,6 +197,29 @@ fn user_numbers_of_an_account_refuse_every_creation_on_podman() {
 }
 
 #[test]
+fn a_container_of_podman_that_somebody_started_is_removed() {
+    let room = shop();
+    room.make("/var/lib/containers/storage", 0o700);
+    {
+        let mut world = room.fake.world();
+        (world.is_podman, world.started_early) = (true, true);
+    }
+    let server = room.server_with(json!({ "engine": "podman" }));
+    let request: Create = asked(json!({ "op": op(1), "spec": plain("magazine"), "start": true }));
+    assert_eq!(key(server.create(&request)), "failed.started_elsewhere");
+    let calls = room.fake.calls();
+    assert!(
+        calls.iter().any(|call| call.ends_with("/init")),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().all(|call| !call.ends_with("/start")),
+        "{calls:?}"
+    );
+    assert!(room.fake.world().containers.is_empty());
+}
+
+#[test]
 fn an_unknown_field_is_refused_at_every_level_of_a_request() {
     fn objects(value: &Value, at: &str, found: &mut Vec<String>) {
         match value {

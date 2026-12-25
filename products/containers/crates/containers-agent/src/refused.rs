@@ -134,7 +134,10 @@ impl From<EngineError> for Refused {
             EngineError::TooOld { version } => {
                 Self::new("containers.failed.engine_old").with("version", version)
             }
-            EngineError::Invalid(_) | EngineError::TooLarge { .. } | EngineError::Broken { .. } => {
+            EngineError::Invalid(_)
+            | EngineError::Unsupported(_)
+            | EngineError::TooLarge { .. }
+            | EngineError::Broken { .. } => {
                 Self::new("containers.failed.engine_broken").with("message", &error)
             }
         };

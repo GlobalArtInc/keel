@@ -313,7 +313,7 @@ fn known_network(network: &keel_containers_engine::Network) -> kind::Network {
         id: network.id.clone(),
         name: network.name.clone(),
         driver: network.driver.clone(),
-        interface: String::new(),
+        interface: network.interface.clone().unwrap_or_default(),
         options: network.options.clone(),
         internal: network.internal,
     }

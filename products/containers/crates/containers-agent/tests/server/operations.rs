@@ -1,15 +1,18 @@
 use std::fs;
+use std::ops::ControlFlow;
 use std::sync::mpsc::channel;
 use std::time::{Instant, SystemTime};
 
-use keel_containers_agent::{Error, Outcome, Progress, Server, Store};
+use keel_containers_agent::{Error, ImagePull, Outcome, Progress, Server, Store};
 use keel_containers_rules::names::{ContainerId, Name};
 use keel_containers_rules::taint::{HostPath, Uses};
 use nix::unistd::geteuid;
 use serde_json::json;
 
-use super::fake::{DIGESTS, mounted, set_running};
-use super::{Room, STACKS, alone, asked, create, hold_the_socket, id, key, op, own, plain, shop};
+use super::fake::{DIGESTS, REPOSITORY, mounted, set_running};
+use super::{
+    Room, SECRET, STACKS, alone, asked, create, hold_the_socket, id, key, op, own, plain, shop,
+};
 
 type Call = fn(&Server, usize, &ContainerId) -> String;
 
@@ -64,7 +67,7 @@ fn row(make: impl Fn(&Room) -> ContainerId) -> Vec<(&'static str, String)> {
     said.filter(|(_, said)| said != "yes").collect()
 }
 
-fn refused(row: &[(&'static str, String)]) -> Vec<(&'static str, &str)> {
+fn refused<'a>(row: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
     row.iter()
         .map(|(name, said)| (*name, said.as_str()))
         .collect()
@@ -206,6 +209,43 @@ fn a_network_that_was_made_anew_is_a_reason_of_its_own() {
     let refused = server.start(&asked(start)).unwrap_err();
     assert_eq!(refused.key(), "containers.failed.network_gone");
     assert_eq!(refused.params()["network"], "shop");
+}
+
+#[test]
+fn an_image_is_pulled_only_when_the_engine_names_its_insecure_registries() {
+    let room = shop();
+    let server = room.server_with(json!({ "engine": "docker", "min_free": "1MiB" }));
+    let pull = |number| {
+        let credentials = json!({ "username": "shop", "password": SECRET });
+        let reference = format!("{REPOSITORY}:6");
+        let request = json!({
+            "op": op(number), "reference": reference, "credentials": credentials,
+        });
+        let request: ImagePull = asked(request);
+        server.image_pull(&request, &mut |_| ControlFlow::Continue(()))
+    };
+    let known = |insecure: serde_json::Value| {
+        json!({
+            "IndexConfigs": { "docker.io": { "Secure": true } },
+            "InsecureRegistryCIDRs": insecure, "Mirrors": [],
+        })
+    };
+    assert_eq!(key(pull(1)), "failed.registries_unknown");
+    room.fake.world().registries = Some(known(json!(["192.0.2.0/24"])));
+    let refused = pull(2).unwrap_err();
+    let refusal = refused.refusals()[0].key;
+    assert_eq!(refusal, "containers.refusal.registry_without_tls");
+    assert!(room.fake.calls().is_empty());
+
+    room.fake.world().registries = Some(known(json!(["127.0.0.0/8"])));
+    let message = format!("no access with {SECRET}");
+    room.fake.world().pull = vec![json!({ "error": message })];
+    let refused = pull(3).unwrap_err();
+    assert!(!format!("{refused:?}").contains(SECRET), "{refused:?}");
+    room.fake.world().pull = vec![json!({ "status": "Download complete" })];
+    let done = pull(4).unwrap();
+    assert!(DIGESTS.contains(&done.image.unwrap().as_str()));
+    assert!(!room.kept().contains(SECRET));
 }
 
 #[test]

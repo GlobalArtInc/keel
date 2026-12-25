@@ -28,6 +28,9 @@ pub struct World {
     pub spoil: Option<(&'static str, Value)>,
     pub crashing: Option<String>,
     pub is_podman: bool,
+    pub started_early: bool,
+    pub registries: Option<Value>,
+    pub pull: Vec<Value>,
     pub image_volumes: Vec<&'static str>,
     pub image_labels: BTreeMap<&'static str, &'static str>,
     pub on_start: Option<Box<dyn FnMut() + Send>>,
@@ -107,7 +110,9 @@ impl Fake {
         drop(world);
         let text = match status {
             204 | 304 => String::new(),
-            _ => answer.to_string(),
+            _ => answer
+                .as_str()
+                .map_or_else(|| answer.to_string(), str::to_owned),
         };
         let head = format!(
             "HTTP/1.1 {status} Said\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -207,6 +212,30 @@ impl World {
                 200,
                 json!({ "store": { "graphRoot": "/var/lib/containers/storage" } }),
             ),
+            ("GET", ["libpod", "networks", "json"]) => {
+                let networks = self
+                    .networks
+                    .iter()
+                    .map(|(name, id)| json!({ "id": id, "name": name, "driver": "bridge" }));
+                (200, networks.collect())
+            }
+            ("GET", ["libpod", "containers", id, "json"]) => match self.containers.get(*id) {
+                Some(inspect) => (200, inspect.clone()),
+                None => missing(id),
+            },
+            ("POST", ["libpod", "containers", "create"]) => {
+                let id = self.put(body["name"].as_str().unwrap(), |_| {});
+                (201, json!({ "Id": id, "Warnings": [] }))
+            }
+            ("POST", ["libpod", "containers", id, "init"]) => {
+                let started_early = self.started_early;
+                set_running(self.containers.get_mut(*id).unwrap(), started_early, 0);
+                (if started_early { 304 } else { 204 }, Value::Null)
+            }
+            ("POST", ["images", "create"]) => {
+                let lines = self.pull.iter().map(|line| format!("{line}\n"));
+                (200, Value::String(lines.collect()))
+            }
             ("GET", ["info"]) => (
                 200,
                 json!({
@@ -214,6 +243,7 @@ impl World {
                     "DockerRootDir": format!("/var/lib/docker/{REMAP}.{REMAP}"),
                     "SecurityOptions": ["name=seccomp,profile=builtin", "name=userns"],
                     "CgroupVersion": "2", "CgroupDriver": "systemd", "MemTotal": 8_000_000_000_i64,
+                    "RegistryConfig": self.registries,
                 }),
             ),
             ("GET", ["containers", "json"]) => {
@@ -268,6 +298,7 @@ impl World {
         let Some(place) = DIGESTS
             .iter()
             .position(|digest| name == format!("{REPOSITORY}@{digest}"))
+            .or_else(|| (name == format!("{REPOSITORY}:6")).then_some(0))
         else {
             return missing(name);
         };

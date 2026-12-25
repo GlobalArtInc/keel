@@ -19,6 +19,7 @@ mod operations;
 mod ours;
 mod paths;
 mod process;
+mod pull;
 mod ranges;
 mod reads;
 mod refused;
@@ -50,6 +51,7 @@ pub use lock::Guard;
 pub use logs::{LogPage, LogPlace, LogsRequest, ShownLine};
 pub use names::{BadText, EngineName};
 pub use operations::{Begun, Done, Failure, Operation, Operations, Outcome};
+pub use pull::{Credentials, ImagePull};
 pub use ranges::Ranges;
 pub use reads::{
     BrokenView, ContainerView, Detail, EngineView, EnvValue, FileView, ImageView, Listed,

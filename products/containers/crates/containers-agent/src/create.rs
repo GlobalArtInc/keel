@@ -329,7 +329,6 @@ impl Server {
         let look = &held.look;
         if look.engine() == Engine::PodmanLibpod {
             self.ranges()?;
-            return Err(Refused::new("containers.failed.engine_unready").with("engine", "podman"));
         }
         for name in &ready.nameless {
             if !look.facts.volumes.contains_key(name.as_str()) {
@@ -358,6 +357,9 @@ impl Server {
 
     pub(crate) fn confirm(&self, look: &Look, id: &str, ready: &Ready) -> Result<Bound, Refused> {
         let containers = look.client.containers(CHANGING);
+        if look.engine() == Engine::PodmanLibpod {
+            containers.init(id)?;
+        }
         let inspect = containers.inspect(id)?;
         if inspect.typed.state.running {
             return Err(Refused::new("containers.failed.started_elsewhere"));
