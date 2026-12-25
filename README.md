@@ -159,8 +159,10 @@ workspace, and the sample config parsing. `hack/check-release.sh` runs the relea
 `hack/release.py --dry-run` into a directory, verifies the manifests it signed with `keel-release
 verify`, checks the archive, its digest and the unpacked binary's version, feeds the beta channel
 of the dry run to `keel privileged update --from-request` in a temporary tree with a stub
-`systemctl`, and exercises the refusals. The three builds with `--no-default-features` hold the
-binary with the `demo`, the `dns` and the `panel` bundle alone to compiling. The frame parser
+`systemctl`, and exercises the refusals. The restic of the archive is downloaded from github.com
+unless `KEEL_RELEASE_TOOLS_DIR` names a directory that holds it. The three builds with
+`--no-default-features` hold the binary with the `demo`, the `dns` and the `panel` bundle alone to
+compiling. The frame parser
 of the host agent and the manifest verifier are fuzzed by bounded property tests inside `cargo
 test`, and so are the template inputs of `panel` and the MariaDB statement
 builder. `hack/check-docs.sh` holds the documents to the code: the names M1 to M6 introduced are

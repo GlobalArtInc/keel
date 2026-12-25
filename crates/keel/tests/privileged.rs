@@ -123,6 +123,15 @@ impl Site {
     }
 
     fn archive(&self, version: &str, with_units: bool) -> Vec<u8> {
+        self.archive_with(version, with_units, &[])
+    }
+
+    fn archive_with(
+        &self,
+        version: &str,
+        with_units: bool,
+        files: &[(&str, u32, &str)],
+    ) -> Vec<u8> {
         let encoder = zstd::Encoder::new(Vec::new(), 3).unwrap();
         let mut builder = tar::Builder::new(encoder);
         let binary = format!("#!/bin/sh\necho keel {version}\n");
@@ -156,6 +165,14 @@ impl Site {
                     )
                     .unwrap();
             }
+        }
+        for (name, mode, content) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_mode(*mode);
+            header.set_size(content.len() as u64);
+            builder
+                .append_data(&mut header, name, content.as_bytes())
+                .unwrap();
         }
         builder.into_inner().unwrap().finish().unwrap()
     }
@@ -501,6 +518,49 @@ fn rollback_switches_to_the_previous_version_within_the_contract_and_refuses_acr
     assert_eq!(
         site.unit("keel.service").unwrap(),
         format!("{KERNEL_UNIT}# 0.2.0\n")
+    );
+}
+
+#[test]
+fn the_tools_of_a_release_come_and_go_with_its_version() {
+    let site = Site::new();
+    site.install_current("0.1.0", 1);
+    let restic = |version: &str| {
+        let path = site.version_dir(version).join("tools/restic");
+        path.is_file().then(|| {
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            (fs::read_to_string(&path).unwrap(), mode)
+        })
+    };
+    for (version, shipped) in [
+        ("0.2.0", None),
+        ("0.3.0", Some("the older restic")),
+        ("0.4.0", Some("the newer restic")),
+    ] {
+        let files: Vec<_> = shipped
+            .iter()
+            .map(|content| ("tools/restic", 0o755, *content))
+            .collect();
+        let archive = site.archive_with(version, true, &files);
+        site.publish_bytes(version, 1, "0.1.0", Channel::Stable, &archive, &site.key);
+        site.request(&format!(
+            r#"{{"version":"{version}","channel":"stable","requested_by":"admin"}}"#
+        ));
+        assert_eq!(site.update(), ExitCode::SUCCESS);
+        assert_eq!(site.current(), site.binary_of(version));
+        assert_eq!(
+            restic(version),
+            shipped.map(|content| (content.to_owned(), 0o755)),
+            "{version}"
+        );
+    }
+
+    assert_eq!(site.rollback(None), ExitCode::SUCCESS);
+
+    assert_eq!(site.current(), site.binary_of("0.3.0"));
+    assert_eq!(
+        restic("0.3.0"),
+        Some(("the older restic".to_owned(), 0o755))
     );
 }
 

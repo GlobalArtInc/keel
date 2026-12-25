@@ -12,7 +12,10 @@ usage() {
   echo "usage: hack/check-release.sh [path/to/keel]" >&2
   echo "  without a path the binary is built with cargo build -p keel-bin" >&2
   echo "  with KEEL_RELEASE_KEY in the environment the manifests are signed with it and verified" >&2
-  echo "  with the compiled release keys; otherwise a rehearsal pair is generated" >&2
+  echo "  with the compiled release keys; otherwise a rehearsal pair is generated, and only then, on" >&2
+  echo "  Linux on x86_64, is the packaged restic run: it could read the key of the releases" >&2
+  echo "  the files of hack/tools.json are downloaded; with KEEL_RELEASE_TOOLS_DIR naming a directory" >&2
+  echo "  that holds them under their published names nothing is" >&2
 }
 
 problem() {
@@ -126,7 +129,20 @@ else
   echo "KEEL_RELEASE_KEY is not set; a rehearsal pair verifies the manifests"
 fi
 
+read -r tool_version tool_url < <(python3 -c 'import json; tool = json.load(open("hack/tools.json"))["restic"]; print(tool["version"], tool["linux_amd64"]["url"])')
+tool_archive=${tool_url##*/}
+tools_dir=${KEEL_RELEASE_TOOLS_DIR:-}
+if [ -z "$tools_dir" ]; then
+  tools_dir=$tmp/tools
+  mkdir -p "$tools_dir"
+  python3 -B -c 'import pathlib, sys; sys.path.insert(0, "hack"); import release; pathlib.Path(sys.argv[2]).write_bytes(release.download("restic", sys.argv[1]))' "$tool_url" "$tools_dir/$tool_archive"
+fi
+
 dry_run() {
+  bare_dry_run --tools-dir "$tools_dir" "$@"
+}
+
+bare_dry_run() {
   if [ -n "$rehearsal_pub" ]; then
     python3 hack/release.py --binary "$keel" --notes-file "$tmp/notes.txt" --zstd-level 3 --dry-run --out "$out" --verify-key "$rehearsal_pub" "$@"
   else
@@ -221,11 +237,124 @@ sha256_hex() {
 }
 
 dry_run_version() {
-  dry_run --tag "keel-v$version" > "$tmp/version.log"
+  bare_dry_run --tag "keel-v$version" > "$tmp/version.log"
+}
+
+without_network() {
+  https_proxy=http://127.0.0.1:9 no_proxy='' "$@"
+}
+
+dry_run_from_environment() {
+  KEEL_RELEASE_TOOLS_DIR=$tools_dir without_network bare_dry_run "$@"
+}
+
+version_of_tool() {
+  if [ -z "$rehearsal_pub" ]; then
+    echo "the key of the releases is in the environment; $1 is not run" >&2
+    return 1
+  fi
+  env -i "$1" version
+}
+
+with_the_key_of_the_releases() {
+  local rehearsal_pub=""
+  "$@"
+}
+
+download_cases() {
+  python3 -B - <<'PYTHON'
+import bz2, hashlib, http.client, io, sys, urllib.request
+sys.path.insert(0, "hack")
+import release
+
+elf = bytearray(64)
+elf[:6] = b"\x7fELF\x02\x01"
+elf[18:20] = (62).to_bytes(2, "little")
+packed = bz2.compress(bytes(elf))
+url = "https://restic.invalid/restic.bz2"
+tool = release.Shipped("restic", "0.20.0", url, hashlib.sha256(packed).hexdigest(), b"")
+whole, cut, other = (200, packed), (200, packed[:-4]), (200, bytes(len(packed)))
+busy, limited, absent = (503, b""), (429, b""), (404, b"")
+answers, pauses = [], []
+
+class Wire(io.BytesIO):
+    def makefile(self, mode):
+        return self
+
+class Canned(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        status, body = answers.pop(0)
+        length = len(packed) if status == 200 else 0
+        head = f"HTTP/1.1 {status} Canned\r\nContent-Length: {length}\r\n\r\n"
+        response = http.client.HTTPResponse(Wire(head.encode() + body))
+        response.begin()
+        response.msg = response.reason
+        return response
+
+urllib.request.install_opener(urllib.request.build_opener(Canned))
+release.time.sleep = pauses.append
+failed = False
+for name, served, outcome, tries in [
+    ("two passing errors", [busy, limited, whole], None, 3),
+    ("a cut answer", [cut, whole], None, 2),
+    ("an error that stays", [busy, busy, busy, whole], "could not read https://restic.invalid", 3),
+    ("an answer that stays cut", [cut, cut, cut, whole], "4 more expected", 3),
+    ("a file that is not there", [absent, whole], "HTTP Error 404", 1),
+    ("other bytes", [other, whole], "has sha256", 1),
+]:
+    answers[:], pauses[:] = served, []
+    try:
+        said = None if release.tool_binary(tool, "linux_amd64", None) == elf else "other bytes"
+    except release.Failure as failure:
+        said = str(failure)
+    right = said is None if outcome is None else said is not None and outcome in said
+    if not right or len(served) - len(answers) != tries or len(pauses) != tries - 1:
+        print(f"  {name}: {said}, {len(served) - len(answers)} tries, pauses {pauses}", file=sys.stderr)
+        failed = True
+sys.exit(failed)
+PYTHON
+}
+
+tool_cases() {
+  python3 - "$tools_dir/$tool_archive" "$tmp/cases" <<'PYTHON'
+import bz2, copy, hashlib, json, sys
+from pathlib import Path
+
+real, cases = Path(sys.argv[1]), Path(sys.argv[2])
+tools = json.load(open("hack/tools.json"))
+
+def case(name, packed=None, document=tools, pinned=False):
+    directory = cases / name
+    directory.mkdir(parents=True)
+    document = copy.deepcopy(document)
+    if packed is not None:
+        (directory / real.name).write_bytes(packed)
+        if pinned:
+            document["restic"]["linux_amd64"]["sha256"] = hashlib.sha256(packed).hexdigest()
+    (directory / "tools.json").write_text(json.dumps(document))
+
+changed = bytearray(real.read_bytes())
+changed[-1] ^= 1
+elf = bytearray(64)
+elf[:6] = b"\x7fELF\x02\x01"
+elf[18:20] = (183).to_bytes(2, "little")
+case("absent")
+case("changed", bytes(changed))
+case("machine", bz2.compress(bytes(elf)), pinned=True)
+case("script", bz2.compress(b"#!/bin/sh\n"), pinned=True)
+case("large", bz2.compress(bytes(64_000_001)), pinned=True)
+case("cut", bz2.compress(bytes(elf))[:-4], pinned=True)
+case("another-tool", real.read_bytes(), {**tools, "other": tools["restic"]})
+case("another-field", real.read_bytes(), {"restic": {**tools["restic"], "path": "keel"}})
+PYTHON
+}
+
+refuses_tool() {
+  fails_with "$2" bare_dry_run --tag "keel-v$version" --out "$tmp/refused" --tools-file "$tmp/cases/$1/tools.json" --tools-dir "$tmp/cases/$1"
 }
 
 check "the dry run of keel-v$version writes the $version_channel channel" dry_run_version
-check "the dry run of keel-v$other_version writes the $other_channel channel" dry_run --tag "keel-v$other_version"
+check "the dry run of keel-v$other_version writes the $other_channel channel, with restic from KEEL_RELEASE_TOOLS_DIR and without a network" dry_run_from_environment --tag "keel-v$other_version"
 archive="keel-$version-x86_64-linux-musl.tar.zst"
 other_archive="keel-$other_version-x86_64-linux-musl.tar.zst"
 expected=$(printf '%s\n' \
@@ -323,6 +452,9 @@ for unit in "${units[@]}"; do
   check "the archive carries deploy/systemd/$unit" grep -qE " deploy/systemd/$unit\$" <<<"$listing"
 done
 check "the archive carries the import reader share/import/read-mgr5.py as a plain file" grep -qE '^-rw-r--r-- .* share/import/read-mgr5.py$' <<<"$listing"
+check "the archive carries tools/restic as an executable" grep -qE '^-rwxr-xr-x .* tools/restic$' <<<"$listing"
+check "the archive carries the terms of restic as a plain file" grep -qE '^-rw-r--r-- .* tools/restic.LICENSE$' <<<"$listing"
+check "the archive carries nothing else under tools" test "$(grep -c ' tools/.' <<<"$listing")" = "2"
 check "the archive carries regular files and directories alone" test -z "$(grep -vE '^[-d]' <<<"$listing")"
 check "the archive carries no setuid, setgid or sticky bit" test -z "$(grep -E '^.{1,9}[sStT]' <<<"$listing")"
 mkdir -p "$tmp/unpacked"
@@ -331,6 +463,17 @@ check "the unpacked keel prints the version of the tag" test "$("$tmp/unpacked/k
 check "the unpacked install.sh is the published one" cmp -s "$tmp/unpacked/deploy/install.sh" "$out/install.sh"
 check "the unpacked agent.yaml is the repository's template" cmp -s "$tmp/unpacked/deploy/agent.yaml" deploy/agent.yaml
 check "the unpacked import reader is the file of the tree" cmp -s "$tmp/unpacked/share/import/read-mgr5.py" products/import/reader/read-mgr5.py
+check "the unpacked terms of restic are the file of the tree" cmp -s "$tmp/unpacked/tools/restic.LICENSE" hack/restic.LICENSE
+printf '#!/bin/sh\necho "the tool ran with $1"\n' > "$tmp/stand-in"
+chmod +x "$tmp/stand-in"
+check "a packaged tool is not run while the key of the releases is in the environment" fails_with "is not run" with_the_key_of_the_releases version_of_tool "$tmp/stand-in"
+if [ "$(uname -sm)" != "Linux x86_64" ]; then
+  echo "this is not Linux on x86_64; the unpacked restic is not run"
+elif [ -z "$rehearsal_pub" ]; then
+  echo "the key of the releases is in the environment; the unpacked restic is not run"
+else
+  check "the unpacked restic prints the version of hack/tools.json" grep -qF "restic $tool_version " <<<"$(version_of_tool "$tmp/unpacked/tools/restic")"
+fi
 
 tree=$tmp/tree
 mkdir -p "$tree/opt/versions/$version" "$tree/opt/bin" "$tree/units" "$tree/stub"
@@ -351,11 +494,25 @@ install_from_request() {
 check "the root runner installs the dry run's $other_channel release $other_version over $version" install_from_request
 check "bin/current points at the installed $other_channel release" test "$(readlink "$tree/opt/bin/current")" = "$tree/opt/versions/$other_version/keel"
 check "the installed version carries its signed manifest" cmp -s "$tree/opt/versions/$other_version/manifest.json" "$out/versions/$other_version/manifest.json"
+check "the installed version carries the restic of its archive as an executable" bash -c 'test -x "$1" && cmp -s "$1" "$2"' bash "$tree/opt/versions/$other_version/tools/restic" "$tmp/unpacked/tools/restic"
 check "the unit files were refreshed from the release" test "$(ls "$tree/units" | sort | tr '\n' ' ')" = "keel-privileged.service keel-update.path keel-update.service keel.service "
 check "systemctl was told to reload and restart the two units" test "$(cat "$tree/stub/calls")" = "$(printf 'daemon-reload\nrestart keel-privileged.service\nrestart keel.service')"
 
 check "a second dry run of $version refuses to publish over it" fails_with "is published, --replace publishes over it" dry_run --tag "keel-v$version"
-check "a second dry run of $version with --replace publishes over it" dry_run --tag "keel-v$version" --replace
+cp "$out/versions/$version/$archive" "$tmp/first.tar.zst"
+check "a second dry run of $version with --replace publishes over it, with restic from --tools-dir and without a network" without_network dry_run --tag "keel-v$version" --replace
+check "the archive packaged twice is the same byte for byte" cmp -s "$tmp/first.tar.zst" "$out/versions/$version/$archive"
+check "a download is tried again after a passing error or a cut answer, three times at most, and never after other bytes" download_cases
+check "the cases of a restic that does not belong are written" tool_cases
+check "a --tools-dir without restic is refused without a download" refuses_tool absent "/$tool_archive: [Errno 2]"
+check "a restic with other bytes is refused by its sha256" refuses_tool changed "/$tool_archive has sha256"
+check "a restic for another machine is refused" refuses_tool machine "is built for the ELF machine 183, linux_amd64 is 62"
+check "a restic that is no ELF binary is refused" refuses_tool script "does not hold a 64-bit little-endian ELF binary"
+check "a restic above 64 MB is refused" refuses_tool large "unpacks to more than 64000000 bytes"
+check "a restic whose bz2 stream is cut is refused" refuses_tool cut "is not one whole bz2 stream"
+check "a tool the release does not ship is refused in the tools file" refuses_tool another-tool "must name exactly the tools a release ships: restic"
+check "an unknown field is refused in the tools file" refuses_tool another-field "must carry exactly version, license, linux_amd64, linux_arm64"
+check "a refused tool leaves nothing in the channel" test ! -e "$tmp/refused"
 printf '{"contract": 1, "min_upgrade_from": "0.0.1"}\n' > "$tmp/low-floor.json"
 check "a dry run below the stable head refuses to move it backwards" fails_with "would move it backwards" dry_run --tag keel-v0.0.1 --channel-file "$tmp/low-floor.json"
 check "a dry run whose floor is above its version is refused" fails_with "would admit nothing" dry_run --tag keel-v0.0.1

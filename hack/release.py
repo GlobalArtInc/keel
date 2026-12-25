@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import bz2
 import hashlib
 import http.client
 import io
@@ -16,17 +17,20 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 ROOT = Path(__file__).resolve().parent.parent
 TAG_PREFIX = "keel-v"
 ARCHIVE_TARGET = "x86_64-linux-musl"
+ARCHIVE_PLATFORM = "linux_amd64"
 CHANNEL_URL = "https://dl.globalart.hu/keel/"
 ASTRUM_URL = "https://astrum.globalart.hu/repository/keel-releases/keel/"
 ASTRUM_USER = "keel-release"
 KEY_VARIABLE = "KEEL_RELEASE_KEY"
 PASSWORD_VARIABLE = "KEEL_RELEASE_ASTRUM_PASSWORD"
+TOOLS_VARIABLE = "KEEL_RELEASE_TOOLS_DIR"
 CHANNEL_FILE = ROOT / "crates" / "release" / "channel.json"
 UNIT_DIR = ROOT / "deploy" / "systemd"
 CONFIG_SAMPLE = ROOT / "deploy" / "config-sample.yaml"
@@ -34,6 +38,11 @@ DEPLOY_DIR = ROOT / "deploy"
 IMPORT_READER = ROOT / "products" / "import" / "reader" / "read-mgr5.py"
 IMPORT_READER_NAME = "share/import/read-mgr5.py"
 RELEASE_KEY_FILE = ROOT / "crates" / "release" / "keys" / "release.pub"
+TOOLS_FILE = ROOT / "hack" / "tools.json"
+TOOL_LICENSES = {"restic": ROOT / "hack" / "restic.LICENSE"}
+TOOL_MACHINES = {"linux_amd64": 62, "linux_arm64": 183}
+TOOL_LIMIT = 64_000_000
+DOWNLOAD_PAUSES = (2, 10)
 INSTALLER = "install.sh"
 DEPLOY_FILES = {"agent.yaml": 0o644, "uninstall.sh": 0o755}
 KEY_LINE = re.compile(r"^RELEASE_KEY='[^']*'$", re.MULTILINE)
@@ -166,6 +175,124 @@ def embedded_installer(deploy_dir: Path, key_file: Path) -> bytes:
     return KEY_LINE.sub(f"RELEASE_KEY='{key[0]}'", script).encode()
 
 
+@dataclass(frozen=True)
+class Shipped:
+    name: str
+    version: str
+    url: str
+    sha256: str
+    license: bytes
+
+
+def read_tools_file(path: Path, platform: str) -> list[Shipped]:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        raise Failure(f"could not read {path}: {error}") from error
+    if not isinstance(data, dict) or set(data) != set(TOOL_LICENSES):
+        raise Failure(
+            f"{path} must name exactly the tools a release ships: {', '.join(TOOL_LICENSES)}"
+        )
+    shipped = []
+    for name, license_file in TOOL_LICENSES.items():
+        tool = data[name]
+        if not isinstance(tool, dict) or set(tool) != {"version", "license", *TOOL_MACHINES}:
+            raise Failure(
+                f"{name} in {path} must carry exactly version, license, {', '.join(TOOL_MACHINES)}"
+            )
+        version = tool["version"]
+        if not isinstance(version, str) or not SEMVER.match(version):
+            raise Failure(f"the version of {name} in {path} must be a semantic version")
+        if not isinstance(tool["license"], str) or not tool["license"]:
+            raise Failure(f"the license of {name} in {path} must be named")
+        for built_for in TOOL_MACHINES:
+            source = tool[built_for]
+            if not isinstance(source, dict) or set(source) != {"url", "sha256"}:
+                raise Failure(f"{built_for} of {name} in {path} must carry exactly url and sha256")
+            url, sha256 = source["url"], source["sha256"]
+            file_name = f"{name}_{version}_{built_for}.bz2"
+            if (
+                not isinstance(url, str)
+                or not url.startswith("https://")
+                or not url.endswith(f"/{file_name}")
+            ):
+                raise Failure(
+                    f"the url of {name} in {path} must be an https address of {file_name}"
+                )
+            if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+                raise Failure(
+                    f"the sha256 of {file_name} in {path} must be 64 lowercase hex digits"
+                )
+        try:
+            terms = license_file.read_bytes()
+        except OSError as error:
+            raise Failure(f"could not read the license of {name}: {error}") from error
+        source = tool[platform]
+        shipped.append(Shipped(name, version, source["url"], source["sha256"], terms))
+    return shipped
+
+
+def may_pass(error: Exception) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500 or error.code in (408, 429)
+    return True
+
+
+def download(name: str, url: str) -> bytes:
+    pauses = iter(DOWNLOAD_PAUSES)
+    while True:
+        try:
+            with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
+                content = response.read(TOOL_LIMIT + 1)
+                if len(content) <= TOOL_LIMIT and response.length:
+                    raise http.client.IncompleteRead(content, response.length)
+                return content
+        except (OSError, http.client.HTTPException) as error:
+            pause = next(pauses, None) if may_pass(error) else None
+            if pause is None:
+                raise Failure(f"{name}: could not read {url}: {error}") from error
+            say(f"{name}: could not read {url}: {error}; the next attempt is in {pause} s")
+            time.sleep(pause)
+
+
+def tool_binary(tool: Shipped, platform: str, tools_dir: Path | None) -> bytes:
+    if tools_dir is None:
+        origin = tool.url
+        packed = download(tool.name, tool.url)
+    else:
+        path = tools_dir / tool.url.rsplit("/", 1)[1]
+        origin = str(path)
+        try:
+            with path.open("rb") as handle:
+                packed = handle.read(TOOL_LIMIT + 1)
+        except OSError as error:
+            raise Failure(f"{tool.name}: could not read {origin}: {error}") from error
+    if len(packed) > TOOL_LIMIT:
+        raise Failure(f"{tool.name}: {origin} is larger than {TOOL_LIMIT} bytes")
+    digest = hashlib.sha256(packed).hexdigest()
+    if digest != tool.sha256:
+        raise Failure(f"{tool.name}: {origin} has sha256 {digest}, not {tool.sha256}")
+    unpacker = bz2.BZ2Decompressor()
+    try:
+        binary = unpacker.decompress(packed, max_length=TOOL_LIMIT + 1)
+    except OSError as error:
+        raise Failure(f"{tool.name}: {origin} is not a bz2 file: {error}") from error
+    if len(binary) > TOOL_LIMIT:
+        raise Failure(f"{tool.name}: {origin} unpacks to more than {TOOL_LIMIT} bytes")
+    if not unpacker.eof or unpacker.unused_data:
+        raise Failure(f"{tool.name}: {origin} is not one whole bz2 stream")
+    if binary[:6] != b"\x7fELF\x02\x01":
+        raise Failure(f"{tool.name}: {origin} does not hold a 64-bit little-endian ELF binary")
+    machine = int.from_bytes(binary[18:20], "little")
+    if machine != TOOL_MACHINES[platform]:
+        raise Failure(
+            f"{tool.name}: {origin} is built for the ELF machine {machine}, "
+            f"{platform} is {TOOL_MACHINES[platform]}"
+        )
+    say(f"{tool.name} {tool.version} for {platform} from {origin} ({len(binary)} bytes)")
+    return binary
+
+
 def package(
     binary: Path,
     unit_dir: Path,
@@ -173,6 +300,7 @@ def package(
     deploy_dir: Path,
     installer: bytes,
     import_reader: Path,
+    tools: list[tuple[Shipped, bytes]],
     out: Path,
     level: int,
 ) -> None:
@@ -216,6 +344,10 @@ def package(
         tar.addfile(entry("share", 0o755, tarfile.DIRTYPE))
         tar.addfile(entry("share/import", 0o755, tarfile.DIRTYPE))
         add_file(tar, import_reader, IMPORT_READER_NAME, 0o644)
+        tar.addfile(entry("tools", 0o755, tarfile.DIRTYPE))
+        for tool, content in tools:
+            add_bytes(tar, content, f"tools/{tool.name}", 0o755)
+            add_bytes(tar, tool.license, f"tools/{tool.name}.LICENSE", 0o644)
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
         subprocess.run(
@@ -450,7 +582,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         prog="hack/release.py",
         description=(
             "Publish a release of keel on its channel: package the binary with the unit files, "
-            "the policy template and the installer carrying the public release key "
+            "the policy template, the installer carrying the public release key and the tools of "
+            "hack/tools.json, each checked against its sha256 before it is unpacked, "
             f"as versions/<ver>/keel-<ver>-{ARCHIVE_TARGET}.tar.zst, write its .sha256, sign the "
             "manifest with keel-release, upload the four objects and install.sh to the raw "
             f"repository and read them back through {CHANNEL_URL} when that name answers. A tag "
@@ -528,6 +661,22 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         type=Path,
         default=RELEASE_KEY_FILE,
         help="the public release key embedded into install.sh",
+    )
+    add(
+        "--tools-file",
+        type=Path,
+        default=TOOLS_FILE,
+        help="the version, the addresses and the sha256 of every tool the archive carries",
+    )
+    add(
+        "--tools-dir",
+        type=Path,
+        default=os.environ.get(TOOLS_VARIABLE) or None,
+        help=(
+            "the directory the files of --tools-file are read from under their published names; "
+            f"default: the one {TOOLS_VARIABLE} names. Nothing is downloaded then, and a missing "
+            "file is a failure"
+        ),
     )
     add("--keel-release", type=Path, help="a built keel-release binary instead of cargo run")
     add("--zstd-level", type=int, default=19, help="the zstd compression level of the archive")
@@ -648,6 +797,7 @@ def main(argv: list[str]) -> int:
     if not args.release_key_file.is_file():
         raise Failure(f"{args.release_key_file} is not a file")
     installer = embedded_installer(args.deploy_dir, args.release_key_file)
+    tools = read_tools_file(args.tools_file, ARCHIVE_PLATFORM)
     notes = args.notes_file.read_text() if args.notes_file is not None else tag_notes(args.tag)
     tool = Tool([str(args.keel_release)] if args.keel_release is not None else KEEL_RELEASE)
     name = archive_name(version)
@@ -680,6 +830,7 @@ def main(argv: list[str]) -> int:
         work = Path(work_name)
         key = key_file(args.key, work)
         archive = work / name
+        binaries = [(tool, tool_binary(tool, ARCHIVE_PLATFORM, args.tools_dir)) for tool in tools]
         package(
             args.binary,
             args.unit_dir,
@@ -687,6 +838,7 @@ def main(argv: list[str]) -> int:
             args.deploy_dir,
             installer,
             args.import_reader,
+            binaries,
             archive,
             args.zstd_level,
         )

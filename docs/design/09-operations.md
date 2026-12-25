@@ -138,7 +138,7 @@ One installation per host; nothing is namespaced by product:
 
 | Path                        | Contents                                                          |
 |-----------------------------|-------------------------------------------------------------------|
-| `/opt/keel/versions/<ver>/` | one unpacked release per version                                  |
+| `/opt/keel/versions/<ver>/` | one unpacked release per version; shipped tools under `tools/`    |
 | `/opt/keel/bin/current`     | symlink to the active version; switched by the update             |
 | `/etc/keel/config.yaml`     | startup configuration; may be absent                              |
 | `/etc/keel/agent.yaml`      | host agent policy, one file with a section per product            |
@@ -598,8 +598,9 @@ where `hack/release.py` runs and nothing else. The workflow is `release.yml`, tr
 annotated `keel-v*` tags alone: it repeats the musl build, checks that the binary prints the
 version of the tag, builds `keel-release` in a step that holds neither the key nor the password,
 and runs `hack/release.py` with that binary, which packages the binary with
-`config-sample.yaml` beside it and `install.sh`, `uninstall.sh`, `agent.yaml` and the unit files
-under `deploy/`, writes the `.sha256`, signs the manifest of the version and the head with their
+`config-sample.yaml` beside it, `install.sh`, `uninstall.sh`, `agent.yaml` and the unit files
+under `deploy/` and the [tools](#tools-shipped-with-a-release) under `tools/`, writes the
+`.sha256`, signs the manifest of the version and the head with their
 `expires_at` through `keel-release sign`, verifies both against the compiled keys (the head with
 `verify --head`) and uploads the archive, its digest, the version's manifest and the head in that
 order, then `install.sh` to the channel root. A
@@ -697,6 +698,62 @@ The signing key is kept offline; `previous_keys` compiled into the binary allow 
 Compromise of the signing key would compromise every installation, which is why the root side is
 limited to a single operation and does not read commands from the request. The M4 acceptance test
 is an update from 0.1 to 0.2 by a button in the UI and a rollback without losing the database.
+
+### Tools shipped with a release
+
+A release carries restic for the backups of virtual machines, which are not built yet:
+`tools/restic` with mode 0755 and its terms, BSD-2-Clause, as `tools/restic.LICENSE` with mode 0644.
+After the installation or an update they are at `/opt/keel/versions/<ver>/tools/`. The package of
+the distribution does not do: Debian 13 has restic 0.18.0, whose `backup --stdin-from-command` can
+hang, which 0.19.0 fixed, and 0.20.0 closed two holes in `restore`. Shipping the binary also means
+that every host of one Keel version runs the same restic, that a host needs no access to the
+internet for it, and that the signature of the release covers it. It moves with the version: an
+update brings the restic of the new release, a rollback returns to the one of the previous release,
+and a release that carries no `tools/` installs as before. Code that runs restic takes it from this
+path and never looks for one on `PATH`. A new version of restic reaches the hosts with a release of
+Keel. An installation from a bare binary, `install.sh --binary` with the artifact of the Build
+workflow, has no `tools/`.
+
+`hack/tools.json` names the version, the license and, for `linux_amd64` and `linux_arm64`, the
+address and the sha256 of the published file; the texts of the licenses lie beside it as
+`hack/<tool>.LICENSE`. The archive is built for `x86_64-linux-musl` and takes `linux_amd64`; the
+other platform is recorded for an archive of its own, which is not published yet.
+`hack/release.py` accepts exactly the tools it knows and exactly these fields, and the last part of
+an address must be `<tool>_<version>_<platform>.bz2`, so the version cannot be changed without the
+address. It downloads the file, or reads it under its published name from the directory that
+`--tools-dir <dir>` or `KEEL_RELEASE_TOOLS_DIR` names, in which case nothing is downloaded and a
+missing file is a failure. The variable reaches the scripts that call `hack/release.py` as well,
+`hack/check-release.sh` and `hack/install-vm.sh prepare`. A download is tried three times, 2 and 10
+seconds apart, on a break, an answer shorter than it promised, 408, 429 and 5xx; any other refusal
+and a file with other bytes stop at once. The sha256 is compared before anything is unpacked. The
+file, packed or unpacked, may not exceed 64,000,000 bytes, must be one whole bz2 stream and must
+hold a 64-bit ELF binary for the machine of the archive. Any other outcome stops the release with
+the name of the tool before anything is signed or uploaded. The script never runs the tool, since it
+holds the release key. The members of the archive carry the owner and the time of all the others, so
+the same inputs give the same bytes.
+
+A new version of restic is taken over by hand: download `SHA256SUMS`, `SHA256SUMS.asc` and the two
+files from the release page of restic, check the signature with the key
+`CF8F18F2844575973F79D4E191A6868BD3F7A907` that restic publishes on its site, check the files
+against `SHA256SUMS`, and write the two sums, the addresses and the version into `hack/tools.json`;
+compare `LICENSE` of the source archive with `hack/restic.LICENSE` in the same change:
+
+```
+gpg --import gpg-key-alex.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+`hack/check-release.sh` packages a release with the real file and feeds `hack/release.py` files that
+do not belong: other bytes, another machine, no ELF binary, too large, a stream that is cut, an
+unknown tool or field. On Linux on x86_64 it runs the unpacked binary and compares the version it
+prints, but only when it signs with a rehearsal pair of its own: a process of the same user reads
+the environment of the script, so with the key of the releases in `KEEL_RELEASE_KEY` the binary is
+not run and the script says so. restic 0.20.0 for `linux_amd64` is 39,133,344 bytes unpacked and
+makes the archive larger by 10,949,998 bytes, measured at the compression level 19 of a release.
+`hack/size-cap` is the limit of the binary `keel` alone, `hack/check-size.sh` is given that file and
+not the archive, so the tools do not count against it. The limits of the unpacker, 512 MiB for the
+archive, 2 GiB unpacked and 1024 members, are far away.
 
 ## Backup and restore
 
