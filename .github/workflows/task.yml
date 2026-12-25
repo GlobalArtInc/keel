@@ -117,7 +117,7 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.base != '' }}
         env:
           BASE: ${{ steps.scope.outputs.base }}
-        run: git diff --name-only --no-renames --diff-filter=d -z "$BASE" HEAD -- '*.sh' | xargs -0 -r shellcheck -s bash -S warning
+        run: git diff --name-only --no-renames --diff-filter=d -z "$BASE" HEAD -- '*.sh' | xargs -0 -r shellcheck -x -s bash -S warning
 
   rust:
     name: fmt, clippy and tests of the changed crates
@@ -388,7 +388,3 @@ jobs:
       - name: Build Storybook
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm build-storybook
-
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        with: { name: storybook, path: frontend/storybook-static, retention-days: 3 }

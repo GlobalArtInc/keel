@@ -1,11 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use keel_sdk::system::Components;
+use ipnet::IpNet;
+use keel_sdk::system::{Components, ServiceOwner};
 use keel_sdk::{Call, Clock, ComponentDef, KeelError, ServiceTarget};
+use nix::ifaddrs::getifaddrs;
 use sea_orm::{ConnectionTrait, DbErr};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -53,6 +56,13 @@ pub struct Turned {
     turn: u64,
 }
 
+#[derive(Debug)]
+pub(crate) struct Outlook {
+    pub before: BTreeMap<String, ComponentState>,
+    pub after: BTreeMap<String, ComponentState>,
+    pub settling: Vec<String>,
+}
+
 enum Press {
     On,
     Off {
@@ -68,6 +78,12 @@ pub enum ComponentsError {
     Unknown { id: String },
     #[error("the component {id} needs {needs}, which is turned off")]
     Needs { id: String, needs: String },
+    #[error(
+        "the panel is reached through the component {id}, for {proxy} of trusted_proxies is this server"
+    )]
+    CarriesPanel { id: String, proxy: IpNet },
+    #[error("the addresses of this server cannot be read: {reason}")]
+    Addresses { reason: String },
     #[error("the {KEY} value of keel_kv cannot be written: {reason}")]
     Stored { reason: String },
     #[error("the {KEY} value of keel_kv cannot be read: {reason}")]
@@ -82,6 +98,7 @@ pub enum ComponentsError {
 struct Snapshot {
     turn: u64,
     off: BTreeSet<String>,
+    stopped: BTreeSet<String>,
 }
 
 #[derive(Debug)]
@@ -113,6 +130,8 @@ pub struct Switches {
     snapshot: RwLock<Arc<Snapshot>>,
     settling: Mutex<()>,
     moving: std::sync::Mutex<BTreeMap<String, Moving>>,
+    found: RwLock<BTreeMap<String, Vec<String>>>,
+    proxies: Vec<IpNet>,
 }
 
 impl Switches {
@@ -131,6 +150,11 @@ impl Switches {
             prefixes,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn behind(mut self, proxies: &[IpNet]) -> Self {
+        self.proxies = proxies.to_vec();
+        self
     }
 
     pub fn definitions(&self) -> &[ComponentDef] {
@@ -168,12 +192,39 @@ impl Switches {
         &self,
         db: &C,
     ) -> Result<BTreeMap<String, ComponentState>, ComponentsError> {
-        let record = read(db).await?;
-        Ok(self
-            .defs
+        Ok(self.states_of(&read(db).await?))
+    }
+
+    fn states_of(&self, record: &Record) -> BTreeMap<String, ComponentState> {
+        self.defs
             .iter()
-            .map(|def| (def.id().to_owned(), self.state(&record, def.id())))
-            .collect())
+            .map(|def| (def.id().to_owned(), self.state(record, def.id())))
+            .collect()
+    }
+
+    pub(crate) fn leaning(&self, ids: &[String]) -> impl Iterator<Item = &ComponentDef> {
+        self.defs
+            .iter()
+            .filter(|def| ids.iter().any(|id| self.leans(def.id(), id)))
+    }
+
+    pub(crate) fn learn(&self, id: &str, services: Vec<String>) {
+        self.found
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.to_owned(), services);
+    }
+
+    pub(crate) fn services_of(&self, def: &ComponentDef) -> Vec<String> {
+        let found = self
+            .found
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(def.id())
+            .cloned();
+        found
+            .or_else(|| def.services().map(|services| services.names()))
+            .unwrap_or_default()
     }
 
     pub async fn turn_off<P>(
@@ -227,17 +278,24 @@ impl Switches {
         Ok(turned)
     }
 
-    pub(crate) async fn stopping<C: ConnectionTrait>(
+    pub(crate) async fn outlook<C: ConnectionTrait>(
         &self,
         db: &C,
         ids: &[String],
-    ) -> Result<Vec<String>, ComponentsError> {
+    ) -> Result<Outlook, ComponentsError> {
         let press = Press::Off {
             at: DateTime::UNIX_EPOCH,
             by: String::new(),
             hide: false,
         };
-        Ok(self.apply(&mut read(db).await?, ids, &press)?.settling)
+        let mut record = read(db).await?;
+        let before = self.states_of(&record);
+        let settling = self.apply(&mut record, ids, &press)?.settling;
+        Ok(Outlook {
+            before,
+            after: self.states_of(&record),
+            settling,
+        })
     }
 
     pub(crate) fn settling(&self) -> &Mutex<()> {
@@ -329,11 +387,14 @@ impl Switches {
         if mode == OffMode::Stopped {
             return Some(ServiceTarget::Stopped);
         }
-        let names = def.services()?.names();
+        if !raise || def.services().is_none() {
+            return None;
+        }
+        let names = self.services_of(def);
         let stopped = record
             .get(by)
             .is_some_and(|entry| names.iter().any(|name| entry.stopped.contains(name)));
-        (raise && !stopped).then_some(ServiceTarget::Running)
+        (!stopped).then_some(ServiceTarget::Running)
     }
 
     pub(crate) async fn load<C: ConnectionTrait>(&self, db: &C) -> Result<(), ComponentsError> {
@@ -363,10 +424,8 @@ impl Switches {
                     None => false,
                 },
                 Press::Off { at, by, hide } => {
-                    let switched = self
-                        .definition(id)
-                        .is_some_and(|def| def.services().is_some());
-                    let mode = if switched && !hide {
+                    let stops = self.definition(id).is_some_and(ComponentDef::stops);
+                    let mode = if stops && !hide {
                         OffMode::Stopped
                     } else {
                         OffMode::Hidden
@@ -389,11 +448,14 @@ impl Switches {
                 turned.changed.push(id.clone());
             }
         }
+        if let Press::Off { .. } = press {
+            self.leaves_the_panel_open(record, ids)?;
+        }
         for def in self.falling() {
-            let Some(services) = def.services() else {
+            if def.services().is_none() {
                 continue;
-            };
-            let names = services.names();
+            }
+            let names = self.services_of(def);
             let mode = self.resting(record, def.id()).map(|(mode, _)| mode);
             let due = match press {
                 Press::On => {
@@ -437,9 +499,37 @@ impl Switches {
         settling
             .iter()
             .filter(|part| self.leans(part, id))
-            .filter_map(|part| self.definition(part)?.services())
-            .flat_map(|services| services.names())
+            .filter_map(|part| self.definition(part))
+            .flat_map(|def| self.services_of(def))
             .collect()
+    }
+
+    fn leaves_the_panel_open(
+        &self,
+        record: &Record,
+        ids: &[String],
+    ) -> Result<(), ComponentsError> {
+        let stopping = self.leaning(ids).find(|def| {
+            def.carries_panel()
+                && matches!(self.resting(record, def.id()), Some((OffMode::Stopped, _)))
+        });
+        let Some(def) = stopping else {
+            return Ok(());
+        };
+        match self.proxy_here()? {
+            Some(proxy) => Err(ComponentsError::CarriesPanel {
+                id: def.id().to_owned(),
+                proxy,
+            }),
+            None => Ok(()),
+        }
+    }
+
+    fn proxy_here(&self) -> Result<Option<IpNet>, ComponentsError> {
+        if self.proxies.iter().all(|proxy| machine(proxy).is_none()) {
+            return Ok(leading_here(&self.proxies, &[]));
+        }
+        Ok(leading_here(&self.proxies, &addresses()?))
     }
 
     fn state(&self, record: &Record, id: &str) -> ComponentState {
@@ -497,16 +587,20 @@ impl Switches {
     }
 
     fn snapshot(&self, turn: u64, record: &Record) -> Snapshot {
-        Snapshot {
+        let mut snapshot = Snapshot {
             turn,
-            off: self
-                .defs
-                .iter()
-                .map(ComponentDef::id)
-                .filter(|id| self.state(record, id) != ComponentState::On)
-                .map(str::to_owned)
-                .collect(),
+            ..Snapshot::default()
+        };
+        for def in &self.defs {
+            let Some((mode, _)) = self.resting(record, def.id()) else {
+                continue;
+            };
+            snapshot.off.insert(def.id().to_owned());
+            if mode == OffMode::Stopped {
+                snapshot.stopped.insert(def.id().to_owned());
+            }
         }
+        snapshot
     }
 
     fn current(&self) -> Arc<Snapshot> {
@@ -531,6 +625,65 @@ impl Components for Switches {
     fn shown(&self, key: &str) -> bool {
         self.turned_off(key).is_none()
     }
+
+    fn owner_of(&self, service: &str) -> Option<ServiceOwner> {
+        let def = self.defs.iter().find(|def| {
+            def.services()
+                .is_some_and(|services| services.covers(service))
+        })?;
+        let current = self.current();
+        let (turn_on, turn_on_titles) = self
+            .falling()
+            .into_iter()
+            .rev()
+            .filter(|part| self.leans(def.id(), part.id()) && current.off.contains(part.id()))
+            .map(|part| (part.id().to_owned(), part.title_key().to_owned()))
+            .unzip();
+        Some(ServiceOwner {
+            component: def.id().to_owned(),
+            title_key: def.title_key().to_owned(),
+            stopped: current.stopped.contains(def.id()),
+            turn_on,
+            turn_on_titles,
+        })
+    }
+
+    fn paused(&self, key: &str) -> bool {
+        self.covering(key)
+            .is_some_and(|def| self.current().stopped.contains(def.id()))
+    }
+}
+
+fn leading_here(proxies: &[IpNet], here: &[IpAddr]) -> Option<IpNet> {
+    proxies.iter().copied().find(|proxy| {
+        loops_back(proxy) || machine(proxy).is_some_and(|address| here.contains(&address))
+    })
+}
+
+fn loops_back(proxy: &IpNet) -> bool {
+    match machine(proxy) {
+        Some(address) => address.is_loopback(),
+        None => proxy.addr().is_ipv4() && proxy.addr().is_loopback() && proxy.prefix_len() >= 8,
+    }
+}
+
+fn machine(proxy: &IpNet) -> Option<IpAddr> {
+    (proxy.prefix_len() == proxy.max_prefix_len()).then(|| proxy.addr().to_canonical())
+}
+
+fn addresses() -> Result<Vec<IpAddr>, ComponentsError> {
+    let interfaces = getifaddrs().map_err(|error| ComponentsError::Addresses {
+        reason: error.to_string(),
+    })?;
+    let mut addresses = Vec::new();
+    for address in interfaces.filter_map(|interface| interface.address) {
+        if let Some(v4) = address.as_sockaddr_in() {
+            addresses.push(IpAddr::V4(v4.ip()));
+        } else if let Some(v6) = address.as_sockaddr_in6() {
+            addresses.push(IpAddr::V6(v6.ip()));
+        }
+    }
+    Ok(addresses)
 }
 
 async fn stored<C: ConnectionTrait>(db: &C) -> Result<serde_json::Result<Record>, DbErr> {
@@ -675,6 +828,21 @@ mod tests {
         ])
     }
 
+    fn web(proxies: &[&str]) -> Switches {
+        let proxies: Vec<IpNet> = proxies.iter().map(|net| net.parse().unwrap()).collect();
+        switches(&[
+            part("site")
+                .switch("part.keeps", Unit("nginx"))
+                .may_carry_panel(),
+            part("ftp")
+                .switch("part.keeps", Unit("vsftpd"))
+                .needs(["site"]),
+            part("backup").pause("part.keeps").needs(["site"]),
+            part("file"),
+        ])
+        .behind(&proxies)
+    }
+
     fn off(hide: bool) -> Press {
         Press::Off {
             at: DateTime::UNIX_EPOCH,
@@ -710,6 +878,44 @@ mod tests {
             settling: owned(settling),
             services: owned(services),
             turn: 0,
+        }
+    }
+
+    #[test]
+    fn a_service_belongs_to_the_part_that_declares_its_exact_name_and_hiding_stops_nothing() {
+        let switches = served();
+        let owner = |component: &str, stopped, turn_on: &[&str]| {
+            Some(ServiceOwner {
+                component: component.to_owned(),
+                title_key: "part.title".to_owned(),
+                stopped,
+                turn_on: turn_on.iter().map(|id| (*id).to_owned()).collect(),
+                turn_on_titles: vec!["part.title".to_owned(); turn_on.len()],
+            })
+        };
+        assert_eq!(switches.owner_of("vsftpd"), owner("ftp", false, &[]));
+        for other in ["vsftp", "vsftpd2", "sshd"] {
+            assert_eq!(switches.owner_of(other), None, "{other}");
+        }
+        let mut record = Record::new();
+        press(&switches, &mut record, &["site"], &off(true)).unwrap();
+        press(&switches, &mut record, &["mail"], &off(false)).unwrap();
+        switches.replace(switches.snapshot(1, &record));
+        assert_eq!(
+            switches.owner_of("vsftpd"),
+            owner("ftp", false, &["site", "ftp"])
+        );
+        assert_eq!(switches.owner_of("postfix"), owner("mail", true, &["mail"]));
+        assert_eq!(
+            switches.owner_of("listd"),
+            owner("list", true, &["mail", "list"])
+        );
+        for ids in [["mail", "list"], ["list", "mail"]] {
+            let mut record = record.clone();
+            press(&switches, &mut record, &["list"], &off(false)).unwrap();
+            let turned = press(&switches, &mut record, &ids, &Press::On).unwrap();
+            assert_eq!(turned.settling, ["list", "mail"], "{ids:?}");
+            assert_eq!(record.keys().collect::<Vec<_>>(), ["site"], "{ids:?}");
         }
     }
 
@@ -833,6 +1039,118 @@ mod tests {
         assert_eq!(after(600), Some(ServiceTarget::Running));
         drop(underway);
         assert_eq!(after(0), None);
+    }
+
+    #[test]
+    fn work_is_paused_while_a_part_is_off_and_goes_on_while_it_is_only_hidden() {
+        let web = web(&[]);
+        let paused = |record: &Record| {
+            web.replace(web.snapshot(0, record));
+            ["site.renew", "ftp.list", "backup.due", "file.list", "other"]
+                .map(|key| web.paused(key))
+        };
+        let mut record = Record::new();
+        assert_eq!(paused(&record), [false; 5]);
+        press(&web, &mut record, &["site"], &off(true)).unwrap();
+        assert_eq!(paused(&record), [false; 5]);
+        press(&web, &mut record, &["file"], &off(false)).unwrap();
+        assert_eq!(web.state(&record, "file"), ComponentState::Hidden);
+        assert_eq!(
+            press(&web, &mut record, &["backup"], &off(false)).unwrap(),
+            turned(&["backup"], &[], &[])
+        );
+        assert_eq!(web.state(&record, "backup"), ComponentState::Off);
+        assert_eq!(paused(&record), [false, false, true, false, false]);
+        press(&web, &mut record, &["backup"], &off(true)).unwrap();
+        press(&web, &mut record, &["site"], &off(false)).unwrap();
+        assert_eq!(paused(&record), [true, true, false, false, false]);
+        assert!(!web.shown("backup.due"));
+        press(&web, &mut record, &["site", "backup"], &Press::On).unwrap();
+        assert_eq!(paused(&record), [false; 5]);
+    }
+
+    #[test]
+    fn the_names_found_on_the_server_are_recorded_and_the_declared_ones_only_without_them() {
+        let web = web(&[]);
+        let mut record = Record::new();
+        let stopped = press(&web, &mut record, &["site"], &off(false)).unwrap();
+        assert_eq!(stopped.services, ["vsftpd", "nginx"]);
+        web.learn("site", vec!["nginx".to_owned(), "php8.4-fpm".to_owned()]);
+        web.learn("ftp", Vec::new());
+        let stopped = press(&web, &mut record, &["site"], &off(false)).unwrap();
+        assert_eq!(stopped.services, ["nginx", "php8.4-fpm"]);
+        assert_eq!(record["site"].stopped, stopped.services);
+        let started = press(&web, &mut record, &["site"], &Press::On).unwrap();
+        assert_eq!(started.settling, ["site"]);
+    }
+
+    #[test]
+    fn a_hidden_part_is_raised_with_what_leans_on_it_by_the_names_that_were_found() {
+        let web = web(&[]);
+        web.learn("site", vec!["php8.4-fpm".to_owned()]);
+        let raised = |record: &Record| {
+            ["site", "ftp"].map(|id| web.target(record, web.definition(id).unwrap(), true))
+        };
+        let mut record = Record::new();
+        press(&web, &mut record, &["site"], &off(false)).unwrap();
+        press(&web, &mut record, &["site"], &off(true)).unwrap();
+        assert_eq!(record["site"].stopped, ["vsftpd", "php8.4-fpm"]);
+        assert_eq!(raised(&record), [None; 2]);
+        let started = press(&web, &mut record, &["site"], &Press::On).unwrap();
+        assert_eq!(started.settling, ["ftp", "site"]);
+        press(&web, &mut record, &["site"], &off(true)).unwrap();
+        assert_eq!(raised(&record), [Some(ServiceTarget::Running); 2]);
+    }
+
+    #[test]
+    fn a_part_the_panel_is_reached_through_is_hidden_but_never_stopped() {
+        for proxy in ["127.0.0.1/32", "127.0.0.0/8"] {
+            let web = web(&["192.0.2.1/32", proxy]);
+            for ids in [&["site"][..], &["file", "site"]] {
+                let mut record = Record::new();
+                let refused = press(&web, &mut record, ids, &off(false)).unwrap_err();
+                assert!(
+                    matches!(&refused, ComponentsError::CarriesPanel { id, proxy: named } if id == "site" && named.to_string() == proxy),
+                    "{refused}"
+                );
+            }
+            let mut record = Record::new();
+            press(&web, &mut record, &["ftp"], &off(false)).unwrap();
+            press(&web, &mut record, &["site"], &off(true)).unwrap();
+            assert_eq!(web.state(&record, "site"), ComponentState::Hidden);
+        }
+        let elsewhere = web(&["0.0.0.0/0", "::/0", "192.0.2.1/32", "2001:db8::1/128"]);
+        press(&elsewhere, &mut Record::new(), &["site"], &off(false)).unwrap();
+    }
+
+    #[test]
+    fn only_a_loopback_and_an_exact_address_of_this_server_lead_to_it_and_a_wide_network_does_not()
+    {
+        let here: Vec<IpAddr> = ["10.0.0.5", "2001:db8::5"]
+            .iter()
+            .map(|address| address.parse().unwrap())
+            .collect();
+        for (proxy, leads) in [
+            ("127.0.0.1/32", true),
+            ("127.0.0.0/8", true),
+            ("127.1.0.0/16", true),
+            ("127.0.0.0/7", false),
+            ("::1/128", true),
+            ("::/127", false),
+            ("::ffff:127.0.0.1/128", true),
+            ("10.0.0.5/32", true),
+            ("::ffff:10.0.0.5/128", true),
+            ("2001:db8::5/128", true),
+            ("10.0.0.6/32", false),
+            ("10.0.0.5/31", false),
+            ("10.0.0.0/8", false),
+            ("0.0.0.0/0", false),
+            ("2001:db8::/32", false),
+            ("::/0", false),
+        ] {
+            let proxies: [IpNet; 1] = [proxy.parse().unwrap()];
+            assert_eq!(leading_here(&proxies, &here).is_some(), leads, "{proxy}");
+        }
     }
 
     #[test]

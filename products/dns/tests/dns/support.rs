@@ -74,8 +74,9 @@ impl Site {
         site.stub(
             "systemctl",
             &format!(
-                "echo \"$@\" >> {}\nexit 0",
-                site.path("systemctl.calls").display()
+                "echo \"$@\" >> {calls}\ncase $1 in\n  show) state=active; boot=enabled; if [ -f {stopped} ]; then state=inactive; boot=disabled; fi; printf 'LoadState=loaded\\nActiveState=%s\\nUnitFileState=%s\\n' $state $boot;;\n  reload) if [ -f {stopped} ]; then echo \"$2.service is not active, cannot reload.\" >&2; exit 1; fi;;\n  disable) : > {stopped};;\n  enable) rm -f {stopped};;\nesac\nexit 0",
+                calls = site.path("systemctl.calls").display(),
+                stopped = site.path("named.stopped").display(),
             ),
         );
         site

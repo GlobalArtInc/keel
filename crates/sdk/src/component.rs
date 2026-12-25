@@ -21,12 +21,13 @@ pub struct ComponentDef {
     covers: Vec<String>,
     facts: Option<Gather>,
     switch: Option<Switch>,
+    carries_panel: bool,
 }
 
 #[derive(Clone)]
 struct Switch {
     keeps: String,
-    services: Arc<dyn ComponentServices>,
+    services: Option<Arc<dyn ComponentServices>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +71,12 @@ impl ServiceOutcome {
 #[async_trait]
 pub trait ComponentServices: Send + Sync {
     fn names(&self) -> Vec<String>;
+    fn label(&self, name: &str) -> String {
+        name.to_owned()
+    }
+    fn covers(&self, name: &str) -> bool {
+        self.names().iter().any(|declared| declared == name)
+    }
     async fn look(&self, call: Call<()>) -> Result<Vec<ServiceNow>>;
     async fn bring(&self, call: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>>;
 }
@@ -85,6 +92,7 @@ impl ComponentDef {
             covers: Vec::new(),
             facts: None,
             switch: None,
+            carries_panel: false,
         }
     }
 
@@ -128,8 +136,21 @@ impl ComponentDef {
     pub fn switch(mut self, keeps: &str, services: impl ComponentServices + 'static) -> Self {
         self.switch = Some(Switch {
             keeps: keeps.to_owned(),
-            services: Arc::new(services),
+            services: Some(Arc::new(services)),
         });
+        self
+    }
+
+    pub fn pause(mut self, keeps: &str) -> Self {
+        self.switch = Some(Switch {
+            keeps: keeps.to_owned(),
+            services: None,
+        });
+        self
+    }
+
+    pub fn may_carry_panel(mut self) -> Self {
+        self.carries_panel = true;
         self
     }
 
@@ -157,8 +178,16 @@ impl ComponentDef {
         iter::once(self.id.as_str()).chain(self.covers.iter().map(String::as_str))
     }
 
+    pub fn stops(&self) -> bool {
+        self.switch.is_some()
+    }
+
+    pub fn carries_panel(&self) -> bool {
+        self.carries_panel
+    }
+
     pub fn services(&self) -> Option<&Arc<dyn ComponentServices>> {
-        self.switch.as_ref().map(|switch| &switch.services)
+        self.switch.as_ref()?.services.as_ref()
     }
 
     pub fn keeps_key(&self) -> Option<&str> {
@@ -180,6 +209,7 @@ impl fmt::Debug for ComponentDef {
             .field("needs", &self.needs)
             .field("covers", &self.covers)
             .field("facts", &self.facts.is_some())
+            .field("stops", &self.stops())
             .field(
                 "services",
                 &self.services().map(|services| services.names()),
@@ -192,6 +222,7 @@ impl fmt::Debug for ComponentDef {
 pub struct ComponentFacts {
     packages: Vec<(String, Option<String>)>,
     held: Vec<(String, u64)>,
+    affected: Vec<(String, u64)>,
 }
 
 impl ComponentFacts {
@@ -209,12 +240,21 @@ impl ComponentFacts {
         self
     }
 
+    pub fn affects(mut self, key: &str, count: u64) -> Self {
+        self.affected.push((key.to_owned(), count));
+        self
+    }
+
     pub fn packages(&self) -> &[(String, Option<String>)] {
         &self.packages
     }
 
     pub fn held(&self) -> &[(String, u64)] {
         &self.held
+    }
+
+    pub fn affected(&self) -> impl Iterator<Item = &(String, u64)> {
+        self.held.iter().chain(&self.affected)
     }
 }
 
@@ -257,7 +297,10 @@ mod tests {
         assert_eq!((bare.icon_name(), bare.order_value()), (None, 0));
         let call = || crate::tests::read_handle().call(());
         assert_eq!(bare.gather(call()).await.unwrap(), None);
-        assert!(bare.services().is_none() && bare.keeps_key().is_none());
+        assert!(!bare.stops() && bare.services().is_none() && bare.keeps_key().is_none());
+        let paused = bare.clone().pause("dns.component.keeps");
+        assert!(paused.stops() && paused.services().is_none());
+        assert_eq!(paused.keeps_key(), Some("dns.component.keeps"));
 
         let site = ComponentDef::new("hosting.site", "hosting.site.component.title")
             .icon("globe")
@@ -268,6 +311,7 @@ mod tests {
                 Ok(ComponentFacts::new()
                     .package("nginx", "1.26.3".to_owned())
                     .package("php", None::<String>)
+                    .affects("hosting.site.component.certificates", 2)
                     .holds(
                         "hosting.site.component.sites",
                         call.principal().login.len() as u64,
@@ -292,6 +336,13 @@ mod tests {
         assert_eq!(
             facts.held(),
             [("hosting.site.component.sites".to_owned(), 5)]
+        );
+        assert_eq!(
+            facts
+                .affected()
+                .map(|(_, count)| *count)
+                .collect::<Vec<_>>(),
+            [5, 2]
         );
 
         let broken = ComponentDef::new("dns", "dns.component.title")

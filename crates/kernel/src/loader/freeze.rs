@@ -1115,7 +1115,9 @@ impl Freezer {
         services.provide::<dyn ParamMasker>(self.masks.clone());
         services.provide::<dyn Backups>(self.backups.clone());
         services.provide::<backup::Handle>(self.backups.clone());
-        self.components = Arc::new(Switches::new(self.contributions.of::<ComponentDef>()));
+        self.components = Arc::new(
+            Switches::new(self.contributions.of::<ComponentDef>()).behind(graph.trusted_proxies()),
+        );
         services.provide::<dyn Components>(self.components.clone());
         services.provide::<Switches>(self.components.clone());
         services.provide(Arc::new(doctor::Handle::new()));

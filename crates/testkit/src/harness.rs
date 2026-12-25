@@ -1,5 +1,6 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Router;
@@ -44,6 +45,7 @@ pub struct Builder {
     agent: Option<String>,
     instance: Option<Id>,
     enabled: Option<Vec<String>>,
+    trusted_proxies: Vec<String>,
 }
 
 pub enum AttachedDatabase {
@@ -91,6 +93,20 @@ impl DataDir {
             DataDir::Given(path) => path,
         }
     }
+}
+
+fn networks<N>(nets: &[impl AsRef<str>]) -> Vec<N>
+where
+    N: FromStr,
+    N::Err: fmt::Display,
+{
+    nets.iter()
+        .map(AsRef::as_ref)
+        .map(|net| match net.parse() {
+            Ok(net) => net,
+            Err(error) => panic!("{net} is not a CIDR: {error}"),
+        })
+        .collect()
 }
 
 pub struct Harness {
@@ -171,6 +187,11 @@ impl Builder {
         self
     }
 
+    pub fn trusted_proxies(mut self, proxies: &[&str]) -> Self {
+        self.trusted_proxies = proxies.iter().map(|net| (*net).to_owned()).collect();
+        self
+    }
+
     pub fn database(mut self, database: impl Into<AttachedDatabase>) -> Self {
         self.database = Some(database.into());
         self
@@ -245,6 +266,7 @@ impl Builder {
             .instance(instance)
             .instance_key(instance_key.clone())
             .data_dir(data_dir.path())
+            .trusted_proxies(networks(&self.trusted_proxies))
             .module(&auth::MODULE);
         for module in self.modules {
             composition = composition.module(module);
@@ -460,15 +482,8 @@ impl Harness {
     }
 
     pub async fn http_behind(&self, trusted_proxies: &[&str]) -> TestHttp {
-        let trusted_proxies = trusted_proxies
-            .iter()
-            .map(|net| match net.parse() {
-                Ok(net) => net,
-                Err(error) => panic!("{net} is not a CIDR: {error}"),
-            })
-            .collect();
         self.http_with(HttpOptions {
-            trusted_proxies,
+            trusted_proxies: networks(trusted_proxies),
             ..HttpOptions::default()
         })
         .await
@@ -507,7 +522,7 @@ impl Harness {
     }
 
     pub async fn release(self) {
-        if let Err(error) = self.try_release().await {
+        if let Err(error) = self.try_finish().await {
             panic!("{error}");
         }
     }

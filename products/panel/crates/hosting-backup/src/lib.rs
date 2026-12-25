@@ -88,6 +88,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             .icon("calendar")
             .order(20),
         )
+        .before(functions::CREATE, run::refuse_early)
         .within(SITE_DELETE, lifecycle::forget_sites)
         .contribute(component::definition())
         .contribute(lifecycle::contribution())
