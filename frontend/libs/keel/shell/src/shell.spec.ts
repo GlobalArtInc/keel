@@ -11,6 +11,8 @@ import {
   META_INVALIDATE,
   SU_ENDED_KEY,
   type Fetched,
+  KeelCallError,
+  UNAUTHENTICATED_KEY,
 } from '@globalart/keel/client';
 import type { Boot, Envelope } from '@globalart/keel/meta';
 import {
@@ -24,7 +26,7 @@ import {
 } from '@globalart/keel/shell';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxThemeService, PhxToastService } from '@globalart/phoenix-ui';
-import { of, tap, throwError, type Observable } from 'rxjs';
+import { mergeMap, of, tap, throwError, timer, type Observable } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 const BOOT: Boot = {
@@ -52,6 +54,30 @@ class FlakyClient extends KeelMockClient {
 
   override boot(): Observable<Fetched<Boot> | null> {
     return this.down ? throwError(() => new Error('connection refused')) : super.boot();
+  }
+}
+
+class EndedSessionClient extends KeelMockClient {
+  private ended = true;
+
+  override boot(): Observable<Fetched<Boot> | null> {
+    if (!this.ended) {
+      return super.boot();
+    }
+    this.ended = false;
+    return timer(0).pipe(
+      mergeMap(() => {
+        this.expire();
+        return throwError(
+          () =>
+            new KeelCallError({
+              code: 'unauthenticated',
+              key: UNAUTHENTICATED_KEY,
+              requestId: 'req-ended',
+            }),
+        );
+      }),
+    );
   }
 }
 
@@ -227,6 +253,20 @@ describe('KeelShellComponent', () => {
     expect(plainClick(withKey)).toBe(false);
     expect(plainClick(new MouseEvent('click', { button: 1 }))).toBe(false);
     expect(plainClick(new MouseEvent('click', { button: 0 }))).toBe(true);
+  });
+
+  it('a page opened after the session ended shows the sign-in form that leads back to it', async () => {
+    const client = new EndedSessionClient({
+      boot: { ...BOOT, principal: null },
+      catalogue: { lang: 'en', messages: MESSAGES },
+    });
+    const fixture = configure(client);
+    await TestBed.inject(Router).navigateByUrl('/f/auth.totp.enroll');
+    await settle(fixture);
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toBe('/login?returnTo=%2Ff%2Fauth.totp.enroll');
+    expect(fixture.nativeElement.querySelector('keel-login')).not.toBeNull();
+    expect(TestBed.inject(KeelStartup).state()).toBe('ready');
   });
 
   it('the end of an entered session is told once as an error toast and leaves the page of the other principal', async () => {

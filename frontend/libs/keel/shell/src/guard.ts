@@ -80,10 +80,11 @@ export class KeelStartup {
     if (failure !== null) {
       return Promise.reject(failure);
     }
-    if (this.pending === null) {
-      this.pending = this.boot.loaded() ? Promise.resolve() : this.start();
-    }
-    return this.pending.then(() => this.finish()).catch((error: unknown) => this.fail(error));
+    this.pending ??= this.boot.loaded() ? Promise.resolve() : this.start();
+    const attempt = this.pending;
+    return attempt
+      .then(() => this.finish(attempt))
+      .catch((error: unknown) => this.fail(attempt, error));
   }
 
   reset(): void {
@@ -97,26 +98,30 @@ export class KeelStartup {
     await this.boot.load();
   }
 
-  private async finish(): Promise<Boot> {
+  private async finish(attempt: Promise<void>): Promise<Boot> {
     const payload = this.boot.payload();
     if (payload === null) {
       throw new TypeError('the boot was dropped while the shell was starting');
     }
-    await Promise.all([this.speak(payload), this.products.load(payload)]);
+    await Promise.all([this.speak(attempt, payload), this.products.load(payload)]);
     return payload;
   }
 
-  private fail(error: unknown): never {
-    this.pending = null;
-    this.failed.set(error ?? new Error('the shell did not start'));
+  private fail(attempt: Promise<void>, error: unknown): never {
+    if (this.pending === attempt) {
+      this.pending = null;
+      this.failed.set(error ?? new Error('the shell did not start'));
+    }
     throw error;
   }
 
-  private async speak(payload: Boot): Promise<void> {
+  private async speak(attempt: Promise<void>, payload: Boot): Promise<void> {
     const lang = payload.principal?.lang ?? GUEST_LANG;
     if (this.spoken !== lang) {
       await this.i18n.load(lang);
-      this.spoken = lang;
+      if (this.pending === attempt) {
+        this.spoken = lang;
+      }
     }
   }
 }

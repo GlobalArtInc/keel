@@ -149,6 +149,7 @@ async function expectSignedIn(page: Page, login: string): Promise<void> {
 async function expectSignedOut(page: Page): Promise<void> {
   await page.goto(SECURITY);
   await expect(page).toHaveURL(/\/login\?returnTo=/);
+  await expect(page.locator('keel-login form[data-step="password"]')).toBeVisible();
 }
 
 async function keptAttempts(page: Page): Promise<string[]> {

@@ -276,16 +276,18 @@ export class KeelShellComponent {
     if (this.onAuthRoute()) {
       return;
     }
-    const current = this.router.url;
+    const current = this.navigatingTo() ?? this.router.url;
     this.startup.reset();
     void this.router.navigateByUrl(loginUrl(this.router, current));
   }
 
   private onAuthRoute(): boolean {
+    const pending = this.navigatingTo();
+    return authRoute(this.router.url) || (pending !== null && authRoute(pending));
+  }
+
+  private navigatingTo(): string | null {
     const pending = this.router.getCurrentNavigation();
-    return (
-      authRoute(this.router.url) ||
-      (pending !== null && authRoute(this.router.serializeUrl(pending.extractedUrl)))
-    );
+    return pending === null ? null : this.router.serializeUrl(pending.extractedUrl);
   }
 }
