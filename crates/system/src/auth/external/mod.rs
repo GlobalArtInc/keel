@@ -39,13 +39,6 @@ pub struct External {
     documents: Documents,
 }
 
-#[derive(Default)]
-pub struct External {
-    flows: Flows,
-    gate: Arc<Gate>,
-    documents: Documents,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Address {
     pub origin: String,
