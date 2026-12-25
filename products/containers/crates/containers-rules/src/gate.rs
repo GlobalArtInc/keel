@@ -51,11 +51,17 @@ pub enum Operation<'a> {
         same_connection: bool,
     },
     Create,
-    Adopt,
-    UpdateStart,
-    Recreate,
+    Adopt {
+        target: &'a Seen,
+    },
+    UpdateStart {
+        target: &'a Seen,
+    },
+    Recreate {
+        target: &'a Seen,
+    },
     UpdateRevert {
-        to: &'a str,
+        target: &'a Seen,
         recorded: Option<&'a str>,
     },
     UpdateState,
@@ -66,6 +72,34 @@ pub enum Operation<'a> {
     FilePut,
     FileRemove,
     FolderCreate,
+}
+
+impl<'a> Operation<'a> {
+    fn target(self) -> Option<&'a Seen> {
+        match self {
+            Self::Adopt { target }
+            | Self::UpdateStart { target }
+            | Self::Recreate { target }
+            | Self::UpdateRevert { target, .. } => Some(target),
+            Self::List
+            | Self::Get
+            | Self::Samples
+            | Self::Logs
+            | Self::EnvRead
+            | Self::Stop
+            | Self::Start
+            | Self::Restart
+            | Self::Terminal
+            | Self::TerminalResize { .. }
+            | Self::Create
+            | Self::UpdateState
+            | Self::OpState
+            | Self::Remove { .. }
+            | Self::FilePut
+            | Self::FileRemove
+            | Self::FolderCreate => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -123,18 +157,18 @@ fn rights(operation: Operation<'_>) -> Row {
             row(session, session, VIOLATOR, Shared::No)
         }
         Operation::Create => row(Cell::Checked, NOT_KEEL, VIOLATOR, Shared::No),
-        Operation::Adopt => row(
+        Operation::Adopt { .. } => row(
             Cell::No("containers.denied.already_keel"),
             Cell::Checked,
             VIOLATOR,
             Shared::Podman,
         ),
-        Operation::UpdateStart | Operation::Recreate => {
+        Operation::UpdateStart { .. } | Operation::Recreate { .. } => {
             row(Cell::Checked, ADOPT_FIRST, VIOLATOR, Shared::No)
         }
-        Operation::UpdateRevert { to, recorded } => row(
+        Operation::UpdateRevert { target, recorded } => row(
             Cell::CheckedIf(
-                !to.is_empty() && recorded == Some(to),
+                !target.id.is_empty() && recorded == Some(target.id.as_str()),
                 "containers.denied.not_previous",
             ),
             NOT_KEEL,
@@ -196,17 +230,48 @@ pub fn allowed(
         }
     }
     if checked {
-        if verdict.drifted && operation != Operation::Adopt {
+        if verdict.drifted && !matches!(operation, Operation::Adopt { .. }) {
             return Err(Denied::new("containers.denied.drifted"));
         }
-        if !verdict.reasons.is_empty() {
-            return Err(Denied::new("containers.denied.policy").because(&verdict.reasons));
-        }
-        if let Some(neighbour) = taint.neighbour(container) {
-            return Err(refused_by(neighbour));
+        may_run(container, taint)?;
+    }
+    match operation.target() {
+        Some(target) => may_become(target, container, taint, bounds),
+        None => Ok(()),
+    }
+}
+
+fn may_run(container: &Seen, taint: &Taint) -> Result<(), Denied> {
+    let reasons = &container.verdict.reasons;
+    if !reasons.is_empty() {
+        return Err(Denied::new("containers.denied.policy").because(reasons));
+    }
+    taint
+        .neighbour(container)
+        .map_or(Ok(()), |neighbour| Err(refused_by(neighbour)))
+}
+
+fn may_become(
+    target: &Seen,
+    container: &Seen,
+    taint: &Taint,
+    bounds: &Bounds,
+) -> Result<(), Denied> {
+    let verdict = &target.verdict;
+    if target.id == container.id {
+        return Err(Denied::new("containers.denied.no_target"));
+    }
+    match verdict.kind {
+        Kind::Own => {}
+        Kind::Foreign => return Err(Denied::new("containers.denied.not_keel")),
+        Kind::Violator => {
+            return Err(Denied::new("containers.denied.violator").because(&verdict.reasons));
         }
     }
-    Ok(())
+    if verdict.shared_ids && !bounds.accept_shared_ids {
+        return Err(Denied::new("containers.denied.shared_ids"));
+    }
+    may_run(target, taint)
 }
 
 fn violator_may_start(violator: &Seen, taint: &Taint) -> Result<(), Denied> {

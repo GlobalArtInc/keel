@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -6,7 +6,8 @@ use serde_json::Value;
 
 use crate::inspect::Engine;
 use crate::kind::{
-    Answer, Bounds, Facts, Kind, Network, Reason, Record, Verdict, Volume, classify,
+    Answer, Bounds, Facts, Kind, NO_NETWORK, Network, Reason, Record, SERVER_NETWORK, Verdict,
+    classify, is_full_id, planned,
 };
 
 const KERNEL_FOLDERS: &[&str] = &["dev", "proc", "sys"];
@@ -37,6 +38,18 @@ impl HostPath {
 
     pub(crate) fn depth_below(&self, root: &Self) -> Option<usize> {
         self.is_within(root).then(|| self.0.len() - root.0.len())
+    }
+
+    pub(crate) fn parent(mut self) -> Option<Self> {
+        self.0.pop().map(|_| self)
+    }
+
+    pub(crate) fn ends_with(&self, parts: &[&str]) -> bool {
+        self.0.len() >= parts.len()
+            && self.0[self.0.len() - parts.len()..]
+                .iter()
+                .zip(parts)
+                .all(|(own, part)| own == part)
     }
 
     pub(crate) fn is_mount_target(&self) -> bool {
@@ -78,19 +91,15 @@ pub struct Uses {
 }
 
 impl Uses {
-    pub fn add_folder(
-        &mut self,
-        folder: HostPath,
-        writable: bool,
-        volumes: &BTreeMap<String, Volume>,
-    ) {
-        for (name, volume) in volumes {
+    pub fn add_folder(&mut self, folder: HostPath, writable: bool, facts: &Facts) {
+        let is_storage = facts.bounds.is_storage(&folder);
+        for (name, volume) in &facts.volumes {
             let Some(mountpoint) = HostPath::parse(&volume.mountpoint) else {
                 continue;
             };
             if folder.is_within(&mountpoint) {
                 self.volumes.insert(name.clone());
-            } else if mountpoint.is_within(&folder) {
+            } else if is_storage && mountpoint.is_within(&folder) {
                 self.beneath.insert(name.clone());
             }
         }
@@ -100,6 +109,22 @@ impl Uses {
             self.read_only.insert(folder.clone());
         }
         self.folders.insert(folder);
+    }
+
+    pub(crate) fn add_path(&mut self, path: &str, writable: bool, facts: &Facts) {
+        match facts
+            .real_paths
+            .get(path)
+            .and_then(|real| HostPath::parse(real))
+        {
+            Some(real) => self.add_folder(real, writable, facts),
+            None => {
+                self.unresolved.insert(path.to_owned());
+            }
+        }
+        if let Some(folder) = HostPath::parse(path) {
+            self.add_folder(folder, writable, facts);
+        }
     }
 }
 
@@ -140,16 +165,23 @@ impl Seen {
         }
     }
 
-    pub fn planned(engine: Engine, name: &str, uses: Uses, shared_ids: bool) -> Self {
+    pub fn planned(
+        engine: Engine,
+        name: &str,
+        uses: Uses,
+        shared_ids: bool,
+        facts: &Facts,
+    ) -> Self {
         Self {
             engine,
             id: String::new(),
             name: name.to_owned(),
             verdict: Verdict {
                 kind: Kind::Own,
-                reasons: Vec::new(),
+                reasons: planned(&uses.networks, facts),
                 shared_ids,
                 drifted: false,
+                refresh: false,
             },
             uses,
         }
@@ -159,11 +191,12 @@ impl Seen {
         self.verdict.kind == Kind::Own || self.verdict.drifted
     }
 
-    fn answers_to(&self, name: &str) -> bool {
-        !name.is_empty()
-            && (self.id == name
-                || self.name == name.trim_start_matches('/')
-                || (name.bytes().all(|byte| byte.is_ascii_hexdigit()) && self.id.starts_with(name)))
+    fn is_named(&self, name: &str) -> bool {
+        !name.is_empty() && (self.id == name || self.name == name.trim_start_matches('/'))
+    }
+
+    fn may_be(&self, name: &str) -> bool {
+        self.is_named(name) || (!name.is_empty() && self.id.starts_with(name))
     }
 }
 
@@ -192,7 +225,7 @@ impl Neighbour {
         }
     }
 
-    fn touched(resource: Resource) -> Self {
+    fn unnamed(resource: Resource) -> Self {
         Self {
             container: None,
             resource,
@@ -226,7 +259,9 @@ impl Taint {
 
     pub fn volume(&self, name: &str) -> Option<Neighbour> {
         self.violators()
-            .find(|violator| violator.uses.volumes.contains(name))
+            .find(|violator| {
+                !violator.uses.unresolved.is_empty() || self.reaches_volume(&violator.uses, name)
+            })
             .map(|violator| Neighbour::new(violator, Resource::Volume(name.to_owned())))
     }
 
@@ -243,10 +278,19 @@ impl Taint {
     }
 
     pub fn network(&self, id: &str) -> Option<Neighbour> {
+        let resource = Resource::Network(self.network_name(id));
+        if !self.knows(id) {
+            return Some(Neighbour::unnamed(resource));
+        }
         let wanted = self.connecting(id);
         self.violators()
-            .find(|violator| !wanted.is_disjoint(&self.networks_of(&self.company(violator).0)))
-            .map(|violator| Neighbour::new(violator, Resource::Network(self.network_name(id))))
+            .find(|violator| {
+                let company = self.company(violator).0;
+                !wanted.is_empty()
+                    && (company.iter().any(|seen| self.is_lost(seen))
+                        || !wanted.is_disjoint(&self.networks_of(&company)))
+            })
+            .map(|violator| Neighbour::new(violator, resource))
     }
 
     pub fn container(&self, id: &str) -> Option<Neighbour> {
@@ -274,7 +318,7 @@ impl Taint {
     pub fn may_start_foreign_violator(&self, violator: &Seen) -> Result<(), Neighbour> {
         let (company, missing) = self.company(violator);
         if let Some(container) = missing {
-            return Err(Neighbour::touched(Resource::Container(container)));
+            return Err(Neighbour::unnamed(Resource::Container(container)));
         }
         for member in company.iter().filter(|member| member.id != violator.id) {
             if member.is_made_by_keel() {
@@ -287,22 +331,20 @@ impl Taint {
         let is_touched = !self.touched.volumes.is_empty() || !self.touched.folders.is_empty();
         for member in &company {
             if let Some(path) = member.uses.unresolved.first().filter(|_| is_touched) {
-                return Err(Neighbour::touched(Resource::Folder(path.clone())));
+                return Err(Neighbour::unnamed(Resource::Folder(path.clone())));
             }
-            let volumes = member.uses.volumes.iter().chain(&member.uses.beneath);
-            for volume in volumes {
-                if self.touched.volumes.contains(volume) {
-                    return Err(Neighbour::touched(Resource::Volume(volume.clone())));
-                }
+            let mut volumes = self.touched.volumes.iter();
+            if let Some(volume) = volumes.find(|name| self.reaches_volume(&member.uses, name)) {
+                return Err(Neighbour::unnamed(Resource::Volume(volume.clone())));
             }
             for folder in &member.uses.folders {
                 if let Some(touched) = self
                     .touched
                     .folders
                     .iter()
-                    .find(|touched| touched.overlaps(folder))
+                    .find(|touched| self.reaches(folder, touched))
                 {
-                    return Err(Neighbour::touched(Resource::Folder(touched.to_string())));
+                    return Err(Neighbour::unnamed(Resource::Folder(touched.to_string())));
                 }
             }
         }
@@ -310,9 +352,12 @@ impl Taint {
             for network in &member.uses.networks {
                 let wanted = self.connecting(network);
                 let ours = self.containers.iter().find(|seen| {
+                    let networks = self.networks_of(&[*seen]);
+                    let lost = self.is_lost(member) || self.is_lost(seen);
                     seen.id != violator.id
                         && seen.is_made_by_keel()
-                        && !wanted.is_disjoint(&self.networks_of(&[*seen]))
+                        && ((lost && !wanted.is_empty() && !networks.is_empty())
+                            || !wanted.is_disjoint(&networks))
                 });
                 if let Some(ours) = ours {
                     let network = self.network_name(network);
@@ -321,6 +366,35 @@ impl Taint {
             }
         }
         Ok(())
+    }
+
+    fn reaches_volume(&self, uses: &Uses, name: &str) -> bool {
+        uses.volumes.contains(name)
+            || uses.beneath.contains(name)
+            || uses
+                .folders
+                .iter()
+                .any(|folder| self.bounds.covers_volume(folder, name))
+    }
+
+    fn reaches(&self, folder: &HostPath, touched: &HostPath) -> bool {
+        folder.is_within(touched)
+            || (touched.is_within(folder) && !self.bounds.is_above_roots(folder))
+    }
+
+    fn knows(&self, id: &str) -> bool {
+        [NO_NETWORK, SERVER_NETWORK].contains(&id)
+            || self
+                .networks
+                .iter()
+                .any(|network| network.id == id || network.name == id)
+    }
+
+    fn is_lost(&self, seen: &Seen) -> bool {
+        seen.uses
+            .networks
+            .iter()
+            .any(|network| !self.knows(network) && !is_full_id(network))
     }
 
     pub(crate) fn violators(&self) -> impl Iterator<Item = &Seen> {
@@ -338,10 +412,12 @@ impl Taint {
     pub(crate) fn user_of_network(&self, id: &str) -> Option<&Seen> {
         let aliases = self.aliases(id);
         self.containers.iter().find(|seen| {
-            seen.uses
-                .networks
-                .iter()
-                .any(|network| !aliases.is_disjoint(&self.aliases(network)))
+            self.is_lost(seen)
+                || seen
+                    .uses
+                    .networks
+                    .iter()
+                    .any(|network| !aliases.is_disjoint(&self.aliases(network)))
         })
     }
 
@@ -353,8 +429,8 @@ impl Taint {
             next += 1;
             for join in &member.uses.joins {
                 let mut found = false;
-                for seen in self.containers.iter().filter(|seen| seen.answers_to(join)) {
-                    found = true;
+                for seen in self.containers.iter().filter(|seen| seen.may_be(join)) {
+                    found |= seen.is_named(join);
                     if company.iter().all(|known| known.id != seen.id) {
                         company.push(seen);
                     }
@@ -386,7 +462,8 @@ impl Taint {
                 aliases.remove(&network.name);
             }
         }
-        aliases.retain(|alias| !self.bounds.trusted_networks.contains(alias));
+        aliases
+            .retain(|alias| alias != NO_NETWORK && !self.bounds.trusted_networks.contains(alias));
         aliases
     }
 

@@ -2,14 +2,18 @@ use std::collections::BTreeSet;
 
 use keel_containers_rules::gate::{EngineOperation, Operation, allowed, allowed_on_engine};
 use keel_containers_rules::inspect::Engine;
-use keel_containers_rules::kind::{Bounds, Kind, Network};
+use keel_containers_rules::kind::{Bounds, Facts, Kind, Network};
 use keel_containers_rules::taint::{HostPath, Resource, Seen, Taint, Touched, Uses};
 use serde_json::{Value, json};
 
-use super::{bounds, docker, facts, network, path, read};
+use super::{bounds, docker, facts, network, numbered, path, read, set};
 
 fn seen(name: &str, kind: Kind, change: impl FnOnce(&mut Value)) -> Seen {
-    let (engine, mut inspect) = docker();
+    let super::Snapshot {
+        engine,
+        mut inspect,
+        ..
+    } = docker();
     let digit = name.bytes().map(u32::from).sum::<u32>() % 16;
     inspect["Id"] = json!(format!("{digit:x}").repeat(64));
     inspect["Name"] = json!(format!("/{name}"));
@@ -53,7 +57,8 @@ fn taint(containers: &[Seen], touched: &Touched, bounds: &Bounds) -> Taint {
 fn plan(change: impl FnOnce(&mut Uses)) -> Seen {
     let mut uses = Uses::default();
     change(&mut uses);
-    Seen::planned(Engine::Docker, "new", uses, false)
+    let facts = facts(&json!({ "Mounts": [] }));
+    Seen::planned(Engine::Docker, "new", uses, false, &facts)
 }
 
 fn key(result: Result<(), keel_containers_rules::gate::Denied>) -> String {
@@ -133,7 +138,16 @@ fn a_violator_on_what_keel_wrote_only_stops() {
     );
     for (mount, wanted) in [
         (volume("k"), "containers.denied.reached_volume"),
-        (folder("/srv"), "containers.denied.reached_folder"),
+        (
+            folder("/srv/containers"),
+            "containers.denied.reached_folder",
+        ),
+        (
+            folder("/srv/containers/a"),
+            "containers.denied.reached_folder",
+        ),
+        (folder("/srv"), "yes"),
+        (folder("/"), "yes"),
         (
             folder("/srv/containers/a/data/x"),
             "containers.denied.reached_folder",
@@ -229,7 +243,7 @@ fn a_violator_inside_another_container_reaches_it() {
     let bounds = bounds();
     let host = seen("host-of-it", Kind::Foreign, |inspect| on(inspect, "n"));
     let guest = seen("guest", Kind::Violator, |inspect| {
-        inspect["HostConfig"]["NetworkMode"] = json!(format!("container:{}", &host.id[..12]));
+        inspect["HostConfig"]["NetworkMode"] = json!(format!("container:{}", host.id));
         inspect["NetworkSettings"]["Networks"] = json!({});
     });
     let containers = [host.clone(), guest.clone()];
@@ -243,6 +257,20 @@ fn a_violator_inside_another_container_reaches_it() {
     );
     assert_eq!(around.may_start_foreign_violator(&guest), Ok(()));
 
+    let mut short = guest.clone();
+    short.uses = seen("guest", Kind::Violator, |inspect| {
+        inspect["HostConfig"]["NetworkMode"] = json!(format!("container:{}", &host.id[..12]));
+        inspect["NetworkSettings"]["Networks"] = json!({});
+    })
+    .uses;
+    let around_short = taint(&[host.clone(), short.clone()], &Touched::default(), &bounds);
+    assert!(
+        around_short.network("n").is_some(),
+        "a start of a number shows a neighbour"
+    );
+    let denied = around_short.may_start_foreign_violator(&short);
+    assert!(denied.is_err(), "and never permits");
+
     let mut ours = host;
     ours.verdict.drifted = true;
     let around = taint(&[ours, guest.clone()], &Touched::default(), &bounds);
@@ -253,11 +281,16 @@ fn a_violator_inside_another_container_reaches_it() {
 
 #[test]
 fn podman_starts_what_a_container_requires() {
-    let mut inspect = read("podman-libpod/foreign-plain.json");
+    let mut inspect = read("podman-libpod/foreign-plain");
     inspect["Dependencies"] = json!(["a".repeat(64)]);
     let seen = Seen::look(Engine::PodmanLibpod, &inspect, None, &facts(&inspect));
     assert_eq!(seen.verdict.kind, Kind::Violator);
-    let taint = taint(std::slice::from_ref(&seen), &Touched::default(), &bounds());
+    let taint = Taint::of(
+        std::slice::from_ref(&seen),
+        &facts(&inspect).networks,
+        &Touched::default(),
+        &bounds(),
+    );
     assert!(taint.may_start_foreign_violator(&seen).is_err());
 }
 
@@ -266,7 +299,7 @@ fn only_what_could_be_written_is_touched() {
     let shared = |writable| {
         let mut touched = Touched::default();
         let uses = plan(|uses| {
-            uses.add_folder(path("/etc/localtime"), writable, &Default::default());
+            uses.add_folder(path("/etc/localtime"), writable, &facts(&json!({})));
         });
         touched.add(&uses.uses);
         touched
@@ -277,7 +310,7 @@ fn only_what_could_be_written_is_touched() {
         let mut touched = Touched::default();
         let twice = plan(|uses| {
             for writable in order {
-                uses.add_folder(path("/opt/app/data"), writable, &Default::default());
+                uses.add_folder(path("/opt/app/data"), writable, &facts(&json!({})));
             }
         });
         touched.add(&twice.uses);
@@ -297,8 +330,14 @@ fn a_path_nobody_resolved_closes_both_ways() {
         (folder("/home/link"), "/home/link"),
         (folder("/srv/../etc"), "/srv/../etc"),
         (volume("lost"), "lost"),
+        (json!(7), "Mounts.0"),
+        (json!({ "Type": "bind", "RW": true }), "Mounts.0"),
+        (json!(null), "Mounts"),
     ] {
-        let inspect = json!({ "Mounts": [mount] });
+        let inspect = match resource {
+            "Mounts" => json!({ "Mounts": "none" }),
+            _ => json!({ "Mounts": [mount] }),
+        };
         let mut unaware = facts(&json!({}));
         unaware.real_paths.clear();
         violator.uses = Seen::look(Engine::Docker, &inspect, None, &unaware).uses;
@@ -307,6 +346,7 @@ fn a_path_nobody_resolved_closes_both_ways() {
             around.folder(&path("/srv/containers/a/data")).is_some(),
             "{resource}"
         );
+        assert!(around.volume("any").is_some(), "{resource}");
         let denied = around
             .may_start_foreign_violator(&violator)
             .expect_err(resource);
@@ -317,5 +357,181 @@ fn a_path_nobody_resolved_closes_both_ways() {
             &bounds,
         );
         assert_eq!(untouched.may_start_foreign_violator(&violator), Ok(()));
+    }
+}
+
+#[test]
+fn a_folder_of_the_storage_closes_the_volumes_it_covers() {
+    let bounds = bounds();
+    let volumes = ["k", "new"];
+    let known = facts(&json!({ "Mounts": [volume("k")] }));
+    for (source, covered) in [
+        ("/var/lib/docker/volumes/k/_data/x", [true, false]),
+        ("/var/lib/docker/volumes/k", [true, false]),
+        ("/var/lib/docker/volumes/new", [false, true]),
+        ("/var/lib/docker/volumes", [true, true]),
+        ("/var/lib/docker", [true, true]),
+        ("/var/lib/docker/containers", [false, false]),
+        ("/var/lib", [false, false]),
+        ("/", [false, false]),
+    ] {
+        let mut violator = seen("backup", Kind::Violator, |inspect| {
+            inspect["Mounts"] = json!([socket()]);
+        });
+        violator.uses.folders.clear();
+        violator.uses.add_folder(path(source), true, &known);
+        for (name, covered) in volumes.into_iter().zip(covered) {
+            let uses = plan(|uses| {
+                uses.volumes.insert(name.to_owned());
+            });
+            let mut touched = Touched::default();
+            touched.add(&uses.uses);
+            let around = taint(std::slice::from_ref(&violator), &touched, &bounds);
+            let forward = allowed(Operation::Create, &uses, &around, &bounds);
+            assert_eq!(forward.is_err(), covered, "{name} under {source}");
+            let back = allowed(Operation::Start, &violator, &around, &bounds);
+            assert_eq!(back.is_err(), covered, "{source} over {name}");
+        }
+    }
+}
+
+#[test]
+fn a_folder_the_policy_forgot_is_still_touched() {
+    let mut bounds = bounds();
+    bounds.folders.clear();
+    let mut touched = Touched::default();
+    touched.folders.insert(path("/opt/app/data"));
+    let violator = seen("runner", Kind::Violator, |inspect| {
+        inspect["Mounts"] = json!([socket(), folder("/opt/app")]);
+    });
+    let around = taint(std::slice::from_ref(&violator), &touched, &bounds);
+    assert!(around.may_start_foreign_violator(&violator).is_err());
+}
+
+#[test]
+fn a_network_nobody_knows_is_taken_for_any() {
+    let mut bounds = bounds();
+    let ours = seen("web", Kind::Own, |inspect| on(inspect, "n"));
+    let lost = seen("proxy", Kind::Violator, |inspect| {
+        inspect["Mounts"] = json!([socket()]);
+        inspect["HostConfig"]["NetworkMode"] = json!("3f2a");
+        inspect["NetworkSettings"]["Networks"] = json!({ "3f2a": { "NetworkID": "" } });
+    });
+    let containers = [ours, lost.clone()];
+    let around = taint(&containers, &Touched::default(), &bounds);
+    assert!(around.network("n").is_some());
+    assert!(around.network("none").is_none());
+    assert!(around.may_start_foreign_violator(&lost).is_err());
+    let remove = |id| EngineOperation::NetworkRemove {
+        id,
+        made_by_keel: true,
+    };
+    assert!(allowed_on_engine(remove("n-id"), &around).is_err());
+    bounds.trusted_networks = BTreeSet::from(["n".to_owned()]);
+    let trusted = taint(&containers, &Touched::default(), &bounds);
+    assert!(trusted.network("n").is_none());
+
+    let gone = seen("proxy", Kind::Violator, |inspect| {
+        inspect["Mounts"] = json!([socket()]);
+        inspect["HostConfig"]["NetworkMode"] = json!("0".repeat(64));
+        inspect["NetworkSettings"]["Networks"] = json!({ "old": { "NetworkID": "0".repeat(64) } });
+    });
+    bounds.trusted_networks.clear();
+    let around = taint(&[gone], &Touched::default(), &bounds);
+    assert!(
+        around.network("n").is_none(),
+        "a removed network is no network of ours"
+    );
+    assert!(
+        around.network("3f2a").is_some(),
+        "nobody joins a network without a number"
+    );
+}
+
+#[test]
+fn podman_does_not_list_the_networks_it_is_born_with() {
+    let bounds = bounds();
+    let look = |name: &str| {
+        let one = super::snapshot(name);
+        let seen = Seen::look(one.engine, &one.inspect, None, &one.facts);
+        (seen, one.facts.networks)
+    };
+    let (alone, networks) = look("podman-libpod/foreign-no-network");
+    let (mut outside, _) = look("podman-libpod/violator-host-network");
+    assert_eq!(alone.verdict.kind, Kind::Foreign);
+    let around = |violator: &Seen| {
+        let containers = [alone.clone(), violator.clone()];
+        Taint::of(&containers, &networks, &Touched::default(), &bounds)
+    };
+    let beside = around(&outside);
+    assert!(beside.network("keel-test-net").is_none() && beside.network("none").is_none());
+    assert_eq!(beside.neighbour(&alone), None);
+
+    let mut inspect = read("podman-libpod/violator-host-network");
+    inspect["HostConfig"]["NetworkMode"] = json!("ns:/run/netns/x");
+    inspect["NetworkSettings"]["Networks"] = json!(null);
+    outside.uses = Seen::look(Engine::PodmanLibpod, &inspect, None, &facts(&inspect)).uses;
+    let beside = around(&outside);
+    assert!(
+        beside.network("keel-test-net").is_some(),
+        "it may stand in any"
+    );
+    assert_eq!(beside.neighbour(&alone), None);
+}
+
+#[test]
+fn the_default_bridge_is_renumbered_at_every_engine_start() {
+    let mut one = docker();
+    one.facts.networks = vec![numbered(&"2".repeat(64), "bridge")];
+    set(&mut one.inspect, "/HostConfig/NetworkMode", json!("bridge"));
+    let left = json!({ "bridge": { "NetworkID": "1".repeat(64) } });
+    set(&mut one.inspect, "/NetworkSettings/Networks", left);
+    assert_eq!(one.classify().kind, Kind::Foreign);
+    let seen = Seen::look(one.engine, &one.inspect, None, &one.facts);
+    let networks = &one.facts.networks;
+    let around = Taint::of(
+        std::slice::from_ref(&seen),
+        networks,
+        &Touched::default(),
+        &bounds(),
+    );
+    assert_eq!(around.neighbour(&seen), None);
+}
+
+#[test]
+fn a_folder_under_an_overlay_is_used() {
+    let mut inspect = read("podman-libpod/foreign-plain");
+    let volume = "/srv/containers/a/data:/x:O,upperdir=/opt/app/data/u";
+    inspect["Config"]["CreateCommand"] = json!(["podman", "run", "-v", volume, "x"]);
+    let look = |known: &Facts| Seen::look(Engine::PodmanLibpod, &inspect, None, known);
+    let mut touched = Touched::default();
+    touched.folders.insert(path("/srv/containers/a/data"));
+    let denied = |violator: &Seen| {
+        let around = taint(std::slice::from_ref(violator), &touched, &bounds());
+        assert!(around.folder(&path("/opt/app/data")).is_some());
+        let denied = around.may_start_foreign_violator(violator);
+        denied.expect_err("it reads what Keel wrote").resource
+    };
+    let mut known = facts(&inspect);
+    let unresolved = Resource::Folder("/opt/app/data/u".to_owned());
+    assert_eq!(denied(&look(&known)), unresolved);
+    for source in ["/srv/containers/a/data", "/opt/app/data/u"] {
+        known
+            .real_paths
+            .insert(source.to_owned(), source.to_owned());
+    }
+    let touched = Resource::Folder("/srv/containers/a/data".to_owned());
+    assert_eq!(denied(&look(&known)), touched);
+    for argument in [
+        "-itv/srv/containers/a/data:/x:O",
+        "--volume=/srv/containers/a/data:/x:O",
+    ] {
+        let mut inspect = inspect.clone();
+        inspect["Config"]["CreateCommand"] = json!(["podman", "run", argument, "x"]);
+        let uses = Seen::look(Engine::PodmanLibpod, &inspect, None, &known).uses;
+        assert!(
+            uses.folders.contains(&path("/srv/containers/a/data")),
+            "{argument}"
+        );
     }
 }

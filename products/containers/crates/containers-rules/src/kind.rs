@@ -5,7 +5,36 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::inspect::{self, Engine, Fingerprint, unknown};
+use crate::oci;
 use crate::taint::{HostPath, Uses};
+
+pub(crate) const NO_NETWORK: &str = "none";
+
+pub(crate) const SERVER_NETWORK: &str = "host";
+
+const DOCKER_NETWORKS: &[&str] = &["bridge", NO_NETWORK, SERVER_NETWORK];
+
+pub(crate) const SLICE: &str = "keel-containers.slice";
+
+const SAFE_NETWORK_OPTIONS: &[&str] = &[
+    "com.docker.network.bridge.default_bridge",
+    "com.docker.network.bridge.enable_icc",
+    "com.docker.network.bridge.enable_ip_masquerade",
+    "com.docker.network.bridge.host_binding_ipv4",
+    "com.docker.network.container_iface_prefix",
+    "com.docker.network.driver.mtu",
+    "com.docker.network.enable_ipv4",
+    "com.docker.network.enable_ipv6",
+    "isolate",
+    "metric",
+    "mtu",
+    "no_default_route",
+];
+
+const SAFE_NETWORK_VALUES: &[(&str, &str)] = &[
+    ("com.docker.network.bridge.name", "docker0"),
+    ("mode", "managed"),
+];
 
 const LOCAL_TIME: &[&str] = &["/etc/localtime", "/etc/timezone"];
 
@@ -110,7 +139,9 @@ impl Reason {
         match self.key {
             "containers.violation.engine_socket" => 0,
             "containers.violation.privileged" => 1,
-            "containers.violation.unknown" | "containers.violation.incomplete" => 3,
+            "containers.violation.incomplete"
+            | "containers.violation.unknown"
+            | "containers.violation.unseen" => 3,
             _ => 2,
         }
     }
@@ -122,14 +153,26 @@ pub struct Verdict {
     pub reasons: Vec<Reason>,
     pub shared_ids: bool,
     pub drifted: bool,
+    pub refresh: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
     pub id: String,
+    pub version: String,
     pub files: BTreeSet<String>,
+    pub described: BTreeMap<String, Value>,
+    pub networks: Vec<JoinedNetwork>,
     pub expected: Fingerprint,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinedNetwork {
+    pub id: String,
+    pub name: String,
+    pub address: Value,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -157,6 +200,24 @@ pub struct Network {
     pub id: String,
     pub name: String,
     pub driver: String,
+    pub interface: String,
+    pub options: BTreeMap<String, String>,
+    pub internal: bool,
+}
+
+impl Network {
+    fn tie(&self) -> Option<(&str, &str)> {
+        let is_made_by_podman = self.interface.strip_prefix("podman").is_some_and(is_number);
+        if !self.interface.is_empty() && !is_made_by_podman {
+            return Some(("interface", &self.interface));
+        }
+        self.options
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .find(|option| {
+                !SAFE_NETWORK_OPTIONS.contains(&option.0) && !SAFE_NETWORK_VALUES.contains(option)
+            })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -166,9 +227,27 @@ pub struct Bounds {
     pub trusted_networks: BTreeSet<String>,
     pub capabilities: BTreeSet<String>,
     pub accept_shared_ids: bool,
+    pub storage: Vec<HostPath>,
 }
 
 impl Bounds {
+    pub(crate) fn is_above_roots(&self, folder: &HostPath) -> bool {
+        self.roots().all(|root| !folder.is_within(root))
+            && self.roots().any(|root| root.is_within(folder))
+    }
+
+    pub(crate) fn is_storage(&self, folder: &HostPath) -> bool {
+        self.storage.iter().any(|storage| folder.is_within(storage))
+    }
+
+    pub(crate) fn covers_volume(&self, folder: &HostPath, name: &str) -> bool {
+        self.storage.iter().any(|storage| {
+            folder.is_within(storage)
+                && HostPath::parse(&format!("{storage}/volumes/{name}"))
+                    .is_none_or(|place| folder.overlaps(&place))
+        })
+    }
+
     fn allows_folder(&self, folder: &HostPath) -> bool {
         self.folders.contains(folder) || folder.depth_below(&self.stacks) == Some(2)
     }
@@ -192,10 +271,28 @@ pub struct Facts {
     pub real_paths: BTreeMap<String, String>,
     pub remapped: Option<IdRange>,
     pub separate_ids: Vec<IdRange>,
+    pub version: String,
+    pub oci: Option<Value>,
 }
 
 impl Facts {
-    fn separates(&self, from: u64, to: u64) -> bool {
+    fn network(&self, name: &str) -> Option<&Network> {
+        if let Some(network) = self.networks.iter().find(|network| network.id == name) {
+            return Some(network);
+        }
+        let mut named = self.networks.iter().filter(|network| network.name == name);
+        named.next().filter(|_| named.next().is_none())
+    }
+
+    fn is_same_network(&self, left: &str, right: &str) -> bool {
+        left == right
+            || self
+                .network(left)
+                .zip(self.network(right))
+                .is_some_and(|(left, right)| left.id == right.id)
+    }
+
+    pub(crate) fn separates(&self, from: u64, to: u64) -> bool {
         self.separate_ids.iter().any(|range| range.holds(from, to))
     }
 }
@@ -208,15 +305,12 @@ pub fn classify(
 ) -> Verdict {
     let answer = Answer { engine, inspect };
     let record = record.filter(|record| answer.text("/Id") == Some(record.id.as_str()));
-    let unchanged = record.is_some_and(|record| {
-        record.expected == Fingerprint::of(engine, inspect)
-            && matches!(
-                answer.text("/HostConfig/RestartPolicy/Name"),
-                Some("" | "no")
-            )
-    });
+    let unchanged = record.is_some_and(|record| answer.is_as_recorded(record, facts));
     let mut settings = answer.settings(facts);
-    let mut surroundings = answer.surroundings(record, facts);
+    if !unchanged {
+        settings.extend(answer.unseen_config(facts));
+    }
+    let mut surroundings = answer.surroundings(record, unchanged, facts);
     if unchanged {
         surroundings.extend(answer.beyond_own(facts));
     }
@@ -226,13 +320,12 @@ pub fn classify(
         _ => Kind::Violator,
     };
     settings.append(&mut surroundings);
-    settings.sort_by(|left, right| (left.weight(), left).cmp(&(right.weight(), right)));
-    settings.dedup();
     Verdict {
         kind,
-        reasons: settings,
+        reasons: arranged(settings),
         shared_ids: answer.shares_ids(facts),
         drifted: record.is_some() && kind != Kind::Own,
+        refresh: kind == Kind::Own && record.is_some_and(|record| record.version != facts.version),
     }
 }
 
@@ -243,33 +336,46 @@ pub fn confirm(
     described: &BTreeMap<String, Value>,
     facts: &Facts,
 ) -> Result<Record, Vec<Reason>> {
+    let answer = Answer { engine, inspect };
     let record = Record {
-        id: Answer { engine, inspect }
-            .text("/Id")
-            .unwrap_or_default()
-            .to_owned(),
+        id: answer.text("/Id").unwrap_or_default().to_owned(),
+        version: facts.version.clone(),
         files,
+        described: described.clone(),
+        networks: answer.joined_networks(facts),
         expected: Fingerprint::of(engine, inspect),
     };
-    let verdict = classify(engine, inspect, Some(&record), facts);
-    let mut reasons = verdict.reasons;
-    if verdict.shared_ids && !facts.bounds.accept_shared_ids {
+    let mut reasons = answer.settings(facts);
+    reasons.extend(answer.unseen_config(facts));
+    reasons.extend(answer.surroundings(Some(&record), true, facts));
+    reasons.extend(answer.beyond_own(facts));
+    if answer.shares_ids(facts) && !facts.bounds.accept_shared_ids {
         reasons.push(Reason::new("containers.violation.shared_ids"));
     }
-    if verdict.kind != Kind::Own && reasons.is_empty() {
-        reasons.push(changed("/HostConfig/RestartPolicy/Name"));
+    if !answer.is_left_stopped() {
+        reasons.push(changed(RESTART_POLICY));
     }
-    for (pointer, wanted) in described {
-        let found = inspect.pointer(pointer).unwrap_or(&Value::Null);
-        if !inspect::is_same(engine, pointer, wanted, found) {
-            reasons.push(changed(pointer));
-        }
-    }
+    reasons.extend(answer.differences(described, facts));
     if reasons.is_empty() {
         Ok(record)
     } else {
-        Err(reasons)
+        Err(arranged(reasons))
     }
+}
+
+pub(crate) fn planned(networks: &BTreeSet<String>, facts: &Facts) -> Vec<Reason> {
+    let networks = networks.iter();
+    arranged(
+        networks
+            .filter_map(|name| network(name, true, facts))
+            .collect(),
+    )
+}
+
+fn arranged(mut reasons: Vec<Reason>) -> Vec<Reason> {
+    reasons.sort_by(|left, right| (left.weight(), left).cmp(&(right.weight(), right)));
+    reasons.dedup();
+    reasons
 }
 
 fn changed(pointer: &str) -> Reason {
@@ -298,6 +404,12 @@ const fn space(
         allowed,
     }
 }
+
+const NETWORKS: &str = "/NetworkSettings/Networks";
+
+const RESTART_POLICY: &str = "/HostConfig/RestartPolicy/Name";
+
+const SHORT_ID: usize = 12;
 
 const DOCKER_SPACES: &[Space] = &[
     space(
@@ -381,6 +493,30 @@ const PODMAN_USERS: Space = space(
     &["", "private"],
 );
 
+struct Attachment<'a> {
+    name: &'a str,
+    id: &'a str,
+    address: &'a Value,
+    aliases: Option<Vec<&'a str>>,
+}
+
+impl<'a> Attachment<'a> {
+    fn surest(&self) -> &'a str {
+        if self.id.is_empty() {
+            self.name
+        } else {
+            self.id
+        }
+    }
+
+    fn address(&self) -> Value {
+        match inspect::is_empty(self.address) {
+            true => Value::Null,
+            false => self.address.clone(),
+        }
+    }
+}
+
 struct Mount<'a> {
     kind: &'a str,
     name: &'a str,
@@ -421,6 +557,12 @@ impl<'a> Answer<'a> {
             .unwrap_or_default()
     }
 
+    fn unseen_config(&self, facts: &Facts) -> Option<Reason> {
+        let is_seen =
+            facts.oci.is_some() && !matches!(self.text("/OCIConfigPath"), None | Some(""));
+        (self.engine == Engine::PodmanLibpod && !is_seen).then(|| oci::unseen(""))
+    }
+
     fn settings(&self, facts: &Facts) -> Vec<Reason> {
         let mut reasons = inspect::survey(self.engine, self.inspect);
         if !self.text("/Id").is_some_and(is_full_id) {
@@ -429,13 +571,19 @@ impl<'a> Answer<'a> {
         self.spaces(facts, &mut reasons);
         self.capabilities(facts, &mut reasons);
         self.security(&mut reasons);
+        self.groups(&mut reasons);
         self.annotations(&mut reasons);
         self.devices(&mut reasons);
         self.mounts(&mut reasons);
         self.requests(&mut reasons);
         match self.engine {
             Engine::Docker => self.docker_only(&mut reasons),
-            Engine::PodmanLibpod => self.podman_only(&mut reasons),
+            Engine::PodmanLibpod => {
+                self.podman_only(&mut reasons);
+                if let Some(config) = &facts.oci {
+                    reasons.extend(oci::survey(self, config, &facts.bounds));
+                }
+            }
         }
         reasons
     }
@@ -495,16 +643,11 @@ impl<'a> Answer<'a> {
     }
 
     fn capabilities(&self, facts: &Facts, reasons: &mut Vec<Reason>) {
-        let usual = usual_capabilities(self.engine);
         match self.added_capabilities() {
             Ok(names) => reasons.extend(
                 names
                     .into_iter()
-                    .filter(|name| {
-                        !OWN_CAPABILITIES.contains(&name.as_str())
-                            && !usual.contains(&name.as_str())
-                            && !facts.bounds.allows_capability(name)
-                    })
+                    .filter(|name| !self.may_hold(name, &facts.bounds))
                     .map(capability),
             ),
             Err(reason) => reasons.push(reason),
@@ -512,11 +655,17 @@ impl<'a> Answer<'a> {
         reasons.extend(self.list("/HostConfig/CapDrop").err());
     }
 
+    pub(crate) fn may_hold(&self, capability: &str, bounds: &Bounds) -> bool {
+        OWN_CAPABILITIES.contains(&capability)
+            || usual_capabilities(self.engine).contains(&capability)
+            || bounds.allows_capability(capability)
+    }
+
     fn beyond_own(&self, facts: &Facts) -> Vec<Reason> {
-        let mut names = match (self.added_capabilities(), self.list("/HostConfig/CapDrop")) {
-            (Ok(names), Ok(dropped)) => {
+        let mut reasons = self.never_asked();
+        match (self.added_capabilities(), self.list("/HostConfig/CapDrop")) {
+            (Ok(mut names), Ok(dropped)) => {
                 let dropped: BTreeSet<String> = dropped.into_iter().map(bare).collect();
-                let mut names = names;
                 if self.engine == Engine::Docker && !dropped.contains("ALL") {
                     names.extend(
                         usual_capabilities(self.engine)
@@ -525,14 +674,32 @@ impl<'a> Answer<'a> {
                             .map(|name| (*name).to_owned()),
                     );
                 }
-                names
+                names.retain(|name| {
+                    !OWN_CAPABILITIES.contains(&name.as_str())
+                        && !facts.bounds.allows_capability(name)
+                });
+                reasons.extend(names.into_iter().map(capability));
             }
-            (Err(reason), _) | (_, Err(reason)) => return vec![reason],
+            (Err(reason), _) | (_, Err(reason)) => reasons.push(reason),
+        }
+        reasons
+    }
+
+    fn never_asked(&self) -> Vec<Reason> {
+        let is_ours = |pointer: &str| {
+            let value = self.at(pointer);
+            inspect::is_empty(value)
+                || (pointer == "/HostConfig/CgroupParent" && value.as_str() == Some(SLICE))
         };
-        names.retain(|name| {
-            !OWN_CAPABILITIES.contains(&name.as_str()) && !facts.bounds.allows_capability(name)
-        });
-        names.into_iter().map(capability).collect()
+        [
+            "/HostConfig/CgroupParent",
+            "/HostConfig/GroupAdd",
+            "/HostConfig/OomScoreAdj",
+        ]
+        .into_iter()
+        .filter(|pointer| !is_ours(pointer))
+        .map(changed)
+        .collect()
     }
 
     fn security(&self, reasons: &mut Vec<Reason>) {
@@ -549,6 +716,18 @@ impl<'a> Answer<'a> {
             Some(profile) => reasons
                 .push(Reason::new("containers.violation.apparmor").with("profile", brief(profile))),
             None => reasons.push(unknown("AppArmorProfile")),
+        }
+    }
+
+    fn groups(&self, reasons: &mut Vec<Reason>) {
+        match self.list("/HostConfig/GroupAdd") {
+            Ok(groups) => reasons.extend(
+                groups
+                    .into_iter()
+                    .filter(|group| is_root_group(group))
+                    .map(|group| Reason::new("containers.violation.group").with("group", group)),
+            ),
+            Err(reason) => reasons.push(reason),
         }
     }
 
@@ -647,7 +826,7 @@ impl<'a> Answer<'a> {
                 );
             }
             for option in &mount.options {
-                if !MOUNT_OPTIONS.contains(option) && !option.starts_with("idmap=") {
+                if !is_mount_option(option) {
                     reasons.push(
                         Reason::new("containers.violation.mount_option")
                             .with("target", mount.target)
@@ -656,6 +835,14 @@ impl<'a> Answer<'a> {
                 }
             }
         }
+    }
+
+    pub(crate) fn lists_mount(&self, source: &str, target: &str) -> bool {
+        self.listed_mounts().is_ok_and(|mounts| {
+            mounts.iter().any(|mount| {
+                is_same_path(mount.target, target) && is_same_path(mount.source, source)
+            })
+        })
     }
 
     fn requests(&self, reasons: &mut Vec<Reason>) {
@@ -785,7 +972,7 @@ impl<'a> Answer<'a> {
         }
     }
 
-    fn surroundings(&self, record: Option<&Record>, facts: &Facts) -> Vec<Reason> {
+    fn surroundings(&self, record: Option<&Record>, own: bool, facts: &Facts) -> Vec<Reason> {
         let mut reasons = Vec::new();
         for mount in self.listed_mounts().unwrap_or_default() {
             match mount.kind {
@@ -795,29 +982,160 @@ impl<'a> Answer<'a> {
             }
         }
         for name in self.network_names() {
-            reasons.extend(network(name, facts));
+            reasons.extend(network(name, own, facts));
         }
         reasons
     }
 
-    fn network_names(&self) -> BTreeSet<&'a str> {
-        let mut names: BTreeSet<&str> = self
-            .pairs("/NetworkSettings/Networks")
+    fn attachments(&self) -> Vec<Attachment<'a>> {
+        self.pairs(NETWORKS)
             .into_iter()
-            .map(|(name, _)| name)
-            .collect();
-        if self.engine == Engine::Docker {
-            match self.text(DOCKER_NETWORK.pointer) {
-                Some("default") => {
-                    names.insert("bridge");
+            .map(|(name, network)| {
+                let field = |name: &str| network.get(name).unwrap_or(&Value::Null);
+                let is_built_in = self.engine == Engine::Docker && DOCKER_NETWORKS.contains(&name);
+                Attachment {
+                    name,
+                    id: match is_built_in {
+                        true => "",
+                        false => text(field("NetworkID")).unwrap_or_default(),
+                    },
+                    address: field("IPAMConfig"),
+                    aliases: list(field("Aliases")),
                 }
-                Some(mode) if is_network_name(mode) => {
-                    names.insert(mode);
-                }
-                _ => {}
-            }
+            })
+            .collect()
+    }
+
+    fn first_network(&self) -> Option<&'a str> {
+        let mode = self.text(DOCKER_NETWORK.pointer);
+        match (self.engine, mode) {
+            (Engine::Docker, Some("default")) => Some("bridge"),
+            (Engine::Docker, Some(mode)) if is_network_name(mode) => Some(mode),
+            _ => None,
         }
-        names
+    }
+
+    fn network_names(&self) -> BTreeSet<&'a str> {
+        self.attachments()
+            .iter()
+            .flat_map(|attachment| [attachment.name, attachment.id])
+            .filter(|name| !name.is_empty())
+            .chain(self.first_network())
+            .collect()
+    }
+
+    fn unseen_network(&self) -> Option<String> {
+        let mode = self.text(DOCKER_NETWORK.pointer).unwrap_or_default();
+        let is_told = !self.attachments().is_empty()
+            || self.first_network().is_some()
+            || mode.starts_with("container:")
+            || [NO_NETWORK, SERVER_NETWORK].contains(&mode);
+        (!is_told).then(|| match mode {
+            "" => dotted(NETWORKS),
+            mode => format!("HostConfig.NetworkMode={mode}"),
+        })
+    }
+
+    fn joined_networks(&self, facts: &Facts) -> Vec<JoinedNetwork> {
+        let mut joined: Vec<JoinedNetwork> = Vec::new();
+        for attachment in self.attachments() {
+            let (id, name) = match facts.network(attachment.surest()) {
+                Some(network) => (network.id.as_str(), network.name.as_str()),
+                None if attachment.surest() == NO_NETWORK => (NO_NETWORK, NO_NETWORK),
+                None => continue,
+            };
+            joined.push(JoinedNetwork {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                address: attachment.address(),
+            });
+        }
+        joined
+    }
+
+    fn is_as_recorded(&self, record: &Record, facts: &Facts) -> bool {
+        let attachments = self.attachments();
+        let is_known = |attachment: &Attachment<'_>, network: &JoinedNetwork| {
+            let named = |name: &str| name == network.id || name == network.name;
+            (attachment.id.is_empty() || named(attachment.id))
+                && named(attachment.name)
+                && attachment.address() == network.address
+        };
+        let same_networks = attachments.len() == record.networks.len()
+            && attachments
+                .iter()
+                .all(|one| record.networks.iter().any(|network| is_known(one, network)))
+            && record
+                .networks
+                .iter()
+                .all(|network| attachments.iter().any(|one| is_known(one, network)));
+        let same_settings = if record.version == facts.version {
+            record.expected == Fingerprint::of(self.engine, self.inspect)
+        } else {
+            !record.described.is_empty() && self.differences(&record.described, facts).is_empty()
+        };
+        same_networks && same_settings && self.is_left_stopped()
+    }
+
+    fn is_left_stopped(&self) -> bool {
+        matches!(self.text(RESTART_POLICY), Some("" | "no"))
+    }
+
+    fn differences(&self, described: &BTreeMap<String, Value>, facts: &Facts) -> Vec<Reason> {
+        described
+            .iter()
+            .filter(|(pointer, wanted)| match pointer.as_str() {
+                NETWORKS => !self.is_joined_as(wanted, facts),
+                pointer if pointer == DOCKER_NETWORK.pointer => !text(wanted)
+                    .zip(self.text(pointer))
+                    .is_some_and(|(wanted, found)| match self.engine {
+                        Engine::Docker => facts.is_same_network(wanted, found),
+                        Engine::PodmanLibpod => wanted == found,
+                    }),
+                pointer => !inspect::is_as_described(self.engine, pointer, wanted, self.inspect),
+            })
+            .map(|(pointer, _)| changed(pointer))
+            .collect()
+    }
+
+    fn is_joined_as(&self, wanted: &Value, facts: &Facts) -> bool {
+        let wanted: Vec<(&String, &Value)> = match wanted {
+            Value::Null => Vec::new(),
+            Value::Object(wanted) => wanted
+                .iter()
+                .filter(|(name, _)| *name != NO_NETWORK)
+                .collect(),
+            _ => return false,
+        };
+        let given_by_engine = |alias: &str| {
+            let id = self.text("/Id").unwrap_or_default();
+            id.get(..SHORT_ID) == Some(alias)
+                || self.text("/Config/Hostname") == Some(alias)
+                || self.text("/Name").map(|name| name.trim_start_matches('/')) == Some(alias)
+        };
+        let mut attachments = self.attachments();
+        attachments.retain(|one| one.name != NO_NETWORK);
+        attachments.len() == wanted.len()
+            && wanted.iter().all(|(name, options)| {
+                attachments
+                    .iter()
+                    .filter(|one| facts.is_same_network(name, one.surest()))
+                    .any(|one| {
+                        let (Some(options), Some(found)) = (options.as_object(), &one.aliases)
+                        else {
+                            return false;
+                        };
+                        let Some(aliases) = list(options.get("Aliases").unwrap_or(&Value::Null))
+                        else {
+                            return false;
+                        };
+                        options.keys().all(|option| option == "Aliases")
+                            && aliases.iter().all(|alias| found.contains(alias))
+                            && found
+                                .iter()
+                                .all(|alias| aliases.contains(alias) || given_by_engine(alias))
+                    })
+            })
     }
 
     fn joins(&self) -> Vec<&'a str> {
@@ -833,19 +1151,39 @@ impl<'a> Answer<'a> {
     }
 
     pub(crate) fn uses(&self, facts: &Facts) -> Uses {
+        let attachments = self.attachments();
+        let is_told = |name: &str| {
+            attachments.iter().any(|one| {
+                let other = |network: &Network| network.id != one.id && network.name != one.id;
+                one.name == name && !one.id.is_empty() && !facts.network(name).is_some_and(other)
+            })
+        };
+        let networks = attachments.iter().map(Attachment::surest).chain(
+            attachments
+                .iter()
+                .map(|one| one.name)
+                .chain(self.first_network())
+                .filter(|name| !is_told(name)),
+        );
         let mut uses = Uses {
-            networks: self
-                .network_names()
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
+            networks: networks.map(str::to_owned).collect(),
             joins: self.joins().into_iter().map(str::to_owned).collect(),
             ..Uses::default()
         };
+        uses.networks.extend(self.unseen_network());
         if let Ok(containers) = self.list("/Dependencies") {
             uses.joins.extend(containers.into_iter().map(str::to_owned));
         }
-        for mount in items(self.at("/Mounts")) {
+        let mounts = self.at("/Mounts");
+        if !mounts.is_array() {
+            uses.unresolved.insert("Mounts".to_owned());
+        }
+        for (index, mount) in items(mounts).iter().enumerate() {
+            let place = || format!("Mounts.{index}");
+            let readable = self.mount(mount);
+            if readable.is_none() {
+                uses.unresolved.insert(place());
+            }
             let field = |name: &str| mount.get(name).and_then(Value::as_str);
             let writable = mount.get("RW").and_then(Value::as_bool) != Some(false);
             let name = field("Name").unwrap_or_default();
@@ -857,19 +1195,30 @@ impl<'a> Answer<'a> {
                     uses.unresolved.insert(name.to_owned());
                     continue;
                 };
-                volume.device.as_deref()
+                let Some(device) = volume.device.as_deref() else {
+                    continue;
+                };
+                Some(device)
             };
             let Some(path) = path else {
+                if readable.is_some_and(|mount| mount.kind != "tmpfs") {
+                    uses.unresolved.insert(place());
+                }
                 continue;
             };
-            match facts.real_paths.get(path).map(|real| HostPath::parse(real)) {
-                Some(Some(real)) => uses.add_folder(real, writable, &facts.volumes),
-                Some(None) | None => {
-                    uses.unresolved.insert(path.to_owned());
-                }
+            uses.add_path(path, writable, facts);
+        }
+        let Ok(command) = self.list("/Config/CreateCommand") else {
+            uses.unresolved.insert("Config.CreateCommand".to_owned());
+            return uses;
+        };
+        for Overlay { source, written } in command.into_iter().filter_map(overlaid) {
+            let is_volume = source.starts_with(|first: char| first.is_ascii_alphanumeric());
+            if !is_volume {
+                uses.add_path(source, false, facts);
             }
-            if let Some(folder) = HostPath::parse(path) {
-                uses.add_folder(folder, writable, &facts.volumes);
+            for path in written {
+                uses.add_path(path, true, facts);
             }
         }
         uses
@@ -894,10 +1243,18 @@ impl<'a> Answer<'a> {
                                             .is_some_and(|(from, to)| facts.separates(from, to))
                                     })
                             })
-                    }))
+                    })
+                    && facts
+                        .oci
+                        .as_ref()
+                        .is_none_or(|config| oci::separates(config, facts)))
             }
         }
     }
+}
+
+pub(crate) fn is_mount_option(option: &str) -> bool {
+    MOUNT_OPTIONS.contains(&option)
 }
 
 fn usual_capabilities(engine: Engine) -> &'static [&'static str] {
@@ -907,7 +1264,7 @@ fn usual_capabilities(engine: Engine) -> &'static [&'static str] {
     }
 }
 
-fn text(value: &Value) -> Option<&str> {
+pub(crate) fn text(value: &Value) -> Option<&str> {
     match value {
         Value::Null => Some(""),
         Value::String(text) => Some(text),
@@ -915,7 +1272,7 @@ fn text(value: &Value) -> Option<&str> {
     }
 }
 
-fn list(value: &Value) -> Option<Vec<&str>> {
+pub(crate) fn list(value: &Value) -> Option<Vec<&str>> {
     match value {
         Value::Null => Some(Vec::new()),
         Value::Array(items) => items.iter().map(Value::as_str).collect(),
@@ -923,7 +1280,7 @@ fn list(value: &Value) -> Option<Vec<&str>> {
     }
 }
 
-fn items(value: &Value) -> &[Value] {
+pub(crate) fn items(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
@@ -931,7 +1288,7 @@ fn dotted(pointer: &str) -> String {
     pointer.trim_start_matches('/').replace('/', ".")
 }
 
-fn bare(name: &str) -> String {
+pub(crate) fn bare(name: &str) -> String {
     let name = name.to_ascii_uppercase();
     name.strip_prefix("CAP_").unwrap_or(&name).to_owned()
 }
@@ -945,7 +1302,7 @@ fn brief(value: &str) -> String {
     }
 }
 
-fn capability(name: String) -> Reason {
+pub(crate) fn capability(name: String) -> Reason {
     Reason::new("containers.violation.capability").with("capability", name)
 }
 
@@ -955,11 +1312,11 @@ fn volume_driver(volume: &str, driver: &str) -> Reason {
         .with("driver", driver)
 }
 
-fn unlisted_mount(request: &str) -> Reason {
+pub(crate) fn unlisted_mount(request: &str) -> Reason {
     Reason::new("containers.violation.unlisted_mount").with("value", request)
 }
 
-fn is_full_id(id: &str) -> bool {
+pub(crate) fn is_full_id(id: &str) -> bool {
     id.len() == 64
         && id
             .bytes()
@@ -979,7 +1336,7 @@ fn is_same_path(left: &str, right: &str) -> bool {
     HostPath::parse(left).is_some_and(|left| HostPath::parse(right) == Some(left))
 }
 
-fn is_apparmor(engine: Engine, profile: &str) -> bool {
+pub(crate) fn is_apparmor(engine: Engine, profile: &str) -> bool {
     match engine {
         Engine::Docker => profile == "docker-default",
         Engine::PodmanLibpod => {
@@ -1015,7 +1372,7 @@ fn security_option(engine: Engine, option: &str) -> Option<Reason> {
     Some(Reason::new(key).with("profile", brief(value)))
 }
 
-fn annotation(engine: Engine, name: &str, value: &str) -> Option<Reason> {
+pub(crate) fn annotation(engine: Engine, name: &str, value: &str) -> Option<Reason> {
     if name.starts_with("org.opencontainers.image.") {
         return None;
     }
@@ -1035,7 +1392,7 @@ fn annotation(engine: Engine, name: &str, value: &str) -> Option<Reason> {
     Some(Reason::new("containers.violation.annotation").with("name", name))
 }
 
-fn sysctl(name: &str) -> Option<Reason> {
+pub(crate) fn sysctl(name: &str) -> Option<Reason> {
     let inside = name.starts_with("net.")
         || name.starts_with("fs.mqueue.")
         || name.starts_with("kernel.msg")
@@ -1044,8 +1401,46 @@ fn sysctl(name: &str) -> Option<Reason> {
     (!inside).then(|| Reason::new("containers.violation.sysctl").with("name", name))
 }
 
+struct Overlay<'a> {
+    source: &'a str,
+    written: Vec<&'a str>,
+}
+
+fn overlaid(argument: &str) -> Option<Overlay<'_>> {
+    let mut parts = argument.split(':');
+    let first = parts.next()?;
+    let options: Vec<&str> = parts.skip(1).flat_map(|part| part.split(',')).collect();
+    if !options.contains(&"O") {
+        return None;
+    }
+    let value = match first.strip_prefix('-') {
+        Some(long) if long.starts_with('-') => long.split_once('='),
+        Some(short) => short.split_once('v'),
+        None => Some(("", first)),
+    };
+    let source = value.map_or(argument, |(_, source)| source.trim_start_matches('='));
+    let written = options
+        .into_iter()
+        .filter_map(|option| {
+            option
+                .strip_prefix("upperdir=")
+                .or_else(|| option.strip_prefix("workdir="))
+        })
+        .collect();
+    Some(Overlay { source, written })
+}
+
+fn is_root_group(group: &str) -> bool {
+    group == "root" || group.parse::<i64>() == Ok(0)
+}
+
 fn created_with(command: &[&str], reasons: &mut Vec<Reason>) {
     for (index, argument) in command.iter().enumerate() {
+        if overlaid(argument).is_some() {
+            reasons.push(
+                Reason::new("containers.violation.created_with").with("option", "--volume :O"),
+            );
+        }
         let (option, value) = match argument.split_once('=') {
             Some((option, value)) => (option, value),
             None => (
@@ -1099,27 +1494,39 @@ fn folder(mount: &Mount<'_>, record: Option<&Record>, facts: &Facts) -> Option<R
     }
 }
 
-fn network(name: &str, facts: &Facts) -> Option<Reason> {
+fn network(name: &str, own: bool, facts: &Facts) -> Option<Reason> {
     let mut found = facts
         .networks
         .iter()
         .filter(|network| network.name == name || network.id == name)
         .peekable();
     if found.peek().is_none() {
-        return Some(match name {
-            "host" => Reason::new("containers.violation.host_network"),
-            _ => Reason::new("containers.violation.network_unknown").with("network", name),
-        });
+        return match name {
+            NO_NETWORK => None,
+            SERVER_NETWORK => Some(Reason::new("containers.violation.host_network")),
+            _ => Some(Reason::new("containers.violation.network_unknown").with("network", name)),
+        };
     }
-    let foreign = found.find(|network| !matches!(network.driver.as_str(), "bridge" | "null"))?;
-    if foreign.driver == "host" {
-        return Some(Reason::new("containers.violation.host_network"));
-    }
-    Some(
-        Reason::new("containers.violation.network_driver")
-            .with("network", name)
-            .with("driver", foreign.driver.as_str()),
-    )
+    found.find_map(|network| {
+        let trusted = own && facts.bounds.trusted_networks.contains(&network.name);
+        let about = |key| Reason::new(key).with("network", network.name.as_str());
+        match network.driver.as_str() {
+            "host" => Some(Reason::new("containers.violation.host_network")),
+            "null" => None,
+            _ if trusted => None,
+            "bridge" if own => network.tie().map(|(setting, value)| {
+                about("containers.violation.network_setting")
+                    .with("setting", setting)
+                    .with("value", value)
+            }),
+            "bridge" => None,
+            driver => Some(about("containers.violation.network_driver").with("driver", driver)),
+        }
+    })
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn host_ids(entry: &str) -> Option<(u64, u64)> {

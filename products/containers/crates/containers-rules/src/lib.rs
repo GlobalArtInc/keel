@@ -4,6 +4,7 @@ pub mod images;
 pub mod inspect;
 pub mod kind;
 pub mod names;
+mod oci;
 pub mod policy;
 pub mod ports;
 pub mod refusal;
