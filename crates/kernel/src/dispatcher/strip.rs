@@ -99,8 +99,16 @@ impl Plan {
     }
 
     pub fn secret_fields(&self) -> Vec<String> {
+        self.fields(&|node| node.attrs.secret)
+    }
+
+    pub fn required_component_fields(&self) -> Vec<String> {
+        self.fields(&|node| node.required && node.attrs.component.is_some())
+    }
+
+    fn fields(&self, wanted: &dyn Fn(&Node) -> bool) -> Vec<String> {
         let mut paths = Vec::new();
-        collect_secret(&self.0, &mut String::new(), &mut paths);
+        collect(&self.0, wanted, &mut String::new(), &mut paths);
         paths
     }
 
@@ -202,21 +210,21 @@ fn mask(tree: &Tree, value: &mut Value, flagged: &dyn Fn(&KeelAttrs) -> bool) {
     }
 }
 
-fn collect_secret(tree: &Tree, path: &mut String, into: &mut Vec<String>) {
+fn collect(tree: &Tree, wanted: &dyn Fn(&Node) -> bool, path: &mut String, into: &mut Vec<String>) {
     for (name, node) in &tree.fields {
         let start = path.len();
         push_segment(path, name);
-        if node.attrs.secret {
+        if wanted(node) {
             into.push(path.clone());
         } else {
-            collect_secret(&node.nested, path, into);
+            collect(&node.nested, wanted, path, into);
         }
         path.truncate(start);
     }
     if let Some(items) = &tree.items {
         let start = path.len();
         path.push_str("[]");
-        collect_secret(items, path, into);
+        collect(items, wanted, path, into);
         path.truncate(start);
     }
 }

@@ -1,14 +1,17 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use futures::stream;
 use keel_kernel::components::{ComponentState, Switches};
 use keel_kernel::dispatcher::{CallOptions, MULTI_FIELD_KEY};
+use keel_kernel::http::{END_EVENT, HttpOptions};
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Caller, CallerOptions, TaskSink};
+use keel_sdk::ui::{Band, Report};
 use keel_sdk::{Registrar, TaskHandle};
-use keel_testkit::{Harness, Who, tokio};
+use keel_testkit::{Harness, PRINCIPAL_HEADER, Who, tokio};
 use keel_types::{Boot, CallError, ErrorCode, PeerScope, Scope, Via};
 use serde_json::json;
 
@@ -18,7 +21,8 @@ const EN: &str = r#"{
         "component": { "site": "Web server", "ftp": "FTP server", "mail": "Mail server" },
         "list": { "title": "People" }, "edit": { "title": "Person" },
         "page": { "main": "Main" }, "site": { "sites": "Sites" },
-        "person": { "sites": "Sites", "column": { "sites": "Sites" }, "action": { "drop": "Drop" } }
+        "person": { "sites": "Sites", "column": { "sites": "Sites" }, "action": { "drop": "Drop" }, "band": { "people": "People" } },
+        "report": { "title": "Report" }
     },
     "menu": { "yard": "Yard" }
 }"#;
@@ -26,6 +30,8 @@ const RU: &str = r#"{ "yard": { "component": { "site": "Веб-сервер" } }
 const STORED: &str = "SELECT value::text FROM keel_kv WHERE key = 'components'";
 const OFF: &str = "keel.error.component_off";
 const META: &str = "x-keel-meta-version";
+const EXPORT: &str = "/api/v1/x/keel/export";
+const KEEP_ALIVE: Duration = Duration::from_millis(50);
 
 static PEOPLE: Mutex<BTreeMap<String, Person>> = Mutex::new(BTreeMap::new());
 
@@ -64,6 +70,30 @@ struct Person {
     #[serde(default)]
     #[schemars(extend("x-keel" = json!({ "component": "yard.site" })))]
     sites: Option<u32>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Chosen {
+    #[schemars(extend("x-keel" = json!({ "component": "yard.site" })))]
+    sites: Option<u32>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct People {
+    people: Vec<Person>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Reported {
+    bands: People,
+}
+
+fn ann() -> Person {
+    Person {
+        id: "a".to_owned(),
+        title: "Ann".to_owned(),
+        sites: Some(3),
+    }
 }
 
 static YARD: ModuleDef = ModuleDef {
@@ -133,7 +163,7 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
         function::<Nothing, LogLine>("yard.site.watch")
             .level(Level::User)
             .unowned(),
-        |_: Call<Nothing>| async { Ok(Lines::new(stream::empty())) },
+        |_: Call<Nothing>| async { Ok(Lines::new(stream::pending())) },
     )
     .function(
         function::<Nothing, ConfirmPreview>("yard.site.preview")
@@ -165,7 +195,25 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
                             ..ConfirmDetails::default()
                         }),
                 ))
-            .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
+            .handler(|_: Call<ListQuery>| async { Ok(Page::new(vec![ann()], 1)) }),
+    )
+    .function(
+        function::<Chosen, Reported>("yard.person.report")
+            .kind(Kind::Report)
+            .level(Level::User)
+            .unowned()
+            .ui(Report::new("yard.report.title").band(
+                Band::new("people")
+                    .column(Column::new("title", ColumnType::Text))
+                    .formats([ExportFormat::Json]),
+            ))
+            .handler(|_: Call<Chosen>| async {
+                Ok(Reported {
+                    bands: People {
+                        people: vec![ann()],
+                    },
+                })
+            }),
     )
     .function(
         function::<Person, Person>("yard.person.edit")
@@ -222,6 +270,18 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
     .view("yard.mail.map", ViewSpec::new(Level::Reseller))
     .menu(MenuNode::new("yard/sites", "yard.site.list"))
     .menu(MenuNode::new("yard/people", "yard.person.list"))
+    .contribute(DashboardWidget::list("yard.site.list", 5))
+    .contribute(DashboardWidget::list("yard.person.list", 5))
+    .contribute(DashboardShortcut::new(
+        "yard.site.list",
+        "yard.component.site",
+        "globe",
+    ))
+    .contribute(DashboardShortcut::new(
+        "yard.person.list",
+        "yard.list.title",
+        "globe",
+    ))
     .permission("yard.site.manage", &[Level::User])
     .contribute(ComponentDef::new("yard.site", "yard.component.site"))
     .contribute(ComponentDef::new("yard.ftp", "yard.component.ftp").needs(["yard.site"]))
@@ -258,7 +318,13 @@ static PRODUCT: ProductManifest = ProductManifest {
     assets: &[],
 };
 
-struct Sink(Id);
+struct Sink(Id, PathBuf);
+
+impl Sink {
+    fn handle(path: &str) -> TaskHandle {
+        TaskHandle::new(Arc::new(Self(Id::generate(), PathBuf::from(path))))
+    }
+}
 
 #[async_trait]
 impl TaskSink for Sink {
@@ -287,7 +353,7 @@ impl TaskSink for Sink {
     }
 
     fn output_path(&self) -> PathBuf {
-        PathBuf::from("/nonexistent")
+        self.1.clone()
     }
 
     fn stored(&self, _: DownloadFile) {}
@@ -311,6 +377,10 @@ async fn turn(harness: &Harness, params: Value) -> std::result::Result<Value, Bo
         Some(error) => Err(Box::new(error.clone())),
         None => Ok(reply.data().expect("the data")["changed"].clone()),
     }
+}
+
+fn named(name: &Value) -> String {
+    name.as_str().expect("a name").to_owned()
 }
 
 async fn refusal(harness: &Harness, who: Principal, func: &str, params: Value) -> CallError {
@@ -408,7 +478,8 @@ async fn an_unreadable_state_counts_as_everything_turned_on_and_the_next_turn_wr
 }
 
 #[tokio::test]
-async fn a_call_from_outside_to_a_component_that_is_off_is_refused_after_level_and_permission() {
+async fn a_call_from_outside_to_a_component_that_is_off_is_refused_after_every_right_of_the_caller()
+{
     let harness = boot().await;
     turn(&harness, site(true)).await.expect("turned off");
     let user = harness.principal(Who::A1).clone();
@@ -436,7 +507,7 @@ async fn a_call_from_outside_to_a_component_that_is_off_is_refused_after_level_a
 
     let group = json!({ "ids": ["a", "b"], "fields": { "title": "a" }, "mask": ["title"] });
     for (func, params) in [
-        ("yard.site.edit", group),
+        ("yard.site.edit", group.clone()),
         ("yard.site.fetch", json!({})),
         ("yard.site.watch", json!({})),
         ("keel.export", json!({ "func": "yard.site.list" })),
@@ -452,6 +523,33 @@ async fn a_call_from_outside_to_a_component_that_is_off_is_refused_after_level_a
     ] {
         let refused = refusal(&harness, harness.principal(who).clone(), func, json!({})).await;
         assert_eq!(refused.key, key, "{func}");
+    }
+    let mut scoped = user.clone();
+    scoped.scope = Scope::Functions(vec!["yard.person.*".to_owned(), "keel.export".to_owned()]);
+    for (who, func, params, key) in [
+        (
+            harness.principal(Who::Guest),
+            "yard.site.edit",
+            group.clone(),
+            "keel.error.unauthenticated",
+        ),
+        (&scoped, "yard.site.edit", group, "keel.error.token_scope"),
+        (
+            &scoped,
+            "yard.site.touch",
+            json!({}),
+            "keel.error.token_scope",
+        ),
+        (
+            &scoped,
+            "keel.export",
+            json!({ "func": "yard.site.list" }),
+            "keel.error.function_not_found",
+        ),
+    ] {
+        let refused = refusal(&harness, who.clone(), func, params).await;
+        assert_eq!(refused.key, key, "{func}");
+        assert!(refused.params.get("component").is_none(), "{func}");
     }
 
     turn(&harness, site(false)).await.expect("turned on");
@@ -486,7 +584,7 @@ async fn nested_internal_task_and_peer_calls_pass_while_the_component_is_off() {
         .expect("an internal call passes");
 
     let task = CallOptions {
-        task: Some(TaskHandle::new(Arc::new(Sink(Id::generate())))),
+        task: Some(Sink::handle("/nonexistent")),
         ..CallOptions::default()
     };
     let mut peer = user.clone();
@@ -520,6 +618,21 @@ async fn the_boot_the_descriptors_and_the_meta_version_follow_in_the_same_reply(
     let before = shell().await;
     assert_eq!(funcs(&before), ["yard.person.list", "yard.site.list"]);
     assert_eq!(before.views, ["yard.mail.map", "yard.site.map"]);
+    let cards = async || -> Vec<String> {
+        let home = http.get(Who::Admin, "/api/v1/home").await.json();
+        let cards = home["cards"].as_array().expect("the cards");
+        let mut funcs: Vec<String> = cards.iter().map(|card| named(&card["func"])).collect();
+        funcs.retain(|func| func.starts_with("yard."));
+        funcs
+    };
+    let tiles = |boot: &Boot| -> Vec<String> {
+        let screens = boot.shortcuts.iter().map(|tile| tile.screen.clone());
+        screens
+            .filter(|screen| screen.starts_with("yard."))
+            .collect()
+    };
+    assert_eq!(cards().await, ["yard.site.list", "yard.person.list"]);
+    assert_eq!(tiles(&before), ["yard.site.list", "yard.person.list"]);
 
     let turned = http
         .post(Who::Admin, "/api/v1/call/yard.turn", &site(true))
@@ -530,6 +643,8 @@ async fn the_boot_the_descriptors_and_the_meta_version_follow_in_the_same_reply(
     assert_eq!(turned.header(META), Some(after.meta.as_str()));
     assert_eq!(funcs(&after), ["yard.person.list"]);
     assert_eq!(after.views, ["yard.mail.map"]);
+    assert_eq!(cards().await, ["yard.person.list"]);
+    assert_eq!(tiles(&after), ["yard.person.list"]);
 
     let listed = http.get(Who::Admin, "/api/v1/functions").await.json();
     let names: Vec<&str> = listed
@@ -543,6 +658,7 @@ async fn the_boot_the_descriptors_and_the_meta_version_follow_in_the_same_reply(
     for (who, name, status, key) in [
         (Who::A1, "yard.site.list", 403, OFF),
         (Who::Admin, "yard.site.map", 403, OFF),
+        (Who::A1, "yard.ftp.touch", 403, "keel.error.level"),
         (
             Who::A1,
             "yard.site.map",
@@ -636,6 +752,85 @@ async fn a_field_and_a_column_of_a_component_leave_with_it_and_a_saved_form_keep
         read.data(),
         Some(&json!({ "id": id, "title": "c", "sites": 3 }))
     );
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_export_hides_the_fields_of_a_component_from_whoever_gets_the_file_even_out_of_a_task() {
+    let harness = boot().await;
+    let http = harness.http().await;
+    let list = json!({ "func": "yard.person.list", "format": "json" });
+    let report = |params: Value| json!({ "func": "yard.person.report", "band": "people", "format": "json", "params": params });
+    let whole = json!([{ "id": "a", "title": "Ann", "sites": 3 }]);
+    let cut = json!([{ "id": "a", "title": "Ann" }]);
+    let sites = report(json!({ "sites": 3 }));
+    for params in [&list, &sites] {
+        assert_eq!(http.post(Who::A1, EXPORT, params).await.json(), whole);
+    }
+
+    turn(&harness, site(true)).await.expect("turned off");
+    for params in [&list, &report(json!({}))] {
+        assert_eq!(http.post(Who::A1, EXPORT, params).await.json(), cut);
+    }
+    let refused = http.post(Who::A1, EXPORT, &sites).await;
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    let error = &refused.json()["error"];
+    assert_eq!(error["code"], "forbidden_field");
+    assert_eq!(error["fields"][0]["path"], "sites");
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let caller = harness
+        .registry()
+        .services()
+        .get::<dyn Caller>()
+        .expect("the caller");
+    for (format, written) in [
+        ("csv", "Title\r\nAnn\r\n"),
+        ("json", "[\n{\"id\":\"a\",\"title\":\"Ann\"}\n]\n"),
+    ] {
+        let file = dir.path().join(format);
+        let options = CallerOptions {
+            task: Some(Sink::handle(&file.to_string_lossy())),
+            ..CallerOptions::default()
+        };
+        caller
+            .call(
+                harness.principal(Who::A1).clone(),
+                "keel.export",
+                json!({ "func": "yard.person.list", "format": format }),
+                options,
+            )
+            .await
+            .expect("the task writes the file");
+        let file = std::fs::read_to_string(&file).expect("the file");
+        assert_eq!(file, written, "{format}");
+    }
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_open_stream_ends_at_the_next_keep_alive_after_its_component_is_turned_off() {
+    let harness = boot().await;
+    let http = harness
+        .http_with(HttpOptions {
+            sse_keep_alive: KEEP_ALIVE,
+            ..HttpOptions::default()
+        })
+        .await;
+    let mut tail = http
+        .stream(
+            "/api/v1/x/yard/site.watch",
+            &[(PRINCIPAL_HEADER, Who::A1.login())],
+        )
+        .await;
+    assert_eq!(tail.status(), 200);
+    assert!(tail.next().await.is_comment());
+    turn(&harness, site(true)).await.expect("turned off");
+    let end = tail.next_event().await;
+    assert_eq!(end.event.as_deref(), Some(END_EVENT));
+    assert_eq!(end.json(), json!({ "reason": "expired" }));
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

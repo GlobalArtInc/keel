@@ -237,6 +237,10 @@ pub enum FreezeProblem {
         reason: String,
     },
     #[error(
+        "function {function}: field {field} has {X_KEEL}.component but is required, so no call could pass while the component is off"
+    )]
+    ComponentFieldRequired { function: String, field: String },
+    #[error(
         "function {function}: field {field} has the file control without {X_KEEL}.file naming maxBytes and types"
     )]
     FileAttrsMissing { function: String, field: String },
@@ -2059,6 +2063,7 @@ impl References<'_> {
             self.permission("access.permission", permission);
         }
         self.params(&descriptor.params);
+        self.component_fields(descriptor);
         self.notices(descriptor);
         self.beside(descriptor);
         self.help_sources(descriptor);
@@ -2393,6 +2398,15 @@ impl References<'_> {
                 Err(error) => self.attrs(field, X_UI, error),
             }
             self.checkbox(field, &schema, property, defs);
+        }
+    }
+
+    fn component_fields(&mut self, descriptor: &Descriptor) {
+        for field in Plan::of_params(descriptor).required_component_fields() {
+            self.problems.push(FreezeProblem::ComponentFieldRequired {
+                function: self.function.to_owned(),
+                field,
+            });
         }
     }
 
@@ -4446,6 +4460,36 @@ mod tests {
         Ok(())
     }
 
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    #[serde(crate = "keel_sdk::serde")]
+    #[schemars(crate = "keel_sdk::schemars")]
+    struct Mailbox {
+        #[schemars(extend("x-keel" = json!({ "component": "yard.site" })))]
+        site: Option<String>,
+        #[schemars(extend("x-keel" = json!({ "component": "yard.site" })))]
+        home: String,
+        rules: Vec<MailRule>,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    #[serde(crate = "keel_sdk::serde")]
+    #[schemars(crate = "keel_sdk::schemars")]
+    struct MailRule {
+        #[schemars(extend("x-keel" = json!({ "component": "yard.site" })))]
+        target: String,
+    }
+
+    fn pinned_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Mailbox, Mailbox>("pinned.box.save")
+                .kind(Kind::Action)
+                .level(Level::User)
+                .unowned()
+                .handler(|_: Call<Mailbox>| async { unreachable!() }),
+        );
+        Ok(())
+    }
+
     fn torn_init(r: &mut Registrar) -> Result<()> {
         let part = |id: &str| ComponentDef::new(id, "yard.component.title");
         r.function(get("torn.site.get"))
@@ -4473,6 +4517,7 @@ mod tests {
     module!(YARD, "yard", [], yard_init);
     module!(TORN, "torn", [], torn_init);
     module!(HALL_WAY, "hall_way", [], hall_init);
+    module!(PINNED, "pinned", [], pinned_init);
 
     static WHOLE_YARD: &[&keel_sdk::ModuleDef] = &[&YARD];
     static TORN_YARD: &[&keel_sdk::ModuleDef] = &[&YARD, &TORN];
@@ -4536,6 +4581,17 @@ mod tests {
                 "the component torn.ring needs itself through torn.loop",
                 "the component torn.log names the icon no-such-icon, which is outside the phoenix icon set",
                 "component torn.ring: the en dictionary has no entry for torn.component.title",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_required_parameter_that_belongs_to_a_component_fails_freeze_at_any_depth() {
+        assert_eq!(
+            problems(&[&PINNED], &[]),
+            [
+                "function pinned.box.save: field home has x-keel.component but is required, so no call could pass while the component is off",
+                "function pinned.box.save: field rules[].target has x-keel.component but is required, so no call could pass while the component is off",
             ]
         );
     }

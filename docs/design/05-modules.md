@@ -311,7 +311,8 @@ r.contribute(
   brings the rest back except what was turned off by hand. A component does not turn on while one it
   needs stays off.
 - `facts` gathers what the page of components shows: the packages it runs on with their versions and
-  how much of what it holds.
+  how much of what it holds. It gets a reading call without `invoke`, so it asks the database and the
+  services and not other functions. [08-frontend.md](08-frontend.md) lists the keys that word a count.
 - The guard of a component is described in [02-functions.md](02-functions.md): people and their
   tokens no longer see or call its functions, while its data, its cron jobs, its tasks and the calls
   of other modules go on. A module asks `call.require::<dyn Components>()?.shown(key)` to leave
@@ -1269,7 +1270,9 @@ function attribute ([06-host.md](06-host.md)).
   then deletes samples older than `stats.raw_days` (7) and hour buckets older than
   `stats.hour_days` (90); day buckets are kept.
 - `stats.keys` lists the keys with their unit, interval and scope (`installation` or `account`),
-  an installation-wide key to a principal whose scope is every account. `stats.series { key,
+  an installation-wide key to a principal whose scope is every account. A key a turned-off component
+  covers is left out and its series answers like an unknown key, while its samples are still
+  collected. `stats.series { key,
   subject?, from, to, resolution }` answers `points: [{ at, value, min, max, sum, count }]` for
   `raw`, `hour` or `day` over `[from, to)`, `value` being the mean of the bucket and the bucket in
   progress never synthesised. The subject of a per-account key defaults to the caller's account

@@ -858,11 +858,11 @@ impl Inner {
         guards::level(access, handle.principal())?;
         guards::permission(&self.registry, access, handle.principal())?;
         let outside = entered && handle.task().is_none();
-        if outside {
-            guards::component(&self.registry, function.name(), handle.principal())?;
-        }
         if entered {
             guards::scope(function.name(), function.def().mode(), handle.principal())?;
+            if outside {
+                guards::component(&self.registry, function.name(), handle.principal())?;
+            }
             if !self.registry.guards().is_empty() {
                 let probe = handle.call(params.clone());
                 for guard in self.registry.guards() {
@@ -887,8 +887,9 @@ impl Inner {
         principal: &'a Principal,
         outside: bool,
     ) -> Option<impl Fn(&KeelAttrs) -> bool + 'a> {
-        (outside && !self.registry.components().all_on())
-            .then_some(|attrs: &KeelAttrs| guards::hides(&self.registry, attrs, principal))
+        outside
+            .then(|| guards::hidden(&self.registry, principal))
+            .flatten()
     }
 
     async fn admit_group(
@@ -904,11 +905,11 @@ impl Inner {
         guards::internal(def, handle.principal())?;
         guards::level(&descriptor.access, handle.principal())?;
         guards::permission(&self.registry, &descriptor.access, handle.principal())?;
+        guards::scope(function.name(), def.mode(), handle.principal())?;
         let outside = handle.task().is_none();
         if outside {
             guards::component(&self.registry, function.name(), handle.principal())?;
         }
-        guards::scope(function.name(), def.mode(), handle.principal())?;
         if !self.registry.guards().is_empty() {
             let probe = handle.call(params.clone());
             for guard in self.registry.guards() {

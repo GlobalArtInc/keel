@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
+use futures::FutureExt;
 use futures::future::join_all;
 use keel_sdk::prelude::*;
 use keel_sdk::runtime::CallBuilder;
@@ -10,6 +12,7 @@ use tokio::time::timeout;
 
 use crate::components::{ComponentState, ComponentsError, Switches};
 use crate::dispatcher::CallerHandle;
+use crate::home::reason;
 use crate::menu;
 use crate::registry::Registry;
 
@@ -44,6 +47,7 @@ struct ComponentRow {
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Pick {
+    #[schemars(length(min = 1))]
     ids: Vec<String>,
 }
 
@@ -199,10 +203,19 @@ async fn gathered<P>(
         .tz(call.tz())
         .with_db(Mode::Read, call.db().clone())
         .call(());
-    match timeout(FACTS_TIMEOUT, def.gather(asking)).await {
-        Ok(Ok(facts)) => Some(facts.unwrap_or_default()),
-        Ok(Err(error)) => {
+    let gathering = AssertUnwindSafe(def.gather(asking)).catch_unwind();
+    match timeout(FACTS_TIMEOUT, gathering).await {
+        Ok(Ok(Ok(facts))) => Some(facts.unwrap_or_default()),
+        Ok(Ok(Err(error))) => {
             tracing::warn!(component = def.id(), error = %error, "the facts of a component failed");
+            None
+        }
+        Ok(Err(panic)) => {
+            tracing::error!(
+                component = def.id(),
+                reason = reason(&*panic),
+                "the facts of a component panicked"
+            );
             None
         }
         Err(_) => {

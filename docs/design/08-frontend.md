@@ -867,9 +867,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `keel.component.changed`, which refreshes the list; the menu and the descriptors reload through
   the meta version.
   "On this server" is what the `facts` of each component answer, all asked at once with 3 s each; a
-  component whose facts fail or do not come reads "Unknown" and the list still arrives. The words of
-  a held count are the module's, under the key it passes to `holds`: the key itself with `{count}`,
-  `<key>_one` for one and `<key>_zero` for none. A package without a version reads as not installed,
+  component whose facts fail, panic or do not come reads "Unknown" and the list still arrives. The
+  words of a held count are the module's, under the key it passes to `holds`: the key itself with
+  `{count}`, `<key>_one` for one and `<key>_zero` for none. A package without a version reads as not installed,
   and the zero counts beside it are left out. A component that is on, has none of its packages and
   holds nothing gets a note over the list. For the dialog a module may add `<key>_kept` and
   `<key>_kept_one`, a clause about what keeps working while the component is off; the clauses of the

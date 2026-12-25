@@ -68,11 +68,16 @@ pub(crate) fn turned_off<'a>(
     registry.components().turned_off(key)
 }
 
-pub(crate) fn hides(registry: &Registry, attrs: &KeelAttrs, principal: &Principal) -> bool {
-    attrs
-        .component
-        .as_deref()
-        .is_some_and(|key| turned_off(registry, key, principal).is_some())
+pub(crate) fn hidden<'a>(
+    registry: &'a Registry,
+    principal: &'a Principal,
+) -> Option<impl Fn(&KeelAttrs) -> bool + 'a> {
+    (!registry.components().all_on()).then_some(move |attrs: &KeelAttrs| {
+        attrs
+            .component
+            .as_deref()
+            .is_some_and(|key| turned_off(registry, key, principal).is_some())
+    })
 }
 
 pub fn internal_only(function: &str) -> KeelError {

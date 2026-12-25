@@ -1,6 +1,7 @@
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, QueryResult, Statement, Value as DbValue};
+use keel_sdk::system::Components;
 
 use super::collectors::{Collector, Stats};
 use super::{KEYS, SERIES};
@@ -98,10 +99,12 @@ pub(super) fn keys(stats: Arc<Stats>) -> FunctionDef {
             let stats = stats.clone();
             async move {
                 let everything = *call.account_scope() == AccountScope::All;
+                let components = call.require::<dyn Components>()?;
                 let keys = stats
                     .collectors()?
                     .iter()
                     .filter(|collector| everything || collector.def.is_per_account())
+                    .filter(|collector| components.shown(collector.def.key()))
                     .map(|collector| KeyInfo {
                         key: collector.def.key().to_owned(),
                         unit: collector.def.unit().as_str().to_owned(),
@@ -123,8 +126,10 @@ pub(super) fn series(stats: Arc<Stats>) -> FunctionDef {
             let stats = stats.clone();
             async move {
                 let query = call.params();
+                let components = call.require::<dyn Components>()?;
                 let collector = stats
                     .find(&query.key)?
+                    .filter(|collector| components.shown(collector.def.key()))
                     .ok_or_else(|| unknown_key(&query.key))?;
                 let subject = subject_of(&call, collector).await?;
                 if query.to <= query.from {

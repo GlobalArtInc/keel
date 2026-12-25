@@ -39,6 +39,7 @@ pub struct Tree {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Node {
     pub attrs: KeelAttrs,
+    pub required: bool,
     pub base64: bool,
     pub nested: Tree,
 }
@@ -61,6 +62,7 @@ fn build(schema: &Value, defs: &Map<String, Value>, depth: usize) -> Tree {
         return Tree::default();
     };
     if let Some(properties) = schema.get("properties").and_then(Value::as_object) {
+        let required = schema.get("required").and_then(Value::as_array);
         let fields = properties
             .iter()
             .map(|(name, property)| {
@@ -70,6 +72,8 @@ fn build(schema: &Value, defs: &Map<String, Value>, depth: usize) -> Tree {
                     .unwrap_or_default();
                 let node = Node {
                     attrs,
+                    required: required
+                        .is_some_and(|names| names.iter().any(|required| required == name)),
                     base64: property
                         .get("contentEncoding")
                         .and_then(Value::as_str)

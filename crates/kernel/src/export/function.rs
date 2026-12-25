@@ -7,7 +7,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::runtime::TASKS_UNAVAILABLE_KEY;
 use keel_sdk::{Download, DownloadOutcome, KeelError, TaskHandle};
 use keel_types::ui::Band;
-use keel_types::{Descriptor, ExportFormat, Kind, ListQuery, Page};
+use keel_types::{Descriptor, ExportFormat, Kind, ListQuery, Page, Principal, Via};
 use serde_json::{Map, Value};
 
 use super::json::Json;
@@ -15,7 +15,7 @@ use super::{
     BAND_KEY, Csv, columns_of, content_type, extension, labels, list_columns, message_columns,
     worded,
 };
-use crate::dispatcher::{CallerHandle, guards};
+use crate::dispatcher::{CallerHandle, Plan, guards};
 use crate::http::{Projection, catalogue};
 use crate::registry::Registry;
 
@@ -42,7 +42,10 @@ struct ExportParams {
 
 struct Target {
     registry: Arc<Registry>,
+    reader: Principal,
     descriptor: Descriptor,
+    params: Plan,
+    result: Plan,
     page_size: u32,
 }
 
@@ -69,7 +72,7 @@ async fn export(call: Call<ExportParams>) -> Result<DownloadOutcome> {
     let mut query = params.query.clone();
     query.page = 1;
     query.page_size = target.page_size;
-    let first = fetch(&call, &params.func, &query).await?;
+    let first = fetch(&call, &target, &query).await?;
     if first.total > u64::from(EXPORT_TASK_ROWS) && call.task().is_none() {
         return match call.spawn_self_as_task().await {
             Ok(reference) => Ok(reference.into()),
@@ -100,13 +103,22 @@ async fn export(call: Call<ExportParams>) -> Result<DownloadOutcome> {
     match call.task() {
         Some(task) => {
             let mut output = task.output()?;
-            write_all(&call, &writer, query, first, &mut output, Some(task)).await?;
+            write_all(
+                &call,
+                &target,
+                &writer,
+                query,
+                first,
+                &mut output,
+                Some(task),
+            )
+            .await?;
             output.flush().map_err(output_failed)?;
             Ok(DownloadOutcome::stored(filename, content_type))
         }
         None => {
             let mut buffer = Vec::new();
-            write_all(&call, &writer, query, first, &mut buffer, None).await?;
+            write_all(&call, &target, &writer, query, first, &mut buffer, None).await?;
             Ok(Download::bytes(filename, content_type, buffer).into())
         }
     }
@@ -116,9 +128,7 @@ async fn export_band(call: &Call<ExportParams>, target: &Target) -> Result<Downl
     let params = call.params();
     let band = band_of(&target.descriptor, params.band.as_deref())?;
     let columns = columns_of(&params.func, &band.columns, params.columns.as_deref())?;
-    let answer = call
-        .invoke(&params.func, Value::Object(params.params.clone()))
-        .await?;
+    let answer = read(call, target, Value::Object(params.params.clone())).await?;
     let rows = rows_of(&params.func, &band.id, answer)?;
     let messages = catalogue(&target.registry, &call.principal().lang).messages;
     let labels = labels(&messages, &params.func, &columns);
@@ -190,17 +200,21 @@ fn resolve(call: &Call<ExportParams>) -> Result<Target> {
         .function(func)
         .filter(|function| matches!(function.def().kind(), Kind::List | Kind::Report))
         .ok_or_else(not_found)?;
-    let projection = Projection::new(&registry, call.principal());
-    projection.admit(function).map_err(|error| {
-        if error.key() == guards::COMPONENT_OFF {
-            error
-        } else {
-            not_found()
-        }
-    })?;
     guards::scope(function.name(), function.def().mode(), call.principal())
         .map_err(|_| not_found())?;
-    let descriptor = projection.project(function);
+    Projection::new(&registry, call.principal())
+        .admit(function)
+        .map_err(|error| {
+            if error.key() == guards::COMPONENT_OFF {
+                error
+            } else {
+                not_found()
+            }
+        })?;
+    let reader = reader(call);
+    let descriptor = Projection::new(&registry, &reader).project(function);
+    let params = Plan::of_params(function.descriptor());
+    let result = Plan::of_result(function.descriptor());
     let def = function.def();
     let page_size = def
         .list_spec()
@@ -210,16 +224,42 @@ fn resolve(call: &Call<ExportParams>) -> Result<Target> {
         .max(1);
     Ok(Target {
         registry,
+        reader,
         descriptor,
+        params,
+        result,
         page_size,
     })
 }
 
-async fn fetch(call: &Call<ExportParams>, func: &str, query: &ListQuery) -> Result<Page<Value>> {
-    let page = call.invoke(func, serde_json::to_value(query)?).await?;
+fn reader(call: &Call<ExportParams>) -> Principal {
+    let mut reader = call.principal().clone();
+    if call.task().is_some() {
+        reader.via = Via::Http;
+    }
+    reader
+}
+
+async fn read(call: &Call<ExportParams>, target: &Target, params: Value) -> Result<Value> {
+    if let Some(hidden) = guards::hidden(&target.registry, &target.reader) {
+        target.params.refuse(&hidden, &params)?;
+    }
+    let mut answer = call.invoke(&call.params().func, params).await?;
+    if let Some(hidden) = guards::hidden(&target.registry, &target.reader) {
+        target.result.cut(&hidden, &mut answer);
+    }
+    Ok(answer)
+}
+
+async fn fetch(
+    call: &Call<ExportParams>,
+    target: &Target,
+    query: &ListQuery,
+) -> Result<Page<Value>> {
+    let page = read(call, target, serde_json::to_value(query)?).await?;
     serde_json::from_value(page).map_err(|error| {
         KeelError::internal("keel.error.export_page")
-            .param("function", func)
+            .param("function", call.params().func.as_str())
             .source(error)
     })
 }
@@ -235,6 +275,7 @@ struct Writer {
 
 async fn write_all<W: Write>(
     call: &Call<ExportParams>,
+    target: &Target,
     writer: &Writer,
     mut query: ListQuery,
     first: Page<Value>,
@@ -264,7 +305,7 @@ async fn write_all<W: Write>(
             break;
         }
         query.page += 1;
-        page = fetch(call, &call.params().func, &query).await?;
+        page = fetch(call, target, &query).await?;
     }
     finish(json, out)
 }

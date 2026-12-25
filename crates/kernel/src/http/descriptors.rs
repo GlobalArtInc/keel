@@ -332,13 +332,13 @@ pub(super) async fn one(
     Extension(principal): Extension<Principal>,
     headers: HeaderMap,
 ) -> Response {
+    let version = match state.meta_version(&live.registry, &principal).await {
+        Ok(version) => version,
+        Err(error) => return reply::error(error, &request_id),
+    };
     let projection = Projection::new(&live.registry, &principal);
     let function = match projection.describe(&name) {
         Ok(function) => function,
-        Err(error) => return reply::error(error, &request_id),
-    };
-    let version = match state.meta_version(&live.registry, &principal).await {
-        Ok(version) => version,
         Err(error) => return reply::error(error, &request_id),
     };
     if reply::matches_etag(&headers, &version) {

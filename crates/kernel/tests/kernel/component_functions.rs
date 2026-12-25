@@ -9,9 +9,9 @@ use serde_json::json;
 
 const EN: &str = r#"{ "yard": {
     "brand": "Yard",
-    "menu": { "sites": "Sites", "certificates": "Certificates", "ftp": "FTP accounts", "copy": "Copies", "db": "Databases", "mail": "Mail", "dns": "Zones" },
+    "menu": { "sites": "Sites", "certificates": "Certificates", "ftp": "FTP accounts", "copy": "Copies", "db": "Databases", "mail": "Mail", "dns": "Zones", "cron": "Schedules" },
     "component": {
-        "site": "Web server", "ftp": "FTP server", "copy": "Site copies", "db": "Database server", "mail": "Mail server", "dns": "Name server",
+        "site": "Web server", "ftp": "FTP server", "copy": "Site copies", "db": "Database server", "mail": "Mail server", "dns": "Name server", "cron": "Scheduler",
         "sites": "{count} sites", "sites_one": "1 site", "sites_zero": "no sites",
         "sites_kept": "{count} sites keep working, their certificates are renewed",
         "accounts": "{count} accounts", "accounts_zero": "no accounts",
@@ -48,6 +48,7 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
         ("db", "yard.db.list"),
         ("mail", "yard.mail.list"),
         ("dns", "yard.dns.list"),
+        ("cron", "yard.cron.list"),
     ]
     .into_iter()
     .enumerate()
@@ -106,6 +107,11 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
             .order(60)
             .facts(|_| async { Err(KeelError::unavailable("yard.error.silent")) }),
     )
+    .contribute(
+        part("cron")
+            .order(70)
+            .facts(|_| async { panic!("the crontab is broken") }),
+    )
     .i18n("en", EN)
     .i18n("ru", RU);
     Ok(())
@@ -163,7 +169,7 @@ async fn the_list_tells_what_each_component_hides_needs_and_holds_even_when_one_
     let started = Instant::now();
     let page = ask(&harness, "keel.component.list", json!({})).await;
     assert!(started.elapsed() < Duration::from_secs(10));
-    assert_eq!(page["total"], 6);
+    assert_eq!(page["total"], 7);
     assert_eq!(
         row(&page, "yard.site"),
         &json!({
@@ -183,6 +189,7 @@ async fn the_list_tells_what_each_component_hides_needs_and_holds_even_when_one_
         ("yard.db", "MariaDB is not installed, 2 servers"),
         ("yard.mail", "Unknown"),
         ("yard.dns", "Unknown"),
+        ("yard.cron", "Unknown"),
     ] {
         assert_eq!(row(&page, id)["facts"], facts, "{id}");
     }
@@ -280,17 +287,16 @@ async fn an_admin_turns_components_off_and_on_again_and_nobody_below_may() {
         "keel.component.off",
         "keel.component.preview",
     ] {
-        let reply = harness
-            .call(Who::Admin, func, json!({ "ids": ["yard.gone"] }))
-            .await;
-        let error = reply.error().expect("a refusal");
-        assert_eq!(error.code, ErrorCode::Validation, "{func}");
-        assert_eq!(error.fields[0].path, "ids", "{func}");
-        assert_eq!(
-            error.fields[0].key.as_deref(),
-            Some("keel.component.error.unknown"),
-            "{func}"
-        );
+        for (ids, key) in [
+            (json!(["yard.gone"]), "keel.component.error.unknown"),
+            (json!([]), "keel.schema.minItems"),
+        ] {
+            let reply = harness.call(Who::Admin, func, json!({ "ids": ids })).await;
+            let error = reply.error().expect("a refusal");
+            assert_eq!(error.code, ErrorCode::Validation, "{func}");
+            assert_eq!(error.fields[0].path, "ids", "{func}");
+            assert_eq!(error.fields[0].key.as_deref(), Some(key), "{func}");
+        }
     }
     harness.finish().await;
 }
