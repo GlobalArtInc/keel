@@ -96,6 +96,24 @@ class TurnOffStoryComponent {
   }
 }
 
+const STOPPING = {
+  title: 'Turn off FTP server',
+  banner:
+    'vsftpd stops now and stays stopped after a restart of the server. Accounts, passwords and files are kept.',
+  banner_status: 'warning',
+  items: [
+    '4 FTP accounts can no longer sign in',
+    'FTP accounts leaves the menu for everyone',
+    'Problems about it are no longer reported',
+  ],
+  option: {
+    param: 'keep',
+    label: 'Only hide it, keep vsftpd running',
+    hint: 'FTP accounts keep signing in',
+    content: { items: ['FTP accounts leaves the menu for everyone'] },
+  },
+};
+
 const meta: Meta = {
   title: 'Renderer/Action',
   decorators: [moduleMetadata({ imports: [DropStoryComponent, TurnOffStoryComponent] })],
@@ -143,5 +161,28 @@ export const ConfirmFromServer: Story = {
     await expect(dialog.querySelector('phx-banner')).toHaveTextContent(/2 sites keep working/);
     await expect(dialog.querySelectorAll('.item')).toHaveLength(PREVIEW.items.length);
     await expect(dialog.querySelector('.buttons button')).toHaveTextContent('Turn off');
+  },
+};
+
+export const ConfirmWithOption: Story = {
+  render: () => ({ template: '<keel-story-turn-off />' }),
+  decorators: [
+    withKeel({
+      calls: {
+        'keel.component.preview': okEnvelope(STOPPING),
+        'keel.component.off': okEnvelope({ ids: ['hosting.ftp'], changed: true }),
+      },
+      messages: { keel: { component: { action: { off: 'Turn off' } } } },
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    canvasElement.querySelector('button')?.click();
+    await waitFor(() => expect(document.querySelector('phx-confirm')).not.toBeNull());
+    const dialog = document.querySelector('phx-confirm') as HTMLElement;
+    await expect(dialog.querySelector('phx-banner')).toHaveTextContent(/vsftpd stops now/);
+    await expect(dialog.querySelector('phx-checkbox')).toHaveTextContent(/keep signing in/);
+    await userEvent.click(dialog.querySelector('phx-checkbox input') as HTMLInputElement);
+    await waitFor(() => expect(dialog.querySelector('phx-banner')).toBeNull());
+    await expect(dialog.querySelectorAll('.item')).toHaveLength(1);
   },
 };

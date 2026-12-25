@@ -114,6 +114,7 @@ export type Check =
   | 'path'
   | 'quoted'
   | 'caa';
+export type NoteTone = 'info' | 'warning';
 export type Control =
   | 'input'
   | 'password'
@@ -134,7 +135,6 @@ export type Control =
   | 'checkbox';
 export type Mode = 'read' | 'write';
 export type Idempotency = 'optional' | 'required';
-export type NoteTone = 'info' | 'warning';
 export type ScreenResult = 'redirect' | 'task' | 'download';
 export type Layout = 'tree' | 'master-detail';
 export type Envelope =
@@ -272,6 +272,7 @@ export interface Column {
   component?: string | null;
   beside?: boolean;
   text_from?: string | null;
+  nested_from?: string | null;
 }
 export interface Link {
   screen: string;
@@ -428,11 +429,25 @@ export interface Choices {
   data: Choice[];
   more: boolean;
 }
+export interface ConfirmContent {
+  banner?: string | null;
+  banner_status?: NoteTone | null;
+  text?: string | null;
+  items: string[];
+}
+export interface ConfirmOption {
+  param: string;
+  label: string;
+  hint?: string | null;
+  content: ConfirmContent;
+}
 export interface ConfirmPreview {
   title?: string | null;
   banner?: string | null;
+  banner_status?: NoteTone | null;
   text?: string | null;
   items: string[];
+  option?: ConfirmOption | null;
 }
 export interface Context {
   fields?: Record<string, unknown>;
