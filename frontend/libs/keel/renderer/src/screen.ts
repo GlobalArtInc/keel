@@ -419,7 +419,7 @@ export class KeelScreenComponent {
   private readonly heading = computed(() => {
     const state = this.state();
     const descriptor = 'descriptor' in state ? state.descriptor : null;
-    const title = descriptor?.ui?.title ?? null;
+    const title = descriptor?.ui?.title ?? ('view' in state ? state.view.title : undefined) ?? null;
     return title === null ? null : this.i18n.t(title);
   });
   protected readonly failedHeading = computed(() => {

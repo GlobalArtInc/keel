@@ -90,6 +90,7 @@ import {
   SECURITY_LINK_KEY,
   SECURITY_PASSKEYS_KEY,
   SECURITY_REMOVE_KEY,
+  SECURITY_REVOKE_NOTE_KEY,
   SECURITY_UNLINK_KEY,
   SECURITY_WAYS_KEY,
   answered,
@@ -609,7 +610,7 @@ export class KeelSecurityComponent {
     const label = this.i18n.t(action);
     const confirmed = await this.confirms.confirm({
       title: label,
-      text: this.i18n.t(CONFIRM_ONE_KEY, { action: label }),
+      text: `${this.i18n.t(CONFIRM_ONE_KEY, { action: label })} ${this.i18n.t(SECURITY_REVOKE_NOTE_KEY)}`,
       items: [item],
       confirmLabel: label,
       destructive: true,

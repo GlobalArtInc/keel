@@ -46,7 +46,12 @@ import {
   type KeelPasswordChangeComponent,
 } from '@globalart/keel/shell';
 import { KeelMockClient } from '@globalart/keel/testing';
-import { PhxModalService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import {
+  PhxModalService,
+  PhxTabsService,
+  PhxToastService,
+  providePhoenixIcons,
+} from '@globalart/phoenix-ui';
 import { of, type Observable } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
@@ -181,6 +186,8 @@ const MESSAGES: Messages = {
         add: 'Add',
         add_another: 'Add another',
         remove: 'Remove',
+        revoke_note:
+          'Sessions opened this way are closed and API tokens created from them stop working.',
         linked: 'Linked {date}',
         linked_label: '{label}, linked {date}',
         not_linked: 'Not linked',
@@ -679,6 +686,21 @@ describe('the security page of the shell', () => {
     expect(element.querySelector('keel-screen')?.getAttribute('data-phase')).toBe('view');
     expect(element.querySelector('keel-security')).not.toBeNull();
   });
+
+  it('the tab of the security page is titled Security, not by its function', async () => {
+    const client = new SecurityClient(bootWith(false), {});
+    TestBed.configureTestingModule({
+      providers: [...keelProviders(), { provide: KeelClient, useValue: client }],
+    });
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(`/f/${TOTP_ENROLL}`);
+    await settle(harness.fixture);
+    await settle(harness.fixture);
+    const tab = TestBed.inject(PhxTabsService)
+      .tabs()
+      .find((entry) => entry.id === `/f/${TOTP_ENROLL}`);
+    expect(tab?.label).toBe('Security');
+  });
 });
 
 describe('the ways to sign in of the login itself', () => {
@@ -930,6 +952,9 @@ describe('the ways to sign in of the login itself', () => {
 
     click(row(element, 'google').querySelector('button.unlink'));
     await settle(fixture);
+    expect(overlay().querySelector('phx-confirm')?.textContent).toContain(
+      'Sessions opened this way are closed and API tokens created from them stop working.',
+    );
     expect(client.callsOf(AUTH_IDENTITY_UNLINK)).toHaveLength(0);
     answerConfirm('Unlink');
     await settle(fixture);

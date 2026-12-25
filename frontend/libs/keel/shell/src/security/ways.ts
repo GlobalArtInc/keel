@@ -20,6 +20,7 @@ export const SECURITY_PASSKEY_ELSEWHERE_KEY = 'keel.shell.security.passkey_elsew
 export const SECURITY_ADD_KEY = 'keel.shell.security.add';
 export const SECURITY_ADD_ANOTHER_KEY = 'keel.shell.security.add_another';
 export const SECURITY_REMOVE_KEY = 'keel.shell.security.remove';
+export const SECURITY_REVOKE_NOTE_KEY = 'keel.shell.security.revoke_note';
 export const SECURITY_LINKED_KEY = 'keel.shell.security.linked';
 export const SECURITY_LINKED_LABEL_KEY = 'keel.shell.security.linked_label';
 export const SECURITY_NOT_LINKED_KEY = 'keel.shell.security.not_linked';

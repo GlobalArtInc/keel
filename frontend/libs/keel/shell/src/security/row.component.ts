@@ -42,7 +42,7 @@ let sequence = 0;
     }
     .about {
       flex: 1 1 0;
-      min-width: 0;
+      min-width: 140px;
       font: 400 14px/20px var(--phx-font-sans);
       color: var(--phx-ink-muted);
       overflow-wrap: anywhere;
@@ -61,11 +61,8 @@ let sequence = 0;
       .row {
         flex-wrap: wrap;
       }
-      .about {
-        flex-basis: calc(100% - 54px);
-      }
       .action {
-        margin-left: 54px;
+        margin-left: auto;
       }
     }
   `,

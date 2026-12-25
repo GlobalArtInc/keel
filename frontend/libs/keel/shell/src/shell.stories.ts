@@ -822,12 +822,17 @@ export const SecurityNarrow: Story = {
     for (const row of rows) {
       const about = row.querySelector('.about')?.getBoundingClientRect();
       const action = row.querySelector('.action')?.getBoundingClientRect();
+      const name = row.querySelector('.name')?.textContent?.trim();
       if (about === undefined || action === undefined) {
         throw new Error('a row without its text or its action');
       }
-      await expect(action.top).toBeGreaterThanOrEqual(about.bottom);
-      await expect(action.left).toBeCloseTo(about.left, 0);
-      await expect(action.right).toBeLessThanOrEqual(row.getBoundingClientRect().right);
+      const edge = row.getBoundingClientRect().right;
+      await expect(action.right).toBeLessThanOrEqual(edge);
+      await expect(about.right).toBeLessThanOrEqual(edge);
+      if (name === 'Password' || name === 'GitHub') {
+        await expect(action.left).toBeGreaterThanOrEqual(about.right - 1);
+      }
     }
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   },
 };

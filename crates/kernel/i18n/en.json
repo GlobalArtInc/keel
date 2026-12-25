@@ -609,6 +609,7 @@
         "recovery": "Recovery codes",
         "recovery_hint": "Store these codes now: they are shown only once",
         "remove": "Remove",
+        "revoke_note": "Sessions opened this way are closed and API tokens created from them stop working.",
         "secret": "Secret",
         "secret_hint": "Scan the code or enter the secret in your authenticator app, then confirm with a code",
         "title": "Security",
