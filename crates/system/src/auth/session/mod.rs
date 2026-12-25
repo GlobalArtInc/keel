@@ -26,6 +26,7 @@ pub const REASON_SU_REFUSED: &str = "su_refused";
 pub const REASON_REVOKED: &str = "revoked";
 pub const REASON_PASSWORD: &str = "password_changed";
 pub const REASON_SUSPENDED: &str = "account_suspended";
+pub const REASON_METHOD: &str = "method_off";
 pub const IDLE_MINUTES: i64 = 30;
 pub const ABSOLUTE_HOURS: i64 = 12;
 const TOKEN_LEN: usize = 32;
@@ -67,6 +68,7 @@ pub async fn open(
     now: DateTime<Utc>,
     lifetime: Lifetime,
     link: Option<Id>,
+    method: Option<&str>,
 ) -> Result<Secret> {
     let token = generate()?;
     session::ActiveModel {
@@ -85,6 +87,7 @@ pub async fn open(
         parent_id_hash: Set(None),
         su_id_hash: Set(None),
         link_principal_id: Set(link.map(|link| link.to_string())),
+        method: Set(method.map(str::to_owned)),
     }
     .insert(db)
     .await?;
@@ -116,6 +119,7 @@ pub async fn open_su(
         parent_id_hash: Set(Some(parent.id_hash.clone())),
         su_id_hash: Set(None),
         link_principal_id: Set(parent.link_principal_id.clone()),
+        method: Set(parent.method.clone()),
     }
     .insert(db)
     .await?;

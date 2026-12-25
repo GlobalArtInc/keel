@@ -119,7 +119,8 @@ async fn columns_naming(harness: &Harness, principal: Id) -> Vec<String> {
              WHERE c.contype = 'f' AND c.confrelid = 'keel_principal'::regclass \
              UNION SELECT c.table_name || '.' || c.column_name FROM information_schema.columns c \
              WHERE c.table_schema = current_schema() \
-             AND (c.column_name LIKE '%principal\\_id' OR c.column_name LIKE '%\\_by') ORDER BY 1",
+             AND (c.column_name LIKE '%principal\\_id' OR c.column_name LIKE '%\\_by' \
+             OR c.column_name LIKE '%signed\\_in\\_id') ORDER BY 1",
         )
         .await;
     let mut naming = Vec::new();
@@ -199,11 +200,13 @@ async fn deleting_a_login_empties_every_column_that_names_it_and_leaves_its_acco
             "x-delivery-v",
             "x-direct-v",
             "x-grant-v1",
+            "x-identity-v1",
             "x-key-issued-v",
             "x-key-linked",
             "x-key-v1",
             "x-mail-v1",
             "x-message-v",
+            "x-passkey-v1",
             "x-password-v1",
             "x-pref-v1",
             "x-recovery-v1",
@@ -224,6 +227,7 @@ async fn deleting_a_login_empties_every_column_that_names_it_and_leaves_its_acco
             "SELECT login FROM keel_principal WHERE account_id = '{va}' \
              UNION ALL SELECT state FROM keel_account WHERE id = '{va}' \
              UNION ALL SELECT coalesce(su_id_hash, 'no su') FROM auth_session WHERE id_hash = 'b-admin-session' \
+             UNION ALL SELECT new_level FROM auth_method WHERE new_account_id = '{va}' \
              UNION ALL SELECT principal_id FROM keel_idempotency WHERE key = 'once' \
              UNION ALL SELECT type || ' ' || data_json::text FROM keel_outbox WHERE subject_json->>'id' = '{v}' AND type <> 'keel.principal.created'"
         ))
@@ -234,6 +238,7 @@ async fn deleting_a_login_empties_every_column_that_names_it_and_leaves_its_acco
             VICTIM_SECOND.to_owned(),
             "active".to_owned(),
             "no su".to_owned(),
+            "user".to_owned(),
             bystander.id.to_string(),
             format!("keel.principal.deleted {{\"id\": \"{v}\"}}"),
         ]

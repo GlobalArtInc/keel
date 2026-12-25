@@ -692,7 +692,15 @@ function attribute ([06-host.md](06-host.md)).
   `on_delete` of principals takes the password rows of all of them `FOR UPDATE` first as well,
   ordered by id, and the kernel locks no row of `keel_principal` before it: a sign-in in flight
   either commits first, and the session it opened is deleted, or finds no password row and is
-  refused. A principal of an account out of
+  refused. New code takes the rows of `auth` in one order: `auth_password` → `auth_method` →
+  `auth_identity`, `auth_passkey` → `auth_login_challenge` → `auth_session` → `auth_token` → the
+  chain of accounts. Two older paths differ within it: the retirement of a link's credentials takes
+  tokens before sessions, and the two `on_delete` handlers take challenges after both. A token keeps
+  the method its session was opened with and, in `signed_in_id`, the login that signed in, which
+  under `su` is not the one the token acts for; one minted by a token repeats both. The session or
+  the token it is minted from is held `FOR SHARE` until it is written, and one revoked meanwhile
+  answers `401`, so what ends a method also ends the tokens being minted through it.
+  A principal of an account out of
   service, itself or an ancestor `suspended` or `deleting`, signs in by no path and its sessions and
   tokens are refused on every request ([03-access.md](03-access.md)). A principal
   at or above `owner` is never mailed a link and `confirm` refuses one, so a mailbox is never

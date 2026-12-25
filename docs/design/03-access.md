@@ -719,8 +719,12 @@ account in `deleting`, which `doctor` reports; calling delete again runs a new j
 `auth`, `settings`, `notify`, `webhooks` and `svc` of `keel-system` contribute an `on_delete`: `auth`
 removes the tokens, sessions (with the sessions that hang from them by `parent_id_hash`; a session
 that merely pointed at a removed one by `su_id_hash` stays and loses the pointer), login keys and
-challenges, mail tokens, recovery codes, second factors, passwords, addresses and grants of the
-account's principals and of the account; `settings` its values and the principals' preferences;
+challenges, mail tokens, recovery codes, second factors, passwords, passkeys, identities of outside
+sign-in services, addresses and grants of the account's principals and of the account; a token that
+one of them minted under `su` for a principal of another account stays and loses `signed_in_id`,
+the login that signed in, and a sign-in method that created logins in the account no longer creates
+any (`auth_method.create_login`, `new_account_id` and `new_level`, with a new `revision`);
+`settings` its values and the principals' preferences;
 `notify` its messages, problems and pending direct mails through `drop_account` and one more
 statement; `webhooks` its subscriptions and deliveries through `drop_account`. The `plugins`
 module, which only a build with the `plugins` feature carries, contributes none yet, so deleting an
@@ -806,7 +810,8 @@ the rows themselves, each only while it still holds the level, the role and the 
 checked: a login changed meanwhile answers `409 keel.principal.error.changed` with `login`, one gone
 `404`, and one another table still references, by a token minted meanwhile for example, `409
 keel.principal.error.rows_remain` with `login` and `detail`. Tasks, the audit log and the columns
-naming who made a change keep the id as history. No answer about a credential is cached, so sessions
+naming who made a change keep the id as history; a token the login minted under `su` for another
+stays without its `signed_in_id`. No answer about a credential is cached, so sessions
 and tokens of a deleted login are refused on the next request and its event streams close at the
 next keep-alive, as after a revocation.
 

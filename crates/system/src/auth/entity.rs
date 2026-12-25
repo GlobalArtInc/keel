@@ -17,6 +17,90 @@ pub mod password {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+#[allow(dead_code)]
+pub mod method {
+    use keel_sdk::sea_orm;
+    use keel_sdk::sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "auth_method")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: String,
+        pub kind: String,
+        pub name: Option<String>,
+        pub enabled: bool,
+        pub revision: i64,
+        pub issuer: Option<String>,
+        pub tenant: Option<String>,
+        pub client_id: Option<String>,
+        pub secret: Option<String>,
+        pub team_id: Option<String>,
+        pub key_id: Option<String>,
+        pub group_name: Option<String>,
+        pub create_login: bool,
+        pub new_account_id: Option<String>,
+        pub new_level: Option<String>,
+        pub trust_factor: bool,
+        pub created_at: DateTimeUtc,
+        pub updated_at: DateTimeUtc,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+pub mod identity {
+    use keel_sdk::sea_orm;
+    use keel_sdk::sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "auth_identity")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: String,
+        pub method_id: String,
+        pub principal_id: String,
+        pub issuer: String,
+        pub subject: String,
+        pub label: Option<String>,
+        pub created_at: DateTimeUtc,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+pub mod passkey {
+    use keel_sdk::sea_orm;
+    use keel_sdk::sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "auth_passkey")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: String,
+        pub principal_id: String,
+        pub credential_id: String,
+        pub algorithm: String,
+        pub public_key: String,
+        pub sign_count: i64,
+        pub backup_eligible: bool,
+        pub rp_id: String,
+        pub name: String,
+        pub created_at: DateTimeUtc,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
 pub mod session {
     use keel_sdk::Owned;
     use keel_sdk::sea_orm;
@@ -41,6 +125,7 @@ pub mod session {
         pub parent_id_hash: Option<String>,
         pub su_id_hash: Option<String>,
         pub link_principal_id: Option<String>,
+        pub method: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -156,6 +241,10 @@ pub mod token {
         pub revoked_at: Option<DateTimeUtc>,
         #[serde(skip)]
         pub link_principal_id: Option<String>,
+        #[serde(skip)]
+        pub method: Option<String>,
+        #[serde(skip)]
+        pub signed_in_id: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -225,6 +314,7 @@ pub mod login_challenge {
         pub expires_at: DateTimeUtc,
         pub used_at: Option<DateTimeUtc>,
         pub created_at: DateTimeUtc,
+        pub method: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

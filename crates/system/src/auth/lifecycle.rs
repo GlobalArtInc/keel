@@ -5,8 +5,10 @@ use super::session;
 
 struct Credentials {
     hold: &'static str,
+    links: [&'static str; 2],
     unpoint: &'static str,
     remove: [&'static str; 10],
+    unsign: &'static str,
 }
 
 macro_rules! doomed {
@@ -36,6 +38,10 @@ macro_rules! credentials {
                 $held,
                 " ORDER BY principal_id FOR UPDATE"
             ),
+            links: [
+                concat!("DELETE FROM auth_identity WHERE principal_id", $held),
+                concat!("DELETE FROM auth_passkey WHERE principal_id", $held),
+            ],
             unpoint: concat!(
                 doomed!($account, $held),
                 "UPDATE auth_session SET su_id_hash = NULL",
@@ -79,6 +85,10 @@ macro_rules! credentials {
                     $held
                 ),
             ],
+            unsign: concat!(
+                "UPDATE auth_token SET signed_in_id = NULL WHERE signed_in_id",
+                $held
+            ),
         }
     };
 }
@@ -88,6 +98,12 @@ const OF_ACCOUNT: Credentials = credentials!(
     " IN (SELECT id FROM keel_principal WHERE account_id = $1)"
 );
 const OF_PRINCIPALS: Credentials = credentials!("", " = ANY($1)");
+
+const RELEASE_METHODS: &str = concat!(
+    "UPDATE auth_method SET create_login = false, new_account_id = NULL, new_level = NULL,",
+    " revision = nextval('auth_method_revision_seq'), updated_at = $2",
+    " WHERE id IN (SELECT id FROM auth_method WHERE new_account_id = $1 ORDER BY id FOR UPDATE)"
+);
 
 macro_rules! subtree {
     () => {
@@ -133,7 +149,14 @@ pub(super) async fn close_sessions(call: Call<Id>) -> Result<()> {
 
 pub(super) async fn forget(call: Call<Id>) -> Result<()> {
     let account = call.params().to_string();
-    let removed = remove(call.tx()?, &OF_ACCOUNT, account.as_str().into()).await?;
+    let now = call.require::<dyn Clock>()?.now();
+    let release = Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        RELEASE_METHODS,
+        [account.as_str().into(), now.into()],
+    );
+    let of = account.as_str().into();
+    let removed = remove(call.tx()?, &OF_ACCOUNT, of, Some(release)).await?;
     if let Some(task) = call.task() {
         task.log(&format!(
             "removed {removed} credential row(s) of account {account}"
@@ -146,18 +169,30 @@ pub(super) async fn forget(call: Call<Id>) -> Result<()> {
 pub(super) async fn forget_principals(call: Call<Vec<Id>>) -> Result<()> {
     let leaving: Vec<String> = call.params().iter().map(Id::to_string).collect();
     let principals = leaving.len();
-    let removed = remove(call.tx()?, &OF_PRINCIPALS, leaving.into()).await?;
+    let removed = remove(call.tx()?, &OF_PRINCIPALS, leaving.into(), None).await?;
     tracing::debug!(principals, removed, "removed the credentials of principals");
     Ok(())
 }
 
-async fn remove(tx: &Db, credentials: &Credentials, of: DbValue) -> Result<u64> {
+async fn remove(
+    tx: &Db,
+    credentials: &Credentials,
+    of: DbValue,
+    release: Option<Statement>,
+) -> Result<u64> {
     run(tx, credentials.hold, &of).await?;
-    run(tx, credentials.unpoint, &of).await?;
+    if let Some(release) = release {
+        tx.execute(release).await?;
+    }
     let mut removed = 0;
+    for sql in credentials.links {
+        removed += run(tx, sql, &of).await?;
+    }
+    run(tx, credentials.unpoint, &of).await?;
     for sql in credentials.remove {
         removed += run(tx, sql, &of).await?;
     }
+    run(tx, credentials.unsign, &of).await?;
     Ok(removed)
 }
 

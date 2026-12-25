@@ -261,7 +261,7 @@ pub fn redeem() -> FunctionDef {
             }
             let principal = login_principal(&call, principal_id(&row)?, key_refused).await?;
             let link = parsed(row.link_principal_id.as_deref());
-            let principal = open_session(&call, principal, client, now, link).await?;
+            let principal = open_session(&call, principal, client, now, link, None).await?;
             Ok(Redeemed {
                 redirect: row.redirect,
                 principal,

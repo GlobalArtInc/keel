@@ -1,6 +1,7 @@
 pub mod api;
 
 mod address;
+mod admission;
 mod authenticator;
 mod entity;
 mod functions;
@@ -16,6 +17,8 @@ mod reach;
 mod reset;
 mod retire;
 mod session;
+#[allow(dead_code)]
+mod sever;
 mod standing;
 mod su;
 mod token;

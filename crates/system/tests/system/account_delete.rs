@@ -10,6 +10,7 @@ pub(super) async fn seed(harness: &Harness, victim: &Principal, bystander: &Prin
     let (v, va) = (victim.id, victim.account_id);
     let (b, ba) = (bystander.id, bystander.account_id);
     let v2 = Id::generate();
+    let [method, other] = [(); 2].map(|()| Id::generate().to_string().to_lowercase());
     harness
         .db()
         .execute_unprepared(&format!(
@@ -17,6 +18,18 @@ pub(super) async fn seed(harness: &Harness, victim: &Principal, bystander: &Prin
              VALUES ('{v2}', '{va}', '{VICTIM_SECOND}', 'user', now(), now());
              INSERT INTO auth_password (principal_id, hash, updated_at) VALUES \
              ('{v}', 'x-password-v1', now()), ('{v2}', 'x-password-v2', now()), ('{b}', 'b-password', now());
+             INSERT INTO auth_method (id, kind, name, enabled, group_name, create_login, new_account_id, \
+             new_level, created_at, updated_at) \
+             VALUES ('{method}', 'oidc', 'x-method', true, 'staff', true, '{va}', 'user', now(), now()), \
+             ('{other}', 'oidc', 'b-method', true, 'staff', true, '{ba}', 'user', now(), now());
+             INSERT INTO auth_identity (id, method_id, principal_id, issuer, subject, created_at) VALUES \
+             ('x-identity-v1', '{method}', '{v}', 'i', 'v1', now()), \
+             ('x-identity-v2', '{method}', '{v2}', 'i', 'v2', now()), \
+             ('b-identity', '{method}', '{b}', 'i', 'b', now());
+             INSERT INTO auth_passkey (id, principal_id, credential_id, algorithm, public_key, sign_count, \
+             backup_eligible, rp_id, name, created_at) VALUES \
+             ('x-passkey-v1', '{v}', 'v1', 'ES256', 'k', 0, false, 'h', 'n', now()), \
+             ('b-passkey', '{b}', 'b', 'ES256', 'k', 0, false, 'h', 'n', now());
              INSERT INTO auth_totp (principal_id, secret, created_at) VALUES \
              ('{v}', 'x-totp-v1', now()), ('{v2}', 'x-totp-v2', now()), ('{b}', 'b-totp', now());
              INSERT INTO auth_recovery_code (id, principal_id, code_hash) VALUES \
@@ -37,6 +50,9 @@ pub(super) async fn seed(harness: &Harness, victim: &Principal, bystander: &Prin
              ('x-token-linked', 'x-token-hash-linked', '{b}', '{ba}', '{v2}', 't', 'user', '\"full\"', '[]', now()), \
              ('x-token-in-account', 'x-token-hash-in-account', '{b}', '{va}', NULL, 't', 'user', '\"full\"', '[]', now()), \
              ('b-token', 'b-token-hash', '{b}', '{ba}', NULL, 't', 'user', '\"full\"', '[]', now());
+             INSERT INTO auth_token (id, token_hash, principal_id, account_id, signed_in_id, name, \
+             level, scope, ip_allow, created_at) VALUES \
+             ('b-token-under-su', 'b-token-hash-under-su', '{b}', '{ba}', '{v}', 't', 'user', '\"full\"', '[]', now());
              INSERT INTO auth_login_key (key_hash, principal_id, issued_by, link_principal_id, redirect, \
              expires_at, created_at) VALUES \
              ('x-key-v1', '{v}', '{b}', NULL, '/', now(), now()), \
@@ -109,6 +125,8 @@ pub(super) const MARKED: &str = "SELECT id FROM auth_token WHERE id LIKE '%-toke
     UNION ALL SELECT id FROM auth_recovery_code WHERE id LIKE '%-recovery%' \
     UNION ALL SELECT secret FROM auth_totp WHERE secret LIKE '%-totp%' \
     UNION ALL SELECT hash FROM auth_password WHERE hash LIKE '%-password%' \
+    UNION ALL SELECT id FROM auth_identity WHERE id LIKE '%-identity%' \
+    UNION ALL SELECT id FROM auth_passkey WHERE id LIKE '%-passkey%' \
     UNION ALL SELECT value FROM auth_principal_address WHERE value LIKE '%-address%' \
     UNION ALL SELECT key FROM settings_value WHERE key LIKE '%-value%' \
     UNION ALL SELECT key FROM settings_pref WHERE key LIKE '%-pref%' \
@@ -118,6 +136,9 @@ pub(super) const MARKED: &str = "SELECT id FROM auth_token WHERE id LIKE '%-toke
     UNION ALL SELECT id FROM webhook_subscription WHERE id LIKE '%-subscription%' \
     UNION ALL SELECT id FROM webhook_delivery WHERE id LIKE '%-delivery%' \
     ORDER BY 1";
+
+const METHODS: &str = "SELECT concat_ws(' ', name, group_name, create_login, new_account_id, new_level, \
+    'at', revision) FROM auth_method WHERE name LIKE '%-method' ORDER BY name";
 
 #[tokio::test]
 async fn deleting_an_account_removes_every_row_of_its_principals_and_leaves_the_others() {
@@ -134,7 +155,8 @@ async fn deleting_an_account_removes_every_row_of_its_principals_and_leaves_the_
     let bystander = harness.principal(Who::A2).clone();
     seed(&harness, &victim, &bystander).await;
     let seeded = harness.database().rows(MARKED).await;
-    assert_eq!(seeded.len(), 58, "{seeded:?}");
+    assert_eq!(seeded.len(), 64, "{seeded:?}");
+    let methods = harness.database().rows(METHODS).await;
 
     let deletion = harness
         .call(
@@ -168,9 +190,11 @@ async fn deleting_an_account_removes_every_row_of_its_principals_and_leaves_the_
             "b-delivery",
             "b-direct",
             "b-grant",
+            "b-identity",
             "b-key",
             "b-mail",
             "b-message",
+            "b-passkey",
             "b-password",
             "b-pref",
             "b-problem",
@@ -179,6 +203,7 @@ async fn deleting_an_account_removes_every_row_of_its_principals_and_leaves_the_
             "b-session-child",
             "b-subscription",
             "b-token",
+            "b-token-under-su",
             "b-totp",
             "b-value",
         ]
@@ -194,6 +219,13 @@ async fn deleting_an_account_removes_every_row_of_its_principals_and_leaves_the_
         pointers,
         ["b-admin-session null", "b-session b-session-child"]
     );
+    let released = harness.database().rows(METHODS).await;
+    assert_eq!(released[0], methods[0]);
+    let (setting, revision) = released[1].split_once(" at ").expect("a revision");
+    assert_eq!(setting, "x-method staff f");
+    assert!(!methods[1].ends_with(&format!(" at {revision}")));
+    let signed_in = "SELECT signed_in_id FROM auth_token WHERE signed_in_id IS NOT NULL";
+    assert!(harness.database().rows(signed_in).await.is_empty());
     let left = harness
         .database()
         .rows(&format!(

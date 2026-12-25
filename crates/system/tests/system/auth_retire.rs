@@ -32,7 +32,14 @@ async fn seed(harness: &Harness, retired: &Principal, bystander: &Principal) {
              ('challenge-b', '{b}', now() + interval '5 minutes', now());
              INSERT INTO auth_mail_token (token_hash, purpose, principal_id, expires_at, created_at) \
              VALUES ('mail-r', 'reset', '{r}', now() + interval '1 hour', now()), \
-             ('mail-b', 'reset', '{b}', now() + interval '1 hour', now());"
+             ('mail-b', 'reset', '{b}', now() + interval '1 hour', now());
+             INSERT INTO auth_identity (id, method_id, principal_id, issuer, subject, created_at) VALUES \
+             ('identity-r', 'password', '{r}', 'i', 'r', now()), \
+             ('identity-b', 'password', '{b}', 'i', 'b', now());
+             INSERT INTO auth_passkey (id, principal_id, credential_id, algorithm, public_key, sign_count, \
+             backup_eligible, rp_id, name, created_at) VALUES \
+             ('passkey-r', '{r}', 'r', 'ES256', 'k', 0, false, 'h', 'n', now()), \
+             ('passkey-b', '{b}', 'b', 'ES256', 'k', 0, false, 'h', 'n', now());"
         ))
         .await
         .unwrap();
@@ -59,6 +66,7 @@ async fn retiring_a_principal_ends_every_credential_it_holds_or_issued_and_no_ot
              UNION ALL SELECT 'key ' || key_hash || ' ' || (used_at IS NOT NULL)::text FROM auth_login_key WHERE key_hash LIKE 'key-%' \
              UNION ALL SELECT 'challenge ' || challenge_hash || ' ' || (used_at IS NOT NULL)::text FROM auth_login_challenge WHERE challenge_hash LIKE 'challenge-%' \
              UNION ALL SELECT 'mail ' || token_hash || ' ' || (used_at IS NOT NULL)::text FROM auth_mail_token WHERE token_hash LIKE 'mail-%' \
+             UNION ALL SELECT id FROM auth_identity UNION ALL SELECT id FROM auth_passkey \
              ORDER BY 1",
         )
         .await;
@@ -67,11 +75,13 @@ async fn retiring_a_principal_ends_every_credential_it_holds_or_issued_and_no_ot
         [
             "challenge challenge-b false",
             "challenge challenge-r true",
+            "identity-b",
             "key key-b false",
             "key key-by-r true",
             "key key-r true",
             "mail mail-b false",
             "mail mail-r true",
+            "passkey-b",
             "password hash-b",
             "session session-b open",
             "session session-r revoked",

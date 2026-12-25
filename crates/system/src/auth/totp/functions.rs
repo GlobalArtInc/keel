@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
 use keel_sdk::prelude::*;
-use keel_sdk::system::SecretCipher;
+use keel_sdk::system::{CallExt, SecretCipher};
 
-use super::super::functions::{
-    LoggedIn, Nothing, below_caller, http_client, login_principal, open_session,
-};
+use super::super::admission::{self, PASSWORD};
+use super::super::functions::{LoggedIn, Nothing, below_caller, http_client, login_principal};
 use super::super::limits::Lockout;
 use super::challenge::{self, Attempts};
 use super::{
@@ -189,6 +188,7 @@ pub fn verify(attempts: Arc<Attempts>, lockout: Arc<Lockout>) -> FunctionDef {
                     .ok_or_else(challenge_refused)?;
                 let principal_id = challenge::principal_id(&pending)?;
                 let principal = login_principal(&call, principal_id, challenge_refused).await?;
+                call.signs_in(&principal.login);
                 let lockout_policy = lockout
                     .check(&call, &principal.login, client.ip, now)
                     .await?;
@@ -208,9 +208,8 @@ pub fn verify(attempts: Arc<Attempts>, lockout: Arc<Lockout>) -> FunctionDef {
                 if !challenge::consume(tx, &challenge_hash, now).await? {
                     return Err(challenge_refused());
                 }
-                let principal = open_session(&call, principal, client, now, None).await?;
-                lockout.succeeded(&principal.login, client.ip);
-                Ok(LoggedIn::authenticated(principal))
+                let method = pending.method.as_deref().unwrap_or(PASSWORD);
+                admission::complete(&call, &lockout, principal, method).await
             }
         })
 }

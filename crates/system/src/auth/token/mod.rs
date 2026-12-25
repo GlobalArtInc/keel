@@ -27,6 +27,8 @@ pub struct Issue<'a> {
     pub ip_allow: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
     pub link: Option<Id>,
+    pub method: Option<String>,
+    pub signed_in: Option<String>,
 }
 
 pub fn generate() -> Result<Secret> {
@@ -74,6 +76,8 @@ pub async fn issue(db: &Db, issue: Issue<'_>, now: DateTime<Utc>) -> Result<(Id,
         created_at: Set(now),
         revoked_at: Set(None),
         link_principal_id: Set(issue.link.map(|link| link.to_string())),
+        method: Set(issue.method),
+        signed_in_id: Set(issue.signed_in),
     }
     .insert(db)
     .await?;

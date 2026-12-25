@@ -5,6 +5,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::system::{CallExt, Client, PermissionCatalogue, PrincipalSource, SessionChange};
 use keel_sdk::types::{ErrorCode, MetaPrincipal, Via};
 
+use super::admission::{self, Entry, Factor, PASSWORD};
 use super::api::{LOCAL_METHOD, LoginMethod};
 use super::limits::Lockout;
 use super::mail::{self, Purpose};
@@ -229,19 +230,21 @@ pub fn login(state: Arc<State>, lockout: Arc<Lockout>) -> FunctionDef {
                         return Err(error);
                     }
                 };
-                let principal = login_principal(&call, id, credentials).await?;
-                if totp::confirmed(call.db(), principal.id).await?.is_some() {
-                    let challenge =
-                        totp::challenge::create(call.tx()?, principal.id, client, now).await?;
-                    return Ok(LoggedIn {
-                        state: LoginState::Totp,
-                        principal: None,
-                        challenge: Some(challenge.into_inner()),
-                    });
+                let method = match verifier.id() {
+                    LOCAL_METHOD => PASSWORD,
+                    other => other,
+                };
+                let entry = Entry {
+                    principal: id,
+                    method,
+                    factor: Factor::Ask,
+                    refused: credentials,
+                };
+                let entered = admission::admit(&call, &lockout, entry).await?;
+                if entered.state == LoginState::Authenticated {
+                    lockout.succeeded(&params.login, client.ip);
                 }
-                let principal = open_session(&call, principal, client, now, None).await?;
-                lockout.succeeded(&params.login, client.ip);
-                Ok(LoggedIn::authenticated(principal))
+                Ok(entered)
             }
         })
 }
@@ -281,6 +284,7 @@ pub(super) async fn open_session<P>(
     client: &Client,
     now: DateTime<Utc>,
     link: Option<Id>,
+    method: Option<&str>,
 ) -> Result<MetaPrincipal> {
     let tx = call.tx()?;
     standing::admit(tx, principal.id).await?;
@@ -288,7 +292,7 @@ pub(super) async fn open_session<P>(
     if let Some(previous) = &client.session {
         session::revoke(tx, previous, now, session::REASON_REPLACED).await?;
     }
-    let token = session::open(tx, &principal, client, now, lifetime, link).await?;
+    let token = session::open(tx, &principal, client, now, lifetime, link, method).await?;
     call.session(SessionChange::Set(token));
     Ok(MetaPrincipal {
         id: principal.id,
