@@ -357,6 +357,24 @@ fn a_terminal_of_an_old_interface_is_resized_after_the_start() {
 }
 
 #[test]
+fn a_failed_resize_does_not_hide_what_the_terminal_says() {
+    let fake = Fake::new(vec![
+        sized("200 OK", &json!("OK")),
+        version("Engine", "20.10.24", "1.41"),
+        raw("HTTP/1.1 101 UPGRADED\r\n\r\nno such shell"),
+        raw("HTTP/1.1 500 Internal Server Error\r\n\r\nnot started"),
+    ]);
+    let engine = Engine::connect(&fake.socket, QUICK).expect("an engine");
+    let mut terminal = engine
+        .exec(QUICK)
+        .start("session", SIZE)
+        .expect("a terminal");
+    let mut said = String::new();
+    terminal.read_to_string(&mut said).expect("the reason");
+    assert_eq!(said, "no such shell");
+}
+
+#[test]
 fn a_terminal_carries_bytes_both_ways_after_the_upgrade() {
     for head in [
         "HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n$ ",
@@ -473,6 +491,58 @@ fn a_log_of_a_terminal_has_no_frames_and_a_long_line_comes_in_pieces() {
         format!("x{long}")
     );
     assert_eq!(lines[2], line(LogStream::Stdout, "next"));
+}
+
+#[test]
+fn the_time_is_only_at_the_start_of_a_line_that_comes_in_records() {
+    const FIRST: &str = "2026-12-25T18:25:05.116066785Z ";
+    const LATER: &str = "2026-12-25T19:25:06.12+01:00 ";
+    let part = |letter: &str| letter.repeat(16 * 1024);
+    let own = "2020-01-01T00:00:00Z own";
+    let framed = [
+        frame(1, format!("{FIRST}{}", part("a")).as_bytes()),
+        frame(2, format!("{FIRST}err\n").as_bytes()),
+        frame(1, format!("{LATER}{}", part("b")).as_bytes()),
+        frame(1, format!("{LATER}{own}\n").as_bytes()),
+        frame(1, format!("{LATER}\n").as_bytes()),
+    ]
+    .concat();
+    let unframed = format!(
+        "{FIRST}{}{LATER}{}{LATER}{own}\r\n{LATER}\r\n",
+        part("a"),
+        part("b")
+    );
+    let head = b"HTTP/1.1 200 OK\r\n\r\n".to_vec();
+    let query = LogQuery {
+        timestamps: true,
+        ..LogQuery::default()
+    };
+    for (tty, podman, stream) in [
+        (false, false, framed.as_slice()),
+        (true, true, &framed),
+        (true, false, unframed.as_bytes()),
+    ] {
+        for size in [1021, stream.len()] {
+            let mut pieces = vec![head.clone()];
+            pieces.extend(stream.chunks(size).map(<[u8]>::to_vec));
+            let replies = vec![container(tty), Reply::Pieces(pieces)];
+            let (fake, engine) = if podman {
+                Fake::podman(replies)
+            } else {
+                Fake::docker(replies)
+            };
+            let mut logs = engine.containers(QUICK).logs(ID, &query).expect("the log");
+            fake.request();
+            assert_eq!(fake.request().starts_with("GET /v5.0.0/libpod/"), podman);
+            let mut lines = lines(&mut logs).expect("the lines");
+            lines.retain(|line| line.stream == LogStream::Stdout);
+            let last = lines.pop().expect("the last line");
+            assert_eq!(last, line(LogStream::Stdout, LATER));
+            assert!(lines.iter().skip(1).all(|line| line.continued));
+            let whole: String = lines.iter().map(|line| line.text.as_str()).collect();
+            assert!(whole == format!("{FIRST}{}{}{own}", part("a"), part("b")));
+        }
+    }
 }
 
 #[test]
