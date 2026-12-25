@@ -57,22 +57,22 @@ every first-party product, with the one shell build embedded:
 - Translation bundles are exported from OwnLate at build time and baked into the binary; the
   customer's server is assumed to be offline with respect to the translation service.
 - The M2 acceptance criterion caps the binary with the embedded frontend at 40 MB
-  ([../plan.md](../plan.md)); the Build workflow prints the size of the musl release build with
-  the `demo` bundle and fails at 40,000,000 bytes. The M2 closing build measures 19.8 MB,
-  19,822,864 bytes, as a stripped `x86_64-unknown-linux-musl` release with thin LTO
+  ([../plan.md](../plan.md)); the Build workflow prints the size of the musl release build with the
+  `demo` bundle and fails at 40,000,000 bytes. The M2 closing build measures 19.8 MB, 19,822,864
+  bytes, as a stripped `x86_64-unknown-linux-musl` release with thin LTO
   ([11-decisions.md](11-decisions.md)). M5 set the cap for the release binary carrying `dns` and
   `panel` at its start, 42,000,000 bytes; the secondary DNS servers raised it to 45,000,000, and
-  0.7.0 to the 48,000,000 bytes `hack/size-cap` holds: its candidates grew by about 0.3 MB each,
-  from 42,757,392 bytes at rc.5 to 45,150,928 at rc.8, with databases on servers of their own, the
-  home page and the workspace tabs and without a new dependency; sign-in through outside services
-  and passkeys added no crate either, and `keel-system` is compiled for size (`opt-level = "s"`) as
-  the crates of the products are. `hack/check-size.sh` measures
-  the stripped musl binary against it with `wc -c`, in the Build workflow after
-  `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a cap given as an
-  argument and a cap file without a number, and in the release workflow in place of its 40 MB
-  limit. The last size measured before the cap, at the start of M5, was 33,777,536 bytes; the
-  secondary DNS servers brought it from 41,774,352 to 43,187,472 bytes, code of `dns-zones` and of
-  the generics it uses rather than a new dependency.
+  0.7.0 to 48,000,000: its candidates grew by about 0.3 MB each, from 42,757,392 bytes at rc.5 to
+  45,150,928 at rc.8, with databases on servers of their own, the home page and the workspace tabs
+  and without a new dependency; sign-in through outside services and passkeys added no crate either,
+  and `keel-system` is compiled for size (`opt-level = "s"`) as the crates of the products are.
+  0.8.0 raised it to the 60,000,000 bytes `hack/size-cap` holds, room for the products that follow.
+  `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build
+  workflow after `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a
+  cap given as an argument and a cap file without a number, and in the release workflow in place of
+  its 40 MB limit. The last size measured before the cap, at the start of M5, was 33,777,536 bytes;
+  the secondary DNS servers brought it from 41,774,352 to 43,187,472 bytes, code of `dns-zones` and
+  of the generics it uses rather than a new dependency.
 
 The binary exposes the following subcommands:
 
@@ -316,8 +316,9 @@ M0 acceptance criterion.
 
 A product that drives daemons of its own is prepared by the installer between the policy and the
 units: for `panel` the step `prepare_products` answers the mailer question of postfix, installs
-`nginx`, `php-fpm`, `mariadb-server`, `mariadb-client`, `postfix`, `dovecot-core`,
-`dovecot-imapd`, `dovecot-lmtpd`, `vsftpd` and `libpam-pwdfile` in one `apt-get install`,
+`nginx`, `php-fpm` with the modules `curl`, `gd`, `intl`, `mbstring`, `mysql`, `xml` and `zip`,
+`mariadb-server`, `mariadb-client`, `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd`,
+`vsftpd` and `libpam-pwdfile` in one `apt-get install`,
 creates the roots of the policy's `panel` section (`/var/www` and `/var/lib/keel-panel-acme`
 root's with `0755`, `/var/lib/keel-panel-dumps` and `/var/lib/keel-panel-backups` root's with
 `0711`, `/etc/ssl/keel` root's with `0700`, `/var/lib/keel-panel-transfer` keel's with `0700`, the
@@ -600,6 +601,10 @@ under `deploy/`, writes the `.sha256`, signs the manifest of the version and the
 `expires_at` through `keel-release sign`, verifies both against the compiled keys (the head with
 `verify --head`) and uploads the archive, its digest, the version's manifest and the head in that
 order, then `install.sh` to the channel root. A
+request that a network error breaks off or that is answered 429, 502, 503 or 504 is made up to
+four times, and before an upload is repeated the path is read: the same bytes there count as
+uploaded, and other bytes at a path under `versions/` stop the publication unless `--replace` is
+given. A
 version with a pre-release suffix lands on `beta`, any other on `stable`; the release notes are
 the tag's annotation; a version the channel already carries is refused without `--replace`, and a
 head never moves backwards. `contract` and `min_upgrade_from` of the next release live in

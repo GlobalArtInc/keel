@@ -16,6 +16,7 @@ import type { BootMenuItem } from '@globalart/keel/meta';
 import {
   SCREEN_PATH,
   TAB_PARAM,
+  titleKeyOf,
   type KeelWorkspaceHost,
   type WorkspaceListState,
 } from '@globalart/keel/renderer';
@@ -355,15 +356,14 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       return;
     }
     void this.descriptors.get(func).then(
-      (descriptor) => {
-        const title = descriptor.ui?.title ?? null;
-        this.nameTabs(func, title === null ? null : this.i18n.t(title));
-      },
+      (descriptor) => this.nameTabs(func, descriptor.ui?.title ?? null),
       () => this.nameTabs(func, null),
     );
   }
 
-  private nameTabs(func: string, title: string | null): void {
+  private nameTabs(func: string, own: string | null): void {
+    const key = titleKeyOf(this.boot.menu(), func, own);
+    const title = key === null ? null : this.i18n.t(key);
     for (const tab of this.tabs.tabs()) {
       const data = dataOf(tab);
       if (data === null || data.func !== func || !isUnnamed(tab.label, data)) {
@@ -608,7 +608,9 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       data.func !== null && isUnnamed(label, data) ? [data.func] : [],
     );
     for (const func of new Set(unnamed)) {
-      if (!this.boot.views().includes(func)) {
+      if (this.boot.views().includes(func)) {
+        this.nameTabs(func, null);
+      } else {
         this.askTitle(func);
       }
     }
