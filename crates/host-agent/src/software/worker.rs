@@ -15,8 +15,8 @@ use super::{
 use crate::policy::{Policy, tool};
 use crate::process::{self, Stream};
 use crate::protocol::{
-    ERROR_BUSY, ERROR_CONFLICT, ERROR_EXEC_FAILED, ERROR_NO_SPACE, ERROR_NOT_FOUND, ERROR_TIMEOUT,
-    ERROR_VALIDATE_FAILED, Failure,
+    ERROR_BUSY, ERROR_CONFIG_BROKEN, ERROR_CONFLICT, ERROR_EXEC_FAILED, ERROR_NO_SPACE,
+    ERROR_NOT_FOUND, ERROR_TIMEOUT, Failure,
 };
 
 const EXIT_DONE: u8 = 0;
@@ -307,7 +307,7 @@ impl<'p> Run<'p> {
                         fpm(&version)
                     );
                     if watched.contains(&version) {
-                        failures.push(Failure::new(ERROR_VALIDATE_FAILED, text));
+                        failures.push(Failure::new(ERROR_CONFIG_BROKEN, text));
                     } else {
                         self.log.say(&text);
                     }
@@ -335,7 +335,7 @@ impl<'p> Run<'p> {
             };
             if !(unfinished && repairable) {
                 return Err(Failure::new(
-                    ERROR_VALIDATE_FAILED,
+                    ERROR_CONFIG_BROKEN,
                     format!(
                         "the configuration of {service} does not pass its check, so the packages are not touched: {detail}"
                     ),
@@ -474,7 +474,7 @@ impl<'p> Run<'p> {
             && let Checked::Refused(detail) | Checked::NotRun(detail) = self.check_php(version)
         {
             return Err(Failure::new(
-                ERROR_VALIDATE_FAILED,
+                ERROR_CONFIG_BROKEN,
                 format!(
                     "{service} is {state} and is not started, its configuration does not pass its check: {detail}"
                 ),

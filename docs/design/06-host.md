@@ -146,10 +146,12 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   16 MiB and checks its id. The client timeout is `timeout_seconds` of the section, 60 by
   default. An agent error surfaces in the call envelope as its key with the detail as the
   parameter `detail`, and the code follows the key: `host.error.policy` is `forbidden`, `args`,
-  `render_failed` and `validate_failed` are `validation`, `not_found` is `not_found`,
-  `unavailable` is `unavailable`, and any other key, a product operation's own included, is
-  `internal`. The client adds `host.error.unreachable` (the socket is missing, refuses, or closes
-  without an answer, which is how the agent turns away a peer it does not admit) and
+  `render_failed`, `validate_failed`, `config_broken` (a job of `host.software.*` met a service whose
+  configuration does not pass its check) and `unsupported` are `validation`, `not_found` is
+  `not_found`, `busy` and `conflict` are `conflict`, `unavailable` and `no_space` are `unavailable`,
+  and any other key, a product operation's own included, is `internal`. The client adds
+  `host.error.unreachable` (the socket is missing, refuses, or closes without an answer, which is
+  how the agent turns away a peer it does not admit) and
   `host.error.timeout`, both `unavailable`; the agent answers `host.error.timeout` itself when a
   process it runs outlasts its limit of the `timeouts` section, so a limit above the client
   timeout is never reached by a caller that waits for the answer.
@@ -293,14 +295,15 @@ job twice.
 1. `check`: the check of the PHP-FPM configuration, as in `configure`, for the version the job
    changes and for each one that runs, before any package is touched: the trigger of the Debian
    package restarts PHP-FPM, and one with a wrong configuration would stop and not come back. A
-   failure ends the job with `host.error.validate_failed` and the text of the check. While dpkg holds
+   failure ends the job with `host.error.config_broken` and the text of the check. While dpkg holds
    unfinished packages of PHP, a check that cannot run at all, and a failed one of a PHP-FPM that does
    not run, are lines of the log only, else a repeat could not repair an interrupted installation.
    Then `dpkg --configure -a` with `--force-confdef --force-confold`, which finishes what an earlier
    run left; `apt-get update` for an installation, a failure or a timeout of which is a line of the
    log only; `apt-get --simulate`, where a removal of any package that was not asked for, or an
-   upgrade of one outside the program, ends the job with `host.error.conflict` and the names (new dependencies, the packages of the program's own family and
-   the repair of a broken package are allowed); and the space from `--print-uris` against what is free
+   upgrade of one outside the program, ends the job with `host.error.conflict` and the names (new
+   dependencies, the packages of the program's own family and the repair of a broken package are
+   allowed); and the space from `--print-uris` against what is free
    for `/var/cache/apt/archives` and `/usr`, with 100 MB to spare, else `host.error.no_space`.
 2. `packages`: `apt-get install` with `DEBIAN_FRONTEND=noninteractive`, `--no-install-recommends`,
    `--no-remove`, `--fix-broken` and `--force-confdef --force-confold`, or `apt-get remove` without a

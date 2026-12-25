@@ -227,7 +227,7 @@ async fn a_configuration_that_is_wrong_before_the_job_keeps_it_from_the_packages
         };
         assert_eq!(server.software.run_job().unwrap(), FAILED);
         let progress = software.progress(&job, 0).await.unwrap();
-        assert_eq!(failure(&progress).key, "host.error.validate_failed");
+        assert_eq!(failure(&progress).key, "host.error.config_broken");
         assert!(failure(&progress).detail.contains("unknown entry 'pmm'"));
     }
     assert!(server.calls_of("dpkg ").is_empty());
