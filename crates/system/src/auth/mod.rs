@@ -4,6 +4,8 @@ mod address;
 mod admission;
 mod authenticator;
 mod entity;
+#[allow(dead_code)]
+mod external;
 mod functions;
 mod grant;
 mod ip_rule;

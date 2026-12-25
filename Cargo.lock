@@ -2752,6 +2752,7 @@ dependencies = [
  "proptest",
  "rand 0.10.2",
  "reqwest",
+ "ring",
  "roxmltree",
  "semver",
  "sha1 0.11.0",

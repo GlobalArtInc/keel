@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Mutex, PoisonError};
 
 use keel_sdk::async_trait::async_trait;
@@ -209,6 +209,13 @@ pub fn locked() -> KeelError {
     KeelError::forbidden("auth.error.locked")
 }
 
+pub fn network(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => IpAddr::V4(ip),
+        IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +316,12 @@ mod tests {
         assert_eq!(lockout.unlock("a1"), 0);
         assert!(!lockout.is_empty());
         assert_eq!(locked().key(), "auth.error.locked");
+    }
+
+    #[test]
+    fn a_network_is_an_ipv4_address_itself_and_the_slash_64_of_an_ipv6_address() {
+        assert_eq!(network(ip("192.0.2.7")), ip("192.0.2.7"));
+        assert_eq!(network(ip("::ffff:192.0.2.7")), ip("192.0.2.7"));
+        assert_eq!(network(ip("2001:db8:1:2:3:4:5:6")), ip("2001:db8:1:2::"));
     }
 }
