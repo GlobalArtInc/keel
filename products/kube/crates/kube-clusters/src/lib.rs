@@ -1,9 +1,13 @@
 mod access;
+mod address;
 pub mod api;
 mod cluster;
 mod clusters;
 mod component;
+mod connect;
+mod given;
 mod poll;
+mod probe;
 pub mod snapshot;
 mod store;
 mod workload;
@@ -11,6 +15,8 @@ mod workloads;
 
 use keel::prelude::*;
 use keel::sdk::system::SecretCipher;
+
+use connect::{ClusterAccess, ClusterCheck, ClusterCreate};
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_kube");
@@ -31,6 +37,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let opening = Arc::clone(&stored);
     r.require::<dyn SecretCipher>()
         .require::<dyn Components>()
+        .require::<dyn SettingsSource>()
         .provide::<dyn api::Clusters>(stored)
         .function(poll::polled())
         .contribute(poller.job())
@@ -42,6 +49,17 @@ fn init(r: &mut Registrar) -> Result<()> {
             stopping.stop().await;
             Ok(())
         })
+        .function(connect::manifest())
+        .function(connect::check())
+        .function(connect::create())
+        .function(connect::access())
+        .function(connect::delete())
+        .before(connect::MANIFEST, given::declared_only::<given::Wanted>)
+        .before(connect::CHECK, given::declared_only::<ClusterCheck>)
+        .before(connect::CREATE, given::declared_only::<ClusterCreate>)
+        .before(connect::CREATE, connect::probe_create)
+        .before(connect::ACCESS, given::declared_only::<ClusterAccess>)
+        .before(connect::ACCESS, connect::probe_access)
         .function(clusters::list())
         .function(clusters::options())
         .function(workloads::list())

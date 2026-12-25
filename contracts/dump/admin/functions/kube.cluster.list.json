@@ -165,8 +165,33 @@
         "type": "text"
       }
     ],
+    "actions": [
+      {
+        "id": "connect",
+        "role": "new",
+        "screen": "kube.cluster.create",
+        "icon": "plus"
+      },
+      {
+        "id": "disconnect",
+        "role": "button",
+        "function": "kube.cluster.delete",
+        "icon": "unlink",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "input": "name"
+        }
+      }
+    ],
+    "row_actions": [
+      "disconnect"
+    ],
     "empty": {
-      "title": "kube.cluster.empty"
+      "title": "kube.cluster.empty",
+      "action": "connect"
     },
     "invalidate_on": [
       "kube.cluster.*"

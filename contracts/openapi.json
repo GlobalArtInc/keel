@@ -29595,6 +29595,673 @@
         }
       }
     },
+    "/api/v1/call/kube.cluster.access": {
+      "post": {
+        "operationId": "kube.cluster.access",
+        "tags": [
+          "kube"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "kube.cluster.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ClusterAccess",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "server": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 300,
+                    "x-ui": {
+                      "help": "kube.cluster.help.server"
+                    }
+                  },
+                  "way": {
+                    "$ref": "#/components/schemas/ClusterWay",
+                    "default": "account",
+                    "x-ui": {
+                      "control": "switcher",
+                      "help": "kube.cluster.help.way"
+                    }
+                  },
+                  "answer": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "textarea",
+                      "help": "kube.cluster.help.answer"
+                    },
+                    "maxLength": 262144
+                  },
+                  "kubeconfig": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "textarea",
+                      "help": "kube.cluster.help.kubeconfig"
+                    },
+                    "maxLength": 262144
+                  },
+                  "context": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 253
+                  },
+                  "access": {
+                    "$ref": "#/components/schemas/ClusterRights",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "namespaces": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100,
+                    "default": [],
+                    "x-ui": {
+                      "control": "tags",
+                      "help": "kube.cluster.help.namespaces"
+                    }
+                  },
+                  "secrets": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "help": "kube.cluster.help.secrets"
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "access"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ClusterAccessChanged",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        },
+                        "access": {
+                          "type": "string"
+                        },
+                        "namespaces": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "secrets": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "cleanupCommand": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "server",
+                        "access",
+                        "namespaces",
+                        "secrets",
+                        "state",
+                        "cleanupCommand"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/kube.cluster.check": {
+      "post": {
+        "operationId": "kube.cluster.check",
+        "tags": [
+          "kube"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "kube.cluster.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ClusterCheck",
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 300,
+                    "x-ui": {
+                      "help": "kube.cluster.help.server"
+                    }
+                  },
+                  "way": {
+                    "$ref": "#/components/schemas/ClusterWay",
+                    "default": "account",
+                    "x-ui": {
+                      "control": "switcher",
+                      "help": "kube.cluster.help.way"
+                    }
+                  },
+                  "answer": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "textarea",
+                      "help": "kube.cluster.help.answer"
+                    },
+                    "maxLength": 262144
+                  },
+                  "kubeconfig": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "textarea",
+                      "help": "kube.cluster.help.kubeconfig"
+                    },
+                    "maxLength": 262144
+                  },
+                  "context": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 253
+                  },
+                  "access": {
+                    "$ref": "#/components/schemas/ClusterRights",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "namespaces": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100,
+                    "default": [],
+                    "x-ui": {
+                      "control": "tags",
+                      "help": "kube.cluster.help.namespaces"
+                    }
+                  },
+                  "secrets": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "help": "kube.cluster.help.secrets"
+                    }
+                  }
+                },
+                "required": [
+                  "access"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ClusterChecked",
+                      "type": "object",
+                      "properties": {
+                        "contexts": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ClusterContext"
+                          }
+                        },
+                        "checks": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ClusterCheckRow"
+                          }
+                        },
+                        "found": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ClusterFound"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "contexts",
+                        "checks"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/kube.cluster.create": {
+      "post": {
+        "operationId": "kube.cluster.create",
+        "tags": [
+          "kube"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "kube.cluster.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ClusterCreate",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "server": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 300,
+                    "x-ui": {
+                      "help": "kube.cluster.help.server"
+                    }
+                  },
+                  "way": {
+                    "$ref": "#/components/schemas/ClusterWay",
+                    "default": "account",
+                    "x-ui": {
+                      "control": "switcher",
+                      "help": "kube.cluster.help.way"
+                    }
+                  },
+                  "answer": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "textarea",
+                      "help": "kube.cluster.help.answer"
+                    },
+                    "maxLength": 262144
+                  },
+                  "kubeconfig": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "textarea",
+                      "help": "kube.cluster.help.kubeconfig"
+                    },
+                    "maxLength": 262144
+                  },
+                  "context": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 253
+                  },
+                  "access": {
+                    "$ref": "#/components/schemas/ClusterRights",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "namespaces": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100,
+                    "default": [],
+                    "x-ui": {
+                      "control": "tags",
+                      "help": "kube.cluster.help.namespaces"
+                    }
+                  },
+                  "secrets": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "help": "kube.cluster.help.secrets"
+                    }
+                  }
+                },
+                "required": [
+                  "name",
+                  "access"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ClusterConnection",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        },
+                        "access": {
+                          "type": "string"
+                        },
+                        "namespaces": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "secrets": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "server",
+                        "access",
+                        "namespaces",
+                        "secrets",
+                        "state"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/kube.cluster.delete": {
+      "post": {
+        "operationId": "kube.cluster.delete",
+        "tags": [
+          "kube"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "kube.cluster.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ClusterDelete",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ClusterDeleted",
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "cleanupCommand": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "deleted",
+                        "name",
+                        "cleanupCommand"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/kube.cluster.list": {
       "post": {
         "operationId": "kube.cluster.list",
@@ -29674,6 +30341,112 @@
                       "required": [
                         "data",
                         "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/kube.cluster.manifest": {
+      "post": {
+        "operationId": "kube.cluster.manifest",
+        "tags": [
+          "kube"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "kube.cluster.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Wanted",
+                "type": "object",
+                "properties": {
+                  "access": {
+                    "$ref": "#/components/schemas/ClusterRights",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "namespaces": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100,
+                    "default": [],
+                    "x-ui": {
+                      "control": "tags",
+                      "help": "kube.cluster.help.namespaces"
+                    }
+                  },
+                  "secrets": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "help": "kube.cluster.help.secrets"
+                    }
+                  }
+                },
+                "required": [
+                  "access"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ClusterManifest",
+                      "type": "object",
+                      "properties": {
+                        "manifest": {
+                          "type": "string"
+                        },
+                        "applyCommand": {
+                          "type": "string"
+                        },
+                        "tokenCommand": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "manifest",
+                        "applyCommand",
+                        "tokenCommand"
                       ]
                     },
                     "meta": {
@@ -38979,6 +39752,148 @@
           "name",
           "state",
           "server"
+        ]
+      },
+      "ClusterCheckRow": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "$ref": "#/components/schemas/ClusterCheckSubject"
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/ClusterCheckVerdict"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "check",
+          "result"
+        ]
+      },
+      "ClusterCheckSubject": {
+        "type": "string",
+        "enum": [
+          "answers",
+          "certificate",
+          "change",
+          "secrets",
+          "metrics"
+        ]
+      },
+      "ClusterCheckVerdict": {
+        "type": "string",
+        "enum": [
+          "yes",
+          "no",
+          "as_chosen",
+          "unknown"
+        ]
+      },
+      "ClusterContext": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "current": {
+            "type": "boolean"
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "current",
+          "reasons"
+        ]
+      },
+      "ClusterFound": {
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "workloads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "managers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ClusterManaged"
+            }
+          }
+        }
+      },
+      "ClusterManaged": {
+        "type": "object",
+        "properties": {
+          "manager": {
+            "type": "string"
+          },
+          "workloads": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "manager",
+          "workloads"
+        ]
+      },
+      "ClusterRights": {
+        "type": "string",
+        "enum": [
+          "view",
+          "work",
+          "full"
+        ]
+      },
+      "ClusterWay": {
+        "type": "string",
+        "enum": [
+          "account",
+          "kubeconfig"
         ]
       },
       "ComponentRow": {

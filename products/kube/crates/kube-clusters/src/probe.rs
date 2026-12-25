@@ -1,0 +1,470 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::futures::future::try_join_all;
+use keel::sdk::tokio;
+use keel::sdk::tokio::time::{Instant, timeout_at};
+use keel_kube_client::ownership;
+use keel_kube_client::{
+    Access as Question, CertificateFault, Client, Error, Kind as WorkloadKind, Namespace, Scope,
+};
+
+use crate::access::{Granted, Rights};
+use crate::address::{self, Address, Fault};
+use crate::given::Place;
+
+const PROOF: Duration = Duration::from_secs(4);
+const LIMIT: Duration = Duration::from_secs(20);
+const VERSION_MAX: usize = 64;
+const CHANGE: [&str; 2] = ["patch", "update"];
+const LOOK: [&str; 2] = ["get", "list"];
+const RIGHT: &str = "kube.cluster.error.right";
+const METRICS: &str = "kube.cluster.error.metrics";
+const ANSWER: &str = "kube.cluster.error.answer";
+const UNAUTHORIZED: &str = "kube.cluster.error.unauthorized";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ClusterCheckSubject",
+    rename_all = "snake_case"
+)]
+enum Subject {
+    Answers,
+    Certificate,
+    Change,
+    Secrets,
+    Metrics,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ClusterCheckVerdict",
+    rename_all = "snake_case"
+)]
+enum Verdict {
+    Yes,
+    No,
+    AsChosen,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ClusterCheckRow",
+    rename_all = "camelCase"
+)]
+pub(crate) struct CheckRow {
+    check: Subject,
+    namespace: Option<String>,
+    result: Verdict,
+    reason: Option<String>,
+    version: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ClusterManaged",
+    rename_all = "camelCase"
+)]
+pub(crate) struct Managed {
+    manager: String,
+    workloads: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ClusterFound",
+    rename_all = "camelCase"
+)]
+pub(crate) struct Found {
+    nodes: Option<usize>,
+    workloads: Option<usize>,
+    managers: Option<Vec<Managed>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+pub(crate) struct Proof {
+    pub place: String,
+    pub version: String,
+}
+
+impl CheckRow {
+    fn new(check: Subject, result: Verdict) -> Self {
+        Self {
+            check,
+            namespace: None,
+            result,
+            reason: None,
+            version: None,
+        }
+    }
+
+    fn because(mut self, reason: impl Into<String>) -> Self {
+        self.reason = Some(reason.into());
+        self
+    }
+
+    fn within(mut self, namespace: Option<&Namespace>) -> Self {
+        self.namespace = namespace.map(ToString::to_string);
+        self
+    }
+
+    fn judged(check: Subject, answer: &Result<bool, Error>, missing: &str) -> Self {
+        match answer {
+            Ok(true) => Self::new(check, Verdict::Yes),
+            Ok(false) => Self::new(check, Verdict::No).because(missing),
+            Err(error) => Self::new(check, Verdict::Unknown).because(reason(error)),
+        }
+    }
+}
+
+pub(crate) fn reason(error: &Error) -> String {
+    match error.cause() {
+        Error::Unreachable { .. } => "kube.cluster.error.unreachable".to_owned(),
+        Error::Timeout { .. } => "kube.cluster.error.timeout".to_owned(),
+        Error::Unauthorized { .. } | Error::Certificate(CertificateFault::ClientRefused) => {
+            UNAUTHORIZED.to_owned()
+        }
+        Error::Forbidden { .. } => "kube.cluster.error.forbidden".to_owned(),
+        Error::Certificate(fault) => format!("kube.cluster.error.certificate.{}", fault.key()),
+        Error::NotFound { .. }
+        | Error::Conflict { .. }
+        | Error::Invalid { .. }
+        | Error::TooLarge
+        | Error::Broken { .. }
+        | Error::Unsent(_) => ANSWER.to_owned(),
+    }
+}
+
+fn is_about_the_key(error: &Error) -> bool {
+    matches!(
+        error.cause(),
+        Error::Unauthorized { .. }
+            | Error::Forbidden { .. }
+            | Error::Certificate(
+                CertificateFault::ClientRefused
+                    | CertificateFault::ClientCertificate
+                    | CertificateFault::ClientKey
+            )
+    )
+}
+
+async fn within<T>(
+    until: Instant,
+    call: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    timeout_at(until, call)
+        .await
+        .unwrap_or(Err(Error::Timeout { sent: true }))
+}
+
+async fn version(client: &Client) -> Result<String, Error> {
+    let version = client.version().await?.text;
+    if is_version(&version) {
+        Ok(version)
+    } else {
+        Err(Error::Broken {
+            status: None,
+            text: "the version of the cluster is not a version".to_owned(),
+        })
+    }
+}
+
+fn is_version(text: &str) -> bool {
+    let mut parts = text.splitn(3, '.');
+    let whole = |part: Option<&str>| {
+        part.is_some_and(|part| {
+            !part.is_empty() && part.len() <= 4 && part.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    };
+    text.len() <= VERSION_MAX
+        && whole(parts.next())
+        && whole(parts.next())
+        && parts.next().is_none_or(|rest| {
+            rest.starts_with(|sign: char| sign.is_ascii_digit())
+                && rest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b".-+_".contains(&byte))
+        })
+}
+
+pub(crate) async fn prove(
+    place: Place,
+    panel: Option<&Address>,
+    key_field: &'static str,
+) -> Result<Proof> {
+    let print = place.print();
+    let asked = async {
+        let server = address::verify(&place.address, panel).await?;
+        let client = place
+            .client(server)
+            .map_err(|error| refusal(&error, key_field))?;
+        version(&client)
+            .await
+            .map_err(|error| refusal(&error, key_field))
+    };
+    let version = tokio::time::timeout(PROOF, asked)
+        .await
+        .unwrap_or_else(|_| Err(refusal(&Error::Timeout { sent: true }, key_field)))?;
+    Ok(Proof {
+        place: print,
+        version,
+    })
+}
+
+pub(crate) fn refusal(error: &Error, key_field: &'static str) -> KeelError {
+    KeelError::validation(reason(error)).field(if is_about_the_key(error) {
+        key_field
+    } else {
+        "server"
+    })
+}
+
+pub(crate) async fn examine(
+    place: Place,
+    panel: Option<&Address>,
+    granted: &Granted,
+    key_field: &'static str,
+) -> Result<(Vec<CheckRow>, Option<Found>)> {
+    let until = Instant::now() + LIMIT;
+    let server = match timeout_at(until, address::verify(&place.address, panel)).await {
+        Ok(Ok(server)) => server,
+        Ok(Err(Fault::Unresolved)) => {
+            return Ok((unanswered(granted, Fault::Unresolved.key()), None));
+        }
+        Ok(Err(fault)) => return Err(fault.into()),
+        Err(_) => {
+            let silent = reason(&Error::Timeout { sent: false });
+            return Ok((unanswered(granted, &silent), None));
+        }
+    };
+    let client = place
+        .client(server)
+        .map_err(|error| refusal(&error, key_field))?;
+    let version = match within(until, version(&client)).await {
+        Ok(version) => version,
+        Err(error) => return Ok((refused(granted, &error), None)),
+    };
+    let (changes, secrets, metrics, found) = tokio::join!(
+        changes(&client, granted, until),
+        secrets(&client, granted, until),
+        metrics(&client, until),
+        found(&client, granted, until),
+    );
+    let mut answers = CheckRow::new(Subject::Answers, Verdict::Yes);
+    answers.version = Some(version);
+    let mut rows = vec![answers, CheckRow::new(Subject::Certificate, Verdict::Yes)];
+    rows.extend(changes);
+    rows.push(secrets);
+    rows.push(metrics);
+    Ok((rows, Some(found)))
+}
+
+fn unanswered(granted: &Granted, reason: &str) -> Vec<CheckRow> {
+    let mut rows = vec![
+        CheckRow::new(Subject::Answers, Verdict::No).because(reason),
+        CheckRow::new(Subject::Certificate, Verdict::Unknown).because(reason),
+    ];
+    rows.extend(unasked(granted, reason));
+    rows
+}
+
+fn refused(granted: &Granted, error: &Error) -> Vec<CheckRow> {
+    let reason = reason(error);
+    let certificate = match error.cause() {
+        Error::Unreachable { .. } | Error::Timeout { .. } => {
+            CheckRow::new(Subject::Certificate, Verdict::Unknown).because(reason.as_str())
+        }
+        Error::Certificate(fault) if *fault != CertificateFault::ClientRefused => {
+            CheckRow::new(Subject::Certificate, Verdict::No).because(reason.as_str())
+        }
+        _ => CheckRow::new(Subject::Certificate, Verdict::Yes),
+    };
+    let mut rows = vec![
+        CheckRow::new(Subject::Answers, Verdict::No).because(reason.as_str()),
+        certificate,
+    ];
+    rows.extend(unasked(granted, &reason));
+    rows
+}
+
+fn unasked(granted: &Granted, reason: &str) -> Vec<CheckRow> {
+    let unknown = |check| CheckRow::new(check, Verdict::Unknown).because(reason);
+    let mut rows: Vec<CheckRow> = places(&granted.scope)
+        .into_iter()
+        .map(|place| match granted.rights {
+            Rights::View => CheckRow::new(Subject::Change, Verdict::AsChosen).within(place),
+            Rights::Work | Rights::Full => unknown(Subject::Change).within(place),
+        })
+        .collect();
+    rows.push(if granted.secrets {
+        unknown(Subject::Secrets)
+    } else {
+        CheckRow::new(Subject::Secrets, Verdict::AsChosen)
+    });
+    rows.push(unknown(Subject::Metrics));
+    rows
+}
+
+fn places(scope: &Scope) -> Vec<Option<&Namespace>> {
+    match scope {
+        Scope::All => vec![None],
+        Scope::Named(names) => names.iter().map(Some).collect(),
+    }
+}
+
+async fn allowed(
+    client: &Client,
+    verbs: [&str; 2],
+    (group, resource): (&str, &str),
+    places: &[Option<&Namespace>],
+    until: Instant,
+) -> Result<Vec<bool>, Error> {
+    let questions: Vec<Question> = places
+        .iter()
+        .flat_map(|place| {
+            verbs.map(|verb| {
+                let question = Question::new(verb, group, resource);
+                match place {
+                    Some(namespace) => question.within(namespace),
+                    None => question,
+                }
+            })
+        })
+        .collect();
+    let answers = within(until, client.can_i(&questions)).await?;
+    Ok(answers
+        .chunks(verbs.len())
+        .map(|answers| answers.iter().all(|allowed| *allowed))
+        .collect())
+}
+
+async fn changes(client: &Client, granted: &Granted, until: Instant) -> Vec<CheckRow> {
+    let places = places(&granted.scope);
+    if granted.rights == Rights::View {
+        return places
+            .into_iter()
+            .map(|place| CheckRow::new(Subject::Change, Verdict::AsChosen).within(place))
+            .collect();
+    }
+    let answers = allowed(client, CHANGE, ("apps", "deployments"), &places, until).await;
+    places
+        .iter()
+        .enumerate()
+        .map(|(index, place)| {
+            let answer = answers
+                .as_ref()
+                .map(|answers| answers.get(index).copied().unwrap_or(false))
+                .map_err(Clone::clone);
+            CheckRow::judged(Subject::Change, &answer, RIGHT).within(*place)
+        })
+        .collect()
+}
+
+async fn secrets(client: &Client, granted: &Granted, until: Instant) -> CheckRow {
+    if !granted.secrets {
+        return CheckRow::new(Subject::Secrets, Verdict::AsChosen);
+    }
+    let places = places(&granted.scope);
+    let answer = allowed(client, LOOK, ("", "secrets"), &places, until)
+        .await
+        .map(|answers| answers.iter().all(|allowed| *allowed));
+    CheckRow::judged(Subject::Secrets, &answer, RIGHT)
+}
+
+async fn metrics(client: &Client, until: Instant) -> CheckRow {
+    let answer = match within(until, client.node_usage()).await {
+        Ok(usage) => Ok(usage.is_some()),
+        Err(Error::Forbidden { .. }) => {
+            return CheckRow::new(Subject::Metrics, Verdict::No).because(RIGHT);
+        }
+        Err(error) => Err(error),
+    };
+    CheckRow::judged(Subject::Metrics, &answer, METRICS)
+}
+
+async fn found(client: &Client, granted: &Granted, until: Instant) -> Found {
+    let scope = granted.reading();
+    let kinds = WorkloadKind::ALL.map(|kind| client.workloads(kind, &scope));
+    let (nodes, workloads, applications) = tokio::join!(
+        within(until, client.nodes()),
+        within(until, try_join_all(kinds)),
+        within(until, client.applications(&scope)),
+    );
+    let workloads =
+        known("workloads", workloads).map(|kinds| kinds.into_iter().flatten().collect::<Vec<_>>());
+    let managers = match (&workloads, known("applications", applications)) {
+        (Some(workloads), Some(applications)) => {
+            let applications = applications.unwrap_or_default();
+            let mut managers: BTreeMap<&str, usize> = BTreeMap::new();
+            for owner in workloads
+                .iter()
+                .filter_map(|workload| ownership::of(workload, &applications))
+            {
+                *managers.entry(owner.tool.manager()).or_default() += 1;
+            }
+            Some(
+                managers
+                    .into_iter()
+                    .map(|(manager, workloads)| Managed {
+                        manager: manager.to_owned(),
+                        workloads,
+                    })
+                    .collect(),
+            )
+        }
+        _ => None,
+    };
+    Found {
+        nodes: known("nodes", nodes).map(|nodes| nodes.len()),
+        workloads: workloads.map(|workloads| workloads.len()),
+        managers,
+    }
+}
+
+fn known<T>(what: &str, read: Result<T, Error>) -> Option<T> {
+    read.inspect_err(|error| {
+        tracing::debug!(
+            what,
+            reason = reason(error),
+            "a check of a cluster is not whole"
+        )
+    })
+    .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_version_is_taken_for_the_version_of_a_cluster() {
+        for text in ["1.33.6", "1.31", "1.33.6+k3s1", "1.33.6-eks-abc_123"] {
+            assert!(is_version(text), "{text}");
+        }
+        for text in [
+            "",
+            "1",
+            "1.",
+            "1.33.",
+            "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0.signature",
+            "1.33.6 <b>",
+            "1.33.x",
+        ] {
+            assert!(!is_version(text), "{text}");
+        }
+        assert!(!is_version(&format!("1.33.6-{}", "a".repeat(VERSION_MAX))));
+    }
+}

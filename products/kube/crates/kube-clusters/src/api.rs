@@ -3,12 +3,15 @@ use std::sync::OnceLock;
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::system::SecretCipher;
-use keel_kube_client::{Client, Scope};
 
-use crate::{access, cluster, poll};
+use crate::access::{self, Granted};
+use crate::{address, cluster};
 
-const CREDENTIAL: &str = "kube.cluster.error.credential";
+pub use keel_kube_client::{Client, Scope};
 
+const CONNECTED: &str = "connected";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Connected {
     pub id: String,
     pub name: String,
@@ -22,14 +25,22 @@ pub trait Clusters: Send + Sync {
     async fn open(&self, db: &Db, id: &str) -> Result<Client>;
 }
 
+struct Attached {
+    cipher: Arc<dyn SecretCipher>,
+    settings: Arc<dyn SettingsSource>,
+}
+
 #[derive(Default)]
 pub(crate) struct Stored {
-    cipher: OnceLock<Arc<dyn SecretCipher>>,
+    attached: OnceLock<Attached>,
 }
 
 impl Stored {
     pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
-        let _ = self.cipher.set(ctx.require::<dyn SecretCipher>()?);
+        let _ = self.attached.set(Attached {
+            cipher: ctx.require::<dyn SecretCipher>()?,
+            settings: ctx.require::<dyn SettingsSource>()?,
+        });
         Ok(())
     }
 }
@@ -44,26 +55,31 @@ impl Clusters for Stored {
             .await?;
         Ok(rows
             .into_iter()
-            .map(|row| Connected {
-                reachable: row.state == "connected",
-                secrets: row
-                    .secrets
-                    .then(|| poll::narrowed(&row).map_or(Scope::All, Scope::Named)),
-                id: row.id,
-                name: row.name,
+            .filter_map(|row| match Granted::stored(&row) {
+                Ok(granted) => Some(Connected {
+                    reachable: row.state == CONNECTED,
+                    secrets: granted.secrets(),
+                    id: row.id,
+                    name: row.name,
+                }),
+                Err(refused) => {
+                    tracing::error!(cluster = row.id, error = %refused, "a cluster is left out");
+                    None
+                }
             })
             .collect())
     }
 
     async fn open(&self, db: &Db, id: &str) -> Result<Client> {
+        let attached = self
+            .attached
+            .get()
+            .ok_or_else(|| KeelError::unavailable("kube.cluster.error.credential"))?;
         let row = cluster::Entity::find_by_id(id)
             .one(db)
             .await?
             .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
-        let cipher = self
-            .cipher
-            .get()
-            .ok_or_else(|| KeelError::unavailable(CREDENTIAL))?;
-        access::client(&row, cipher.as_ref()).map_err(|_| KeelError::unavailable(CREDENTIAL))
+        let panel = address::panel(attached.settings.as_ref(), db).await?;
+        Ok(access::client(&row, attached.cipher.as_ref(), panel.as_ref()).await?)
     }
 }

@@ -21,7 +21,7 @@ mod workloads;
 #[cfg(test)]
 mod tests;
 
-pub use address::{Name, Namespace, Scope, Server};
+pub use address::{Name, Namespace, Pinned, Scope, Server};
 pub use client::{Access, Client, FIELD_MANAGER, Version};
 pub use credential::{Credential, SecretBytes, SecretText};
 pub use error::{Error, Field, Outcome};

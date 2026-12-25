@@ -1,5 +1,5 @@
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -12,7 +12,7 @@ use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
 use serde_json::Value;
 
-use crate::address::{Name, Namespace, Server};
+use crate::address::{Name, Namespace, Pinned, Server};
 use crate::client::{Client, Limits};
 use crate::credential::{Credential, SecretText};
 use crate::tls::Authority;
@@ -181,15 +181,16 @@ pub(super) fn hasty_to_connect() -> Limits {
     }
 }
 
+pub(super) fn here(address: &str) -> Pinned {
+    Server::parse(address)
+        .unwrap()
+        .pinned(vec![Ipv4Addr::LOCALHOST.into()])
+        .unwrap()
+}
+
 pub(super) fn client(address: &str, ca: &Ca, credential: Credential, limits: Limits) -> Client {
     let authority = Authority::from_pem(&ca.pem()).unwrap();
-    Client::limited(
-        Server::parse(address).unwrap(),
-        &authority,
-        credential,
-        limits,
-    )
-    .unwrap()
+    Client::limited(here(address), &authority, credential, limits).unwrap()
 }
 
 pub(super) fn token() -> Credential {

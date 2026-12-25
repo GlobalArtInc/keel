@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt;
+use std::net::IpAddr;
 
 use reqwest::Url;
 
@@ -36,6 +37,40 @@ impl Server {
 
     pub fn as_str(&self) -> &str {
         self.0.as_str().trim_end_matches('/')
+    }
+
+    pub fn pinned(self, addresses: Vec<IpAddr>) -> Result<Pinned, Error> {
+        if addresses.is_empty() {
+            return Err(Error::invalid("server", "the address leads nowhere"));
+        }
+        let own = self
+            .0
+            .host_str()
+            .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
+            .and_then(|host| host.parse::<IpAddr>().ok());
+        if own.is_some_and(|own| addresses.iter().any(|address| *address != own)) {
+            return Err(Error::invalid("server", "the address leads elsewhere"));
+        }
+        Ok(Pinned {
+            server: self,
+            addresses,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pinned {
+    pub(crate) server: Server,
+    pub(crate) addresses: Vec<IpAddr>,
+}
+
+impl Pinned {
+    pub fn server(&self) -> &Server {
+        &self.server
+    }
+
+    pub fn addresses(&self) -> &[IpAddr] {
+        &self.addresses
     }
 }
 
