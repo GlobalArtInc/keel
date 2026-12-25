@@ -1,0 +1,266 @@
+{
+  "keel": 1,
+  "name": "cluster.node.list",
+  "module": "cluster",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ClusterNode",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ClusterNode"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ClusterNode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "doubt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "doubtAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "approvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "revokedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "state",
+          "mode",
+          "createdAt"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "cluster.node.list.title",
+    "search": [
+      "name"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "kind",
+        "type": "status",
+        "map": {
+          "local": "neutral",
+          "remote": "info"
+        }
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "active": "success",
+          "invited": "neutral",
+          "pending": "warning",
+          "revoked": "danger"
+        }
+      },
+      {
+        "key": "mode",
+        "type": "status",
+        "map": {
+          "active": "success",
+          "draining": "warning",
+          "maintenance": "warning"
+        }
+      },
+      {
+        "key": "doubt",
+        "type": "status",
+        "map": {
+          "copied": "danger",
+          "restored": "warning"
+        }
+      },
+      {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true
+      },
+      {
+        "key": "approvedAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "cluster.node.invite",
+        "icon": "plus"
+      },
+      {
+        "id": "confirm",
+        "role": "button",
+        "function": "cluster.node.confirm",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "ne": [
+            "doubt",
+            "restored"
+          ]
+        }
+      },
+      {
+        "id": "reject",
+        "role": "button",
+        "function": "cluster.node.reject",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "ne": [
+            "state",
+            "pending"
+          ]
+        }
+      },
+      {
+        "id": "revoke",
+        "role": "button",
+        "function": "cluster.node.revoke",
+        "params": {
+          "id": "$id",
+          "name": "$name"
+        },
+        "confirm": {
+          "destructive": true,
+          "input": "name"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "eq": [
+                "kind",
+                "local"
+              ]
+            },
+            {
+              "eq": [
+                "state",
+                "revoked"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "row_actions": [
+      "confirm",
+      "reject",
+      "revoke"
+    ],
+    "empty": {
+      "title": "cluster.node.empty",
+      "action": "create"
+    },
+    "invalidate_on": [
+      "cluster.*"
+    ]
+  }
+}

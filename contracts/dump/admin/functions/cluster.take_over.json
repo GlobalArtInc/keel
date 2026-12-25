@@ -1,0 +1,42 @@
+{
+  "keel": 1,
+  "name": "cluster.take_over",
+  "module": "cluster",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Typed",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 260
+      }
+    },
+    "required": [
+      "name"
+    ]
+  },
+  "result": {
+    "title": "TakenOver",
+    "type": "object",
+    "properties": {
+      "term": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "doubted": {
+        "type": "integer",
+        "format": "int64"
+      }
+    },
+    "required": [
+      "term",
+      "doubted"
+    ]
+  }
+}

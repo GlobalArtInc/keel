@@ -1,13 +1,17 @@
 use keel_sdk::chrono::{DateTime, Utc};
+use keel_sdk::sea_orm::sea_query::LockType;
 use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, EntityTrait, QuerySelect, Statement};
 use keel_sdk::serde_json::json;
 use keel_sdk::{BackupDir, BackupSource, Db, KeelError, Result};
 
+use super::config::SECTION;
 use super::entity::state;
+use crate::notify::api::{ProblemSource, Raise, Severity};
 
 pub const BACKUP: &str = "cluster";
 pub const BACKUP_FILE: &str = "state.json";
 pub const ERROR_BACKUP: &str = "cluster.error.backup";
+pub const PROBLEM_REPLACED: &str = "cluster.replaced";
 
 const TABLE: &str = "cluster_state";
 const MARK: &str = "settled";
@@ -18,12 +22,17 @@ const ROLLED_BACK: &str = "WITH state AS ( \
         ON CONFLICT (id) DO UPDATE SET \
             term = GREATEST(cluster_state.term + 1, EXCLUDED.term), \
             restored_at = EXCLUDED.restored_at, \
+            replaced_by = NULL, \
             settled = true \
         RETURNING term \
     ), doubted AS ( \
-        UPDATE cluster_node SET doubt = 'restored', doubt_at = $2 \
+        UPDATE cluster_node SET doubt = 'restored', doubt_at = $2, \
+            state = CASE state WHEN 'pending' THEN 'invited' ELSE state END \
         WHERE kind = 'remote' AND removed_at IS NULL AND doubt IS DISTINCT FROM 'copied' \
         RETURNING id \
+    ), closed AS ( \
+        UPDATE cluster_admission SET decided_at = $2, expires_at = LEAST(expires_at, $2) \
+        WHERE decided_at IS NULL \
     ) SELECT term, (SELECT count(*) FROM doubted) AS doubted FROM state";
 const MIGRATED: &str = "SELECT to_regclass('cluster_state') IS NOT NULL AS migrated";
 
@@ -83,6 +92,26 @@ pub(super) async fn settle(db: &Db, now: DateTime<Utc>) -> Result<()> {
 
 pub(super) async fn restored_at(db: &Db) -> Result<Option<DateTime<Utc>>> {
     Ok(stored(db).await?.and_then(|state| state.restored_at))
+}
+
+pub(super) async fn replaced_by(tx: &Db, lock: LockType) -> Result<Option<i64>> {
+    Ok(state::Entity::find_by_id(state::ID)
+        .lock(lock)
+        .one(tx)
+        .await?
+        .and_then(|state| state.replaced_by))
+}
+
+pub(super) fn replaced() -> ProblemSource {
+    ProblemSource::new(PROBLEM_REPLACED, |db| async move {
+        let replaced = stored(&db)
+            .await?
+            .is_some_and(|state| state.replaced_by.is_some());
+        Ok(replaced
+            .then(|| Raise::new(PROBLEM_REPLACED, SECTION, Severity::Critical))
+            .into_iter()
+            .collect())
+    })
 }
 
 async fn stored(db: &Db) -> Result<Option<state::Model>> {

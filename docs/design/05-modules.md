@@ -1184,14 +1184,20 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 
 - The module id and the feature are `cluster`; it requires `auth` and `notify` and is the only system
   module that names a crate beside the SDK, `keel-link`. The binary carries it, and an installation
-  without nodes has no port, screen or certificate authority of it.
+  without nodes has no port, menu entry or certificate authority of it.
 - It provides `dyn ClusterNodes` (`cluster::api`): the list of nodes, one node, `usable`, which locks
   a node for the transaction that puts work on it, `local`, the row of the panel's own server, when
   the database was last restored, and a counter of changes.
-- It contributes the section `cluster` of `config.yaml`, the problem source `cluster.authority.lost`
-  and the backup source `cluster`, whose restore hook puts the nodes in doubt; the source forgets
-  `cluster_state.settled`, by which a start finishes a restore that ended before the hook. The tables
-  and the rules are in [13-cluster.md](13-cluster.md), "The registry".
+- Its functions, all of the level `admin`, are
+  `cluster.node.{list,get,invite,approve,reject,revoke,confirm,rename}`, `cluster.authority.replace`
+  and `cluster.take_over`. The key and the command of an invitation are `once` fields, and revoking a
+  node takes its name as a parameter that the server checks, as the last two take the host of the
+  panel.
+- It contributes the section `cluster` of `config.yaml`, the problem sources
+  `cluster.authority.lost` and `cluster.replaced`, and the backup source `cluster`, whose restore
+  hook puts the nodes in doubt; the source forgets `cluster_state.settled`, by which a start
+  finishes a restore that ended before the hook. The tables and the rules are in
+  [13-cluster.md](13-cluster.md), "The registry".
 - `cluster::api` declares two contributions a product answers with: `NodeHold`, what it keeps on a node
   that is to leave, and `NodeCheck`, why a node is not fit after its agent was updated. Nothing asks
   them yet.

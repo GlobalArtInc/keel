@@ -11,6 +11,7 @@ pub mod state {
         pub id: i16,
         pub term: i64,
         pub restored_at: Option<DateTimeUtc>,
+        pub replaced_by: Option<i64>,
         pub settled: bool,
     }
 
@@ -110,6 +111,36 @@ pub mod node {
         pub revoked_by: Option<String>,
         pub removed_at: Option<DateTimeUtc>,
         pub removed_as: Option<String>,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+pub mod admission {
+    use keel_sdk::sea_orm;
+    use keel_sdk::sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "cluster_admission")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: String,
+        pub node_id: String,
+        pub key_hash: Option<String>,
+        pub public_key: Option<String>,
+        pub fingerprint: Option<String>,
+        #[sea_orm(column_type = "JsonBinary")]
+        pub facts_json: Option<Json>,
+        pub addr: Option<String>,
+        pub keep: bool,
+        pub expires_at: DateTimeUtc,
+        pub created_at: DateTimeUtc,
+        pub created_by: Option<String>,
+        pub decided_at: Option<DateTimeUtc>,
+        pub decided_by: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

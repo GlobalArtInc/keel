@@ -2,6 +2,7 @@ CREATE TABLE cluster_state (
     id          SMALLINT PRIMARY KEY CHECK (id = 1),
     term        BIGINT NOT NULL,
     restored_at TIMESTAMPTZ,
+    replaced_by BIGINT,
     settled     BOOLEAN NOT NULL DEFAULT false
 );
 

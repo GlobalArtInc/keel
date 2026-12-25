@@ -84,10 +84,16 @@ The panel reads a number above zero like this:
 | What the node shows | What it means | Doubt |
 |---------------------|---------------|-------|
 | no proof, or one that is not of this node and this number | nothing about the database | this node |
-| a term above the present one, or the present term and a number above the last one given | the database was restored from an older copy | every node, and the panel moves to a term above both |
+| the present term and a number above the last one given | the database was restored from an older copy | every node, and the panel moves to a higher term |
+| a term above the present one | another panel, started from a copy of this database, manages the cluster now | none; the node is refused, and this panel changes nothing on any node until an administrator takes the cluster over |
 | a term below the present one and a number above the last one given | that restore is already accounted for | this node, and its numbers go on from the one it showed |
 
 Any other proven number says nothing about the database.
+
+A term above the present one is not read as a restore. The panel whose server was thought lost comes
+back with the term it had, while the restored one has already moved to a higher term. If the old panel
+moved above that, it would take the cluster away from the new one merely by being switched on, and the
+new one would answer in the same way.
 
 The numbers of a node only grow while the authority stays the same, across a new enrolment under its
 own number too. A proof does not expire, so if they started over, one from before the new enrolment
@@ -227,7 +233,7 @@ Written with its step.
 ## The registry
 
 The panel keeps its nodes in the system module `cluster` (`crates/system/src/cluster`). Every
-installation loads it, and one without nodes gets no port, no screen and no certificate authority
+installation loads it, and one without nodes gets no port, no menu entry and no certificate authority
 from it before the first node is invited. A restore leaves its mark there all the same: the time of
 it is what stops the unfinished work of a product, and a single server has such work too. Products
 reach the registry through `keel_system::cluster::api` alone.
@@ -244,7 +250,7 @@ anything but a name or an address in brackets, a colon and a port stops the pane
 
 | Table | Holds |
 |-------|-------|
-| `cluster_state` | one row: the term, when the database was last restored, and whether the nodes have been put in doubt since |
+| `cluster_state` | one row, made by the first start: the term, when the database was last restored, whether the nodes have been put in doubt since, and the higher term of a newer panel if a node has shown one |
 | `cluster_authority` | every certificate authority the installation has had, one of them `current` at most |
 | `cluster_node` | the nodes, those that were removed included; the panel's own server is the one of the kind `local` |
 | `cluster_admission` | the invitations and what a server sent in answer |
@@ -261,6 +267,70 @@ backup and a restore never reach, so the throwaway key they run with cannot lose
 problem `cluster.authority.lost` stands until the next invitation makes a new authority. Every node
 has to be enrolled again then: the old key is gone, and with it the only thing the nodes trust.
 
+**An invitation** lets one server in. `cluster.node.invite` takes a name for a new node or the number of
+a known one and answers a key and a command. The key, `NODE-` and 16 symbols, works once and for 30
+minutes. That answer alone shows the key and the command; the database keeps the SHA-256 of the key, and
+the stored copies of the answer keep `***`. The command installs the node and names the panel and the
+fingerprint of its authority, not the key, which the new server asks for. Without an address, or with a
+port above 65535, nothing is made and the answer is `cluster.error.address`.
+
+What the server sends in answer goes through one function, `apply`, called in a transaction. It reads
+the key without a lock, so a stranger who guesses keys holds nothing up, and then decides under the
+locks of the node and of the request:
+
+| Refusal | When |
+|---------|------|
+| `key` | nobody was given this key |
+| `used` | another public key was shown with it before |
+| `expired` | the 30 minutes are over |
+| `rejected` | an administrator refused the server, revoked the node, invited it again or replaced the authority, or the database was restored since the invitation |
+| `instance` | the server belonged to a node of another installation |
+| `node` | the server says it was another node than the one invited |
+| `clock` | its clock and the panel's are more than 60 seconds apart |
+
+A refusal changes nothing, so a server with a wrong clock does not spend the key. The first server that
+passes binds the key to its public key, and its node becomes `pending`. The same key with the same public
+key goes on where it stopped: it waits, or it gets the certificate that was issued meanwhile, even when
+the 30 minutes are over. That makes a cut connection harmless; the certificate is of no use to anyone
+without the private key. `standing` answers the same question for a server that is waiting on an open
+connection, changes nothing and does not look at the clock again. What a server says of itself, its name
+and its system, is shown to the administrator, so it is cut to 128 symbols of printable ASCII, and any
+other symbol becomes `?`.
+
+A known node may come back as a server that names no node at all: one that was installed anew has nothing
+left to name it with. It is let in like any other, and `keep` in the open request tells the administrator
+whether the server named this node.
+
+An administrator then compares the fingerprint of the public key with the one on the screen of the
+server. `cluster.node.approve` takes the fingerprint that was looked at, not only the number of the node:
+when another server has taken the place of the first in the meantime, the answer is a conflict and nobody
+gets a certificate. A node that is invited again stays `active` until the new server is approved, so
+an invitation alone never takes a working node away. A `pending` node whose server was not approved within
+the 30 minutes is shown as `invited` again.
+
+A node has one open request at most. Inviting it again, refusing the server, revoking the node,
+replacing the authority and restoring the database close it, and a closed request can never be approved:
+a server that was waiting while its node was revoked would otherwise bring the node back with the key it
+was revoked for. Closing a request also ends its 30 minutes at that moment, which is how a refused
+request is told from an approved one: an approved one ends later than it was decided.
+
+| Function | What it does |
+|----------|--------------|
+| `cluster.node.list`, `cluster.node.get` | the nodes that were not removed; one of them with its open request |
+| `cluster.node.invite { name }` or `{ id }` | a key and a command, for a new node or for the return of a known one |
+| `cluster.node.approve { id, fingerprint }` | issues the certificate, ends the older ones and lifts the doubt |
+| `cluster.node.reject { id }` | closes the request; a node that was never approved is `invited` again |
+| `cluster.node.revoke { id, name }` | ends every certificate; the name of the node has to be typed |
+| `cluster.node.confirm { id }` | lifts the doubt of a restore, never that of a copy |
+| `cluster.node.rename { id, name }` | the panel's own server can be renamed too |
+| `cluster.authority.replace { name }` | makes a new authority; every certificate and every request of the former one ends, and every node has to be invited again |
+| `cluster.take_over { name }` | makes this panel the one that manages the cluster again, see below |
+
+All of them are for administrators. The last two concern the whole installation, and what has to be typed
+is the host in `cluster.address`: it is the name under which the nodes know this panel. Each function that
+changes something counts it and sends an event after the commit, `cluster.node.approved` for example. The
+audit names the node of a call that concerns one node; the last two name none.
+
 **A node** is `invited`, `pending`, `active` or `revoked`. Before a product puts work on it, it asks
 `usable(tx, id)` inside the transaction that records the work. The answer is the node, or the first
 reason against it:
@@ -272,11 +342,16 @@ reason against it:
 | `cluster.node.error.pending` | it was invited and is not approved yet |
 | `cluster.node.error.doubt` | it may be a copy, or the database is a restored one |
 | `cluster.node.error.mode` | it is being emptied or is under maintenance |
+| `cluster.error.replaced` | a newer panel manages the cluster; the panel's own server stays usable |
 
-The row stays locked `FOR SHARE` until that transaction ends, so a revocation waits for the work that
-has just been placed and the next question already hears of it. Outside a transaction the lock would
-be worth nothing, and `usable` refuses. The refusals carry neither the name nor the number of the
-node, because a customer may be the one who reads them.
+The rows of the node and of the state stay locked `FOR SHARE` until that transaction ends, so a
+revocation waits for the work that has just been placed and the next question already hears of it.
+Outside a transaction the lock would be worth nothing, and `usable` refuses. The refusals carry
+neither the name nor the number of the node, because a customer may be the one who reads them.
+
+`usable` does not ask whether the node is connected. A node that is switched off is usable, and so is one
+that lost its certificate with a replaced authority: it stays `active`, but cannot connect until it is
+invited again.
 
 `local(tx, name)` answers the number of the panel's own server and makes its row on the first call;
 there is never a second one. It has no certificate, is never revoked and is never in doubt.
@@ -296,14 +371,17 @@ Approving also takes back the last session number the node has proven, but never
 given: under the same authority that count only grows (see "The proof of a session number").
 
 **The term and a restored database.** The term begins as the time in milliseconds at which its row is
-made: with the row of the panel's own server or with the first authority, whichever comes first, or
-by a restore if there was neither. No authority is made without it, so a database that can check a
-proof always has a term to compare it with. After that the term changes only when the database goes
-back in time, and there are two ways to learn of it: `keel restore`, and a node that shows a proof the
-database does not account for. Both lead to one function, which in one statement:
+made, by the first start of the module. So every backup taken after that carries the row, and the mark
+of a restore is not lost on a server without nodes either. No authority is made without it, so a database
+that can check a proof always has a term to compare it with. After that the term changes in three cases:
+`keel restore`, a node that shows a proof the database does not account for, and an administrator who
+takes the cluster over from a newer panel. All three lead to one function, which in one statement:
 
-- moves the term to the largest of the stored one plus 1, the one in the proof plus 1, and the
+- moves the term to the largest of the stored one plus 1, the one it was told of plus 1, and the
   present time, so it grows even when the clock went back;
+- forgets the newer panel, if there was one;
+- closes every open request, and a `pending` node is `invited` again: the copy may hold a request that was
+  refused after it was made;
 - writes when it happened, which `restored_at` tells the products;
 - puts every remote node in doubt as `restored`. A node may have been removed or revoked after the
   copy was made, and the restored database knows nothing of it, so an administrator confirms each.
@@ -325,12 +403,25 @@ A database put back past `keel restore`, from an image of the disk for example, 
 Then the panel learns of it only when a node shows a number the database does not remember, and until
 then a node that was removed or revoked since is taken for a good one.
 
+**A newer panel.** A node that shows a proof of a higher term has been with another panel that was
+started from a copy of this database, and `cluster_state.replaced_by` keeps that term. While it is set,
+`usable` refuses every remote node with `cluster.error.replaced`, and the critical problem
+`cluster.replaced` tells the administrator to choose. Either this panel is the old one and is switched
+off, or it is the right one, and `cluster.take_over` makes it so: its term rises above the one it was
+shown, every remote node is in doubt as after a restore, and the other panel in turn learns from the first
+node it meets that it was replaced. Without `replaced_by` the function answers a conflict. The registry
+itself can still be changed on such a panel: it invites, approves and revokes, and a server approved there
+holds a certificate that the newer panel does not know.
+
 What the source writes into the archive is the term, for people to read: the hook does not depend on
 it, since a damaged file must not keep the nodes from the doubt. On a database this binary has not
 migrated yet it writes no term, and the backup is taken.
 
-A transaction that touches more than one of these takes them in this order: the state, the authority,
-the node, its certificates, its link.
+A transaction that locks more than one of these takes them in this order: `cluster_state`, the
+authority, the node, its request, its certificates, its link. The request is found by its key or its
+number without a lock, and is read again under its own lock once the node is held. Whoever may write
+`cluster_state` later in the transaction locks it for the write at once: two transactions that both hold
+it shared would wait for each other.
 
 ## Doubt
 

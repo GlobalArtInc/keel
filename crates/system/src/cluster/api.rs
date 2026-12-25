@@ -15,6 +15,7 @@ pub const ERROR_REVOKED: &str = "cluster.node.error.revoked";
 pub const ERROR_DOUBT: &str = "cluster.node.error.doubt";
 pub const ERROR_MODE: &str = "cluster.node.error.mode";
 pub const ERROR_NAME: &str = "cluster.node.error.name";
+pub const ERROR_REPLACED: &str = "cluster.error.replaced";
 pub const ERROR_STORED: &str = "cluster.error.stored";
 
 macro_rules! stored {

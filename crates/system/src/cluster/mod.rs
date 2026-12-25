@@ -1,7 +1,9 @@
+mod admission;
 pub mod api;
 mod authority;
 mod config;
 mod entity;
+mod functions;
 mod nodes;
 mod restore;
 
@@ -10,12 +12,22 @@ use keel_sdk::system::{ContextExt, Installation, SecretCipher};
 
 use api::ClusterNodes;
 
+pub use admission::{
+    Applied, ERROR_ENTROPY, ERROR_FINGERPRINT, ERROR_REQUEST, KEY_PREFIX, KEY_SYMBOLS, SKEW,
+    Server, TTL, Verdict, apply, close, standing,
+};
 pub use authority::{Authorities, Current, ERROR_AUTHORITY, PROBLEM_LOST};
-pub use config::{ClusterConfig, PORT, SECTION};
+pub use config::{ClusterConfig, ERROR_ADDRESS, PORT, SECTION};
+pub use functions::{
+    APPROVE, CONFIRM, ERROR_INSTALLATION, ERROR_NAME_FORM, ERROR_NOT_REPLACED, ERROR_ONE,
+    ERROR_TYPED, EVENT_APPROVED, EVENT_CONFIRMED, EVENT_INVITED, EVENT_REJECTED, EVENT_RENAMED,
+    EVENT_REPLACED, EVENT_REVOKED, EVENT_TAKEN_OVER, GET, INVITE, LIST, REJECT, RENAME, REPLACE,
+    REVOKE, TAKE_OVER,
+};
 pub use nodes::{
     ERROR_COPIED, ERROR_KEY, ERROR_LOCAL, Registry, approve, confirm, create, held, issue, revoke,
 };
-pub use restore::{BACKUP, BACKUP_FILE, ERROR_BACKUP, RolledBack, rolled_back};
+pub use restore::{BACKUP, BACKUP_FILE, ERROR_BACKUP, PROBLEM_REPLACED, RolledBack, rolled_back};
 
 pub const ERROR_NOT_STARTED: &str = "cluster.error.not_started";
 pub const ERROR_TRANSACTION: &str = "cluster.error.transaction";
@@ -42,11 +54,24 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(ConfigSection::new::<ClusterConfig>(SECTION))
         .contribute(authority::lost())
         .contribute(restore::source())
+        .contribute(restore::replaced())
+        .function(functions::list())
+        .function(functions::get())
+        .function(functions::invite(&registry))
+        .function(functions::approve(&registry))
+        .function(functions::reject(&registry))
+        .function(functions::revoke(&registry))
+        .function(functions::confirm(&registry))
+        .function(functions::rename(&registry))
+        .function(functions::replace(&registry))
+        .function(functions::take_over(&registry))
         .i18n("en", include_str!("../../i18n/cluster/en.json"))
         .i18n("ru", include_str!("../../i18n/cluster/ru.json"))
         .start(move |ctx| async move {
             let clock = ctx.require::<dyn Clock>()?;
-            restore::settle(&ctx.db(), clock.now()).await?;
+            let now = clock.now();
+            restore::settle(&ctx.db(), now).await?;
+            restore::begin(&ctx.db(), now).await?;
             registry.attach(clock);
             Ok(())
         })

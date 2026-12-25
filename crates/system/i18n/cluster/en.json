@@ -1,27 +1,97 @@
 {
   "cluster": {
     "authority": {
-      "lost": "The key of the cluster's certificate authority does not open with the secret key of this installation, so its nodes cannot connect. Invite a node to create a new authority, then enroll every node again with keel agent enroll --keep"
+      "lost": "The key of the cluster's certificate authority does not open with the secret key of this installation, so its nodes cannot connect. Invite a node to create a new authority, then enroll every node again with keel agent enroll --keep",
+      "name": "Host of the panel, to confirm"
     },
     "error": {
+      "address": "The panel has no address its nodes could find it at. Set cluster.address in config.yaml to a name and a port from 1 to 65535 and restart the panel",
       "authority": "The cluster has no certificate authority that opens. Inviting a node creates one",
       "backup": "The state of the cluster could not be written to the backup or brought up to date after a restore",
+      "entropy": "The system gave no randomness",
+      "installation": "To confirm, type {name}, the host from cluster.address in config.yaml",
+      "not_replaced": "No newer panel manages the cluster, so there is nothing to take over",
       "not_started": "The cluster module is not started",
+      "replaced": "The nodes are managed by another, newer panel",
       "stored": "The cluster holds a value that cannot be read ({value})",
       "transaction": "A change of the cluster needs a transaction"
     },
+    "name": "Host of the panel, to confirm",
     "node": {
+      "action": {
+        "confirm": "Confirm after a restore",
+        "create": "Add a node",
+        "reject": "Reject",
+        "revoke": "Revoke"
+      },
+      "column": {
+        "approvedAt": "Approved",
+        "createdAt": "Added",
+        "doubt": "Doubt",
+        "kind": "Type",
+        "mode": "Mode",
+        "name": "Name",
+        "state": "State"
+      },
+      "command": "Command for the new server",
+      "confirm": {
+        "confirm": "The database was restored from a copy, and the copy does not know which nodes were removed or revoked after it was made. Confirm only a node that still belongs to the cluster",
+        "reject": "The server that is waiting gets no certificate, and its key stops working. The node stays in the list and can be invited again",
+        "revoke": "The node loses its certificates at once and the panel can no longer reach it. Its machines keep running. To bring it back, invite it again and enroll it with keel agent enroll --keep"
+      },
+      "doubt": {
+        "copied": "Copied",
+        "restored": "Database restored"
+      },
+      "empty": "No nodes yet",
       "error": {
         "copied": "The certificate of the node was used by a second machine. Confirming is not enough: invite the node again and enroll it",
         "doubt": "The node is in doubt: until an administrator decides, it can only be read",
+        "fingerprint": "This is not the fingerprint of the server that is waiting now. Open the node again and compare it with the one on the screen of the server",
         "key": "This key belongs to another node, was used before or was revoked. The node needs a new one",
         "local": "This is the panel's own server, it has no certificate and no invitation",
         "mode": "The node is being emptied or is under maintenance",
         "name": "A node named {name} already exists",
+        "name_form": "A name is not empty and holds no control characters",
+        "one": "Give either a name for a new node or the number of a known one",
         "pending": "The node is not connected yet",
+        "request": "Nobody is waiting for a decision: the server has not asked yet, its invitation ran out, or the decision was made",
         "revoked": "The node is revoked",
+        "typed": "To confirm, type the name of the node, {name}",
         "unknown": "There is no such node"
+      },
+      "expiresAt": "Works until",
+      "id": "Node",
+      "invite": {
+        "title": "Add a node"
+      },
+      "key": "One-time key",
+      "kind": {
+        "local": "This server",
+        "remote": "Remote"
+      },
+      "list": {
+        "title": "Nodes"
+      },
+      "mode": {
+        "active": "Active",
+        "draining": "Being emptied",
+        "maintenance": "Maintenance"
+      },
+      "name": "Name",
+      "page": {
+        "main": "Node"
+      },
+      "rename": {
+        "title": "Rename the node"
+      },
+      "state": {
+        "active": "Active",
+        "invited": "Invited",
+        "pending": "Waiting for approval",
+        "revoked": "Revoked"
       }
-    }
+    },
+    "replaced": "A node has met a newer panel of this installation, so this one no longer manages the cluster and may only read its nodes. If the newer panel is the right one, shut this one down. If this one is, take the cluster over with cluster.take_over"
   }
 }

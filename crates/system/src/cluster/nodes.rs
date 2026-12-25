@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock};
 use keel_link::pki::PublicKey;
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::chrono::{DateTime, Utc};
+use keel_sdk::sea_orm::sea_query::LockType;
 use keel_sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, SqlErr, Statement, Value,
@@ -11,11 +12,12 @@ use keel_sdk::{Clock, Db, Id, KeelError, Result};
 use tokio::sync::watch;
 
 use super::api::{
-    ClusterNode, ClusterNodes, Doubt, ERROR_NAME, ERROR_STORED, ERROR_UNKNOWN, NodeKind, NodeState,
+    ClusterNode, ClusterNodes, Doubt, ERROR_NAME, ERROR_REPLACED, ERROR_STORED, ERROR_UNKNOWN,
+    NodeKind, NodeState,
 };
 use super::authority::{Authorities, Current, ERROR_AUTHORITY, broken};
 use super::entity::{certificate, node};
-use super::{ERROR_NOT_STARTED, restore, transaction};
+use super::{ERROR_NOT_STARTED, admission, restore, transaction};
 
 pub const ERROR_LOCAL: &str = "cluster.node.error.local";
 pub const ERROR_COPIED: &str = "cluster.node.error.copied";
@@ -29,9 +31,12 @@ const APPROVE: &str = "UPDATE cluster_node SET state = 'active', approved_at = $
 const REVOKE: &str = "UPDATE cluster_node SET state = 'revoked', revoked_at = $2, \
     revoked_by = $3 WHERE id = $1 AND state <> 'revoked'";
 const CONFIRM: &str = "UPDATE cluster_node SET doubt = NULL, doubt_at = NULL WHERE id = $1";
+const RENAME: &str = "UPDATE cluster_node SET name = $2 WHERE id = $1";
 const END: &str = "UPDATE cluster_certificate SET ended_as = 'revoked', \
     ended_at = COALESCE(ended_at, $2) WHERE node_id = $1 \
     AND fingerprint IS DISTINCT FROM $3 AND ended_as IS DISTINCT FROM 'revoked'";
+const END_ALL: &str = "UPDATE cluster_certificate SET ended_as = 'revoked', \
+    ended_at = COALESCE(ended_at, $1) WHERE ended_as IS DISTINCT FROM 'revoked'";
 const UNPROVEN: &str = "UPDATE cluster_link SET session_proven = 0 WHERE node_id = $1";
 
 #[derive(Default)]
@@ -75,6 +80,7 @@ impl ClusterNodes for Registry {
 
     async fn usable(&self, tx: &Db, id: &Id) -> Result<ClusterNode> {
         transaction(tx)?;
+        let replaced = restore::replaced_by(tx, LockType::Share).await?.is_some();
         let node = node::Entity::find_by_id(id.to_string())
             .lock_shared()
             .one(tx)
@@ -84,6 +90,9 @@ impl ClusterNodes for Registry {
             .ok_or_else(|| KeelError::not_found(ERROR_UNKNOWN))?;
         match node.refusal() {
             Some(refusal) => Err(refusal),
+            None if replaced && node.kind == NodeKind::Remote => {
+                Err(KeelError::conflict(ERROR_REPLACED))
+            }
             None => Ok(node),
         }
     }
@@ -104,9 +113,7 @@ impl ClusterNodes for Registry {
             [Id::generate().to_string().into(), name.into(), now.into()],
         )
         .await?;
-        local(tx)
-            .await?
-            .ok_or_else(|| KeelError::conflict(ERROR_NAME).param("name", name))
+        local(tx).await?.ok_or_else(|| used(name))
     }
 
     async fn restored_at(&self, db: &Db) -> Result<Option<DateTime<Utc>>> {
@@ -132,8 +139,20 @@ pub async fn create(tx: &Db, name: &str, by: &Id, now: DateTime<Utc>) -> Result<
     }
     .insert(tx)
     .await
-    .map_err(|error| taken(error, KeelError::conflict(ERROR_NAME).param("name", name)))?;
+    .map_err(|error| taken(error, used(name)))?;
     Ok(id)
+}
+
+pub async fn rename(tx: &Db, id: &Id, name: &str) -> Result<()> {
+    living(tx, id).await?;
+    tx.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        RENAME,
+        [id.to_string().into(), name.into()],
+    ))
+    .await
+    .map_err(|error| taken(error, used(name)))?;
+    Ok(())
 }
 
 pub async fn approve(
@@ -206,6 +225,7 @@ pub async fn issue(
 
 pub async fn revoke(tx: &Db, id: &Id, by: &Id, now: DateTime<Utc>) -> Result<()> {
     held(tx, id).await?;
+    admission::close(tx, id, by, now).await?;
     execute(
         tx,
         REVOKE,
@@ -213,6 +233,26 @@ pub async fn revoke(tx: &Db, id: &Id, by: &Id, now: DateTime<Utc>) -> Result<()>
     )
     .await?;
     end(tx, id, None, now).await
+}
+
+pub async fn replace(
+    tx: &Db,
+    authorities: &Authorities,
+    by: &Id,
+    now: DateTime<Utc>,
+) -> Result<Current> {
+    transaction(tx)?;
+    restore::replaced_by(tx, LockType::Update).await?;
+    let current = authorities.replace(tx, now).await?;
+    node::Entity::find()
+        .filter(node::Column::RemovedAt.is_null())
+        .order_by_asc(node::Column::Id)
+        .lock_exclusive()
+        .all(tx)
+        .await?;
+    admission::close_all(tx, by, now).await?;
+    execute(tx, END_ALL, [now.into()]).await?;
+    Ok(current)
 }
 
 pub async fn confirm(tx: &Db, id: &Id) -> Result<()> {
@@ -224,19 +264,23 @@ pub async fn confirm(tx: &Db, id: &Id) -> Result<()> {
 }
 
 pub async fn held(tx: &Db, id: &Id) -> Result<ClusterNode> {
+    let node = living(tx, id).await?;
+    match node.kind {
+        NodeKind::Remote => Ok(node),
+        NodeKind::Local => Err(KeelError::conflict(ERROR_LOCAL)),
+    }
+}
+
+async fn living(tx: &Db, id: &Id) -> Result<ClusterNode> {
     transaction(tx)?;
-    let node = node::Entity::find_by_id(id.to_string())
+    node::Entity::find_by_id(id.to_string())
         .filter(node::Column::RemovedAt.is_null())
         .lock_exclusive()
         .one(tx)
         .await?
         .map(shown)
         .transpose()?
-        .ok_or_else(|| KeelError::not_found(ERROR_UNKNOWN))?;
-    match node.kind {
-        NodeKind::Remote => Ok(node),
-        NodeKind::Local => Err(KeelError::conflict(ERROR_LOCAL)),
-    }
+        .ok_or_else(|| KeelError::not_found(ERROR_UNKNOWN))
 }
 
 async fn end(tx: &Db, id: &Id, except: Option<&str>, now: DateTime<Utc>) -> Result<()> {
@@ -252,7 +296,7 @@ async fn end(tx: &Db, id: &Id, except: Option<&str>, now: DateTime<Utc>) -> Resu
     .await
 }
 
-async fn execute<const N: usize>(db: &Db, sql: &str, values: [Value; N]) -> Result<()> {
+pub(super) async fn execute<const N: usize>(db: &Db, sql: &str, values: [Value; N]) -> Result<()> {
     db.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
         sql,
@@ -285,9 +329,13 @@ fn shown(row: node::Model) -> Result<ClusterNode> {
     })
 }
 
-fn parsed(id: &str) -> Result<Id> {
+pub(super) fn parsed(id: &str) -> Result<Id> {
     id.parse()
         .map_err(|_| KeelError::internal(ERROR_STORED).param("value", id))
+}
+
+fn used(name: &str) -> KeelError {
+    KeelError::conflict(ERROR_NAME).param("name", name)
 }
 
 fn taken(error: DbErr, refusal: KeelError) -> KeelError {
