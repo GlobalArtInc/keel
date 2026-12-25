@@ -9,6 +9,7 @@ use crate::host::{DETACHED, Turn};
 use crate::site;
 
 pub(crate) const OUTDATED: &str = "hosting.site.outdated";
+const STUCK: &str = "hosting.site.stuck";
 
 #[derive(Serialize)]
 #[serde(crate = "keel::sdk::serde")]
@@ -57,6 +58,25 @@ pub(crate) fn source(turn: Turn) -> ProblemSource {
     ProblemSource::new(OUTDATED, move |db| {
         let turn = Arc::clone(&turn);
         async move { raises(&db, turn.outdated().reasons()?).await }
+    })
+}
+
+pub(crate) fn stuck() -> ProblemSource {
+    ProblemSource::new(STUCK, |db| async move {
+        site::Entity::find()
+            .filter(site::Column::State.eq(site::STATE_REMOVING))
+            .filter(site::Column::Error.is_not_null())
+            .order_by_asc(site::Column::Domain)
+            .all(&db)
+            .await?
+            .into_iter()
+            .map(|row| {
+                Raise::new(STUCK, &row.id, Severity::Critical).params(Left {
+                    domain: row.domain,
+                    error: row.error.unwrap_or_default(),
+                })
+            })
+            .collect()
     })
 }
 

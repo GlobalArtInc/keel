@@ -3,7 +3,7 @@ use keel::sdk::sea_orm::{ActiveModelTrait, Set};
 use keel::sdk::serde_json;
 use keel_host::api::Origin;
 
-use crate::functions::{Pick, apply_after_commit, load};
+use crate::functions::{Pick, apply_after_commit, claim, load};
 use crate::host::{Effects, Files, Turn, lacks_root};
 use crate::{PRODUCT, overrides, site};
 
@@ -88,7 +88,7 @@ pub(crate) fn set(turn: Turn) -> FunctionDef {
                 let params = call.params();
                 plain(params)?;
                 let tx = call.tx()?;
-                let current = load(tx, &params.id).await?;
+                let current = claim(tx, &params.id).await?;
                 let now = call.require::<dyn Clock>()?.now();
                 let lacking = lacks_root(&current);
                 site::ActiveModel {
@@ -111,14 +111,14 @@ pub(crate) fn set(turn: Turn) -> FunctionDef {
 pub(crate) async fn trial(call: Call<Value>, turn: Turn) -> Result<Before> {
     let params: SiteConfigSet = serde_json::from_value(call.params().clone())?;
     plain(&params)?;
-    let stored = load(call.db(), &params.id).await?;
-    let candidate = site::Model {
-        server_config: params.server,
-        pool_config: params.pool,
-        ..stored.clone()
-    };
     Effects::of(&call, &turn)?
-        .trial(call.db(), origin(&call), &stored, &candidate)
+        .trial(
+            call.db(),
+            origin(&call),
+            &params.id,
+            params.server,
+            params.pool,
+        )
         .await?;
     Ok(Before::Proceed)
 }
