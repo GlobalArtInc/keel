@@ -8,8 +8,10 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::pki::PublicKey;
 
+pub const REVISION: u32 = 1;
 pub const LINE_LIMIT: usize = 64 * 1024;
 
+pub(crate) const TEXT_LIMIT: usize = 256;
 pub(crate) const LARGEST: i64 = (1 << 53) - 1;
 
 const CHUNK: usize = 4096;
@@ -274,6 +276,14 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
             })
     }
 
+    pub(crate) async fn drain(&mut self) -> io::Result<()> {
+        self.buffer = Vec::new();
+        self.searched = 0;
+        let mut chunk = [0; CHUNK];
+        while self.from.read(&mut chunk).await? > 0 {}
+        Ok(())
+    }
+
     async fn line(&mut self) -> Result<Option<Vec<u8>>, LineError> {
         loop {
             let unseen = &self.buffer[self.searched..];
@@ -301,6 +311,19 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
             self.buffer.extend_from_slice(&chunk[..read]);
         }
     }
+}
+
+pub(crate) fn tidy(text: &str) -> String {
+    text.chars()
+        .take(TEXT_LIMIT)
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
 }
 
 fn count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {

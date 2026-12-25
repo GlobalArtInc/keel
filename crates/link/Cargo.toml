@@ -1,15 +1,24 @@
 [package]
 name = "keel-link"
-description = "The trust between a panel and its nodes: their names, the certificate authority of an installation, the TLS of the link and its messages"
+description = "The link between a panel and its nodes: their names and certificates, TLS, the messages, and the two ends of a session"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+testing = []
+
 [dependencies]
+async-trait = { workspace = true }
 base64 = { workspace = true }
+futures = { workspace = true }
 hmac = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+rand = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }
@@ -18,4 +27,8 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
+tracing = { workspace = true }
 x509-parser = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

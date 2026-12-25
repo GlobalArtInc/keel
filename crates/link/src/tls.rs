@@ -19,7 +19,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use crate::names::{self, Name};
-use crate::pki::{self, Authority, Fingerprint, NodeKey, PkiError};
+use crate::pki::{self, Authority, Fingerprint, NodeKey, PkiError, PublicKey};
 use crate::x509;
 
 pub const NODE_ALPN: &[u8] = b"keel-node/1";
@@ -95,7 +95,9 @@ pub struct NodeStream<IO> {
 
 pub struct PanelTls {
     instance: String,
+    now: Now,
     acceptor: TlsAcceptor,
+    nodes_only: TlsAcceptor,
 }
 
 impl PanelTls {
@@ -110,23 +112,40 @@ impl PanelTls {
             pair.chain,
             pair.key.der(),
             &[NODE_ALPN, ENROL_ALPN],
-            now,
+            now.clone(),
         )?;
-        Ok(Self {
-            instance: authority.instance().to_owned(),
-            acceptor: Arc::new(config).into(),
-        })
+        Ok(Self::of(authority.instance(), config, now))
     }
 
-    pub async fn accept<IO>(&self, io: IO) -> Result<Accepted<IO>, TlsError>
+    fn of(instance: &str, config: ServerConfig, now: Now) -> Self {
+        let mut nodes_only = config.clone();
+        nodes_only.alpn_protocols = vec![NODE_ALPN.to_vec()];
+        Self {
+            instance: instance.to_owned(),
+            now,
+            acceptor: Arc::new(config).into(),
+            nodes_only: Arc::new(nodes_only).into(),
+        }
+    }
+
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+
+    pub(crate) fn now(&self) -> &Now {
+        &self.now
+    }
+
+    pub async fn accept<IO>(&self, io: IO, enrolling: bool) -> Result<Accepted<IO>, TlsError>
     where
         IO: AsyncRead + AsyncWrite + Unpin,
     {
-        let stream = self
-            .acceptor
-            .accept(io)
-            .await
-            .map_err(TlsError::Handshake)?;
+        let acceptor = if enrolling {
+            &self.acceptor
+        } else {
+            &self.nodes_only
+        };
+        let stream = acceptor.accept(io).await.map_err(TlsError::Handshake)?;
         match stream.get_ref().1.alpn_protocol() {
             Some(ENROL_ALPN) => Ok(Accepted::Enrolling(stream)),
             Some(NODE_ALPN) => named(stream, &self.instance).map(Accepted::Node),
@@ -136,6 +155,9 @@ impl PanelTls {
 }
 
 pub struct NodeTls {
+    instance: String,
+    node: String,
+    root: String,
     connector: TlsConnector,
 }
 
@@ -151,8 +173,37 @@ impl NodeTls {
         let own = Some((identity.chain()?, identity.key.der()));
         let config = client(Arc::new(panel), own, NODE_ALPN, Arc::new(NoClock))?;
         Ok(Self {
+            instance: identity.instance.clone(),
+            node: identity.node.clone(),
+            root: identity.root.clone(),
             connector: Arc::new(config).into(),
         })
+    }
+
+    pub fn renewed(&self, key: &NodeKey, certificate: &str) -> Result<Self, TlsError> {
+        let public_key = key.public_key();
+        check_issued(
+            &self.root,
+            certificate,
+            &self.node,
+            &self.instance,
+            public_key,
+        )?;
+        Self::new(&Identity {
+            instance: self.instance.clone(),
+            node: self.node.clone(),
+            root: self.root.clone(),
+            certificate: certificate.to_owned(),
+            key: NodeKey::from_pem(&key.pem())?,
+        })
+    }
+
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+
+    pub fn node(&self) -> &str {
+        &self.node
     }
 
     pub async fn connect<IO>(&self, io: IO) -> Result<ClientStream<IO>, TlsError>
@@ -297,6 +348,27 @@ fn node_of(certificate: &CertificateDer<'_>, instance: &str) -> Result<String, T
         } if theirs == instance => Ok(node),
         _ => Err(TlsError::Stranger),
     }
+}
+
+pub(crate) fn check_issued(
+    root: &str,
+    certificate: &str,
+    node: &str,
+    instance: &str,
+    public_key: &PublicKey,
+) -> Result<(), TlsError> {
+    let roots = roots(pki::certificate(root)?)?;
+    let certificate = pki::certificate(certificate)?;
+    if node_of(&certificate, instance)? != node
+        || x509::fingerprint(&certificate)? != public_key.fingerprint()
+    {
+        return Err(TlsError::Stranger);
+    }
+    let inside = x509::not_before(&certificate)?;
+    WebPkiClientVerifier::builder_with_provider(roots, provider())
+        .build()?
+        .verify_client_cert(&certificate, &[], inside)?;
+    Ok(())
 }
 
 fn provider() -> Arc<CryptoProvider> {
@@ -522,10 +594,7 @@ mod tests {
             &[NODE_ALPN, ENROL_ALPN],
             at(SystemTime::now()),
         );
-        PanelTls {
-            instance: identity.instance.clone(),
-            acceptor: Arc::new(config.unwrap()).into(),
-        }
+        PanelTls::of(&identity.instance, config.unwrap(), at(SystemTime::now()))
     }
 
     fn showing(
@@ -537,10 +606,7 @@ mod tests {
         let signer = provider().key_provider.load_private_key(key.der()).unwrap();
         let mut config = ServerConfig::clone(honest.acceptor.config());
         config.cert_resolver = Arc::new(SingleCertAndKey::from(CertifiedKey::new(chain, signer)));
-        PanelTls {
-            instance: honest.instance,
-            acceptor: Arc::new(config).into(),
-        }
+        PanelTls::of(&honest.instance, config, honest.now)
     }
 
     fn panel_named(authority: &Authority, names: &[String]) -> PanelTls {
@@ -565,7 +631,7 @@ mod tests {
         Result<ClientStream<Wire>, TlsError>,
     ) {
         let (near, far) = duplex(64 * 1024);
-        tokio::join!(panel.accept(near), node.connect(far))
+        tokio::join!(panel.accept(near, true), node.connect(far))
     }
 
     async fn enrol(
@@ -576,14 +642,14 @@ mod tests {
         Result<Enrolling<Wire>, TlsError>,
     ) {
         let (near, far) = duplex(64 * 1024);
-        tokio::join!(panel.accept(near), node.connect(far))
+        tokio::join!(panel.accept(near, true), node.connect(far))
     }
 
     async fn raw(panel: &PanelTls, config: ClientConfig) -> Result<Accepted<Wire>, TlsError> {
         let (near, far) = duplex(64 * 1024);
         let connector = TlsConnector::from(Arc::new(config));
         let name = ServerName::try_from(ANY_PANEL).unwrap();
-        tokio::join!(panel.accept(near), connector.connect(name, far)).0
+        tokio::join!(panel.accept(near, true), connector.connect(name, far)).0
     }
 
     fn panel_of(authority: &Authority, instance: &str) -> Arc<PanelVerifier> {
@@ -694,9 +760,8 @@ mod tests {
         );
 
         let config = client(panel_of(&ours, ANOTHER), None, NODE_ALPN, Arc::new(NoClock)).unwrap();
-        let node = NodeTls {
-            connector: Arc::new(config).into(),
-        };
+        let mut node = NodeTls::new(&identity(&ours, FIRST, SystemTime::now())).unwrap();
+        node.connector = Arc::new(config).into();
         let refused = distrust(link(&panel(&ours), &node).await.1);
         assert!(is_of_another_name(&refused), "{refused:?}");
     }
@@ -774,10 +839,7 @@ mod tests {
             &[ENROL_ALPN],
             at(SystemTime::now()),
         );
-        let forged = PanelTls {
-            instance: INSTANCE.to_owned(),
-            acceptor: Arc::new(config.unwrap()).into(),
-        };
+        let forged = PanelTls::of(INSTANCE, config.unwrap(), at(SystemTime::now()));
         let (accepted, connected) = enrol(&forged, &newcomer).await;
         let refused = distrust(connected);
         assert!(
@@ -822,6 +884,12 @@ mod tests {
             raw(&panel, nameless).await,
             Err(TlsError::NoCertificate)
         ));
+
+        let newcomer = EnrolTls::new(authority.fingerprint()).unwrap();
+        let (near, far) = duplex(64 * 1024);
+        let (accepted, connected) = tokio::join!(panel.accept(near, false), newcomer.connect(far));
+        assert!(matches!(accepted, Err(TlsError::Handshake(_))));
+        assert!(connected.is_err());
 
         let mut silent = client(trusting.clone(), None, ENROL_ALPN, Arc::new(NoClock)).unwrap();
         silent.alpn_protocols.clear();
@@ -876,5 +944,32 @@ mod tests {
         mixed.key = NodeKey::generate().unwrap();
         assert!(matches!(NodeTls::new(&mixed), Err(TlsError::Config(_))));
         assert!(!format!("{mixed:?}").contains("BEGIN"));
+    }
+
+    #[tokio::test]
+    async fn a_renewed_certificate_is_taken_only_for_the_same_node_and_the_new_key() {
+        let now = SystemTime::now();
+        let ours = authority(INSTANCE);
+        let node = NodeTls::new(&identity(&ours, FIRST, now)).unwrap();
+        let key = NodeKey::generate().unwrap();
+        let issued = |authority: &Authority, node: &str, key: &NodeKey| {
+            let issued = authority.node(node, key.public_key(), now).unwrap();
+            issued.certificate
+        };
+        for certificate in [
+            issued(&authority(INSTANCE), FIRST, &key),
+            issued(&authority(ANOTHER), FIRST, &key),
+            issued(&ours, SECOND, &key),
+            issued(&ours, FIRST, &NodeKey::generate().unwrap()),
+            ours.certificate_pem().to_owned(),
+        ] {
+            assert!(node.renewed(&key, &certificate).is_err());
+        }
+        let renewed = node.renewed(&key, &issued(&ours, FIRST, &key)).unwrap();
+        let (accepted, _) = link(&panel(&ours), &renewed).await;
+        let Ok(Accepted::Node(shown)) = accepted else {
+            panic!("the renewed certificate was not accepted");
+        };
+        assert_eq!(shown.fingerprint, key.fingerprint());
     }
 }

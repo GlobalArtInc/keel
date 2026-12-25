@@ -59,6 +59,9 @@ futures = "0.3"
 hmac = "0.13"
 hostname = "0.4"
 http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 idna = "1"
 indexmap = { version = "2", features = ["serde"] }
 insta = { version = "1", features = ["json", "redactions"] }
