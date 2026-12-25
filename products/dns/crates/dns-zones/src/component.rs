@@ -75,8 +75,14 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     if replicas > 0 {
         facts = facts.holds("dns.component.replicas", replicas);
     }
-    if answers && resolves_here().await {
-        facts = facts.affects("dns.component.resolver", 1);
+    if answers {
+        if zones > 0 {
+            facts = facts.affects("dns.component.secondaries", 1);
+        }
+        facts = facts.affects("dns.component.outside", 1);
+        if resolves_here().await {
+            facts = facts.affects("dns.component.resolver", 1);
+        }
     }
     Ok(facts)
 }

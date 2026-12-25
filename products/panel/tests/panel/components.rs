@@ -184,7 +184,9 @@ async fn the_panel_declares_seven_components_and_each_says_what_it_runs_on_and_h
                 .holds("hosting.database.component.servers", 1)
                 .holds("hosting.database.component.databases", 0)
                 .affects("hosting.database.component.here", 0)
-                .affects("hosting.database.component.copies", 0),
+                .affects("hosting.database.component.outside", 1)
+                .affects("hosting.database.component.copies", 0)
+                .affects("hosting.database.component.dumps", 0),
         ),
         (
             "dns",
@@ -303,7 +305,9 @@ async fn what_a_component_holds_is_still_said_when_the_server_cannot_name_its_pa
         .holds("hosting.database.component.servers", 1)
         .holds("hosting.database.component.databases", 0)
         .affects("hosting.database.component.here", 0)
-        .affects("hosting.database.component.copies", 0);
+        .affects("hosting.database.component.outside", 1)
+        .affects("hosting.database.component.copies", 0)
+        .affects("hosting.database.component.dumps", 0);
     assert_eq!(gathered(&harness, "hosting.database").await, database);
     let listed = harness
         .call(
@@ -359,7 +363,9 @@ async fn a_remote_database_server_counts_as_holding_when_the_local_one_is_not_in
         .holds("hosting.database.component.servers", 0)
         .holds("hosting.database.component.databases", 0)
         .affects("hosting.database.component.here", 0)
-        .affects("hosting.database.component.copies", 0);
+        .affects("hosting.database.component.outside", 0)
+        .affects("hosting.database.component.copies", 0)
+        .affects("hosting.database.component.dumps", 0);
     assert_eq!(gathered(&harness, "hosting.database").await, nothing);
     rows(&harness, REMOTE).await;
     let remote = ComponentFacts::new()
@@ -367,7 +373,9 @@ async fn a_remote_database_server_counts_as_holding_when_the_local_one_is_not_in
         .holds("hosting.database.component.servers", 1)
         .holds("hosting.database.component.databases", 0)
         .affects("hosting.database.component.here", 0)
-        .affects("hosting.database.component.copies", 0);
+        .affects("hosting.database.component.outside", 0)
+        .affects("hosting.database.component.copies", 0)
+        .affects("hosting.database.component.dumps", 0);
     assert_eq!(gathered(&harness, "hosting.database").await, remote);
     harness.finish().await;
 }

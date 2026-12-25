@@ -79,10 +79,13 @@ impl Attached {
             return Ok(());
         };
         let paused = self.effects.paused();
-        if paused && (row.via == VIA_AGENT || !login::owed(&db, id).await?) {
+        let errand = Errand::installation(run.db(), &run.request_id());
+        if paused && row.via == VIA_AGENT {
+            return self.effects.lock_owed(&errand).await;
+        }
+        if paused && !login::owed(&db, id).await? {
             return Ok(());
         }
-        let errand = Errand::installation(run.db(), &run.request_id());
         if row.via == VIA_AGENT {
             self.send_again(&errand, id).await;
             return self.measure_local(run, &row).await;

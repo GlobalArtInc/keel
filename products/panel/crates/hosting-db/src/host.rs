@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -26,6 +27,7 @@ use crate::component::{ID, MARIADB};
 use crate::config::DatabaseConfig;
 use crate::road::{Engine, Lanes, Road, Verdict, Ways, gone};
 use crate::server::{self, LOCAL, UNREACHED, VIA_NETWORK};
+use crate::survey::detail_of;
 use crate::{PRODUCT, database, grant, limit, login, undumped};
 
 const OP: &str = "mariadb.exec";
@@ -36,6 +38,8 @@ const BACKUP_FAILED: &str = "hosting.database.error.backup";
 pub(crate) const DATABASE_TAKEN: &str = "hosting.database.error.exists";
 pub(crate) const LOGIN_TAKEN: &str = "hosting.database.error.user_exists";
 const HOST_POLICY: &str = "host.error.policy";
+const HOST_EXEC: &str = "host.error.exec_failed";
+const DISCONNECTED: [&str; 4] = ["ERROR 2002 ", "ERROR 2003 ", "ERROR 2006 ", "ERROR 2013 "];
 const FOREIGN: &str = "hosting.database.error.foreign";
 const ACCOUNT: &str = "hosting.database.error.account";
 const MISSING: &str = "keel.error.service_missing";
@@ -46,7 +50,7 @@ const CLIENT_BUSY: &str = "dbclient.error.busy";
 const UNUSABLE: &str = "hosting.database.error.database_unusable";
 const REFUSALS: [&str; 2] = ["dbclient.error.", "host.error."];
 const SILENT: usize = 3;
-const RESTING: [&str; 2] = ["inactive", "failed"];
+const INACTIVE: &str = "inactive";
 
 pub(crate) struct Gone {
     pub(crate) server: String,
@@ -73,6 +77,11 @@ pub(crate) struct Change {
 enum Touch<'a> {
     Password(&'a Secret),
     State,
+}
+
+enum Touched {
+    Done,
+    Waits(Option<KeelError>),
 }
 
 #[derive(Clone)]
@@ -713,19 +722,13 @@ impl Effects {
         Ok(())
     }
 
-    async fn touch(&self, errand: &Errand, id: &str, touch: Touch<'_>) -> Result<()> {
+    async fn touch(&self, errand: &Errand, id: &str, touch: Touch<'_>) -> Result<Touched> {
         let db = &errand.db;
         let Some(seen) = login::Entity::find_by_id(id).one(db).await? else {
-            return Ok(());
+            return Ok(Touched::Done);
         };
         let road = self.road_for(errand, &seen.server_id).await?;
-        if matches!(touch, Touch::State) && !road.networked() && self.paused() {
-            tracing::info!(
-                login = seen.name.as_str(),
-                "the database server of this host is turned off; the lock or unlock is sent when it is on again"
-            );
-            return Ok(());
-        }
+        let turned_off = || matches!(touch, Touch::State) && !road.networked() && self.paused();
         let _lane = self.lanes.enter(&road, db).await?;
         let tx = begin(db).await?;
         if matches!(touch, Touch::State) {
@@ -740,15 +743,31 @@ impl Effects {
             found = found.filter(login::within_reach());
         }
         let Some(row) = found.one(&tx).await? else {
-            return commit(tx).await;
+            commit(tx).await?;
+            return Ok(Touched::Done);
         };
         let serving =
             matches!(touch, Touch::State) && self.in_service(&tx, &row.account_id).await?;
+        if serving && turned_off() {
+            commit(tx).await?;
+            tracing::info!(
+                login = row.name.as_str(),
+                "the database server of this host is turned off; the unlock of a database user is sent when it is on again"
+            );
+            return Ok(Touched::Waits(None));
+        }
         let sent = match touch {
-            Touch::Password(_) if !login::usable(&row) => return commit(tx).await,
+            Touch::Password(_) if !login::usable(&row) => {
+                commit(tx).await?;
+                return Ok(Touched::Done);
+            }
             Touch::Password(password) => road.set_password(&row.name, password).await,
             Touch::State if serving => road.unlock(&row.name).await,
             Touch::State => road.lock(&row.name).await,
+        };
+        let sent = match sent {
+            Err(refused) if turned_off() => return self.owe(tx, &row, refused).await,
+            sent => sent,
         };
         let failed = match (&sent, touch) {
             (Err(error), Touch::Password(_)) => Some(error),
@@ -781,7 +800,25 @@ impl Effects {
                 .exec(&tx)
                 .await?;
         }
-        finish(tx, sent).await
+        finish(tx, sent).await.map(|()| Touched::Done)
+    }
+
+    async fn owe(&self, tx: Db, row: &login::Model, refused: KeelError) -> Result<Touched> {
+        if !row.behind {
+            login::Entity::update_many()
+                .col_expr(login::Column::Behind, Expr::value(true))
+                .filter(login::Column::Id.eq(row.id.as_str()))
+                .exec(&tx)
+                .await?;
+        }
+        commit(tx).await?;
+        tracing::info!(
+            login = row.name.as_str(),
+            error = refused.key(),
+            detail = ?refused.params().get("detail"),
+            "the database server of this host is turned off and did not take the lock or unlock of a database user; it is sent again when it is on"
+        );
+        Ok(Touched::Waits(Some(refused)))
     }
 
     pub(crate) async fn change_login(
@@ -898,19 +935,11 @@ impl Effects {
     }
 
     pub(crate) async fn send_again(&self, errand: &Errand, server: &str) -> Result<()> {
-        let rows = login::Entity::find()
-            .filter(login::Column::ServerId.eq(server))
-            .filter(login::within_reach())
-            .filter(
-                Condition::any()
-                    .add(login::Column::Behind.eq(true))
-                    .add(login::Column::State.eq(login::STATE_ERROR)),
-            )
-            .order_by_asc(login::Column::Name)
-            .all(&errand.db)
-            .await?;
+        let unsettled = Condition::any()
+            .add(login::Column::Behind.eq(true))
+            .add(login::Column::State.eq(login::STATE_ERROR));
         let mut silent = 0;
-        for row in rows {
+        for (_, row) in self.locks_first(errand, server, unsettled).await? {
             if silent == SILENT {
                 tracing::warn!(
                     server,
@@ -932,6 +961,72 @@ impl Effects {
             );
         }
         Ok(())
+    }
+
+    pub(crate) async fn lock_owed(&self, errand: &Errand) -> Result<()> {
+        let behind = Condition::all().add(login::Column::Behind.eq(true));
+        for (serving, row) in self.locks_first(errand, LOCAL, behind).await? {
+            if serving {
+                break;
+            }
+            let refused = match self.touch(errand, &row.id, Touch::State).await {
+                Ok(Touched::Done | Touched::Waits(None)) => continue,
+                Ok(Touched::Waits(Some(refused))) => refused,
+                Err(error) => {
+                    tracing::warn!(
+                        login = row.name.as_str(),
+                        error = error.key(),
+                        detail = ?error.params().get("detail"),
+                        "a database user of this server was not locked"
+                    );
+                    error
+                }
+            };
+            if passing(&refused) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn locks_first(
+        &self,
+        errand: &Errand,
+        server: &str,
+        which: Condition,
+    ) -> Result<Vec<(bool, login::Model)>> {
+        let rows = login::Entity::find()
+            .filter(login::Column::ServerId.eq(server))
+            .filter(login::within_reach())
+            .filter(which)
+            .order_by_asc(login::Column::Name)
+            .all(&errand.db)
+            .await?;
+        let mut accounts: HashMap<String, bool> = HashMap::new();
+        let mut found = Vec::with_capacity(rows.len());
+        for row in rows {
+            let serving = match accounts.get(&row.account_id) {
+                Some(serving) => *serving,
+                None => {
+                    let serving = match self.in_service(&errand.db, &row.account_id).await {
+                        Ok(serving) => serving,
+                        Err(error) => {
+                            tracing::error!(
+                                account = row.account_id.as_str(),
+                                error = %error,
+                                "the account of a database user could not be read, so its lock or unlock goes last"
+                            );
+                            true
+                        }
+                    };
+                    accounts.insert(row.account_id.clone(), serving);
+                    serving
+                }
+            };
+            found.push((serving, row));
+        }
+        found.sort_by_key(|(serving, _)| *serving);
+        Ok(found)
     }
 
     pub(crate) async fn check_undumped(&self, errand: &Errand) -> Result<()> {
@@ -991,7 +1086,7 @@ impl Effects {
                             "the repeated lock or unlock of a database user was refused"
                         );
                     }
-                    Ok(()) => turn.done(id),
+                    Ok(_) => turn.done(id),
                 }
             }
         }
@@ -1103,7 +1198,14 @@ async fn lost(road: &Road, login: &str, refused: &KeelError) -> bool {
 }
 
 pub(crate) fn passing(error: &KeelError) -> bool {
-    error.code() == ErrorCode::Unavailable || error.key() == CLIENT_BUSY
+    error.code() == ErrorCode::Unavailable || error.key() == CLIENT_BUSY || disconnected(error)
+}
+
+fn disconnected(error: &KeelError) -> bool {
+    error.key() == HOST_EXEC
+        && detail_of(error)
+            .lines()
+            .any(|line| DISCONNECTED.iter().any(|code| line.starts_with(code)))
 }
 
 fn is_refusal(error: &KeelError) -> bool {
@@ -1141,7 +1243,7 @@ impl Attached {
         };
         services.iter().any(|service| {
             service.name == MARIADB
-                && RESTING.contains(&service.state.as_str())
+                && service.state == INACTIVE
                 && (service.enabled == Some(false) || self.components.paused(ID))
         })
     }
@@ -1354,5 +1456,10 @@ mod tests {
         assert!(is_refusal(&KeelError::forbidden("dbclient.error.denied")));
         assert!(!is_refusal(&KeelError::conflict(CLIENT_BUSY)));
         assert!(!is_refusal(&KeelError::internal("keel.error.internal")));
+        let failed = |detail: &str| KeelError::internal(HOST_EXEC).param("detail", detail);
+        let down = failed("ERROR 2002 (HY000): Can't connect to local server through socket");
+        assert!(passing(&down) && !is_refusal(&down));
+        let refused = failed("ERROR 1396 (HY000) at line 3: Operation ALTER USER failed");
+        assert!(!passing(&refused) && is_refusal(&refused));
     }
 }

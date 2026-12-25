@@ -77,6 +77,8 @@ async fn keeldns_declares_dns_and_it_says_the_bind_it_runs_on_and_the_zones_it_h
             ComponentFacts::new()
                 .package("BIND", "9.20.11".to_owned())
                 .holds("dns.component.zones", 1)
+                .affects("dns.component.secondaries", 1)
+                .affects("dns.component.outside", 1)
         )
     );
     harness.finish().await;

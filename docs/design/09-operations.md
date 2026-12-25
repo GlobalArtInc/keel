@@ -728,12 +728,14 @@ sources `hosting_database.dumps` and `hosting_mail.maildirs` read their configur
 `BackupDir` and reach the host agent through the attach hook, so `keel backup` carries them
 without starting any module.
 
-While `mariadb` rests and does not start with the server, or its component is turned off,
+While `mariadb` is `inactive` and does not start with the server, or its component is turned off,
 `hosting_database.dumps` leaves the databases of this server out, logs a warning and writes
 `databases.json`, `{"reason":"turned_off","databases":[{"id","name"}]}`, into the directory of the
 source `hosting_database.undumped`, which is empty otherwise. The state of the service is asked of
-the agent, because `keel backup` does not load the state of the components; a MariaDB that does not
-answer for another reason still fails the backup. The list is a source of its own because dumps have no
+the agent, because `keel backup` does not load the state of the components. A MariaDB in the state
+`failed`, or one that does not answer for another reason, fails the backup even while its component is
+off. When MariaDB is turned off in the middle, the dumps already made stay in the archive and the list
+names the rest. The list is a source of its own because dumps have no
 restore hook, and `keel restore` goes on to say that they are left in the archive. The restore of the
 list marks the rows (`undumped`, a column the restore forgets first) and touches no database. When the
 component is turned on, and in the hourly job, the marked names are compared with the databases of the

@@ -123,18 +123,15 @@ pub(crate) async fn refuse_stranding<P>(call: &Call<P>, account: &str) -> Result
     let databases = database::Entity::find()
         .filter(database::Column::ServerId.eq(LOCAL))
         .filter(database::Column::AccountId.eq(account))
-        .all(tx)
+        .filter(database::not_refused())
+        .count(tx)
         .await?;
     let logins = login::Entity::find()
         .filter(login::Column::ServerId.eq(LOCAL))
         .filter(login::Column::AccountId.eq(account))
-        .all(tx)
+        .filter(login::not_refused())
+        .count(tx)
         .await?;
-    let databases = databases
-        .iter()
-        .filter(|row| database::sends_drop(row))
-        .count();
-    let logins = logins.iter().filter(|row| login::sends_drop(row)).count();
     if databases == 0 && logins == 0 {
         return Ok(());
     }

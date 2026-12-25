@@ -540,7 +540,7 @@ async fn the_mail_server_stops_receiving_first_and_starts_with_what_was_written_
         before.as_array().expect("items")[..2],
         [
             "1 mailbox receives no mail and cannot be opened",
-            "Mail that sites send waits in the queue until it is on again",
+            "Mail that sites send through sendmail waits in the queue; sites that send to port 25 get an error",
         ]
     );
     assert_ne!(before[2], own);

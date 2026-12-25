@@ -412,11 +412,16 @@ that:
 
 - `hosting.database` stops `mariadb` and a cluster `postgresql@*-clients` when the server has one. The
   PostgreSQL of the panel is not in the list and never stops. While the component is paused the hourly
-  job asks neither the local server nor a remote one, except a remote one that still owes a lock or an
-  unlock. The lock or unlock of a login of the local server is not sent and stays owed (`behind`);
-  `bring` sends what is owed as soon as MariaDB runs, and what fails there goes with the hourly job.
-  Sizes are measured by that job. Deleting an account that has databases or logins on this server is
-  refused with `hosting.database.error.account_turned_off` before any module starts to erase it. The
+  job asks no remote server, except one that still owes a lock or an unlock, and does one thing on the
+  local one: it sends the locks that are owed (`behind`) and ends at the first call MariaDB does not
+  answer. The record alone does not prove that MariaDB rests: it may not have stopped yet or not at all,
+  or root started it. So a suspension tries the lock at once as well; a failure of any kind leaves the
+  login owed, not in `error`, and is written to the log only. An unlock is not sent and stays owed. When
+  the component is turned on, `bring` sends what is owed, locks first, as soon as MariaDB runs, and also
+  when the state of the services could not be read after the start; what fails there goes with the
+  hourly job. Sizes are measured by that job. Deleting an account that has databases or logins on this
+  server, taken over ones too, is refused with `hosting.database.error.account_turned_off` before any
+  module starts to erase it; only rows the server never made (`on_host = false`) do not count. The
   backup of the panel is taken without the dumps of this server and names what it left out
   ([09-operations.md](09-operations.md#backup-and-restore)).
 - `hosting.backup` asks `paused("hosting.database")`: a schedule that came due moves on and takes no
@@ -424,13 +429,14 @@ that:
   push a whole one out. The other sites are backed up. A backup by hand and a restore of such a site
   are refused with `hosting.backup.error.databases_off`.
 - `hosting.mail` stops `postfix` and then `dovecot`. Suspending, resuming and deleting go on in the
-  maps and the passwd-file, and the services start with what was written. The dialog says that mail of
-  sites waits in the queue, and that the mail of the panel stops too when an enabled `email` channel
-  leads to an address of this server.
+  maps and the passwd-file, and the services start with what was written. The dialog says that mail sites
+  send through `sendmail` waits in the queue while port 25 refuses them, and that the mail of the panel
+  stops too when an enabled `email` channel leads to an address of this server.
 - `dns` stops `named`. While it is paused the server asks no other server for zones: `dns.primary.sync`
   ends at once, the standing question is not asked and a restored backup adopts no links. The answer to
   other servers, `dns.secondary.pull`, goes on. Zone files are written and checked without a reload.
-  When `named` runs again, `bring` starts `dns.primary.sync`. The dialog warns when
+  When `named` runs again, `bring` starts `dns.primary.sync`. The dialog says that secondary servers
+  cannot update their zones and that zones of the same BIND outside the panel stop too. It warns when
   `/etc/resolv.conf`, read as the user of the panel, names `127.0.0.1` or `::1` or names no server,
   because then the server resolves names through this BIND.
 
@@ -1773,10 +1779,11 @@ login while the server answers the lock or the unlock, so a later change of the 
 that row and marks it anew. The job begins with the accounts: a login that is still `active` while its
 account is not in service, or `suspended` while it is, missed the call of the module, and is turned
 and marked there. Then, between the question to a server and the stored answer, the job sends again to
-every login that is `behind` or in `error`, on `local` too, save a login of a network server in
-`error` with `on_host = NULL`, whose name may be a role of somebody else there, and the account as it
-is while the row is held decides between lock and unlock.
-A server that does not answer, or answers with another identity, gets none. After three silences in a
+every login that is `behind` or in `error`, locks before unlocks, on `local` too, save a login of a
+network server in `error` with `on_host = NULL`, whose name may be a role of somebody else there, and
+the account as it is while the row is held decides between lock and unlock.
+A server that does not answer, or answers with another identity, gets none. The client on this host
+that finds no MariaDB (errors 2002, 2003, 2006 and 2013) is a silence too. After three silences in a
 row the rest of its logins waits for the next hour. A refusal is an answer: it
 turns the login `error` with its key, and a login in `error` is tried every hour. A refused lock
 takes the mark. A refused unlock leaves it, as the login is still locked there and may not be

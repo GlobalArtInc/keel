@@ -313,15 +313,20 @@ runuser -u keel -- keel ctl keel.component.off ids='["hosting.site"]' hide=true
 Turning Databases off stops MariaDB. The PostgreSQL that holds the data of the panel keeps running, and
 so do databases on other servers. While it is off:
 
-- sites that use a database of this server show an error;
+- sites that use a database of this server show an error, and databases on it that are not in the panel
+  stop too;
+- database servers added to the panel cannot be managed: their databases and users are not on the
+  screens, and the panel neither checks these servers nor reports that one is down;
 - scheduled backups of sites whose users have databases here are left out, a backup by hand and a
   restore of such a site are refused;
 - the backup of the panel (`keel backup`) is made without the databases of this server, and
   `sources/hosting_database.undumped/databases.json` in the archive names them. A restore of such an
   archive leaves these databases as they are on the server. One that the server does not have gets the
   state `error`, with the reason that the backup has no dump of it, when the part is turned on or
-  within an hour while MariaDB runs; Retry creates it empty;
-- a user can be suspended, and his database logins are locked as soon as MariaDB runs again;
+  within an hour while MariaDB runs; Retry creates it empty. If MariaDB is `failed` and not stopped, the
+  backup fails: repair MariaDB first;
+- a user can be suspended, and his database logins are locked as soon as MariaDB runs again, or at once
+  when it did not stop;
 - an account with databases or database users here cannot be deleted; turn the part on first.
 
 Turning Mail server off stops Postfix and Dovecot: mail is neither received nor read, and other
@@ -333,7 +338,9 @@ Turning DNS off stops BIND: the zones of this server and the copies of zones of 
 answered here. The panel stops fetching zones from other servers and still gives them its own list.
 Changes are written to the zone files and are served when the part is on again, and the zones of other
 servers are fetched at once. If `/etc/resolv.conf` leads to this BIND, the server itself stops
-resolving names; the dialog warns about it. Name another resolver there first.
+resolving names; the dialog warns about it. Name another resolver there first. Secondary servers keep
+answering with their copies but cannot update them, and zones added to this BIND outside the panel stop
+too.
 
 A part that is only hidden shows `Hidden`; Files is always of this kind, and so is a part turned off by
 0.8.0-rc.2 or earlier. Hiding stops, deletes and uninstalls nothing. Data, configuration, packages and
@@ -342,7 +349,9 @@ linked servers, and tasks already queued finish. When a service of a hidden part
 says so, and Turn off stops it.
 
 A billing system gets no new orders for a part that is off, and what it sold before can still be
-suspended, resumed and closed. Problems about a part that is off are not reported: the open ones
+suspended, resumed and closed. One exception: closing a service deletes its account, and that is refused
+while Databases is off and the account has databases or database users on this server. Turn Databases on
+and close the service again. Problems about a part that is off are not reported: the open ones
 close without a message and are raised again after it is turned on. A user who still has sites cannot
 be deleted while Web server is off; turn it on and delete them first.
 

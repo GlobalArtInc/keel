@@ -49,12 +49,14 @@ impl<S: ComponentServices> ComponentServices for LocalServers<S> {
     async fn bring(&self, call: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
         let errand = Errand::installation(call.db().clone(), call.request_id());
         let effects = Effects::of(&call);
-        let outcomes = self.0.bring(call, target).await?;
-        let answers = target == ServiceTarget::Running
-            && outcomes
+        let brought = self.0.bring(call, target).await;
+        let may_answer = match &brought {
+            Ok(outcomes) => outcomes
                 .iter()
-                .any(|outcome| outcome.now.name == MARIADB && outcome.now.running);
-        if answers {
+                .any(|outcome| outcome.now.name == MARIADB && outcome.now.running),
+            Err(_) => true,
+        };
+        if target == ServiceTarget::Running && may_answer {
             match effects {
                 Ok(effects) => catch_up(&effects, &errand).await,
                 Err(error) => tracing::error!(
@@ -63,7 +65,7 @@ impl<S: ComponentServices> ComponentServices for LocalServers<S> {
                 ),
             }
         }
-        Ok(outcomes)
+        brought
     }
 }
 
@@ -86,6 +88,11 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     let host = call.require::<dyn HostExecutor>()?;
     let host = host.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
     let mariadb = host.pkg().get("mariadb-server").await;
+    let local = server::Entity::find_by_id(server::LOCAL)
+        .one(call.db())
+        .await?;
+    let outside =
+        !matches!(mariadb, Ok(None)) && local.is_some_and(|row| row.unassigned_count != Some(0));
     let mut servers = server::Entity::find();
     if matches!(mariadb, Ok(None)) {
         servers = servers.filter(server::Column::Id.ne(server::LOCAL));
@@ -100,7 +107,9 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
         .holds("hosting.database.component.servers", servers)
         .holds("hosting.database.component.databases", databases)
         .affects("hosting.database.component.here", here)
-        .affects("hosting.database.component.copies", here);
+        .affects("hosting.database.component.outside", u64::from(outside))
+        .affects("hosting.database.component.copies", here)
+        .affects("hosting.database.component.dumps", here);
     if databases == 0 {
         let logins = login::Entity::find().count(call.db()).await?;
         if logins > 0 {
