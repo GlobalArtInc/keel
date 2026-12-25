@@ -1,0 +1,113 @@
+:host {
+  --keel-diff-bg: var(--phx-ground-deep);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font: var(--phx-text-14);
+  color: var(--phx-ink);
+}
+.mode {
+  align-self: flex-end;
+}
+.note {
+  margin: 0;
+  color: var(--phx-ink-muted);
+}
+.code {
+  overflow-x: auto;
+  padding: 6px 0;
+  background: var(--keel-diff-bg);
+  border: 1px solid var(--phx-line);
+  border-radius: var(--phx-radius-compact);
+  font: 400 0.875rem / 20px var(--phx-font-mono);
+}
+.code:focus-visible {
+  outline: var(--phx-focus-ring);
+}
+.lines {
+  display: inline-block;
+  min-width: 100%;
+  vertical-align: top;
+}
+.row {
+  position: relative;
+  display: flex;
+  padding-right: 10px;
+}
+.row_add {
+  background: color-mix(in srgb, var(--phx-success) 14%, var(--keel-diff-bg));
+}
+.row_del {
+  background: color-mix(in srgb, var(--phx-danger) 14%, var(--keel-diff-bg));
+}
+.row_skip {
+  color: var(--phx-ink-muted);
+  background: var(--phx-tonal);
+}
+.row[data-tone='danger'] {
+  background: color-mix(in srgb, var(--phx-danger) 14%, var(--keel-diff-bg));
+  box-shadow: inset 3px 0 0 var(--phx-danger);
+}
+.row[data-tone='warning'] {
+  background: color-mix(in srgb, var(--phx-warning) 16%, var(--keel-diff-bg));
+  box-shadow: inset 3px 0 0 var(--phx-warning);
+}
+.row[data-tone='info'] {
+  box-shadow: inset 3px 0 0 var(--phx-accent);
+}
+.row_revealed {
+  outline: 2px solid var(--phx-accent);
+  outline-offset: -2px;
+}
+.num {
+  flex: none;
+  box-sizing: content-box;
+  min-width: 4ch;
+  padding: 0 10px;
+  text-align: right;
+  color: var(--phx-ink-muted);
+  user-select: none;
+}
+.sign {
+  flex: none;
+  width: 18px;
+  color: var(--phx-ink-muted);
+  user-select: none;
+}
+.row_add .num,
+.row_del .num,
+.row[data-tone] .num {
+  color: color-mix(in srgb, var(--phx-ink-muted) 50%, var(--phx-ink));
+}
+.row_add .sign {
+  color: color-mix(in srgb, var(--phx-success) 60%, var(--phx-ink));
+}
+.row_del .sign {
+  color: color-mix(in srgb, var(--phx-danger) 65%, var(--phx-ink));
+}
+.text {
+  white-space: pre;
+}
+.tok_key {
+  color: var(--phx-accent-text);
+}
+.tok_value {
+  color: color-mix(in srgb, var(--phx-success) 48%, var(--phx-ink));
+}
+.tok_comment {
+  color: var(--phx-ink-muted);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .num {
+    padding: 0 8px 0 6px;
+  }
+}

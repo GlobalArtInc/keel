@@ -1,0 +1,51 @@
+@if (switcher() && result().status === 'compared' && result().changed) {
+  <phx-switcher
+    class="mode"
+    [options]="modes()"
+    [value]="mode()"
+    [label]="text().mode"
+    (valueChange)="mode.set($event ?? 'whole')"
+  />
+}
+@if (note(); as message) {
+  <p class="note" role="status">{{ message }}</p>
+}
+@if (rows().length > 0) {
+  <div class="code" role="region" tabindex="0" [attr.aria-label]="text().label">
+    <div class="lines">
+      @for (row of rows(); track row.id) {
+        @if (row.kind === 'skip') {
+          <div class="row row_skip">
+            <span class="num"></span><span class="sign"></span
+            ><span class="text">{{ row.text }}</span>
+          </div>
+        } @else {
+          <div
+            class="row"
+            [class.row_add]="row.kind === 'add'"
+            [class.row_del]="row.kind === 'del'"
+            [class.row_revealed]="row.line !== null && revealed() === row.line"
+            [attr.data-tone]="row.tone"
+            [attr.data-line]="row.line"
+            [attr.title]="row.note"
+            [attr.tabindex]="row.line !== null && revealed() === row.line ? -1 : null"
+          >
+            <span class="num">{{ row.line }}</span>
+            <span class="sign" aria-hidden="true">{{ sign(row.kind) }}</span>
+            @if (row.kind !== 'same') {
+              <span class="sr-only">{{ row.kind === 'add' ? text().add : text().del }}</span>
+            }
+            <span class="text">
+              @for (token of row.tokens; track $index) {
+                <span [class]="'tok tok_' + token.kind">{{ token.text }}</span>
+              }
+            </span>
+            @if (row.note) {
+              <span class="sr-only">{{ row.note }}</span>
+            }
+          </div>
+        }
+      }
+    </div>
+  </div>
+}

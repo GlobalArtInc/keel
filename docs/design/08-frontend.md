@@ -53,6 +53,9 @@ cross-bumping six to eight separate npm packages. The whole library is released 
 | `@globalart/keel/client`   | `call()`, list adapter, download and upload, SSE, notifications and problems, auth and idempotency, dates | yes  |
 | `@globalart/keel/forms`    | schema + `ui` to a reactive form; pages, conditions, wizard       | yes     |
 | `@globalart/keel/renderer` | renderers by `kind`, the object renderer; view registry with generic fallback | yes |
+| `@globalart/keel/log`      | a live log: search, period, pause, wrap, download                 | yes     |
+| `@globalart/keel/diff`     | the difference of two texts, line by line                         | yes     |
+| `@globalart/keel/terminal` | a terminal over a byte stream the host provides                   | yes     |
 | `@globalart/keel/shell`    | `bootstrapKeel()`, layout, navigation, login, theme, system screens | yes   |
 | `@globalart/keel/testing`  | mock client, principal fixtures, Storybook decorators, Playwright | yes     |
 
@@ -634,6 +637,32 @@ view is judged by `/boot.views`: a link to a view that is not listed asks for it
 shows the same refusal, and an open view is checked again when the refetched boot stops or starts
 listing it; unsaved input inside a view is not kept.
 
+### `/log`, `/diff` and `/terminal`
+
+Three widgets that know nothing about a product. Containers, Kubernetes and the console of a virtual
+machine place them on their own screens, each is an entry point of its own so that a screen pays
+only for what it shows, and their labels are `keel.log.*`, `keel.diff.*` and `keel.terminal.*`.
+
+- `keel-log` takes `lines`, an observable of `{ time?, source?, level?, text }` or of arrays of
+  them, and `state`, one of `live`, `ended` and `broken`; a source that completes or fails says so
+  itself. It asks for nothing: a chosen period leaves as the `period` output and the host answers
+  with a new `lines`. Lines are gathered and drawn once per frame, the last 10 000 are kept, one
+  line is kept up to 8 000 characters, ANSI and other control sequences are removed, and only the
+  rows around the visible ones are in the document. Download and Copy give what is shown.
+- `keel-diff` takes `before`, `after`, `language` (`yaml` is coloured, anything else is plain),
+  `marks` of `{ line, tone, text }` against the lines of `after`, and `mode`, `whole` or `changes`
+  with three lines around each. `reveal(line)` scrolls to a line, opening the whole file when the
+  line is hidden. A side over 256 KiB, or two sides more than 3 000 line edits apart, are not
+  compared: `after` is shown whole, with the reason.
+- `keel-terminal` takes a `KeelDuplex`: `input(bytes)`, `resize(cols, rows)`, `output`, a `state`
+  signal of `connecting`, `open`, `waiting` and `closed`, `close()` and `retry()`. The transport is
+  the host's, and so is the session: the widget never closes it on its own. xterm.js is loaded when
+  the first terminal is drawn. What the terminal prints is hostile: the operating system commands
+  that set the title, write the clipboard (OSC 52) or hide a link behind other text (OSC 8) are
+  swallowed, and a link opens only for `http` and `https`, in a new tab without an opener. Pasted
+  text loses its control characters, and text with a line break is confirmed first.
+  Ctrl+Shift+Enter moves the keyboard out of the terminal.
+
 ### `/shell`
 
 The application frame. The shell application is a call to
@@ -972,8 +1001,9 @@ protocol, is code of `/renderer` and `/forms`:
 - the link between table selection and the bulk-action panel;
 - export.
 
-What goes into neither is a custom view of the product: the file manager, the terminal (xterm) and
-the permission matrix.
+What goes into neither is a custom view of the product: the file manager and the permission matrix.
+The terminal, the log and the difference of two texts are shared by several products and are entry
+points of `@globalart/keel` (above).
 
 Eleven components in another repository sit on the critical path of forms already in M2. The
 measures are batches bound to milestones, phoenix-ui versions pinned in `peerDependencies`, and the
