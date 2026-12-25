@@ -599,6 +599,45 @@ async fn an_account_scoped_problem_reaches_the_accounts_principals_and_shows_in_
 }
 
 #[tokio::test]
+async fn an_open_problem_passes_to_the_account_of_its_latest_raise_and_leaves_the_former_one() {
+    let harness = boot().await;
+    let accounts = harness.fixtures().accounts.clone();
+    let raised = async |account: Id, free: u64| {
+        raise(
+            &harness,
+            Raise::new("probe.quota", "s", Severity::Warning)
+                .params(json!({ "free": free }))
+                .expect("params")
+                .account(account)
+                .source(SOURCE),
+        )
+        .await
+    };
+    let first = raised(accounts.a1, 5).await;
+    let passed = raised(accounts.a2, 3).await;
+    assert_eq!(passed.id, first.id);
+    assert_eq!(passed.account_id, Some(accounts.a2));
+    raised(accounts.a2, 2).await;
+
+    for (who, total) in [(Who::A1, 0), (Who::A2, 1), (Who::Reseller, 1)] {
+        let listed = harness.call(who, PROBLEM_LIST, json!({})).await;
+        assert_eq!(data(&listed)["total"], json!(total), "{who}");
+    }
+    let told = format!("{KEY_PROBLEM_RAISED} warning {SOURCE_PROBLEM} {}", first.id);
+    for who in [Who::A1, Who::A2, Who::Admin] {
+        assert_eq!(messages(&harness, who).await, [told.as_str()], "{who}");
+    }
+    assert_eq!(events(&harness, EVENT_PROBLEM_RAISED).await.len(), 1);
+
+    Problems::clear(caller(&harness).as_ref(), "probe.quota", "s")
+        .await
+        .expect("the clear runs");
+    assert_eq!(messages(&harness, Who::A1).await, [told]);
+    assert_eq!(messages(&harness, Who::A2).await.len(), 2);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_notification_frame_is_published_after_commit_and_not_for_a_rolled_back_message() {
     let harness = boot().await;
     let mut frames = harness.live_events();

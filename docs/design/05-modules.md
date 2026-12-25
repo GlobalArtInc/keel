@@ -891,7 +891,9 @@ function attribute ([06-host.md](06-host.md)).
   wrapped by `Problems` and `Notifier` of `notify::api`, so the row and its event
   (`notify.problem.raised`, `notify.problem.cleared`, `notify.message.created`) commit together. A
   raised problem notifies the admins, an account-scoped one the account's principals as well,
-  resolved through the `at_or_above` and `of_account` lookups of `PrincipalSource`. The poll job
+  resolved through the `at_or_above` and `of_account` lookups of `PrincipalSource`; an open problem
+  passes to the account of its latest `raise`, whose principals are then notified as of a new one,
+  while the admins and the principals of the former account hear nothing. The poll job
   `notify.problems.poll`, a `CronJob` on every minute, runs the `ProblemSource` contributions
   and raises and clears what they report. Open problems appear on the dashboard through the
   module's `DashboardWidget` over `notify.problem.list`, as menu badges through `badge.problem`,

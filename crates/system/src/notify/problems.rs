@@ -114,11 +114,12 @@ fn recipients_of(problem: &Problem) -> Vec<Recipients> {
 async fn announce(
     call: &Call<impl Send + Sync>,
     problem: &Problem,
+    recipients: Vec<Recipients>,
     key: &str,
     level: keel_sdk::types::NotificationLevel,
 ) -> Result<()> {
     let message = Message {
-        recipients: recipients_of(problem),
+        recipients,
         key: key.to_owned(),
         params: serde_json::to_value(problem)?,
         level,
@@ -134,6 +135,7 @@ pub(super) async fn raise(call: &Call<Raise>) -> Result<Problem> {
     let tx = call.tx()?;
     let now = call.require::<dyn Clock>()?.now();
     let raise = call.params();
+    let account = raise.account.map(|account| account.to_string());
     if let Some(open) = open_pair(tx, &raise.key, &raise.subject).await? {
         problem::Entity::update_many()
             .filter(problem::Column::Id.eq(open.id.clone()))
@@ -141,6 +143,7 @@ pub(super) async fn raise(call: &Call<Raise>) -> Result<Problem> {
                 problem::Column::ParamsJson,
                 Expr::value(raise.params.clone()),
             )
+            .col_expr(problem::Column::AccountId, Expr::value(account.clone()))
             .col_expr(
                 problem::Column::Count,
                 Expr::col(problem::Column::Count).add(1),
@@ -148,7 +151,13 @@ pub(super) async fn raise(call: &Call<Raise>) -> Result<Problem> {
             .col_expr(problem::Column::UpdatedAt, Expr::value(now))
             .exec(tx)
             .await?;
-        return reload(tx, &open.id).await;
+        let problem = reload(tx, &open.id).await?;
+        if let Some(gained) = raise.account.filter(|_| open.account_id != account) {
+            let recipients = vec![Recipients::Account(gained)];
+            let level = problem.severity.level();
+            announce(call, &problem, recipients, KEY_PROBLEM_RAISED, level).await?;
+        }
+        return Ok(problem);
     }
     let inserted = problem::ActiveModel {
         id: Set(Id::generate().to_string()),
@@ -156,7 +165,7 @@ pub(super) async fn raise(call: &Call<Raise>) -> Result<Problem> {
         subject: Set(raise.subject.clone()),
         severity: Set(raise.severity.as_str().to_owned()),
         params_json: Set(raise.params.clone()),
-        account_id: Set(raise.account.map(|account| account.to_string())),
+        account_id: Set(account),
         source: Set(raise.source.clone()),
         count: Set(1),
         raised_at: Set(now),
@@ -168,7 +177,14 @@ pub(super) async fn raise(call: &Call<Raise>) -> Result<Problem> {
     .await?;
     let problem = problem_of(inserted)?;
     call.emit(EVENT_PROBLEM_RAISED, &problem)?;
-    announce(call, &problem, KEY_PROBLEM_RAISED, problem.severity.level()).await?;
+    announce(
+        call,
+        &problem,
+        recipients_of(&problem),
+        KEY_PROBLEM_RAISED,
+        problem.severity.level(),
+    )
+    .await?;
     Ok(problem)
 }
 
@@ -193,6 +209,7 @@ pub(super) async fn clear(call: &Call<Pair>) -> Result<Cleared> {
     announce(
         call,
         &problem,
+        recipients_of(&problem),
         KEY_PROBLEM_CLEARED,
         keel_sdk::types::NotificationLevel::Info,
     )
