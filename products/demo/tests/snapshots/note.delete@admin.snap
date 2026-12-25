@@ -5,6 +5,7 @@ info:
   level: admin
 ---
 {
+  "zzProbe": true,
   "keel": 1,
   "name": "note.delete",
   "module": "note",
