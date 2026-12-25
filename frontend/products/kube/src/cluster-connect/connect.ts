@@ -24,6 +24,7 @@ export const KEYS = {
   name: `${SCREEN}.name`,
   address: `${SCREEN}.address`,
   addressHint: `${SCREEN}.addressHint`,
+  addressFromFile: `${SCREEN}.addressFromFile`,
   way: `${SCREEN}.way`,
   wayAccount: `${SCREEN}.wayAccount`,
   wayFile: `${SCREEN}.wayFile`,
@@ -151,6 +152,13 @@ export interface CheckLine {
   label: string;
   labelParams: Record<string, unknown>;
   result: CheckRow | null;
+}
+
+export function chosenContext(rows: readonly ContextRow[], name: string): ContextRow | undefined {
+  if (name !== '') {
+    return rows.find((row) => row.name === name);
+  }
+  return rows.length === 1 ? rows[0] : undefined;
 }
 
 export const PLACES = ['name', 'server', 'namespaces', 'answer', 'kubeconfig', 'context'] as const;

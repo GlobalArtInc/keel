@@ -67,6 +67,7 @@ import {
   ask,
   callErrorOf,
   checkLines,
+  chosenContext,
   readText,
   refusalOf,
   type CheckState,
@@ -121,6 +122,7 @@ function watched<T>(control: FormControl<T>): Signal<T> {
     <phx-form-sheet
       [title]="t(keys.title)"
       [closable]="true"
+      [loading]="connecting()"
       (closed)="leave()"
       (submitted)="connect()"
     >
@@ -374,6 +376,14 @@ function watched<T>(control: FormControl<T>): Signal<T> {
                 <phx-field-error data-field="context" [text]="error" />
               }
             }
+            @if (fileAddress(); as address) {
+              <phx-form-row [label]="t(keys.address)" data-field="file-address">
+                <div class="cell">
+                  <p class="address">{{ address }}</p>
+                  <p class="help">{{ t(keys.addressFromFile) }}</p>
+                </div>
+              </phx-form-row>
+            }
           </div>
         }
       </div>
@@ -427,7 +437,13 @@ function watched<T>(control: FormControl<T>): Signal<T> {
           >
             {{ t(keys.connect) }}
           </button>
-          <button phxButton type="button" class="cancel" (click)="leave()">
+          <button
+            phxButton
+            type="button"
+            class="cancel"
+            [disabled]="connecting()"
+            (click)="leave()"
+          >
             {{ t(keys.cancel) }}
           </button>
         </div>
@@ -495,6 +511,12 @@ function watched<T>(control: FormControl<T>): Signal<T> {
       flex-direction: column;
       gap: 8px;
       min-width: 0;
+    }
+    .address {
+      margin: 0;
+      padding-top: calc((var(--phx-control-height) - 18px) / 2);
+      font: var(--phx-text-14);
+      overflow-wrap: anywhere;
     }
     .toggle {
       padding-block: calc((var(--phx-control-height) - 20px) / 2);
@@ -658,6 +680,9 @@ export class KubeClusterConnectComponent {
     const rows = this.contexts() ?? [];
     return rows.length > 1 || rows.some((row) => row.reasons.length > 0) ? rows : [];
   });
+  readonly fileAddress = computed(
+    () => chosenContext(this.contexts() ?? [], this.heldContext())?.server ?? null,
+  );
   readonly mustChoose = computed(
     () => this.heldContext() === '' && this.listed().length > 1 && !this.refusal().placed.context,
   );
@@ -943,13 +968,7 @@ export class KubeClusterConnectComponent {
     if (contexts === undefined) {
       return null;
     }
-    const chosen = this.context.value;
-    const row =
-      chosen === ''
-        ? contexts.length === 1
-          ? contexts[0]
-          : undefined
-        : contexts.find((entry) => entry.name === chosen);
+    const row = chosenContext(contexts, this.context.value);
     if (row?.server) {
       return row.server;
     }

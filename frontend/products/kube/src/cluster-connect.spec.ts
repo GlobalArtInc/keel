@@ -229,6 +229,25 @@ describe('the screen that connects a cluster', () => {
     expect(screen.answer.value).toBe('');
   });
 
+  it('waits with the form and both buttons held until the cluster is connected', async () => {
+    const { fixture, element, client, leave, screen } = await render({}, CLUSTER_CREATE);
+    const button = (name: string) => element.querySelector<HTMLButtonElement>(`button.${name}`);
+    screen.name.setValue('office-k8s');
+    screen.answer.setValue(ANSWER);
+
+    const connecting = screen.connect();
+    await settle(fixture);
+    expect(button('connect')?.disabled).toBe(true);
+    expect(button('cancel')?.disabled).toBe(true);
+    expect(element.querySelector('phx-form-sheet')?.getAttribute('aria-busy')).toBe('true');
+    await screen.connect();
+    expect(client.callsOf(CLUSTER_CREATE)).toHaveLength(1);
+
+    client.respond(0, ok({}));
+    await connecting;
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
   it('puts an error at the field the server names and the rest above the form', async () => {
     const { fixture, element, leave, screen } = await render({
       [CLUSTER_CREATE]: [
@@ -275,7 +294,12 @@ describe('the screen that connects a cluster', () => {
       'kube.cluster.error.context.exec',
     );
 
+    const address = () => element.querySelector('[data-field="file-address"]');
+    expect(address()).toBeNull();
     screen.context.setValue('good');
+    await settle(fixture);
+    expect(address()?.textContent).toContain(SERVER);
+    expect(client.callsOf(CLUSTER_CREATE)).toHaveLength(0);
     await screen.connect();
     expect(client.callsOf(CLUSTER_CREATE).map((call) => call.params)).toEqual([
       {
