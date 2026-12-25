@@ -118,11 +118,142 @@ Keys, certificates and proofs do not appear in the debug form of any of these ty
 
 ## Enrolling a node
 
-Written with its step.
+A server becomes a node over `keel-enrol/1`: one connection to TCP 1501 of the panel, made by the
+server, with JSON lines straight over TLS. The administrator gives it the address of the panel, the
+fingerprint of the authority and a key; it makes its own key pair and keeps it across every attempt.
+
+```
+server {"type":"apply","key","publicKey","name","os","version","arch","boot","time","keep":{"node","instance"}|null}
+panel  {"type":"waiting","time"}
+panel  {"type":"approved","node","instance","certificate","authority"}
+panel  {"type":"refused","reason"}
+```
+
+`waiting` comes at once and then every 20 seconds until the administrator decides; a decision reaches
+the server within two seconds. Nothing but the first line is expected from the server. A server that
+hears nothing for a minute takes the connection for broken and applies again with the same key pair,
+and the panel answers it as it answered before: what the panel remembers is the application, not the
+connection. The panel adds the time a server has been waiting to the `time` it named, so a long wait
+does not look like a clock that is behind.
+
+An approval is checked before it is believed: the authority in it has the fingerprint the
+administrator gave, the installation is the one the panel proved to be, and the certificate was
+issued by that authority to that node for the key this server made. Anything else is an error, and
+nothing of it reaches the disk.
+
+The panel agrees to `keel-enrol/1` only while somebody is invited; otherwise the handshake itself
+fails, and a stranger learns nothing. While it does, anybody on the network may connect, so:
+
+| What | Limit |
+|------|-------|
+| connections that enrol | 16; the next one takes the place of the oldest that is not waiting for the administrator, one of its own network if there is any, and is turned away when all 16 wait |
+| connections of one network that do not wait yet | 4; the next one takes the place of the oldest of them |
+| connections of one key pair that wait | 1; a newer one replaces it |
+| the application | 30 seconds after the handshake |
+| a wrong key | answered after a second |
+| messages of an unknown kind | one a second and 60 to spare |
 
 ## The session
 
-Written with its step.
+The node calls, the panel never does: a node may stand behind NAT and needs no open port. Over TLS
+with `keel-node/1` runs HTTP/2 with the roles turned around: the node opened the connection, and the
+panel sends the requests over it. The first is `CONNECT session`, and the tunnel it opens stays for as
+long as the connection lives. A second one is refused with 429, a request of an unknown kind with 404.
+
+```
+node  hello    who it is, its term, number and proof, the start of the server and of the service, the facts of the agent
+panel welcome  the term, the number of this session and its proof, or: refused with a reason
+node  beat     every 10 seconds, and at once when asked; says whether the agent answers
+panel ack      the answer to a beat; `recorded` says whether it is in the database
+panel ask      wants a beat now
+node  facts    the agent has restarted, and this is what it says of itself now
+panel renew, node renewed, panel issued    a new certificate for a new key
+both  bye      the reason of the end
+```
+
+`keel-link` holds these connections and decides nothing about nodes. The panel hands it a `Gate`,
+which says whether a node is welcome, records what it says and issues certificates; the service on a
+node hands it a `NodeSide`, which knows the agent and the disk.
+
+**What a hello proves.** The node and the address come from the certificate and the connection. A
+`hello` that names another node or installation ends the connection before the panel is asked
+anything. One certificate has at most four connections that have said no `hello` yet, and the next one
+takes the place of the oldest: a connection that says nothing keeps nobody out. After its `hello` a
+certificate is greeted on one connection, and another is closed until there is a decision.
+
+Both limits belong to the certificate and not to the node, because more than one certificate may carry
+the name of a node: a former one lives on at the disk it was copied or thrown away with, and must not
+be able to stand in the way of the present one. So two greetings of one node may run at the same time
+when they show different certificates, and it is the `Gate` that puts them in order, in its database.
+
+**The number is on the disk before the first beat.** The node checks the welcome in this order and
+does nothing further when a step fails:
+
+1. A term below the recorded one: the panel works on an older database. The session ends, and the
+   number is not kept.
+2. A number that is not above the recorded one: the session ends.
+3. A proof of more than 256 characters: the session ends. Once it was kept, no `hello` that shows it
+   might fit into a message any more.
+4. The number and its proof are written and synced to the disk.
+5. A greater term is recorded too, unless it is more than 5 minutes ahead of the clock of the node.
+   Such a session goes on and the record stays as it was, so a term from the future cannot lock the
+   node out later.
+6. The first `beat`, which tells the panel that the number is known to this disk.
+
+Two servers started from one copied disk are told apart by exactly this: the panel has seen a beat of
+a number, and the copy comes back with a smaller one. A beat of a number that never reached the disk
+would make the honest server look like its own copy. A write in progress when the connection breaks is
+waited for before the next one begins, so an older number never lands on top of a newer one.
+
+**An answer to `ask`** has to come from a node that is there now. A beat may have been waiting in the
+buffers of a connection that died long ago, so the panel also sends a request the node does not know
+and waits for its refusal: only both together are a yes.
+
+**A slow database holds up nothing but the record.** What a node says reaches the `Gate` one at a time
+and in the order it came, and while one of them is being written the session goes on reading, asks and
+can be closed, so a node is never taken for dead because the database is busy. A beat or facts that
+still wait their turn give it to newer ones, and only the beat that was written is acknowledged. A
+write that takes longer than 10 seconds is dropped, and so is the one under way when a session ends.
+
+**The end is noticed at both ends.** Each side pings every 10 seconds and gives the answer 20, so a
+connection that froze without a word is seen within 30 seconds. The panel ends a session without a
+beat for 30 seconds. The node ends one in which the panel has recorded nothing for 3 minutes and looks
+its address up again: the panel may have moved. Whatever ended a session, a panic included, the panel
+is told of it exactly once. A reason the node gave begins with `node: `, so a node cannot pass its own
+word off as a decision of the panel. The service on the node hears of every end too, and of its own
+stop.
+
+**Calling again.** At once, then after 1, 2, 4, 8, 16 and 30 seconds, each up to 30 % longer so that
+the nodes of a restarted panel do not arrive together. A session that lasted a minute starts the
+pauses over. After a refusal the node waits a minute, after `revoked` an hour. The name of the panel
+is resolved for every call, and every address it has is tried. Nothing in a `welcome` can change the
+address or the root of a node: such fields do not exist, and unknown ones are skipped.
+
+**A new certificate.** The panel asks with `renew`; the node makes a key, writes it down and sends the
+public half; the panel answers with a certificate, which the node checks against its root, its name and
+that key before it keeps it. It then ends the session and calls with the new one. The first recorded
+beat makes the new certificate the only one, and a `renew` that comes before it waits for it. A node
+that could not write the key down does not answer; the panel holds a renewal open for 5 minutes and may
+then ask again. When the panel answers `unknown` to the new certificate, and to nothing else, the node
+shows the former one once more, and if that is recorded, the new one is forgotten.
+
+**What a hostile node or stranger can take.** Every connection to the port is a stranger until it has
+shown a certificate, and every node may have been broken into:
+
+| What | Limit |
+|------|-------|
+| handshakes at a time | 64, 8 of one network (an IPv4 address or an IPv6 /64), 10 seconds each; when there is no place, the oldest is closed |
+| handshakes from the addresses of known nodes | 32 places more, which strangers cannot take |
+| from the handshake to `hello` | 10 seconds, and 4 connections of one certificate; the next one takes the place of the oldest |
+| `beat` | one in 5 seconds and one to spare, besides those that were asked for; a silence saves up to three more, because a network that stood still delivers what it held back all at once; `facts` the same |
+| messages of an unknown kind | one a second and 60 to spare |
+| the wait for the database | 10 seconds for a beat, which is then not recorded, and 15 for a greeting |
+| HTTP/2 | windows of 256 KiB for a tunnel and 32 MiB for a connection, 8 KiB of headers |
+| `hello.agent` and `facts` | 512 operations with names of up to 128 characters, texts of up to 256 without control characters; the rest is cut off, and the node stays |
+
+A node or a server that goes over a limit of its own connection loses that connection and no other.
+Only where connections compete for places, in the handshake, before `hello` and before a server that
+enrols waits for the administrator, does a newer one close an older.
 
 ## Tunnels
 

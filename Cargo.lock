@@ -2971,8 +2971,14 @@ dependencies = [
 name = "keel-link"
 version = "0.8.0-rc.55"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
+ "futures",
  "hmac 0.13.0",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rand 0.10.2",
  "rcgen",
  "rustls",
  "serde",
@@ -2981,6 +2987,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-rustls",
+ "tracing",
  "x509-parser",
 ]
 
