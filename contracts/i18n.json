@@ -50,7 +50,10 @@
           "containers.violation",
           "containers.volume"
         ],
-        "products/containers/crates/containers-stacks/i18n": ["containers.stack"]
+        "products/containers/crates/containers-stacks/i18n": [
+          "containers.compose",
+          "containers.stack"
+        ]
       }
     },
     {
