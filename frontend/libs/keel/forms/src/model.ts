@@ -16,11 +16,11 @@ import {
   type ScreenPage,
   type UiAttrs,
 } from '@globalart/keel/meta';
-import { Subscription } from 'rxjs';
+import { Subject, Subscription } from 'rxjs';
 import { applyConditions, contextOf, holds, type ConditionScope } from './conditions';
 import { mapControl, type ControlMapping, type FieldSchema } from './mapping';
 import { RemoteOptions } from './options';
-import { bindRecompute } from './recompute';
+import { RECOMPUTE_DEBOUNCE_MS, bindRecompute } from './recompute';
 import {
   defsOf,
   isObject,
@@ -192,6 +192,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
   revalidateChoices(fields);
   const visiblePages = computed(() => pages.filter((page) => page.visible()));
   const teardown = new Subscription();
+  const refused = new Subject<void>();
   const submitting = signal(false);
   const uploading = computed(() => fields.some((field) => field.upload?.busy() ?? false));
   let idempotencyKey: string | null = null;
@@ -232,6 +233,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
           for (const field of fields) {
             field.options?.refresh();
           }
+          refused.next();
         }
         return envelope;
       } finally {
@@ -264,7 +266,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
     }),
   );
   if (client !== null) {
-    teardown.add(bindRecompute(form, client));
+    teardown.add(bindRecompute(form, client, RECOMPUTE_DEBOUNCE_MS, refused));
   }
   return form;
 }

@@ -1,12 +1,14 @@
 import type { KeelClient } from '@globalart/keel/client';
 import type { Choice, Envelope, FieldError } from '@globalart/keel/meta';
 import {
+  EMPTY,
   Subject,
   Subscription,
   catchError,
   debounceTime,
   defer,
   filter,
+  finalize,
   map,
   merge,
   of,
@@ -41,6 +43,12 @@ interface Asked {
   opening: boolean;
 }
 
+interface Trigger {
+  func: string;
+  field: FormField;
+  again: Subject<boolean>;
+}
+
 export function recomputeFields(form: KeelForm): FormField[] {
   return form.fields.filter((field) => typeof field.conditions.recompute === 'string');
 }
@@ -54,10 +62,13 @@ export function bindRecompute(
   form: KeelForm,
   client: KeelClient,
   debounce = RECOMPUTE_DEBOUNCE_MS,
+  refused: Observable<void> = EMPTY,
 ): Subscription {
   const teardown = new Subscription();
   const settled = new Map<string, number>();
-  const openings = new Map<string, Subject<boolean>>();
+  const triggers: Trigger[] = [];
+  const narrowing = new Set<string>();
+  const waiting = new Map<string, number>();
   let applying = false;
   let turns = 0;
 
@@ -65,6 +76,7 @@ export function bindRecompute(
     defer(() => {
       const turn = ++turns;
       const sent = form.group.getRawValue();
+      waiting.set(func, (waiting.get(func) ?? 0) + 1);
       return client
         .call<RecomputeAnswer>(func, {
           values: recomputeBody(form),
@@ -75,12 +87,17 @@ export function bindRecompute(
             of<Envelope<RecomputeAnswer>>({ ok: false, error: unreachable(error) }),
           ),
           map((envelope) => ({ envelope, sent, turn, opening })),
+          finalize(() => waiting.set(func, (waiting.get(func) ?? 1) - 1)),
         );
     });
 
-  const settle = ({ envelope, sent, turn, opening }: Asked, again: Subject<boolean>): void => {
+  const settle = ({ envelope, sent, turn, opening }: Asked, { func, again }: Trigger): void => {
+    const told = form.unmapped();
     if (!envelope.ok) {
       applyCallError(form, envelope.error);
+      if (opening) {
+        keepTold(form, told);
+      }
       return;
     }
     const answer = latestOf(envelope.data, turn, settled);
@@ -88,14 +105,22 @@ export function bindRecompute(
     const moved = new Set(
       Object.keys(sent).filter((name) => !Object.is(form.group.controls[name].value, sent[name])),
     );
-    const kept = (name: string): boolean =>
+    if (narrowed.some((name) => form.field(name) !== undefined)) {
+      narrowing.add(func);
+    }
+    const kept = (name: string, value: unknown): boolean =>
       moved.has(name) ||
-      (opening && Object.hasOwn(form.group.controls, name) && !narrowed.includes(name));
+      (opening &&
+        Object.hasOwn(form.group.controls, name) &&
+        (!narrowed.includes(name) || unchanged(form.group.controls[name].value, value)));
     applying = true;
     try {
       applyAnswer(form, { ...answer, values: without(answer.values, kept) });
     } finally {
       applying = false;
+    }
+    if (opening) {
+      keepTold(form, told);
     }
     if (narrowed.some((name) => moved.has(name))) {
       again.next(opening);
@@ -107,32 +132,75 @@ export function bindRecompute(
     if (typeof func !== 'string') {
       continue;
     }
-    const again = new Subject<boolean>();
+    const trigger: Trigger = { func, field, again: new Subject<boolean>() };
     const changes = field.control.valueChanges.pipe(
       filter(() => !applying),
       debounceTime(debounce),
       map(() => false),
     );
     teardown.add(
-      merge(changes, again)
+      merge(changes, trigger.again)
         .pipe(switchMap((opening) => ask(func, field.name, opening)))
-        .subscribe((asked) => settle(asked, again)),
+        .subscribe((asked) => settle(asked, trigger)),
     );
-    if (!openings.has(func) && field.visible() && !isEmptyValue(field.control.value)) {
-      openings.set(func, again);
+    triggers.push(trigger);
+  }
+
+  const open = (wanted: (func: string) => boolean): void => {
+    const openings = new Map<string, Subject<boolean>>();
+    for (const { func, field, again } of triggers) {
+      if (
+        !openings.has(func) &&
+        wanted(func) &&
+        field.visible() &&
+        !isEmptyValue(field.control.value)
+      ) {
+        openings.set(func, again);
+      }
     }
-  }
-  for (const opening of openings.values()) {
-    opening.next(true);
-  }
+    for (const opening of openings.values()) {
+      opening.next(true);
+    }
+  };
+  teardown.add(
+    refused.subscribe(() => open((func) => narrowing.has(func) && (waiting.get(func) ?? 0) === 0)),
+  );
+  open(() => true);
   return teardown;
+}
+
+function unchanged(held: unknown, answered: unknown): boolean {
+  return (isEmptyValue(held) && isEmptyValue(answered)) || same(held, answered);
+}
+
+function same(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((item, index) => same(item, right[index]));
+  }
+  if (isObject(left) && isObject(right)) {
+    const names = Object.keys(left);
+    return (
+      names.length === Object.keys(right).length &&
+      names.every((name) => Object.hasOwn(right, name) && same(left[name], right[name]))
+    );
+  }
+  return Object.is(left, right);
+}
+
+function keepTold(form: KeelForm, told: readonly FieldError[]): void {
+  form.unmapped.update((added) => [
+    ...told,
+    ...added.filter((finding) => !told.some((held) => same(held, finding))),
+  ]);
 }
 
 function without(
   values: Record<string, unknown> | null | undefined,
-  dropped: (name: string) => boolean,
+  dropped: (name: string, value: unknown) => boolean,
 ): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(values ?? {}).filter(([name]) => !dropped(name)));
+  return Object.fromEntries(
+    Object.entries(values ?? {}).filter(([name, value]) => !dropped(name, value)),
+  );
 }
 
 function latestOf(

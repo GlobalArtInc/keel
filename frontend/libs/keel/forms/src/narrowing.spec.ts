@@ -3,6 +3,7 @@ import type { CallOptions } from '@globalart/keel/client';
 import {
   RECOMPUTE_DEBOUNCE_MS,
   buildForm,
+  findingsOf,
   recomputeBody,
   type FormField,
   type KeelForm,
@@ -10,7 +11,7 @@ import {
   type RecomputeRequest,
 } from '@globalart/keel/forms';
 import type { Choice, Descriptor, Envelope } from '@globalart/keel/meta';
-import { KeelMockClient, okEnvelope, readDump } from '@globalart/keel/testing';
+import { KeelMockClient, errorEnvelope, okEnvelope, readDump } from '@globalart/keel/testing';
 import { Observable, type Subscriber } from 'rxjs';
 
 const DUMP = readDump(resolve(__dirname, '../../../../../contracts/dump'), 'admin');
@@ -83,6 +84,7 @@ function open(name: string): { client: ServedClient; form: KeelForm } {
   for (const func of PLAIN) {
     client.answer(func, okEnvelope({ data: choices('foreign'), more: false }));
   }
+  client.answer('hosting.user.options', okEnvelope({ data: choices('alice'), more: false }));
   client.answer(
     'hosting.database.server.options',
     okEnvelope({ data: choices('local'), more: false }),
@@ -213,6 +215,89 @@ describe('the forms of databases', () => {
       form.destroy();
     },
   );
+});
+
+describe('a refused submission of a narrowed form', () => {
+  const UNREADY = 'hosting.database.error.unready';
+  const SHOP = '01J8A0000000000000000000A1';
+  const TICKED = [{ database: SHOP, read: true, write: false, change: false }];
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  function filled(): { client: ServedClient; form: KeelForm } {
+    const { client, form } = open(LOGIN);
+    client.reply({ values: { rights: [] }, options: { rights: choices(SHOP) } });
+    form.group.patchValue({ name: 'app', password: PASSWORD, rights: TICKED });
+    client.answer(
+      LOGIN,
+      errorEnvelope({
+        code: 'validation',
+        key: UNREADY,
+        fields: [{ path: 'rights' }, { path: '' }],
+      }),
+    );
+    return { client, form };
+  }
+
+  it('asks the recompute once more and keeps what was typed and what was refused', async () => {
+    const { client, form } = filled();
+    expect((await form.submit())?.ok).toBe(false);
+    expect(client.asked).toEqual([
+      { values: expect.objectContaining({ server: 'local', rights: TICKED }), changed: 'server' },
+    ]);
+    expect(JSON.stringify(client.asked)).not.toContain(PASSWORD);
+    const told = form.unmapped();
+    expect(told).toHaveLength(1);
+    client.reply({
+      values: {
+        name: 'suggested',
+        rights: [{ change: false, database: SHOP, read: true, write: false }],
+      },
+      options: { rights: choices(SHOP) },
+      errors: [{ path: '', code: 'late', key: 'late' }],
+    });
+    expect(offered(form, 'rights')).toEqual([SHOP]);
+    expect(form.group.getRawValue()).toEqual(
+      expect.objectContaining({ name: 'app', password: PASSWORD, rights: TICKED }),
+    );
+    expect(findingsOf(form.group.controls['rights']).map((finding) => finding.key)).toEqual([
+      UNREADY,
+    ]);
+    expect(form.unmapped().map((finding) => finding.key)).toEqual([UNREADY, 'late']);
+    expect(PLAIN.flatMap((func) => client.callsOf(func))).toEqual([]);
+    form.destroy();
+  });
+
+  it('takes away a choice that is gone from the server', async () => {
+    const { client, form } = filled();
+    await form.submit();
+    client.reply(narrowed('there', { rights: [] }));
+    expect(form.group.controls['rights'].value).toEqual([]);
+    expect(offered(form, 'rights')).toEqual(['there_shop', 'there_blog']);
+    form.destroy();
+  });
+
+  it('starts no second request while one is on its way', async () => {
+    const { client, form } = filled();
+    form.group.controls['server'].setValue('prod1');
+    jest.advanceTimersByTime(RECOMPUTE_DEBOUNCE_MS);
+    expect(client.asked).toHaveLength(1);
+    await form.submit();
+    expect(client.callsOf(RECOMPUTE)).toHaveLength(2);
+    form.destroy();
+  });
+
+  it('starts none when no recompute named the options of a field', async () => {
+    const { client, form } = open(LOGIN);
+    client.reply({ values: {} });
+    form.group.patchValue({ name: 'app', password: PASSWORD });
+    client.answer(LOGIN, errorEnvelope({ code: 'validation', key: UNREADY }));
+    await form.submit();
+    expect(client.callsOf(RECOMPUTE)).toHaveLength(1);
+    expect(client.callsOf('hosting.database.options')).toHaveLength(1);
+    form.destroy();
+  });
 });
 
 describe('the body of a recompute', () => {
