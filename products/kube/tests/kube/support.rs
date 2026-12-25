@@ -48,6 +48,7 @@ pub(crate) fn journal() -> Vec<AuditEvent> {
 pub(crate) async fn boot() -> Harness {
     Harness::new()
         .product(&keel_kube::MANIFEST)
+        .module(&keel_system::cron::MODULE)
         .module(&JOURNALIST)
         .boot()
         .await

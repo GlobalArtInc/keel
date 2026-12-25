@@ -1525,6 +1525,7 @@
           "context.user": "The user of the context is missing in the file",
           "context.username_password": "The context signs in with a user name and a password, which clusters no longer accept",
           "credential": "The stored key of the cluster cannot be used",
+          "detached": "The poll of the clusters has not started",
           "exists": "There is already a cluster named {name}",
           "field": "There is no such parameter",
           "file": {
@@ -1718,8 +1719,14 @@
           "title": "Releases"
         },
         "empty": "No releases yet",
+        "error": {
+          "detached": "The poll of the releases has not started"
+        },
         "list": {
           "title": "Releases"
+        },
+        "note": {
+          "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there"
         },
         "status": {
           "deployed": "Deployed",

@@ -4,12 +4,12 @@ use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
-use crate::release;
+use crate::{poll, release};
 
 const READ: &str = "kube.release.read";
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
-const STATUSES: [(&str, Tone); 9] = [
+pub(crate) const STATUSES: [(&str, Tone); 9] = [
     ("deployed", Tone::Success),
     ("failed", Tone::Danger),
     ("pending-install", Tone::Warning),
@@ -28,7 +28,8 @@ impl ListSource for Releases {
     type Row = release::Model;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<release::Model>> {
-        fetch_page(release::Entity::find(), call, spec).await
+        let page = fetch_page(release::Entity::find(), call, spec).await?;
+        Ok(page.notes(poll::notes(call).await?))
     }
 }
 

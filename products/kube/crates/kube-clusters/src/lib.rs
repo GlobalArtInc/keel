@@ -6,7 +6,11 @@ mod clusters;
 mod component;
 mod connect;
 mod given;
+mod lanes;
+mod poll;
 mod probe;
+mod snapshot;
+mod store;
 mod workload;
 mod workload_actions;
 mod workload_log;
@@ -25,19 +29,31 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "kube",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &[],
+    requires: &["cron"],
     migrations: Some(&MIGRATIONS),
     init,
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    let poller = Arc::new(poll::Poller::default());
     let stored = Arc::new(api::Stored::default());
+    let (polling, stopping) = (Arc::clone(&poller), Arc::clone(&poller));
     let opening = Arc::clone(&stored);
     let lanes = Arc::new(workload_actions::Lanes::default());
     r.require::<dyn SecretCipher>()
+        .require::<dyn Components>()
         .require::<dyn SettingsSource>()
         .provide::<dyn api::Clusters>(stored)
-        .attach(move |ctx| async move { opening.attach(&ctx) })
+        .function(poll::polled())
+        .contribute(poller.job())
+        .attach(move |ctx| async move {
+            opening.attach(&ctx)?;
+            polling.attach(&ctx)
+        })
+        .stop(move || async move {
+            stopping.stop().await;
+            Ok(())
+        })
         .function(connect::manifest())
         .function(connect::get())
         .function(connect::check())
