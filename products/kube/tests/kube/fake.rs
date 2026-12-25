@@ -45,6 +45,10 @@ impl Authority {
         }
     }
 
+    pub(crate) fn pem(&self) -> String {
+        self.0.pem()
+    }
+
     pub(crate) fn pasted(&self) -> String {
         json!({
             "apiVersion": "v1",
@@ -63,7 +67,9 @@ impl Authority {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Seen {
+    pub method: String,
     pub path: String,
+    pub query: String,
     pub bearer: bool,
     pub certified: bool,
     pub body: Value,
@@ -71,6 +77,8 @@ pub(crate) struct Seen {
 
 pub(crate) enum Answer {
     Json(u16, Value),
+    Log(String, bool),
+    Torn,
     Hold,
 }
 
@@ -215,6 +223,20 @@ fn serve(socket: TcpStream, config: Arc<ServerConfig>, log: &Mutex<Vec<Seen>>, h
                 let _ = stream.flush();
             }
         }
+        Answer::Log(text, open) => {
+            let head =
+                "HTTP/1.1 200 Answer\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n";
+            if stream.write_all(format!("{head}{text}").as_bytes()).is_ok()
+                && stream.flush().is_ok()
+            {
+                if open {
+                    let _ = stream.read(&mut [0; 1]);
+                }
+                stream.conn.send_close_notify();
+                let _ = stream.flush();
+            }
+        }
+        Answer::Torn => {}
         Answer::Hold => {
             let _ = stream.read(&mut [0; 1]);
         }
@@ -240,8 +262,14 @@ fn request(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> Option<Seen
     let length = header("content-length").map_or(Some(0), |length| length.parse().ok())?;
     let mut body = vec![0; length];
     stream.read_exact(&mut body).ok()?;
+    let mut asked = head.split(' ');
+    let method = asked.next()?.to_owned();
+    let target = asked.next()?;
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
     Some(Seen {
-        path: head.split(' ').nth(1)?.split('?').next()?.to_owned(),
+        method,
+        path: path.to_owned(),
+        query: query.to_owned(),
         bearer: header("authorization").is_some_and(|value| value == format!("Bearer {TOKEN}")),
         certified: stream.conn.peer_certificates().is_some(),
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),

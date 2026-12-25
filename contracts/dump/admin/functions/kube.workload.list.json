@@ -203,6 +203,54 @@
         "sortable": true
       }
     ],
+    "actions": [
+      {
+        "id": "restart",
+        "role": "button",
+        "function": "kube.workload.restart",
+        "icon": "rotate-cw",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "items": "name"
+        },
+        "hidden_if": {
+          "in": [
+            "kind",
+            [
+              "Job",
+              "CronJob"
+            ]
+          ]
+        },
+        "row_only": true
+      },
+      {
+        "id": "scale",
+        "role": "button",
+        "screen": "kube.workload.scale",
+        "icon": "sliders-horizontal",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "in": [
+            "kind",
+            [
+              "DaemonSet",
+              "Job",
+              "CronJob"
+            ]
+          ]
+        },
+        "row_only": true
+      }
+    ],
+    "row_actions": [
+      "restart",
+      "scale"
+    ],
     "empty": {
       "title": "kube.workload.empty"
     },

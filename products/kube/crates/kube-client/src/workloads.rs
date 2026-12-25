@@ -26,6 +26,11 @@ struct Newest<'w> {
     replica_set: Option<String>,
 }
 
+struct Runs {
+    selector: String,
+    uids: Vec<String>,
+}
+
 impl Newest<'_> {
     fn made(&self, pod: &Meta) -> bool {
         let marked = |label: &str| self.revision.is_some() && pod.label(label) == self.revision;
@@ -87,16 +92,18 @@ impl Client {
     ) -> Result<Vec<Pod>, Error> {
         let workload = self.workload(kind, namespace, name).await?;
         let scope = Scope::Named([namespace.clone()].into());
-        let selector = if kind == Kind::CronJob {
+        let Runs { selector, uids } = if kind == Kind::CronJob {
             match self.runs(&workload, &scope).await? {
                 Some(runs) => runs,
                 None => return Ok(Vec::new()),
             }
         } else {
-            workload
-                .selector
-                .clone()
-                .ok_or_else(|| Error::broken("the workload does not say which pods belong to it"))?
+            Runs {
+                selector: workload.selector.clone().ok_or_else(|| {
+                    Error::broken("the workload does not say which pods belong to it")
+                })?,
+                uids: vec![workload.uid.clone()],
+            }
         };
         let raw: Vec<RawPod> = self
             .wire
@@ -104,16 +111,27 @@ impl Client {
                 Path::of(PODS, namespace).query("labelSelector", selector.as_str())
             })
             .await?;
+        let (replica_set, owners) = if kind == Kind::Deployment {
+            let sets = self.sets(&workload, &scope, &selector).await?;
+            let newest = sets
+                .iter()
+                .find(|set| {
+                    workload.revision.is_some()
+                        && set.annotation(NUMBER) == workload.revision.as_deref()
+                })
+                .map(|set| set.uid.clone());
+            (newest, sets.into_iter().map(|set| set.uid).collect())
+        } else {
+            (None, uids)
+        };
         let newest = Newest {
             kind,
             revision: workload.revision.as_deref(),
-            replica_set: match kind {
-                Kind::Deployment => self.newest_set(&workload, &scope, &selector).await?,
-                _ => None,
-            },
+            replica_set,
         };
         Ok(raw
             .into_iter()
+            .filter(|raw| owners.iter().any(|owner| raw.metadata.controlled_by(owner)))
             .map(|raw| {
                 let current = newest.made(&raw.metadata);
                 raw.read(current, |text| self.wire.say(text))
@@ -121,47 +139,42 @@ impl Client {
             .collect())
     }
 
-    async fn newest_set(
+    async fn sets(
         &self,
         workload: &Workload,
         scope: &Scope,
         selector: &str,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<Vec<Meta>, Error> {
         let kept = self
             .wire
             .list_metadata::<Entry>(scope, |namespace| {
                 Path::of(REPLICA_SETS, namespace).query("labelSelector", selector)
             })
-            .await;
-        let kept = match kept {
-            Err(Error::Forbidden { .. }) => return Ok(None),
-            kept => kept?,
-        };
+            .await?;
         Ok(kept
             .into_iter()
             .map(|kept| kept.metadata)
-            .find(|kept| {
-                kept.controlled_by(&workload.uid)
-                    && workload.revision.is_some()
-                    && kept.annotation(NUMBER) == workload.revision.as_deref()
-            })
-            .map(|kept| kept.uid))
+            .filter(|kept| kept.controlled_by(&workload.uid))
+            .collect())
     }
 
-    async fn runs(&self, workload: &Workload, scope: &Scope) -> Result<Option<String>, Error> {
+    async fn runs(&self, workload: &Workload, scope: &Scope) -> Result<Option<Runs>, Error> {
         let mut jobs: Vec<RawWorkload> = self
             .wire
             .list(scope, |namespace| Path::of(Kind::Job.resource(), namespace))
             .await?;
         jobs.retain(|job| job.metadata.controlled_by(&workload.uid));
         jobs.sort_by_key(|job| std::cmp::Reverse(job.metadata.creation_timestamp));
+        jobs.truncate(RUNS_SHOWN);
         let names = jobs
             .iter()
-            .take(RUNS_SHOWN)
             .map(|job| Name::parse(&job.metadata.name))
             .collect::<Result<Vec<_>, _>>()?;
         let names: Vec<&str> = names.iter().map(Name::as_str).collect();
-        Ok((!names.is_empty()).then(|| format!("job-name in ({})", names.join(","))))
+        Ok((!names.is_empty()).then(|| Runs {
+            selector: format!("job-name in ({})", names.join(",")),
+            uids: jobs.iter().map(|job| job.metadata.uid.clone()).collect(),
+        }))
     }
 
     pub async fn events(
@@ -195,7 +208,7 @@ impl Client {
         if matches!(kind, Kind::Job | Kind::CronJob) {
             return Err(Error::invalid("kind", "this kind cannot be restarted"));
         }
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
         let patch = json!({
             "spec": { "template": { "metadata": { "annotations": { RESTARTED: now } } } },
         });

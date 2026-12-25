@@ -118,6 +118,12 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
             "kube.cluster.delete",
             "kube.workload.list",
             "kube.workload.namespaces",
+            "kube.workload.get",
+            "kube.workload.restart",
+            "kube.workload.scale",
+            "kube.workload.pod.delete",
+            "kube.workload.rollback",
+            "kube.workload.log",
             "kube.release.list",
             "kube.release.namespaces",
         ] {

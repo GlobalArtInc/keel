@@ -12,6 +12,9 @@ mod probe;
 mod snapshot;
 mod store;
 mod workload;
+mod workload_actions;
+mod workload_log;
+mod workload_page;
 mod workloads;
 
 use keel::prelude::*;
@@ -36,6 +39,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let stored = Arc::new(api::Stored::default());
     let (polling, stopping) = (Arc::clone(&poller), Arc::clone(&poller));
     let opening = Arc::clone(&stored);
+    let lanes = Arc::new(workload_actions::Lanes::default());
     r.require::<dyn SecretCipher>()
         .require::<dyn Components>()
         .require::<dyn SettingsSource>()
@@ -66,6 +70,12 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(clusters::options())
         .function(workloads::list())
         .function(workloads::namespaces())
+        .function(workload_page::get())
+        .function(workload_actions::restart(&lanes))
+        .function(workload_actions::scale(&lanes))
+        .function(workload_actions::delete_pod(&lanes))
+        .function(workload_actions::rollback(&lanes))
+        .function(workload_actions::changed())
         .permission("kube.cluster.read", &[])
         .permission("kube.cluster.manage", &[])
         .permission("kube.workload.read", &[])
@@ -87,5 +97,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(component::definition())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
+    workload_log::register(r);
     Ok(())
 }

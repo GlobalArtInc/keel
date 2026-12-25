@@ -5,6 +5,8 @@ use keel::sdk::sea_orm::ConnectionTrait;
 use keel::sdk::system::{AuditEvent, AuditSink, SecretCipher};
 use keel_testkit::{Harness, Reply, Who};
 
+use crate::fake::{Fake, TOKEN};
+
 pub(crate) const PRODUCTION: &str = "00000000000000000000000001";
 pub(crate) const STAGING: &str = "00000000000000000000000002";
 pub(crate) const CREDENTIAL: &str = "sealed-credential-of-production";
@@ -104,6 +106,21 @@ pub(crate) async fn seeded() -> Harness {
     )
     .await;
     harness
+}
+
+pub(crate) async fn attach(harness: &Harness, fake: &Fake, access: &str, namespaces: &str) {
+    execute(
+        harness,
+        &format!(
+            "UPDATE kube_cluster SET server = '{}', authority = '{}', credential_sealed = '{}',
+                                     access = '{access}', namespaces = '{namespaces}'
+             WHERE id = '{PRODUCTION}'",
+            fake.address,
+            fake.authority.pem(),
+            sealed_token(harness, TOKEN)
+        ),
+    )
+    .await;
 }
 
 pub(crate) fn data(reply: &Reply) -> &Value {

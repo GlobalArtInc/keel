@@ -231,6 +231,10 @@
       "title": "Kubernetes"
     },
     "workload": {
+      "action": {
+        "restart": "Restart",
+        "scale": "Set the number of pods"
+      },
       "column": {
         "changedAt": "Changed",
         "clusterId": "Cluster",
@@ -240,7 +244,32 @@
         "namespace": "Namespace",
         "status": "Ready"
       },
+      "confirm": {
+        "restart": "The pods are replaced with new ones in the order the workload sets."
+      },
       "empty": "No workloads yet",
+      "error": {
+        "busy": "Another action on this workload is still running",
+        "changed": "The access to the cluster changed in the meantime. Nothing was sent; open the page again",
+        "container": "The pod has no such container",
+        "gone": "The cluster has no such workload any more",
+        "kind": "{kind} does not take this action",
+        "lost": "The request was sent, but the answer of the cluster was lost. Check the state before you try again",
+        "managed": "{manager} manages this workload ({name}) and will put the change back. Confirm to go on",
+        "namespace": "Keel is not given this namespace of the cluster",
+        "not_sent": "Nothing was sent to the cluster: {reason}",
+        "pod": "The workload has no such pod any more",
+        "pod_changed": "The pod {pod} has been replaced by a new one. Nothing was deleted",
+        "refused": "The cluster refused: {reason}",
+        "source": "Keel cannot tell whether Flux or Argo CD manages this workload. Nothing was sent",
+        "unread": "The log cannot be read: {reason}",
+        "version": "The cluster no longer keeps version {number}",
+        "version_current": "Version {number} is the one that runs now",
+        "view_only": "Keel may only look at this cluster. Give it more access to act"
+      },
+      "help": {
+        "managed": "If Flux or Argo CD manages the workload, it puts the change back at its next check"
+      },
       "kind": {
         "CronJob": "CronJob",
         "DaemonSet": "DaemonSet",
@@ -251,17 +280,44 @@
       "list": {
         "title": "Workloads"
       },
+      "log": {
+        "broken": "The log ended: {reason}",
+        "changed": "The access to the cluster changed, the log is closed",
+        "cut": "The line above is longer than 16 KiB and is cut",
+        "quiet": "The log has been quiet for a while and was closed. Open it again to go on",
+        "unchecked": "The access to the cluster could not be checked again, the log is closed"
+      },
+      "managed": "Change it even if Flux or Argo CD will put it back",
       "manager": {
         "argo": "Argo CD",
         "flux": "Flux"
       },
+      "page": {
+        "main": "Workload"
+      },
       "readiness": "{ready} of {wanted}",
+      "replicas": "Number of pods",
+      "scale": {
+        "submit": "Set",
+        "title": "Number of pods"
+      },
+      "source": {
+        "partial": "Keel may not read every source: Flux or Argo CD may still manage this workload"
+      },
       "status": {
         "failed": "Failed",
         "progress": "In progress",
         "ready": "Ready",
         "stopped": "Turned off",
         "unknown": "Unknown"
+      },
+      "trouble": {
+        "container_config": "The container cannot be set up",
+        "crash_loop": "The container stops again and again after it starts",
+        "image_pull": "The image cannot be pulled",
+        "no_room": "No node has room for the pod",
+        "out_of_memory": "The container needs more memory than its limit",
+        "probe": "The container runs but does not pass its readiness check"
       }
     }
   }

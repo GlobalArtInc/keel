@@ -5,3 +5,4 @@ mod lists;
 mod migrations;
 mod poll;
 mod support;
+mod workload;

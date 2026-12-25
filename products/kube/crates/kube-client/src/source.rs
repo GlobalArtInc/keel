@@ -6,7 +6,6 @@ use serde::Deserialize;
 use crate::address::{Name, Namespace, Path, Resource, Scope};
 use crate::client::Client;
 use crate::error::Error;
-use crate::metrics::served;
 use crate::model::{Condition, holds};
 use crate::ownership::{self, Owner, RawApplication, Tool};
 
@@ -148,8 +147,8 @@ impl Client {
             .list_heavy::<RawApplication>(scope, |namespace| Path::of(APPLICATIONS, namespace))
             .await;
         let raw = match raw {
-            Err(Error::Forbidden { .. }) => None,
-            raw => served(raw)?,
+            Err(Error::NotFound { .. }) => None,
+            raw => Some(raw?),
         };
         Ok(raw.map(|raw| raw.into_iter().map(RawApplication::read).collect()))
     }
