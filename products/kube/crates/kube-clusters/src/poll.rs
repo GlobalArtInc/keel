@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -9,8 +9,6 @@ use keel::sdk::futures::stream::{self, StreamExt};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel::sdk::system::SecretCipher;
 use keel::sdk::tokio;
-use keel::sdk::tokio::sync::Semaphore;
-use keel::sdk::tokio::task::JoinSet;
 use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_kube_client::ownership::{self, Application};
 use keel_kube_client::status::{self, Status};
@@ -21,6 +19,8 @@ use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
 use crate::access::{self, Granted, Refused};
 use crate::address::{self, Fault};
+use crate::lanes::Lanes;
+use crate::store::Changed;
 use crate::{cluster, probe, store};
 
 pub(crate) const JOB: &str = "kube.cluster.poll";
@@ -28,8 +28,8 @@ const POLLED: &str = "kube.cluster.polled";
 const WORKLOADS_CHANGED: &str = "kube.workload.polled";
 const EVERY_MINUTE: &str = "* * * * *";
 const NOT_STARTED: &str = "kube.cluster.error.detached";
-const AT_ONCE: usize = 8;
 const PODS_AT_ONCE: usize = 4;
+const MAX_OBJECTS: usize = 20_000;
 const PER_CLUSTER: Duration = Duration::from_secs(45);
 const SYSTEM_PREFIX: &str = "kube-";
 
@@ -81,8 +81,7 @@ pub(crate) struct Failure {
 #[derive(Default)]
 pub(crate) struct Poller {
     attached: OnceLock<Arc<Attached>>,
-    busy: Arc<Mutex<BTreeSet<String>>>,
-    tasks: Mutex<Option<JoinSet<()>>>,
+    lanes: Lanes,
 }
 
 struct Attached {
@@ -90,33 +89,6 @@ struct Attached {
     settings: Arc<dyn SettingsSource>,
     clock: Arc<dyn Clock>,
     components: Arc<dyn Components>,
-    slots: Semaphore,
-}
-
-struct Lane {
-    busy: Arc<Mutex<BTreeSet<String>>>,
-    id: String,
-}
-
-impl Lane {
-    fn take(busy: &Arc<Mutex<BTreeSet<String>>>, id: &str) -> Option<Self> {
-        busy.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.to_owned())
-            .then(|| Self {
-                busy: Arc::clone(busy),
-                id: id.to_owned(),
-            })
-    }
-}
-
-impl Drop for Lane {
-    fn drop(&mut self) {
-        self.busy
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.id);
-    }
 }
 
 impl Poller {
@@ -126,21 +98,12 @@ impl Poller {
             settings: ctx.require::<dyn SettingsSource>()?,
             clock: ctx.require::<dyn Clock>()?,
             components: ctx.require::<dyn Components>()?,
-            slots: Semaphore::new(AT_ONCE),
         }));
-        *self.tasks.lock().unwrap_or_else(PoisonError::into_inner) = Some(JoinSet::new());
         Ok(())
     }
 
     pub(crate) async fn stop(&self) {
-        let taken = self
-            .tasks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(mut tasks) = taken {
-            tasks.shutdown().await;
-        }
+        self.lanes.stop().await;
     }
 
     pub(crate) fn job(self: Arc<Self>) -> CronJob {
@@ -166,28 +129,11 @@ impl Poller {
             .into_tuple()
             .all(&run.db())
             .await?;
-        let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(tasks) = tasks.as_mut() else {
-            return Ok(());
-        };
-        while let Some(ended) = tasks.try_join_next() {
-            if let Err(error) = ended {
-                tracing::error!(error = %error, "a poll of a cluster did not finish");
-            }
-        }
         for id in ids {
-            let Some(lane) = Lane::take(&self.busy, &id) else {
-                continue;
-            };
-            let attached = Arc::clone(attached);
-            let run = run.clone();
-            tasks.spawn(async move {
-                let held = lane;
-                let Ok(_slot) = attached.slots.acquire().await else {
-                    return;
-                };
-                if let Err(error) = attached.visit(&run, &held.id).await {
-                    tracing::warn!(cluster = held.id, error = %error, "a cluster was not polled; the former rows stay");
+            let (attached, run, cluster) = (Arc::clone(attached), run.clone(), id.clone());
+            self.lanes.start(&id, async move {
+                if let Err(error) = attached.visit(&run, &cluster).await {
+                    tracing::warn!(cluster, error = %error, "a cluster was not polled; the former rows stay");
                 }
             });
         }
@@ -215,10 +161,13 @@ impl Attached {
             }
             Err(refused) => Err(unopened(refused)),
         };
-        let changed = store::write(&db, &row, outcome, now).await?;
-        if changed.cluster || changed.workloads {
-            run.invoke(POLLED, json!({ "workloads": changed.workloads }))
-                .await?;
+        let Changed { cluster, workloads } = store::write(&db, &row, outcome, now).await?;
+        if cluster || workloads {
+            run.invoke(
+                POLLED,
+                json!({ "cluster": cluster, "workloads": workloads }),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -307,9 +256,20 @@ async fn read(
         .and_then(|usage| used(&usage));
     let mut complete = BTreeSet::new();
     let mut workloads = Vec::new();
-    for (found, read) in listed {
+    let mut left = MAX_OBJECTS;
+    let mut crowded_out = Vec::new();
+    for (kind, (found, read)) in Kind::ALL.into_iter().zip(listed) {
+        let Some(rest) = left.checked_sub(found.len()) else {
+            crowded_out.push(kind.as_str());
+            continue;
+        };
+        left = rest;
         workloads.extend(found);
         complete.extend(read);
+    }
+    if !crowded_out.is_empty() {
+        let kinds = crowded_out.join(", ");
+        tracing::warn!(cluster, kinds, "these kinds do not fit into one poll");
     }
     let asked: Vec<_> = workloads
         .into_iter()
@@ -318,11 +278,19 @@ async fn read(
         })
         .map(|workload| judged(client, workload, now, until))
         .collect();
-    let workloads: Vec<Found> = stream::iter(asked)
+    let outcomes: Vec<_> = stream::iter(asked)
         .buffer_unordered(PODS_AT_ONCE)
-        .map(|(workload, status, pods_unread)| found(workload, status, pods_unread, &applications))
         .collect()
         .await;
+    let mut unread = outcomes.iter().filter_map(|(_, _, error)| error.as_ref());
+    if let Some(error) = unread.next() {
+        let workloads = unread.count() + 1;
+        tracing::warn!(cluster, workloads, error = %error, "the pods of some workloads were not read");
+    }
+    let workloads: Vec<Found> = outcomes
+        .into_iter()
+        .map(|(workload, status, error)| found(workload, status, error.is_some(), &applications))
+        .collect();
     Ok(Reading {
         version: version.text,
         nodes,
@@ -372,30 +340,27 @@ async fn judged(
     workload: Workload,
     now: DateTime<Utc>,
     until: Instant,
-) -> (Workload, Status, bool) {
+) -> (Workload, Status, Option<Error>) {
     let status = status::of(&workload, &[], now);
     let by_pods = matches!(
         workload.kind,
         Kind::Deployment | Kind::StatefulSet | Kind::DaemonSet
     );
     if status != Status::Progress || !by_pods {
-        return (workload, status, false);
+        return (workload, status, None);
     }
     let (Ok(namespace), Ok(name)) = (
         Namespace::parse(&workload.namespace),
         Name::parse(&workload.name),
     ) else {
-        return (workload, status, false);
+        return (workload, status, None);
     };
     match within(until, client.pods(workload.kind, &namespace, &name)).await {
         Ok(pods) => {
             let status = status::of(&workload, &pods, now);
-            (workload, status, false)
+            (workload, status, None)
         }
-        Err(error) => {
-            tracing::warn!(namespace = %namespace, name = %name, error = %error, "the pods of a workload were not read");
-            (workload, status, true)
-        }
+        Err(error) => (workload, status, Some(error)),
     }
 }
 
@@ -458,6 +423,7 @@ fn used(usage: &[NodeUsage]) -> Option<Usage> {
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ClusterPolled")]
 struct Polled {
+    cluster: bool,
     workloads: bool,
 }
 
@@ -468,11 +434,13 @@ pub(crate) fn polled() -> FunctionDef {
         .unowned()
         .internal()
         .handler(|call: Call<Polled>| async move {
-            let workloads = call.params().workloads;
-            call.emit(POLLED, &json!({}))?;
+            let &Polled { cluster, workloads } = call.params();
+            if cluster {
+                call.emit(POLLED, &json!({}))?;
+            }
             if workloads {
                 call.emit(WORKLOADS_CHANGED, &json!({}))?;
             }
-            Ok(Polled { workloads })
+            Ok(Polled { cluster, workloads })
         })
 }

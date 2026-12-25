@@ -47,14 +47,14 @@ pub(crate) async fn write(
             after.error = None;
             after.seen_at = Some(now);
             after.version = Some(reading.version);
-            if let Some(nodes) = reading.nodes {
-                after.nodes = Some(nodes.total);
-                after.nodes_ready = Some(nodes.ready);
-                after.cpu_total = nodes.cpu;
-                after.memory_total = nodes.memory;
-            }
-            after.cpu_used = reading.usage.as_ref().map(|usage| usage.cpu);
-            after.memory_used = reading.usage.as_ref().map(|usage| usage.memory);
+            let nodes = reading.nodes.as_ref();
+            let usage = reading.usage.as_ref().filter(|_| nodes.is_some());
+            after.nodes = nodes.map(|nodes| nodes.total);
+            after.nodes_ready = nodes.map(|nodes| nodes.ready);
+            after.cpu_total = nodes.and_then(|nodes| nodes.cpu);
+            after.memory_total = nodes.and_then(|nodes| nodes.memory);
+            after.cpu_used = usage.map(|usage| usage.cpu);
+            after.memory_used = usage.map(|usage| usage.memory);
             stored
         }
         Err(failure) => {

@@ -50,6 +50,9 @@ enum Mood {
     NoSecrets,
     NoPods,
     Gated,
+    ShopRefused,
+    Crowded,
+    NoReleases,
 }
 
 enum Answer {
@@ -154,7 +157,7 @@ fn serve(
         .unwrap_or_else(PoisonError::into_inner)
         .push(path.clone());
     let mood = *mood.lock().unwrap_or_else(PoisonError::into_inner);
-    if mood == Mood::Gated && path == "/api/v1/secrets" {
+    if mood == Mood::Gated && (path == "/api/v1/secrets" || path == "/apis/apps/v1/deployments") {
         while !gate.load(Ordering::SeqCst) {
             thread::sleep(Duration::from_millis(10));
         }
@@ -195,6 +198,8 @@ fn answer(path: &str, mood: Mood) -> Answer {
         (Mood::Changed, "/apis/apps/v1/statefulsets") => return refused(403),
         (Mood::NoSecrets, "/api/v1/secrets") => return refused(403),
         (Mood::NoPods, "/api/v1/namespaces/shop/pods") => return refused(500),
+        (Mood::ShopRefused, "/apis/apps/v1/namespaces/shop/deployments") => return refused(403),
+        (Mood::NoReleases, "/api/v1/secrets") => return refused(500),
         _ => {}
     }
     match path {
@@ -207,15 +212,26 @@ fn answer(path: &str, mood: Mood) -> Answer {
             { "metadata": { "name": "one" }, "usage": { "cpu": "1", "memory": "4Gi" } },
         ])),
         "/apis/apps/v1/deployments" if mood == Mood::Changed => list(json!([checkout()])),
+        "/apis/apps/v1/deployments" if mood == Mood::Crowded => list(crowd()),
         "/apis/apps/v1/deployments" => list(json!([checkout(), broken()])),
-        "/apis/apps/v1/statefulsets" => list(json!([{
-            "metadata": { "name": "db", "namespace": "shop", "uid": "s-1", "generation": 1 },
-            "spec": { "replicas": 1, "template": { "spec": { "containers": [{ "image": "db:1" }] } } },
-            "status": { "observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1 },
-        }])),
+        "/apis/apps/v1/statefulsets" | "/apis/apps/v1/namespaces/shop/statefulsets" => {
+            list(json!([database()]))
+        }
         "/apis/apps/v1/daemonsets" | "/apis/batch/v1/jobs" | "/apis/batch/v1/cronjobs" => {
             list(json!([]))
         }
+        "/apis/apps/v1/namespaces/shop/deployments" => list(json!([checkout(), broken()])),
+        "/apis/apps/v1/namespaces/blog/deployments" if mood == Mood::ShopRefused => {
+            list(json!([wiki("wiki:2")]))
+        }
+        "/apis/apps/v1/namespaces/blog/deployments" => list(json!([wiki("wiki:1")])),
+        "/apis/apps/v1/namespaces/blog/statefulsets"
+        | "/apis/apps/v1/namespaces/blog/daemonsets"
+        | "/apis/apps/v1/namespaces/shop/daemonsets"
+        | "/apis/batch/v1/namespaces/blog/jobs"
+        | "/apis/batch/v1/namespaces/shop/jobs"
+        | "/apis/batch/v1/namespaces/blog/cronjobs"
+        | "/apis/batch/v1/namespaces/shop/cronjobs" => list(json!([])),
         "/apis/apps/v1/namespaces/shop/deployments/broken" => Answer::Json(200, broken()),
         "/apis/apps/v1/namespaces/shop/replicasets" => names(json!([{ "metadata": {
             "name": "broken-2", "namespace": "shop", "uid": "r-2",
@@ -273,6 +289,28 @@ fn broken() -> Value {
             "conditions": [{ "type": "Progressing", "status": "True", "reason": "ReplicaSetUpdated" }],
         },
     })
+}
+
+fn database() -> Value {
+    json!({
+        "metadata": { "name": "db", "namespace": "shop", "uid": "s-1", "generation": 1 },
+        "spec": { "replicas": 1, "template": { "spec": { "containers": [{ "image": "db:1" }] } } },
+        "status": { "observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1 },
+    })
+}
+
+fn wiki(image: &str) -> Value {
+    json!({
+        "metadata": { "name": "wiki", "namespace": "blog", "uid": "d-3", "generation": 1 },
+        "spec": { "replicas": 1, "template": { "spec": { "containers": [{ "image": image }] } } },
+        "status": { "observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1 },
+    })
+}
+
+fn crowd() -> Value {
+    (0..=20_000)
+        .map(|number| json!({ "metadata": { "name": format!("w{number}"), "namespace": "shop" } }))
+        .collect()
 }
 
 fn release(revision: &str, status: &str) -> Value {
@@ -343,6 +381,22 @@ async fn rows(harness: &Harness, sql: &str) -> Vec<String> {
     harness.database().rows(sql).await
 }
 
+async fn released(harness: &Harness) {
+    run(harness, RELEASES).await;
+    tokio::time::sleep(PAUSE).await;
+}
+
+async fn polled_again(harness: &Harness) {
+    let before = rows(harness, SEEN).await;
+    harness.clock().advance(TimeDelta::seconds(1));
+    eventually("the next poll is stored", async || {
+        run(harness, CLUSTERS).await;
+        rows(harness, SEEN).await != before
+    })
+    .await;
+    tokio::time::sleep(PAUSE).await;
+}
+
 async fn filled(harness: &Harness) {
     run(harness, CLUSTERS).await;
     eventually("the first poll is announced", async || {
@@ -374,7 +428,7 @@ async fn a_poll_fills_the_cluster_its_workloads_and_releases_and_announces_only_
         ["kube.cluster.polled", "kube.workload.polled"]
     );
 
-    run(&harness, RELEASES).await;
+    released(&harness).await;
     assert_eq!(
         rows(
             &harness,
@@ -384,14 +438,7 @@ async fn a_poll_fills_the_cluster_its_workloads_and_releases_and_announces_only_
         ["ingress|traefik|2|deployed"]
     );
 
-    let before = rows(&harness, SEEN).await;
-    harness.clock().advance(TimeDelta::seconds(1));
-    eventually("the second poll is stored", async || {
-        run(&harness, CLUSTERS).await;
-        rows(&harness, SEEN).await != before
-    })
-    .await;
-    tokio::time::sleep(PAUSE).await;
+    polled_again(&harness).await;
     assert_eq!(
         rows(&harness, EVENTS).await,
         [
@@ -460,7 +507,7 @@ async fn a_gone_workload_is_removed_and_a_refused_kind_keeps_its_rows_as_unknown
 async fn one_silent_poll_changes_no_state_and_the_second_keeps_the_rows_as_unknown() {
     let (harness, fake) = connected("new").await;
     filled(&harness).await;
-    run(&harness, RELEASES).await;
+    released(&harness).await;
     let seen = rows(&harness, SEEN).await;
     let workloads = rows(&harness, WORKLOADS).await;
 
@@ -471,7 +518,7 @@ async fn one_silent_poll_changes_no_state_and_the_second_keeps_the_rows_as_unkno
     })
     .await;
     tokio::time::sleep(PAUSE).await;
-    run(&harness, RELEASES).await;
+    released(&harness).await;
     assert_eq!(rows(&harness, STATE).await, ["connected"]);
     assert_eq!(rows(&harness, WORKLOADS).await, workloads);
     assert_eq!(rows(&harness, LOAD).await, ["1|4294967296"]);
@@ -492,7 +539,7 @@ async fn one_silent_poll_changes_no_state_and_the_second_keeps_the_rows_as_unkno
     );
     assert_eq!(rows(&harness, SEEN).await, seen);
     assert_eq!(rows(&harness, LOAD).await, [""]);
-    run(&harness, RELEASES).await;
+    released(&harness).await;
     assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|unknown"]);
     harness.finish().await;
 }
@@ -564,11 +611,11 @@ async fn a_cluster_whose_poll_is_still_going_is_not_asked_again() {
 #[tokio::test]
 async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why() {
     let (harness, fake) = connected("connected").await;
-    run(&harness, RELEASES).await;
+    released(&harness).await;
     assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
 
     fake.becomes(Mood::NoSecrets);
-    run(&harness, RELEASES).await;
+    released(&harness).await;
     let reply = harness
         .call(Who::Admin, "kube.release.list", json!({}))
         .await;
@@ -579,7 +626,7 @@ async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why
     );
 
     fake.becomes(Mood::Silent);
-    run(&harness, RELEASES).await;
+    released(&harness).await;
     let reply = harness
         .call(Who::Admin, "kube.release.list", json!({}))
         .await;
@@ -593,7 +640,7 @@ async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why
 #[tokio::test]
 async fn with_secrets_switched_off_they_are_not_asked_for_at_any_level() {
     let (harness, fake) = connected("connected").await;
-    run(&harness, RELEASES).await;
+    released(&harness).await;
     assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
     execute(
         &harness,
@@ -601,7 +648,7 @@ async fn with_secrets_switched_off_they_are_not_asked_for_at_any_level() {
     )
     .await;
 
-    run(&harness, RELEASES).await;
+    released(&harness).await;
     let reply = harness
         .call(Who::Admin, "kube.release.list", json!({}))
         .await;
@@ -623,7 +670,7 @@ async fn rows_outside_the_listed_namespaces_leave_even_when_the_cluster_does_not
     ] {
         let (harness, fake) = connected("new").await;
         filled(&harness).await;
-        run(&harness, RELEASES).await;
+        released(&harness).await;
 
         fake.becomes(Mood::Silent);
         execute(
@@ -636,7 +683,7 @@ async fn rows_outside_the_listed_namespaces_leave_even_when_the_cluster_does_not
             rows(&harness, NOTED).await != ["-"]
         })
         .await;
-        run(&harness, RELEASES).await;
+        released(&harness).await;
 
         let left = (
             rows(&harness, WORKLOADS).await.len(),
@@ -657,14 +704,14 @@ async fn what_was_read_under_a_former_access_or_of_a_deleted_cluster_is_not_writ
         (2, "DELETE FROM kube_cluster"),
     ] {
         fake.lets_through(false);
-        tokio::join!(run(&harness, RELEASES), async {
-            eventually("the releases are asked for", async || {
-                fake.asked("/api/v1/secrets") == asked
-            })
-            .await;
-            execute(&harness, change).await;
-            fake.lets_through(true);
-        });
+        run(&harness, RELEASES).await;
+        eventually("the releases are asked for", async || {
+            fake.asked("/api/v1/secrets") == asked
+        })
+        .await;
+        execute(&harness, change).await;
+        fake.lets_through(true);
+        tokio::time::sleep(PAUSE).await;
         assert_eq!(
             rows(&harness, RELEASED).await,
             Vec::<String>::new(),
@@ -695,5 +742,137 @@ async fn a_failed_workload_whose_pods_are_not_read_stays_failed() {
     .await;
     assert!(fake.asked("/api/v1/namespaces/shop/pods") > 1);
     assert_eq!(rows(&harness, WORKLOADS).await, workloads);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cluster_poll_that_waited_through_a_change_of_access_or_a_deletion_writes_nothing() {
+    let (harness, fake) = connected("new").await;
+    fake.becomes(Mood::Gated);
+
+    for (asked, change) in [
+        (1, "UPDATE kube_cluster SET access = 'work'"),
+        (2, "DELETE FROM kube_cluster"),
+    ] {
+        fake.lets_through(false);
+        run(&harness, CLUSTERS).await;
+        eventually("the workloads are asked for", async || {
+            fake.asked("/apis/apps/v1/deployments") == asked
+        })
+        .await;
+        execute(&harness, change).await;
+        fake.lets_through(true);
+        eventually("the poll goes on", async || {
+            fake.asked("/api/v1/namespaces/shop/pods") == asked
+        })
+        .await;
+        tokio::time::sleep(PAUSE).await;
+        assert_eq!(
+            rows(&harness, WORKLOADS).await,
+            Vec::<String>::new(),
+            "{change}"
+        );
+        assert_eq!(
+            rows(&harness, EVENTS).await,
+            Vec::<String>::new(),
+            "{change}"
+        );
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_refusal_in_one_namespace_leaves_its_rows_as_unknown_and_updates_the_others() {
+    let (harness, fake) = connected("new").await;
+    execute(
+        &harness,
+        r#"UPDATE kube_cluster SET namespaces = '["blog", "shop"]'"#,
+    )
+    .await;
+    filled(&harness).await;
+    assert_eq!(
+        rows(&harness, WORKLOADS).await,
+        [
+            "Deployment|broken|failed|0|1|shop/broken:2",
+            "Deployment|checkout|ready|3|3|shop/checkout:3",
+            "Deployment|wiki|ready|1|1|wiki:1",
+            "StatefulSet|db|ready|1|1|db:1",
+        ]
+    );
+
+    fake.becomes(Mood::ShopRefused);
+    polled_again(&harness).await;
+    assert_eq!(
+        rows(&harness, WORKLOADS).await,
+        [
+            "Deployment|broken|unknown|0|1|shop/broken:2",
+            "Deployment|checkout|unknown|3|3|shop/checkout:3",
+            "Deployment|wiki|ready|1|1|wiki:2",
+            "StatefulSet|db|ready|1|1|db:1",
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_kind_that_does_not_fit_into_one_poll_keeps_its_rows_as_unknown() {
+    let (harness, fake) = connected("new").await;
+    filled(&harness).await;
+
+    fake.becomes(Mood::Crowded);
+    polled_again(&harness).await;
+    assert_eq!(
+        rows(&harness, WORKLOADS).await,
+        [
+            "Deployment|broken|unknown|0|1|shop/broken:2",
+            "Deployment|checkout|unknown|3|3|shop/checkout:3",
+            "StatefulSet|db|ready|1|1|db:1",
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn releases_that_fail_twice_in_a_row_are_unknown_and_the_list_says_so() {
+    let (harness, fake) = connected("connected").await;
+    released(&harness).await;
+
+    fake.becomes(Mood::NoReleases);
+    released(&harness).await;
+    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
+
+    released(&harness).await;
+    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|unknown"]);
+    let reply = harness
+        .call(Who::Admin, "kube.release.list", json!({}))
+        .await;
+    assert_eq!(
+        data(&reply)["notes"],
+        json!(["The releases on production could not be read, so their state is unknown"])
+    );
+
+    fake.becomes(Mood::Well);
+    released(&harness).await;
+    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_turned_off_part_is_not_polled() {
+    let (harness, fake) = connected("connected").await;
+    data(
+        &harness
+            .call(
+                Who::Admin,
+                "keel.component.off",
+                json!({ "ids": ["kube.cluster"] }),
+            )
+            .await,
+    );
+
+    run(&harness, CLUSTERS).await;
+    released(&harness).await;
+    assert_eq!(fake.asked("/version"), 0);
+    assert_eq!(fake.asked("/api/v1/secrets"), 0);
     harness.finish().await;
 }

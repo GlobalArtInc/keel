@@ -21,7 +21,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 
 fn init(r: &mut Registrar) -> Result<()> {
     let poller = Arc::new(poll::Poller::default());
-    let polling = Arc::clone(&poller);
+    let (polling, stopping) = (Arc::clone(&poller), Arc::clone(&poller));
     r.require::<dyn Clusters>()
         .require::<dyn Components>()
         .require::<dyn Texts>()
@@ -29,6 +29,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(poll::polled())
         .contribute(poller.job())
         .attach(move |ctx| async move { polling.attach(&ctx) })
+        .stop(move || async move {
+            stopping.stop().await;
+            Ok(())
+        })
         .function(releases::list())
         .function(releases::namespaces())
         .permission("kube.release.read", &[])

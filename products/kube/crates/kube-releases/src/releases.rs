@@ -29,10 +29,7 @@ impl ListSource for Releases {
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<release::Model>> {
         let page = fetch_page(release::Entity::find(), call, spec).await?;
-        Ok(match poll::unread_note(call).await? {
-            Some(note) => page.notes([note]),
-            None => page,
-        })
+        Ok(page.notes(poll::notes(call).await?))
     }
 }
 
