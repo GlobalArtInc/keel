@@ -47,6 +47,7 @@ pub struct Published {
     pub container_port: NonZeroU16,
     pub protocol: Protocol,
     pub panel_only: bool,
+    pub open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,12 +60,14 @@ impl Port {
     pub fn published(&self, policy: &Policy) -> Published {
         let site = policy.site_address();
         let address = self.address.unwrap_or(site);
+        let beyond = !address.is_loopback();
         Published {
             address,
             server_port: self.server_port,
             container_port: self.container_port,
             protocol: self.protocol,
-            panel_only: address == site && !address.is_loopback(),
+            panel_only: beyond && address == site,
+            open: beyond && address != site,
         }
     }
 }

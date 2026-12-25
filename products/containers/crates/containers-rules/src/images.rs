@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use ipnet::IpNet;
 
@@ -18,9 +18,9 @@ const LOCAL_NAMES: [&str; 5] = [
 const OPEN_LABELS: [&str; 2] = ["com.docker.compose.project", "com.docker.compose.service"];
 const OPEN_LABEL_PREFIX: &str = "org.opencontainers.image.";
 
-pub fn refusal(reference: &ImageRef, policy: &Policy) -> Option<Refusal> {
+pub fn refusal(reference: &ImageRef, policy: &Policy, resolved: &[IpAddr]) -> Option<Refusal> {
     let registry = reference.registry();
-    if is_local(&registry) {
+    if is_local(&registry) || resolved.iter().any(|address| is_closed(*address)) {
         return Some(refused("containers.refusal.registry_local", &registry));
     }
     match policy.registries() {
@@ -31,19 +31,41 @@ pub fn refusal(reference: &ImageRef, policy: &Policy) -> Option<Refusal> {
     }
 }
 
-pub fn without_tls(reference: &ImageRef, insecure: &[String]) -> Option<Refusal> {
+pub fn without_tls(
+    reference: &ImageRef,
+    insecure: &[String],
+    resolved: &[IpAddr],
+) -> Option<Refusal> {
     let registry = reference.registry();
-    let address = registry.host().parse::<IpAddr>().ok();
+    let addresses: Vec<IpAddr> = registry
+        .host()
+        .parse()
+        .into_iter()
+        .chain(resolved.iter().copied())
+        .flat_map(|address| [Some(address), inner(address).map(IpAddr::V4)])
+        .flatten()
+        .collect();
     insecure
         .iter()
         .any(|entry| match entry.parse::<IpNet>() {
-            Ok(network) => address.is_some_and(|address| network.contains(&address)),
-            Err(_) => {
-                entry.eq_ignore_ascii_case(registry.as_str())
-                    || entry.eq_ignore_ascii_case(registry.host())
-            }
+            Ok(network) => addresses.iter().any(|address| network.contains(address)),
+            Err(_) => covers(entry, reference),
         })
         .then(|| refused("containers.refusal.registry_without_tls", &registry))
+}
+
+fn covers(entry: &str, reference: &ImageRef) -> bool {
+    let entry = entry.trim_end_matches('/').to_ascii_lowercase();
+    let reference = reference.as_str().to_ascii_lowercase();
+    let ends = |rest: &str| rest.is_empty() || rest.starts_with([':', '/', '@']);
+    match entry.strip_prefix('*') {
+        Some(domain) if domain.starts_with('.') => {
+            reference.match_indices(domain).any(|(place, _)| {
+                !reference[..place].contains('/') && ends(&reference[place + domain.len()..])
+            })
+        }
+        _ => reference.strip_prefix(&entry).is_some_and(ends),
+    }
 }
 
 pub fn label_is_open(label: &str, policy: &Policy) -> bool {
@@ -72,11 +94,33 @@ pub(crate) fn emptied<'a>(
 
 pub(crate) fn is_local(registry: &Registry) -> bool {
     let host = registry.host();
-    LOCAL_NAMES.contains(&host)
-        || host.ends_with(".localhost")
-        || host.parse::<Ipv4Addr>().is_ok_and(|address| {
-            address.is_loopback() || address.is_link_local() || address.octets()[0] == 0
-        })
+    LOCAL_NAMES.contains(&host) || host.ends_with(".localhost") || host.parse().is_ok_and(is_closed)
+}
+
+fn is_closed(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => is_closed_v4(address),
+        IpAddr::V6(address) => {
+            address.is_unicast_link_local()
+                || address.to_ipv4().is_some()
+                || inner(address.into()).is_some_and(is_closed_v4)
+        }
+    }
+}
+
+fn is_closed_v4(address: Ipv4Addr) -> bool {
+    address.is_loopback() || address.is_link_local() || address.octets()[0] == 0
+}
+
+fn inner(address: IpAddr) -> Option<Ipv4Addr> {
+    let IpAddr::V6(address) = address else {
+        return None;
+    };
+    let low = Ipv6Addr::from_bits(address.to_bits() & u128::from(u32::MAX));
+    match address.segments() {
+        [0x64, 0xff9b, 0, 0, 0, 0, _, _] => low.to_ipv4(),
+        _ => address.to_ipv4(),
+    }
 }
 
 fn refused(key: &'static str, registry: &Registry) -> Refusal {

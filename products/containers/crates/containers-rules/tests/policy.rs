@@ -125,6 +125,7 @@ fn a_folder_of_the_system_is_never_given_out() {
         "/root",
         "/home/alice",
         "/opt/keel/data",
+        "/opt/containerd",
         "/var/lib/keel",
         "/var/lib/keel-containers/files",
         "/var/lib/docker/volumes",

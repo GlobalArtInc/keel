@@ -49,17 +49,8 @@ expression: "body::podman(&prepared).unwrap()"
     "ALL"
   ],
   "cap_add": [
-    "CHOWN",
-    "DAC_OVERRIDE",
-    "FOWNER",
-    "FSETID",
-    "KILL",
     "NET_BIND_SERVICE",
-    "NET_RAW",
-    "SETGID",
-    "SETPCAP",
-    "SETUID",
-    "SYS_CHROOT"
+    "NET_RAW"
   ],
   "no_new_privileges": true,
   "read_only_filesystem": true,
@@ -115,6 +106,14 @@ expression: "body::podman(&prepared).unwrap()"
       "limit": 512
     }
   },
+  "shm_size": 134217728,
+  "r_limits": [
+    {
+      "type": "nofile",
+      "soft": 65536,
+      "hard": 1048576
+    }
+  ],
   "image_volume_mode": "anonymous",
   "volumes": [
     {
@@ -247,15 +246,15 @@ expression: "body::podman(&prepared).unwrap()"
     "nsmode": "bridge"
   },
   "Networks": {
-    "proxy": {
-      "aliases": [],
-      "interface_name": ""
-    },
-    "shop_default": {
+    "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a": {
       "aliases": [
         "magazine",
         "blog"
       ],
+      "interface_name": ""
+    },
+    "c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4": {
+      "aliases": [],
       "interface_name": ""
     }
   }

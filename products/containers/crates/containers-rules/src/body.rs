@@ -1,14 +1,16 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::images;
-use crate::names::{AdoptedName, ContainerPath, Digest, FormatError, Name, OperationId, Text};
+use crate::names::{
+    AdoptedName, ContainerPath, Digest, FormatError, Name, NetworkId, OperationId, Text,
+};
 use crate::policy::{ContainerIds, Policy};
 use crate::ports::Published;
 use crate::refusal::Refusal;
-use crate::spec::{CAPABILITIES, Health, Spec};
+use crate::spec::{Health, Network, Spec};
 
 pub const SLICE: &str = "keel-containers.slice";
 pub const FILES: &str = "/var/lib/keel-containers/files";
@@ -24,6 +26,7 @@ const HEALTH_INTERVAL: u32 = 30;
 const HEALTH_TIMEOUT: u32 = 30;
 const HEALTH_RETRIES: u32 = 3;
 const OWNER_LIMIT: usize = 64;
+const PROCESSES: u32 = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the container has no range of user numbers")]
@@ -66,8 +69,10 @@ pub struct Assigned {
     pub operation: OperationId,
     pub ids: Option<ContainerIds>,
     pub image: Digest,
+    pub image_user: String,
     pub image_labels: Vec<String>,
     pub files: Vec<StoredFile>,
+    pub networks: BTreeMap<Name, NetworkId>,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +85,13 @@ pub struct Prepared {
     capabilities: Vec<&'static str>,
     ports: Vec<Published>,
     mounts: Vec<Mount>,
+    networks: Vec<JoinedNetwork>,
+}
+
+#[derive(Clone, Debug)]
+struct JoinedNetwork {
+    id: NetworkId,
+    aliases: Vec<Name>,
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +119,7 @@ impl Prepared {
             ));
         }
         let mounts = mounts(&spec, policy, &assigned.files, &mut refusals);
+        let networks = networks(&spec.networks, &assigned.networks, &mut refusals);
         if !refusals.is_empty() {
             return Err(refusals);
         }
@@ -119,26 +132,22 @@ impl Prepared {
                 .iter()
                 .map(|label| (label.name.to_string(), label.value.as_str().to_owned())),
         );
-        let capabilities: BTreeSet<&'static str> = CAPABILITIES
-            .into_iter()
-            .chain(
-                spec.extra_capabilities()
-                    .into_iter()
-                    .map(|extra| extra.as_str()),
-            )
-            .collect();
         Ok(Self {
             engine_name: engine_name(&spec.name, &assigned.operation),
             ids: assigned.ids,
             image: spec.image.reference.pinned(&assigned.image),
             labels,
-            capabilities: capabilities.into_iter().collect(),
+            capabilities: spec
+                .granted_capabilities(&assigned.image_user)
+                .into_iter()
+                .collect(),
             ports: spec
                 .ports
                 .iter()
                 .map(|port| port.published(policy))
                 .collect(),
             mounts,
+            networks,
             spec,
         })
     }
@@ -193,15 +202,25 @@ pub fn docker(prepared: &Prepared) -> Value {
         spec.cpu_millis
             .map(|millis| u64::from(millis) * NANO_CPUS_PER_MILLI),
     );
-    put_some(&mut host, "PidsLimit", spec.processes);
+    put(&mut host, "PidsLimit", spec.processes.unwrap_or(PROCESSES));
+    put_some(&mut host, "ShmSize", spec.shm_size);
+    put(
+        &mut host,
+        "Ulimits",
+        spec.ulimits
+            .iter()
+            .map(|one| json!({ "Name": one.name, "Soft": one.soft, "Hard": one.hard }))
+            .collect::<Vec<_>>(),
+    );
     put(&mut host, "Mounts", docker_mounts(prepared));
     put(&mut host, "PortBindings", docker_bindings(&prepared.ports));
     put(
         &mut host,
         "NetworkMode",
-        spec.networks
+        prepared
+            .networks
             .first()
-            .map_or("none", |network| network.name.as_str()),
+            .map_or("none", |network| network.id.as_str()),
     );
 
     let mut body = Map::new();
@@ -234,10 +253,10 @@ pub fn docker(prepared: &Prepared) -> Value {
             .collect::<BTreeMap<_, _>>(),
     );
     put(&mut body, "HostConfig", host);
-    let endpoints: BTreeMap<_, _> = spec
+    let endpoints: BTreeMap<_, _> = prepared
         .networks
         .iter()
-        .map(|network| (&network.name, json!({ "Aliases": network.aliases })))
+        .map(|network| (&network.id, json!({ "Aliases": network.aliases })))
         .collect();
     put(
         &mut body,
@@ -309,6 +328,15 @@ pub fn podman(prepared: &Prepared) -> Result<Value, NoIds> {
         json!({ "driver": "k8s-file", "size": PODMAN_LOG_BYTES }),
     );
     put(&mut body, "resource_limits", podman_limits(spec));
+    put_some(&mut body, "shm_size", spec.shm_size);
+    put(
+        &mut body,
+        "r_limits",
+        spec.ulimits
+            .iter()
+            .map(|one| json!({ "type": one.name, "soft": one.soft, "hard": one.hard }))
+            .collect::<Vec<_>>(),
+    );
     put(&mut body, "image_volume_mode", "anonymous");
     let (volumes, mounts) = podman_mounts(prepared);
     put(&mut body, "volumes", volumes);
@@ -331,7 +359,7 @@ pub fn podman(prepared: &Prepared) -> Result<Value, NoIds> {
             })
             .collect::<Vec<_>>(),
     );
-    let mode = if spec.networks.is_empty() {
+    let mode = if prepared.networks.is_empty() {
         "none"
     } else {
         "bridge"
@@ -340,11 +368,12 @@ pub fn podman(prepared: &Prepared) -> Result<Value, NoIds> {
     put(
         &mut body,
         "Networks",
-        spec.networks
+        prepared
+            .networks
             .iter()
             .map(|network| {
                 let options = json!({ "aliases": network.aliases, "interface_name": "" });
-                (&network.name, options)
+                (&network.id, options)
             })
             .collect::<BTreeMap<_, _>>(),
     );
@@ -409,6 +438,30 @@ fn mounts(
         }
     }
     mounts
+}
+
+fn networks(
+    wanted: &[Network],
+    known: &BTreeMap<Name, NetworkId>,
+    refusals: &mut Vec<Refusal>,
+) -> Vec<JoinedNetwork> {
+    let mut joined = Vec::new();
+    for (place, network) in wanted.iter().enumerate() {
+        match known.get(&network.name) {
+            Some(id) => joined.push(JoinedNetwork {
+                id: id.clone(),
+                aliases: network.aliases.clone(),
+            }),
+            None => refusals.push(
+                Refusal::new(
+                    "containers.refusal.network_missing",
+                    format!("networks[{place}].name"),
+                )
+                .with("network", &network.name),
+            ),
+        }
+    }
+    joined
 }
 
 fn docker_mounts(prepared: &Prepared) -> Vec<Value> {
@@ -526,10 +579,10 @@ fn podman_limits(spec: &Spec) -> Value {
             json!({ "quota": u64::from(millis) * CPU_QUOTA_PER_MILLI, "period": CPU_PERIOD })
         }),
     );
-    put_some(
+    put(
         &mut limits,
         "pids",
-        spec.processes.map(|limit| json!({ "limit": limit })),
+        json!({ "limit": spec.processes.unwrap_or(PROCESSES) }),
     );
     Value::Object(limits)
 }

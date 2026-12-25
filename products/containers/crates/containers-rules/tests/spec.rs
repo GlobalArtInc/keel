@@ -1,6 +1,6 @@
 mod support;
 
-use keel_containers_rules::spec::Spec;
+use keel_containers_rules::spec::{RecordedSpec, Spec};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use support::{DIGEST, full, full_policy, keys, policy, small, spec, with};
@@ -40,7 +40,7 @@ fn a_whole_description_passes_and_is_written_as_it_was_read() {
 fn an_unknown_field_is_refused_on_every_level() {
     let mut levels = Vec::new();
     places(&full(), "", &mut levels);
-    assert_eq!(levels.len(), 22);
+    assert_eq!(levels.len(), 23);
     for level in levels {
         let mut description = full();
         description.pointer_mut(&level).unwrap()["privileged"] = json!(true);
@@ -51,6 +51,24 @@ fn an_unknown_field_is_refused_on_every_level() {
             error.contains("unknown field `privileged`"),
             "{level}: {error}"
         );
+    }
+}
+
+#[test]
+fn a_field_is_given_once() {
+    let once = r#"{"name":"a","image":{"reference":"docker.io/a:1"},"restart":"no"}"#;
+    assert!(serde_json::from_str::<Spec>(once).is_ok());
+    for (from, to) in [
+        (r#""name":"a""#, r#""name":"a","name":"b""#),
+        (
+            r#""reference":"docker.io/a:1""#,
+            r#""reference":"docker.io/a:1","reference":"docker.io/b:1""#,
+        ),
+    ] {
+        let error = serde_json::from_str::<Spec>(&once.replace(from, to))
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("duplicate field "), "{error}");
     }
 }
 
@@ -67,6 +85,8 @@ fn a_wrong_value_never_reaches_the_error() {
         ("command", json!("serve --password=hunter2")),
         ("command", json!([1234567])),
         ("memory", json!("hunter2, expected hunter2")),
+        ("restart", json!("hunter2")),
+        ("restart", json!("unknown field hunter2, expected hunter2")),
     ];
     for (field, value) in wrong {
         let error = serde_json::from_value::<Spec>(with(field, value))
@@ -80,6 +100,22 @@ fn a_wrong_value_never_reaches_the_error() {
         !printed.contains("a=b") && !printed.contains("wget"),
         "{printed}"
     );
+}
+
+#[test]
+fn a_secret_stays_out_of_the_record() {
+    let read = spec(full());
+    let record = read.without_secrets();
+    let written = serde_json::to_value(&record).unwrap();
+    let mut expected = serde_json::to_value(&read).unwrap();
+    expected["variables"][1] = json!({ "name": "mail__auth__pass", "secret": true });
+    assert_eq!(written, expected);
+    assert_eq!(
+        serde_json::from_value::<RecordedSpec>(written.clone()).unwrap(),
+        record
+    );
+    assert!(serde_json::from_value::<Spec>(written).is_err());
+    assert!(!spec(with("variables", json!([{ "name": "A", "value": "" }]))).variables[0].secret);
 }
 
 #[test]
@@ -183,6 +219,80 @@ fn lists_and_limits_have_an_end() {
         json!(3601),
         &[("out_of_range", "stop_grace_period")],
     );
+}
+
+#[test]
+fn shared_memory_fits_into_the_memory() {
+    refused("shm_size", json!(4096), &[]);
+    refused("shm_size", json!(8_u64 << 30), &[]);
+    for size in [0, 4095, (8_u64 << 30) + 1] {
+        refused("shm_size", json!(size), &[("out_of_range", "shm_size")]);
+    }
+    let mut description = with("memory", json!(64 << 20));
+    description["shm_size"] = json!(64 << 20);
+    assert_eq!(spec(description.clone()).check(&policy(json!({}))), []);
+    description["shm_size"] = json!((64 << 20) + 1);
+    let refusals = spec(description).check(&policy(json!({})));
+    assert_eq!(keys(&refusals), [("out_of_range", "shm_size")]);
+}
+
+#[test]
+fn an_ulimit_is_one_of_six_and_has_a_ceiling() {
+    let one =
+        |name: &str, soft: u64, hard: u64| json!([{ "name": name, "soft": soft, "hard": hard }]);
+    let most = i64::MAX.unsigned_abs();
+    for name in ["nproc", "core", "memlock", "stack", "fsize"] {
+        refused("ulimits", one(name, 0, most), &[]);
+        refused(
+            "ulimits",
+            one(name, 0, most + 1),
+            &[("out_of_range", "ulimits[0].hard")],
+        );
+    }
+    refused("ulimits", one("nofile", 1 << 20, 1 << 20), &[]);
+    refused(
+        "ulimits",
+        one("nofile", 1024, (1 << 20) + 1),
+        &[("out_of_range", "ulimits[0].hard")],
+    );
+    refused(
+        "ulimits",
+        one("nofile", 1025, 1024),
+        &[("out_of_range", "ulimits[0].soft")],
+    );
+    let twice = json!([
+        { "name": "core", "soft": 0, "hard": 0 },
+        { "name": "core", "soft": 1, "hard": 1 },
+    ]);
+    refused("ulimits", twice, &[("repeated", "ulimits[1].name")]);
+    for name in ["rtprio", "nice", "NOFILE", "RLIMIT_NOFILE", ""] {
+        let description = with("ulimits", one(name, 0, 0));
+        assert!(
+            serde_json::from_value::<Spec>(description).is_err(),
+            "{name:?}"
+        );
+    }
+}
+
+#[test]
+fn only_one_of_the_ten_can_be_dropped() {
+    refused("cap_drop", json!(["CHOWN", "CAP_KILL"]), &[]);
+    refused(
+        "cap_drop",
+        json!(["KILL", "CAP_KILL"]),
+        &[("repeated", "cap_drop[1]")],
+    );
+    for other in ["NET_RAW", "ALL"] {
+        refused(
+            "cap_drop",
+            json!([other]),
+            &[("capability_not_given", "cap_drop[0]")],
+        );
+    }
+    let mut description = with("capabilities", json!(["CAP_CHOWN"]));
+    description["cap_drop"] = json!(["CHOWN"]);
+    let refusals = spec(description).check(&policy(json!({})));
+    assert_eq!(keys(&refusals), [("capability_both", "cap_drop[0]")]);
 }
 
 #[test]
@@ -310,7 +420,7 @@ fn anything() -> impl Strategy<Value = Value> {
 
 proptest! {
     #[test]
-    fn no_description_breaks_the_reader(value in anything(), place in 0_usize..25) {
+    fn no_description_breaks_the_reader(value in anything(), place in 0_usize..28) {
         let _ = serde_json::from_value::<Spec>(value.clone());
         let mut description = full();
         let field = description.as_object().unwrap().keys().nth(place).unwrap().clone();

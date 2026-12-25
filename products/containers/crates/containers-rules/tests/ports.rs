@@ -1,6 +1,6 @@
 mod support;
 
-use keel_containers_rules::images::{label_is_open, without_tls};
+use keel_containers_rules::images::{label_is_open, refusal, without_tls};
 use keel_containers_rules::names::ImageRef;
 use keel_containers_rules::policy::Policy;
 use keel_containers_rules::ports::{Port, Protocol, Published, Taken, table, taken};
@@ -129,6 +129,20 @@ fn a_port_somebody_holds_is_refused() {
 }
 
 #[test]
+fn a_port_is_open_on_any_address_but_the_loopback_and_the_site() {
+    let open = |address, policy: &Policy| on(address, 8080).published(policy).open;
+    let (remote, local) = (remote(), policy(json!({})));
+    for closed in [None, Some("10.20.0.5"), Some("127.0.0.1"), Some("::1")] {
+        assert!(!open(closed, &remote), "{closed:?}");
+    }
+    for other in ["203.0.113.7", "10.20.0.6", "2001:db8::7"] {
+        assert!(open(Some(other), &remote), "{other}");
+    }
+    assert!(!open(None, &local));
+    assert!(open(Some("10.20.0.5"), &local));
+}
+
+#[test]
 fn the_table_closes_the_site_address_on_both_ways_in() {
     let remote = remote();
     let mut published: Vec<Published> = [
@@ -171,20 +185,77 @@ fn a_port_published_before_the_policy_changed_stays_closed() {
 #[test]
 fn a_registry_the_engine_reaches_without_tls_is_refused() {
     let image = |text: &str| ImageRef::new(text).unwrap();
-    let insecure = ["10.0.0.0/8", "registry.lan:5000", "plain.lan"].map(str::to_owned);
+    let insecure = [
+        "10.0.0.0/8",
+        "registry.lan:5000",
+        "plain.lan",
+        "*.Dev.lan",
+        "registry.corp/mirror",
+    ]
+    .map(str::to_owned);
     for refused in [
         "10.1.2.3:5000/a:1",
         "registry.lan:5000/a:1",
         "plain.lan:80/a:1",
+        "a.b.dev.lan/a:1",
+        "a.dev.lan:5000/a:1",
+        "registry.corp/mirror:1",
+        "registry.corp/mirror/a:1",
     ] {
-        let refusal = without_tls(&image(refused), &insecure);
+        let refusal = without_tls(&image(refused), &insecure, &[]);
         assert_eq!(
             keys(&Vec::from_iter(refusal)),
             [("registry_without_tls", "image.reference")]
         );
     }
-    for open in ["docker.io/a:1", "11.1.2.3/a:1", "registry.lan/a:1"] {
-        assert_eq!(without_tls(&image(open), &insecure), None);
+    for open in [
+        "docker.io/a:1",
+        "11.1.2.3/a:1",
+        "registry.lan/a:1",
+        "dev.lan/a:1",
+        "a.dev.lan.example.com/a:1",
+        "docker.io/a.dev.lan/a:1",
+        "registry.corp/mirrors/a:1",
+        "registry.corp/a/mirror:1",
+    ] {
+        assert_eq!(without_tls(&image(open), &insecure, &[]), None, "{open}");
+    }
+}
+
+#[test]
+fn a_registry_is_judged_by_the_addresses_of_its_name() {
+    let image = ImageRef::new("registry.example.com/a:1").unwrap();
+    let insecure = ["10.0.0.0/8".to_owned()];
+    let judged = |address: &str| {
+        let resolved = ["203.0.113.7", address].map(|address| address.parse().unwrap());
+        let refusals = refusal(&image, &policy(json!({})), &resolved)
+            .into_iter()
+            .chain(without_tls(&image, &insecure, &resolved))
+            .collect::<Vec<_>>();
+        keys(&refusals)
+            .into_iter()
+            .map(|(key, _)| key.to_owned())
+            .collect::<Vec<_>>()
+    };
+    for local in [
+        "127.0.0.1",
+        "127.8.9.1",
+        "169.254.169.254",
+        "0.0.0.0",
+        "::",
+        "::1",
+        "fe80::1",
+        "::ffff:127.0.0.1",
+        "::ffff:203.0.113.7",
+        "64:ff9b::7f00:1",
+    ] {
+        assert_eq!(judged(local), ["registry_local"], "{local}");
+    }
+    for plain in ["10.1.2.3", "64:ff9b::a01:203"] {
+        assert_eq!(judged(plain), ["registry_without_tls"], "{plain}");
+    }
+    for open in ["11.1.2.3", "2001:db8::7", "64:ff9b::b01:203"] {
+        assert!(judged(open).is_empty(), "{open}");
     }
 }
 

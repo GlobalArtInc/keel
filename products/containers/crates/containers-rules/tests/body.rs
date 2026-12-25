@@ -1,8 +1,11 @@
 mod support;
 
+use std::collections::BTreeMap;
+
 use keel_containers_rules::body::{self, Assigned, NoIds, Prepared, StoredFile};
-use keel_containers_rules::names::{Digest, Name, OperationId};
+use keel_containers_rules::names::{Digest, Name, NetworkId, OperationId};
 use keel_containers_rules::policy::Policy;
+use keel_containers_rules::spec::CAPABILITIES;
 use serde_json::{Value, json};
 use support::{DIGEST, OPERATION, full, full_policy, keys, policy, small, spec, with};
 
@@ -20,6 +23,7 @@ fn assigned(policy: &Policy) -> Assigned {
         operation: OperationId::new(OPERATION).unwrap(),
         ids: policy.id_range().slot(7),
         image: Digest::new(DIGEST).unwrap(),
+        image_user: String::new(),
         image_labels: vec![
             "scheduler.enabled".to_owned(),
             "io.containers.autoupdate".to_owned(),
@@ -28,7 +32,18 @@ fn assigned(policy: &Policy) -> Assigned {
             "com.example.kept".to_owned(),
         ],
         files: vec![stored("config.json"), stored("db-password")],
+        networks: known(&[("shop_default", "3a"), ("proxy", "c4")]),
     }
+}
+
+fn known(networks: &[(&str, &str)]) -> BTreeMap<Name, NetworkId> {
+    networks
+        .iter()
+        .map(|(name, pair)| {
+            let id = NetworkId::new(pair.repeat(32)).unwrap();
+            (Name::new(*name).unwrap(), id)
+        })
+        .collect()
 }
 
 fn prepared(description: Value, policy: &Policy) -> Prepared {
@@ -52,6 +67,229 @@ fn the_smallest_description_gets_nothing_it_did_not_ask_for() {
     let prepared = prepared(small(), &policy(json!({})));
     insta::assert_json_snapshot!("docker_small", body::docker(&prepared));
     insta::assert_json_snapshot!("podman_small", body::podman(&prepared).unwrap());
+}
+
+fn granted(description: Value, image_user: &str) -> Value {
+    let policy = full_policy();
+    let assigned = Assigned {
+        image_user: image_user.to_owned(),
+        ..assigned(&policy)
+    };
+    let prepared = Prepared::new(spec(description), &policy, assigned).unwrap();
+    let docker = body::docker(&prepared);
+    let podman = body::podman(&prepared).unwrap();
+    assert_eq!(docker["HostConfig"]["CapDrop"], json!(["ALL"]));
+    assert_eq!(podman["cap_drop"], json!(["ALL"]));
+    assert_eq!(docker["HostConfig"]["CapAdd"], podman["cap_add"]);
+    podman["cap_add"].clone()
+}
+
+#[test]
+fn only_root_is_given_all_ten_without_asking() {
+    for root in ["", "0", "root", "0:0", "root:staff", ":1000"] {
+        assert_eq!(granted(small(), root), json!(CAPABILITIES), "{root:?}");
+    }
+    for other in ["nginx", "1000", "1000:0", "nginx:root", "rooty", "00"] {
+        assert_eq!(
+            granted(small(), other),
+            json!(["NET_BIND_SERVICE"]),
+            "{other:?}"
+        );
+    }
+    assert_eq!(
+        granted(with("user", json!("1000:0")), "root"),
+        json!(["NET_BIND_SERVICE"])
+    );
+    assert_eq!(
+        granted(with("user", json!("0:1000")), "nginx"),
+        json!(CAPABILITIES)
+    );
+    let asked = with("capabilities", json!(["CAP_NET_RAW", "CHOWN"]));
+    assert_eq!(
+        granted(asked, "nginx"),
+        json!(["CHOWN", "NET_BIND_SERVICE", "NET_RAW"])
+    );
+}
+
+#[test]
+fn a_dropped_capability_leaves_the_ten() {
+    let dropped = with("cap_drop", json!(["CAP_SETUID", "CHOWN"]));
+    let left: Vec<_> = CAPABILITIES
+        .into_iter()
+        .filter(|name| !["SETUID", "CHOWN"].contains(name))
+        .collect();
+    assert_eq!(granted(dropped, ""), json!(left));
+    assert_eq!(
+        granted(with("cap_drop", json!(CAPABILITIES)), ""),
+        json!([])
+    );
+    let unbound = with("cap_drop", json!(["NET_BIND_SERVICE"]));
+    assert_eq!(granted(unbound, "nginx"), json!([]));
+}
+
+fn has(body: &Value, expected: Value) {
+    for (field, value) in expected.as_object().unwrap() {
+        assert_eq!(&body[field], value, "{field}");
+    }
+}
+
+fn has_none(body: &Value, fields: &[&str]) {
+    for field in fields {
+        assert!(body.get(*field).is_none(), "{field}");
+    }
+}
+
+#[test]
+fn docker_never_gets_less_than_the_least_protection() {
+    for (description, policy) in [(small(), policy(json!({}))), (full(), full_policy())] {
+        let host = &body::docker(&prepared(description, &policy))["HostConfig"];
+        has(
+            host,
+            json!({
+                "Privileged": false,
+                "CapDrop": ["ALL"],
+                "SecurityOpt": ["no-new-privileges"],
+                "PidMode": "",
+                "UTSMode": "",
+                "UsernsMode": "",
+                "IpcMode": "private",
+                "CgroupnsMode": "private",
+                "CgroupParent": "keel-containers.slice",
+                "RestartPolicy": { "Name": "no" },
+                "PublishAllPorts": false,
+            }),
+        );
+        has_none(
+            host,
+            &[
+                "Binds",
+                "Cgroup",
+                "ContainerIDFile",
+                "DeviceCgroupRules",
+                "DeviceRequests",
+                "Devices",
+                "ExtraHosts",
+                "GroupAdd",
+                "Links",
+                "MaskedPaths",
+                "OomKillDisable",
+                "OomScoreAdj",
+                "ReadonlyPaths",
+                "Runtime",
+                "StorageOpt",
+                "Sysctls",
+                "VolumeDriver",
+                "VolumesFrom",
+            ],
+        );
+    }
+}
+
+#[test]
+fn podman_never_gets_less_than_the_least_protection() {
+    for (description, policy) in [(small(), policy(json!({}))), (full(), full_policy())] {
+        let body = body::podman(&prepared(description, &policy)).unwrap();
+        let private = json!({ "nsmode": "private" });
+        let own = json!([{ "container_id": 0, "host_id": 700_458_752, "size": 65_536 }]);
+        has(
+            &body,
+            json!({
+                "privileged": false,
+                "cap_drop": ["ALL"],
+                "no_new_privileges": true,
+                "systemd": "false",
+                "userns": private,
+                "pidns": private,
+                "ipcns": private,
+                "utsns": private,
+                "cgroupns": private,
+                "idmappings": {
+                    "HostUIDMapping": false,
+                    "HostGIDMapping": false,
+                    "UIDMap": own,
+                    "GIDMap": own,
+                    "AutoUserNs": false,
+                },
+                "cgroup_parent": "keel-containers.slice",
+                "restart_policy": "no",
+                "publish_image_ports": false,
+                "env_host": false,
+            }),
+        );
+        assert_ne!(body["netns"]["nsmode"], json!("host"));
+        has_none(
+            &body,
+            &[
+                "annotations",
+                "apparmor_profile",
+                "cgroups_mode",
+                "device_cgroup_rule",
+                "devices",
+                "devices_from",
+                "groups",
+                "host_device_list",
+                "hostadd",
+                "hostusers",
+                "mask",
+                "oci_runtime",
+                "oom_score_adj",
+                "overlay_volumes",
+                "pod",
+                "procfs_opts",
+                "raw_image_name",
+                "rootfs",
+                "seccomp_policy",
+                "seccomp_profile_path",
+                "selinux_opts",
+                "sysctl",
+                "unmask",
+                "volumes_from",
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_container_without_a_limit_of_processes_gets_one() {
+    let prepared = prepared(small(), &policy(json!({})));
+    let docker = body::docker(&prepared);
+    let podman = body::podman(&prepared).unwrap();
+    assert_eq!(docker["HostConfig"]["PidsLimit"], json!(2048));
+    assert_eq!(podman["resource_limits"]["pids"], json!({ "limit": 2048 }));
+}
+
+#[test]
+fn a_network_is_known_by_its_whole_name_only() {
+    let policy = policy(json!({}));
+    let join = |name: &str| {
+        let networks = known(&[("victim", "3a"), ("db", "c4")]);
+        let assigned = Assigned {
+            networks,
+            ..assigned(&policy)
+        };
+        let description = with("networks", json!([{ "name": name }]));
+        Prepared::new(spec(description), &policy, assigned)
+    };
+    for other in ["3", "3a3a3a3a3a3a", "vic", "victim2"] {
+        let refusals = join(other).unwrap_err();
+        assert_eq!(
+            keys(&refusals),
+            [("network_missing", "networks[0].name")],
+            "{other}"
+        );
+    }
+    let joined = join("db").unwrap();
+    let id = "c4".repeat(32);
+    let docker = body::docker(&joined);
+    assert_eq!(docker["HostConfig"]["NetworkMode"], json!(id));
+    assert_eq!(
+        docker["NetworkingConfig"]["EndpointsConfig"],
+        json!({ &id: { "Aliases": [] } })
+    );
+    assert_eq!(
+        body::podman(&joined).unwrap()["Networks"],
+        json!({ &id: { "aliases": [], "interface_name": "" } })
+    );
 }
 
 #[test]
@@ -101,7 +339,10 @@ fn what_is_refused_never_becomes_a_body() {
             .collect::<Vec<_>>()
     };
     let host = with("networks", json!([{ "name": "host" }]));
-    assert_eq!(refused(host, assigned(&policy)), ["network_reserved"]);
+    assert_eq!(
+        refused(host, assigned(&policy)),
+        ["network_reserved", "network_missing"]
+    );
 
     let other = Assigned {
         image: Digest::of(b"other"),

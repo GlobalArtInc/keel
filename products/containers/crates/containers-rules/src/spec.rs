@@ -1,15 +1,14 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
-use serde::de::{Deserializer, Error as _};
+use serde::de::{DeserializeOwned, Deserializer, Error as _};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::images;
 use crate::names::{
     AdoptedName, CapabilityName, ContainerPath, Digest, Folder, Hostname, ImageRef, LabelName,
-    Name, RunAs, Text, VariableName,
+    Name, RunAs, Text, VariableName, is_root,
 };
 use crate::policy::{ExtraCapability, Policy, RESERVED_NETWORKS, bare_capability};
 use crate::ports::{self, Port};
@@ -28,11 +27,20 @@ pub const CAPABILITIES: [&str; 10] = [
     "SYS_CHROOT",
 ];
 
+const ERRORS_ABOUT_FIELDS: [&str; 4] = [
+    "unknown field ",
+    "missing field ",
+    "duplicate field ",
+    "expected ",
+];
+const ALWAYS_GIVEN: &str = "NET_BIND_SERVICE";
 const REPEATED: &str = "containers.refusal.repeated";
 const MOST_ITEMS: usize = 256;
 const MOST_FILES: usize = 64;
 const LEAST_MEMORY: u64 = 6 << 20;
 const LEAST_TMPFS: u64 = 4096;
+const MOST_OPEN_FILES: u64 = 1_048_576;
+const NO_LIMIT: u64 = i64::MAX.unsigned_abs();
 const CPU_MILLIS: RangeInclusive<u64> = 10..=1_024_000;
 const PROCESSES: RangeInclusive<u64> = 1..=4_194_304;
 const STOP_SECONDS: RangeInclusive<u64> = 0..=3600;
@@ -40,8 +48,12 @@ const HEALTH_SECONDS: RangeInclusive<u64> = 1..=86_400;
 const HEALTH_RETRIES: RangeInclusive<u64> = 1..=1000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(remote = "Self", deny_unknown_fields)]
-pub struct Spec {
+#[serde(
+    remote = "Self",
+    deny_unknown_fields,
+    bound(deserialize = "V: DeserializeOwned")
+)]
+pub struct Spec<V = Variable> {
     pub name: Name,
     pub image: Image,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -49,7 +61,7 @@ pub struct Spec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub command: Vec<Text>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub variables: Vec<Variable>,
+    pub variables: Vec<V>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<FileMount>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -88,6 +100,12 @@ pub struct Spec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<CapabilityName>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cap_drop: Vec<CapabilityName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shm_size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ulimits: Vec<Ulimit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<Label>,
 }
 
@@ -104,7 +122,34 @@ pub struct Image {
 pub struct Variable {
     pub name: VariableName,
     pub value: Text,
+    #[serde(default)]
+    pub secret: bool,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordedVariable {
+    name: VariableName,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    value: Option<Text>,
+    secret: bool,
+}
+
+impl RecordedVariable {
+    pub fn name(&self) -> &VariableName {
+        &self.name
+    }
+
+    pub fn value(&self) -> Option<&Text> {
+        self.value.as_ref()
+    }
+
+    pub fn is_secret(&self) -> bool {
+        self.secret
+    }
+}
+
+pub type RecordedSpec = Spec<RecordedVariable>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -171,6 +216,45 @@ pub struct Health {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UlimitName {
+    Nofile,
+    Nproc,
+    Core,
+    Memlock,
+    Stack,
+    Fsize,
+}
+
+impl UlimitName {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Nofile => "nofile",
+            Self::Nproc => "nproc",
+            Self::Core => "core",
+            Self::Memlock => "memlock",
+            Self::Stack => "stack",
+            Self::Fsize => "fsize",
+        }
+    }
+
+    fn most(self) -> u64 {
+        match self {
+            Self::Nofile => MOST_OPEN_FILES,
+            Self::Nproc | Self::Core | Self::Memlock | Self::Stack | Self::Fsize => NO_LIMIT,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ulimit {
+    pub name: UlimitName,
+    pub soft: u64,
+    pub hard: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Restart {
     No,
@@ -178,25 +262,27 @@ pub enum Restart {
     Always,
 }
 
-impl Serialize for Spec {
+impl<V: Serialize> Serialize for Spec<V> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         Self::serialize(self, serializer)
     }
 }
 
-impl<'de> Deserialize<'de> for Spec {
+impl<'de, V: DeserializeOwned> Deserialize<'de> for Spec<V> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
-        Self::deserialize(value).map_err(|error| D::Error::custom(without_values(&error)))
+        Self::deserialize(deserializer)
+            .map_err(|error| D::Error::custom(without_values(&error.to_string())))
     }
 }
 
-fn without_values(error: &serde_json::Error) -> String {
-    let text = error.to_string();
-    if !text.starts_with("invalid ") {
-        return text;
+fn without_values(error: &str) -> String {
+    if ERRORS_ABOUT_FIELDS
+        .iter()
+        .any(|about| error.starts_with(about))
+    {
+        return error.to_owned();
     }
-    match text.rsplit_once(", expected ") {
+    match error.rsplit_once(", expected ") {
         Some((_, expected)) => format!("a value of another kind, expected {expected}"),
         None => "a value of another kind".to_owned(),
     }
@@ -219,7 +305,7 @@ impl Health {
 impl Spec {
     pub fn check(&self, policy: &Policy) -> Vec<Refusal> {
         let mut found = Findings::default();
-        found.extend(images::refusal(&self.image.reference, policy));
+        found.extend(images::refusal(&self.image.reference, policy, &[]));
         if let (Some(named), Some(asked)) = (self.image.reference.digest(), &self.image.digest)
             && named != *asked
         {
@@ -248,6 +334,63 @@ impl Spec {
             .collect()
     }
 
+    pub fn granted_capabilities(&self, image_user: &str) -> BTreeSet<&'static str> {
+        let user = self.user.as_ref().map_or(image_user, RunAs::as_str);
+        let given = |name: &&str| {
+            (is_root(user) || *name == ALWAYS_GIVEN)
+                && !names(&self.cap_drop).any(|one| one == *name)
+        };
+        let asked = |name: &&str| names(&self.capabilities).any(|one| one == *name);
+        CAPABILITIES
+            .into_iter()
+            .filter(|name| given(name) || asked(name))
+            .chain(
+                self.extra_capabilities()
+                    .into_iter()
+                    .map(|extra| extra.as_str()),
+            )
+            .collect()
+    }
+
+    pub fn without_secrets(&self) -> RecordedSpec {
+        let spec = self.clone();
+        let variables = spec.variables.into_iter().map(|variable| RecordedVariable {
+            name: variable.name,
+            value: (!variable.secret).then_some(variable.value),
+            secret: variable.secret,
+        });
+        Spec {
+            name: spec.name,
+            image: spec.image,
+            entrypoint: spec.entrypoint,
+            command: spec.command,
+            variables: variables.collect(),
+            secrets: spec.secrets,
+            files: spec.files,
+            volumes: spec.volumes,
+            folders: spec.folders,
+            tmpfs: spec.tmpfs,
+            ports: spec.ports,
+            networks: spec.networks,
+            memory: spec.memory,
+            cpu_millis: spec.cpu_millis,
+            processes: spec.processes,
+            user: spec.user,
+            working_dir: spec.working_dir,
+            hostname: spec.hostname,
+            health: spec.health,
+            init: spec.init,
+            read_only: spec.read_only,
+            stop_grace_period: spec.stop_grace_period,
+            restart: spec.restart,
+            capabilities: spec.capabilities,
+            cap_drop: spec.cap_drop,
+            shm_size: spec.shm_size,
+            ulimits: spec.ulimits,
+            labels: spec.labels,
+        }
+    }
+
     fn check_counts(&self, found: &mut Findings) {
         let counts = [
             ("entrypoint", self.entrypoint.len(), MOST_ITEMS),
@@ -260,6 +403,8 @@ impl Spec {
             ("ports", self.ports.len(), MOST_ITEMS),
             ("networks", self.networks.len(), MOST_ITEMS),
             ("capabilities", self.capabilities.len(), MOST_ITEMS),
+            ("cap_drop", self.cap_drop.len(), MOST_ITEMS),
+            ("ulimits", self.ulimits.len(), MOST_ITEMS),
             ("labels", self.labels.len(), MOST_ITEMS),
         ];
         for (field, count, most) in counts {
@@ -290,10 +435,12 @@ impl Spec {
             ".name",
             self.networks.iter().map(|one| one.name.as_str()),
         );
+        found.repeats("capabilities", "", names(&self.capabilities));
+        found.repeats("cap_drop", "", names(&self.cap_drop));
         found.repeats(
-            "capabilities",
-            "",
-            self.capabilities.iter().map(bare_capability),
+            "ulimits",
+            ".name",
+            self.ulimits.iter().map(|one| one.name.as_str()),
         );
         for (place, network) in self.networks.iter().enumerate() {
             found.repeats(
@@ -391,6 +538,13 @@ impl Spec {
             let field = format!("tmpfs[{place}].size");
             found.range(&field, tmpfs.size, &(LEAST_TMPFS..=most));
         }
+        let shared = self.memory.map_or(most, |memory| memory.min(most));
+        found.range("shm_size", self.shm_size, &(LEAST_TMPFS..=shared));
+        for (place, ulimit) in self.ulimits.iter().enumerate() {
+            let field = |part: &str| format!("ulimits[{place}].{part}");
+            found.range(&field("hard"), Some(ulimit.hard), &(0..=ulimit.name.most()));
+            found.range(&field("soft"), Some(ulimit.soft), &(0..=ulimit.hard));
+        }
         found.range("cpu_millis", self.cpu_millis, &CPU_MILLIS);
         found.range("processes", self.processes, &PROCESSES);
         found.range("stop_grace_period", self.stop_grace_period, &STOP_SECONDS);
@@ -447,7 +601,21 @@ impl Spec {
                 );
             }
         }
+        for (place, bare) in names(&self.cap_drop).enumerate() {
+            let key = if !CAPABILITIES.contains(&bare) {
+                "containers.refusal.capability_not_given"
+            } else if names(&self.capabilities).any(|asked| asked == bare) {
+                "containers.refusal.capability_both"
+            } else {
+                continue;
+            };
+            found.push(Refusal::new(key, format!("cap_drop[{place}]")).with("capability", bare));
+        }
     }
+}
+
+fn names(capabilities: &[CapabilityName]) -> impl Iterator<Item = &str> {
+    capabilities.iter().map(bare_capability)
 }
 
 #[derive(Default)]

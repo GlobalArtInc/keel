@@ -2,7 +2,7 @@ use std::fmt::Debug;
 
 use keel_containers_rules::names::{
     AdoptedName, CapabilityName, ContainerId, ContainerPath, Digest, Folder, Hostname, ImageRef,
-    LabelName, Name, OperationId, Registry, RunAs, Shell, Text, VariableName,
+    LabelName, Name, NetworkId, OperationId, Registry, RunAs, Shell, Text, VariableName,
 };
 use proptest::prelude::*;
 use serde::Serialize;
@@ -48,7 +48,7 @@ fn an_id_is_the_whole_hash() {
 #[test]
 fn a_name_cannot_leave_its_folder_or_its_request() {
     let longest = "a".repeat(63);
-    let too_long = "a".repeat(64);
+    let too_long = "z".repeat(64);
     let refused = [
         "",
         ".",
@@ -71,6 +71,15 @@ fn a_name_cannot_leave_its_folder_or_its_request() {
     holds::<Name>(&["a", "0", "shop_db-data.1", "a.", &longest], &refused);
     holds::<Name>(&[], &["Shop"]);
     holds::<AdoptedName>(&["Shop", "a", &longest], &refused);
+}
+
+#[test]
+fn only_an_adopted_name_can_be_the_hash_of_a_nameless_volume() {
+    let long = format!("{HASH}0");
+    let upper = HASH.to_uppercase();
+    let other = HASH.replace('f', "g");
+    holds::<AdoptedName>(&[HASH], &[&long, &upper, &other]);
+    holds::<Name>(&[], &[HASH]);
 }
 
 #[test]
@@ -279,6 +288,7 @@ proptest! {
     fn a_text_is_refused_or_kept_as_it_is(text in near_a_format()) {
         let value = json!(text);
         survives::<ContainerId>(&value)?;
+        survives::<NetworkId>(&value)?;
         survives::<Name>(&value)?;
         survives::<AdoptedName>(&value)?;
         survives::<ImageRef>(&value)?;

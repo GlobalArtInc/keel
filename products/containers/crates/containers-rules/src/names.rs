@@ -80,8 +80,9 @@ macro_rules! formats {
 
 formats! {
     ContainerId, is_hash, "a full container id of 64 hexadecimal digits";
+    NetworkId, is_hash, "a full network id of 64 hexadecimal digits";
     Name, is_name, "a name of up to 63 lowercase letters, digits, dots, dashes and underscores";
-    AdoptedName, is_adopted_name, "a name of up to 63 letters, digits, dots, dashes and underscores";
+    AdoptedName, is_adopted_name, "a name of up to 63 letters, digits, dots, dashes and underscores, or the hash of a nameless volume";
     Registry, is_registry, "a registry such as docker.io or registry.example.com:5000";
     ImageRef, is_image_ref, "an image with its registry and a tag or a digest";
     Digest, is_digest, "a digest of sha256";
@@ -208,6 +209,11 @@ impl fmt::Display for Folder {
     }
 }
 
+pub(crate) fn is_root(user: &str) -> bool {
+    let name = user.split_once(':').map_or(user, |(name, _)| name);
+    matches!(name, "" | "0" | "root")
+}
+
 pub(crate) fn within(path: &str, root: &str) -> bool {
     path.strip_prefix(root)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -229,10 +235,14 @@ pub(crate) fn is_hash(text: &str) -> bool {
 }
 
 fn is_name(text: &str) -> bool {
-    is_adopted_name(text) && !text.bytes().any(|byte| byte.is_ascii_uppercase())
+    is_given_name(text) && !text.bytes().any(|byte| byte.is_ascii_uppercase())
 }
 
 fn is_adopted_name(text: &str) -> bool {
+    is_given_name(text) || is_hash(text)
+}
+
+fn is_given_name(text: &str) -> bool {
     text.len() <= NAME_LIMIT
         && text.starts_with(|first: char| first.is_ascii_alphanumeric())
         && text.bytes().all(is_name_byte)

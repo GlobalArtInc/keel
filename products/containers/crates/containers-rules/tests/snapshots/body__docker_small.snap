@@ -53,6 +53,8 @@ expression: "body::docker(&prepared)"
         "max-file": "3"
       }
     },
+    "PidsLimit": 2048,
+    "Ulimits": [],
     "Mounts": [],
     "PortBindings": {},
     "NetworkMode": "none"

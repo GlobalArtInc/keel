@@ -51,7 +51,7 @@ pub fn full() -> Value {
         "command": ["node", "current/index.js"],
         "variables": [
             { "name": "NODE_ENV", "value": "production" },
-            { "name": "mail__auth__pass", "value": "a=b\n\"c\"" },
+            { "name": "mail__auth__pass", "value": "a=b\n\"c\"", "secret": true },
         ],
         "secrets": [{ "name": "db-password", "target": "/run/secrets/db-password" }],
         "files": [{ "name": "config.json", "target": "/var/lib/ghost/config.production.json" }],
@@ -89,6 +89,9 @@ pub fn full() -> Value {
         "stop_grace_period": 45,
         "restart": "on-failure",
         "capabilities": ["NET_RAW"],
+        "cap_drop": ["SYS_CHROOT"],
+        "shm_size": 134217728,
+        "ulimits": [{ "name": "nofile", "soft": 65536, "hard": 1048576 }],
         "labels": [
             { "name": "com.docker.compose.project", "value": "shop" },
             { "name": "org.opencontainers.image.title", "value": "Magazine" },

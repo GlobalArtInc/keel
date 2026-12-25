@@ -77,7 +77,12 @@ expression: "body::podman(&prepared).unwrap()"
     "driver": "k8s-file",
     "size": 31457280
   },
-  "resource_limits": {},
+  "resource_limits": {
+    "pids": {
+      "limit": 2048
+    }
+  },
+  "r_limits": [],
   "image_volume_mode": "anonymous",
   "volumes": [],
   "mounts": [],

@@ -21,7 +21,7 @@ const DEFAULT_IDS: IdRange = IdRange {
 const SIZE_UNITS: [(&str, u64); 3] = [("MiB", 1 << 20), ("GiB", GIB), ("TiB", 1 << 40)];
 const CAPABILITY_PREFIX: &str = "cap:";
 const KEEL_STATE: &str = "/var/lib/keel";
-const CLOSED_FOLDERS: [&str; 21] = [
+const CLOSED_FOLDERS: [&str; 22] = [
     "/bin",
     "/boot",
     "/dev",
@@ -31,6 +31,7 @@ const CLOSED_FOLDERS: [&str; 21] = [
     "/lib32",
     "/lib64",
     "/libx32",
+    "/opt/containerd",
     "/opt/keel",
     "/proc",
     "/root",

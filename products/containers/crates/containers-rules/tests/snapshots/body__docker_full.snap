@@ -47,17 +47,8 @@ expression: "body::docker(&prepared)"
       "ALL"
     ],
     "CapAdd": [
-      "CHOWN",
-      "DAC_OVERRIDE",
-      "FOWNER",
-      "FSETID",
-      "KILL",
       "NET_BIND_SERVICE",
-      "NET_RAW",
-      "SETGID",
-      "SETPCAP",
-      "SETUID",
-      "SYS_CHROOT"
+      "NET_RAW"
     ],
     "SecurityOpt": [
       "no-new-privileges"
@@ -85,6 +76,14 @@ expression: "body::docker(&prepared)"
     "Memory": 536870912,
     "NanoCpus": 1500000000,
     "PidsLimit": 512,
+    "ShmSize": 134217728,
+    "Ulimits": [
+      {
+        "Name": "nofile",
+        "Soft": 65536,
+        "Hard": 1048576
+      }
+    ],
     "Mounts": [
       {
         "Type": "volume",
@@ -182,18 +181,18 @@ expression: "body::docker(&prepared)"
         }
       ]
     },
-    "NetworkMode": "shop_default"
+    "NetworkMode": "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a"
   },
   "NetworkingConfig": {
     "EndpointsConfig": {
-      "proxy": {
-        "Aliases": []
-      },
-      "shop_default": {
+      "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a": {
         "Aliases": [
           "magazine",
           "blog"
         ]
+      },
+      "c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4": {
+        "Aliases": []
       }
     }
   }
