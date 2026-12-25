@@ -110,8 +110,6 @@ struct Shown<'a> {
     version: Option<&'a str>,
     nodes: Option<i32>,
     nodes_ready: Option<i32>,
-    cpu: Option<i64>,
-    memory: Option<i64>,
     problems: i32,
 }
 
@@ -121,18 +119,8 @@ fn shown(row: &cluster::Model) -> Shown<'_> {
         version: row.version.as_deref(),
         nodes: row.nodes,
         nodes_ready: row.nodes_ready,
-        cpu: percent(row.cpu_used.map(f64::from), row.cpu_total.map(f64::from)),
-        memory: percent(
-            row.memory_used.map(|bytes| bytes as f64),
-            row.memory_total.map(|bytes| bytes as f64),
-        ),
         problems: row.problems,
     }
-}
-
-fn percent(used: Option<f64>, total: Option<f64>) -> Option<i64> {
-    let (used, total) = (used?, total?);
-    (total > 0.0).then(|| (used / total * 100.0).round() as i64)
 }
 
 async fn problems<C: ConnectionTrait>(tx: &C, row: &cluster::Model) -> Result<i32> {

@@ -15,7 +15,7 @@ keel-kube-clusters = { workspace = true }
 keel-kube-releases = { workspace = true }
 
 [dev-dependencies]
-keel-system = { workspace = true, features = ["cron"] }
+keel-system = { workspace = true, features = ["audit", "cron"] }
 keel-testkit = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }

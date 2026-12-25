@@ -46,7 +46,8 @@ impl Clusters for Stored {
             .into_iter()
             .map(|row| Connected {
                 reachable: row.state == "connected",
-                secrets: (row.access != "full")
+                secrets: row
+                    .secrets
                     .then(|| poll::narrowed(&row).map_or(Scope::All, Scope::Named)),
                 id: row.id,
                 name: row.name,

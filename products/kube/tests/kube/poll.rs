@@ -7,6 +7,7 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel::sdk::system::SecretCipher;
+use keel_system::audit::api::Flush;
 use keel_system::cron::ERROR_RUNNING;
 use keel_system::cron::api::Scheduler;
 use keel_testkit::{Harness, Who, tokio};
@@ -32,12 +33,14 @@ const WORKLOADS: &str = "SELECT concat_ws('|', kind, name, status, ready, wanted
 const STATE: &str = "SELECT state FROM kube_cluster";
 const SEEN: &str = "SELECT coalesce(seen_at::text, '-') FROM kube_cluster";
 const EVENTS: &str = "SELECT type FROM keel_outbox WHERE type LIKE 'kube.%' ORDER BY type";
+const AUDITED: &str = "SELECT function FROM audit_call WHERE module = 'kube' ORDER BY at, id";
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Mood {
     #[default]
     Well,
     Changed,
+    Busier,
     Silent,
     Unauthorized,
     Stuck,
@@ -177,6 +180,9 @@ fn answer(path: &str, mood: Mood) -> Answer {
     match path {
         "/version" => Answer::Json(200, json!({ "gitVersion": "v1.34.2" })),
         "/api/v1/nodes" => list(json!([node("one", "True"), node("two", "False")])),
+        "/apis/metrics.k8s.io/v1beta1/nodes" if mood == Mood::Busier => list(json!([
+            { "metadata": { "name": "one" }, "usage": { "cpu": "3", "memory": "6Gi" } },
+        ])),
         "/apis/metrics.k8s.io/v1beta1/nodes" => list(json!([
             { "metadata": { "name": "one" }, "usage": { "cpu": "1", "memory": "4Gi" } },
         ])),
@@ -258,7 +264,10 @@ fn release(revision: &str, status: &str) -> Value {
 }
 
 async fn connected(state: &str) -> (Harness, Fake) {
-    let harness = boot().await;
+    seeded_cluster(boot().await, state).await
+}
+
+async fn seeded_cluster(harness: Harness, state: &str) -> (Harness, Fake) {
     let fake = Fake::start();
     let cipher = harness
         .registry()
@@ -269,9 +278,9 @@ async fn connected(state: &str) -> (Harness, Fake) {
     execute(
         &harness,
         &format!(
-            "INSERT INTO kube_cluster (id, name, server, authority, credential_sealed, access, state,
-                                       created_at, updated_at)
-             VALUES ('{PRODUCTION}', 'production', '{}', '{}', '{sealed}', 'view', '{state}', now(), now())",
+            "INSERT INTO kube_cluster (id, name, server, authority, credential_sealed, access, secrets,
+                                       state, created_at, updated_at)
+             VALUES ('{PRODUCTION}', 'production', '{}', '{}', '{sealed}', 'view', true, '{state}', now(), now())",
             fake.address, fake.authority
         ),
     )
@@ -380,6 +389,37 @@ async fn a_poll_fills_the_cluster_its_workloads_and_releases_and_announces_only_
 }
 
 #[tokio::test]
+async fn a_new_load_alone_is_stored_without_an_audit_record() {
+    let harness = Harness::new()
+        .product(&keel_kube::MANIFEST)
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::audit::MODULE)
+        .boot()
+        .await;
+    let (harness, fake) = seeded_cluster(harness, "new").await;
+    let trail = harness
+        .registry()
+        .services()
+        .get::<Flush>()
+        .expect("the audit module provides the flush");
+    filled(&harness).await;
+    trail.flush().await.expect("the trail is written");
+    assert_eq!(rows(&harness, AUDITED).await, ["kube.cluster.polled"]);
+
+    fake.becomes(Mood::Busier);
+    eventually("the new load is stored", async || {
+        run(&harness, CLUSTERS).await;
+        rows(&harness, CLUSTER).await == ["connected|-|1.34.2|2|1|8|3|17179869184|6442450944|2"]
+    })
+    .await;
+    tokio::time::sleep(PAUSE).await;
+    trail.flush().await.expect("the trail is written");
+    assert_eq!(rows(&harness, AUDITED).await, ["kube.cluster.polled"]);
+    assert_eq!(rows(&harness, EVENTS).await.len(), 2);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_gone_workload_is_removed_and_a_refused_kind_keeps_its_rows_as_unknown() {
     let (harness, fake) = connected("new").await;
     filled(&harness).await;
@@ -477,5 +517,27 @@ async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why
         data(&reply)["notes"],
         json!(["Keel may not see Secrets on production, so it does not read the releases there"])
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn with_secrets_switched_off_they_are_not_asked_for_at_any_level() {
+    let (harness, fake) = connected("connected").await;
+    execute(
+        &harness,
+        "UPDATE kube_cluster SET secrets = false, access = 'full'",
+    )
+    .await;
+
+    run(&harness, RELEASES).await;
+    let reply = harness
+        .call(Who::Admin, "kube.release.list", json!({}))
+        .await;
+    assert_eq!(data(&reply)["data"], json!([]));
+    assert_eq!(
+        data(&reply)["notes"],
+        json!(["Keel may not see Secrets on production, so it does not read the releases there"])
+    );
+    assert_eq!(fake.asked("/api/v1/secrets"), 0);
     harness.finish().await;
 }
