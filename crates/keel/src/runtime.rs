@@ -166,7 +166,8 @@ impl Runtime {
             .instance(instance.id())
             .instance_key(instance.instance_key().clone())
             .sections(Sections::new(&config.file, config.sections.clone()))
-            .data_dir(config.data_dir.clone());
+            .data_dir(config.data_dir.clone())
+            .trusted_proxies(config.trusted_proxies.clone());
         let kernel = Kernel::boot(composition, storage).await?;
         if let Some(handle) = kernel.registry().services().get::<doctor::Handle>()
             && !handle.attach(Arc::new(Doctor::new(

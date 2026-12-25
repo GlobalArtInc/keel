@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use keel_containers_compose::{
     Action, Comparison, Difference, DifferenceKind, EXPANSION_LIMIT, FILE_LIMIT, Input, KEYS,
-    REFUSAL_LIMIT, Refusal, Restart, Running, RunningMount, RunningMountKind, RunningPort,
-    RunningVariable, Stack, StoredFile, Thing, Value, Variable, against_running, changes, read,
-    read_env, replace_image,
+    Place, REFUSAL_LIMIT, Refusal, Restart, Running, RunningMount, RunningMountKind, RunningPort,
+    RunningVariable, Stack, StoredFile, Thing, Value, Variable, against_running, changes,
+    is_file_name, read, read_env, read_partly, replace_image,
 };
 use proptest::prelude::*;
 
@@ -296,6 +296,103 @@ fn every_reason_has_a_case() {
         .map(|key| key.strip_prefix("containers.compose.").unwrap().to_owned())
         .collect();
     assert_eq!(covered, known);
+}
+
+fn understood(text: &str) -> Vec<String> {
+    let files = [stored("broken.env", "A=${", false)];
+    let input = Input {
+        text,
+        name: "wiki",
+        variables: &[],
+        files: &files,
+        adopting: false,
+    };
+    let partly = read_partly(&input).unwrap_err();
+    assert_eq!(read(&input).unwrap_err(), partly.refusals);
+    assert!(!partly.refusals.is_empty());
+    let services = partly.services.into_iter();
+    services.map(|service| service.name).collect()
+}
+
+#[test]
+fn a_service_without_refusals_is_told_beside_them() {
+    let text = "x-bad: &bad {user: '1', user: '2'}
+services:
+  zeta: {image: a, ports: ['80:80']}
+  typo: {image: a, enviroment: {}}
+  twice: {image: a, image: b}
+  tagged: {image: a, command: !!binary aGk=}
+  merged: {<<: *bad, image: a}
+  absent: {image: a, volumes: ['./absent.conf:/a.conf:ro']}
+  taken: {image: a, ports: ['80:81']}
+  same: {image: a, container_name: wiki-zeta}
+  one: {image: a, depends_on: [two]}
+  two: {image: a, depends_on: [one]}
+  volume: {image: a, volumes: ['data:/data']}
+  network: {image: a, networks: [away]}
+  config: {image: a, configs: [conf]}
+  env: {image: a, env_file: broken.env}
+  again: {image: a}
+  again: {image: b}
+  alpha: {image: a, depends_on: [typo], volumes: ['good:/data']}
+volumes:
+  data: {name: $NOWHERE}
+  good: {}
+networks:
+  away: {name: host}
+configs:
+  conf: {file: absent.conf}
+";
+    assert_eq!(understood(text), ["zeta", "alpha"]);
+}
+
+#[test]
+fn a_refusal_told_once_or_cut_still_counts_for_every_service() {
+    let shared = "x-c: &c {user: 'a b'}
+services:
+  a: {<<: *c, image: a}
+  b: {<<: *c, image: a}
+  c: {image: a}
+";
+    assert_eq!(understood(shared), ["c"]);
+    let flood: String = (0..=REFUSAL_LIMIT)
+        .map(|n| format!("bad{n}: 1, "))
+        .collect();
+    let flood = format!(
+        "services:\n  a: {{{flood}image: a}}\n  b: {{image: a, scale: 2}}\n  c: {{image: a, env_file: broken.env}}\n  d: {{image: a}}\n"
+    );
+    assert_eq!(understood(&flood), ["d"]);
+    assert!(understood("services: [").is_empty());
+}
+
+#[test]
+fn a_name_has_its_place() {
+    let named = stack("# note\nname:  wiki\nservices: {a: {image: a}}\n");
+    assert_eq!(named.name_at, Some(Place { line: 2, column: 8 }));
+    assert_eq!(stack(&app("")).name_at, None);
+}
+
+#[test]
+fn a_name_of_a_settings_file_is_plain() {
+    let longest = "a".repeat(63);
+    for name in ["nginx.conf", ".env", "A-1_b", "...", longest.as_str()] {
+        assert!(is_file_name(name), "{name}");
+    }
+    let longer = "a".repeat(64);
+    for name in [
+        "",
+        ".",
+        "..",
+        "a/b",
+        "a b",
+        "a\n",
+        "\u{e9}",
+        longer.as_str(),
+    ] {
+        assert!(!is_file_name(name), "{name}");
+    }
+    let refusals = read_with(&app("    env_file: a b.env\n"), false).unwrap_err();
+    assert_eq!(refusals[0].key, "containers.compose.bad_path");
 }
 
 #[test]

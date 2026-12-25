@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Duration, Utc};
-use keel::sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use keel::sdk::sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
 use keel::sdk::serde_json;
 use keel::sdk::system::{TaskRunner, TaskSpec};
 use keel::types::ErrorCode;
@@ -27,6 +27,7 @@ const SITE_GET: &str = "hosting.site.get";
 const SITE_LIST: &str = "hosting.site.list";
 const SITE: &str = "hosting.certificate.error.site";
 const SITE_ROW: &str = "hosting.certificate.error.site_row";
+const PAUSED: &str = "hosting.certificate.error.paused";
 const RENEW_BEFORE_DAYS: i64 = 30;
 const CHOICES: u32 = 20;
 const CERTIFICATE_MAX: u32 = 65_536;
@@ -305,10 +306,21 @@ pub(crate) fn renew(store: Arc<Store>) -> FunctionDef {
         .handler(move |call: Call<Nothing>| {
             let store = Arc::clone(&store);
             async move {
+                if paused(&call)? {
+                    tracing::info!("the web server is turned off, so no certificate is renewed");
+                    return Ok(Renewing { renewing: 0 });
+                }
                 let due = store.now()? + Duration::days(RENEW_BEFORE_DAYS);
                 let ids: Vec<String> = certificate::Entity::find()
-                    .filter(certificate::Column::Kind.eq(KIND_ACME))
-                    .filter(certificate::Column::NotAfter.lt(due))
+                    .filter(
+                        Condition::any()
+                            .add(
+                                certificate::Column::Kind
+                                    .eq(KIND_ACME)
+                                    .and(certificate::Column::NotAfter.lt(due)),
+                            )
+                            .add(certificate::Column::Error.eq(PAUSED)),
+                    )
                     .all(call.tx()?)
                     .await?
                     .into_iter()
@@ -319,6 +331,10 @@ pub(crate) fn renew(store: Arc<Store>) -> FunctionDef {
                 Ok(Renewing { renewing })
             }
         })
+}
+
+fn paused<P>(call: &Call<P>) -> Result<bool> {
+    Ok(call.require::<dyn Components>()?.paused(RENEW))
 }
 
 async fn issue_one(call: &Call<Pick>, store: &Arc<Store>) -> Result<Issued> {
@@ -345,6 +361,9 @@ async fn issue_one(call: &Call<Pick>, store: &Arc<Store>) -> Result<Issued> {
     )
     .await?;
     let outcome = async {
+        if paused(call)? {
+            return Err(KeelError::unavailable(PAUSED));
+        }
         installer
             .render(
                 db,
@@ -384,13 +403,18 @@ async fn issue_one(call: &Call<Pick>, store: &Arc<Store>) -> Result<Issued> {
             })
         }
         Err(error) => {
+            let reason = detail(&error);
+            let error = if paused(call)? {
+                KeelError::unavailable(PAUSED)
+            } else {
+                error
+            };
             installer.fail(db, &id, &error).await?;
             note(
                 call,
                 &format!(
-                    "the certificate of {} was not issued: {}",
-                    site.domain,
-                    detail(&error)
+                    "the certificate of {} was not issued: {reason}",
+                    site.domain
                 ),
             )
             .await?;

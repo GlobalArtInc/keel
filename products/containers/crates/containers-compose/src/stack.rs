@@ -3,11 +3,13 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::image::Image;
+use crate::refusal::Place;
 use crate::value::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Stack {
     pub name: String,
+    pub name_at: Option<Place>,
     pub services: Vec<Service>,
     pub order: Vec<String>,
     pub volumes: Vec<Volume>,

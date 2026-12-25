@@ -235,7 +235,7 @@ have reached them.
 4. Folders: the agent builds the path and opens it one component at a time with `O_NOFOLLOW`; a link
    anywhere means a refusal. Permissions as in section 8. Not tainted. Still allowed by the current
    `agent.yaml`.
-5. Settings files are in place and their sha256 equals the recorded one.
+5. Settings files are in place and the mark of each (section 8) equals the recorded one.
 6. Networks are not tainted. A network is found by its exact name and passed to the engine by its
    full number: the engines take a name made of hexadecimal digits for the beginning of the number of
    another network.
@@ -273,10 +273,13 @@ everything inside them (`/etc/x` too); and any folder that has a forbidden one i
 
 - `owner` is the number of an own container or of a stack from the state of the agent. There is no
   other kind of owner.
-- Files lie in `/var/lib/keel-containers/files/<owner>/<sha256>`: the directories are
+- Files lie in `/var/lib/keel-containers/files/<owner>/<mark>`: the directories are
   `root:root 0700`, the file is 0444. The directory is outside `stacks`; from outside one cannot get
   through, inside the container any user of the image reads the file.
-- `name` is a name in a list, not a path. The path is always built from the sha256. Writing goes
+- The mark is HMAC-SHA256 of the content with the key of the server, not its plain sha256. The path of
+  a mounted file is seen by any process of the server in `/proc/<pid>/mountinfo`, and a plain sum
+  would let anyone check a guess at a short secret.
+- `name` is a name in a list, not a path. The path is always built from the mark. Writing goes
   through a temporary file opened with `O_EXCL | O_NOFOLLOW` and a rename.
 - At most 256 KiB per file and 64 files per owner.
 - Files are mounted into the container read-only, one by one, at the `target` of the description.
@@ -349,10 +352,16 @@ catches it there.
 | Path | Contents |
 |------|----------|
 | `containers/<number>.json` | the full engine id, name, stack, the description without secrets, `want: running` or `stopped`, the range of numbers, files, the previous container and digest |
+| `next.json` | the number of the next container and the place in the ranges to look from. Numbers are never given twice |
 | `touched.json` | the volumes and folders of section 6 |
-| `ops/<op>.json` | the operation, the sha256 of its arguments, the step, the outcome. Kept for 7 days |
-| `files/` | section 8 |
+| `ops/<op>.json` | the operation, the mark of its arguments, the step, the outcome. Kept for 7 days |
+| `files/` | section 8; `files/<owner>/index.json` says which name of the owner is which file |
+| `key` | 32 random bytes, `0600`: the key of the marks of section 8 |
 
+- `key` is made once, with the directory. If it is gone, the agent stops and says so: a new key would
+  make every recorded file and operation look changed.
+- A record that cannot be read stops the making of containers and the giving out of ranges, with the
+  name of the file: a range that is taken must not be given again because its owner is unreadable.
 - "Made by Keel" and the operation number live here and not in a label, which an image can carry.
   The name of a container gets the tail of the operation number before the record is written, so a
   break in the middle is recognised: the agent finds the container and completes the record or
@@ -664,7 +673,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_registry` | `name`, unique `host`, `login`, `login_host` (another host that may be given the password), `password_sealed` (never returned), `checked_at`, `error` |
 | `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied`, `state` (`draft`, `running`, `partial`, `stopped`, `error`), `error` |
 | `containers_stack_variable` | `stack_id`, `name` (unique per stack), exactly one of `value` and `sealed` |
-| `containers_stack_file` | `stack_id`, `name` (unique per stack), `content`, `size`, `sha256`, `secret` |
+| `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |
 
 Permissions, all of level `admin`: `containers.server.read` and `.manage`,
 `containers.container.read`, `.operate`, `.manage`, `.terminal` and `.secrets`,

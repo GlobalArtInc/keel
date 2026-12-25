@@ -321,6 +321,15 @@ pub enum FreezeProblem {
         column: String,
     },
     #[error(
+        "function {function}: column {column} nests rows by {member} in nested_from, but {problem}"
+    )]
+    NestedFrom {
+        function: String,
+        column: String,
+        member: String,
+        problem: &'static str,
+    },
+    #[error(
         "function {function}: page {page} takes its hint from {member} in hint_from, but {problem}"
     )]
     PageHintFrom {
@@ -1106,7 +1115,9 @@ impl Freezer {
         services.provide::<dyn ParamMasker>(self.masks.clone());
         services.provide::<dyn Backups>(self.backups.clone());
         services.provide::<backup::Handle>(self.backups.clone());
-        self.components = Arc::new(Switches::new(self.contributions.of::<ComponentDef>()));
+        self.components = Arc::new(
+            Switches::new(self.contributions.of::<ComponentDef>()).behind(graph.trusted_proxies()),
+        );
         services.provide::<dyn Components>(self.components.clone());
         services.provide::<Switches>(self.components.clone());
         services.provide(Arc::new(doctor::Handle::new()));
@@ -1943,6 +1954,13 @@ impl Freezer {
                 def.title_key().to_owned(),
                 None,
             ));
+            if let Some(keeps) = def.keeps_key() {
+                required.push((
+                    format!("component {} when it stops", def.id()),
+                    keeps.to_owned(),
+                    None,
+                ));
+            }
         }
         for bundle in products {
             required.push((
@@ -2073,6 +2091,7 @@ impl References<'_> {
         if let Some(ui) = &descriptor.ui {
             self.screen(ui);
             self.column_levels(descriptor, ui);
+            self.nested_rows(descriptor, ui);
             self.selected_rows(descriptor, ui);
             self.action_counts(descriptor, ui);
             self.read_key(descriptor, ui);
@@ -2885,6 +2904,39 @@ impl References<'_> {
         }
     }
 
+    fn nested_rows(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
+        let result = descriptor.result.as_value();
+        let defs = result.get("$defs");
+        let row = result
+            .get("properties")
+            .and_then(|members| members.get("data"))
+            .and_then(|data| dereferenced(data, defs))
+            .and_then(|data| data.get("items"))
+            .and_then(|items| dereferenced(items, defs))
+            .and_then(|row| row.get("properties"));
+        for column in &ui.columns {
+            let Some(member) = &column.nested_from else {
+                continue;
+            };
+            let problem = match row.and_then(|members| members.get(member)) {
+                _ if !column.primary => Some("it is not the primary column"),
+                None => Some("the row schema has no member of that name"),
+                Some(found) if !has_plain_type(found, defs, "boolean") => {
+                    Some("that member of the row is not a boolean")
+                }
+                Some(_) => None,
+            };
+            if let Some(problem) = problem {
+                self.problems.push(FreezeProblem::NestedFrom {
+                    function: self.function.to_owned(),
+                    column: column.key.clone(),
+                    member: member.clone(),
+                    problem,
+                });
+            }
+        }
+    }
+
     fn selected_rows(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
         for action in &ui.actions {
             let passed: Vec<&str> = action.params.values().filter_map(Value::as_str).collect();
@@ -3198,7 +3250,9 @@ mod tests {
     use keel_sdk::prelude::*;
     use keel_sdk::runtime::{CallHandle, Invoker, UiError};
     use keel_sdk::ui::{Band, Chart, Report};
-    use keel_sdk::{DescriptorPatch, Registrar};
+    use keel_sdk::{
+        ComponentServices, DescriptorPatch, Registrar, ServiceNow, ServiceOutcome, ServiceTarget,
+    };
     use keel_types::{ChartType, Principal};
     use schemars::json_schema;
 
@@ -4490,6 +4544,23 @@ mod tests {
         Ok(())
     }
 
+    struct Idle;
+
+    #[async_trait]
+    impl ComponentServices for Idle {
+        fn names(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn look(&self, _: Call<()>) -> Result<Vec<ServiceNow>> {
+            Ok(Vec::new())
+        }
+
+        async fn bring(&self, _: Call<()>, _: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
+            Ok(Vec::new())
+        }
+    }
+
     fn torn_init(r: &mut Registrar) -> Result<()> {
         let part = |id: &str| ComponentDef::new(id, "yard.component.title");
         r.function(get("torn.site.get"))
@@ -4504,7 +4575,9 @@ mod tests {
             .contribute(part("torn.back").covers(["keel.component", "hall.way.door"]))
             .contribute(part("torn.loop").needs(["torn.ring", "torn.gone"]))
             .contribute(
-                ComponentDef::new("torn.ring", "torn.component.title").needs(["torn.loop"]),
+                ComponentDef::new("torn.ring", "torn.component.title")
+                    .needs(["torn.loop"])
+                    .switch("torn.component.keeps", Idle),
             );
         Ok(())
     }
@@ -4581,6 +4654,7 @@ mod tests {
                 "the component torn.ring needs itself through torn.loop",
                 "the component torn.log names the icon no-such-icon, which is outside the phoenix icon set",
                 "component torn.ring: the en dictionary has no entry for torn.component.title",
+                "component torn.ring when it stops: the en dictionary has no entry for torn.component.keeps",
             ]
         );
     }
@@ -6542,6 +6616,51 @@ mod tests {
     }
 
     module!(SHADED, "shaded", [], shaded_init);
+
+    #[derive(Serialize, JsonSchema)]
+    struct Nestable {
+        name: String,
+        program: bool,
+    }
+
+    fn nested_init(r: &mut Registrar) -> Result<()> {
+        let list = |name: &str, field: &str, primary: bool| {
+            let column = Column::new("name", ColumnType::Text).nested_from(field);
+            function::<ListQuery, Page<Nestable>>(name)
+                .kind(Kind::List)
+                .level(Level::User)
+                .unowned()
+                .ui(List::new("nested.item.list.title").column(if primary {
+                    column.primary()
+                } else {
+                    column
+                }))
+                .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+        };
+        r.function(list("nested.item.list", "program", true))
+            .function(list("nested.missing.list", "gone", true))
+            .function(list("nested.word.list", "name", true))
+            .function(list("nested.aside.list", "program", false));
+        Ok(())
+    }
+
+    module!(NESTED, "nested", [], nested_init);
+
+    #[test]
+    fn a_nesting_column_is_the_primary_one_and_names_a_boolean_of_the_row() {
+        let found: Vec<String> = problems(&[&NESTED], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("nested_from"))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "function nested.aside.list: column name nests rows by program in nested_from, but it is not the primary column",
+                "function nested.missing.list: column name nests rows by gone in nested_from, but the row schema has no member of that name",
+                "function nested.word.list: column name nests rows by name in nested_from, but that member of the row is not a boolean",
+            ]
+        );
+    }
 
     #[test]
     fn a_column_with_a_level_is_described_by_the_row_schema() {

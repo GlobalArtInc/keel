@@ -24,7 +24,7 @@ import type {
 import type { Row } from './action/runner';
 import { FALSE_KEY, TRUE_KEY } from './messages';
 import { bytesText, widestBytes } from './list/bytes';
-import { CELL_ICON_GAP, CELL_ICON_SIZE, hasIcon } from './list/dressed';
+import { CELL_ICON_GAP, CELL_ICON_SIZE, CELL_NEST_INDENT, hasIcon, isNested } from './list/dressed';
 import { TAG_MIN_WIDTH, TAG_PADDING } from './list/tag';
 
 export const COLUMN_TYPES: Readonly<Record<ColumnType, PhxColumnType>> = {
@@ -303,15 +303,15 @@ export function needsOf(
         : textValueOf(column, prefix, scope.messages, scope.label?.bind(scope));
     const word = emptyWordOf(column, scope.messages) ?? '';
     const icon = hasIcon(column) ? CELL_ICON_SIZE + CELL_ICON_GAP : 0;
-    let longest = 0;
+    let longest = icon;
     for (const row of rows) {
       const width =
         column.type === 'tags' && !joinsTags(scope)
           ? chipsWidthOf(row[column.key])
           : textWidthOf(shownOf(value?.(row)) || word);
-      longest = Math.max(longest, width);
+      longest = Math.max(longest, width + (isNested(column, row) ? CELL_NEST_INDENT : icon));
     }
-    needs[column.key] = Math.ceil(longest + icon + CELL_PADDING);
+    needs[column.key] = Math.ceil(longest + CELL_PADDING);
   }
   return needs;
 }

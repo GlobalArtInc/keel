@@ -1091,6 +1091,7 @@ impl Column {
                 component: None,
                 beside: false,
                 text_from: None,
+                nested_from: None,
             },
         }
     }
@@ -1183,6 +1184,17 @@ impl Column {
             ));
         }
         self.inner.icon_from = Some(field.to_owned());
+        self
+    }
+
+    pub fn nested_from(mut self, field: &str) -> Self {
+        if !matches!(self.inner.kind, ColumnType::Text | ColumnType::Link) {
+            self.mistakes.push(format!(
+                "column {} nests rows but is not a text or link column",
+                self.inner.key
+            ));
+        }
+        self.inner.nested_from = Some(field.to_owned());
         self
     }
 
@@ -1842,6 +1854,25 @@ mod tests {
                 "{message}"
             );
         }
+    }
+
+    #[test]
+    fn a_text_or_link_column_nests_rows_by_a_field_and_no_other_kind_does() {
+        let list = |kind| -> UiDef {
+            List::new("t")
+                .column(Column::new("name", kind).nested_from("program"))
+                .into()
+        };
+        for kind in [ColumnType::Text, ColumnType::Link] {
+            let def = list(kind);
+            let screen = def.compile(&def.column_keys()).expect("admitted");
+            assert_eq!(screen.columns[0].nested_from.as_deref(), Some("program"));
+        }
+        let def = list(ColumnType::Status);
+        assert!(matches!(
+            def.compile(&def.column_keys()),
+            Err(UiError::Misuse(message)) if message.contains("nests rows but is not a text or link column")
+        ));
     }
 
     #[test]
