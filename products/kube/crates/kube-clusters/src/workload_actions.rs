@@ -6,7 +6,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
 use keel::sdk::serde_json::Map;
 use keel::sdk::system::{
-    AuditEvent, AuditOutcome, AuditSink, Caller, CallerOptions, Client as Visitor, Texts,
+    AuditEvent, AuditOutcome, AuditSink, CallExt, Caller, CallerOptions, Client as Visitor, Texts,
 };
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout};
@@ -555,10 +555,11 @@ impl Desk {
         ] {
             params.insert(key.to_owned(), json!(value));
         }
+        let params = Value::Object(params);
         let Some(sink) = &self.sink else {
             tracing::warn!(
                 function = self.act.function(),
-                workload = %Value::Object(params),
+                workload = %params,
                 "a workload was acted on and there is no audit to name it"
             );
             return;
@@ -571,7 +572,7 @@ impl Desk {
             principal: self.principal.clone(),
             client: self.visitor.clone(),
             subject: Some(row.id.clone()),
-            params: Value::Object(params),
+            params,
             result: None,
             outcome: match error {
                 None => AuditOutcome::Committed,
