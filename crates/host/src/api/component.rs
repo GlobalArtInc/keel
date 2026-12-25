@@ -13,17 +13,64 @@ const FIRST_BREATH: Duration = Duration::from_secs(1);
 
 struct Units {
     product: String,
-    names: Vec<String>,
+    units: Vec<ServiceUnit>,
 }
 
-pub fn component_services<I, S>(product: &str, names: I) -> impl ComponentServices + use<I, S>
+#[derive(Clone, Debug)]
+pub struct ServiceUnit {
+    name: String,
+    label: Option<String>,
+}
+
+impl ServiceUnit {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            label: None,
+        }
+    }
+
+    pub fn label(mut self, label: &str) -> Self {
+        self.label = Some(label.to_owned());
+        self
+    }
+
+    fn version<'n>(&self, name: &'n str) -> Option<&'n str> {
+        let (before, after) = self.name.split_once('*')?;
+        let version = name.strip_prefix(before)?.strip_suffix(after)?;
+        let plain = |c: char| c.is_ascii_digit() || c == '.';
+        (!version.is_empty() && version.chars().all(plain)).then_some(version)
+    }
+
+    fn covers(&self, name: &str) -> bool {
+        self.name == name || self.version(name).is_some()
+    }
+
+    fn labelled(&self, name: &str) -> Option<String> {
+        let version = if name == self.name {
+            ""
+        } else {
+            self.version(name)?
+        };
+        let label = self.label.as_deref()?;
+        Some(label.replace('*', version).trim_end().to_owned())
+    }
+}
+
+impl From<&str> for ServiceUnit {
+    fn from(name: &str) -> Self {
+        Self::new(name)
+    }
+}
+
+pub fn component_services<I, S>(product: &str, units: I) -> impl ComponentServices + use<I, S>
 where
     I: IntoIterator<Item = S>,
-    S: Into<String>,
+    S: Into<ServiceUnit>,
 {
     Units {
         product: product.to_owned(),
-        names: names.into_iter().map(Into::into).collect(),
+        units: units.into_iter().map(Into::into).collect(),
     }
 }
 
@@ -37,30 +84,47 @@ impl Units {
             .into_iter()
             .map(|status| (status.name.clone(), status))
             .collect();
-        let mut installed = Vec::with_capacity(self.names.len());
-        for name in &self.names {
-            let status = known.remove(name).ok_or_else(|| {
+        let mut found = Vec::with_capacity(self.units.len());
+        for unit in &self.units {
+            let ServiceUnit { name, .. } = unit;
+            if name.contains('*') {
+                found.extend(known.extract_if(.., |name, _| unit.version(name).is_some()));
+                continue;
+            }
+            found.push(known.remove_entry(name).ok_or_else(|| {
                 failure(
                     ERROR_POLICY,
                     format!("{name} is not a service of the policy"),
                 )
-            })?;
-            if status.installed {
-                installed.push(ServiceNow {
-                    running: !RESTING.contains(&status.state.as_str()),
-                    enabled: status.enabled,
-                    name: status.name,
-                });
-            }
+            })?);
         }
-        Ok(installed)
+        Ok(found
+            .into_iter()
+            .filter(|(_, status)| status.installed)
+            .map(|(name, status)| ServiceNow {
+                name,
+                running: !RESTING.contains(&status.state.as_str()),
+                enabled: status.enabled,
+            })
+            .collect())
     }
 }
 
 #[async_trait]
 impl ComponentServices for Units {
     fn names(&self) -> Vec<String> {
-        self.names.clone()
+        self.units.iter().map(|unit| unit.name.clone()).collect()
+    }
+
+    fn label(&self, name: &str) -> String {
+        self.units
+            .iter()
+            .find_map(|unit| unit.labelled(name))
+            .unwrap_or_else(|| name.to_owned())
+    }
+
+    fn covers(&self, name: &str) -> bool {
+        self.units.iter().any(|unit| unit.covers(name))
     }
 
     async fn look(&self, call: Call<()>) -> Result<Vec<ServiceNow>> {
@@ -195,6 +259,48 @@ mod tests {
                 asked(),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_pattern_names_every_installed_version_and_is_told_to_people_by_its_label() {
+        let recorder = Arc::new(Recorder::answering(vec![
+            json!({ "services": [
+                unit("php8.4-fpm", "active", json!(true)),
+                unit("phpx-fpm", "active", json!(true)),
+                unit("nginx", "active", json!(true)),
+                unit("php8.3-fpm", "inactive", json!(false)),
+            ] }),
+            json!({ "services": [unit("nginx", "active", json!(true))] }),
+        ]));
+        let units = component_services(
+            "demo",
+            [
+                ServiceUnit::new("nginx"),
+                ServiceUnit::new("php*-fpm").label("PHP *"),
+            ],
+        );
+        for expected in [&["nginx", "php8.3-fpm", "php8.4-fpm"][..], &["nginx"]] {
+            let found = units.look(asking(&recorder)).await.unwrap();
+            let names: Vec<&str> = found.iter().map(|now| now.name.as_str()).collect();
+            assert_eq!(names, expected);
+        }
+        assert_eq!(units.names(), ["nginx", "php*-fpm"]);
+        for (name, label) in [
+            ("php8.4-fpm", "PHP 8.4"),
+            ("php*-fpm", "PHP"),
+            ("nginx", "nginx"),
+            ("phpx-fpm", "phpx-fpm"),
+        ] {
+            assert_eq!(units.label(name), label);
+        }
+        for (name, covered) in [
+            ("nginx", true),
+            ("php8.4-fpm", true),
+            ("phpfoo", false),
+            ("php8.4-fpm-exporter", false),
+        ] {
+            assert_eq!(units.covers(name), covered, "{name}");
+        }
     }
 
     #[tokio::test]

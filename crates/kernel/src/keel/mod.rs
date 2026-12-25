@@ -111,6 +111,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(components::off())
         .function(components::preview())
         .function(components::settle())
+        .before(components::ON, components::learn)
+        .before(components::OFF, components::learn)
         .function(restart::restart())
         .function(idempotency::prune())
         .function(setup::admin())
