@@ -2500,6 +2500,7 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror",
+ "tracing",
  "zstd",
 ]
 
@@ -2558,6 +2559,7 @@ dependencies = [
  "keel-system",
  "rcgen",
  "rustls",
+ "tracing",
  "x509-parser",
 ]
 

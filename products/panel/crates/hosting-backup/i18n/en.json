@@ -22,9 +22,12 @@
         "backups_kept_one": "1 backup is kept",
         "backups_one": "1 backup",
         "backups_zero": "no backups",
+        "keeps": "Backups and schedules are kept.",
         "schedules": "{count} schedules",
         "schedules_kept": "scheduled backups are made",
         "schedules_kept_one": "scheduled backups are made",
+        "schedules_lost": "{count} backup schedules are paused",
+        "schedules_lost_one": "1 backup schedule is paused",
         "schedules_one": "1 schedule",
         "schedules_zero": "no schedules",
         "title": "Site backups"

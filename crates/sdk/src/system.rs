@@ -210,6 +210,7 @@ pub struct ServiceOwner {
 
 pub trait Components: Send + Sync {
     fn shown(&self, key: &str) -> bool;
+    fn paused(&self, key: &str) -> bool;
     fn owner_of(&self, service: &str) -> Option<ServiceOwner>;
 }
 
