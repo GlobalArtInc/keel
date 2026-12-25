@@ -5,17 +5,17 @@ use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, DbErr, EntityTrait, ModelTrait, QueryFilter, QuerySelect, Set,
     SqlErr,
 };
+use keel::sdk::serde_json;
 use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher};
-use keel_containers_compose::Variable;
 use keel_containers_servers::api::Servers;
 
-use crate::check::{Checked, Text, check as run};
+use crate::check::{Checked, ERROR_READER, Text, check as run};
 use crate::entity::stack;
-use crate::given::{Draft, Fate, Taken};
-use crate::stored::{HeldFile, Stored, text, write_files, write_variables};
+use crate::given::{Draft, Fate, Given};
+use crate::stored::{Stored, text, write_files, write_variables};
 
 const CHECK: &str = "containers.stack.check";
-const SAVE: &str = "containers.stack.save";
+pub(crate) const SAVE: &str = "containers.stack.save";
 const GET: &str = "containers.stack.get";
 const DELETE: &str = "containers.stack.delete";
 const READ: &str = "containers.stack.read";
@@ -41,6 +41,9 @@ struct StackSave {
     #[serde(flatten)]
     draft: Draft,
     revision: Option<i64>,
+    #[serde(default)]
+    #[schemars(skip)]
+    checked: Option<Value>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -61,7 +64,8 @@ struct Pick {
 struct Saved {
     id: String,
     revision: i64,
-    checked: Checked,
+    #[schemars(with = "Checked")]
+    checked: Value,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -124,13 +128,6 @@ struct Deleted {
     deleted: u64,
 }
 
-struct Examined {
-    variables: Vec<Taken<Variable>>,
-    files: Vec<Taken<HeldFile>>,
-    checked: Checked,
-    named: Value,
-}
-
 pub(crate) fn check() -> FunctionDef {
     function::<Draft, Checked>(CHECK)
         .kind(Kind::Action)
@@ -146,16 +143,8 @@ pub(crate) fn check() -> FunctionDef {
             }
             let draft = call.params();
             draft.admit()?;
-            let current = match &draft.stack {
-                Some(id) => Some(
-                    stack::Entity::find_by_id(id.as_str())
-                        .one(call.db())
-                        .await?
-                        .ok_or_else(not_found)?,
-                ),
-                None => None,
-            };
-            Ok(examine(&call, draft, current.as_ref()).await?.checked)
+            let current = found(call.db(), draft).await?;
+            examine(&call, draft, current.as_ref()).await
         })
 }
 
@@ -166,8 +155,14 @@ pub(crate) fn save() -> FunctionDef {
         .key("stack")
         .unowned()
         .handler(|call: Call<StackSave>| async move {
-            let StackSave { draft, revision } = call.params();
-            draft.admit()?;
+            let StackSave {
+                draft,
+                revision,
+                checked,
+            } = call.params();
+            let checked = checked
+                .clone()
+                .ok_or_else(|| KeelError::internal(ERROR_READER))?;
             let db = call.tx()?;
             let current = match &draft.stack {
                 Some(id) => Some(locked(db, id).await?),
@@ -176,7 +171,9 @@ pub(crate) fn save() -> FunctionDef {
             if let Some(current) = &current {
                 refuse_revision(current, *revision)?;
             }
-            let examined = examine(&call, draft, current.as_ref()).await?;
+            let stored = settle(&call, draft, current.as_ref()).await?;
+            let given = draft.given(&stored)?;
+            let named = names_of(&given, &stored);
             let now = call.require::<dyn Clock>()?.now();
             let row = match current {
                 Some(current) => {
@@ -207,15 +204,29 @@ pub(crate) fn save() -> FunctionDef {
             }
             .map_err(|error| taken_or(error, &draft.name))?;
             let cipher = call.require::<dyn SecretCipher>()?;
-            write_variables(db, &row.id, &examined.variables, cipher.as_ref()).await?;
-            write_files(db, &row.id, &examined.files, cipher.as_ref()).await?;
-            tell(&call, &row, examined.named)?;
+            write_variables(db, &row.id, &given.variables, cipher.as_ref()).await?;
+            write_files(db, &row.id, &given.files, cipher.as_ref()).await?;
+            tell(&call, &row, named)?;
             Ok(Saved {
                 id: row.id,
                 revision: row.revision,
-                checked: examined.checked,
+                checked,
             })
         })
+}
+
+pub(crate) async fn look(call: Call<Value>) -> Result<Before> {
+    let given: StackSave = serde_json::from_value(call.params().clone())
+        .map_err(|_| KeelError::validation("keel.error.validation"))?;
+    let draft = &given.draft;
+    draft.admit()?;
+    let current = found(call.db(), draft).await?;
+    if let Some(current) = &current {
+        refuse_revision(current, given.revision)?;
+    }
+    let checked = examine(&call, draft, current.as_ref()).await?;
+    checked.refuse_unsaved()?;
+    Ok(Before::Enrich(json!({ "checked": checked })))
 }
 
 pub(crate) fn get() -> FunctionDef {
@@ -291,11 +302,43 @@ pub(crate) fn delete() -> FunctionDef {
         })
 }
 
+async fn found(db: &Db, draft: &Draft) -> Result<Option<stack::Model>> {
+    let Some(id) = &draft.stack else {
+        return Ok(None);
+    };
+    let row = stack::Entity::find_by_id(id.as_str()).one(db).await?;
+    row.map(Some).ok_or_else(not_found)
+}
+
 async fn examine<P>(
     call: &Call<P>,
     draft: &Draft,
     current: Option<&stack::Model>,
-) -> Result<Examined> {
+) -> Result<Checked> {
+    let stored = settle(call, draft, current).await?;
+    let given = draft.given(&stored)?;
+    let applied = current
+        .and_then(|current| current.applied_sealed.as_ref())
+        .map(|sealed| stored.snapshot(sealed))
+        .transpose()?;
+    let text = Text {
+        name: draft.name.clone(),
+        text: draft.file.clone(),
+        variables: given
+            .variables
+            .into_iter()
+            .map(|taken| taken.item)
+            .collect(),
+        files: given.files.into_iter().map(|taken| taken.item).collect(),
+    };
+    run(text, applied).await
+}
+
+async fn settle<P>(
+    call: &Call<P>,
+    draft: &Draft,
+    current: Option<&stack::Model>,
+) -> Result<Stored> {
     let db = call.db();
     let servers = call.require::<dyn Servers>()?;
     if servers.get(db, &draft.server).await?.is_none() {
@@ -319,37 +362,22 @@ async fn examine<P>(
         return Err(exists(&draft.name));
     }
     let cipher = call.require::<dyn SecretCipher>()?;
-    let stored = match current {
-        Some(current) => Stored::load(db, &current.id, cipher).await?,
-        None => Stored::nothing(cipher),
-    };
-    let variables = draft.variables(&stored)?;
-    let files = draft.files(&stored)?;
-    let applied = current
-        .and_then(|current| current.applied_sealed.as_ref())
-        .map(|sealed| stored.snapshot(sealed))
-        .transpose()?;
-    let given = Text {
-        name: draft.name.clone(),
-        text: draft.file.clone(),
-        variables: variables.iter().map(|taken| taken.item.clone()).collect(),
-        files: files.iter().map(|taken| taken.item.clone()).collect(),
-    };
-    let named = json!({
+    match current {
+        Some(current) => Stored::load(db, &current.id, cipher).await,
+        None => Ok(Stored::nothing(cipher)),
+    }
+}
+
+fn names_of(given: &Given, stored: &Stored) -> Value {
+    json!({
         "variables": names(
-            variables.iter().map(|taken| (taken.item.name.as_str(), taken.fate)),
+            given.variables.iter().map(|taken| (taken.item.name.as_str(), taken.fate)),
             stored.variables.iter().map(|row| row.name.as_str()),
         ),
         "files": names(
-            files.iter().map(|taken| (taken.item.name.as_str(), taken.fate)),
+            given.files.iter().map(|taken| (taken.item.name.as_str(), taken.fate)),
             stored.files.iter().map(|row| row.name.as_str()),
         ),
-    });
-    Ok(Examined {
-        named,
-        variables,
-        files,
-        checked: run(given, applied).await?,
     })
 }
 

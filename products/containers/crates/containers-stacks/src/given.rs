@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 
 use keel::prelude::*;
-use keel_containers_compose::{FILE_LIMIT, VALUE_LIMIT, Variable};
+use keel_containers_compose::{FILE_LIMIT, VALUE_LIMIT, Variable, is_file_name};
 use keel_containers_rules::names::{Name, VariableName};
 
 use crate::stored::{HeldFile, Stored};
 
+pub(crate) const SET_LIMIT: usize = 4 * 1024 * 1024;
 const FILES_MAX: usize = 64;
 const VARIABLES_MAX: usize = 512;
 const NAME_MAX: usize = 63;
@@ -16,6 +17,7 @@ const ERROR_VARIABLE: &str = "containers.stack.error.variable";
 const ERROR_FILE: &str = "containers.stack.error.file";
 const ERROR_TWICE: &str = "containers.stack.error.twice";
 const ERROR_LARGE: &str = "containers.stack.error.large";
+const ERROR_TOTAL: &str = "containers.stack.error.total";
 const ERROR_MISSING: &str = "containers.stack.error.missing";
 const ERROR_REVEAL: &str = "containers.stack.error.reveal";
 
@@ -82,6 +84,11 @@ pub(crate) struct Taken<T> {
     pub(crate) fate: Fate,
 }
 
+pub(crate) struct Given {
+    pub(crate) variables: Vec<Taken<Variable>>,
+    pub(crate) files: Vec<Taken<HeldFile>>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fate {
     Added,
@@ -130,7 +137,49 @@ impl Draft {
         Ok(())
     }
 
-    pub(crate) fn variables(&self, stored: &Stored) -> Result<Vec<Taken<Variable>>> {
+    pub(crate) fn given(&self, stored: &Stored) -> Result<Given> {
+        let given = Given {
+            variables: self.variables(stored)?,
+            files: self.files(stored)?,
+        };
+        self.fits(&given)?;
+        Ok(given)
+    }
+
+    fn fits(&self, given: &Given) -> Result<()> {
+        let values = self.variables.iter().zip(&given.variables).enumerate();
+        let values = values.map(|(index, (asked, taken))| {
+            let size = taken.item.value.len();
+            (
+                asked.value.is_none(),
+                size,
+                format!("variables[{index}].value"),
+            )
+        });
+        let contents = self.files.iter().zip(&given.files).enumerate();
+        let contents = contents.map(|(index, (asked, taken))| {
+            let size = taken.item.content.len();
+            (
+                asked.content.is_none(),
+                size,
+                format!("files[{index}].content"),
+            )
+        });
+        let (kept, new): (Vec<_>, Vec<_>) = values.chain(contents).partition(|(kept, ..)| *kept);
+        let mut total: usize = kept.iter().map(|(_, size, _)| size).sum();
+        let text = (false, self.file.len(), "file".to_owned());
+        for (_, size, field) in std::iter::once(text).chain(new) {
+            total += size;
+            if total > SET_LIMIT {
+                return Err(KeelError::validation(ERROR_TOTAL)
+                    .field(field)
+                    .param("limit", SET_LIMIT / (1024 * 1024)));
+            }
+        }
+        Ok(())
+    }
+
+    fn variables(&self, stored: &Stored) -> Result<Vec<Taken<Variable>>> {
         self.variables
             .iter()
             .enumerate()
@@ -165,7 +214,7 @@ impl Draft {
             .collect()
     }
 
-    pub(crate) fn files(&self, stored: &Stored) -> Result<Vec<Taken<HeldFile>>> {
+    fn files(&self, stored: &Stored) -> Result<Vec<Taken<HeldFile>>> {
         self.files
             .iter()
             .enumerate()
@@ -224,12 +273,4 @@ fn refuse_reveal(was: bool, wanted: bool, field: impl FnOnce() -> String) -> Res
 
 fn missing(field: String) -> KeelError {
     KeelError::validation(ERROR_MISSING).field(field)
-}
-
-fn is_file_name(name: &str) -> bool {
-    !matches!(name, "" | "." | "..")
-        && name.len() <= NAME_MAX
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }

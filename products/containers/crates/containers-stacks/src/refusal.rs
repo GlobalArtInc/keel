@@ -4,6 +4,7 @@ use keel::prelude::*;
 use keel_containers_compose::{Refusal, Stack};
 
 const OTHER_NAME: &str = "containers.stack.refusal.other_name";
+const SECRET_IN_TEXT: &str = "containers.compose.secret_in_text";
 const UNKNOWN_VARIABLE: &str = "containers.compose.unknown_variable";
 const REQUIRED_VARIABLE: &str = "containers.compose.required_variable";
 const MISSING_FILE: &str = "containers.compose.missing_file";
@@ -75,15 +76,26 @@ impl Refused {
         }
     }
 
-    pub(crate) fn other_name(text: &str, stack: &Stack, name: &str) -> Self {
-        let line = text
-            .lines()
-            .position(|line| line.starts_with("name:"))
-            .map_or(1, |index| index + 1);
+    pub(crate) fn unsaved(&self) -> Option<KeelError> {
+        if self.key != SECRET_IN_TEXT {
+            return None;
+        }
+        let error = KeelError::validation(self.key)
+            .field("file")
+            .param("line", self.line)
+            .param("column", self.column);
+        let params = self.params.iter();
+        Some(params.fold(error, |error, (name, value)| {
+            error.param(*name, value.as_str())
+        }))
+    }
+
+    pub(crate) fn other_name(stack: &Stack, name: &str) -> Self {
+        let (line, column) = stack.name_at.map_or((1, 1), |at| (at.line, at.column));
         Self {
             file: None,
             line,
-            column: 1,
+            column,
             key: OTHER_NAME,
             params: BTreeMap::from([("given", stack.name.clone()), ("name", name.to_owned())]),
         }

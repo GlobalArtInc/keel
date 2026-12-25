@@ -2,15 +2,15 @@ use keel::prelude::*;
 use keel::sdk::tokio::sync::Semaphore;
 use keel::sdk::tokio::task;
 use keel_containers_compose::{
-    Action as Step, Change, Input, Mount, Note, Port, Refusal, Service, Source, Stack, StoredFile,
-    Thing, Variable, changes, read,
+    Action as Step, Change, Input, Mount, Note, Partly, Port, Service, Source, Stack, StoredFile,
+    Thing, Variable, changes, read, read_partly,
 };
 use keel_containers_rules::names::Digest;
 
 use crate::refusal::{Refusals, Refused, told};
 use crate::stored::{HeldFile, Snapshot};
 
-const ERROR_READER: &str = "containers.stack.error.reader";
+pub(crate) const ERROR_READER: &str = "containers.stack.error.reader";
 const AT_ONCE: usize = 2;
 
 static READING: Semaphore = Semaphore::const_new(AT_ONCE);
@@ -120,6 +120,15 @@ struct ReasonRow {
     line: Option<usize>,
 }
 
+impl Checked {
+    pub(crate) fn refuse_unsaved(&self) -> Result<()> {
+        match self.refusals.iter().find_map(Refused::unsaved) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
 pub(crate) struct Text {
     pub(crate) name: String,
     pub(crate) text: String,
@@ -128,7 +137,7 @@ pub(crate) struct Text {
 }
 
 impl Text {
-    fn read(&self) -> Result<Stack, Vec<Refusal>> {
+    fn read(&self) -> Result<Stack, Partly> {
         let marks: Vec<Digest> = self
             .files
             .iter()
@@ -145,7 +154,7 @@ impl Text {
                 secret: file.secret,
             })
             .collect();
-        read(&Input {
+        read_partly(&Input {
             text: &self.text,
             name: &self.name,
             variables: &self.variables,
@@ -173,13 +182,14 @@ fn answer(draft: &Text, applied: Option<&Snapshot>) -> Checked {
     let stack = match draft.read() {
         Ok(stack) if stack.name == draft.name => stack,
         Ok(stack) => {
-            return refused(Refusals {
-                list: vec![Refused::other_name(&draft.text, &stack, &draft.name)],
+            let refusals = Refusals {
+                list: vec![Refused::other_name(&stack, &draft.name)],
                 variables: Vec::new(),
                 files: Vec::new(),
-            });
+            };
+            return refused(refusals, &stack.services, &stack.notes);
         }
-        Err(refusals) => return refused(told(refusals)),
+        Err(partly) => return refused(told(partly.refusals), &partly.services, &partly.notes),
     };
     let changes = applied.map(|applied| compare(draft, &stack, applied));
     Checked {
@@ -194,14 +204,14 @@ fn answer(draft: &Text, applied: Option<&Snapshot>) -> Checked {
     }
 }
 
-fn refused(refusals: Refusals) -> Checked {
+fn refused(refusals: Refusals, services: &[Service], notes: &[Note]) -> Checked {
     Checked {
         applicable: false,
         refusals: refusals.list,
-        services: Vec::new(),
+        services: services.iter().map(service).collect(),
         missing_variables: refusals.variables,
         missing_files: refusals.files,
-        notes: Vec::new(),
+        notes: notes.iter().map(note).collect(),
         changes: None,
         changes_unknown: false,
     }

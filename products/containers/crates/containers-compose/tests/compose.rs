@@ -288,6 +288,8 @@ fn every_reason_has_a_case() {
             "image_from_variable",
             "image_shared",
             "no_image_here",
+            "secret_in_text",
+            "file_not_secret",
         ]
         .map(String::from),
     );
@@ -1055,6 +1057,42 @@ fn every_list_has_a_limit() {
     ));
     assert!(read_files(&text, &files).is_ok());
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn a_secret_is_never_written_in_the_text() {
+    let read = |body: &str, secret: bool| {
+        let text = app(&format!(
+            "    secrets: [key]\nsecrets:\n  key:\n    {body}\n"
+        ));
+        read_files(&text, &[stored("key", PASSWORD, secret)])
+    };
+    for body in [
+        "content: hunter2",
+        "content: 12345",
+        "content: ${PUBLIC_URL}",
+        "content: ${NOWHERE:-hunter2}",
+        "content: hunter2${",
+    ] {
+        let refusals = read(body, true).unwrap_err();
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert_eq!(refusals[0].key, "containers.compose.secret_in_text");
+        assert_eq!((refusals[0].line, refusals[0].column), (7, 14));
+        assert_eq!(refusals[0].params["name"], "key");
+        assert_eq!(refusals[0].params.len(), 1);
+    }
+    let flood: String = (0..REFUSAL_LIMIT).map(|n| format!("bad{n}: 1\n")).collect();
+    let text = app(&format!("{flood}secrets: {{key: {{content: hunter2}}}}\n"));
+    let refusals = read_files(&text, &[]).unwrap_err();
+    let mut keys = refusals.iter().map(|refusal| refusal.key);
+    assert!(keys.any(|key| key == "containers.compose.secret_in_text"));
+    let refusals = read("file: ./key", false).unwrap_err();
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0].key, "containers.compose.file_not_secret");
+    assert_eq!(refusals[0].file.as_deref(), Some("key"));
+    for body in ["content: user:${DB_PASSWORD}", "file: ./key"] {
+        assert!(read(body, true).is_ok(), "{body}");
+    }
 }
 
 #[test]

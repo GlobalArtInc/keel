@@ -6,7 +6,7 @@ use keel::types::{CallError, ErrorCode, Scope};
 use keel_containers::MANIFEST;
 use keel_testkit::{CallOptions, Harness, Who, tokio};
 
-use super::{OFF, PANEL_SERVER, data, run};
+use super::{OFF, PANEL_SERVER, REMOTE, data, run};
 
 const CHECK: &str = "containers.stack.check";
 const SAVE: &str = "containers.stack.save";
@@ -165,6 +165,18 @@ async fn a_draft_is_checked_saved_and_read_back_and_its_secrets_leave_nowhere() 
     assert_eq!(checked["applicable"], json!(false));
     assert_eq!(checked["missingVariables"], json!(["DB_PASSWORD", "URL"]));
     assert_eq!(checked["missingFiles"], json!(["nginx.conf", "token"]));
+    let leaking = FILE.replace("nginx:1.29.2", "${DB_PASSWORD}");
+    let checked = data(
+        &harness,
+        CHECK,
+        with(given.clone(), json!({ "file": leaking })),
+    )
+    .await;
+    assert_eq!(
+        checked["refusals"][0]["key"],
+        json!("containers.compose.secret_not_allowed")
+    );
+    unspoken(&checked.to_string());
     let checked = data(&harness, CHECK, given.clone()).await;
     assert_eq!(checked["applicable"], json!(true));
     let service = &checked["services"][0];
@@ -300,6 +312,7 @@ async fn a_draft_is_checked_saved_and_read_back_and_its_secrets_leave_nowhere() 
 #[tokio::test]
 async fn an_old_revision_a_revealed_secret_and_foreign_input_are_refused() {
     let (harness, server) = boot().await;
+    run(harness.db(), REMOTE).await;
     let given = draft(&server, "shop");
     let saved = data(&harness, SAVE, given.clone()).await;
     let edit = with(
@@ -312,6 +325,17 @@ async fn an_old_revision_a_revealed_secret_and_foreign_input_are_refused() {
     assert_eq!(error.key, "containers.stack.error.changed");
 
     let edit = with(edit, json!({ "revision": 2 }));
+    let (one, other) = tokio::join!(
+        harness.call(Who::Admin, SAVE, edit.clone()),
+        harness.call(Who::Admin, SAVE, edit.clone()),
+    );
+    let refusals: Vec<&str> = [&one, &other]
+        .into_iter()
+        .filter_map(|reply| reply.error().map(|error| error.key.as_str()))
+        .collect();
+    assert_eq!(refusals, ["containers.stack.error.changed"]);
+
+    let edit = with(edit, json!({ "revision": 3 }));
     let long = "x".repeat(32 * 1024 + 1);
     let large = "#".repeat(256 * 1024 + 1);
     let variable = |name: &str, value: Value, secret: bool| json!([{ "name": name, "value": value, "secret": secret }]);
@@ -361,6 +385,15 @@ async fn an_old_revision_a_revealed_secret_and_foreign_input_are_refused() {
         (json!({ "file": large }), "file", "large"),
         (json!({ "name": "Shop" }), "name", "name"),
         (json!({ "server": "nowhere" }), "server", "server"),
+        (json!({ "server": "zz-silent" }), "server", "moved"),
+        (
+            json!({ "variables": [
+                { "name": "URL", "value": "a", "secret": false },
+                { "name": "URL", "value": "b", "secret": false },
+            ] }),
+            "variables[1].name",
+            "twice",
+        ),
         (json!({ "stack": null }), "name", "exists"),
     ] {
         let error = refused(&harness, SAVE, with(edit.clone(), changes)).await;
@@ -374,15 +407,59 @@ async fn an_old_revision_a_revealed_secret_and_foreign_input_are_refused() {
         .collect();
     let error = refused(&harness, SAVE, with(edit, json!({ "files": many }))).await;
     assert_eq!(error.fields[0].path, "files");
+
+    let content = "x".repeat(256 * 1024);
+    let filled: Vec<Value> = (0..15)
+        .map(|index| json!({ "name": format!("f{index}"), "content": content, "secret": false }))
+        .collect();
+    let big = with(draft(&server, "large"), json!({ "files": filled }));
+    let saved = data(&harness, SAVE, big.clone()).await;
+    let mut files: Vec<Value> = (0..15)
+        .map(|index| json!({ "name": format!("f{index}"), "secret": false }))
+        .collect();
+    files.push(json!({ "name": "f15", "content": content, "secret": false }));
+    let bigger = with(
+        big,
+        json!({ "stack": saved["id"], "revision": 1, "files": files }),
+    );
+    let error = refused(&harness, SAVE, bigger).await;
+    assert_eq!(error.fields[0].path, "files[15].content");
+    assert_eq!(
+        error.fields[0].key.as_deref(),
+        Some("containers.stack.error.total")
+    );
     harness.finish().await;
 }
 
 #[tokio::test]
 async fn a_draft_with_refusals_is_saved_and_only_a_draft_is_deleted() {
     let (harness, server) = boot().await;
+    let written = with(
+        draft(&server, "written"),
+        json!({ "file": format!("{FILE}secrets:\n  key:\n    content: {NEXT}\n") }),
+    );
+    let checked = data(&harness, CHECK, written.clone()).await;
+    assert_eq!(
+        checked["refusals"][0]["key"],
+        json!("containers.compose.secret_in_text")
+    );
+    unspoken(&checked.to_string());
+    let error = refused(&harness, SAVE, written).await;
+    assert_eq!(error.fields[0].path, "file");
+    assert_eq!(
+        error.fields[0].key.as_deref(),
+        Some("containers.compose.secret_in_text")
+    );
+    assert_eq!(error.fields[0].params["line"], json!(16));
+    let stacks = "SELECT id FROM containers_stack";
+    assert!(harness.database().rows(stacks).await.is_empty());
+    let events = journal("written");
+    assert_eq!(events.len(), 1);
+    unspoken(&format!("{events:?}"));
+
     let broken = with(
         draft(&server, "shop"),
-        json!({ "file": "name: other\nservices:\n  api:\n    build: ./api\n    privileged: true\n" }),
+        json!({ "file": "name: other\nservices:\n  api:\n    build: ./api\n    privileged: true\n  web:\n    image: nginx:1\nversion: '3'\n" }),
     );
     let saved = data(&harness, SAVE, broken.clone()).await;
     assert_eq!(saved["checked"]["applicable"], json!(false));
@@ -398,12 +475,22 @@ async fn a_draft_with_refusals_is_saved_and_only_a_draft_is_deleted() {
             json!([5, 5, "containers.compose.privileged"]),
         ]
     );
+    let services = saved["checked"]["services"].as_array().expect("services");
+    assert_eq!(services.len(), 1);
+    assert_eq!(services[0]["name"], json!("web"));
+    assert_eq!(
+        saved["checked"]["notes"],
+        json!([{ "key": "containers.compose.version_ignored", "line": 8, "column": 1 }])
+    );
     let renamed = with(broken, json!({ "file": format!("name: other\n{FILE}") }));
     let checked = data(&harness, CHECK, with(renamed, json!({ "name": "blog" }))).await;
     assert_eq!(
         checked["refusals"][0]["key"],
         json!("containers.stack.refusal.other_name")
     );
+    assert_eq!(checked["refusals"][0]["line"], json!(1));
+    assert_eq!(checked["refusals"][0]["column"], json!(7));
+    assert_eq!(checked["services"][0]["name"], json!("web"));
     data(&harness, DELETE, json!({ "id": saved["id"] })).await;
     assert!(harness.database().rows(STORED).await.is_empty());
 
@@ -512,12 +599,21 @@ async fn other_levels_a_read_only_token_and_a_turned_off_part_are_refused() {
     }
     let mut reader = harness.principal(Who::Admin).clone();
     reader.scope = Scope::ReadOnly;
-    for (function, params) in &calls[..2] {
+    let writing = || calls.iter().filter(|(function, _)| *function != GET);
+    for (function, params) in writing() {
         let reply = harness
             .call_as_principal(&reader, function, params.clone())
             .await;
         let key = reply.error().map(|error| error.key.as_str());
         assert_eq!(key, Some("keel.error.token_read_only"), "{function}");
+    }
+    reader.scope = Scope::Functions(vec![GET.to_owned(), "containers.stack.list".to_owned()]);
+    for (function, params) in writing() {
+        let reply = harness
+            .call_as_principal(&reader, function, params.clone())
+            .await;
+        let key = reply.error().map(|error| error.key.as_str());
+        assert_eq!(key, Some("keel.error.token_scope"), "{function}");
     }
 
     let part = "containers.stack";

@@ -31,6 +31,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(stack::list())
         .function(draft::check())
         .function(draft::save())
+        .before(draft::SAVE, draft::look)
         .function(draft::get())
         .function(draft::delete())
         .permission("containers.stack.read", &[])

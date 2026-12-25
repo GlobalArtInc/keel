@@ -6,10 +6,10 @@ use keel::sdk::system::SecretCipher;
 use keel_containers_compose::Variable;
 
 use crate::entity::{file, variable};
-use crate::given::{Fate, Taken};
+use crate::given::{Fate, SET_LIMIT, Taken};
 
 pub(crate) const ERROR_STORED: &str = "containers.stack.error.stored";
-const SNAPSHOT_LIMIT: usize = 4 * 1024 * 1024;
+const SEALED_LIMIT: usize = 16 * SET_LIMIT;
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
@@ -36,7 +36,14 @@ pub(crate) struct SnapshotFile {
     pub(crate) content: Option<String>,
 }
 
-#[derive(Clone)]
+impl Snapshot {
+    fn size(&self) -> usize {
+        let values = self.variables.iter().map(|variable| variable.value.len());
+        let contents = self.files.iter().filter_map(|file| file.content.as_ref());
+        self.file.len() + values.chain(contents.map(String::len)).sum::<usize>()
+    }
+}
+
 pub(crate) struct HeldFile {
     pub(crate) name: String,
     pub(crate) content: Vec<u8>,
@@ -101,11 +108,15 @@ impl Stored {
     }
 
     pub(crate) fn snapshot(&self, sealed: &str) -> Result<Snapshot> {
-        if sealed.len() > SNAPSHOT_LIMIT {
+        if sealed.len() > SEALED_LIMIT {
             return Err(KeelError::internal(ERROR_STORED));
         }
-        serde_json::from_slice(&self.cipher.open(sealed)?)
-            .map_err(|_| KeelError::internal(ERROR_STORED))
+        let snapshot: Snapshot = serde_json::from_slice(&self.cipher.open(sealed)?)
+            .map_err(|_| KeelError::internal(ERROR_STORED))?;
+        if snapshot.size() > SET_LIMIT {
+            return Err(KeelError::internal(ERROR_STORED));
+        }
+        Ok(snapshot)
     }
 }
 
