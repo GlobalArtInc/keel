@@ -189,7 +189,7 @@ enum Ending {
     Refused(Told),
     Lost,
     Stalled,
-    Stuck(&'static str, Told),
+    Stuck(&'static str, Box<Told>),
     Stopped,
     Left,
 }
@@ -420,7 +420,7 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
         Ending::Lost => (State::Lost, named(LOST, &[])),
         Ending::Stalled => (State::Lost, named(STALLED, &[("command", LOOK)])),
         Ending::Stuck(key, told) => {
-            let cause = courier.words_of(told);
+            let cause = courier.words_of(*told);
             let more = [("cause", cause.as_str()), ("command", LOOK)];
             (State::Lost, named(key, &more))
         }
@@ -622,7 +622,8 @@ impl Courier<'_> {
                         } else {
                             STUCK
                         };
-                        return stuck.map_or(Ending::Stalled, |told| Ending::Stuck(key, told));
+                        return stuck
+                            .map_or(Ending::Stalled, |told| Ending::Stuck(key, Box::new(told)));
                     }
                     let sight = Sight {
                         step,
