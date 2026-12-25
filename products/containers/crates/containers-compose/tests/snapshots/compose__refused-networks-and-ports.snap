@@ -14,6 +14,33 @@ expression: refusals
   },
   {
     "line": 9,
+    "column": 1,
+    "key": "containers.compose.port_taken",
+    "params": {
+      "first": "7",
+      "port": "8080"
+    }
+  },
+  {
+    "line": 12,
+    "column": 1,
+    "key": "containers.compose.port_taken",
+    "params": {
+      "first": "10",
+      "port": "7000"
+    }
+  },
+  {
+    "line": 13,
+    "column": 1,
+    "key": "containers.compose.port_taken",
+    "params": {
+      "first": "11",
+      "port": "7000"
+    }
+  },
+  {
+    "line": 14,
     "column": 9,
     "key": "containers.compose.bad_port",
     "params": {
@@ -22,7 +49,7 @@ expression: refusals
     }
   },
   {
-    "line": 10,
+    "line": 15,
     "column": 9,
     "key": "containers.compose.bad_port",
     "params": {
@@ -31,7 +58,7 @@ expression: refusals
     }
   },
   {
-    "line": 11,
+    "line": 16,
     "column": 9,
     "key": "containers.compose.bad_port",
     "params": {
@@ -40,7 +67,7 @@ expression: refusals
     }
   },
   {
-    "line": 12,
+    "line": 17,
     "column": 9,
     "key": "containers.compose.bad_port",
     "params": {
@@ -49,15 +76,15 @@ expression: refusals
     }
   },
   {
-    "line": 13,
+    "line": 18,
     "column": 9,
     "key": "containers.compose.too_many_ports",
     "params": {
-      "limit": "128"
+      "limit": "100"
     }
   },
   {
-    "line": 15,
+    "line": 20,
     "column": 9,
     "key": "containers.compose.undeclared_network",
     "params": {
@@ -65,7 +92,7 @@ expression: refusals
     }
   },
   {
-    "line": 18,
+    "line": 23,
     "column": 1,
     "key": "containers.compose.duplicate_name",
     "params": {
@@ -75,7 +102,7 @@ expression: refusals
     }
   },
   {
-    "line": 20,
+    "line": 25,
     "column": 23,
     "key": "containers.compose.unsupported_key",
     "params": {
@@ -83,7 +110,7 @@ expression: refusals
     }
   },
   {
-    "line": 23,
+    "line": 28,
     "column": 9,
     "key": "containers.compose.unsupported_key",
     "params": {
@@ -91,7 +118,7 @@ expression: refusals
     }
   },
   {
-    "line": 24,
+    "line": 29,
     "column": 19,
     "key": "containers.compose.bad_name",
     "params": {
@@ -100,7 +127,7 @@ expression: refusals
     }
   },
   {
-    "line": 26,
+    "line": 31,
     "column": 9,
     "key": "containers.compose.unknown_service",
     "params": {
@@ -108,7 +135,7 @@ expression: refusals
     }
   },
   {
-    "line": 31,
+    "line": 36,
     "column": 20,
     "key": "containers.compose.bad_condition",
     "params": {
@@ -117,11 +144,53 @@ expression: refusals
     }
   },
   {
-    "line": 32,
+    "line": 37,
     "column": 45,
     "key": "containers.compose.unsupported_key",
     "params": {
       "key": "required"
+    }
+  },
+  {
+    "line": 38,
+    "column": 3,
+    "key": "containers.compose.bad_name",
+    "params": {
+      "field": "services",
+      "value": "bad key"
+    }
+  },
+  {
+    "line": 42,
+    "column": 16,
+    "key": "containers.compose.reserved_network",
+    "params": {
+      "name": "host"
+    }
+  },
+  {
+    "line": 43,
+    "column": 16,
+    "key": "containers.compose.reserved_network",
+    "params": {
+      "name": "podman"
+    }
+  },
+  {
+    "line": 44,
+    "column": 18,
+    "key": "containers.compose.reserved_network",
+    "params": {
+      "name": "container:db"
+    }
+  },
+  {
+    "line": 45,
+    "column": 3,
+    "key": "containers.compose.bad_name",
+    "params": {
+      "field": "networks",
+      "value": "a b"
     }
   }
 ]

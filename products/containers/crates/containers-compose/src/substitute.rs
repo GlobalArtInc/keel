@@ -1,10 +1,14 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::TEXT_LIMIT;
+use crate::refusal::{Place, Refusal, Why};
+use crate::value::Value;
+
 const NESTING_LIMIT: usize = 16;
 const FAULT_LIMIT: usize = 64;
 
-pub(crate) type Variables<'a> = HashMap<&'a str, (&'a str, bool)>;
+pub(crate) type Layer = HashMap<String, Value>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Inserted {
@@ -38,6 +42,22 @@ pub(crate) enum FaultKind {
     TooMuch,
 }
 
+impl FaultKind {
+    pub fn refusal(self, at: Place, near: &str) -> Refusal {
+        match self {
+            Self::Syntax => Refusal::new(at, Why::BadSubstitution)
+                .with("near", near.chars().take(24).collect::<String>()),
+            Self::Unknown { name } => Refusal::new(at, Why::UnknownVariable).with("name", name),
+            Self::Required { name, message } => Refusal::new(at, Why::RequiredVariable)
+                .with("name", name)
+                .with("message", message),
+            Self::TooMuch => {
+                Refusal::new(at, Why::TooMuchText).with("limit", TEXT_LIMIT.to_string())
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fault {
     pub offset: usize,
@@ -47,7 +67,7 @@ pub(crate) struct Fault {
 struct Run<'a, 'b> {
     text: &'a str,
     position: usize,
-    variables: &'b Variables<'b>,
+    layers: &'b [&'b Layer],
     budget: &'b mut usize,
     out: Resolved,
     faults: Vec<Fault>,
@@ -57,13 +77,13 @@ struct Stop;
 
 pub(crate) fn substitute(
     text: &str,
-    variables: &Variables<'_>,
+    layers: &[&Layer],
     budget: &mut usize,
 ) -> Result<Resolved, Vec<Fault>> {
     let mut run = Run {
         text,
         position: 0,
-        variables,
+        layers,
         budget,
         out: Resolved::default(),
         faults: Vec::new(),
@@ -82,7 +102,12 @@ fn name_length(text: &str) -> usize {
         .unwrap_or(text.len())
 }
 
-impl<'a> Run<'a, '_> {
+impl<'a, 'b> Run<'a, 'b> {
+    fn found(&self, name: &str) -> Option<(&'b str, bool)> {
+        let value = self.layers.iter().find_map(|layer| layer.get(name))?;
+        Some((value.expose(), value.is_secret()))
+    }
+
     fn rest(&self) -> &'a str {
         &self.text[self.position..]
     }
@@ -177,12 +202,18 @@ impl<'a> Run<'a, '_> {
         }
         let braced = self.eat("{");
         let length = name_length(self.rest());
-        if length == 0 {
+        if length == 0 && braced {
             return self.fault(offset, FaultKind::Syntax);
+        }
+        if length == 0 {
+            if live {
+                self.push("$")?;
+            }
+            return Ok(());
         }
         let name = &self.rest()[..length];
         self.position += length;
-        let found = self.variables.get(name).copied();
+        let found = self.found(name);
         if !braced || self.eat("}") {
             return match found {
                 _ if !live => Ok(()),
@@ -234,13 +265,13 @@ mod tests {
     use super::*;
 
     fn run(text: &str) -> Result<String, Vec<FaultKind>> {
-        let variables = Variables::from([
-            ("A", ("one", false)),
-            ("EMPTY", ("", false)),
-            ("KEY", ("hunter2", true)),
+        let layer = Layer::from([
+            ("A".into(), Value::plain("one")),
+            ("EMPTY".into(), Value::plain("")),
+            ("KEY".into(), Value::secret("hunter2")),
         ]);
         let mut budget = 4096;
-        substitute(text, &variables, &mut budget)
+        substitute(text, &[&layer], &mut budget)
             .map(|resolved| resolved.text)
             .map_err(|faults| faults.into_iter().map(|fault| fault.kind).collect())
     }
@@ -258,6 +289,8 @@ mod tests {
             ("${NO:-${ALSO:-$A}}", "one"),
             ("${NO:-{\"a\": {}}}", "{\"a\": {}}"),
             ("${A:-$NO}", "one"),
+            ("^a$|5$ $1 $", "^a$|5$ $1 $"),
+            ("${NO:-$}", "$"),
             ("$A_", ""),
         ] {
             if expected.is_empty() {
@@ -274,7 +307,7 @@ mod tests {
     #[test]
     fn broken_forms_are_faults() {
         for text in [
-            "$", "$1", "a$ b", "${", "${}", "${A", "${A:}", "${A:-x", "${A!x}", "${A:-$}",
+            "${", "${}", "${ A}", "${A", "${A:}", "${A:-x", "${A!x}", "${A:-${}",
         ] {
             assert_eq!(run(text), Err(vec![FaultKind::Syntax]), "{text}");
         }

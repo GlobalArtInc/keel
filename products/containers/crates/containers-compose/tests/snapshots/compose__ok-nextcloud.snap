@@ -29,13 +29,14 @@ expression: stack
       },
       "command": null,
       "entrypoint": null,
-      "environment": [
+      "variables": [
         {
           "name": "REDIS_HOST",
           "value": {
             "value": "redis",
             "secret": false
           },
+          "file": null,
           "line": 12
         },
         {
@@ -44,12 +45,23 @@ expression: stack
             "value": null,
             "secret": true
           },
+          "file": null,
           "line": 13
+        },
+        {
+          "name": "SMTP_PASSWORD",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "file": ".env",
+          "line": 10
         }
       ],
       "env_files": [
         {
           "name": ".env",
+          "missing": false,
           "line": 10
         }
       ],
@@ -67,11 +79,8 @@ expression: stack
         {
           "source": {
             "content": {
-              "key": "admin",
-              "value": {
-                "value": null,
-                "secret": true
-              }
+              "section": "secrets",
+              "key": "admin"
             }
           },
           "target": "/run/secrets/admin",
@@ -118,11 +127,11 @@ expression: stack
           "line": 19
         }
       ],
-      "restart": "unless_stopped",
-      "healthcheck": null,
+      "restart": "always",
+      "health": null,
       "memory": null,
       "cpu_millis": null,
-      "pids": null,
+      "processes": null,
       "shm_size": null,
       "user": null,
       "working_dir": null,
@@ -130,9 +139,9 @@ expression: stack
       "platform": null,
       "init": false,
       "read_only": false,
-      "stop_grace_ms": null,
+      "stop_grace_period": null,
       "labels": [],
-      "cap_add": [],
+      "capabilities": [],
       "cap_drop": [],
       "no_new_privileges": false,
       "ulimits": []
@@ -170,7 +179,7 @@ expression: stack
         }
       ],
       "entrypoint": null,
-      "environment": [],
+      "variables": [],
       "env_files": [],
       "ports": [],
       "expose": [],
@@ -188,9 +197,8 @@ expression: stack
         }
       ],
       "depends_on": [],
-      "restart": "unless_stopped",
-      "healthcheck": {
-        "disabled": false,
+      "restart": "always",
+      "health": {
         "test": [
           {
             "value": "CMD-SHELL",
@@ -201,15 +209,15 @@ expression: stack
             "secret": true
           }
         ],
-        "interval_ms": 30000,
-        "timeout_ms": null,
-        "start_period_ms": null,
-        "start_interval_ms": null,
+        "interval": 30,
+        "timeout": null,
+        "start_period": null,
+        "start_interval": null,
         "retries": null
       },
       "memory": null,
       "cpu_millis": null,
-      "pids": null,
+      "processes": null,
       "shm_size": null,
       "user": null,
       "working_dir": null,
@@ -217,9 +225,9 @@ expression: stack
       "platform": null,
       "init": false,
       "read_only": false,
-      "stop_grace_ms": null,
+      "stop_grace_period": null,
       "labels": [],
-      "cap_add": [],
+      "capabilities": [],
       "cap_drop": [],
       "no_new_privileges": false,
       "ulimits": []
@@ -244,5 +252,17 @@ expression: stack
       "external": false,
       "line": 31
     }
-  ]
+  ],
+  "contents": [
+    {
+      "section": "secrets",
+      "key": "admin",
+      "value": {
+        "value": null,
+        "secret": true
+      },
+      "line": 38
+    }
+  ],
+  "notes": []
 }

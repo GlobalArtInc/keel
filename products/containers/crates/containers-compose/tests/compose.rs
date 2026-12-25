@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use keel_containers_compose::{
-    Action, Difference, DifferenceKind, EXPANSION_LIMIT, FILE_LIMIT, Input, KEYS, REFUSAL_LIMIT,
-    Refusal, Running, RunningMount, RunningMountKind, RunningPort, RunningVariable, Stack, Thing,
-    Value, Variable, against_running, changes, read, replace_image,
+    Action, Comparison, Difference, DifferenceKind, EXPANSION_LIMIT, FILE_LIMIT, Input, KEYS,
+    REFUSAL_LIMIT, Refusal, Restart, Running, RunningMount, RunningMountKind, RunningPort,
+    RunningVariable, Stack, StoredFile, Thing, Value, Variable, against_running, changes, read,
+    read_env, replace_image,
 };
 use proptest::prelude::*;
 
@@ -31,8 +32,33 @@ fn variables() -> Vec<Variable> {
     ]
 }
 
+fn stored<'a>(name: &'a str, content: &'a str, secret: bool) -> StoredFile<'a> {
+    StoredFile {
+        name,
+        content: content.as_bytes(),
+        sha256: "e3b0c442",
+        secret,
+    }
+}
+
+fn read_files(text: &str, files: &[StoredFile<'_>]) -> Result<Stack, Vec<Refusal>> {
+    read(&Input {
+        text,
+        name: "wiki",
+        variables: &variables(),
+        files,
+        adopting: false,
+    })
+}
+
 fn read_with(text: &str, adopting: bool) -> Result<Stack, Vec<Refusal>> {
-    let files = ["nginx.conf", "site.conf", "token", ".env", "app.env"].map(String::from);
+    let files = [
+        stored("nginx.conf", "", false),
+        stored("site.conf", "", false),
+        stored("token", PASSWORD, true),
+        stored(".env", "SMTP_PASSWORD=smtp-hunter2-very-secret\n", true),
+        stored("app.env", "NUMBER=16\nMODE=fast # why\n", false),
+    ];
     let variables = variables();
     read(&Input {
         text,
@@ -154,7 +180,7 @@ fn limit_cases() -> Vec<(&'static str, usize, String)> {
             5,
             app(&format!(
                 "    environment:\n{}",
-                many(257, |n| format!("      V{n}: a\n"))
+                many(501, |n| format!("      V{n}: a\n"))
             )),
         ),
         (
@@ -167,12 +193,44 @@ fn limit_cases() -> Vec<(&'static str, usize, String)> {
         ),
         (
             "too_much_text",
-            1,
+            26,
             format!(
                 "x-big: &big {}\nservices:\n  app:\n    image: app\n    command:\n{}",
                 "x".repeat(200_000),
                 many(30, |_| "      - *big\n".to_owned())
             ),
+        ),
+        (
+            "too_many_mounts",
+            105,
+            app(&format!(
+                "    tmpfs:\n{}",
+                many(101, |n| format!("      - /t{n}\n"))
+            )),
+        ),
+        (
+            "too_many_ports",
+            105,
+            app(&format!(
+                "    ports:\n{}",
+                many(101, |n| format!("      - {}\n", n + 1))
+            )),
+        ),
+        (
+            "too_many_networks",
+            37,
+            app(&format!(
+                "    networks:\n{}",
+                many(33, |n| format!("      n{n}:\n"))
+            )),
+        ),
+        (
+            "too_many_aliases",
+            71,
+            app(&format!(
+                "    networks:\n      default:\n        aliases:\n{}",
+                many(65, |n| format!("          - a{n}\n"))
+            )),
         ),
     ]
 }
@@ -218,8 +276,19 @@ fn every_reason_has_a_case() {
         .flat_map(|(_, text)| marked(text))
         .map(|(_, key)| key)
         .collect();
+    covered.extend(env_cases().into_iter().map(|(_, key, _, _)| key.to_owned()));
     covered.extend(limit_cases().into_iter().map(|(key, _, _)| key.to_owned()));
-    covered.extend(["too_many_refusals", "image_from_variable", "no_image_here"].map(String::from));
+    covered.extend(
+        [
+            "too_many_refusals",
+            "not_text",
+            "too_many_open_files",
+            "image_from_variable",
+            "image_shared",
+            "no_image_here",
+        ]
+        .map(String::from),
+    );
     let known: BTreeSet<String> = KEYS
         .iter()
         .map(|key| key.strip_prefix("containers.compose.").unwrap().to_owned())
@@ -302,6 +371,126 @@ fn hostile_shapes_end_quickly() {
         "{:?}",
         started.elapsed()
     );
+}
+
+fn many_services(count: usize, rest: &str) -> String {
+    let services: String = (0..count)
+        .map(|n| format!("  s{n}: {{image: a, {rest}}}\n"))
+        .collect();
+    format!("services:\n{services}")
+}
+
+#[test]
+fn a_small_file_never_becomes_a_large_stack() {
+    let started = Instant::now();
+    let big = "x".repeat(116_000);
+    let mentions: Vec<String> = (0..100)
+        .map(|n| format!("{{source: big, target: /f{n}}}"))
+        .collect();
+    let text = format!(
+        "x-all: &all [{}]\n{}configs:\n  big: {{content: {big}}}\n",
+        mentions.join(", "),
+        many_services(15, "configs: *all")
+    );
+    let found = stack(&text);
+    assert_eq!(found.services[1].mounts.len(), 100);
+    assert!(serde_json::to_string(&found).unwrap().len() < 1024 * 1024);
+    let other = stack(&text.replacen("content: x", "content: y", 1));
+    let found = changes(&found, &other);
+    assert_eq!(found[0].reasons.len(), 1);
+    assert_eq!(found[0].reasons[0].field, "configs");
+    assert!(serde_json::to_string(&found).unwrap().len() < 64 * 1024);
+
+    let long = "n".repeat(100_000);
+    for (key, text) in [
+        (
+            "bad_name",
+            format!(
+                "{}volumes:\n  ? {long}\n  : {{name: short}}\n",
+                many_services(1, "")
+            ),
+        ),
+        (
+            "bad_name",
+            format!(
+                "{}networks:\n  short: {{name: {long}}}\n",
+                many_services(64, "networks: [short]")
+            ),
+        ),
+        (
+            "bad_name",
+            format!("services:\n  ? {long}\n  : {{image: a, container_name: b}}\n"),
+        ),
+        (
+            "too_long",
+            format!(
+                "{}configs:\n  big: {{content: \"${{V}}${{V}}${{V}}\"}}\n",
+                many_services(1, "configs: [big]")
+            ),
+        ),
+        (
+            "too_much_text",
+            format!(
+                "x-big: &big [{long}]\n{}",
+                many_services(64, "command: *big")
+            ),
+        ),
+        (
+            "too_much_text",
+            format!(
+                "x-big: &big {{? {long} : a}}\n{}",
+                many_services(64, "labels: *big")
+            ),
+        ),
+        (
+            "too_much_text",
+            format!(
+                "x-a: &a [{long}]\nx-b: &b [*a, *a, *a, *a, *a, *a]\nx-c: [*b, *b, *b, *b, *b, *b, *b]\n{}",
+                many_services(1, "")
+            ),
+        ),
+    ] {
+        let given = [variable("V", &big, false)];
+        let refusals = read(&Input {
+            text: &text,
+            name: "a",
+            variables: &given,
+            files: &[],
+            adopting: true,
+        })
+        .unwrap_err();
+        let key = format!("containers.compose.{key}");
+        assert!(
+            refusals.iter().any(|refusal| refusal.key == key),
+            "{key}: {refusals:?}"
+        );
+        assert!(serde_json::to_string(&refusals).unwrap().len() < 128 * 1024);
+    }
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn an_engine_network_is_never_taken() {
+    for name in [
+        "host",
+        "bridge",
+        "none",
+        "default",
+        "podman",
+        "ingress",
+        "container:db",
+    ] {
+        for text in [
+            format!("networks:\n  \"{name}\": {{external: true}}\n"),
+            format!("networks:\n  inner: {{external: true, name: \"{name}\"}}\n"),
+            format!("networks:\n  inner: {{name: \"{name}\"}}\n"),
+        ] {
+            let refusals = read_with(&app(&text), true).unwrap_err();
+            let key = "containers.compose.reserved_network";
+            assert!(refusals.iter().any(|refusal| refusal.key == key), "{text}");
+        }
+    }
+    assert!(read_with(&app("networks:\n  default: {name: shared}\n"), true).is_ok());
 }
 
 #[test]
@@ -399,7 +588,7 @@ fn running_wiki() -> Vec<Running> {
 fn a_running_set_differs_by_one_image() {
     let text = file("wiki");
     let stack = read_with(&text, true).unwrap();
-    let found = against_running(&stack, &running_wiki());
+    let found = against_running(&stack, &running_wiki()).differences;
     assert_eq!(
         found,
         [Difference {
@@ -414,7 +603,10 @@ fn a_running_set_differs_by_one_image() {
     );
     let kept = replace_image(&text, found[0].line, "postgres:17.7").unwrap();
     let stack = read_with(&kept, true).unwrap();
-    assert_eq!(against_running(&stack, &running_wiki()), []);
+    assert_eq!(
+        against_running(&stack, &running_wiki()),
+        Comparison::default()
+    );
 }
 
 #[test]
@@ -434,22 +626,63 @@ fn every_kind_of_difference_has_its_line() {
         target: "/wiki/data".into(),
         read_only: true,
     });
-    let found = against_running(&stack, &running);
+    let found = against_running(&stack, &running).differences;
     insta::assert_json_snapshot!("differences-wiki", found);
     assert!(!format!("{found:?}").contains("secret"));
     assert!(!format!("{found:?}").contains(PASSWORD));
+    assert!(!format!("{running:?}").contains("another-secret"));
+}
+
+#[test]
+fn a_running_file_is_the_same_only_by_its_name() {
+    let text = app(
+        "    volumes: [\"./nginx.conf:/etc/nginx.conf:ro\"]\n    ports: [\"0.0.0.0:80:80\", \"[::]:80:80\"]\n",
+    );
+    let stack = read_with(&text, true).unwrap();
+    let port = |address: &str| RunningPort {
+        address: Some(address.parse().unwrap()),
+        published: Some(80),
+        target: 80,
+        protocol: keel_containers_compose::Protocol::Tcp,
+    };
+    for (source, same) in [
+        ("/home/me/wiki/nginx.conf", true),
+        ("/etc/shadow", false),
+        ("/home/me/other-nginx.conf", false),
+    ] {
+        let running = Running {
+            project: "wiki".into(),
+            service: "app".into(),
+            image: "app".into(),
+            ports: vec![port("0.0.0.0"), port("::")],
+            mounts: vec![RunningMount {
+                kind: RunningMountKind::Bind,
+                source: source.into(),
+                target: "/etc/nginx.conf".into(),
+                read_only: true,
+            }],
+            variables: Vec::new(),
+        };
+        let found = against_running(&stack, &[running]);
+        assert_eq!(found.files.len(), 1);
+        assert_eq!(found.files[0].source, source);
+        assert_eq!(found.differences.is_empty(), same, "{found:?}");
+        if let Some(difference) = found.differences.first() {
+            assert_eq!(difference.running, Some(format!("{source}:ro")));
+        }
+    }
 }
 
 #[test]
 fn an_image_is_replaced_in_place() {
-    let text = "# вики\nservices:\r\n  a: {image: 'nginx:1', user: 1} # keep\n  b:\n    image:   &same  nginx:1   # why\n  c:\n    image: *same\n  d:\n    image: \"nginx:${TAG}\"\n";
+    let text = "# вики\nservices:\r\n  a: {image: 'nginx:1', user: 1} # keep\n  b:\n    image:   nginx:1   # why\n  c:\n    user: a\n  d:\n    image: \"nginx:${TAG}\"\n";
     assert_eq!(
         replace_image(text, 3, "nginx:2").unwrap(),
         text.replace("'nginx:1'", "'nginx:2'")
     );
     assert_eq!(
         replace_image(text, 5, "nginx:2").unwrap(),
-        text.replace("&same  nginx:1 ", "&same  nginx:2 ")
+        text.replace("   nginx:1 ", "   nginx:2 ")
     );
     for (line, new, key) in [
         (5, "nginx:2\n    privileged: true", "bad_image"),
@@ -460,6 +693,36 @@ fn an_image_is_replaced_in_place() {
         let refusal = replace_image(text, line, new).unwrap_err();
         assert_eq!(refusal.key, format!("containers.compose.{key}"));
     }
+}
+
+#[test]
+fn a_shared_image_is_not_replaced() {
+    let direct = "services:\n  db:\n    image: &img pg:1\n  replica:\n    image: *img\n";
+    let stack = read_files(direct, &[]).unwrap();
+    let lines: Vec<_> = stack.services.iter().map(|s| s.lines["image"]).collect();
+    assert_eq!(lines, [3, 5]);
+    let whole = "services:\n  db: &db\n    image: pg:1\n  replica: *db\n";
+    let merged = "x-common: &common\n  image: pg:1\nservices:\n  a:\n    <<: *common\n  b:\n    <<: *common\n";
+    let label =
+        "services:\n  a:\n    image: &img pg:1\n  b:\n    image: app\n    labels: {was: *img}\n";
+    let key = "services:\n  a:\n    image: &img pg\n  b:\n    image: app\n    labels: {*img : x}\n";
+    for (text, line, services) in [
+        (direct, 3, "replica"),
+        (direct, 5, "db"),
+        (whole, 3, "db, replica"),
+        (merged, 2, "a, b"),
+        (label, 3, "b"),
+        (key, 3, "b"),
+    ] {
+        let refusal = replace_image(text, line, "pg:2").unwrap_err();
+        assert_eq!(refusal.key, "containers.compose.image_shared", "{text}");
+        assert_eq!(refusal.params["services"], services, "{text}");
+    }
+    let alone = merged.replace("  b:\n    <<: *common\n", "");
+    assert_eq!(
+        replace_image(&alone, 2, "pg:2").unwrap(),
+        alone.replace("pg:1", "pg:2")
+    );
 }
 
 #[test]
@@ -482,7 +745,254 @@ fn a_secret_never_shows_up() {
     assert_eq!(refusals[0].key, "containers.compose.secret_not_allowed");
 }
 
+fn env_cases() -> Vec<(&'static str, &'static str, usize, usize)> {
+    vec![
+        ("A=1\n\n  name: value\n", "bad_env_line", 3, 3),
+        ("export  1A=2", "bad_env_line", 1, 9),
+        ("A='x' y", "bad_env_line", 1, 7),
+        ("A=1\nB=\"one\ntwo", "unclosed_quote", 2, 3),
+        ("A=\"one\n\\x\"", "bad_escape", 2, 1),
+        ("A=\"one\ntwo $NOWHERE\"", "unknown_variable", 2, 5),
+        ("A= x${NOWHERE}", "unknown_variable", 1, 5),
+        ("NOWHERE", "unknown_variable", 1, 1),
+        ("A=${", "bad_substitution", 1, 3),
+        ("A= # empty or not", "ambiguous_value", 1, 4),
+        ("A=1\nA=2", "repeated_key", 2, 1),
+        ("A=1\u{0}", "control_character", 1, 4),
+    ]
+}
+
+#[test]
+fn dropping_all_rights_leaves_the_added_ones() {
+    let rights = |text: &str| {
+        let service = read_files(&app(text), &[]).unwrap().services.remove(0);
+        (service.cap_drop.join(" "), service.capabilities.join(" "))
+    };
+    let rest = "DAC_OVERRIDE FOWNER FSETID KILL SETGID SETPCAP SETUID SYS_CHROOT";
+    assert_eq!(
+        rights("    cap_drop: [cap_all]\n    cap_add: [CAP_CHOWN, net_bind_service, SYS_NICE]\n"),
+        (
+            rest.to_owned(),
+            "CHOWN NET_BIND_SERVICE SYS_NICE".to_owned()
+        )
+    );
+    assert_eq!(
+        rights("    cap_add: [CHOWN]\n    cap_drop: [Kill]\n"),
+        ("KILL".to_owned(), "CHOWN".to_owned())
+    );
+}
+
+#[test]
+fn no_limit_is_the_largest_number_except_for_open_files() {
+    let limits = |text: &str| read_files(&app(&format!("    ulimits: {{ {text} }}\n")), &[]);
+    let stack = limits("memlock: -1, core: { soft: 0, hard: -1 }, nofile: 1048576").unwrap();
+    let found: Vec<_> = stack.services[0]
+        .ulimits
+        .iter()
+        .map(|limit| (limit.name.as_str(), limit.soft, limit.hard))
+        .collect();
+    let most = 9_223_372_036_854_775_807;
+    assert_eq!(
+        found,
+        [
+            ("memlock", most, most),
+            ("core", 0, most),
+            ("nofile", 1_048_576, 1_048_576),
+        ]
+    );
+    for text in [
+        "nofile: -1",
+        "nofile: 1048577",
+        "nofile: { soft: 5, hard: -1 }",
+    ] {
+        let refusals = limits(text).unwrap_err();
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert_eq!(refusals[0].key, "containers.compose.too_many_open_files");
+    }
+}
+
+#[test]
+fn restart_keeps_what_keel_can_do_and_notes_the_rest() {
+    for (text, restart, noted) in [
+        ("unless-stopped", Restart::Always, false),
+        ("always", Restart::Always, false),
+        ("on-failure", Restart::OnFailure, false),
+        ("on-failure:5", Restart::OnFailure, true),
+    ] {
+        let stack = read_files(&app(&format!("    restart: {text}\n")), &[]).unwrap();
+        assert_eq!(stack.services[0].restart, restart, "{text}");
+        let keys: Vec<_> = stack.notes.iter().map(|note| note.key).collect();
+        let expected: &[&str] = if noted {
+            &["containers.compose.restart_attempts_ignored"]
+        } else {
+            &[]
+        };
+        assert_eq!(keys, expected, "{text}");
+    }
+}
+
+#[test]
+fn an_env_file_is_read_like_compose_does() {
+    let text = "\u{feff}# comment\r\n\r\nPLAIN = a b  # tail\r\nHASH=a#b\nexport EMPTY=\nQ=\"x\\ty \\\"z\\\" \\$PLAIN \\\\ $PLAIN\" # c\n\
+        SINGLE='$PLAIN\\n \\'s'\nMANY=\"one\ntwo\"\nREF=${HASH}-$$-${NO:-d}\nRAW=a\\tb\n";
+    let found = read_env(text).unwrap();
+    let found: Vec<(&str, &str)> = found
+        .iter()
+        .map(|variable| (variable.name.as_str(), variable.value.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("PLAIN", "a b"),
+            ("HASH", "a#b"),
+            ("EMPTY", ""),
+            ("Q", "x\ty \"z\" $PLAIN \\ a b"),
+            ("SINGLE", "$PLAIN\\n 's"),
+            ("MANY", "one\ntwo"),
+            ("REF", "a#b-$-d"),
+            ("RAW", "a\\tb"),
+        ]
+    );
+}
+
+#[test]
+fn a_broken_env_file_names_the_file_and_the_place() {
+    let compose = app("    env_file: broken.env\n");
+    for (text, key, line, column) in env_cases() {
+        let refusals = read_files(&compose, &[stored("broken.env", text, false)]).unwrap_err();
+        let found = &refusals[0];
+        assert_eq!(found.key, format!("containers.compose.{key}"), "{text}");
+        assert_eq!((found.line, found.column), (line, column), "{text}");
+        assert_eq!(found.file.as_deref(), Some("broken.env"));
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+    }
+    let file = StoredFile {
+        content: b"A=\xff",
+        ..stored("broken.env", "", false)
+    };
+    let refusals = read_files(&compose, &[file]).unwrap_err();
+    assert_eq!(refusals[0].key, "containers.compose.not_text");
+}
+
+#[test]
+fn a_hostile_env_file_ends_quickly() {
+    let services: String = (0..64)
+        .map(|n| format!("  s{n}: {{image: a, env_file: big.env}}\n"))
+        .collect();
+    let started = Instant::now();
+    for (text, key) in [
+        ("A=1\n".repeat(FILE_LIMIT / 4), "repeated_key"),
+        ("#\n".repeat(FILE_LIMIT / 2), "too_much_text"),
+        (format!("A=\"{}\"", "\\n".repeat(100_000)), "too_long"),
+        (format!("A=\"{}", "\n".repeat(200_000)), "unclosed_quote"),
+        (format!("A={}", "$PUBLIC_URL".repeat(20_000)), "too_long"),
+        ("A\n".repeat(FILE_LIMIT / 2), "unknown_variable"),
+        (" ".repeat(FILE_LIMIT + 1), "too_large"),
+        (
+            (0..600).map(|n| format!("A{n}=1\n")).collect(),
+            "too_many_variables",
+        ),
+    ] {
+        let compose = format!("services:\n{services}");
+        let refusals = read_files(&compose, &[stored("big.env", &text, false)]).unwrap_err();
+        let key = format!("containers.compose.{key}");
+        assert!(refusals.iter().any(|refusal| refusal.key == key), "{key}");
+    }
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn a_broken_secret_file_shows_nothing_of_itself() {
+    let text = "A=pa$sword\nB=x${sword\nsword\n";
+    let compose = app("    env_file: s.env\n");
+    let refusals = read_files(&compose, &[stored("s.env", text, true)]).unwrap_err();
+    assert_eq!(refusals.len(), 3);
+    assert!(!format!("{refusals:?}").contains("sword"));
+    assert!(!format!("{:?}", read_env(text).unwrap_err()).contains("sword"));
+    assert!(!format!("{:?}", stored("s.env", text, true)).contains("sword"));
+}
+
+fn values(stack: &Stack) -> Vec<(&str, &str, bool)> {
+    let mut found: Vec<(&str, &str, bool)> = stack.services[0]
+        .variables
+        .iter()
+        .map(|v| (v.name.as_str(), v.value.expose(), v.value.is_secret()))
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+#[test]
+fn the_strongest_source_of_a_variable_wins() {
+    let text = app(
+        "    env_file: [one.env, { path: absent.env, required: false }, two.env]\n    environment: { C: file, D: \"\" }\n",
+    );
+    let files = [
+        stored("one.env", "A=1\nB=1\nC=1\nD=1\nPUBLIC_URL\n", false),
+        stored(
+            "two.env",
+            "B=2\nE=$A-$C-$B\nF=$DB_PASSWORD\nPUBLIC_URL=x\nG=$PUBLIC_URL\n",
+            false,
+        ),
+    ];
+    let stack = read_files(&text, &files).unwrap();
+    assert_eq!(
+        values(&stack),
+        [
+            ("A", "1", false),
+            ("B", "2", false),
+            ("C", "file", false),
+            ("D", "", false),
+            ("E", "1-file-2", false),
+            ("F", PASSWORD, true),
+            ("G", "https://shop.example.com", false),
+            ("PUBLIC_URL", "x", false),
+        ]
+    );
+    assert!(stack.services[0].env_files[1].missing);
+}
+
+#[test]
+fn new_content_of_a_file_recreates_its_container() {
+    let text = app("    env_file: s.env\n    volumes: [\"./nginx.conf:/etc/nginx.conf:ro\"]\n");
+    let read = |env: &str, sha256: &str| {
+        let conf = StoredFile {
+            sha256,
+            ..stored("nginx.conf", "", false)
+        };
+        read_files(&text, &[stored("s.env", env, false), conf]).unwrap()
+    };
+    let old = read("A=old\nB=same\n", "aa");
+    let found = changes(&old, &read("A=new\nB=same\nC=more\n", "bb"));
+    assert_eq!(found[0].action, Action::Recreate);
+    let reasons: Vec<_> = found[0]
+        .reasons
+        .iter()
+        .map(|reason| (reason.field, reason.name.as_deref().unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            ("environment", "A"),
+            ("environment", "C"),
+            ("file_content", "nginx.conf"),
+        ]
+    );
+    assert!(
+        found[0]
+            .reasons
+            .iter()
+            .all(|reason| reason.hidden && reason.was.is_none() && reason.now.is_none())
+    );
+    assert_eq!(changes(&old, &old)[0].action, Action::Keep);
+}
+
 proptest! {
+    #[test]
+    fn any_env_text_is_read_or_refused(text in "([A-C]|=|\"|'|\\$|\\{|\\}|\\\\|n|#| |\\n|\\r\\n|é|export ){0,40}") {
+        let _ = read_env(&text);
+    }
+
     #[test]
     fn any_text_is_read_or_refused(text in any::<String>()) {
         let _ = read_with(&text, false);
@@ -515,8 +1025,8 @@ proptest! {
         let app = &stack.services[0];
         let command: Vec<&str> = app.command.as_ref().unwrap().iter().map(Value::expose).collect();
         prop_assert_eq!(command, [value.as_str(), "end"]);
-        prop_assert_eq!(app.environment.len(), 2);
-        prop_assert_eq!(app.environment[0].value.expose(), value.as_str());
+        prop_assert_eq!(app.variables.len(), 2);
+        prop_assert_eq!(app.variables[0].value.expose(), value.as_str());
         prop_assert_eq!(app.labels.len(), 1);
         prop_assert_eq!(app.labels[0].value.expose(), value.as_str());
     }

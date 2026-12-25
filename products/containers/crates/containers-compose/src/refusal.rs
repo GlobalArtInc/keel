@@ -19,6 +19,8 @@ impl Place {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
 #[error("line {line}, column {column}: {key}")]
 pub struct Refusal {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     pub line: usize,
     pub column: usize,
     pub key: &'static str,
@@ -28,6 +30,7 @@ pub struct Refusal {
 impl Refusal {
     pub(crate) fn new(place: Place, why: Why) -> Self {
         Self {
+            file: None,
             line: place.line,
             column: place.column,
             key: why.key(),
@@ -81,6 +84,8 @@ reasons! {
     BadCommand => "bad_command",
     BadCondition => "bad_condition",
     BadCpus => "bad_cpus",
+    BadEnvLine => "bad_env_line",
+    BadEscape => "bad_escape",
     BadDuration => "bad_duration",
     BadHealthcheck => "bad_healthcheck",
     BadImage => "bad_image",
@@ -105,14 +110,17 @@ reasons! {
     DriverOptions => "driver_opts",
     DuplicateName => "duplicate_name",
     DuplicateTarget => "duplicate_target",
+    EmptyCommand => "empty_command",
     EmptyValue => "empty_value",
     Extends => "extends",
     External => "external",
     ExternalLinks => "external_links",
     FileWritable => "file_writable",
+    FolderBeside => "folder_beside",
     GivenTwice => "given_twice",
     Gpus => "gpus",
     ImageFromVariable => "image_from_variable",
+    ImageShared => "image_shared",
     Include => "include",
     Ipc => "ipc",
     Links => "links",
@@ -125,6 +133,7 @@ reasons! {
     NoImage => "no_image",
     NoImageHere => "no_image_here",
     NoServices => "no_services",
+    NotText => "not_text",
     OutsidePath => "outside_path",
     Pid => "pid",
     PortTaken => "port_taken",
@@ -133,6 +142,7 @@ reasons! {
     RepeatedKey => "repeated_key",
     RequiredVariable => "required_variable",
     ReservedLabel => "reserved_label",
+    ReservedNetwork => "reserved_network",
     Runtime => "runtime",
     Scale => "scale",
     SecondDocument => "second_document",
@@ -145,12 +155,17 @@ reasons! {
     TooDeep => "too_deep",
     TooLarge => "too_large",
     TooLong => "too_long",
+    TooManyAliases => "too_many_aliases",
+    TooManyMounts => "too_many_mounts",
+    TooManyNetworks => "too_many_networks",
     TooManyNodes => "too_many_nodes",
+    TooManyOpenFiles => "too_many_open_files",
     TooManyPorts => "too_many_ports",
     TooManyRefusals => "too_many_refusals",
     TooManyServices => "too_many_services",
     TooManyVariables => "too_many_variables",
     TooMuchText => "too_much_text",
+    UnclosedQuote => "unclosed_quote",
     UndeclaredFile => "undeclared_file",
     UndeclaredNetwork => "undeclared_network",
     UndeclaredVolume => "undeclared_volume",
@@ -160,7 +175,6 @@ reasons! {
     UnsupportedKey => "unsupported_key",
     UsernsMode => "userns_mode",
     Uts => "uts",
-    Version => "version",
     VolumeDriver => "volume_driver",
     VolumeOption => "volume_option",
     VolumeType => "volume_type",
@@ -176,11 +190,7 @@ pub(crate) struct Refusals {
 
 impl Refusals {
     pub fn push(&mut self, refusal: Refusal) {
-        if self.list.contains(&refusal) {
-            return;
-        }
-        if self.list.len() == REFUSAL_LIMIT {
-            self.more = true;
+        if self.stopped() || self.list.contains(&refusal) {
             return;
         }
         self.list.push(refusal);
@@ -190,25 +200,50 @@ impl Refusals {
         self.list.len() == REFUSAL_LIMIT
     }
 
+    pub fn stopped(&mut self) -> bool {
+        let full = self.is_full();
+        self.more |= full;
+        full
+    }
+
     pub fn count(&self) -> usize {
         self.list.len()
     }
 
+    pub fn absorb(&mut self, file: &str, other: Self) {
+        for mut refusal in other.list {
+            refusal.file = Some(file.to_owned());
+            self.push(refusal);
+        }
+        self.more |= other.more;
+    }
+
+    pub fn without_text(&mut self) {
+        for refusal in &mut self.list {
+            refusal
+                .params
+                .retain(|name, _| matches!(*name, "limit" | "first"));
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.list.is_empty()
+        self.list.is_empty() && !self.more
     }
 
     pub fn finish(mut self) -> Vec<Refusal> {
         self.list
-            .sort_by_key(|refusal| (refusal.line, refusal.column));
+            .sort_by(|a, b| (&a.file, a.line, a.column).cmp(&(&b.file, b.line, b.column)));
         if self.more {
-            let place = self.list.last().map_or(Place::START, |last| Place {
+            let last = self.list.last();
+            let place = last.map_or(Place::START, |last| Place {
                 line: last.line,
                 column: last.column,
             });
-            self.list.push(
-                Refusal::new(place, Why::TooManyRefusals).with("limit", REFUSAL_LIMIT.to_string()),
-            );
+            let file = last.and_then(|last| last.file.clone());
+            let mut refusal =
+                Refusal::new(place, Why::TooManyRefusals).with("limit", REFUSAL_LIMIT.to_string());
+            refusal.file = file;
+            self.list.push(refusal);
         }
         self.list
     }

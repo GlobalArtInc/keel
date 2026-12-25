@@ -6,6 +6,11 @@ services:
     ports:
       - 8080:80
       - 127.0.0.1:8080:81 # refused: port_taken
+      - "[::1]:8080:82" # refused: port_taken
+      - 0.0.0.0:7000:80
+      - "[::]:7000:80"
+      - 127.0.0.2:7000:80 # refused: port_taken
+      - "[::1]:7000:80" # refused: port_taken
       - host:80 # refused: bad_port
       - 70000:80 # refused: bad_port
       - 80-90:80 # refused: bad_port
@@ -30,3 +35,11 @@ services:
       first:
         condition: ready # refused: bad_condition
       second: { condition: service_started, required: false } # refused: unsupported_key
+  "bad key": # refused: bad_name
+    image: app
+    container_name: fine
+networks:
+  one: { name: host } # refused: reserved_network
+  two: { name: podman } # refused: reserved_network
+  three: { name: "container:db" } # refused: reserved_network
+  "a b": { name: fine } # refused: bad_name

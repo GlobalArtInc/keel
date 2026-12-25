@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv6Addr};
 
 use crate::stack::Protocol;
 
@@ -66,11 +66,8 @@ pub(crate) fn mapping(text: &str) -> Option<Mapping> {
                     Some(IpAddr::V6(address.parse::<Ipv6Addr>().ok()?)),
                     published,
                 )
-            } else if let Some((address, published)) = head.split_once(':') {
-                (
-                    Some(IpAddr::V4(address.parse::<Ipv4Addr>().ok()?)),
-                    published,
-                )
+            } else if let Some((address, published)) = head.rsplit_once(':') {
+                (Some(address.parse::<IpAddr>().ok()?), published)
             } else {
                 (None, head)
             };
@@ -120,6 +117,7 @@ mod tests {
                 "Some(\"127.0.0.1\") Some(\"1-3\") 4-6 tcp",
             ),
             ("[::1]:80:81", "Some(\"::1\") Some(\"80-80\") 81-81 tcp"),
+            ("::1:80:81", "Some(\"::1\") Some(\"80-80\") 81-81 tcp"),
             ("127.0.0.1::80", "Some(\"127.0.0.1\") None 80-80 tcp"),
         ] {
             assert_eq!(show(text).as_deref(), Some(expected), "{text}");
@@ -136,7 +134,6 @@ mod tests {
             "1-2:3",
             "80/sctp",
             "host:80:80",
-            "::1:80:80",
             "1:2:3:4",
             "80 ",
         ] {

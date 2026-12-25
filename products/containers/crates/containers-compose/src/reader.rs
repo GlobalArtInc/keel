@@ -4,8 +4,10 @@ use std::rc::Rc;
 
 use crate::refusal::{Place, Refusal, Refusals, Why};
 use crate::scalar::{self, engine_name};
-use crate::stack::{Network, Service, Source, Stack, Volume};
-use crate::substitute::{Fault, FaultKind, Resolved, Variables, substitute};
+use crate::stack::{
+    Content, Network, Note, Section, Service, Source, Stack, VERSION_IGNORED, Volume,
+};
+use crate::substitute::{Fault, Layer, Resolved, substitute};
 use crate::tree::{self, Body, Key, Node, Style};
 use crate::value::Value;
 use crate::{FILE_LIMIT, SERVICE_LIMIT, TEXT_LIMIT, VALUE_LIMIT, order, service};
@@ -28,30 +30,66 @@ impl fmt::Debug for Variable {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct StoredFile<'a> {
+    pub name: &'a str,
+    pub content: &'a [u8],
+    pub sha256: &'a str,
+    pub secret: bool,
+}
+
+impl fmt::Debug for StoredFile<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredFile")
+            .field("name", &self.name)
+            .field("size", &self.content.len())
+            .field("secret", &self.secret)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StoredFile<'_> {
+    pub(crate) fn source(&self, secret: bool) -> Source {
+        let secret = secret || self.secret;
+        Source::File {
+            name: self.name.to_owned(),
+            secret,
+            sha256: if secret {
+                Value::secret(self.sha256)
+            } else {
+                Value::plain(self.sha256)
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Input<'a> {
     pub text: &'a str,
     pub name: &'a str,
     pub variables: &'a [Variable],
-    pub files: &'a [String],
+    pub files: &'a [StoredFile<'a>],
     pub adopting: bool,
 }
 
 pub(crate) struct Reader<'a> {
     pub refusals: Refusals,
-    pub files: BTreeSet<&'a str>,
+    pub files: HashMap<&'a str, &'a StoredFile<'a>>,
     pub adopting: bool,
     pub unclear: Vec<(Place, String)>,
-    variables: Variables<'a>,
-    budget: usize,
+    notes: Vec<Note>,
+    pub budget: usize,
+    pub variables: Layer,
 }
+
+pub(crate) type Sources = BTreeMap<String, Option<Source>>;
 
 pub(crate) struct Declared {
     pub set: String,
     pub volumes: BTreeMap<String, String>,
     pub networks: BTreeMap<String, String>,
-    pub configs: BTreeMap<String, Source>,
-    pub secrets: BTreeMap<String, Source>,
+    pub configs: Sources,
+    pub secrets: Sources,
     pub services: BTreeSet<String>,
 }
 
@@ -59,27 +97,31 @@ const TOP_KEYS: &[&str] = &[
     "name", "services", "volumes", "networks", "configs", "secrets", "include", "version",
 ];
 const UNNAMED: &str = "unnamed";
+const RESERVED_NETWORKS: &[&str] = &["bridge", "default", "host", "ingress", "none", "podman"];
 const RESOURCE_KEYS: &[&str] = &["name", "driver", "driver_opts", "external"];
 
 pub fn read(input: &Input<'_>) -> Result<Stack, Vec<Refusal>> {
     let mut reader = Reader {
         refusals: Refusals::default(),
-        files: input.files.iter().map(String::as_str).collect(),
+        files: input.files.iter().map(|file| (file.name, file)).collect(),
         adopting: input.adopting,
         variables: input
             .variables
             .iter()
             .map(|variable| {
-                (
-                    variable.name.as_str(),
-                    (variable.value.as_str(), variable.secret),
-                )
+                let value = if variable.secret {
+                    Value::secret(variable.value.as_str())
+                } else {
+                    Value::plain(variable.value.as_str())
+                };
+                (variable.name.clone(), value)
             })
-            .collect::<HashMap<_, _>>(),
+            .collect(),
         unclear: Vec::new(),
+        notes: Vec::new(),
         budget: TEXT_LIMIT,
     };
-    let stack = match tree::build(input.text, &mut reader.refusals) {
+    let stack = match tree::build(input.text, &mut reader.refusals, &mut reader.budget) {
         Some(root) => reader.stack(&root, input.name),
         None => {
             if reader.refusals.is_empty() {
@@ -94,7 +136,7 @@ pub fn read(input: &Input<'_>) -> Result<Stack, Vec<Refusal>> {
     }
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
     pub fn refuse(&mut self, at: Place, why: Why) {
         self.refusals.push(Refusal::new(at, why));
     }
@@ -204,7 +246,7 @@ impl Reader<'_> {
             self.refuse_value(node.at, Why::AmbiguousValue, field, text);
             return None;
         }
-        match substitute(text, &self.variables, &mut self.budget) {
+        match substitute(text, &[&self.variables], &mut self.budget) {
             Ok(resolved) if resolved.text.contains('\0') => {
                 self.refuse(node.at, Why::ControlCharacter);
                 None
@@ -212,37 +254,24 @@ impl Reader<'_> {
             Ok(resolved) => Some(resolved),
             Err(faults) => {
                 for fault in faults {
-                    self.fault(node.at, text, *style, fault);
+                    self.fault(node, text, *style, fault);
                 }
                 None
             }
         }
     }
 
-    fn fault(&mut self, node: Place, text: &str, style: Style, fault: Fault) {
-        let at = if style == Style::Literal {
+    fn fault(&mut self, node: &Node, text: &str, style: Style, fault: Fault) {
+        let at = if style == Style::Literal && !node.aliased {
             Place {
-                line: node.line + 1 + text[..fault.offset].matches('\n').count(),
+                line: node.at.line + 1 + text[..fault.offset].matches('\n').count(),
                 column: 1,
             }
         } else {
-            node
+            node.at
         };
-        self.refusals.push(match fault.kind {
-            FaultKind::Syntax => Refusal::new(at, Why::BadSubstitution).with(
-                "near",
-                text[fault.offset..].chars().take(24).collect::<String>(),
-            ),
-            FaultKind::Unknown { name } => {
-                Refusal::new(at, Why::UnknownVariable).with("name", name)
-            }
-            FaultKind::Required { name, message } => Refusal::new(at, Why::RequiredVariable)
-                .with("name", name)
-                .with("message", message),
-            FaultKind::TooMuch => {
-                Refusal::new(at, Why::TooMuchText).with("limit", TEXT_LIMIT.to_string())
-            }
-        });
+        self.refusals
+            .push(fault.kind.refusal(at, &text[fault.offset..]));
     }
 
     pub fn open(&mut self, field: &'static str, at: Place, resolved: Resolved) -> Option<String> {
@@ -289,7 +318,8 @@ impl Reader<'_> {
     }
 
     pub fn variable(&mut self, at: Place, name: &str) -> Option<Value> {
-        if let Some((text, secret)) = self.variables.get(name).copied() {
+        if let Some(value) = self.variables.get(name).cloned() {
+            let (text, secret) = (value.expose(), value.is_secret());
             let Some(left) = self.budget.checked_sub(text.len()) else {
                 self.refusals
                     .push(Refusal::new(at, Why::TooMuchText).with("limit", TEXT_LIMIT.to_string()));
@@ -352,28 +382,45 @@ impl Reader<'_> {
         fits
     }
 
+    pub fn check_key(&mut self, field: &'static str, key: &Key) -> bool {
+        let fits = scalar::key(&key.name);
+        if !fits {
+            self.refuse_value(key.at, Why::BadName, field, &key.name);
+        }
+        fits
+    }
+
     fn stack(&mut self, root: &Node, default_name: &str) -> Option<Stack> {
         if root.is_null() {
             self.refuse(Place::START, Why::NoServices);
             return None;
         }
-        let entries = self.known_entries("file", root, TOP_KEYS, &["models"]);
+        let entries = self.known_entries("file", root, TOP_KEYS, &["jobs", "models"]);
         let section = |name: &str| {
             entries
                 .iter()
                 .find(|(known, _, _)| *known == name)
                 .map(|(_, key, node)| (*key, *node))
         };
-        for (name, why) in [("include", Why::Include), ("version", Why::Version)] {
-            if let Some((key, _)) = section(name) {
-                self.refuse(key.at, why);
-            }
+        if let Some((key, _)) = section("include") {
+            self.refuse(key.at, Why::Include);
+        }
+        if let Some((key, _)) = section("version") {
+            self.note(key.at, VERSION_IGNORED);
         }
         let set = self.set_name(section("name").map(|(_, node)| node), default_name);
+        self.variables
+            .entry("COMPOSE_PROJECT_NAME".to_owned())
+            .or_insert_with(|| Value::plain(set.as_str()));
         let volumes = self.volumes(section("volumes").map(|(_, node)| node), &set);
         let mut networks = self.networks(section("networks").map(|(_, node)| node), &set);
-        let configs = self.contents("configs", section("configs").map(|(_, node)| node));
-        let secrets = self.contents("secrets", section("secrets").map(|(_, node)| node));
+        let mut contents = Vec::new();
+        let mut sources = |reader: &mut Self, kind: Section| {
+            let node = section(kind.as_str()).map(|(_, node)| node);
+            reader.contents(kind, node, &mut contents)
+        };
+        let configs = sources(self, Section::Configs);
+        let secrets = sources(self, Section::Secrets);
         let Some((services_key, services_node)) = section("services") else {
             self.refuse(Place::START, Why::NoServices);
             return None;
@@ -425,13 +472,28 @@ impl Reader<'_> {
         self.unique_names("volumes", volumes.iter().map(|v| (&v.name, v.line)));
         self.unique_names("networks", networks.iter().map(|n| (&n.name, n.line)));
         let order = order::start_order(&services, &mut self.refusals);
+        let mut notes = std::mem::take(&mut self.notes);
+        notes.sort_by_key(|note| (note.line, note.column));
         Some(Stack {
             name: set,
             services,
             order,
             volumes,
             networks,
+            contents,
+            notes,
         })
+    }
+
+    pub fn note(&mut self, at: Place, key: &'static str) {
+        let note = Note {
+            key,
+            line: at.line,
+            column: at.column,
+        };
+        if !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
     }
 
     pub fn unique_names<'n>(
@@ -440,7 +502,7 @@ impl Reader<'_> {
         names: impl Iterator<Item = (&'n String, usize)>,
     ) {
         let mut seen = HashMap::new();
-        for (name, line) in names {
+        for (name, line) in names.filter(|(name, _)| !name.is_empty()) {
             if let Some(first) = seen.insert(name, line) {
                 self.refusals.push(
                     Refusal::new(Place { line, column: 1 }, Why::DuplicateName)
@@ -565,14 +627,26 @@ impl Reader<'_> {
                 };
                 (key.at, name)
             });
-            self.check_name(field, at, &name);
+            let reserved = field == "networks"
+                && (RESERVED_NETWORKS.contains(&&*name) || name.starts_with("container:"));
+            if reserved {
+                self.refuse_named(at, Why::ReservedNetwork, &name);
+            }
+            let fits = self.check_key(field, key) && !reserved && self.check_name(field, at, &name);
+            let name = if fits { name } else { String::new() };
             out.push((key.name.to_string(), name, external, key.at.line));
         }
         out
     }
 
-    fn contents(&mut self, field: &'static str, node: Option<&Node>) -> BTreeMap<String, Source> {
-        let secret = field == "secrets";
+    fn contents(
+        &mut self,
+        section: Section,
+        node: Option<&Node>,
+        contents: &mut Vec<Content>,
+    ) -> Sources {
+        let field = section.as_str();
+        let secret = section == Section::Secrets;
         let mut out = BTreeMap::new();
         let Some(node) = node else {
             return out;
@@ -581,8 +655,9 @@ impl Reader<'_> {
             if key.name.starts_with("x-") {
                 continue;
             }
-            let mut sources = Vec::new();
-            let mut given = false;
+            let mut source = None;
+            let mut given = 0;
+            let named = self.check_name(field, key.at, &key.name);
             let entries = self.known_entries(
                 field,
                 node,
@@ -599,55 +674,61 @@ impl Reader<'_> {
             for (option, option_key, value) in entries {
                 match option {
                     "file" => {
-                        given = true;
-                        if let Some(name) = self.stored_file(field, value) {
-                            sources.push(Source::File { name, secret });
-                        }
+                        given += 1;
+                        source = self
+                            .stored_file(field, value)
+                            .map(|file| file.source(secret));
                     }
                     "content" => {
-                        given = true;
-                        if let Some(resolved) = self.resolve(field, value, true) {
-                            if resolved.text.len() > FILE_LIMIT {
-                                self.too_long(field, value.at, FILE_LIMIT);
-                            }
-                            let hidden = secret || resolved.is_secret();
-                            sources.push(Source::Content {
-                                key: key.name.to_string(),
-                                value: if hidden {
-                                    Value::secret(resolved.text)
-                                } else {
-                                    Value::plain(resolved.text)
-                                },
-                            });
+                        given += 1;
+                        let Some(resolved) = self.resolve(field, value, true) else {
+                            continue;
+                        };
+                        if resolved.text.len() > FILE_LIMIT {
+                            self.too_long(field, value.at, FILE_LIMIT);
+                            continue;
                         }
+                        if !named {
+                            continue;
+                        }
+                        let hidden = secret || resolved.is_secret();
+                        contents.push(Content {
+                            section,
+                            key: key.name.to_string(),
+                            value: if hidden {
+                                Value::secret(resolved.text)
+                            } else {
+                                Value::plain(resolved.text)
+                            },
+                            line: value.at.line,
+                        });
+                        source = Some(Source::Content {
+                            section,
+                            key: key.name.to_string(),
+                        });
                     }
                     _ => {
-                        given = true;
+                        given += 1;
                         self.refuse_named(option_key.at, Why::External, &key.name);
                     }
                 }
             }
-            if !given && matches!(node.body, Body::Map(_)) {
+            if given == 0 && matches!(node.body, Body::Map(_)) {
                 self.wrong_shape(key.at, field, "file");
             }
-            self.check_name(field, key.at, &key.name);
-            if sources.len() > 1 {
+            if given > 1 {
                 self.refuse_named(key.at, Why::GivenTwice, &key.name);
             }
-            let source = sources.pop().unwrap_or(Source::File {
-                name: String::new(),
-                secret,
-            });
             out.insert(key.name.to_string(), source);
         }
         out
     }
 
-    pub fn stored_file(&mut self, field: &'static str, node: &Node) -> Option<String> {
+    fn stored_file(&mut self, field: &'static str, node: &Node) -> Option<&'a StoredFile<'a>> {
         let path = self.text(field, node)?;
         let name = self.beside(field, node.at, &path)?;
-        if self.files.contains(name.as_str()) {
-            return Some(name);
+        if let Some(file) = self.files.get(name.as_str()) {
+            return Some(file);
         }
         self.refuse_named(node.at, Why::MissingFile, &name);
         None

@@ -6,7 +6,7 @@ services:
     container_name: ${BROKEN # refused: bad_substitution
     environment:
       ABSENT: # refused: unknown_variable
-      PRICE: 5$ # refused: bad_substitution
+      PRICE: 5${ # refused: bad_substitution
       INSIDE: ${PUBLIC_URL:+${NOWHERE}} # refused: unknown_variable
     command: |
       first line

@@ -1,18 +1,21 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
 
+use crate::env::{Entry, Reading};
 use crate::image::Image;
-use crate::reader::{Declared, Reader};
-use crate::refusal::{Place, Refusal, Why};
+use crate::reader::{Declared, Reader, StoredFile};
+use crate::refusal::{Place, Refusal, Refusals, Why};
 use crate::stack::{
-    Attachment, Condition, Dependency, EnvFile, EnvironmentVariable, Exposed, Healthcheck, Label,
-    NetworkMode, Port, Protocol, Restart, Service, Ulimit,
+    ATTEMPTS_IGNORED, Attachment, Condition, Dependency, EnvFile, EnvironmentVariable, Exposed,
+    Health, Label, NetworkMode, Port, Protocol, Restart, Service, Ulimit,
 };
-use crate::substitute::Resolved;
+use crate::substitute::{Layer, Resolved};
 use crate::tree::{Body, Key, Node};
 use crate::value::Value;
 use crate::words::{self, WordFault};
-use crate::{PORT_LIMIT, VALUE_LIMIT, VARIABLE_LIMIT, mounts, ports, scalar};
+use crate::{
+    ALIAS_LIMIT, NETWORK_LIMIT, PORT_LIMIT, VALUE_LIMIT, VARIABLE_LIMIT, mounts, ports, scalar,
+};
 
 const KEYS: &[&str] = &[
     "image",
@@ -101,15 +104,34 @@ const UNSUPPORTED: &[&str] = &[
     "oom_kill_disable",
     "oom_score_adj",
     "post_start",
+    "pre_start",
     "pre_stop",
     "provider",
     "pull_policy",
+    "pull_refresh_after",
     "stdin_open",
     "stop_signal",
     "storage_opt",
     "tty",
+    "umask",
     "use_api_socket",
 ];
+
+const GIVEN: &[&str] = &[
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "NET_BIND_SERVICE",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+    "SYS_CHROOT",
+];
+const UNLIMITED: u64 = i64::MAX.unsigned_abs();
+const OPEN_FILES_LIMIT: u64 = 1_048_576;
+const ULIMITS: &[&str] = &["nofile", "nproc", "core", "memlock", "stack", "fsize"];
 
 fn refused(key: &str) -> Option<Why> {
     Some(match key {
@@ -144,7 +166,7 @@ fn empty(name: &str, container: String, line: usize) -> Service {
         image: Image::unknown(),
         command: None,
         entrypoint: None,
-        environment: Vec::new(),
+        variables: Vec::new(),
         env_files: Vec::new(),
         ports: Vec::new(),
         expose: Vec::new(),
@@ -154,10 +176,10 @@ fn empty(name: &str, container: String, line: usize) -> Service {
         networks: Vec::new(),
         depends_on: Vec::new(),
         restart: Restart::No,
-        healthcheck: None,
+        health: None,
         memory: None,
         cpu_millis: None,
-        pids: None,
+        processes: None,
         shm_size: None,
         user: None,
         working_dir: None,
@@ -165,9 +187,9 @@ fn empty(name: &str, container: String, line: usize) -> Service {
         platform: None,
         init: false,
         read_only: false,
-        stop_grace_ms: None,
+        stop_grace_period: None,
         labels: Vec::new(),
-        cap_add: Vec::new(),
+        capabilities: Vec::new(),
         cap_drop: Vec::new(),
         no_new_privileges: false,
         ulimits: Vec::new(),
@@ -180,8 +202,12 @@ pub(crate) fn read(
     key: &Key,
     node: &Node,
 ) -> Service {
-    let container = format!("{}-{}", declared.set, key.name);
-    let mut service = empty(&key.name, container, key.at.line);
+    let mut service = if reader.check_key("services", key) {
+        let container = format!("{}-{}", declared.set, key.name);
+        empty(&key.name, container, key.at.line)
+    } else {
+        empty("", String::new(), key.at.line)
+    };
     let mut container_at = key.at;
     let entries = reader.known_entries("services", node, KEYS, UNSUPPORTED);
     let builds = entries.iter().any(|(name, _, _)| *name == "build");
@@ -189,7 +215,7 @@ pub(crate) fn read(
     if !has_image && !builds && matches!(node.body, Body::Map(_)) {
         reader.refuse_named(key.at, Why::NoImage, &key.name);
     }
-    let mut networks = None;
+    let (mut networks, mut env_files) = (None, None);
     for (name, name_key, value) in entries {
         let line = if name == "image" {
             value.at.line
@@ -203,10 +229,14 @@ pub(crate) fn read(
         }
         match name {
             "networks" => networks = Some(value),
+            "env_file" => env_files = Some(value),
             "container_name" => {
                 container_at = value.at;
-                if let Some(name) = reader.text(name, value) {
-                    service.container = name;
+                if let Some(text) = reader.text(name, value) {
+                    if text.is_empty() {
+                        reader.refuse_value(value.at, Why::BadName, name, "");
+                    }
+                    service.container = text;
                 }
             }
             "volumes" => mounts::volumes(reader, declared, value, &mut service),
@@ -221,7 +251,15 @@ pub(crate) fn read(
             _ => read_simple(reader, name, name_key, value, &mut service),
         }
     }
-    reader.check_name("container_name", container_at, &service.container);
+    if !service.container.is_empty()
+        && !reader.check_name("container_name", container_at, &service.container)
+    {
+        service.container.clear();
+    }
+    drop_all(&mut service);
+    if let Some(node) = env_files {
+        read_env_files(reader, node, &mut service);
+    }
     match (service.network_mode, networks) {
         (Some(_), Some(node)) => reader.refuse(node.at, Why::NetworkModeAndNetworks),
         (Some(_), None) => {}
@@ -247,7 +285,6 @@ fn read_simple(
         "command" => service.command = read_command(reader, name, value),
         "entrypoint" => service.entrypoint = read_command(reader, name, value),
         "environment" => read_environment(reader, value, service),
-        "env_file" => read_env_files(reader, value, service),
         "network_mode" => {
             service.network_mode =
                 reader.checked(name, value, Why::NetworkMode, |text| match text {
@@ -257,11 +294,15 @@ fn read_simple(
                 });
         }
         "restart" => {
-            if let Some(restart) = reader.checked(name, value, Why::BadRestart, restart) {
+            if let Some((restart, attempts)) = reader.checked(name, value, Why::BadRestart, restart)
+            {
                 service.restart = restart;
+                if attempts.is_some() {
+                    reader.note(value.at, ATTEMPTS_IGNORED);
+                }
             }
         }
-        "healthcheck" => service.healthcheck = Some(read_healthcheck(reader, value)),
+        "healthcheck" => service.health = read_health(reader, value),
         "mem_limit" => {
             let found = reader.measured(name, value, Why::BadSize, scalar::size);
             limit(reader, key.at, name, &mut service.memory, found);
@@ -272,7 +313,7 @@ fn read_simple(
         }
         "pids_limit" => {
             let found = reader.checked(name, value, Why::BadNumber, positive);
-            limit(reader, key.at, name, &mut service.pids, found);
+            limit(reader, key.at, name, &mut service.processes, found);
         }
         "shm_size" => {
             service.shm_size = reader.measured(name, value, Why::BadSize, scalar::size);
@@ -317,11 +358,11 @@ fn read_simple(
         "init" => service.init = reader.boolean(name, value).unwrap_or(false),
         "read_only" => service.read_only = reader.boolean(name, value).unwrap_or(false),
         "stop_grace_period" => {
-            service.stop_grace_ms =
-                reader.checked(name, value, Why::BadDuration, scalar::duration_ms);
+            service.stop_grace_period =
+                reader.checked(name, value, Why::BadDuration, scalar::seconds);
         }
         "labels" => read_labels(reader, value, service),
-        "cap_add" => service.cap_add = read_capabilities(reader, name, value),
+        "cap_add" => service.capabilities = read_capabilities(reader, name, value),
         "cap_drop" => service.cap_drop = read_capabilities(reader, name, value),
         "security_opt" => {
             for item in reader.items(name, value) {
@@ -364,15 +405,15 @@ fn positive(text: &str) -> Option<u32> {
         .filter(|number| *number > 0)
 }
 
-fn restart(text: &str) -> Option<Restart> {
+fn restart(text: &str) -> Option<(Restart, Option<u32>)> {
     Some(match text {
-        "no" => Restart::No,
-        "always" => Restart::Always,
-        "unless-stopped" => Restart::UnlessStopped,
-        "on-failure" => Restart::OnFailure { attempts: None },
-        _ => Restart::OnFailure {
-            attempts: Some(positive(text.strip_prefix("on-failure:")?)?),
-        },
+        "no" => (Restart::No, None),
+        "always" | "unless-stopped" => (Restart::Always, None),
+        "on-failure" => (Restart::OnFailure, None),
+        _ => {
+            let attempts = positive(text.strip_prefix("on-failure:")?)?;
+            (Restart::OnFailure, Some(attempts))
+        }
     })
 }
 
@@ -385,7 +426,13 @@ fn read_scale(reader: &mut Reader<'_>, field: &'static str, node: &Node) {
 }
 
 fn read_command(reader: &mut Reader<'_>, field: &'static str, node: &Node) -> Option<Vec<Value>> {
+    if node.is_null() {
+        return None;
+    }
     if let Body::List(items) = &node.body {
+        if items.is_empty() {
+            return empty_command(reader, field, node.at);
+        }
         return Some(
             items
                 .iter()
@@ -399,6 +446,7 @@ fn read_command(reader: &mut Reader<'_>, field: &'static str, node: &Node) -> Op
         return None;
     }
     let (why, near) = match words::split(&resolved) {
+        Ok(words) if words.is_empty() => return empty_command(reader, field, node.at),
         Ok(words) => return Some(words),
         Err(WordFault::FromVariable) => (Why::AmbiguousCommand, String::new()),
         Err(WordFault::Unclosed) => (Why::BadCommand, String::new()),
@@ -409,6 +457,13 @@ fn read_command(reader: &mut Reader<'_>, field: &'static str, node: &Node) -> Op
             .with("field", field)
             .with("near", near),
     );
+    None
+}
+
+fn empty_command<T>(reader: &mut Reader<'_>, field: &'static str, at: Place) -> Option<T> {
+    reader
+        .refusals
+        .push(Refusal::new(at, Why::EmptyCommand).with("field", field));
     None
 }
 
@@ -485,12 +540,16 @@ fn split_pair(
     Some(Pair { name, value, at })
 }
 
+fn too_many_variables(reader: &mut Reader<'_>, at: Place) {
+    reader
+        .refusals
+        .push(Refusal::new(at, Why::TooManyVariables).with("limit", VARIABLE_LIMIT.to_string()));
+}
+
 fn read_environment(reader: &mut Reader<'_>, node: &Node, service: &mut Service) {
     let pairs = pairs(reader, "environment", node);
     if pairs.len() > VARIABLE_LIMIT {
-        reader.refusals.push(
-            Refusal::new(node.at, Why::TooManyVariables).with("limit", VARIABLE_LIMIT.to_string()),
-        );
+        too_many_variables(reader, node.at);
         return;
     }
     for pair in pairs {
@@ -503,9 +562,10 @@ fn read_environment(reader: &mut Reader<'_>, node: &Node, service: &mut Service)
             None => reader.variable(pair.at, &pair.name),
         };
         if let Some(value) = value {
-            service.environment.push(EnvironmentVariable {
+            service.variables.push(EnvironmentVariable {
                 name: pair.name,
                 value,
+                file: None,
                 line: pair.at.line,
             });
         }
@@ -524,7 +584,7 @@ fn read_labels(reader: &mut Reader<'_>, node: &Node, service: &mut Service) {
             reader.refuse_value(pair.at, Why::BadName, "labels", &pair.name);
             continue;
         }
-        if pair.name.starts_with("com.docker.compose.") {
+        if pair.name.starts_with("com.docker.compose") {
             reader.refuse_named(pair.at, Why::ReservedLabel, &pair.name);
             continue;
         }
@@ -537,37 +597,107 @@ fn read_labels(reader: &mut Reader<'_>, node: &Node, service: &mut Service) {
 }
 
 fn read_env_files(reader: &mut Reader<'_>, node: &Node, service: &mut Service) {
+    let explicit: Layer = service
+        .variables
+        .iter()
+        .map(|variable| (variable.name.clone(), variable.value.clone()))
+        .collect();
+    let mut above = Layer::new();
+    let mut found: BTreeMap<String, EnvironmentVariable> = BTreeMap::new();
     let items: Vec<&Node> = match &node.body {
         Body::List(items) => items.iter().map(|item| &**item).collect(),
         _ => vec![node],
     };
     for item in items {
-        let mut path = Some(item);
-        if matches!(item.body, Body::Map(_)) {
-            path = None;
-            for (key, name, value) in
-                reader.known_entries("env_file", item, &["path", "required"], &["format"])
-            {
-                if key == "path" {
-                    path = Some(value);
-                } else if reader.boolean(key, value) == Some(false) {
-                    reader
-                        .refusals
-                        .push(Refusal::new(name.at, Why::UnsupportedKey).with("key", key));
-                }
-            }
-            if path.is_none() {
-                reader.wrong_shape(item.at, "env_file", "path");
-            }
+        let Some((at, name, required)) = env_file(reader, item) else {
+            continue;
+        };
+        if let Some(first) = service.env_files.iter().find(|file| file.name == name) {
+            reader.refusals.push(
+                Refusal::new(at, Why::RepeatedKey)
+                    .with("key", &name)
+                    .with("first", first.line.to_string()),
+            );
+            continue;
         }
-        let Some(path) = path else { continue };
-        if let Some(name) = reader.stored_file("env_file", path) {
-            service.env_files.push(EnvFile {
-                name,
-                line: path.at.line,
-            });
+        let stored = reader.files.get(name.as_str()).copied();
+        if stored.is_none() && required {
+            reader.refuse_named(at, Why::MissingFile, &name);
+        }
+        service.env_files.push(EnvFile {
+            name,
+            missing: stored.is_none(),
+            line: at.line,
+        });
+        if let Some(file) = stored.filter(|_| !reader.refusals.stopped()) {
+            for entry in env_entries(reader, at, file, &explicit, &mut above) {
+                let variable = EnvironmentVariable {
+                    name: entry.name.clone(),
+                    value: entry.value,
+                    file: Some(file.name.to_owned()),
+                    line: at.line,
+                };
+                found.insert(entry.name, variable);
+            }
         }
     }
+    found.retain(|name, _| !explicit.contains_key(name));
+    service.variables.extend(found.into_values());
+    if service.variables.len() > VARIABLE_LIMIT {
+        too_many_variables(reader, node.at);
+    }
+}
+
+fn env_file(reader: &mut Reader<'_>, item: &Node) -> Option<(Place, String, bool)> {
+    let mut path = Some(item);
+    let mut required = true;
+    if matches!(item.body, Body::Map(_)) {
+        path = None;
+        for (key, _, value) in
+            reader.known_entries("env_file", item, &["path", "required"], &["format"])
+        {
+            if key == "path" {
+                path = Some(value);
+            } else {
+                required = reader.boolean(key, value).unwrap_or(true);
+            }
+        }
+        if path.is_none() {
+            reader.wrong_shape(item.at, "env_file", "path");
+        }
+    }
+    let path = path?;
+    let text = reader.text("env_file", path)?;
+    let name = reader.beside("env_file", path.at, &text)?;
+    Some((path.at, name, required))
+}
+
+fn env_entries(
+    reader: &mut Reader<'_>,
+    at: Place,
+    file: &StoredFile<'_>,
+    explicit: &Layer,
+    above: &mut Layer,
+) -> Vec<Entry> {
+    let Ok(text) = std::str::from_utf8(file.content) else {
+        reader.refuse_named(at, Why::NotText, file.name);
+        return Vec::new();
+    };
+    let mut refusals = Refusals::default();
+    let entries = Reading {
+        text,
+        secret: file.secret,
+        outer: &[&reader.variables, explicit],
+        above,
+        budget: &mut reader.budget,
+        refusals: &mut refusals,
+    }
+    .entries();
+    if file.secret {
+        refusals.without_text();
+    }
+    reader.refusals.absorb(file.name, refusals);
+    entries
 }
 
 fn read_ports(reader: &mut Reader<'_>, node: &Node, service: &mut Service) {
@@ -700,6 +830,13 @@ fn read_networks(
             return;
         }
     }
+    if let Some((at, _, _)) = wanted.get(NETWORK_LIMIT) {
+        reader
+            .refusals
+            .push(Refusal::new(*at, Why::TooManyNetworks).with("limit", NETWORK_LIMIT.to_string()));
+        return;
+    }
+    let mut left = ALIAS_LIMIT;
     if wanted.is_empty() {
         wanted.push((Place::START, "default".to_owned(), None));
     }
@@ -724,9 +861,18 @@ fn read_networks(
                     "link_local_ips",
                     "mac_address",
                     "priority",
+                    "use_service_name_alias",
                 ],
             ) {
                 for item in reader.items("aliases", list) {
+                    let Some(fewer) = left.checked_sub(1) else {
+                        reader.refusals.push(
+                            Refusal::new(item.at, Why::TooManyAliases)
+                                .with("limit", ALIAS_LIMIT.to_string()),
+                        );
+                        return;
+                    };
+                    left = fewer;
                     if let Some(alias) = reader.text("aliases", item)
                         && check_alias(reader, item.at, &alias)
                         && seen.insert(alias.clone())
@@ -820,9 +966,10 @@ fn read_dependencies(
     }
 }
 
-fn read_healthcheck(reader: &mut Reader<'_>, node: &Node) -> Healthcheck {
-    let mut check = Healthcheck::default();
-    for (key, _, value) in reader.known_entries(
+fn read_health(reader: &mut Reader<'_>, node: &Node) -> Option<Health> {
+    let mut health = Health::default();
+    let mut off = false;
+    let entries = reader.known_entries(
         "healthcheck",
         node,
         &[
@@ -835,47 +982,56 @@ fn read_healthcheck(reader: &mut Reader<'_>, node: &Node) -> Healthcheck {
             "disable",
         ],
         &[],
-    ) {
+    );
+    let tested = entries.iter().any(|(key, _, _)| *key == "test");
+    for (key, _, value) in entries {
         match key {
-            "test" => read_test(reader, value, &mut check),
+            "test" => health.test = read_test(reader, value).unwrap_or_default(),
             "retries" => {
-                check.retries = reader.checked(key, value, Why::BadNumber, positive);
+                health.retries = reader.checked(key, value, Why::BadNumber, positive);
             }
-            "disable" => check.disabled |= reader.boolean(key, value).unwrap_or(false),
+            "disable" => off = reader.boolean(key, value).unwrap_or(false),
             _ => {
-                let time = reader.checked(key, value, Why::BadDuration, scalar::duration_ms);
+                let time = reader.checked(key, value, Why::BadDuration, scalar::seconds);
                 match key {
-                    "interval" => check.interval_ms = time,
-                    "timeout" => check.timeout_ms = time,
-                    "start_period" => check.start_period_ms = time,
-                    _ => check.start_interval_ms = time,
+                    "interval" => health.interval = time,
+                    "timeout" => health.timeout = time,
+                    "start_period" => health.start_period = time,
+                    _ => health.start_interval = time,
                 }
             }
         }
     }
-    check
+    if off {
+        return Some(Health {
+            test: vec![Value::plain("NONE")],
+            ..Health::default()
+        });
+    }
+    if !tested && matches!(node.body, Body::Map(_)) {
+        reader.refuse_value(node.at, Why::BadHealthcheck, "test", "");
+    }
+    Some(health)
 }
 
-fn read_test(reader: &mut Reader<'_>, node: &Node, check: &mut Healthcheck) {
+fn read_test(reader: &mut Reader<'_>, node: &Node) -> Option<Vec<Value>> {
     let Body::List(items) = &node.body else {
-        if let Some(command) = reader.value("test", node) {
-            check.test = Some(vec![Value::plain("CMD-SHELL"), command]);
-        }
-        return;
+        let command = reader.value("test", node)?;
+        return Some(vec![Value::plain("CMD-SHELL"), command]);
     };
     let Some((first, rest)) = items.split_first() else {
         reader.refuse(node.at, Why::BadHealthcheck);
-        return;
+        return None;
     };
-    let Some(kind) = reader.text("test", first) else {
-        return;
-    };
+    let kind = reader.text("test", first)?;
     let mut test = vec![Value::plain(kind.as_str())];
     test.extend(rest.iter().filter_map(|item| reader.value("test", item)));
     match (kind.as_str(), rest.len()) {
-        ("NONE", 0) => check.disabled = true,
-        ("CMD", 1..) | ("CMD-SHELL", 1) => check.test = Some(test),
-        _ => reader.refuse_value(first.at, Why::BadHealthcheck, "test", &kind),
+        ("NONE", 0) | ("CMD", 1..) | ("CMD-SHELL", 1) => Some(test),
+        _ => {
+            reader.refuse_value(first.at, Why::BadHealthcheck, "test", &kind);
+            None
+        }
     }
 }
 
@@ -905,7 +1061,7 @@ fn read_deploy(reader: &mut Reader<'_>, node: &Node, service: &mut Service) {
                     }
                     _ => {
                         let found = reader.checked(key, value, Why::BadNumber, positive);
-                        limit(reader, value.at, key, &mut service.pids, found);
+                        limit(reader, value.at, key, &mut service.processes, found);
                     }
                 }
             }
@@ -934,6 +1090,16 @@ fn deploy_entries<'n>(
     out
 }
 
+fn drop_all(service: &mut Service) {
+    if service.cap_drop.iter().any(|name| name == "ALL") {
+        service.cap_drop = GIVEN
+            .iter()
+            .filter(|given| !service.capabilities.iter().any(|name| name == *given))
+            .map(|given| (*given).to_owned())
+            .collect();
+    }
+}
+
 fn read_capabilities(reader: &mut Reader<'_>, field: &'static str, node: &Node) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -955,39 +1121,57 @@ fn read_capabilities(reader: &mut Reader<'_>, field: &'static str, node: &Node) 
     out
 }
 
+fn ulimit(reader: &mut Reader<'_>, name: &str, node: &Node) -> Option<u64> {
+    let found = reader.checked("ulimits", node, Why::BadNumber, |text| match text {
+        "-1" => Some(UNLIMITED),
+        _ => text.parse().ok().filter(|number| *number <= UNLIMITED),
+    })?;
+    if name == "nofile" && found > OPEN_FILES_LIMIT {
+        reader.refusals.push(
+            Refusal::new(node.at, Why::TooManyOpenFiles)
+                .with("limit", OPEN_FILES_LIMIT.to_string()),
+        );
+        return None;
+    }
+    Some(found)
+}
+
 fn read_ulimits(reader: &mut Reader<'_>, node: &Node, service: &mut Service) {
-    let number = |text: &str| text.parse::<i64>().ok().filter(|number| *number >= -1);
     for (key, value) in reader.entries("ulimits", node) {
-        if key.name.is_empty()
-            || key.name.len() > 32
-            || !key.name.chars().all(|c| c.is_ascii_lowercase())
-        {
-            reader.refuse_value(key.at, Why::BadName, "ulimits", &key.name);
+        if !ULIMITS.contains(&&*key.name) {
+            reader
+                .refusals
+                .push(Refusal::new(key.at, Why::UnsupportedKey).with("key", &*key.name));
             continue;
         }
         let (mut soft, mut hard) = (None, None);
         if matches!(value.body, Body::Map(_)) {
-            for (side, _, value) in reader.known_entries("ulimits", value, &["soft", "hard"], &[]) {
-                let found = reader.checked("ulimits", value, Why::BadNumber, number);
+            let sides = reader.known_entries("ulimits", value, &["soft", "hard"], &[]);
+            if sides.len() < 2 {
+                reader.wrong_shape(value.at, "ulimits", "soft, hard");
+            }
+            for (side, _, value) in sides {
+                let found = ulimit(reader, &key.name, value);
                 if side == "soft" {
                     soft = found;
                 } else {
                     hard = found;
                 }
             }
-            if soft.is_none() || hard.is_none() {
-                reader.wrong_shape(value.at, "ulimits", "soft, hard");
-                continue;
-            }
         } else {
-            soft = reader.checked("ulimits", value, Why::BadNumber, number);
+            soft = ulimit(reader, &key.name, value);
             hard = soft;
         }
         let (Some(soft), Some(hard)) = (soft, hard) else {
             continue;
         };
-        if hard != -1 && (soft == -1 || soft > hard) {
-            reader.refuse_value(value.at, Why::BadNumber, "ulimits", &soft.to_string());
+        if soft > hard {
+            let shown = if soft == UNLIMITED {
+                "-1".to_owned()
+            } else {
+                soft.to_string()
+            };
+            reader.refuse_value(value.at, Why::BadNumber, "ulimits", &shown);
         }
         service.ulimits.push(Ulimit {
             name: key.name.to_string(),
@@ -1012,6 +1196,15 @@ fn check_targets(reader: &mut Reader<'_>, service: &Service) {
     }
 }
 
+fn overlap(one: Option<IpAddr>, other: Option<IpAddr>) -> bool {
+    let (Some(one), Some(other)) = (one, other) else {
+        return true;
+    };
+    let (one, other) = (one.to_canonical(), other.to_canonical());
+    one == other
+        || one.is_ipv4() == other.is_ipv4() && (one.is_unspecified() || other.is_unspecified())
+}
+
 pub(crate) fn check_together(reader: &mut Reader<'_>, services: &[Service]) {
     mounts::settle_files(reader, services);
     reader.unique_names(
@@ -1022,16 +1215,15 @@ pub(crate) fn check_together(reader: &mut Reader<'_>, services: &[Service]) {
         }),
     );
     let mut taken: HashMap<(u16, Protocol), Vec<&Port>> = HashMap::new();
-    let everywhere =
-        |address: &Option<IpAddr>| address.is_none_or(|address| address.is_unspecified());
     for port in services.iter().flat_map(|service| &service.ports) {
         let Some(published) = port.published else {
             continue;
         };
         let others = taken.entry((published, port.protocol)).or_default();
-        if let Some(first) = others.iter().find(|other| {
-            other.address == port.address || everywhere(&other.address) || everywhere(&port.address)
-        }) {
+        if let Some(first) = others
+            .iter()
+            .find(|other| overlap(other.address, port.address))
+        {
             reader.refusals.push(
                 Refusal::new(
                     Place {

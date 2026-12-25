@@ -91,7 +91,7 @@ pub(crate) fn cpu_millis(text: &str) -> Option<u32> {
         .filter(|millis| *millis > 0)
 }
 
-pub(crate) fn duration_ms(text: &str) -> Option<u64> {
+pub(crate) fn seconds(text: &str) -> Option<u32> {
     let mut rest = text;
     let mut total = 0u64;
     if rest.is_empty() {
@@ -107,7 +107,8 @@ pub(crate) fn duration_ms(text: &str) -> Option<u64> {
         rest = &rest[unit.len()..];
         total = total.checked_add(number.checked_mul(factor)?)?;
     }
-    i64::try_from(total).is_ok().then_some(total)
+    let whole = total.is_multiple_of(1000);
+    whole.then(|| u32::try_from(total / 1000).ok()).flatten()
 }
 
 pub(crate) fn engine_name(text: &str, capitals: bool) -> bool {
@@ -120,6 +121,14 @@ pub(crate) fn engine_name(text: &str, capitals: bool) -> bool {
             .chars()
             .all(|c| first(c) || matches!(c, '_' | '.' | '-'))
         && !text.contains("..")
+}
+
+pub(crate) fn key(text: &str) -> bool {
+    text.len() <= 63
+        && text.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
 pub(crate) fn variable_name(text: &str) -> bool {
@@ -218,11 +227,12 @@ mod tests {
         ] {
             assert_eq!(size(text), None, "{text}");
         }
-        assert_eq!(duration_ms("1m30s"), Some(90_000));
-        assert_eq!(duration_ms("250ms"), Some(250));
+        assert_eq!(seconds("1m30s"), Some(90));
+        assert_eq!(seconds("1h5m2000ms"), Some(3902));
         for text in [
             "",
             "10",
+            "500ms",
             "s",
             "-1s",
             "1.5s",
@@ -230,7 +240,7 @@ mod tests {
             "99999999999999999999h",
             "é",
         ] {
-            assert_eq!(duration_ms(text), None, "{text}");
+            assert_eq!(seconds(text), None, "{text}");
         }
         assert_eq!(cpu_millis("0.5"), Some(500));
         assert_eq!(cpu_millis("2.000"), Some(2000));

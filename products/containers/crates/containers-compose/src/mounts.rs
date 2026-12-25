@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use crate::MOUNT_LIMIT;
 use crate::reader::{Declared, Reader};
 use crate::refusal::{Place, Refusal, Why};
 use crate::scalar;
 use crate::stack::{Mount, Service, Source, Tmpfs};
-use crate::tree::{Body, Node};
+use crate::tree::{Body, Node, Style};
 
 const LONG_KEYS: &[&str] = &["type", "source", "target", "read_only", "tmpfs"];
 const LONG_UNSUPPORTED: &[&str] = &["bind", "volume", "consistency", "image", "cluster"];
@@ -17,6 +18,9 @@ pub(crate) fn volumes(
     service: &mut Service,
 ) {
     for item in reader.items("volumes", node) {
+        if !has_room(reader, item.at, service) {
+            return;
+        }
         let mount = if matches!(item.body, Body::Map(_)) {
             long(reader, declared, item, service)
         } else {
@@ -24,6 +28,16 @@ pub(crate) fn volumes(
         };
         service.mounts.extend(mount);
     }
+}
+
+fn has_room(reader: &mut Reader<'_>, at: Place, service: &Service) -> bool {
+    let fits = service.mounts.len() + service.tmpfs.len() < MOUNT_LIMIT;
+    if !fits {
+        reader
+            .refusals
+            .push(Refusal::new(at, Why::TooManyMounts).with("limit", MOUNT_LIMIT.to_string()));
+    }
+    fits
 }
 
 fn short(reader: &mut Reader<'_>, declared: &Declared, node: &Node) -> Option<Mount> {
@@ -91,13 +105,13 @@ fn long(
             reader.refuse_named(at, Why::UnsupportedKey, "source");
         }
         let target = container_path(reader, "volumes", target_at, &target)?;
-        let (mut size, mut mode) = (None, None);
+        let mut size = None;
         if let Some((_, options)) = memory {
             for (key, _, value) in reader.known_entries("tmpfs", options, &["size", "mode"], &[]) {
                 if key == "size" {
                     size = reader.measured("size", value, Why::BadSize, scalar::size);
                 } else {
-                    mode = reader.measured("mode", value, Why::BadNumber, file_mode);
+                    check_mode(reader, value);
                 }
             }
         }
@@ -107,7 +121,6 @@ fn long(
         service.tmpfs.push(Tmpfs {
             target,
             size,
-            mode,
             line: node.at.line,
         });
         return None;
@@ -180,21 +193,30 @@ fn beside_the_file(
     target: &str,
     read_only: bool,
 ) -> Option<Source> {
-    let stored = reader.files.contains(name.as_str());
+    let stored = reader.files.get(name.as_str()).copied();
     let last = target.rsplit('/').next().unwrap_or_default();
-    let looks_like_file = last == name && name.trim_start_matches('.').contains('.');
-    if !read_only && (stored || looks_like_file) {
+    if let Some(file) = stored {
+        if !read_only {
+            reader.refuse_named(at, Why::FileWritable, &name);
+            return None;
+        }
+        return Some(file.source(false));
+    }
+    let settings = |name: &str| name.len() > 2 && name.ends_with(".d");
+    if (settings(&name) && last == name) || (read_only && (settings(&name) || settings(last))) {
+        reader.refuse_named(at, Why::FolderBeside, &name);
+        return None;
+    }
+    if !read_only && last == name && name.trim_start_matches('.').contains('.') {
         reader.refuse_named(at, Why::FileWritable, &name);
+        return None;
+    }
+    if read_only && name.starts_with('.') {
+        reader.refuse_named(at, Why::MissingFile, &name);
         return None;
     }
     if !reader.check_name("volumes", at, &name) {
         return None;
-    }
-    if stored {
-        return Some(Source::File {
-            name,
-            secret: false,
-        });
     }
     if read_only {
         reader.unclear.push((at, name.clone()));
@@ -245,6 +267,9 @@ pub(crate) fn contents(
         (&declared.configs, "/")
     };
     for item in reader.items(field, node) {
+        if !has_room(reader, item.at, service) {
+            return;
+        }
         let mut name = None;
         let mut target = None;
         if matches!(item.body, Body::Map(_)) {
@@ -273,6 +298,7 @@ pub(crate) fn contents(
             );
             continue;
         };
+        let Some(source) = source else { continue };
         let (at, target) = target.unwrap_or((at, name));
         let target = if target.starts_with('/') {
             target
@@ -307,21 +333,21 @@ pub(crate) fn tmpfs(reader: &mut Reader<'_>, node: &Node, service: &mut Service)
         .filter_map(|item| Some((item.at, reader.text("tmpfs", item)?)))
         .collect();
     for (at, text) in single.into_iter().chain(listed) {
+        if !has_room(reader, at, service) {
+            return;
+        }
         let (path, options) = text.split_once(':').unwrap_or((&text, ""));
         let Some(target) = container_path(reader, "tmpfs", at, path) else {
             continue;
         };
-        let (mut size, mut mode) = (None, None);
+        let mut size = None;
         for option in options.split(',').filter(|_| !options.is_empty()) {
             let fits = match option.split_once('=') {
                 Some(("size", text)) => {
                     size = scalar::size(text);
                     size.is_some()
                 }
-                Some(("mode", text)) => {
-                    mode = file_mode(text);
-                    mode.is_some()
-                }
+                Some(("mode", text)) => is_usual_mode(text),
                 _ => false,
             };
             if !fits {
@@ -331,16 +357,27 @@ pub(crate) fn tmpfs(reader: &mut Reader<'_>, node: &Node, service: &mut Service)
         service.tmpfs.push(Tmpfs {
             target,
             size,
-            mode,
             line: at.line,
         });
     }
 }
 
-fn file_mode(text: &str) -> Option<u32> {
-    let digits = !text.is_empty() && text.len() <= 5 && text.bytes().all(|b| b.is_ascii_digit());
-    digits
-        .then(|| u32::from_str_radix(text, 8).ok())
-        .flatten()
-        .filter(|mode| *mode <= 0o7777)
+fn check_mode(reader: &mut Reader<'_>, node: &Node) {
+    if let Body::Scalar {
+        text,
+        style: Style::Plain,
+    } = &node.body
+        && text.starts_with(|c: char| matches!(c, '1'..='9'))
+    {
+        reader.refuse_value(node.at, Why::AmbiguousValue, "mode", text);
+        return;
+    }
+    reader.measured("mode", node, Why::VolumeOption, |text| {
+        is_usual_mode(text).then_some(())
+    });
+}
+
+fn is_usual_mode(text: &str) -> bool {
+    let digits = text.strip_prefix("0o").unwrap_or(text);
+    digits.trim_start_matches('0') == "1777"
 }

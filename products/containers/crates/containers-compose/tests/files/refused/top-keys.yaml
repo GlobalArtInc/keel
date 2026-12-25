@@ -1,4 +1,4 @@
-version: "3.8" # refused: version
+jobs: {} # refused: unsupported_key
 include: [other.yaml] # refused: include
 name: My.Shop # refused: bad_name
 servces: {} # refused: unknown_key

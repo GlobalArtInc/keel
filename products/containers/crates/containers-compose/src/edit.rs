@@ -1,5 +1,6 @@
-use std::rc::Rc;
+use std::collections::BTreeSet;
 
+use crate::TEXT_LIMIT;
 use crate::image::Image;
 use crate::refusal::{Place, Refusal, Refusals, Why};
 use crate::tree::{self, Body, Node};
@@ -12,26 +13,45 @@ pub fn replace_image(text: &str, line: usize, new: &str) -> Result<String, Refus
             .with("value", new));
     }
     let mut refusals = Refusals::default();
-    let Some(root) = tree::build(text, &mut refusals) else {
+    let mut budget = TEXT_LIMIT;
+    let Some(root) = tree::build(text, &mut refusals, &mut budget) else {
         return Err(refusals
             .finish()
             .into_iter()
             .next()
             .unwrap_or_else(|| Refusal::new(at, Why::NoImageHere)));
     };
-    let mut found = Vec::new();
-    collect(&root, line, &mut found);
-    found.sort_by_key(|node| node.span);
-    found.dedup_by_key(|node| node.span);
+    let uses = uses(&root);
+    let asked: Vec<(&str, &Node)> = uses
+        .iter()
+        .filter_map(|found| Some((found.service, found.image?)))
+        .filter(|(_, node)| node.at.line == line)
+        .collect();
     let nowhere = || Refusal::new(at, Why::NoImageHere);
-    let [node] = found[..] else {
+    let Some((service, node)) = asked.first().copied() else {
         return Err(nowhere());
     };
+    if asked.iter().any(|(_, other)| other.span != node.span) {
+        return Err(nowhere());
+    }
     let Body::Scalar { text: old, .. } = &node.body else {
         return Err(nowhere());
     };
     if old.contains('$') {
         return Err(Refusal::new(node.at, Why::ImageFromVariable).with("value", old));
+    }
+    let sharing: Vec<&str> = uses
+        .iter()
+        .filter(|found| found.span == node.span)
+        .map(|found| found.service)
+        .collect();
+    if sharing.len() > 1 {
+        let mut names: BTreeSet<&str> = sharing.into_iter().filter(|s| !s.is_empty()).collect();
+        if asked.len() == 1 && names.len() > 1 {
+            names.remove(service);
+        }
+        let names: Vec<&str> = names.into_iter().collect();
+        return Err(Refusal::new(node.at, Why::ImageShared).with("services", names.join(", ")));
     }
     let byte = |index: usize| {
         text.char_indices()
@@ -60,19 +80,74 @@ pub fn replace_image(text: &str, line: usize, new: &str) -> Result<String, Refus
     ))
 }
 
-fn collect<'n>(node: &'n Rc<Node>, line: usize, found: &mut Vec<&'n Rc<Node>>) {
+struct Use<'n> {
+    service: &'n str,
+    image: Option<&'n Node>,
+    span: (usize, usize),
+}
+
+fn uses(root: &Node) -> Vec<Use<'_>> {
+    let mut out = Vec::new();
+    let Body::Map(sections) = &root.body else {
+        return out;
+    };
+    for (key, section) in sections {
+        if key.name.starts_with("x-") {
+            continue;
+        }
+        let Body::Map(services) = &section.body else {
+            walk(section, "", false, &mut out);
+            continue;
+        };
+        for (name, node) in services {
+            let service = if &*key.name == "services" {
+                &*name.name
+            } else {
+                ""
+            };
+            out.push(Use {
+                service,
+                image: None,
+                span: name.span,
+            });
+            let Body::Map(entries) = &node.body else {
+                walk(node, service, false, &mut out);
+                continue;
+            };
+            for (key, value) in entries {
+                out.push(Use {
+                    service,
+                    image: None,
+                    span: key.span,
+                });
+                let image = !service.is_empty() && &*key.name == "image";
+                walk(value, service, image, &mut out);
+            }
+        }
+    }
+    out
+}
+
+fn walk<'n>(node: &'n Node, service: &'n str, image: bool, out: &mut Vec<Use<'n>>) {
     match &node.body {
-        Body::Scalar { .. } => {}
-        Body::List(items) => items.iter().for_each(|item| collect(item, line, found)),
+        Body::Scalar { .. } => out.push(Use {
+            service,
+            image: image.then_some(node),
+            span: node.span,
+        }),
+        Body::List(items) => {
+            for item in items {
+                walk(item, service, false, out);
+            }
+        }
         Body::Map(entries) => {
             for (key, value) in entries {
-                if &*key.name == "image"
-                    && value.at.line == line
-                    && matches!(value.body, Body::Scalar { .. })
-                {
-                    found.push(value);
-                }
-                collect(value, line, found);
+                out.push(Use {
+                    service,
+                    image: None,
+                    span: key.span,
+                });
+                walk(value, service, false, out);
             }
         }
     }

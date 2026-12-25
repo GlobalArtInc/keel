@@ -49,7 +49,7 @@ expression: refusals
     "column": 14,
     "key": "containers.compose.bad_substitution",
     "params": {
-      "near": "$"
+      "near": "${"
     }
   },
   {

@@ -1,16 +1,17 @@
 use std::fmt;
+use std::sync::Arc;
 
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Value {
-    text: String,
+    text: Arc<str>,
     secret: bool,
 }
 
 impl Value {
     #[must_use]
-    pub fn plain(text: impl Into<String>) -> Self {
+    pub fn plain(text: impl Into<Arc<str>>) -> Self {
         Self {
             text: text.into(),
             secret: false,
@@ -18,7 +19,7 @@ impl Value {
     }
 
     #[must_use]
-    pub fn secret(text: impl Into<String>) -> Self {
+    pub fn secret(text: impl Into<Arc<str>>) -> Self {
         Self {
             text: text.into(),
             secret: true,
@@ -37,7 +38,7 @@ impl Value {
 
     #[must_use]
     pub fn visible(&self) -> Option<&str> {
-        (!self.secret).then_some(self.text.as_str())
+        (!self.secret).then_some(&*self.text)
     }
 }
 

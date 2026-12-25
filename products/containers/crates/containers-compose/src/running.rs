@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::fmt;
 use std::net::IpAddr;
 
 use serde::Serialize;
@@ -42,10 +43,33 @@ pub struct RunningMount {
     pub read_only: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RunningVariable {
     pub name: String,
     pub value: Value,
+}
+
+impl fmt::Debug for RunningVariable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RunningVariable")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Comparison {
+    pub differences: Vec<Difference>,
+    pub files: Vec<RunningFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunningFile {
+    pub service: String,
+    pub wanted: Source,
+    pub source: String,
+    pub target: String,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -70,6 +94,7 @@ pub struct Difference {
 struct Found<'a> {
     service: &'a Service,
     out: &'a mut Vec<Difference>,
+    files: &'a mut Vec<RunningFile>,
 }
 
 impl Found<'_> {
@@ -104,8 +129,9 @@ impl Found<'_> {
 }
 
 #[must_use]
-pub fn against_running(stack: &Stack, running: &[Running]) -> Vec<Difference> {
+pub fn against_running(stack: &Stack, running: &[Running]) -> Comparison {
     let mut out = Vec::new();
+    let mut files = Vec::new();
     let project: Vec<&Running> = running
         .iter()
         .filter(|container| container.project == stack.name)
@@ -114,6 +140,7 @@ pub fn against_running(stack: &Stack, running: &[Running]) -> Vec<Difference> {
         let mut found = Found {
             service,
             out: &mut out,
+            files: &mut files,
         };
         let mut containers = project.iter().filter(|c| c.service == service.name);
         let Some(container) = containers.next() else {
@@ -156,7 +183,10 @@ pub fn against_running(stack: &Stack, running: &[Running]) -> Vec<Difference> {
         running: Some(shown(name)),
         line: 1,
     }));
-    out
+    Comparison {
+        differences: out,
+        files,
+    }
 }
 
 fn image(found: &mut Found<'_>, container: &Running) {
@@ -178,6 +208,13 @@ fn anywhere(address: Option<IpAddr>) -> Option<IpAddr> {
     address.filter(|address| !address.is_unspecified())
 }
 
+fn same_address(file: Option<IpAddr>, running: Option<IpAddr>) -> bool {
+    match (file, running) {
+        (Some(file), Some(running)) => file == running,
+        _ => anywhere(file) == anywhere(running),
+    }
+}
+
 fn ports(found: &mut Found<'_>, container: &Running) {
     let mut left: Vec<&RunningPort> = container.ports.iter().collect();
     let mut missing = Vec::new();
@@ -186,7 +223,7 @@ fn ports(found: &mut Found<'_>, container: &Running) {
         left.retain(|running| {
             !(running.target == port.target
                 && running.protocol == port.protocol
-                && anywhere(running.address) == anywhere(port.address)
+                && same_address(port.address, running.address)
                 && (port.published.is_none() || running.published == port.published))
         });
         if left.len() == before {
@@ -249,13 +286,29 @@ fn mounts(found: &mut Found<'_>, container: &Running) {
             Source::Folder { name } => (format!("./{name}"), false),
             Source::File { name, .. } => (
                 format!("./{name}"),
-                running.is_some_and(|m| m.kind == RunningMountKind::Bind),
+                running.is_some_and(|m| {
+                    m.kind == RunningMountKind::Bind
+                        && m.source
+                            .strip_suffix(name.as_str())
+                            .is_some_and(|folder| folder.ends_with('/'))
+                }),
             ),
             Source::Content { key, .. } => (
                 key.clone(),
                 running.is_some_and(|m| m.kind == RunningMountKind::Bind),
             ),
         };
+        if matches!(mount.source, Source::File { .. } | Source::Content { .. })
+            && let Some(running) = running.filter(|m| m.kind == RunningMountKind::Bind)
+        {
+            found.files.push(RunningFile {
+                service: service.name.clone(),
+                wanted: mount.source.clone(),
+                source: running.source.clone(),
+                target: mount.target.clone(),
+                line: mount.line,
+            });
+        }
         if same && running.is_some_and(|m| m.read_only == mount.read_only) {
             continue;
         }
@@ -307,7 +360,7 @@ fn variables(found: &mut Found<'_>, container: &Running) {
             line,
         });
     };
-    for variable in &service.environment {
+    for variable in &service.variables {
         let running = container.variables.iter().find(|v| v.name == variable.name);
         match running {
             None => add(DifferenceKind::OnlyInFile, &variable.name, variable.line),
@@ -321,7 +374,7 @@ fn variables(found: &mut Found<'_>, container: &Running) {
     let line = fields.iter().find_map(|field| service.lines.get(field));
     let line = line.copied().unwrap_or(service.line);
     for running in &container.variables {
-        if !service.environment.iter().any(|v| v.name == running.name) {
+        if !service.variables.iter().any(|v| v.name == running.name) {
             add(DifferenceKind::OnlyRunning, &running.name, line);
         }
     }

@@ -3,10 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::refusal::shown;
-use crate::stack::{Condition, NetworkMode, Port, Restart, Service, Source, Stack};
+use crate::stack::{Condition, NetworkMode, Port, Restart, Section, Service, Source, Stack};
 use crate::value::Value;
 
-const KEPT_IN_PLACE: &[&str] = &["depends_on", "platform"];
+const KEPT_IN_PLACE: &[&str] = &["depends_on", "platform", "env_file"];
+const FILE_CHANGED: &str = "file_content";
+const CONTENTS: &[&str] = &[FILE_CHANGED, "configs", "secrets"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -47,20 +49,33 @@ pub struct Reason {
 
 struct Fact {
     value: Value,
+    quiet: bool,
     line: usize,
 }
 
 type Facts = BTreeMap<(&'static str, String), Fact>;
+type Contents<'s> = BTreeMap<(Section, &'s str), &'s Value>;
+
+fn contents(stack: &Stack) -> Contents<'_> {
+    let contents = stack.contents.iter();
+    contents
+        .map(|content| ((content.section, content.key.as_str()), &content.value))
+        .collect()
+}
 
 #[must_use]
 pub fn changes(old: &Stack, new: &Stack) -> Vec<Change> {
     let mut out = Vec::new();
+    let (old_contents, new_contents) = (contents(old), contents(new));
     for service in &new.services {
         let before = old.services.iter().find(|other| other.name == service.name);
         let (action, reasons) = match before {
             None => (Action::Create, Vec::new()),
             Some(before) => {
-                let reasons = compare(&facts(before), &facts(service));
+                let reasons = compare(
+                    &facts(before, &old_contents),
+                    &facts(service, &new_contents),
+                );
                 let in_place = reasons
                     .iter()
                     .all(|reason| KEPT_IN_PLACE.contains(&reason.field));
@@ -132,13 +147,16 @@ fn compare(old: &Facts, new: &Facts) -> Vec<Reason> {
     keys.into_iter()
         .filter_map(|key| {
             let (was, now) = (old.get(key), new.get(key));
-            if was.map(|fact| &fact.value) == now.map(|fact| &fact.value) {
+            if was.map(|fact| fact.value.expose()) == now.map(|fact| fact.value.expose()) {
+                return None;
+            }
+            if CONTENTS.contains(&key.0) && (was.is_none() || now.is_none()) {
                 return None;
             }
             let hidden = [was, now]
                 .into_iter()
                 .flatten()
-                .any(|fact| fact.value.is_secret());
+                .any(|fact| fact.quiet || fact.value.is_secret());
             let show = |fact: Option<&Fact>| {
                 fact.filter(|_| !hidden)
                     .map(|fact| shown(fact.value.expose()))
@@ -171,8 +189,12 @@ impl Collector<'_> {
     }
 
     fn put(&mut self, field: &'static str, name: &str, value: Value, line: usize) {
+        self.fact(field, name, value, false, line);
+    }
+
+    fn fact(&mut self, field: &'static str, name: &str, value: Value, quiet: bool, line: usize) {
         self.facts
-            .insert((field, name.to_owned()), Fact { value, line });
+            .insert((field, name.to_owned()), Fact { value, quiet, line });
     }
 
     fn one(&mut self, field: &'static str, name: &str, value: Option<impl ToString>) {
@@ -223,24 +245,17 @@ pub(crate) fn port_address(port: &Port) -> String {
     }
 }
 
-fn source(source: &Source) -> Value {
-    Value::plain(match source {
+fn source(source: &Source) -> String {
+    match source {
         Source::Volume { name, .. } => format!("volume:{name}"),
         Source::File { name, .. } => format!("file:{name}"),
         Source::Folder { name } => format!("folder:{name}"),
         Source::ServerFolder { path } => format!("server_folder:{path}"),
-        Source::Content { value, .. } => {
-            let text = format!("content:{}", value.expose());
-            return if value.is_secret() {
-                Value::secret(text)
-            } else {
-                Value::plain(text)
-            };
-        }
-    })
+        Source::Content { section, key } => format!("{}:{key}", section.as_str()),
+    }
 }
 
-fn facts(service: &Service) -> Facts {
+fn facts(service: &Service, contents: &Contents<'_>) -> Facts {
     let mut c = Collector {
         service,
         facts: Facts::new(),
@@ -251,11 +266,12 @@ fn facts(service: &Service) -> Facts {
     c.put("image", "", Value::plain(image.given.as_str()), line);
     c.words("command", "", service.command.as_ref());
     c.words("entrypoint", "", service.entrypoint.as_ref());
-    for variable in &service.environment {
-        c.put(
+    for variable in &service.variables {
+        c.fact(
             "environment",
             &variable.name,
             variable.value.clone(),
+            variable.file.is_some(),
             variable.line,
         );
     }
@@ -282,18 +298,29 @@ fn facts(service: &Service) -> Facts {
         c.one("expose", &name, Some(true));
     }
     for mount in &service.mounts {
-        c.put("volumes", &mount.target, source(&mount.source), mount.line);
+        c.put(
+            "volumes",
+            &mount.target,
+            Value::plain(source(&mount.source)),
+            mount.line,
+        );
+        if let Source::File { name, sha256, .. } = &mount.source {
+            c.fact(FILE_CHANGED, name, sha256.clone(), true, mount.line);
+        }
+        if let Source::Content { section, key } = &mount.source
+            && let Some(value) = contents.get(&(*section, key.as_str()))
+        {
+            c.put(section.as_str(), key, Value::clone(value), mount.line);
+        }
         let mode = if mount.read_only { "ro" } else { "rw" };
         c.put("volume_mode", &mount.target, Value::plain(mode), mount.line);
     }
     for tmpfs in &service.tmpfs {
         let size = tmpfs.size.map(|size| format!("size={size}"));
-        let mode = tmpfs.mode.map(|mode| format!("mode={mode:o}"));
-        let options: Vec<String> = size.into_iter().chain(mode).collect();
         c.put(
             "tmpfs",
             &tmpfs.target,
-            Value::plain(options.join(",")),
+            Value::plain(size.unwrap_or_default()),
             tmpfs.line,
         );
     }
@@ -326,25 +353,20 @@ fn facts(service: &Service) -> Facts {
     let restart = match service.restart {
         Restart::No => "no".to_owned(),
         Restart::Always => "always".to_owned(),
-        Restart::UnlessStopped => "unless-stopped".to_owned(),
-        Restart::OnFailure { attempts: None } => "on-failure".to_owned(),
-        Restart::OnFailure {
-            attempts: Some(attempts),
-        } => format!("on-failure:{attempts}"),
+        Restart::OnFailure => "on-failure".to_owned(),
     };
     c.one("restart", "", Some(restart));
-    if let Some(check) = &service.healthcheck {
-        c.one("healthcheck", "disable", check.disabled.then_some(true));
-        c.words("healthcheck", "test", check.test.as_ref());
-        c.one("healthcheck", "interval", check.interval_ms);
-        c.one("healthcheck", "timeout", check.timeout_ms);
-        c.one("healthcheck", "start_period", check.start_period_ms);
-        c.one("healthcheck", "start_interval", check.start_interval_ms);
-        c.one("healthcheck", "retries", check.retries);
+    if let Some(health) = &service.health {
+        c.words("healthcheck", "test", Some(&health.test));
+        c.one("healthcheck", "interval", health.interval);
+        c.one("healthcheck", "timeout", health.timeout);
+        c.one("healthcheck", "start_period", health.start_period);
+        c.one("healthcheck", "start_interval", health.start_interval);
+        c.one("healthcheck", "retries", health.retries);
     }
     c.one("mem_limit", "", service.memory);
     c.one("cpus", "", service.cpu_millis);
-    c.one("pids_limit", "", service.pids);
+    c.one("pids_limit", "", service.processes);
     c.one("shm_size", "", service.shm_size);
     c.one("user", "", service.user.as_ref());
     c.one("working_dir", "", service.working_dir.as_ref());
@@ -352,11 +374,11 @@ fn facts(service: &Service) -> Facts {
     c.one("platform", "", service.platform.as_ref());
     c.one("init", "", Some(service.init));
     c.one("read_only", "", Some(service.read_only));
-    c.one("stop_grace_period", "", service.stop_grace_ms);
+    c.one("stop_grace_period", "", service.stop_grace_period);
     for label in &service.labels {
         c.put("labels", &label.name, label.value.clone(), label.line);
     }
-    for name in &service.cap_add {
+    for name in &service.capabilities {
         c.one("cap_add", name, Some(true));
     }
     for name in &service.cap_drop {

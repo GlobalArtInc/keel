@@ -29,6 +29,9 @@ services:
     cap_add: ["SYS ADMIN"] # refused: bad_name
     ulimits:
       nofile: { soft: 10, hard: 5 } # refused: bad_number
+      rtprio: 5 # refused: unsupported_key
+      core: -2 # refused: bad_number
+      stack: { soft: -1, hard: 5 } # refused: bad_number
     healthcheck:
       test: [RUN, "true"] # refused: bad_healthcheck
       interval: 1.5s # refused: bad_duration
@@ -37,6 +40,10 @@ services:
       com.docker.compose.project: other # refused: reserved_label
     deploy:
       resources: { limits: { memory: 5m, cpus: 1 } }
+  untested:
+    image: app
+    healthcheck:
+      interval: 5s # refused: bad_healthcheck
   twice:
     image: app
     cpus: 1
@@ -44,3 +51,7 @@ services:
     environment:
       - A=1
       - A=2 # refused: repeated_key
+  silent:
+    image: app
+    entrypoint: [] # refused: empty_command
+    command: "" # refused: empty_command

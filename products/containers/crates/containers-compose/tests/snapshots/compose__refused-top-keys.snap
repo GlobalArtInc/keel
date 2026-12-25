@@ -6,8 +6,10 @@ expression: refusals
   {
     "line": 1,
     "column": 1,
-    "key": "containers.compose.version",
-    "params": {}
+    "key": "containers.compose.unsupported_key",
+    "params": {
+      "key": "jobs"
+    }
   },
   {
     "line": 2,

@@ -81,17 +81,17 @@ fn finish(word: &mut Word, words: &mut Vec<Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::substitute::{Variables, substitute};
+    use crate::substitute::{Layer, substitute};
 
     fn run(text: &str) -> Result<Vec<String>, WordFault> {
-        let variables = Variables::from([
-            ("WORD", ("w", false)),
-            ("SPACED", ("a b", false)),
-            ("QUOTE", ("it's", true)),
-            ("EMPTY", ("", false)),
+        let layer = Layer::from([
+            ("WORD".into(), Value::plain("w")),
+            ("SPACED".into(), Value::plain("a b")),
+            ("QUOTE".into(), Value::secret("it's")),
+            ("EMPTY".into(), Value::plain("")),
         ]);
         let mut budget = 4096;
-        let Ok(resolved) = substitute(text, &variables, &mut budget) else {
+        let Ok(resolved) = substitute(text, &[&layer], &mut budget) else {
             panic!("{text} does not resolve");
         };
         split(&resolved).map(|words| {

@@ -26,13 +26,14 @@ expression: stack
       },
       "command": null,
       "entrypoint": null,
-      "environment": [
+      "variables": [
         {
           "name": "WORDPRESS_DB_HOST",
           "value": {
             "value": "db",
             "secret": false
           },
+          "file": null,
           "line": 8
         },
         {
@@ -41,6 +42,7 @@ expression: stack
             "value": "wordpress",
             "secret": false
           },
+          "file": null,
           "line": 9
         },
         {
@@ -49,6 +51,7 @@ expression: stack
             "value": null,
             "secret": true
           },
+          "file": null,
           "line": 10
         },
         {
@@ -57,6 +60,7 @@ expression: stack
             "value": "wordpress",
             "secret": false
           },
+          "file": null,
           "line": 11
         }
       ],
@@ -102,10 +106,10 @@ expression: stack
         }
       ],
       "restart": "always",
-      "healthcheck": null,
+      "health": null,
       "memory": null,
       "cpu_millis": null,
-      "pids": null,
+      "processes": null,
       "shm_size": null,
       "user": null,
       "working_dir": null,
@@ -113,9 +117,9 @@ expression: stack
       "platform": null,
       "init": false,
       "read_only": false,
-      "stop_grace_ms": null,
+      "stop_grace_period": null,
       "labels": [],
-      "cap_add": [],
+      "capabilities": [],
       "cap_drop": [],
       "no_new_privileges": false,
       "ulimits": []
@@ -137,7 +141,7 @@ expression: stack
       },
       "command": null,
       "entrypoint": null,
-      "environment": [],
+      "variables": [],
       "env_files": [],
       "ports": [],
       "expose": [],
@@ -166,10 +170,10 @@ expression: stack
       ],
       "depends_on": [],
       "restart": "no",
-      "healthcheck": null,
+      "health": null,
       "memory": null,
       "cpu_millis": null,
-      "pids": null,
+      "processes": null,
       "shm_size": null,
       "user": null,
       "working_dir": null,
@@ -177,9 +181,9 @@ expression: stack
       "platform": null,
       "init": false,
       "read_only": false,
-      "stop_grace_ms": null,
+      "stop_grace_period": null,
       "labels": [],
-      "cap_add": [],
+      "capabilities": [],
       "cap_drop": [],
       "no_new_privileges": false,
       "ulimits": []
@@ -214,13 +218,14 @@ expression: stack
         }
       ],
       "entrypoint": null,
-      "environment": [
+      "variables": [
         {
           "name": "MARIADB_DATABASE",
           "value": {
             "value": "wordpress",
             "secret": false
           },
+          "file": null,
           "line": 26
         },
         {
@@ -229,6 +234,7 @@ expression: stack
             "value": "wordpress",
             "secret": false
           },
+          "file": null,
           "line": 27
         },
         {
@@ -237,6 +243,7 @@ expression: stack
             "value": null,
             "secret": true
           },
+          "file": null,
           "line": 28
         },
         {
@@ -245,6 +252,7 @@ expression: stack
             "value": "1",
             "secret": false
           },
+          "file": null,
           "line": 29
         }
       ],
@@ -277,8 +285,7 @@ expression: stack
       ],
       "depends_on": [],
       "restart": "always",
-      "healthcheck": {
-        "disabled": false,
+      "health": {
         "test": [
           {
             "value": "CMD",
@@ -297,15 +304,15 @@ expression: stack
             "secret": false
           }
         ],
-        "interval_ms": 10000,
-        "timeout_ms": 5000,
-        "start_period_ms": 90000,
-        "start_interval_ms": null,
+        "interval": 10,
+        "timeout": 5,
+        "start_period": 90,
+        "start_interval": null,
         "retries": 5
       },
       "memory": null,
       "cpu_millis": null,
-      "pids": null,
+      "processes": null,
       "shm_size": null,
       "user": null,
       "working_dir": null,
@@ -313,9 +320,9 @@ expression: stack
       "platform": null,
       "init": false,
       "read_only": false,
-      "stop_grace_ms": null,
+      "stop_grace_period": null,
       "labels": [],
-      "cap_add": [],
+      "capabilities": [],
       "cap_drop": [],
       "no_new_privileges": false,
       "ulimits": []
@@ -341,5 +348,7 @@ expression: stack
       "external": false,
       "line": 1
     }
-  ]
+  ],
+  "contents": [],
+  "notes": []
 }

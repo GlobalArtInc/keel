@@ -12,6 +12,44 @@ pub struct Stack {
     pub order: Vec<String>,
     pub volumes: Vec<Volume>,
     pub networks: Vec<Network>,
+    pub contents: Vec<Content>,
+    pub notes: Vec<Note>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Section {
+    Configs,
+    Secrets,
+}
+
+impl Section {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Configs => "configs",
+            Self::Secrets => "secrets",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Content {
+    pub section: Section,
+    pub key: String,
+    pub value: Value,
+    pub line: usize,
+}
+
+pub(crate) const VERSION_IGNORED: &str = "containers.compose.version_ignored";
+pub(crate) const ATTEMPTS_IGNORED: &str = "containers.compose.restart_attempts_ignored";
+pub const NOTE_KEYS: &[&str] = &[VERSION_IGNORED, ATTEMPTS_IGNORED];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Note {
+    pub key: &'static str,
+    pub line: usize,
+    pub column: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -39,7 +77,7 @@ pub struct Service {
     pub image: Image,
     pub command: Option<Vec<Value>>,
     pub entrypoint: Option<Vec<Value>>,
-    pub environment: Vec<EnvironmentVariable>,
+    pub variables: Vec<EnvironmentVariable>,
     pub env_files: Vec<EnvFile>,
     pub ports: Vec<Port>,
     pub expose: Vec<Exposed>,
@@ -49,10 +87,10 @@ pub struct Service {
     pub networks: Vec<Attachment>,
     pub depends_on: Vec<Dependency>,
     pub restart: Restart,
-    pub healthcheck: Option<Healthcheck>,
+    pub health: Option<Health>,
     pub memory: Option<u64>,
     pub cpu_millis: Option<u32>,
-    pub pids: Option<u32>,
+    pub processes: Option<u32>,
     pub shm_size: Option<u64>,
     pub user: Option<String>,
     pub working_dir: Option<String>,
@@ -60,9 +98,9 @@ pub struct Service {
     pub platform: Option<String>,
     pub init: bool,
     pub read_only: bool,
-    pub stop_grace_ms: Option<u64>,
+    pub stop_grace_period: Option<u32>,
     pub labels: Vec<Label>,
-    pub cap_add: Vec<String>,
+    pub capabilities: Vec<String>,
     pub cap_drop: Vec<String>,
     pub no_new_privileges: bool,
     pub ulimits: Vec<Ulimit>,
@@ -72,12 +110,14 @@ pub struct Service {
 pub struct EnvironmentVariable {
     pub name: String,
     pub value: Value,
+    pub file: Option<String>,
     pub line: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EnvFile {
     pub name: String,
+    pub missing: bool,
     pub line: usize,
 }
 
@@ -123,11 +163,25 @@ pub struct Exposed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
-    Volume { key: String, name: String },
-    File { name: String, secret: bool },
-    Content { key: String, value: Value },
-    Folder { name: String },
-    ServerFolder { path: String },
+    Volume {
+        key: String,
+        name: String,
+    },
+    File {
+        name: String,
+        secret: bool,
+        sha256: Value,
+    },
+    Content {
+        section: Section,
+        key: String,
+    },
+    Folder {
+        name: String,
+    },
+    ServerFolder {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -142,7 +196,6 @@ pub struct Mount {
 pub struct Tmpfs {
     pub target: String,
     pub size: Option<u64>,
-    pub mode: Option<u32>,
     pub line: usize,
 }
 
@@ -176,28 +229,26 @@ pub struct Dependency {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum Restart {
     No,
     Always,
-    UnlessStopped,
-    OnFailure { attempts: Option<u32> },
+    OnFailure,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
-pub struct Healthcheck {
-    pub disabled: bool,
-    pub test: Option<Vec<Value>>,
-    pub interval_ms: Option<u64>,
-    pub timeout_ms: Option<u64>,
-    pub start_period_ms: Option<u64>,
-    pub start_interval_ms: Option<u64>,
+pub struct Health {
+    pub test: Vec<Value>,
+    pub interval: Option<u32>,
+    pub timeout: Option<u32>,
+    pub start_period: Option<u32>,
+    pub start_interval: Option<u32>,
     pub retries: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Ulimit {
     pub name: String,
-    pub soft: i64,
-    pub hard: i64,
+    pub soft: u64,
+    pub hard: u64,
 }

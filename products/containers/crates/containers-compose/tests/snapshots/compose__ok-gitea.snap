@@ -8,16 +8,16 @@ expression: stack
     {
       "name": "server",
       "container": "gitea",
-      "line": 5,
+      "line": 6,
       "lines": {
-        "container_name": 7,
-        "depends_on": 23,
-        "environment": 8,
-        "image": 6,
-        "networks": 15,
-        "ports": 20,
-        "restart": 14,
-        "volumes": 17
+        "container_name": 8,
+        "depends_on": 24,
+        "environment": 9,
+        "image": 7,
+        "networks": 16,
+        "ports": 21,
+        "restart": 15,
+        "volumes": 18
       },
       "image": {
         "given": "docker.gitea.com/gitea:1.25.2",
@@ -28,14 +28,15 @@ expression: stack
       },
       "command": null,
       "entrypoint": null,
-      "environment": [
+      "variables": [
         {
           "name": "USER_UID",
           "value": {
             "value": "1000",
             "secret": false
           },
-          "line": 9
+          "file": null,
+          "line": 10
         },
         {
           "name": "USER_GID",
@@ -43,7 +44,8 @@ expression: stack
             "value": "1000",
             "secret": false
           },
-          "line": 10
+          "file": null,
+          "line": 11
         },
         {
           "name": "GITEA__database__DB_TYPE",
@@ -51,7 +53,8 @@ expression: stack
             "value": "postgres",
             "secret": false
           },
-          "line": 11
+          "file": null,
+          "line": 12
         },
         {
           "name": "GITEA__database__HOST",
@@ -59,7 +62,8 @@ expression: stack
             "value": "db:5432",
             "secret": false
           },
-          "line": 12
+          "file": null,
+          "line": 13
         },
         {
           "name": "GITEA__database__PASSWD",
@@ -67,7 +71,8 @@ expression: stack
             "value": null,
             "secret": true
           },
-          "line": 13
+          "file": null,
+          "line": 14
         }
       ],
       "env_files": [],
@@ -77,14 +82,14 @@ expression: stack
           "published": 3000,
           "target": 3000,
           "protocol": "tcp",
-          "line": 21
+          "line": 22
         },
         {
           "address": null,
           "published": 222,
           "target": 22,
           "protocol": "tcp",
-          "line": 22
+          "line": 23
         }
       ],
       "expose": [],
@@ -97,7 +102,7 @@ expression: stack
           },
           "target": "/data",
           "read_only": false,
-          "line": 18
+          "line": 19
         },
         {
           "source": {
@@ -107,7 +112,7 @@ expression: stack
           },
           "target": "/etc/localtime",
           "read_only": true,
-          "line": 19
+          "line": 20
         }
       ],
       "tmpfs": [],
@@ -125,14 +130,14 @@ expression: stack
         {
           "service": "db",
           "condition": "service_started",
-          "line": 24
+          "line": 25
         }
       ],
       "restart": "always",
-      "healthcheck": null,
+      "health": null,
       "memory": null,
       "cpu_millis": null,
-      "pids": null,
+      "processes": null,
       "shm_size": null,
       "user": null,
       "working_dir": null,
@@ -140,9 +145,9 @@ expression: stack
       "platform": null,
       "init": false,
       "read_only": false,
-      "stop_grace_ms": null,
+      "stop_grace_period": null,
       "labels": [],
-      "cap_add": [],
+      "capabilities": [],
       "cap_drop": [],
       "no_new_privileges": false,
       "ulimits": []
@@ -150,13 +155,13 @@ expression: stack
     {
       "name": "db",
       "container": "wiki-db",
-      "line": 25,
+      "line": 26,
       "lines": {
-        "environment": 28,
-        "image": 26,
-        "networks": 31,
-        "restart": 27,
-        "volumes": 33
+        "environment": 29,
+        "image": 27,
+        "networks": 32,
+        "restart": 28,
+        "volumes": 34
       },
       "image": {
         "given": "docker.io/library/postgres:14",
@@ -167,14 +172,15 @@ expression: stack
       },
       "command": null,
       "entrypoint": null,
-      "environment": [
+      "variables": [
         {
           "name": "POSTGRES_USER",
           "value": {
             "value": "gitea",
             "secret": false
           },
-          "line": 29
+          "file": null,
+          "line": 30
         },
         {
           "name": "DB_PASSWORD",
@@ -182,7 +188,8 @@ expression: stack
             "value": null,
             "secret": true
           },
-          "line": 30
+          "file": null,
+          "line": 31
         }
       ],
       "env_files": [],
@@ -197,7 +204,7 @@ expression: stack
           },
           "target": "/var/lib/postgresql/data",
           "read_only": false,
-          "line": 34
+          "line": 35
         }
       ],
       "tmpfs": [],
@@ -213,10 +220,10 @@ expression: stack
       ],
       "depends_on": [],
       "restart": "always",
-      "healthcheck": null,
+      "health": null,
       "memory": null,
       "cpu_millis": null,
-      "pids": null,
+      "processes": null,
       "shm_size": null,
       "user": null,
       "working_dir": null,
@@ -224,9 +231,9 @@ expression: stack
       "platform": null,
       "init": false,
       "read_only": false,
-      "stop_grace_ms": null,
+      "stop_grace_period": null,
       "labels": [],
-      "cap_add": [],
+      "capabilities": [],
       "cap_drop": [],
       "no_new_privileges": false,
       "ulimits": []
@@ -242,7 +249,15 @@ expression: stack
       "key": "gitea",
       "name": "wiki_gitea",
       "external": false,
-      "line": 2
+      "line": 3
+    }
+  ],
+  "contents": [],
+  "notes": [
+    {
+      "key": "containers.compose.version_ignored",
+      "line": 1,
+      "column": 1
     }
   ]
 }

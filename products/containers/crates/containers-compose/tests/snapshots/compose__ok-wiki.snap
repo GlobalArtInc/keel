@@ -26,13 +26,14 @@ expression: stack
       },
       "command": null,
       "entrypoint": null,
-      "environment": [
+      "variables": [
         {
           "name": "DB_TYPE",
           "value": {
             "value": "postgres",
             "secret": false
           },
+          "file": null,
           "line": 9
         },
         {
@@ -41,6 +42,7 @@ expression: stack
             "value": "db",
             "secret": false
           },
+          "file": null,
           "line": 10
         },
         {
@@ -49,6 +51,7 @@ expression: stack
             "value": "wiki",
             "secret": false
           },
+          "file": null,
           "line": 11
         },
         {
@@ -57,6 +60,7 @@ expression: stack
             "value": null,
             "secret": true
           },
+          "file": null,
           "line": 12
         }
       ],
@@ -90,11 +94,11 @@ expression: stack
           "line": 13
         }
       ],
-      "restart": "unless_stopped",
-      "healthcheck": null,
+      "restart": "always",
+      "health": null,
       "memory": 536870912,
       "cpu_millis": null,
-      "pids": null,
+      "processes": null,
       "shm_size": null,
       "user": null,
       "working_dir": null,
@@ -102,9 +106,9 @@ expression: stack
       "platform": null,
       "init": false,
       "read_only": false,
-      "stop_grace_ms": null,
+      "stop_grace_period": null,
       "labels": [],
-      "cap_add": [],
+      "capabilities": [],
       "cap_drop": [],
       "no_new_privileges": false,
       "ulimits": []
@@ -129,13 +133,14 @@ expression: stack
       },
       "command": null,
       "entrypoint": null,
-      "environment": [
+      "variables": [
         {
           "name": "POSTGRES_USER",
           "value": {
             "value": "wiki",
             "secret": false
           },
+          "file": null,
           "line": 19
         },
         {
@@ -144,6 +149,7 @@ expression: stack
             "value": null,
             "secret": true
           },
+          "file": null,
           "line": 20
         }
       ],
@@ -175,11 +181,11 @@ expression: stack
         }
       ],
       "depends_on": [],
-      "restart": "unless_stopped",
-      "healthcheck": null,
+      "restart": "always",
+      "health": null,
       "memory": 536870912,
       "cpu_millis": null,
-      "pids": null,
+      "processes": null,
       "shm_size": null,
       "user": null,
       "working_dir": null,
@@ -187,9 +193,9 @@ expression: stack
       "platform": null,
       "init": false,
       "read_only": false,
-      "stop_grace_ms": null,
+      "stop_grace_period": null,
       "labels": [],
-      "cap_add": [],
+      "capabilities": [],
       "cap_drop": [],
       "no_new_privileges": false,
       "ulimits": []
@@ -214,5 +220,7 @@ expression: stack
       "external": false,
       "line": 1
     }
-  ]
+  ],
+  "contents": [],
+  "notes": []
 }

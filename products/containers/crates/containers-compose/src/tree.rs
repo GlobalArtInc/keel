@@ -4,7 +4,7 @@ use std::rc::Rc;
 use saphyr_parser::{Event, Marker, Parser, ScalarStyle, Tag};
 
 use crate::refusal::{Place, Refusal, Refusals, Why};
-use crate::{DEPTH_LIMIT, EXPANSION_LIMIT, FILE_LIMIT};
+use crate::{DEPTH_LIMIT, EXPANSION_LIMIT, FILE_LIMIT, TEXT_LIMIT};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Style {
@@ -24,6 +24,7 @@ pub(crate) enum Body {
 pub(crate) struct Key {
     pub name: Rc<str>,
     pub at: Place,
+    pub span: (usize, usize),
     merge: bool,
 }
 
@@ -32,7 +33,9 @@ pub(crate) struct Node {
     pub at: Place,
     pub body: Body,
     pub span: (usize, usize),
+    pub aliased: bool,
     size: usize,
+    bytes: usize,
     height: usize,
 }
 
@@ -40,32 +43,39 @@ impl Node {
     fn scalar(at: Place, span: (usize, usize), text: Rc<str>, style: Style) -> Self {
         Self {
             at,
+            bytes: text.len(),
             body: Body::Scalar { text, style },
             span,
+            aliased: false,
             size: 1,
             height: 0,
         }
     }
 
     fn list(at: Place, items: Vec<Rc<Node>>) -> Self {
-        let (size, height) = measure(items.iter());
+        let (size, bytes, height) = measure(items.iter());
         Self {
             at,
             body: Body::List(items),
             span: (0, 0),
+            aliased: false,
             size,
+            bytes,
             height,
         }
     }
 
     fn map(at: Place, entries: Vec<(Key, Rc<Node>)>) -> Self {
-        let (size, height) = measure(entries.iter().map(|(_, node)| node));
+        let (size, bytes, height) = measure(entries.iter().map(|(_, node)| node));
+        let names: usize = entries.iter().map(|(key, _)| key.name.len()).sum();
         Self {
             at,
             size: size.saturating_add(entries.len()),
+            bytes: bytes.saturating_add(names),
             height,
             body: Body::Map(entries),
             span: (0, 0),
+            aliased: false,
         }
     }
 
@@ -80,10 +90,11 @@ impl Node {
     }
 }
 
-fn measure<'n>(children: impl Iterator<Item = &'n Rc<Node>>) -> (usize, usize) {
-    children.fold((1, 1), |(size, height), child| {
+fn measure<'n>(children: impl Iterator<Item = &'n Rc<Node>>) -> (usize, usize, usize) {
+    children.fold((1, 0, 1), |(size, bytes, height), child| {
         (
             size.saturating_add(child.size),
+            bytes.saturating_add(child.bytes),
             height.max(child.height + 1),
         )
     })
@@ -109,6 +120,7 @@ struct Builder<'r> {
     anchors: HashMap<usize, Rc<Node>>,
     root: Option<Rc<Node>>,
     expanded: usize,
+    budget: &'r mut usize,
     refusals: &'r mut Refusals,
 }
 
@@ -119,7 +131,7 @@ fn place(marker: Marker) -> Place {
     }
 }
 
-pub(crate) fn build(text: &str, refusals: &mut Refusals) -> Option<Rc<Node>> {
+pub(crate) fn build(text: &str, refusals: &mut Refusals, budget: &mut usize) -> Option<Rc<Node>> {
     if text.len() > FILE_LIMIT {
         refusals
             .push(Refusal::new(Place::START, Why::TooLarge).with("limit", FILE_LIMIT.to_string()));
@@ -134,6 +146,7 @@ pub(crate) fn build(text: &str, refusals: &mut Refusals) -> Option<Rc<Node>> {
         anchors: HashMap::new(),
         root: None,
         expanded: 0,
+        budget,
         refusals,
     };
     let mut documents = 0;
@@ -198,7 +211,7 @@ pub(crate) fn build(text: &str, refusals: &mut Refusals) -> Option<Rc<Node>> {
     builder.root
 }
 
-fn forbidden_character(text: &str) -> Option<Place> {
+pub(crate) fn forbidden_character(text: &str) -> Option<Place> {
     let mut at = Place::START;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -308,7 +321,19 @@ impl Builder<'_> {
         if self.frames.len() + node.height > DEPTH_LIMIT {
             return self.too_deep(at);
         }
-        self.attach(node);
+        let Some(left) = self.budget.checked_sub(node.bytes) else {
+            self.refusals
+                .push(Refusal::new(at, Why::TooMuchText).with("limit", TEXT_LIMIT.to_string()));
+            return None;
+        };
+        *self.budget = left;
+        self.attach(match &node.body {
+            Body::Scalar { text, style } => Rc::new(Node {
+                aliased: true,
+                ..Node::scalar(at, node.span, Rc::clone(text), *style)
+            }),
+            _ => node,
+        });
         Some(())
     }
 
@@ -387,6 +412,7 @@ fn take_key(
     Some(Key {
         name: Rc::clone(text),
         at: node.at,
+        span: node.span,
         merge: *style == Style::Plain && &**text == "<<",
     })
 }

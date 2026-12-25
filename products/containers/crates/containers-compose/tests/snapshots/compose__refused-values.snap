@@ -218,7 +218,33 @@ expression: refusals
     }
   },
   {
+    "line": 32,
+    "column": 7,
+    "key": "containers.compose.unsupported_key",
+    "params": {
+      "key": "rtprio"
+    }
+  },
+  {
     "line": 33,
+    "column": 13,
+    "key": "containers.compose.bad_number",
+    "params": {
+      "field": "ulimits",
+      "value": "-2"
+    }
+  },
+  {
+    "line": 34,
+    "column": 14,
+    "key": "containers.compose.bad_number",
+    "params": {
+      "field": "ulimits",
+      "value": "-1"
+    }
+  },
+  {
+    "line": 36,
     "column": 14,
     "key": "containers.compose.bad_healthcheck",
     "params": {
@@ -227,7 +253,7 @@ expression: refusals
     }
   },
   {
-    "line": 34,
+    "line": 37,
     "column": 17,
     "key": "containers.compose.bad_duration",
     "params": {
@@ -236,7 +262,7 @@ expression: refusals
     }
   },
   {
-    "line": 35,
+    "line": 38,
     "column": 16,
     "key": "containers.compose.bad_number",
     "params": {
@@ -245,7 +271,7 @@ expression: refusals
     }
   },
   {
-    "line": 37,
+    "line": 40,
     "column": 7,
     "key": "containers.compose.reserved_label",
     "params": {
@@ -253,7 +279,16 @@ expression: refusals
     }
   },
   {
-    "line": 43,
+    "line": 46,
+    "column": 7,
+    "key": "containers.compose.bad_healthcheck",
+    "params": {
+      "field": "test",
+      "value": ""
+    }
+  },
+  {
+    "line": 50,
     "column": 44,
     "key": "containers.compose.given_twice",
     "params": {
@@ -261,12 +296,28 @@ expression: refusals
     }
   },
   {
-    "line": 46,
+    "line": 53,
     "column": 9,
     "key": "containers.compose.repeated_key",
     "params": {
-      "first": "45",
+      "first": "52",
       "key": "A"
+    }
+  },
+  {
+    "line": 56,
+    "column": 17,
+    "key": "containers.compose.empty_command",
+    "params": {
+      "field": "entrypoint"
+    }
+  },
+  {
+    "line": 57,
+    "column": 14,
+    "key": "containers.compose.empty_command",
+    "params": {
+      "field": "command"
     }
   }
 ]

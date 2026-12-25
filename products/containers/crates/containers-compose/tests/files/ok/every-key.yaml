@@ -8,7 +8,7 @@ services:
     container_name: one
     platform: linux/arm64/v8
     entrypoint: /bin/sh -c 'exec "$$0" "$$@"' run
-    command: []
+    command: [serve]
     user: 1000:1000
     working_dir: /app/
     hostname: one.example.com
@@ -46,13 +46,17 @@ services:
       NUMBER: 15
       EMPTY: ""
       PUBLIC_URL:
+      PROJECT: $COMPOSE_PROJECT_NAME costs 5$
       MOTTO: ${MOTTO-a ${WORD:-nested} default}
     env_file:
       - path: ./app.env
         required: true
+      - path: ./local.env
+        required: false
     ports:
       - 9000
       - "[::1]:9001:9001/udp"
+      - ::1:9002:9002
       - 9100-9102:9200-9202
       - target: 443
         published: "9443"
@@ -65,9 +69,10 @@ services:
         source: ./nginx.conf
         target: /etc/nginx/nginx.conf
         read_only: true
+      - ./.env:/app/.env:ro
       - type: tmpfs
         target: /cache
-        tmpfs: { size: 16m, mode: 1777 }
+        tmpfs: { size: 16m, mode: 0o1777 }
     tmpfs:
       - /run
       - /tmp:size=32m,mode=1777
@@ -87,11 +92,12 @@ services:
   two:
     image: localhost:5000/two
     network_mode: none
+    command:
     tmpfs: /run
     labels: ["com.example.role=second", bare]
     healthcheck:
       test: [CMD-SHELL, "true"]
-      start_interval: 500ms
+      start_interval: 5s
     depends_on:
       one:
         condition: service_completed_successfully
