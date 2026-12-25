@@ -14,6 +14,7 @@ use tracing_subscriber::fmt::MakeWriter;
 const ZONE_TEMPLATE: &str = "$ORIGIN {{ origin }}.\n$TTL 3600\n@ IN SOA ns1.{{ origin }}. hostmaster.{{ origin }}. ( {{ serial }} 3600 900 604800 300 )\n@ IN NS ns1.{{ origin }}.\n{% for record in records %}{{ record.name }} IN {{ record.type }} {{ record.value }}\n{% endfor %}";
 const ZONE_FILE: &str = "keel-dns-a.org.zone";
 const CHECK_MESSAGE: &str = "zone a.org/IN: NS ns1.a.org has no address records (A or AAAA)\nzone a.org/IN: not loaded due to errors.";
+const ASKED: &str = "systemctl show --property=ActiveState,UnitFileState named";
 const SYSTEMCTL_MESSAGE: &str =
     "Job for named.service failed because the control process exited with error code.";
 
@@ -186,6 +187,11 @@ impl Site {
 
     fn fail_next(&self, program: &str) {
         fs::write(self.root().join(format!("fail-{program}")), b"").expect("the failure marker");
+    }
+
+    fn stands(&self, state: &str, file: &str) {
+        let shown = format!("ActiveState={state}\nUnitFileState={file}\n");
+        fs::write(self.root().join("show"), shown).expect("the state of the unit");
     }
 
     fn calls(&self) -> Vec<String> {
@@ -712,6 +718,7 @@ fn a_failing_check_rolls_the_file_back_and_a_failing_reload_reloads_again() {
             "named-checkconf -z",
             "named-checkconf -z",
             "systemctl reload named",
+            ASKED,
             "systemctl reload named"
         ]
     );
@@ -1356,7 +1363,7 @@ fn service_operations_reach_listed_units_through_systemctl_alone() {
         ),
         "host.error.policy",
     );
-    assert_eq!(site.calls().len(), 5);
+    assert_eq!(site.calls()[4..], ["systemctl reload named", ASKED]);
     fs::write(site.root().join("inactive-named"), "").unwrap();
     let listed = site.call("host.service.list", "dns", json!({}));
     assert_eq!(
@@ -1461,6 +1468,7 @@ fn boot_disables_a_stopped_unit_and_enables_a_started_one_under_the_same_policy(
         site.calls(),
         [
             "systemctl disable --now named",
+            ASKED,
             "named-checkconf -z",
             "systemctl enable --now named",
             "systemctl stop named",
@@ -1468,6 +1476,68 @@ fn boot_disables_a_stopped_unit_and_enables_a_started_one_under_the_same_policy(
             "systemctl disable --now named",
         ]
     );
+    site.stands("failed", "disabled");
+    let boot = json!({ "name": "named", "boot": true });
+    let stopped = site.call("host.service.stop", "dns", boot);
+    assert_eq!(stopped["ok"], true, "{stopped}");
+    assert_eq!(
+        site.calls()[7..],
+        [
+            "systemctl disable --now named",
+            ASKED,
+            "systemctl reset-failed named"
+        ]
+    );
+}
+
+#[test]
+fn a_reload_is_left_out_only_for_a_unit_that_is_stopped_and_disabled() {
+    let mut site = Site::start("service-rest");
+    let target = site.zone(ZONE_FILE);
+    let reload = json!({ "name": "named", "validate": "named.check" });
+
+    site.stands("inactive", "disabled");
+    site.fail_next("systemctl");
+    let answer = site.apply(1, records("192.0.2.1"), ZONE_FILE);
+    assert_eq!(answer["data"], json!({ "changed": true, "reload": false }));
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        rendered(1, "192.0.2.1")
+    );
+    site.fail_next("systemctl");
+    let answer = site.call("host.service.reload", "dns", reload.clone());
+    assert_eq!(answer["data"], json!({ "name": "named", "reload": false }));
+
+    site.fail_next("check");
+    refused(
+        &site.apply(2, records("192.0.2.2"), ZONE_FILE),
+        "host.error.validate_failed",
+    );
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        rendered(1, "192.0.2.1")
+    );
+
+    for (state, file) in [
+        ("inactive", "enabled"),
+        ("failed", "disabled"),
+        ("active", "disabled"),
+        ("inactive", "static"),
+    ] {
+        site.stands(state, file);
+        site.fail_next("systemctl");
+        refused(
+            &site.apply(3, records("192.0.2.3"), ZONE_FILE),
+            "host.error.reload_failed",
+        );
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            rendered(1, "192.0.2.1")
+        );
+        site.fail_next("systemctl");
+        let answer = site.call("host.service.reload", "dns", reload.clone());
+        refused(&answer, "host.error.reload_failed");
+    }
 }
 
 #[test]

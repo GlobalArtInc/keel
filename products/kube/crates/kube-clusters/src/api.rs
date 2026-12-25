@@ -7,6 +7,8 @@ use keel::sdk::system::SecretCipher;
 use crate::access::{self, Granted};
 use crate::{address, cluster};
 
+pub use crate::lanes::Lanes;
+pub use crate::snapshot::{Snapshot, all as snapshots};
 pub use keel_kube_client::{Client, Scope};
 
 const CONNECTED: &str = "connected";

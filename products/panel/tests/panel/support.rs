@@ -32,19 +32,27 @@ const SYSTEMCTL: &str = r#"echo "systemctl $*" >> LOG
 case $1 in
   list-unit-files) printf 'php8.4-fpm.service enabled enabled\nphp8.3-fpm.service enabled enabled\n' ;;
   show)
+    if [ -e ROOT/mute-status ] && [ ! -e ROOT/stopped-mariadb ]; then
+      case "$*" in *nginx*mariadb* | *mariadb*nginx*) rm ROOT/mute-status; echo 'Failed to connect to bus' >&2; exit 1 ;; esac
+    fi
     shift
     sep=
     for unit; do
       case $unit in -*) continue ;; esac
       [ -n "$sep" ] && echo
       sep=1
-      if [ -e "ROOT/stopped-$unit" ]; then
+      if [ -e "ROOT/failed-$unit" ]; then
+        printf 'LoadState=loaded\nActiveState=failed\nMemoryCurrent=[not set]\nActiveEnterTimestamp=@1789000000\n'
+      elif [ -e "ROOT/stopped-$unit" ]; then
         printf 'LoadState=loaded\nActiveState=inactive\nMemoryCurrent=[not set]\nActiveEnterTimestamp=@1789000000\n'
       else
         printf 'LoadState=loaded\nActiveState=active\nMemoryCurrent=7340032\nActiveEnterTimestamp=@1790000000\n'
       fi
       if [ -e "ROOT/disabled-$unit" ]; then echo UnitFileState=disabled; else echo UnitFileState=enabled; fi
     done
+    ;;
+  reload)
+    if [ -e "ROOT/stopped-$2" ]; then echo "$2.service is not active, cannot reload." >&2; exit 1; fi
     ;;
   stop) : > "ROOT/stopped-$2" ;;
   start | restart) rm -f "ROOT/stopped-$2" ;;
@@ -58,8 +66,8 @@ esac
 exit 0
 "#;
 const DPKG_QUERY: &str = "echo \"dpkg-query $*\" >> LOG\nif [ -f ROOT/dpkg-query.broken ]; then echo 'dpkg-query: the database is locked' >&2; exit 2; fi\nshift 2\nmissing=0\nfor name; do\n  case $name in\n    nginx) version='1.26.3-3+deb13u1';;\n    php-fpm) version='2:8.4+96';;\n    mariadb-server) version='1:11.8.3-0+deb13u1';;\n    postfix) version='3.10.5-1~deb13u1';;\n    dovecot-core) version='1:2.4.1+dfsg1-6';;\n    *) missing=1; continue;;\n  esac\n  printf '%s\\tii \\t%s\\n' \"$name\" \"$version\"\ndone\nexit $missing\n";
-const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\nif [ -f ROOT/hold-mariadb ]; then : > ROOT/held-mariadb; while [ -f ROOT/hold-mariadb ]; do sleep 0.05; done; rm -f ROOT/held-mariadb; fi\nif [ -f ROOT/mariadb-refusal ]; then cat ROOT/mariadb-refusal >&2; rm ROOT/mariadb-refusal; exit 1; fi\ncase \"$input\" in *'HEX(`host`) AS `h`'*) printf 'keel-row\\t6C6F63616C686F7374\\nkeel-end\\n';; esac\n";
-const MARIADB_DUMP: &str = "echo \"mariadb-dump $*\" >> LOG\nfor last; do :; done\nprintf -- '-- dump of %s\\n' \"$last\"\n";
+const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\nif [ -e ROOT/stopped-mariadb ]; then echo \"ERROR 2002 (HY000): Can't connect to local server through socket '/run/mysqld/mysqld.sock' (2)\" >&2; exit 1; fi\nif [ -f ROOT/hold-mariadb ]; then : > ROOT/held-mariadb; while [ -f ROOT/hold-mariadb ]; do sleep 0.05; done; rm -f ROOT/held-mariadb; fi\nif [ -f ROOT/mariadb-refusal ]; then cat ROOT/mariadb-refusal >&2; rm ROOT/mariadb-refusal; exit 1; fi\ncase \"$input\" in *'HEX(`host`) AS `h`'*) printf 'keel-row\\t6C6F63616C686F7374\\nkeel-end\\n';; *SCHEMATA*) if [ -f ROOT/mariadb-databases ]; then cat ROOT/mariadb-databases; fi;; esac\n";
+const MARIADB_DUMP: &str = "echo \"mariadb-dump $*\" >> LOG\nfor last; do :; done\nif [ -e \"ROOT/stops-at-$last\" ]; then : > ROOT/disabled-mariadb; : > ROOT/stopped-mariadb; fi\nif [ -e ROOT/stopped-mariadb ]; then echo \"mariadb-dump: Got error: 2002: Can't connect to local server\" >&2; exit 2; fi\nprintf -- '-- dump of %s\\n' \"$last\"\n";
 const TAR: &str = "echo \"tar $*\" >> LOG\nprintf 'the maildirs of the test\\n'\n";
 const KEEL: &str = r#"echo "keel $*" >> LOG
 [ "$1" = agent-exec ] && [ "$2" = --uid ] || exit 126
@@ -378,6 +386,11 @@ pub(crate) fn composed(site: &Site) -> Builder {
 pub(crate) fn composed_ftp(site: &Site) -> Builder {
     let policy = site.policy("").replace("dovecot]\n", "dovecot, vsftpd]\n");
     composed_with_policy(site, &policy).module(&keel_system::audit::MODULE)
+}
+
+pub(crate) fn composed_data(site: &Site) -> Builder {
+    let policy = site.policy("").replace("dovecot]\n", "dovecot, mariadb]\n");
+    composed_with_policy(site, &policy)
 }
 
 pub(crate) fn composed_bare(site: &Site) -> Builder {

@@ -940,11 +940,11 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `beside` status, `on`, `off` for a component whose services were stopped or `hidden` for one that
   only left the screens; it shows `stateText` when only a needed component holds it there, "Off with
   {name}" or "Hidden with {name}", and when a service does not match, does not answer or is on its
-  way, such as "Off, {services} is still running" or "Stopping {services}"), the sections it hides (the labels of its menu nodes, in menu
-  order), what is on this server and what it needs. `keel.component.on` and `keel.component.off` are
+  way, such as "Off, {services} is still running" or "Stopping {services}"), the sections it hides
+  (the labels of its menu nodes, in menu order), what is on this server and what it needs. `keel.component.on` and `keel.component.off` are
   `group` actions over `{ ids }`: Turn on is hidden for a row whose needed component is off and for
   one that is on with its services running, Turn off for a row that is off with its services stopped
-  and for a hidden one that has no services; the row says so in `startable` and `stoppable`. Turn
+  and for a hidden one that has nothing to stop or pause; the row says so in `startable` and `stoppable`. Turn
   off is confirmed from `keel.component.preview`. Both emit `keel.component.changed`, and
   `keel.component.settled` follows when the services have stopped or started; each refreshes the
   list, and the menu and the descriptors reload through the meta version. A hidden component whose
@@ -959,8 +959,10 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   counts above zero make up the banner, and the kernel adds none of its own. The dialog of a
   component that stops services names them and what is kept in the banner and lists the consequences
   under "What this changes": `<key>_lost` and `<key>_lost_one`, such as "4 FTP accounts can no longer
-  sign in", then the sections that leave the menu. The `_kept` clauses of a component whose services
-  are not installed or already stopped are left out, because nothing of it works.
+  sign in", with "they need Web server" behind those of a component that goes only because of a need,
+  then what leaves the menu, a section by its own name when all of its tabs leave. `<key>_kept` is told
+  only of a component that ends up hidden, and not of one whose services are not installed or already
+  stopped, because nothing of it works.
 - The shell consumes the event stream: the progress modal, the task drawer and the notification
   centre above, scope-filtered `data.invalidate` through the lists, and catch-up by
   `Last-Event-ID`; the shell arms `KeelEvents` once and the client binds the stream to the
