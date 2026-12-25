@@ -33,6 +33,12 @@ if (typeof Range.prototype.getBoundingClientRect !== 'function') {
     }) as DOMRect;
 }
 
+if (typeof globalThis.CSS === 'undefined') {
+  Object.defineProperty(globalThis, 'CSS', {
+    value: { escape: (text: string) => text.replace(/[^\w-]/g, (char) => `\\${char}`) },
+  });
+}
+
 const CSS_PARSING = 'Could not parse CSS stylesheet';
 const reportError = console.error.bind(console);
 console.error = (...args: unknown[]) => {
