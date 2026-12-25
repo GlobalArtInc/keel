@@ -1,0 +1,247 @@
+name: Task check
+
+on:
+  push:
+    branches: ['containers-*', 'kube-*', 'feat/*', 'fix/*', 'ci/*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: task-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUST_BACKTRACE: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scope:
+    name: scope and quick checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      crates: ${{ steps.scope.outputs.crates }}
+      services: ${{ steps.scope.outputs.services }}
+      shell: ${{ steps.scope.outputs.shell }}
+      frontend: ${{ steps.scope.outputs.frontend }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Find what the branch changed
+        id: scope
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          base=
+          distance=
+          for ref in origin/dev origin/containers origin/kube; do
+            git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || continue
+            ancestor=$(git merge-base "$ref" HEAD) || continue
+            count=$(git rev-list --count "$ancestor..HEAD")
+            if [ -z "$base" ] || [ "$count" -lt "$distance" ]; then
+              base=$ancestor
+              distance=$count
+            fi
+          done
+          test -n "$base"
+
+          changed=$(git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD)
+          crates=$(hack/changed-crates.sh "$base" | paste -sd' ' -)
+          metadata=$(cargo metadata --no-deps --format-version 1)
+          services=$(jq --arg crates "$crates" '
+            ($crates | split(" ")) as $changed
+            | any(.packages[];
+                (.name as $name | $changed | index($name))
+                and (.name == "keel-testkit" or .name == "keel-dbclient" or any(.dependencies[]; .name == "keel-testkit")))
+          ' <<<"$metadata")
+          shell=false
+          if [[ " $crates " == *" keel-bin "* ]]; then shell=true; fi
+          frontend=false
+          if grep -q '^frontend/' <<<"$changed"; then frontend=true; fi
+          docs=false
+          if grep -q '^docs/' <<<"$changed"; then docs=true; fi
+
+          {
+            echo "base=$base"
+            echo "crates=$crates"
+            echo "services=$services"
+            echo "shell=$shell"
+            echo "frontend=$frontend"
+            echo "docs=$docs"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Vocabulary
+        if: success() || failure()
+        run: hack/check-vocabulary.sh
+
+      - name: Documents against the code
+        if: ${{ !cancelled() && steps.scope.outputs.docs == 'true' }}
+        run: hack/check-docs.sh
+
+      - name: Changed shell scripts
+        if: ${{ !cancelled() && steps.scope.outputs.base != '' }}
+        env:
+          BASE: ${{ steps.scope.outputs.base }}
+        run: git diff --name-only --no-renames --diff-filter=d -z "$BASE" HEAD -- '*.sh' | xargs -0 -r shellcheck
+
+  rust:
+    name: fmt, clippy and tests of the changed crates
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.crates != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: ${{ needs.scope.outputs.services == 'true' && 'mirror.gcr.io/library/postgres:16' || '' }}
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel
+          POSTGRES_DB: postgres
+        ports: ['5432']
+        options: >-
+          --health-cmd "pg_isready -U keel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+      mariadb:
+        image: ${{ needs.scope.outputs.services == 'true' && 'mirror.gcr.io/library/mariadb:11' || '' }}
+        env:
+          MARIADB_ROOT_PASSWORD: keel
+        ports: ['3306']
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+      mailpit:
+        image: ${{ needs.scope.outputs.services == 'true' && 'ghcr.io/axllent/mailpit:v1.31.1' || '' }}
+        ports: ['1025', '8025']
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+      pebble:
+        image: ${{ needs.scope.outputs.services == 'true' && 'ghcr.io/letsencrypt/pebble:2.10.1' || '' }}
+        ports: ['14000', '15000']
+        env:
+          PEBBLE_VA_ALWAYS_VALID: '1'
+          PEBBLE_VA_NOSLEEP: '1'
+          PEBBLE_WFE_NONCEREJECT: '0'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: task
+          save-if: 'true'
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Set up the frontend toolchain
+        if: ${{ !cancelled() && needs.scope.outputs.shell == 'true' }}
+        uses: ./.github/actions/frontend-setup
+        with:
+          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
+          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
+
+      - name: Install the frontend dependencies
+        if: ${{ !cancelled() && needs.scope.outputs.shell == 'true' }}
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the shell the binary embeds
+        if: ${{ !cancelled() && needs.scope.outputs.shell == 'true' }}
+        working-directory: frontend
+        run: pnpm build
+
+      - name: Wait for the test services
+        if: ${{ !cancelled() && needs.scope.outputs.services == 'true' }}
+        uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+          mariadb: ${{ job.services.mariadb.id }}
+          mailpit: ${{ job.services.mailpit.id }}
+          pebble: ${{ job.services.pebble.id }}
+
+      - name: Clippy
+        if: success() || failure()
+        env:
+          CRATES: ${{ needs.scope.outputs.crates }}
+        run: |
+          read -ra crates <<<"$CRATES"
+          cargo clippy "${crates[@]/#/--package=}" --all-targets -- -D warnings
+
+      - name: Test
+        if: success() || failure()
+        env:
+          CRATES: ${{ needs.scope.outputs.crates }}
+        run: |
+          read -ra crates <<<"$CRATES"
+          features=
+          for crate in "${crates[@]}"; do
+            case "$crate" in
+              keel-dns-records | keel-dns-zones) features+="${features:+,}$crate/fuzz" ;;
+            esac
+          done
+          cargo test --no-fail-fast "${crates[@]/#/--package=}" ${features:+--features "$features"}
+
+  frontend:
+    name: frontend lint, test, build, storybook
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.frontend == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
+        with:
+          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
+          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
+
+      - name: Install dependencies
+        id: install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm lint
+
+      - name: Test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm test
+
+      - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm build
+
+      - name: Build Storybook
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm build-storybook
