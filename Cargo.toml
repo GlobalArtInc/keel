@@ -17,6 +17,7 @@ keel-containers-agent = { path = "products/containers/crates/containers-agent" }
 keel-containers-compose = { path = "products/containers/crates/containers-compose" }
 keel-containers-core = { path = "products/containers/crates/containers-core" }
 keel-containers-engine = { path = "products/containers/crates/containers-engine" }
+keel-containers-registry = { path = "products/containers/crates/containers-registry" }
 keel-containers-rules = { path = "products/containers/crates/containers-rules" }
 keel-containers-servers = { path = "products/containers/crates/containers-servers" }
 keel-containers-stacks = { path = "products/containers/crates/containers-stacks" }
@@ -143,6 +144,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-containers-engine]
+opt-level = "s"
+
+[profile.release.package.keel-containers-registry]
 opt-level = "s"
 
 [profile.release.package.keel-containers-rules]
