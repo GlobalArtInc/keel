@@ -1,0 +1,159 @@
+pub(super) const HELD: &str = "SELECT d.oid, o.rolname = d.datname || '_owner' \
+    AND NOT (o.rolcanlogin OR o.rolsuper OR o.rolcreatedb OR o.rolcreaterole OR o.rolreplication OR o.rolbypassrls) \
+    AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = o.oid), \
+    current_setting('data_directory') \
+    FROM pg_database d JOIN pg_roles o ON o.oid = d.datdba WHERE d.datname = ";
+
+pub(super) const SWEEP: &str = r"SELECT format('ALTER DATABASE %I IS_TEMPLATE false', d.datname), format('DROP DATABASE %I WITH (FORCE)', d.datname)
+FROM pg_database d WHERE d.datname ~ '^keel[.](restore|replaced)[.][0-9]+$'
+\gexec
+SELECT format('DROP ROLE %I', r.rolname) FROM pg_roles r WHERE r.rolname ~ '^keel[.]restore[.][0-9]+$'
+\gexec
+";
+
+const LEVELS: &str = "(NULL::boolean, 'GRANT USAGE ON SCHEMA %1$I TO %2$I'),
+    (false, 'GRANT SELECT ON ALL TABLES IN SCHEMA %1$I TO %2$I'),
+    (false, 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA %1$I TO %2$I'),
+    (false, 'ALTER DEFAULT PRIVILEGES FOR ROLE %3$I IN SCHEMA %1$I GRANT SELECT ON TABLES TO %2$I'),
+    (false, 'ALTER DEFAULT PRIVILEGES FOR ROLE %3$I IN SCHEMA %1$I GRANT SELECT ON SEQUENCES TO %2$I'),
+    (true, 'GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA %1$I TO %2$I'),
+    (true, 'GRANT SELECT, USAGE, UPDATE ON ALL SEQUENCES IN SCHEMA %1$I TO %2$I'),
+    (true, 'GRANT EXECUTE ON ALL ROUTINES IN SCHEMA %1$I TO %2$I'),
+    (true, 'ALTER DEFAULT PRIVILEGES FOR ROLE %3$I IN SCHEMA %1$I GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON TABLES TO %2$I'),
+    (true, 'ALTER DEFAULT PRIVILEGES FOR ROLE %3$I IN SCHEMA %1$I GRANT SELECT, USAGE, UPDATE ON SEQUENCES TO %2$I'),
+    (true, 'ALTER DEFAULT PRIVILEGES FOR ROLE %3$I IN SCHEMA %1$I GRANT EXECUTE ON ROUTINES TO %2$I')";
+
+pub(super) struct Staging {
+    database: String,
+    owner: String,
+    oid: u32,
+    name: String,
+    replaced: String,
+    secret: String,
+}
+
+impl Staging {
+    pub(super) fn new(database: &str, oid: u32, secret: String) -> Self {
+        Self {
+            database: database.to_owned(),
+            owner: format!("{database}_owner"),
+            oid,
+            name: format!("keel.restore.{oid}"),
+            replaced: format!("keel.replaced.{oid}"),
+            secret,
+        }
+    }
+
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(super) fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    pub(super) fn secret(&self) -> &str {
+        &self.secret
+    }
+
+    pub(super) fn create(&self) -> String {
+        format!(
+            r"CREATE ROLE {name} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD {secret};
+GRANT {owner} TO {name} WITH INHERIT FALSE, SET TRUE;
+SELECT format('CREATE DATABASE %I OWNER %I TEMPLATE template0 ENCODING %L LOCALE_PROVIDER %s LC_COLLATE %L LC_CTYPE %L',
+    {name_text}, {owner_text}, pg_encoding_to_char(d.encoding),
+    CASE d.datlocprovider WHEN 'i' THEN 'icu' WHEN 'b' THEN 'builtin' ELSE 'libc' END, d.datcollate, d.datctype)
+    || CASE d.datlocprovider WHEN 'i' THEN format(' ICU_LOCALE %L', d.datlocale) WHEN 'b' THEN format(' BUILTIN_LOCALE %L', d.datlocale) ELSE '' END
+    || CASE WHEN d.daticurules IS NULL THEN '' ELSE format(' ICU_RULES %L', d.daticurules) END
+FROM pg_database d WHERE d.oid = {oid}
+\gexec
+REVOKE ALL ON DATABASE {name} FROM PUBLIC;
+GRANT CONNECT ON DATABASE {name} TO {name};
+",
+            name = identifier(&self.name),
+            name_text = literal(&self.name),
+            owner = identifier(&self.owner),
+            owner_text = literal(&self.owner),
+            oid = self.oid,
+            secret = literal(&self.secret),
+        )
+    }
+
+    pub(super) fn grant(&self, logins: &[(&str, bool)]) -> String {
+        let logins: Vec<String> = logins
+            .iter()
+            .map(|(login, write)| format!("({}, {write})", literal(login)))
+            .collect();
+        format!(
+            r"SET ROLE {owner};
+SELECT format(given.pattern, n.nspname, r.rolname, {owner_text})
+FROM (VALUES {logins}) AS wanted(login, writes)
+JOIN pg_roles r ON r.rolname = wanted.login AND r.rolname <> {owner_text}
+CROSS JOIN pg_namespace n
+JOIN (VALUES {LEVELS}) AS given(writes, pattern) ON given.writes IS NULL OR given.writes = wanted.writes
+WHERE n.nspname = 'public' OR pg_get_userbyid(n.nspowner) IN ({owner_text}, 'pg_database_owner')
+\gexec
+",
+            owner = identifier(&self.owner),
+            owner_text = literal(&self.owner),
+            logins = logins.join(", "),
+        )
+    }
+
+    pub(super) fn swap(&self) -> String {
+        format!(
+            r"BEGIN;
+REVOKE ALL ON DATABASE {name} FROM {name};
+DROP ROLE {name};
+DELETE FROM pg_db_role_setting WHERE setdatabase = (SELECT n.oid FROM pg_database n WHERE n.datname = {name_text});
+INSERT INTO pg_db_role_setting (setdatabase, setrole, setconfig)
+    SELECT n.oid, s.setrole, s.setconfig FROM pg_db_role_setting s, pg_database n
+    WHERE s.setdatabase = {oid} AND n.datname = {name_text};
+SELECT format('GRANT %s ON DATABASE %I TO %s%s', a.privilege_type, {name_text},
+    CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END,
+    CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END)
+FROM pg_database d, aclexplode(COALESCE(d.datacl, acldefault('d', d.datdba))) a
+WHERE d.oid = {oid} AND a.grantee <> d.datdba
+\gexec
+SELECT format('ALTER DATABASE %I CONNECTION LIMIT %s', {name_text}, d.datconnlimit)
+FROM pg_database d WHERE d.oid = {oid} AND d.datconnlimit >= 0
+\gexec
+DO $swap$
+BEGIN
+    FOR attempt IN 1..10 LOOP
+        PERFORM pg_stat_clear_snapshot();
+        PERFORM pg_terminate_backend(a.pid, 5000) FROM pg_stat_activity a
+            WHERE a.datname IN ({database_text}, {name_text}) AND a.pid <> pg_backend_pid();
+        BEGIN
+            ALTER DATABASE {database} RENAME TO {replaced};
+            ALTER DATABASE {name} RENAME TO {database};
+            RETURN;
+        EXCEPTION WHEN object_in_use THEN
+            IF attempt = 10 THEN
+                RAISE;
+            END IF;
+        END;
+    END LOOP;
+END
+$swap$;
+ALTER DATABASE {replaced} OWNER TO CURRENT_USER;
+ALTER DATABASE {replaced} ALLOW_CONNECTIONS false;
+COMMIT;
+",
+            name = identifier(&self.name),
+            name_text = literal(&self.name),
+            database = identifier(&self.database),
+            database_text = literal(&self.database),
+            replaced = identifier(&self.replaced),
+            oid = self.oid,
+        )
+    }
+}
+
+fn identifier(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+pub(super) fn literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}

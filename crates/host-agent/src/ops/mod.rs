@@ -8,6 +8,7 @@ mod home;
 mod homedir;
 mod mariadb;
 mod names;
+mod pgdump;
 mod pkg;
 pub(crate) mod plugin;
 mod quota;
@@ -79,6 +80,8 @@ const OP_EXEC: &str = "host.exec";
 const OP_MARIADB_EXEC: &str = "mariadb.exec";
 const OP_POSTGRES_CLUSTER: &str = "host.postgres.cluster";
 const OP_POSTGRES_LOGIN: &str = "host.postgres.login";
+const OP_POSTGRES_DUMP: &str = "host.postgres.dump";
+const OP_POSTGRES_IMPORT: &str = "host.postgres.import";
 const OP_SYSTEM_INFO: &str = "host.system.info";
 const CATALOGUE_PREFIX: &str = "host.";
 
@@ -294,6 +297,8 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         OP_EXEC => exec::exec(&call, parse(args)?),
         OP_MARIADB_EXEC => mariadb::exec(&call, parse(args)?),
         OP_POSTGRES_LOGIN => postgres_login(&call, parse::<Empty>(args).map(drop)?),
+        OP_POSTGRES_DUMP => pgdump::dump(&call, parse(args)?),
+        OP_POSTGRES_IMPORT => pgdump::import(&call, parse(args)?),
         other => match context.operations.get(other) {
             Some(operation) => extension::run(&call, operation, args),
             None => Err(Failure::new(

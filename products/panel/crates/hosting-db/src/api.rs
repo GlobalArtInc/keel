@@ -23,8 +23,28 @@ pub async fn local_postgres<C: ConnectionTrait>(db: &C) -> Result<Option<Id>> {
     .transpose()
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostgresDatabase {
+    pub name: String,
+    pub restorable: bool,
+    pub access: Vec<PostgresAccess>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub struct PostgresAccess {
+    pub login: String,
+    pub write: bool,
+}
+
 #[async_trait]
 pub trait Databases: Send + Sync {
     async fn of_user(&self, db: &Db, account: &Id, user: &Id) -> Result<Vec<String>>;
+    async fn postgres_of_user(
+        &self,
+        db: &Db,
+        account: &Id,
+        user: &Id,
+    ) -> Result<Vec<PostgresDatabase>>;
     async fn elsewhere(&self, db: &Db, account: &Id, user: &Id) -> Result<Vec<String>>;
 }
