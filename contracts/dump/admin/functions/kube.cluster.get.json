@@ -1,0 +1,84 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.get",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.read"
+  },
+  "params": {
+    "title": "ClusterPicked",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ClusterConnection",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "server": {
+        "type": "string"
+      },
+      "access": {
+        "type": "string"
+      },
+      "scope": {
+        "$ref": "#/$defs/ClusterReach"
+      },
+      "namespaces": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "secrets": {
+        "type": "boolean"
+      },
+      "state": {
+        "type": "string"
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "server",
+      "access",
+      "scope",
+      "namespaces",
+      "secrets",
+      "state"
+    ],
+    "$defs": {
+      "ClusterReach": {
+        "type": "string",
+        "enum": [
+          "all",
+          "named"
+        ]
+      }
+    }
+  }
+}

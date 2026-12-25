@@ -260,6 +260,48 @@ describe('the cells and actions of a list with icons, empty words and row only a
     expect(await tagged(descriptor, true)).toEqual([null, 'off']);
   });
 
+  const nesting: Descriptor = {
+    ...METHODS,
+    ui: {
+      title: 'auth.method.list.title',
+      columns: [
+        { key: 'name', type: 'text', primary: true, icon_from: 'icon', nested_from: 'builtin' },
+      ],
+    },
+  };
+
+  it('a nested row is indented without its icon and the rows around it stand out', async () => {
+    const element: HTMLElement = (await render(nesting)).nativeElement;
+    const nested = cell(element, 0, 'name');
+    expect(nested.querySelector('.dressed_nested')?.textContent?.trim()).toBe('Password');
+    expect(iconOf(nested)).toBeNull();
+    const parent = cell(element, 1, 'name');
+    expect(parent.querySelector('.dressed_parent')?.textContent?.trim()).toBe('Facebook');
+    expect(iconOf(parent)).toBe('facebook');
+  });
+
+  it('a page without nested rows leaves the main column as it was', async () => {
+    const flat: Descriptor = {
+      ...METHODS,
+      ui: {
+        title: 'auth.method.list.title',
+        columns: [{ key: 'name', type: 'text', primary: true, nested_from: 'absent' }],
+      },
+    };
+    const element: HTMLElement = (await render(flat)).nativeElement;
+    expect(element.querySelector('.dressed')).not.toBeNull();
+    expect(element.querySelector('.dressed_nested, .dressed_parent')).toBeNull();
+  });
+
+  it('the indent of a nested row is part of the width its text needs', () => {
+    const scope = { messages: MESSAGES, zone: 'UTC', locale: 'en', choices: () => null };
+    const column: Column = { key: 'name', type: 'text', primary: true, nested_from: 'program' };
+    const descriptor: Descriptor = { ...METHODS, ui: { title: 't', columns: [column] } };
+    const width = (program: boolean) =>
+      needsOf(descriptor, scope, [{ name: 'PostgreSQL', program }])['name'] as number;
+    expect(Math.abs(width(true) - width(false) - 48)).toBeLessThanOrEqual(1);
+  });
+
   it('a list without the new attributes has no icons and leaves an empty value blank', async () => {
     const plain: Descriptor = {
       ...METHODS,

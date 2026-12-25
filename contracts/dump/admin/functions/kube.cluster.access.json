@@ -85,6 +85,12 @@
           "control": "switcher"
         }
       },
+      "scope": {
+        "$ref": "#/$defs/ClusterReach",
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
       "namespaces": {
         "type": "array",
         "items": {
@@ -94,12 +100,11 @@
         "default": [],
         "x-ui": {
           "control": "tags",
-          "help": "kube.cluster.help.namespaces"
+          "help": "kube.cluster.help.named"
         }
       },
       "secrets": {
         "type": "boolean",
-        "default": false,
         "x-ui": {
           "control": "checkbox",
           "help": "kube.cluster.help.secrets"
@@ -108,7 +113,9 @@
     },
     "required": [
       "id",
-      "access"
+      "access",
+      "scope",
+      "secrets"
     ],
     "$defs": {
       "ClusterWay": {
@@ -129,6 +136,13 @@
           "work",
           "full"
         ]
+      },
+      "ClusterReach": {
+        "type": "string",
+        "enum": [
+          "all",
+          "named"
+        ]
       }
     }
   },
@@ -148,6 +162,9 @@
       "access": {
         "type": "string"
       },
+      "scope": {
+        "$ref": "#/$defs/ClusterReach"
+      },
       "namespaces": {
         "type": "array",
         "items": {
@@ -166,8 +183,23 @@
           "null"
         ]
       },
+      "notices": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "notice": true
+        }
+      },
       "cleanupCommand": {
-        "type": "string"
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "notice": true
+        }
       }
     },
     "required": [
@@ -175,19 +207,32 @@
       "name",
       "server",
       "access",
+      "scope",
       "namespaces",
       "secrets",
       "state",
+      "notices",
       "cleanupCommand"
-    ]
+    ],
+    "$defs": {
+      "ClusterReach": {
+        "type": "string",
+        "enum": [
+          "all",
+          "named"
+        ]
+      }
+    }
   },
   "ui": {
     "title": "kube.cluster.access.title",
+    "read": "kube.cluster.get",
     "pages": [
       {
         "id": "rights",
         "fields": [
           "access",
+          "scope",
           "namespaces",
           "secrets"
         ],
@@ -238,6 +283,34 @@
           "eq": [
             "way",
             "kubeconfig"
+          ]
+        }
+      },
+      "namespaces": {
+        "show_if": {
+          "eq": [
+            "scope",
+            "named"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "scope",
+            "named"
+          ]
+        }
+      },
+      "server": {
+        "show_if": {
+          "eq": [
+            "way",
+            "account"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "way",
+            "account"
           ]
         }
       }

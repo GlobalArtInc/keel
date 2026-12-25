@@ -37,7 +37,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     init,
 };
 
-pub const FUNCTIONS: [&str; 33] = [
+pub const FUNCTIONS: [&str; 34] = [
     "keel.export",
     DOCTOR_RUN,
     LOGS_TAIL,
@@ -70,6 +70,7 @@ pub const FUNCTIONS: [&str; 33] = [
     components::ON,
     components::OFF,
     components::PREVIEW,
+    components::SETTLE,
     widgets::ACCOUNTS_WIDGET,
 ];
 
@@ -109,6 +110,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(components::on())
         .function(components::off())
         .function(components::preview())
+        .function(components::settle())
+        .before(components::ON, components::learn)
+        .before(components::OFF, components::learn)
         .function(restart::restart())
         .function(idempotency::prune())
         .function(setup::admin())
@@ -192,7 +196,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_kernel_module_registers_its_thirty_three_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
+    fn the_kernel_module_registers_its_thirty_four_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
      {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
@@ -275,7 +279,15 @@ mod tests {
             .filter(|def| def.is_internal())
             .map(FunctionDef::name)
             .collect();
-        assert_eq!(internal, [accounts::HOLD, RESTART, IDEMPOTENCY_PRUNE]);
+        assert_eq!(
+            internal,
+            [
+                accounts::HOLD,
+                components::SETTLE,
+                RESTART,
+                IDEMPOTENCY_PRUNE
+            ]
+        );
         assert!(registrations.menu.iter().all(|node| {
             ["access/", "monitor/", "system/"]
                 .iter()
