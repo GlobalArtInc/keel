@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use keel_sdk::async_trait::async_trait;
@@ -295,6 +295,19 @@ pub fn network(ip: IpAddr) -> IpAddr {
     }
 }
 
+pub fn wide_network(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+            IpAddr::V4(Ipv4Addr::new(a, b, c, 0))
+        }
+        IpAddr::V6(ip) => {
+            let [a, b, c, ..] = ip.segments();
+            IpAddr::V6(Ipv6Addr::new(a, b, c, 0, 0, 0, 0, 0))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,5 +470,13 @@ mod tests {
         assert_eq!(network(ip("192.0.2.7")), ip("192.0.2.7"));
         assert_eq!(network(ip("::ffff:192.0.2.7")), ip("192.0.2.7"));
         assert_eq!(network(ip("2001:db8:1:2:3:4:5:6")), ip("2001:db8:1:2::"));
+    }
+
+    #[test]
+    fn a_wide_network_is_a_slash_24_or_a_slash_48() {
+        let wide = |text: &str| wide_network(text.parse().expect("an address")).to_string();
+        assert_eq!(wide("192.0.2.7"), "192.0.2.0");
+        assert_eq!(wide("::ffff:192.0.2.7"), "192.0.2.0");
+        assert_eq!(wide("2001:db8:1:2:3::4"), "2001:db8:1::");
     }
 }

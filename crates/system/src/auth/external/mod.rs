@@ -16,6 +16,7 @@ pub mod passkey;
 mod places;
 mod provider;
 mod settings;
+pub mod signin;
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -28,6 +29,13 @@ use gate::Gate;
 
 pub const CALLBACK_PATH: &str = "/auth/callback/";
 pub const PASSKEY: &str = "passkey";
+
+#[derive(Default)]
+pub struct External {
+    flows: Flows,
+    gate: Arc<Gate>,
+    documents: Documents,
+}
 
 #[derive(Default)]
 pub struct External {

@@ -4,16 +4,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use keel_sdk::Id;
 
-use super::super::limits::network;
+use super::super::limits::{network, wide_network};
 
 pub const PER_METHOD: usize = 8;
 pub const PER_CLIENT: usize = 2;
+const PER_WIDE_NETWORK: usize = 4;
 const PER_LOGIN: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Place {
     Method(String),
     Client(IpAddr),
+    WideNetwork(IpAddr),
     Login(Id),
 }
 
@@ -22,6 +24,7 @@ impl Place {
         match self {
             Place::Method(_) => PER_METHOD,
             Place::Client(_) => PER_CLIENT,
+            Place::WideNetwork(_) => PER_WIDE_NETWORK,
             Place::Login(_) => PER_LOGIN,
         }
     }
@@ -47,6 +50,7 @@ impl Gate {
         let places: Vec<Place> = [
             Some(Place::Method(method.to_owned())),
             client.map(|ip| Place::Client(network(ip))),
+            client.map(|ip| Place::WideNetwork(wide_network(ip))),
             principal.map(Place::Login),
         ]
         .into_iter()
@@ -107,7 +111,7 @@ mod tests {
         let gate = Arc::new(Gate::default());
         let mut passes: Vec<Pass> = (0..PER_METHOD)
             .map(|n| {
-                gate.enter("slow", Some(ip(&format!("192.0.2.{n}"))), None)
+                gate.enter("slow", Some(ip(&format!("10.0.{n}.1"))), None)
                     .expect("a place")
             })
             .collect();
@@ -143,6 +147,34 @@ mod tests {
         );
         drop((first, second));
         assert_eq!(held(&gate), 0);
+    }
+
+    #[test]
+    fn one_wide_network_takes_half_of_a_method_and_leaves_the_rest_to_others() {
+        let gate = Arc::new(Gate::default());
+        let enter = |client: &str| gate.enter("slow", Some(ip(client)), None);
+        for clients in [
+            [
+                "192.0.2.1",
+                "192.0.2.2",
+                "192.0.2.3",
+                "192.0.2.4",
+                "192.0.2.5",
+            ],
+            [
+                "2001:db8:1:1::1",
+                "2001:db8:1:2::1",
+                "2001:db8:1:3::1",
+                "2001:db8:1:4::1",
+                "2001:db8:1:5::1",
+            ],
+        ] {
+            let [taken @ .., late] = clients;
+            let held = taken.map(enter);
+            assert!(held.iter().all(Option::is_some), "{taken:?}");
+            assert!(enter(late).is_none(), "{late}");
+            assert!(enter("198.51.100.1").is_some());
+        }
     }
 
     #[keel_testkit::tokio::test]

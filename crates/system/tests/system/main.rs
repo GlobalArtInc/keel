@@ -31,6 +31,8 @@ mod auth_passkeys;
 mod auth_passwords;
 #[cfg(feature = "auth")]
 mod auth_policy;
+#[cfg(all(feature = "auth", feature = "settings", feature = "audit"))]
+mod auth_provider;
 #[cfg(feature = "auth")]
 mod auth_retire;
 #[cfg(feature = "auth")]

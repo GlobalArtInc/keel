@@ -7,6 +7,7 @@ use keel_sdk::serde_json::{Map, Value};
 use keel_sdk::{KeelError, Secret};
 use reqwest::Url;
 use sha2::{Digest, Sha256};
+use tokio::time::Instant;
 
 use super::super::api::Places;
 use super::documents::{Document, Documents, Fault, Wrong, unanswered};
@@ -159,26 +160,51 @@ pub async fn depart(
     }
 }
 
+pub async fn document(
+    tools: &Tools<'_>,
+    settings: &Settings,
+    now: DateTime<Utc>,
+) -> Result<Option<Arc<Document>>, Trouble> {
+    match settings.kind {
+        Kind::Google | Kind::Microsoft | Kind::Gitlab | Kind::Oidc | Kind::Apple => {
+            Ok(Some(tools.documents.of(settings, now).await?))
+        }
+        Kind::Github | Kind::Facebook => Ok(None),
+    }
+}
+
+pub async fn warm(
+    tools: &Tools<'_>,
+    settings: &Settings,
+    now: DateTime<Utc>,
+) -> Result<(), Trouble> {
+    let jwks = match (document(tools, settings, now).await?, settings.kind) {
+        (Some(document), _) => document.jwks.clone(),
+        (None, Kind::Github) => return Ok(()),
+        (None, kind) => tools.place(kind)?.jwks.ok_or_else(|| misplaced(kind))?,
+    };
+    tools
+        .documents
+        .keys(settings, &jwks, None, now)
+        .await
+        .map_err(keyless)?;
+    Ok(())
+}
+
 pub async fn arrive(
     tools: &Tools<'_>,
     settings: &Settings,
-    redirect: &str,
-    code: &Secret,
+    handover: &Handover<'_>,
     nonce: &str,
-    verifier: &str,
+    name_until: Instant,
     now: DateTime<Utc>,
 ) -> Result<Person, Trouble> {
-    let handover = Handover {
-        redirect,
-        code,
-        verifier,
-    };
     let outbound = Outbound::new()?;
     match settings.kind {
         Kind::Google | Kind::Microsoft | Kind::Gitlab | Kind::Oidc => {
             let document = tools.documents.of(settings, now).await?;
             let (token, basic) = (&document.token, document.basic);
-            let answer = exchange(&outbound, settings, token, basic, &handover, now).await?;
+            let answer = exchange(&outbound, settings, token, basic, handover, now).await?;
             let issuer = issuer_of(settings)?;
             let vouching = Vouching {
                 issuer,
@@ -187,13 +213,14 @@ pub async fn arrive(
                 now,
             };
             let claims = vouched(tools, settings, &vouching, &answer).await?;
-            let told = oidc::told(&outbound, settings, &document, &answer, &claims).await?;
+            let told =
+                oidc::told(&outbound, settings, &document, &answer, &claims, name_until).await?;
             Ok(oidc::person(settings.kind, issuer, claims, told))
         }
         Kind::Apple => {
             let document = tools.documents.of(settings, now).await?;
             let token = &document.token;
-            let answer = exchange(&outbound, settings, token, false, &handover, now).await?;
+            let answer = exchange(&outbound, settings, token, false, handover, now).await?;
             let issuer = issuer_of(settings)?;
             let vouching = Vouching {
                 issuer,
@@ -207,13 +234,13 @@ pub async fn arrive(
         Kind::Github => {
             let place = tools.place(settings.kind)?;
             let token = &place.token;
-            let answer = exchange(&outbound, settings, token, false, &handover, now).await?;
+            let answer = exchange(&outbound, settings, token, false, handover, now).await?;
             github::person(&outbound, place, &answer).await
         }
         Kind::Facebook => {
             let place = tools.place(settings.kind)?;
             let token = &place.token;
-            let answer = exchange(&outbound, settings, token, false, &handover, now).await?;
+            let answer = exchange(&outbound, settings, token, false, handover, now).await?;
             let vouching = Vouching {
                 issuer: &place.issuer,
                 jwks: place
@@ -445,9 +472,23 @@ mod tests {
         }
 
         async fn back(&self, settings: &Settings, code: &str) -> Result<Person, Trouble> {
-            let code = Secret::new(code);
+            self.back_within(settings, code, Pause::from_secs(30)).await
+        }
+
+        async fn back_within(
+            &self,
+            settings: &Settings,
+            code: &str,
+            wait: Pause,
+        ) -> Result<Person, Trouble> {
+            let handover = Handover {
+                redirect: REDIRECT,
+                code: &Secret::new(code),
+                verifier: VERIFIER,
+            };
             let tools = self.tools();
-            arrive(&tools, settings, REDIRECT, &code, NONCE, VERIFIER, now()).await
+            let name_until = Instant::now() + wait;
+            arrive(&tools, settings, &handover, NONCE, name_until, now()).await
         }
 
         async fn round(&self, settings: &Settings) -> Result<Person, Trouble> {
@@ -769,6 +810,17 @@ mod tests {
             assert_eq!(bench.idp.count("/userinfo") - before, asked, "{case}");
         }
         bench.idp.claims(grouped);
+        bench.idp.user(named);
+        for (delay, wait) in [(400, 600), (1200, 30_000)] {
+            let url = bench.leave(&settings, false).await.expect("an address");
+            let code = bench.idp.approve(url.as_str());
+            bench.idp.delay(Pause::from_millis(delay));
+            let wait = Pause::from_millis(wait);
+            let person = bench.back_within(&settings, &code, wait).await;
+            bench.idp.delay(Pause::ZERO);
+            let person = person.expect("a person");
+            assert_eq!((person.username, person.groups), (None, staff.clone()));
+        }
         bench.idp.reply("/userinfo", 503, json!({}));
         let person = bench.round(&settings).await.expect("a person");
         assert_eq!((person.username, person.groups), (None, staff.clone()));

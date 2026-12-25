@@ -146,6 +146,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let reaches = Arc::new(reach::Reaches::default());
     let external = Arc::new(External::default());
     let discovery = external.clone();
+    let finishing = external.clone();
     r.require::<dyn SecretCipher>()
         .require::<dyn SettingsSource>()
         .require::<dyn PermissionCatalogue>()
@@ -214,8 +215,13 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(external::method::enable(external.clone()))
         .function(external::method::disable(external.clone()))
         .function(external::method::delete(external.clone()))
+        .function(external::signin::start(external.clone()))
+        .function(external::signin::finish(external.clone(), lockout.clone()))
         .before(external::method::CREATE, move |call| {
             external::method::discover(discovery.clone(), call)
+        })
+        .before(external::signin::FINISH, move |call| {
+            external::signin::prove(finishing.clone(), call, false)
         })
         .function(passkey::challenge(external.clone()))
         .function(passkey::verify(external.clone(), lockout.clone()))
@@ -296,7 +302,7 @@ mod tests {
 
     use super::*;
 
-    const FUNCTIONS: [&str; 46] = [
+    const FUNCTIONS: [&str; 48] = [
         "auth.password.set",
         "auth.login",
         "auth.logout",
@@ -338,6 +344,8 @@ mod tests {
         "auth.method.enable",
         "auth.method.disable",
         "auth.method.delete",
+        "auth.provider.start",
+        "auth.provider.finish",
         "auth.passkey.challenge",
         "auth.passkey.verify",
         "auth.passkey.begin",
@@ -437,24 +445,36 @@ mod tests {
                     Level::Admin
                 ),
                 (
+                    "auth.provider.start",
+                    Kind::Action,
+                    Mode::Read,
+                    Level::Guest,
+                ),
+                (
+                    "auth.provider.finish",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::Guest,
+                ),
+                (
                     "auth.passkey.challenge",
                     Kind::Action,
                     Mode::Read,
-                    Level::Guest
+                    Level::Guest,
                 ),
                 (
                     "auth.passkey.verify",
                     Kind::Action,
                     Mode::Write,
-                    Level::Guest
+                    Level::Guest,
                 ),
-                ("auth.passkey.begin", Kind::Action, Mode::Write, Level::User),
-                ("auth.passkey.add", Kind::Action, Mode::Write, Level::User),
+                ("auth.passkey.begin", Kind::Action, Mode::Write, Level::User,),
+                ("auth.passkey.add", Kind::Action, Mode::Write, Level::User,),
                 (
                     "auth.passkey.delete",
                     Kind::Action,
                     Mode::Write,
-                    Level::User
+                    Level::User,
                 ),
             ]
         );

@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use keel_sdk::serde_json::{Map, Value};
 use reqwest::Url;
+use tokio::time::{Instant, timeout_at};
 
 use super::documents::Document;
 use super::http::{Failure, Outbound};
@@ -9,6 +12,7 @@ use super::settings::{Kind, Settings};
 
 const OPTIONAL_SCOPES: [&str; 3] = ["profile", "email", "groups"];
 const USERNAME: &str = "preferred_username";
+const NAME_WAIT: Duration = Duration::from_secs(1);
 
 pub struct Told {
     pub username: Option<String>,
@@ -52,6 +56,7 @@ pub async fn told(
     document: &Document,
     answer: &Value,
     claims: &Claims,
+    name_until: Instant,
 ) -> Result<Told, Trouble> {
     let named = |members: &Map<String, Value>| {
         members
@@ -78,7 +83,9 @@ pub async fn told(
     let username = if username.is_some() || settings.kind != Kind::Oidc {
         username
     } else {
-        match userinfo.await {
+        let until = name_until.min(Instant::now() + NAME_WAIT);
+        let asked = timeout_at(until, userinfo).await;
+        match asked.unwrap_or(Err(Trouble::Unreachable)) {
             Ok(members) => named(&members),
             Err(foreign @ Trouble::Answer(Reason::Subject)) => return Err(foreign),
             Err(trouble) => {

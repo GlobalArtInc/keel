@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use base64::Engine;
@@ -8,7 +8,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::{Id, Result};
 
-use super::super::limits::network;
+use super::super::limits::{network, wide_network};
 use super::super::password::{hex, random_bytes};
 use super::super::session;
 
@@ -290,19 +290,6 @@ fn evict_oldest<W>(
     }
 }
 
-fn wide_network(ip: IpAddr) -> IpAddr {
-    match ip.to_canonical() {
-        IpAddr::V4(ip) => {
-            let [a, b, c, _] = ip.octets();
-            IpAddr::V4(Ipv4Addr::new(a, b, c, 0))
-        }
-        IpAddr::V6(ip) => {
-            let [a, b, c, ..] = ip.segments();
-            IpAddr::V6(Ipv6Addr::new(a, b, c, 0, 0, 0, 0, 0))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,13 +495,5 @@ mod tests {
         assert!(flows.proven("gone", start()).is_none());
         assert!(flows.take_provider(&stays.secret, start()).is_some());
         assert!(flows.proven("stays", start()).is_some());
-    }
-
-    #[test]
-    fn a_wide_network_is_a_slash_24_or_a_slash_48() {
-        let wide = |text: &str| wide_network(text.parse().expect("an address")).to_string();
-        assert_eq!(wide("192.0.2.7"), "192.0.2.0");
-        assert_eq!(wide("::ffff:192.0.2.7"), "192.0.2.0");
-        assert_eq!(wide("2001:db8:1:2:3::4"), "2001:db8:1::");
     }
 }

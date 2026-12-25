@@ -55,6 +55,7 @@ struct Script {
     grants: Vec<Fields>,
     replies: HashMap<String, Reply>,
     delay: Duration,
+    slow: HashMap<String, Duration>,
     seen: Vec<Seen>,
 }
 
@@ -83,6 +84,7 @@ impl Idp {
             grants: Vec::new(),
             replies: HashMap::new(),
             delay: Duration::ZERO,
+            slow: HashMap::new(),
             seen: Vec::new(),
         }));
         let router = Router::new().fallback(answer).with_state(script.clone());
@@ -145,6 +147,10 @@ impl Idp {
 
     pub fn delay(&self, delay: Duration) {
         self.script().delay = delay;
+    }
+
+    pub fn slow(&self, path: &str, delay: Duration) {
+        self.script().slow.insert(path.to_owned(), delay);
     }
 
     pub fn reply(&self, path: &str, status: u16, body: Value) {
@@ -320,7 +326,8 @@ async fn answer(
     let (delay, response) = {
         let mut script = locked(&script);
         script.seen.push(seen.clone());
-        (script.delay, script.respond(&seen))
+        let delay = script.slow.get(&seen.path).copied();
+        (delay.unwrap_or(script.delay), script.respond(&seen))
     };
     sleep(delay).await;
     response
