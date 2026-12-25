@@ -240,7 +240,7 @@ and a policy that constrains it. There is no "run this command" operation with f
 is `used` and the blocks available to an unprivileged user), measured in one thread of its own,
 which the answer waits for at most 2 seconds: while a measure has not returned, as on a hung network
 mount, no other starts, and the answer carries the last measure that returned, or no disks before
-the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `processes` (the numeric entries of `/proc`), `node`, `kernel` (`/proc/sys/kernel/hostname` and `osrelease`), `os` (`PRETTY_NAME` of `/etc/os-release`, then `/usr/lib/os-release`), `arch` of the build and `ticks`, the `{ busy, total }` counters of the `cpu` line of `/proc/stat` (`total` the first eight states, the guests already inside `user` and `nice`; `busy` less `idle` and `iowait`), from which a caller takes the share between two answers | reads `/proc`, `/etc/os-release` and the roots of the loaded policy, runs no program and changes nothing; every source is parsed on its own and one that cannot be read or understood answers `null` (a host without `/proc` answers the disks and `arch`), never a failure; the one operation besides `host.plugin.*` taken before the section of the product, so the `host` module sends it under the product `host`, which has no section |
+the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `processes` (the numeric entries of `/proc`), `node`, `kernel` (`/proc/sys/kernel/hostname` and `osrelease`), `os` (`PRETTY_NAME` of `/etc/os-release`, then `/usr/lib/os-release`), `arch` of the build and `ticks`, the `{ busy, total }` counters of the `cpu` line of `/proc/stat` (`total` the first eight states, the guests already inside `user` and `nice`; `busy` less `idle` and `iowait`), from which a caller takes the share between two answers | reads `/proc`, `/etc/os-release` and the roots of the loaded policy, runs no program and changes nothing; every source is parsed on its own and one that cannot be read or understood answers `null` (a host without `/proc` answers the disks and `arch`), never a failure; like `host.plugin.*` and the operations of the agent itself ([13-cluster.md](13-cluster.md#operations-of-the-agent-itself)) it is taken before the section of the product, so the `host` module sends it under the product `host`, which has no section |
 | `host.policy.get` | how the section of the calling product names its accounts: `names` (`strict` or `bare`), `user_prefix` (`null` without one), `uid_range` (`{ from, to }` or `null`) and `home_roots` | reads the loaded policy, changes nothing |
 | `host.exec` | run an external binary | only entries of `exec_allow`: a name runs without arguments, `name: [binary, arguments…]` with exactly that vector; with a `dest` the output goes into a fresh file of a root, created with `O_EXCL` and `O_NOFOLLOW`, owned by the calling uid with mode `0600` |
 | `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits |
@@ -325,7 +325,7 @@ An operation takes one lock at most, and which one follows from what it does:
 
 | Access | Lock | Operations |
 |--------|------|------------|
-| read | none; at most 8 calls of one operation run at once, whichever product sends them | `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `AgentOp::read`, `AgentOp::stream` |
+| read | none; at most 8 calls of one operation run at once, whichever product sends them | `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `host.node.facts`, `AgentOp::read`, `AgentOp::stream`, and `host.panel.seen`, which changes nothing but the record of the agent itself |
 | host | one for the host | every other operation of the catalogue, `AgentOp::new` |
 | object | one per policy class and key, independent of the lock of the host; at most 64 changes of objects run at once | `AgentOp::on_object` |
 
@@ -355,10 +355,11 @@ Every call is answered within its limit, which covers the wait for the lock and 
 
 The limit is `answer_seconds` of the `timeouts` section, by default the longest limit of a process
 plus a minute, so with the shipped policy 3660 seconds; `answers_within` gives a product operation
-its own. The kernel's client waits 60 seconds by default, less than that: a call it gave up on stays
-in the queue of the agent and may still run. `host.plugin.spawn` and `host.plugin.stop` have no limit
-and take no lock. An agent that is told to stop waits for the operations that run, as long as systemd
-lets it, and drops the calls that still wait for a lock.
+its own. The kernel's client waits 60 seconds by default, less than that, and closes the connection of
+a call it gives up on: one that still waits for its lock is dropped and never runs, one that has begun
+goes on to its end ([13-cluster.md](13-cluster.md#a-caller-that-has-left)). `host.plugin.spawn` and
+`host.plugin.stop` have no limit and take no lock. An agent that is told to stop waits for the
+operations that run, as long as systemd lets it, and drops the calls that still wait for a lock.
 
 ### Jobs
 
@@ -479,7 +480,7 @@ over `uid_range`.
 | `checks` | named validation commands with a fixed argument vector; `validate` in a request refers to a check by name |
 | `exec_allow` | entries `host.exec` and cron jobs may run: a binary name, or `name: [binary, arguments…]`; a name appearing twice fails the policy |
 | `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` clears, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default, and for "Jobs" `systemd_run`, `journalctl` and the directories `jobs`, `credentials` and `units`, `/var/lib/keel-agent/jobs`, `/run/keel-agent/credentials` and `/run/systemd/system` by default; the tests point them at stubs |
-| `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; the `host.plugin.*` operations alone take the `plugins` section in its place, under the product `plugin`, which has no section. |
+| `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; `host.system.info`, `host.node.facts` and `host.panel.seen` need none, and the `host.plugin.*` operations take the `plugins` section in its place, under the product `plugin`, which has no section. |
 | `timeouts` | `{ default_seconds, tools, answer_seconds }`: `answer_seconds` is the answer limit of "Locks and the answer limit", 1 to 86400; the others are the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run`, `journalctl`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the operation returns `host.error.timeout`, which its journal line carries as the outcome, and its lock is released. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
 | `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
 | `packages` | `{ allow }`: the package names `host.pkg.install`, `remove` and `get` accept, each a valid package name; a request naming another package is refused with `host.error.policy` before any tool runs, and without the section no package is allowed |
@@ -982,15 +983,16 @@ host and over mTLS gRPC to a remote node.
 A request carries `id`, `op`, the `actor` (login and level of the principal on whose behalf the
 kernel is calling), the `request_id` of the kernel call, the `product` that owns the calling
 module (the bundle that names it, [05-modules.md](05-modules.md)), and `args` shaped by the
-operation's schema. A response carries the same `id` and either `ok: true` with `data` or
-`ok: false` with an `error` whose `key` is an i18n key and whose `detail` is the raw output of the
-failed step. The key surfaces unchanged in the call envelope, so a validation failure on the host
+operation's schema. A request to a node of a cluster also names it in `node`
+([13-cluster.md](13-cluster.md#the-number-in-a-call)). A response carries the same `id` and either
+`ok: true` with `data` or `ok: false` with an `error` whose `key` is an i18n key and whose `detail`
+is the raw output of the failed step. The key surfaces unchanged in the call envelope, so a validation failure on the host
 reaches the form as a keyed error ([10-contracts.md](10-contracts.md)). A request is one line of
 at most 1 MiB; a frame with a field it does not know, a duplicate field or a nesting deeper than
 the parser's limit is refused with `host.error.frame`, and an argument of the catalogue with a
-field the operation does not know with `host.error.args`. The answers
-of the catalogue are `created`, `removed`, `changed`, `entries` and `services`, as each operation
-fits.
+field the operation does not know with `host.error.args`; `host.node.facts` and `host.panel.seen`
+alone ignore such a field. The answers of the catalogue are `created`, `removed`, `changed`,
+`entries` and `services`, as each operation fits.
 
 Two kinds of answers carry a descriptor: the answer to `host.plugin.spawn` hands the kernel's end
 of the plugin's socket pair, and the answer of an operation made with `AgentOp::stream` hands the

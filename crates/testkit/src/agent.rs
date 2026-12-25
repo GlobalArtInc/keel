@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use keel_host_agent::{Access, Agent, Caller, Failure, Operation, OperationCall, Policy, Template};
 use keel_sdk::registrar::Contributions;
 use keel_sdk::{
-    AgentAccess, AgentCaller, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
+    AgentAccess, AgentCaller, AgentContact, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
     ConfigTemplate, JobState,
 };
 use serde_json::Value;
@@ -20,6 +20,8 @@ pub(crate) const SECTION: &str = "host";
 const POLICY_FILE: &str = "agent.yaml";
 const SOCKET_FILE: &str = "agent.sock";
 const TEMPLATES_DIR: &str = "templates";
+const STATE_DIR: &str = "state";
+const OPT_DIR: &str = "opt";
 
 pub(crate) struct Prepared {
     dir: TempDir,
@@ -60,7 +62,9 @@ impl Prepared {
             .map(operation)
             .collect();
         let templates = contributions.of::<ConfigTemplate>().map(template).collect();
-        let bound = Agent::new(self.policy, self.uid, self.dir.path().join(TEMPLATES_DIR))
+        let root = self.dir.path();
+        let bound = Agent::new(self.policy, self.uid, root.join(TEMPLATES_DIR))
+            .kept_in(root.join(OPT_DIR), &root.join(STATE_DIR))
             .extend(operations, templates)?
             .bind(&socket)
             .await?;
@@ -118,6 +122,17 @@ impl AgentScope for Scope<'_, '_> {
             Caller::Link => AgentCaller::Link,
             Caller::Console => AgentCaller::Console,
         }
+    }
+
+    fn contact(&self) -> Option<AgentContact> {
+        self.0.contact().map(|contact| {
+            let known = AgentContact::new(contact.recorded_at, contact.age, contact.revoked_at);
+            if contact.this_boot {
+                known.of_this_boot()
+            } else {
+                known
+            }
+        })
     }
 
     fn jobs(&self) -> &dyn AgentJobs {
@@ -230,6 +245,49 @@ mod tests {
             let answer: Value = serde_json::from_str(&answer).unwrap();
             assert_eq!(answer["error"]["key"], key, "{op}: {answer}");
         }
+        agent.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_contact_told_to_the_harness_is_known_to_its_operations_and_kept_in_its_directory() {
+        let mut contributions = Contributions::default();
+        contributions.add(AgentOp::read::<Value, Option<bool>>(
+            "probe.contact",
+            |scope, _| Ok(scope.contact().map(|contact| contact.connected())),
+        ));
+        let agent = Prepared::new("policy:\n  products:\n    demo: { classes: { probe: {} } }\n")
+            .unwrap()
+            .start(&contributions)
+            .await
+            .unwrap();
+        let mut stream = BufReader::new(UnixStream::connect(agent.socket()).await.unwrap());
+        for (op, args, data) in [
+            ("probe.contact", json!({}), Value::Null),
+            (
+                "host.panel.seen",
+                json!({ "recordedAt": 1_800_000_000_000_i64, "term": 1 }),
+                json!({}),
+            ),
+            ("probe.contact", json!({}), json!(cfg!(target_os = "linux"))),
+        ] {
+            let request = json!({
+                "id": 1,
+                "op": op,
+                "actor": { "login": "alice", "level": "user" },
+                "request_id": "r",
+                "product": "demo",
+                "args": args,
+            });
+            stream
+                .write_all(format!("{request}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut answer = String::new();
+            stream.read_line(&mut answer).await.unwrap();
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            assert_eq!(answer["data"], data, "{op}: {answer}");
+        }
+        assert!(agent.dir.path().join("state/contact.json").exists());
         agent.stop().await;
     }
 }

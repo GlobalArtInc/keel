@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::net::Shutdown;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ const LONG: Duration = Duration::from_secs(600);
 const BRIEF: Duration = Duration::from_secs(1);
 const READS: usize = 8;
 const CHANGES: usize = 64;
+const LINE_LIMIT: usize = 1024 * 1024;
 
 static JOURNAL: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 static INIT: Once = Once::new();
@@ -198,7 +200,7 @@ impl Site {
         }
     }
 
-    fn send(&self, op: &str, product: &str, args: Value) -> (String, JoinHandle<Value>) {
+    fn request(&self, op: &str, product: &str, args: Value) -> (String, Value) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request_id = format!("{}-{id}", self.prefix);
         let request = json!({
@@ -209,6 +211,26 @@ impl Site {
             "product": product,
             "args": args,
         });
+        (request_id, request)
+    }
+
+    fn connect(&self) -> UnixStream {
+        let stream = UnixStream::connect(self.dir.path().join("agent.sock")).expect("a connection");
+        stream
+            .set_read_timeout(Some(PATIENCE))
+            .expect("a read timeout");
+        stream
+    }
+
+    fn write(&self, mut stream: &UnixStream, op: &str, call: &str, object: &str) -> String {
+        let (request_id, request) =
+            self.request(op, "demo", json!({ "call": call, "object": object }));
+        writeln!(stream, "{request}").expect("the request is sent");
+        request_id
+    }
+
+    fn send(&self, op: &str, product: &str, args: Value) -> (String, JoinHandle<Value>) {
+        let (request_id, request) = self.request(op, product, args);
         let socket: PathBuf = self.dir.path().join("agent.sock");
         let answer = std::thread::spawn(move || {
             let mut stream = UnixStream::connect(socket).expect("a connection");
@@ -493,4 +515,123 @@ fn an_operation_that_panics_answers_and_frees_its_object() {
     site.done("probe.object", "after", "a");
     let (_, unnamed) = site.send("probe.panic", "demo", json!({}));
     refused(&joined(unnamed), "host.error.io");
+}
+
+type Leave = fn(&Site, UnixStream);
+
+#[test]
+fn a_call_whose_caller_leaves_while_it_waits_is_never_started() {
+    let site = Site::start("left", 600);
+    let (_, change) = site.begin("probe.object", "first", "a");
+    site.stage.await_inside(&["first"]);
+    let leave: [(&str, Leave); 3] = [
+        ("closed", |_, stream| drop(stream)),
+        ("closed after another request", |site, stream| {
+            site.write(&stream, "probe.read.other", "behind", "");
+        }),
+        ("done sending", |_, stream| {
+            stream
+                .shutdown(Shutdown::Write)
+                .expect("the half is closed");
+            let mut answer = String::new();
+            let read = BufReader::new(stream).read_line(&mut answer);
+            assert_eq!(read.expect("the end is read"), 0, "{answer}");
+        }),
+    ];
+    for (call, leave) in leave {
+        let stream = site.connect();
+        let request_id = site.write(&stream, "probe.object", call, "a");
+        leave(&site, stream);
+        let line = site.journal(&request_id, "abandoned");
+        for field in [
+            "op=probe.object actor=alice level=user ",
+            "product=demo class=probe ",
+            "awaited=\"the lock of probe a and one of the 64 places of the changes of objects\" elapsed_ms=",
+        ] {
+            assert!(line.contains(field), "{field}: {line}");
+        }
+    }
+    site.stage.release("first");
+    assert_eq!(joined(change)["ok"], true);
+    site.done("probe.object", "after", "a");
+    for (call, _) in leave {
+        assert!(!site.stage.entered(call), "{call}");
+    }
+    assert!(!site.stage.entered("behind"));
+}
+
+#[test]
+fn a_waiting_call_is_refused_when_more_than_a_line_of_the_largest_size_is_sent_behind_it() {
+    let site = Site::start("flood", 600);
+    let (_, change) = site.begin("probe.object", "first", "a");
+    site.stage.await_inside(&["first"]);
+    let [mut kept, mut flooded] = [("kept", 1), ("flooded", 2)].map(|(call, over)| {
+        let mut stream = site.connect();
+        site.write(&stream, "probe.object", call, "a");
+        stream
+            .write_all(&vec![b'\n'; LINE_LIMIT + over])
+            .expect("the agent reads on while the call waits");
+        BufReader::new(stream)
+    });
+    let answer = |stream: &mut BufReader<UnixStream>| -> Value {
+        let mut answer = String::new();
+        stream.read_line(&mut answer).expect("an answer");
+        serde_json::from_str(&answer).expect("JSON")
+    };
+    let detail = refused(&answer(&mut flooded), "host.error.frame");
+    assert!(detail.contains("behind a call that waits"), "{detail}");
+    let rest = flooded.read_line(&mut String::new());
+    assert_eq!(rest.expect("the connection is closed"), 0);
+    site.stage.release("first");
+    assert_eq!(joined(change)["ok"], true);
+    site.stage.release("kept");
+    assert_eq!(answer(&mut kept)["ok"], true);
+    site.done("probe.object", "after", "a");
+    assert!(!site.stage.entered("flooded"));
+}
+
+#[test]
+fn requests_sent_behind_a_waiting_one_are_answered_in_their_order() {
+    let site = Site::start("behind", 600);
+    let (_, change) = site.begin("probe.object", "first", "a");
+    site.stage.await_inside(&["first"]);
+    let stream = site.connect();
+    site.write(&stream, "probe.object", "second", "a");
+    site.write(&stream, "probe.read.other", "third", "");
+    let long = "x".repeat(100_000);
+    site.write(&stream, "probe.read.other", &long, "");
+    for call in ["first", "second", "third", &long] {
+        site.stage.release(call);
+    }
+    assert_eq!(joined(change)["ok"], true);
+    let answers: Vec<Value> = BufReader::new(stream)
+        .lines()
+        .take(3)
+        .map(|line| serde_json::from_str(&line.expect("an answer")).expect("JSON"))
+        .collect();
+    let ids: Vec<u64> = answers
+        .iter()
+        .map(|answer| {
+            assert_eq!(answer["ok"], true, "{answer}");
+            answer["id"].as_u64().expect("an id")
+        })
+        .collect();
+    assert_eq!(ids, [2, 3, 4]);
+}
+
+#[test]
+fn an_operation_that_has_begun_goes_on_when_its_caller_leaves() {
+    let site = Site::start("begun", 600);
+    let begun = [("probe.object", "long"), ("probe.object.brief", "late")].map(|(op, call)| {
+        let stream = site.connect();
+        let request_id = site.write(&stream, op, call, call);
+        site.stage.await_inside(&[call]);
+        request_id
+    });
+    site.journal(&begun[1], "host.error.timeout");
+    site.stage.release("long");
+    site.stage.release("late");
+    site.journal(&begun[0], "ok");
+    let line = site.journal(&begun[1], "returned_late");
+    assert!(line.contains(" result=ok "), "{line}");
 }

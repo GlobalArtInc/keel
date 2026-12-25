@@ -34,6 +34,8 @@ pub(crate) struct Request {
     pub(crate) actor: Actor,
     pub(crate) request_id: String,
     pub(crate) product: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) node: Option<String>,
     #[serde(default)]
     pub(crate) args: Value,
 }
@@ -126,7 +128,8 @@ pub(crate) fn parse_request(line: &[u8]) -> Result<Request, (u64, Failure)> {
         ("request_id", &request.request_id),
         ("product", &request.product),
     ];
-    for (name, value) in fields {
+    let node = request.node.iter().map(|node| ("node", node));
+    for (name, value) in fields.into_iter().chain(node) {
         if value.is_empty() {
             return Err((
                 request.id,
@@ -345,5 +348,29 @@ mod tests {
             .unwrap(),
             failed
         );
+    }
+
+    #[test]
+    fn a_frame_names_a_node_only_when_the_call_is_for_one() {
+        let request = parse_request(DESIGN_LINE.as_bytes()).unwrap();
+        assert_eq!(request.node, None);
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            serde_json::from_str::<Value>(DESIGN_LINE).unwrap()
+        );
+        let named = frame("node", json!("01J9Q3W6B1R8N5X2K4T7M0V9Z3"));
+        let request = parse_request(named.to_string().as_bytes()).unwrap();
+        assert_eq!(request.node.as_deref(), Some("01J9Q3W6B1R8N5X2K4T7M0V9Z3"));
+        for node in [
+            json!(""),
+            json!("a b"),
+            json!("a\n"),
+            json!("a".repeat(FIELD_LIMIT + 1)),
+            json!(7),
+        ] {
+            let (id, failure) =
+                parse_request(frame("node", node.clone()).to_string().as_bytes()).unwrap_err();
+            assert_eq!((id, failure.key.as_str()), (5, ERROR_FRAME), "{node}");
+        }
     }
 }

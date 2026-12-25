@@ -684,6 +684,7 @@ mod tests {
             },
             request_id: "req-1".to_owned(),
             product: "host".to_owned(),
+            node: None,
             args: Value::Null,
         };
         let answer = execute(&context, &request).unwrap().data;

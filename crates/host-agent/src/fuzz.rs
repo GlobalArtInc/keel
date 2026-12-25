@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use crate::protocol::{ERROR_FRAME, FIELD_LIMIT, LINE_LIMIT, Request, parse_request};
 
 const CASES: u32 = 4096;
-const FRAME_KEYS: [&str; 9] = [
+const FRAME_KEYS: [&str; 10] = [
     "id",
     "op",
     "actor",
@@ -13,6 +13,7 @@ const FRAME_KEYS: [&str; 9] = [
     "level",
     "request_id",
     "product",
+    "node",
     "args",
     "extra",
 ];
@@ -43,7 +44,10 @@ fn holds_the_frame_rules(line: &[u8]) {
                 &request.actor.level,
                 &request.request_id,
                 &request.product,
-            ] {
+            ]
+            .into_iter()
+            .chain(&request.node)
+            {
                 assert!(acceptable(value), "{value:?} passed the parser");
             }
         }

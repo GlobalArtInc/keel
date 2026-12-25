@@ -5,8 +5,8 @@ use keel_host_agent::{Access, Caller, Failure, Operation, OperationCall, Templat
 use keel_kernel::loader::BootError;
 use keel_sdk::serde_json::Value;
 use keel_sdk::{
-    AgentAccess, AgentCaller, AgentCommand, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
-    ConfigTemplate, JobState,
+    AgentAccess, AgentCaller, AgentCommand, AgentContact, AgentJob, AgentJobs, AgentOp,
+    AgentOpError, AgentScope, ConfigTemplate, JobState,
 };
 
 use crate::backup::throwaway_key;
@@ -68,6 +68,17 @@ impl AgentScope for Scope<'_, '_> {
             Caller::Link => AgentCaller::Link,
             Caller::Console => AgentCaller::Console,
         }
+    }
+
+    fn contact(&self) -> Option<AgentContact> {
+        self.0.contact().map(|contact| {
+            let known = AgentContact::new(contact.recorded_at, contact.age, contact.revoked_at);
+            if contact.this_boot {
+                known.of_this_boot()
+            } else {
+                known
+            }
+        })
     }
 
     fn jobs(&self) -> &dyn AgentJobs {
@@ -149,6 +160,7 @@ mod tests {
     use std::time::Duration;
 
     use keel_host_agent::{Agent, Policy};
+    use keel_sdk::chrono::{TimeDelta, Utc};
     use keel_sdk::serde_json::{self, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
@@ -158,14 +170,22 @@ mod tests {
     use crate::privileged::{HostPolicy, agent_of};
 
     async fn call(socket: &Path, op: &str) -> Value {
+        called(socket, op, None, Value::Null).await
+    }
+
+    async fn called(socket: &Path, op: &str, node: Option<&str>, args: Value) -> Value {
         let mut stream = UnixStream::connect(socket).await.unwrap();
-        let request = json!({
+        let mut request = json!({
             "id": 1,
             "op": op,
             "actor": { "login": "alice", "level": "user" },
             "request_id": "r",
             "product": "demo",
+            "args": args,
         });
+        if let Some(node) = node {
+            request["node"] = json!(node);
+        }
         stream
             .write_all(format!("{request}\n").as_bytes())
             .await
@@ -182,7 +202,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_operation_of_a_product_keeps_its_access_its_limit_its_jobs_and_its_caller_in_the_agent()
+    async fn an_operation_of_a_product_keeps_its_access_its_limit_its_jobs_its_caller_and_the_contact_in_the_agent()
      {
         let dir = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
@@ -197,7 +217,12 @@ mod tests {
         )
         .unwrap();
         fs::set_permissions(&getent, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::write(root.join("node.yaml"), "").unwrap();
+        let node = "01J9Q3W6B1R8N5X2K4T7M0V9Z3";
+        fs::write(
+            root.join("node.yaml"),
+            format!("version: 1\npanel: panel.example.net:1501\nca: c\nnode: {node}\n"),
+        )
+        .unwrap();
         fs::write(
             root.join("agent.yaml"),
             format!(
@@ -222,6 +247,16 @@ mod tests {
         let caller = AgentOp::read::<Value, String>("probe.caller", |scope, _| {
             Ok(format!("{:?}", scope.caller()))
         });
+        let contact = AgentOp::read::<Value, Value>("probe.contact", |scope, _| {
+            Ok(scope.contact().map_or(Value::Null, |contact| {
+                json!({
+                    "recorded": contact.recorded_at.map(|at| at.timestamp_millis()),
+                    "age": contact.age.map(|age| age.as_secs()),
+                    "revoked": contact.revoked_at.map(|at| at.timestamp_millis()),
+                    "connected": contact.connected(),
+                })
+            }))
+        });
         let purge = AgentOp::read::<Value, Value>("probe.purge", |_, args| Ok(args)).at_console();
         let socket = root.join("agent.sock");
         let bound = agent_of(HostPolicy {
@@ -231,12 +266,13 @@ mod tests {
             user: "keel",
             templates: &root.join("templates"),
             catalogue: Catalogue {
-                operations: [change, look, caller, purge].map(operation).into(),
+                operations: [change, look, caller, contact, purge].map(operation).into(),
                 templates: Vec::new(),
                 commands: Vec::new(),
             },
         })
         .unwrap()
+        .kept_in(root.join("opt"), &root.join("state"))
         .bind(&socket)
         .await
         .unwrap();
@@ -245,12 +281,45 @@ mod tests {
             stopped.await.ok();
         }));
 
+        let call =
+            async |socket: &Path, op: &str| called(socket, op, Some(node), Value::Null).await;
         let late = call(&socket, "probe.change").await;
         assert_eq!(late["error"]["key"], "host.error.timeout", "{late}");
         let read = call(&socket, "probe.look").await;
         assert_eq!(read["data"], "host.error.not_found", "{read}");
         let caller = call(&socket, "probe.caller").await;
         assert_eq!(caller["data"], "Link", "{caller}");
+        let unknown = call(&socket, "probe.contact").await;
+        assert_eq!(
+            unknown["data"],
+            json!({ "recorded": null, "age": null, "revoked": null, "connected": false })
+        );
+        let knows_its_boot = cfg!(target_os = "linux");
+        let recorded = (Utc::now() - TimeDelta::hours(1)).timestamp_millis();
+        for (args, revoked) in [
+            (json!({ "recordedAt": recorded, "term": 1 }), false),
+            (json!({ "revoked": true }), true),
+        ] {
+            let seen = called(&socket, "host.panel.seen", Some(node), args).await;
+            assert_eq!(seen["ok"], true, "{seen}");
+            let contact = call(&socket, "probe.contact").await["data"].take();
+            assert_eq!(contact["recorded"], recorded, "{contact}");
+            assert_eq!(
+                contact["age"].as_u64().unwrap() < 3600,
+                knows_its_boot,
+                "{contact}"
+            );
+            assert_eq!(
+                contact["revoked"].as_i64().is_some_and(|at| at > recorded),
+                revoked,
+                "{contact}"
+            );
+            assert_eq!(
+                contact["connected"],
+                knows_its_boot && !revoked,
+                "{contact}"
+            );
+        }
         let kept = call(&socket, "probe.purge").await;
         assert_eq!(kept["error"]["key"], "host.error.policy", "{kept}");
         let waiting = call(&socket, "probe.change").await;

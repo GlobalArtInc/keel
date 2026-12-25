@@ -2,6 +2,7 @@ use std::error::Error;
 use std::io;
 use std::time::Duration;
 
+use keel_types::Id;
 use serde_json::Value;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::Directive;
@@ -36,6 +37,7 @@ fn filter(from_env: Option<EnvFilter>) -> Result<EnvFilter, JournalError> {
 
 pub(crate) fn operation(
     peer: Peer,
+    node: Option<Id>,
     request: &Request,
     class: Option<&str>,
     outcome: &Result<Value, Failure>,
@@ -53,6 +55,7 @@ pub(crate) fn operation(
             class = class.map(tracing::field::display),
             peer_uid = peer.uid,
             caller = %peer.caller,
+            node = node.map(tracing::field::display),
             outcome = %"ok",
             elapsed_ms,
         ),
@@ -66,6 +69,7 @@ pub(crate) fn operation(
             class = class.map(tracing::field::display),
             peer_uid = peer.uid,
             caller = %peer.caller,
+            node = node.map(tracing::field::display),
             outcome = %failure.key,
             detail = ?clip(&failure.detail),
             elapsed_ms,
@@ -75,6 +79,7 @@ pub(crate) fn operation(
 
 pub(crate) fn returned_late(
     peer: Peer,
+    node: Option<Id>,
     request: &Request,
     class: Option<&str>,
     outcome: &Result<Value, Failure>,
@@ -92,6 +97,7 @@ pub(crate) fn returned_late(
             class = class.map(tracing::field::display),
             peer_uid = peer.uid,
             caller = %peer.caller,
+            node = node.map(tracing::field::display),
             outcome = %"returned_late",
             result = %"ok",
             elapsed_ms,
@@ -106,12 +112,39 @@ pub(crate) fn returned_late(
             class = class.map(tracing::field::display),
             peer_uid = peer.uid,
             caller = %peer.caller,
+            node = node.map(tracing::field::display),
             outcome = %"returned_late",
             result = %failure.key,
             detail = ?clip(&failure.detail),
             elapsed_ms,
         ),
     }
+}
+
+pub(crate) fn abandoned(
+    peer: Peer,
+    node: Option<Id>,
+    request: &Request,
+    class: Option<&str>,
+    awaited: &str,
+    elapsed: Duration,
+) {
+    let elapsed_ms = elapsed.as_millis();
+    tracing::info!(
+        target: AUDIT,
+        op = %request.op,
+        actor = %request.actor.login,
+        level = %request.actor.level,
+        request_id = %request.request_id,
+        product = %request.product,
+        class = class.map(tracing::field::display),
+        peer_uid = peer.uid,
+        caller = %peer.caller,
+        node = node.map(tracing::field::display),
+        outcome = %"abandoned",
+        awaited = ?awaited,
+        elapsed_ms,
+    );
 }
 
 pub(crate) struct Stop<'a> {
@@ -144,7 +177,7 @@ pub(crate) fn processes_stopped(stop: &Stop<'_>) {
     );
 }
 
-pub(crate) fn frame(peer: Peer, id: u64, failure: &Failure) {
+pub(crate) fn frame(peer: Peer, node: Option<Id>, id: u64, failure: &Failure) {
     tracing::warn!(
         target: AUDIT,
         op = "-",
@@ -154,6 +187,7 @@ pub(crate) fn frame(peer: Peer, id: u64, failure: &Failure) {
         product = "-",
         peer_uid = peer.uid,
         caller = %peer.caller,
+        node = node.map(tracing::field::display),
         id,
         outcome = %failure.key,
         detail = ?clip(&failure.detail),

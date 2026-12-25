@@ -7,7 +7,8 @@ use std::time::Duration;
 use rustix::io::{FdFlags, fcntl_setfd};
 use serde_json::Value;
 
-use super::{Call, Dest, Jobs};
+use super::{Call, Context, Dest, Jobs};
+use crate::contact::Contact;
 use crate::peer::{Caller, Peer};
 use crate::policy::Product;
 use crate::protocol::{ERROR_IO, Failure};
@@ -177,6 +178,7 @@ impl Template {
 }
 
 pub struct OperationCall<'a> {
+    context: &'a Context,
     call: &'a Call<'a>,
     policy: &'a Value,
     caller: Caller,
@@ -199,6 +201,10 @@ impl OperationCall<'_> {
         self.caller
     }
 
+    pub fn contact(&self) -> Option<Contact> {
+        self.context.contact()
+    }
+
     pub fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, Failure> {
         self.call.resolve(&Dest {
             root: root.to_owned(),
@@ -212,6 +218,7 @@ impl OperationCall<'_> {
 }
 
 pub(super) fn run(
+    context: &Context,
     call: &Call<'_>,
     peer: Peer,
     operation: &Operation,
@@ -219,6 +226,7 @@ pub(super) fn run(
 ) -> Result<Returned, Failure> {
     let policy = operation.granted(call.product, call.product_id)?;
     let call = OperationCall {
+        context,
         call,
         policy,
         caller: peer.caller,
@@ -277,6 +285,7 @@ mod tests {
             },
             request_id: "req-1".to_owned(),
             product: "demo".to_owned(),
+            node: None,
             args: Value::Null,
         };
         let peer = Peer {

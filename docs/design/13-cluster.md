@@ -106,7 +106,123 @@ refused with `host.error.policy`, so a block that is not to fail there takes tha
 
 ## What a node knows
 
-Written with its step.
+A host is a node while `/etc/keel/node.yaml` exists. The file is root's, mode 0600, and enrolling the
+node writes it. The service of the link is not root: systemd hands it a copy (`LoadCredential=`), and
+it cannot change the file:
+
+```yaml
+version: 1
+panel: panel.example.net:1501
+ca: sha256:<64 hex digits>
+instance: null
+node: null
+release_key: null
+```
+
+`panel` is the address the node calls and `ca` the fingerprint of the authority it trusts;
+`instance` and `node` are the numbers of the installation and of this node, empty until an
+administrator has approved it; `release_key` is a path to the key of a rehearsal channel. The agent
+uses `node` alone, and never reads the identity of the node: keys, certificates, the number of the
+session and its proof belong to the link.
+
+**The agent reads the file once, when `keel privileged` starts.** Whoever writes, changes or removes
+it restarts that service, or the agent goes on as what it was. A file that is there and is not
+understood keeps the agent from starting: a version other than 1, a field it does not know, a number
+that is not one or is not in capitals, an empty file, a symbolic link. It must not take itself for
+the server of a panel, where no call has to name a node. A node without a number has the file above,
+with `null` in place of the numbers.
+
+### The number in a call
+
+The request has an optional field `node`. The kernel never sends it to its own server, so a frame
+there is what it was before there were nodes.
+
+| Caller | `node` in the request |
+|--------|-----------------------|
+| `kernel`, `console` | absent |
+| `link` | the number of this node; it may be absent in `host.node.facts` and `host.panel.seen` alone |
+
+Anything else is refused with `host.error.policy`, and so is every call that has to name the node
+while the node has no number yet. This is the first thing checked, before what the caller may do, the
+policy, the locks and the handler, so a call that reached the wrong server does nothing there. The
+journal carries `node=` in the records of operations and of unreadable frames. That number is the
+node's own, from the file; a foreign one appears only in the `detail` of the refusal.
+
+### Operations of the agent itself
+
+Two built-in operations need no section of a product and no readable policy, because they are how a
+node in trouble is seen at all. An argument they do not know is ignored, unlike in every other
+operation, so a newer panel can tell an older node more. Neither is ever removed and no field changes
+its meaning. They take no lock of the host.
+
+| Operation | Callers | Arguments and answer |
+|-----------|---------|----------------------|
+| `host.node.facts` | `link`, `console`; the console of a server that is not a node too | none; the facts below |
+| `host.panel.seen` | `link`, `kernel` | `{ recordedAt, term }` after the panel has written the node down in its database, or `{ revoked: true }`; answers `{}` |
+
+| Fact | What it says |
+|------|--------------|
+| `run` | a new number for every start of the agent |
+| `bootId`, `uptimeMs` | which boot of the server this is and how long it lasts |
+| `version`, `previous` | the version of the agent that answers, and the one `bin/previous` points at |
+| `arch`, `os`, `host` | the architecture, the name of the system and the name of the host |
+| `ops` | every operation of the agent, built in and contributed, in alphabetical order |
+| `policyError` | why the policy was not read, `null` when it was |
+| `trial`, `held`, `lastUpdate` | what `trial.json`, `held.json` and `last.json` in `/var/lib/keel-agent/update` say: `{ version, from, armedAt }`, `{ version, by, at }`, `{ order, from, to, outcome, reason, at }`; `null` without the file, and empty fields when it is there and cannot be read |
+
+What cannot be found out is `null`. A text is one line of at most 256 characters. Times are
+milliseconds since 1970, here and in the files.
+
+### The last contact
+
+The link calls `host.panel.seen` when the panel says that it has recorded the node, not when a packet
+arrives: a panel whose database is down is no contact. The agent keeps the last one in memory and in
+`/var/lib/keel-agent/contact.json`, mode 0600:
+
+```json
+{ "version": 1, "recordedAt": 1800000000000, "bootId": "…", "uptimeMs": 86400000, "term": 3, "revokedAt": null }
+```
+
+`{ revoked: true }` sets `revokedAt` unless it is set already, and the next `recordedAt` clears it.
+The file is replaced whole, once a minute at most and at once when `revokedAt` changes; when it cannot
+be written the call answers `host.error.io`, the memory has the contact all the same, and the next
+call writes again. A file that cannot be read when the agent starts counts as no contact, with an
+error in the journal.
+
+A handler asks `AgentScope::contact()`. Its `age` is counted by the uptime from the call of
+`host.panel.seen` while the server has not been restarted since, so a clock that jumps does not change
+it. After a restart the clock is all there is: the `age` is what it says since `recordedAt`, too
+little when the clock is behind, and nothing when it has gone back behind `recordedAt`. `connected()`
+is true for a contact of this boot not older than a minute and not revoked. On a node there is always
+an answer, an empty one before the first contact. On a server that is not a node the answer is `None`
+until something there calls `host.panel.seen`.
+
+### A policy that cannot be read
+
+On the server of the panel the agent does not start without its policy, as before. A node starts: the
+panel must be able to see what is wrong with it. It answers the two operations above and refuses every
+other one with `host.error.policy` and the reason, which `policyError` carries too. The policy is
+read at the start, so after mending it `keel privileged` is restarted.
+
+### A caller that has left
+
+A call that waits for its lock is dropped when its caller closes the connection, or only its sending
+half. The handler never runs, nothing is answered, and the journal has `outcome=abandoned` with what
+the call `awaited`. Without this a command given up by the panel would run minutes later, after
+whatever the panel decided instead. An operation that has begun is not stopped: it goes on to its end
+and is recorded as ever. A request sent behind a waiting one on the same connection is kept for its
+turn and goes with the connection. The agent keeps no more than one line of the largest size, 1 MiB,
+behind a call that waits: past that the call is refused with `host.error.frame`, its handler never
+runs, and the connection is closed.
+
+### In the status
+
+`keel agent status` prints the facts as the agent tells them and the rest from the files, so most of
+it is there when the agent does not answer: under `link` the number and the panel, what the service
+of the link wrote about its connection (`/var/lib/keel-link/state.json`), the last contact, at most a
+minute behind the memory of the agent, and a revocation; then `trial`, `held`, the last update, and
+whether the `policy` was read. Beside `versions` it names the version of the agent that answers when
+that is not `bin/current`, which means the service was not restarted.
 
 ## Duties and tools
 
