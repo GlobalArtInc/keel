@@ -10,6 +10,11 @@ use super::settings::{Kind, Settings};
 const OPTIONAL_SCOPES: [&str; 3] = ["profile", "email", "groups"];
 const USERNAME: &str = "preferred_username";
 
+pub struct Told {
+    pub username: Option<String>,
+    pub groups: Option<Vec<String>>,
+}
+
 pub fn depart(document: &Document, ask: &Ask<'_>) -> Url {
     let scope = scope(ask.settings.kind, document);
     let mut extra = vec![("nonce", ask.attempt.nonce), ("scope", scope.as_str())];
@@ -41,47 +46,87 @@ pub async fn exchange(
     outbound.form(token, &fields, None).await
 }
 
-pub async fn groups(
+pub async fn told(
     outbound: &Outbound,
     settings: &Settings,
     document: &Document,
     answer: &Value,
     claims: &Claims,
-) -> Result<Option<Vec<String>>, Trouble> {
+) -> Result<Told, Trouble> {
+    let named = |members: &Map<String, Value>| {
+        members
+            .get(USERNAME)
+            .and_then(Value::as_str)
+            .filter(|_| settings.kind == Kind::Oidc)
+            .map(str::to_owned)
+    };
+    let username = named(&claims.all);
     if settings.group.is_none() {
-        return Ok(None);
+        return Ok(Told {
+            username,
+            groups: None,
+        });
     }
-    if let Some(groups) = listed(&claims.all)? {
-        return Ok(Some(groups));
-    }
-    let userinfo = document.userinfo.as_ref().ok_or(Trouble::GroupUnknown)?;
-    let told = outbound.get(userinfo, Some(&access_token(answer)?)).await?;
-    if told.get("sub").and_then(Value::as_str) != Some(claims.subject.as_str()) {
-        return Err(Trouble::Answer(Reason::Subject));
-    }
-    let members = told.as_object().ok_or(Trouble::Answer(Reason::Format))?;
-    listed(members)?.map(Some).ok_or(Trouble::GroupUnknown)
+    let userinfo = userinfo(outbound, document, answer, &claims.subject);
+    let Some(groups) = listed(&claims.all)? else {
+        let members = userinfo.await?;
+        return Ok(Told {
+            username: username.or_else(|| named(&members)),
+            groups: Some(listed(&members)?.ok_or(Trouble::GroupUnknown)?),
+        });
+    };
+    let username = if username.is_some() || settings.kind != Kind::Oidc {
+        username
+    } else {
+        match userinfo.await {
+            Ok(members) => named(&members),
+            Err(foreign @ Trouble::Answer(Reason::Subject)) => return Err(foreign),
+            Err(trouble) => {
+                tracing::warn!(
+                    method = settings.id.as_str(),
+                    ?trouble,
+                    "a person signs in without the user name that userinfo should tell"
+                );
+                None
+            }
+        }
+    };
+    Ok(Told {
+        username,
+        groups: Some(groups),
+    })
 }
 
-pub fn person(kind: Kind, issuer: &str, claims: Claims, groups: Option<Vec<String>>) -> Person {
+pub fn person(kind: Kind, issuer: &str, claims: Claims, told: Told) -> Person {
     let labels: &[&str] = match kind {
         Kind::Oidc => &["email", USERNAME, "name"],
         Kind::Microsoft => &["email", USERNAME],
         _ => &["email"],
     };
-    let username = claims
-        .all
-        .get(USERNAME)
-        .and_then(Value::as_str)
-        .filter(|_| kind == Kind::Oidc)
-        .map(str::to_owned);
     Person {
         issuer: issuer.to_owned(),
         subject: claims.subject,
         label: label(&claims.all, labels),
-        username,
-        groups,
+        username: told.username,
+        groups: told.groups,
     }
+}
+
+async fn userinfo(
+    outbound: &Outbound,
+    document: &Document,
+    answer: &Value,
+    subject: &str,
+) -> Result<Map<String, Value>, Trouble> {
+    let address = document.userinfo.as_ref().ok_or(Trouble::GroupUnknown)?;
+    let told = outbound.get(address, Some(&access_token(answer)?)).await?;
+    let Value::Object(members) = told else {
+        return Err(Trouble::Answer(Reason::Format));
+    };
+    if members.get("sub").and_then(Value::as_str) != Some(subject) {
+        return Err(Trouble::Answer(Reason::Subject));
+    }
+    Ok(members)
 }
 
 fn scope(kind: Kind, document: &Document) -> String {

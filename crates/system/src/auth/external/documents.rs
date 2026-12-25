@@ -65,25 +65,34 @@ impl From<Wrong> for Fault {
 
 impl From<Failure> for Fault {
     fn from(failure: Failure) -> Self {
-        match failure {
-            Failure::Unreachable
+        if unanswered(&failure) {
+            Fault::Unreachable
+        } else {
+            Fault::Wrong(Wrong::Document)
+        }
+    }
+}
+
+pub fn unanswered(failure: &Failure) -> bool {
+    matches!(
+        failure,
+        Failure::Unreachable
             | Failure::Refused {
                 status: TOO_MANY_REQUESTS | SERVER_ERROR..,
                 ..
-            } => Fault::Unreachable,
-            Failure::Refused { .. } | Failure::Format => Fault::Wrong(Wrong::Document),
-        }
-    }
+            }
+    )
 }
 
 #[derive(Default)]
 pub struct Documents {
     methods: Mutex<HashMap<String, Method>>,
-    remembered: Mutex<HashMap<String, Remembered>>,
+    remembered: Mutex<HashMap<(&'static str, String), Remembered>>,
 }
 
 struct Method {
     revision: i64,
+    issuer: Option<String>,
     until: DateTime<Utc>,
     shelf: Arc<Turn<Shelf>>,
 }
@@ -199,11 +208,11 @@ impl Documents {
         self.methods().remove(id);
     }
 
-    pub fn remember(&self, entered: &str, document: Document, now: DateTime<Utc>) {
+    pub fn remember(&self, kind: Kind, entered: &str, document: Document, now: DateTime<Utc>) {
         let mut remembered = self.remembered();
         remembered.retain(|_, held| held.until > now);
         remembered.insert(
-            entered.to_owned(),
+            (kind.as_str(), entered.to_owned()),
             Remembered {
                 document,
                 until: now + Duration::seconds(REMEMBERED_SECONDS),
@@ -211,9 +220,9 @@ impl Documents {
         );
     }
 
-    pub fn recall(&self, entered: &str, now: DateTime<Utc>) -> Option<Document> {
+    pub fn recall(&self, kind: Kind, entered: &str, now: DateTime<Utc>) -> Option<Document> {
         self.remembered()
-            .get(entered)
+            .get(&(kind.as_str(), entered.to_owned()))
             .filter(|held| held.until > now)
             .map(|held| held.document.clone())
     }
@@ -223,7 +232,9 @@ impl Documents {
         let mut methods = self.methods();
         methods.retain(|_, method| method.until > now);
         match methods.get_mut(&settings.id) {
-            Some(method) if method.revision == settings.revision => {
+            Some(method)
+                if method.revision == settings.revision && method.issuer == settings.issuer =>
+            {
                 method.until = until;
                 method.shelf.clone()
             }
@@ -233,6 +244,7 @@ impl Documents {
                     settings.id.clone(),
                     Method {
                         revision: settings.revision,
+                        issuer: settings.issuer.clone(),
                         until,
                         shelf: shelf.clone(),
                     },
@@ -246,7 +258,7 @@ impl Documents {
         self.methods.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn remembered(&self) -> MutexGuard<'_, HashMap<String, Remembered>> {
+    fn remembered(&self) -> MutexGuard<'_, HashMap<(&'static str, String), Remembered>> {
         self.remembered
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -515,7 +527,7 @@ mod tests {
     }
 
     #[keel_testkit::tokio::test]
-    async fn a_document_belongs_to_one_revision_of_a_method_and_is_forgotten_on_demand() {
+    async fn a_document_belongs_to_one_revision_and_issuer_and_is_forgotten_on_demand() {
         let (harness, idp) = serving().await;
         let documents = Documents::default();
         let mut settings = oidc(&idp.url(""));
@@ -533,6 +545,27 @@ mod tests {
         documents.forget(&settings.id);
         documents.of(&settings, now()).await.expect("a document");
         assert_eq!(idp.count(DISCOVERY), 3);
+        let other = idp.url("/other");
+        idp.issuer(&other);
+        settings.issuer = Some(other.clone());
+        let read = documents.of(&settings, now()).await.expect("a document");
+        assert_eq!(read.issuer, other);
+        assert_eq!(idp.count(DISCOVERY), 4);
+        harness.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn an_address_without_a_document_differs_from_a_service_that_is_down() {
+        let (harness, idp) = serving().await;
+        let entered = idp.url("");
+        for (status, fault) in [
+            (404, WRONG_DOCUMENT),
+            (429, Fault::Unreachable),
+            (500, Fault::Unreachable),
+        ] {
+            idp.reply(DISCOVERY, status, json!({}));
+            assert_eq!(probe(Kind::Oidc, &entered).await, Err(fault), "{status}");
+        }
         harness.finish().await;
     }
 
@@ -565,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn a_document_read_ahead_is_remembered_for_half_a_minute_under_the_entered_address() {
+    fn a_document_read_ahead_is_remembered_for_half_a_minute_under_its_kind_and_address() {
         let documents = Documents::default();
         let address = Url::parse("https://id.example").expect("an address");
         let document = Document {
@@ -579,12 +612,14 @@ mod tests {
             scopes: Vec::new(),
             claims: Vec::new(),
         };
-        documents.remember("https://id.example/", document.clone(), now());
-        let recalled = |entered: &str, seconds: i64| {
-            documents.recall(entered, now() + Duration::seconds(seconds))
+        let entered = "https://id.example/";
+        documents.remember(Kind::Microsoft, entered, document.clone(), now());
+        let recalled = |kind: Kind, entered: &str, seconds: i64| {
+            documents.recall(kind, entered, now() + Duration::seconds(seconds))
         };
-        assert_eq!(recalled("https://id.example/", 29), Some(document));
-        assert_eq!(recalled("https://id.example/", 30), None);
-        assert_eq!(recalled("https://id.example", 0), None);
+        assert_eq!(recalled(Kind::Microsoft, entered, 29), Some(document));
+        assert_eq!(recalled(Kind::Microsoft, entered, 30), None);
+        assert_eq!(recalled(Kind::Microsoft, "https://id.example", 0), None);
+        assert_eq!(recalled(Kind::Oidc, entered, 0), None);
     }
 }

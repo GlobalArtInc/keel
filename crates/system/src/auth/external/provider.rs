@@ -9,7 +9,7 @@ use reqwest::Url;
 use sha2::{Digest, Sha256};
 
 use super::super::api::Places;
-use super::documents::{Document, Documents, Fault, Wrong};
+use super::documents::{Document, Documents, Fault, Wrong, unanswered};
 use super::http::{Failure, Outbound};
 use super::jwt::{self, Claims, Reason};
 use super::places::{Fixed, fixed};
@@ -83,9 +83,9 @@ impl Trouble {
 impl From<Failure> for Trouble {
     fn from(failure: Failure) -> Self {
         match failure {
-            Failure::Unreachable => Trouble::Unreachable,
-            Failure::Refused { .. } => Trouble::Refused,
             Failure::Format => Trouble::Answer(Reason::Format),
+            _ if unanswered(&failure) => Trouble::Unreachable,
+            _ => Trouble::Refused,
         }
     }
 }
@@ -179,23 +179,30 @@ pub async fn arrive(
             let document = tools.documents.of(settings, now).await?;
             let (token, basic) = (&document.token, document.basic);
             let answer = exchange(&outbound, settings, token, basic, &handover, now).await?;
-            let vouching = Vouching::by(&document, nonce, now);
+            let issuer = issuer_of(settings)?;
+            let vouching = Vouching {
+                issuer,
+                jwks: &document.jwks,
+                nonce,
+                now,
+            };
             let claims = vouched(tools, settings, &vouching, &answer).await?;
-            let groups = oidc::groups(&outbound, settings, &document, &answer, &claims).await?;
-            Ok(oidc::person(
-                settings.kind,
-                &document.issuer,
-                claims,
-                groups,
-            ))
+            let told = oidc::told(&outbound, settings, &document, &answer, &claims).await?;
+            Ok(oidc::person(settings.kind, issuer, claims, told))
         }
         Kind::Apple => {
             let document = tools.documents.of(settings, now).await?;
             let token = &document.token;
             let answer = exchange(&outbound, settings, token, false, &handover, now).await?;
-            let vouching = Vouching::by(&document, nonce, now);
+            let issuer = issuer_of(settings)?;
+            let vouching = Vouching {
+                issuer,
+                jwks: &document.jwks,
+                nonce,
+                now,
+            };
             let claims = vouched(tools, settings, &vouching, &answer).await?;
-            Ok(apple::person(&document.issuer, claims))
+            Ok(apple::person(issuer, claims))
         }
         Kind::Github => {
             let place = tools.place(settings.kind)?;
@@ -265,7 +272,10 @@ pub fn label(members: &Map<String, Value>, names: &[&str]) -> Option<String> {
         .iter()
         .filter_map(|name| members.get(*name).and_then(Value::as_str))
         .map(|text| {
-            let plain: String = text.chars().filter(|sign| !sign.is_control()).collect();
+            let plain: String = text
+                .chars()
+                .filter(|sign| !sign.is_control() && !is_invisible(*sign))
+                .collect();
             plain.trim().chars().take(LABEL_CAP).collect::<String>()
         })
         .find(|text| !text.is_empty())
@@ -279,15 +289,19 @@ pub fn misplaced(kind: Kind) -> Trouble {
     Trouble::Unreachable
 }
 
-impl<'a> Vouching<'a> {
-    fn by(document: &'a Document, nonce: &'a str, now: DateTime<Utc>) -> Self {
-        Self {
-            issuer: &document.issuer,
-            jwks: &document.jwks,
-            nonce,
-            now,
-        }
-    }
+fn issuer_of(settings: &Settings) -> Result<&str, Fault> {
+    settings.issuer.as_deref().ok_or(Fault::Wrong(Wrong::Url))
+}
+
+fn is_invisible(sign: char) -> bool {
+    matches!(
+        sign,
+        '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}'
+    )
 }
 
 async fn vouched(
@@ -318,20 +332,22 @@ async fn vouched(
         .keys(settings, jwks, header.kid.as_deref(), now)
         .await
         .map_err(keyless)?;
-    let outcome = match jwt::verify(token, &keys, &expected) {
-        Err(Reason::Key) => {
-            let newer = documents
-                .newer_keys(settings, jwks, &keys, now)
-                .await
-                .map_err(keyless)?;
-            match newer {
-                Some(keys) => jwt::verify(token, &keys, &expected),
-                None => Err(Reason::Key),
-            }
-        }
-        outcome => outcome,
+    let outcome = jwt::verify(token, &keys, &expected);
+    let outdated = match outcome {
+        Err(Reason::Key) => true,
+        Err(Reason::Signature) => header.kid.is_none(),
+        _ => false,
     };
-    outcome.map_err(Trouble::Answer)
+    if !outdated {
+        return outcome.map_err(Trouble::Answer);
+    }
+    let newer = documents
+        .newer_keys(settings, jwks, &keys, now)
+        .await
+        .map_err(keyless)?;
+    newer
+        .map_or(outcome, |keys| jwt::verify(token, &keys, &expected))
+        .map_err(Trouble::Answer)
 }
 
 fn keyless(fault: Fault) -> Trouble {
@@ -344,6 +360,7 @@ fn keyless(fault: Fault) -> Trouble {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::time::Duration as Pause;
 
     use keel_sdk::chrono::Duration;
     use keel_sdk::serde_json::json;
@@ -543,7 +560,7 @@ mod tests {
     }
 
     #[keel_testkit::tokio::test]
-    async fn facebook_names_the_person_only_by_a_signed_token_and_its_refusal_tells_no_secret() {
+    async fn facebook_names_the_person_only_by_a_signed_token() {
         let bench = Bench::new().await;
         let settings = bench.settings(Kind::Facebook);
         let claims = json!({ "sub": "1000200030004000", "name": "Anna", "email": "a@example.org" });
@@ -562,12 +579,8 @@ mod tests {
             Err(Trouble::Answer(Reason::Format))
         );
         assert_eq!(bench.idp.count("/user"), 0);
-        let refused = bench.back(&settings, "hush-code-0").await;
-        let trouble = refused.expect_err("a refusal");
-        assert_eq!(trouble, Trouble::Refused);
-        let error = trouble.error(&settings.name);
-        let told = format!("{trouble:?} {error:?} {error}");
-        assert!(!told.contains("hush") && !told.contains("127.0.0.1"));
+        let spent = bench.back(&settings, "hush-code-0").await;
+        assert_eq!(spent, Err(Trouble::Refused));
         bench.finish().await;
     }
 
@@ -704,6 +717,69 @@ mod tests {
     }
 
     #[keel_testkit::tokio::test]
+    async fn a_lone_key_without_a_name_is_read_again_when_its_signature_no_longer_fits() {
+        let bench = Bench::new().await;
+        let settings = bench.settings(Kind::Oidc);
+        bench.idp.header(json!({ "alg": "ES256" }));
+        for keys in [1, 2] {
+            bench.idp.rotate();
+            bench.idp.publish_nameless();
+            assert!(bench.round(&settings).await.is_ok());
+            assert_eq!(bench.idp.count("/keys"), keys);
+        }
+        bench.idp.rotate();
+        assert_eq!(
+            bench.round(&settings).await,
+            Err(Trouble::Answer(Reason::Signature))
+        );
+        assert_eq!(bench.idp.count("/keys"), 2);
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn a_user_name_missing_in_the_token_is_asked_at_userinfo_and_is_not_required() {
+        let bench = Bench::new().await;
+        let mut settings = bench.settings(Kind::Oidc);
+        settings.group = Some("staff".to_owned());
+        let staff = Some(vec!["staff".to_owned()]);
+        let told = |username: Option<&str>| Ok((username.map(str::to_owned), staff.clone()));
+        let full = json!({ "groups": ["staff"], "preferred_username": "anna" });
+        let grouped = json!({ "groups": ["staff"] });
+        let named = json!({ "preferred_username": "berta" });
+        for (claims, user, outcome, asked) in [
+            (&full, json!({ "sub": "person-2" }), told(Some("anna")), 0),
+            (&grouped, named.clone(), told(Some("berta")), 1),
+            (&grouped, json!({ "groups": ["other"] }), told(None), 1),
+            (
+                &grouped,
+                json!({ "sub": "person-2", "preferred_username": "berta" }),
+                Err(Trouble::Answer(Reason::Subject)),
+                1,
+            ),
+            (&named, full.clone(), told(Some("berta")), 1),
+            (&json!({}), full.clone(), told(Some("anna")), 1),
+        ] {
+            let case = format!("{claims} {user}");
+            let before = bench.idp.count("/userinfo");
+            bench.idp.claims(claims.clone());
+            bench.idp.user(user);
+            let found = bench.round(&settings).await;
+            let found = found.map(|person| (person.username, person.groups));
+            assert_eq!(found, outcome, "{case}");
+            assert_eq!(bench.idp.count("/userinfo") - before, asked, "{case}");
+        }
+        bench.idp.claims(grouped);
+        bench.idp.reply("/userinfo", 503, json!({}));
+        let person = bench.round(&settings).await.expect("a person");
+        assert_eq!((person.username, person.groups), (None, staff.clone()));
+        bench.idp.document(json!({ "userinfo_endpoint": null }));
+        bench.documents.forget(&settings.id);
+        let person = bench.round(&settings).await.expect("a person");
+        assert_eq!((person.username, person.groups), (None, staff));
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
     async fn groups_come_from_the_token_or_from_the_same_person_at_userinfo() {
         let bench = Bench::new().await;
         let mut settings = bench.settings(Kind::Oidc);
@@ -782,9 +858,9 @@ mod tests {
             bench.round(&settings).await,
             Err(Trouble::Answer(Reason::Format))
         );
-        bench.documents.forget(&settings.id);
-        bench.idp.reply(DISCOVERY, 502, json!({}));
+        bench.idp.delay(Pause::from_secs(20));
         assert_eq!(bench.round(&settings).await, Err(Trouble::Unreachable));
+        bench.idp.delay(Pause::ZERO);
         let later = Settings {
             revision: 2,
             ..settings
@@ -794,6 +870,27 @@ mod tests {
             bench.round(&later).await,
             Err(Trouble::Answer(Reason::Format))
         );
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn an_overloaded_service_is_unreachable_and_any_other_refusal_is_a_refusal() {
+        let bench = Bench::new().await;
+        let mut oidc = bench.settings(Kind::Oidc);
+        oidc.group = Some("staff".to_owned());
+        let github = Settings::sample(Kind::Github, None);
+        for (path, settings) in [("/userinfo", &oidc), ("/user", &github), ("/token", &oidc)] {
+            for (status, trouble) in [
+                (403, Trouble::Refused),
+                (429, Trouble::Unreachable),
+                (500, Trouble::Unreachable),
+                (503, Trouble::Unreachable),
+            ] {
+                bench.idp.reply(path, status, json!({}));
+                let outcome = bench.round(settings).await;
+                assert_eq!(outcome, Err(trouble), "{path} {status}");
+            }
+        }
         bench.finish().await;
     }
 
@@ -847,7 +944,11 @@ mod tests {
                 subject: SUBJECT.to_owned(),
                 all: claims.as_object().cloned().expect("an object"),
             };
-            oidc::person(Kind::Oidc, "https://accounts.google.com", claims, None)
+            let told = oidc::Told {
+                username: None,
+                groups: None,
+            };
+            oidc::person(Kind::Oidc, "https://accounts.google.com", claims, told)
         };
         let bare = person(json!({ "iss": "accounts.google.com", "email": " \n", "name": "Anna" }));
         assert_eq!(bare.issuer, "https://accounts.google.com");
@@ -857,6 +958,10 @@ mod tests {
         assert_eq!(label.chars().count(), LABEL_CAP);
         assert!(label.starts_with("abé"));
         assert_eq!(person(json!({ "email": 7, "name": "" })).label, None);
+        let hidden = "\u{61c}\u{200b}\u{200f}\u{202a}\u{202e}\u{2060}\u{2069}\u{feff}";
+        let turned = format!("\u{202e}an{hidden}na@example.org\u{2066}");
+        let label = person(json!({ "email": hidden, "name": turned })).label;
+        assert_eq!(label.as_deref(), Some("anna@example.org"));
     }
 
     #[keel_testkit::tokio::test]

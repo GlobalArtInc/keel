@@ -73,7 +73,7 @@ impl Idp {
             issuer: String::new(),
             now,
             secret: Some(SECRET.to_owned()),
-            published: vec![public_key(&signer, "k1")],
+            published: vec![public_key(&signer, Some("k1"))],
             signer,
             header: json!({ "alg": "ES256", "kid": "k1" }),
             document: json!({}),
@@ -135,7 +135,12 @@ impl Idp {
 
     pub fn publish(&self, kid: &str) {
         let mut script = self.script();
-        script.published = vec![public_key(&script.signer, kid)];
+        script.published = vec![public_key(&script.signer, Some(kid))];
+    }
+
+    pub fn publish_nameless(&self) {
+        let mut script = self.script();
+        script.published = vec![public_key(&script.signer, None)];
     }
 
     pub fn delay(&self, delay: Duration) {
@@ -332,15 +337,15 @@ fn signer() -> EcdsaKeyPair {
     EcdsaKeyPair::from_pkcs8(algorithm, document.as_ref(), &random).expect("a key pair")
 }
 
-fn public_key(signer: &EcdsaKeyPair, kid: &str) -> Value {
+fn public_key(signer: &EcdsaKeyPair, kid: Option<&str>) -> Value {
     let point = signer.public_key().as_ref();
-    json!({
+    let key = json!({
         "kty": "EC",
         "crv": "P-256",
-        "kid": kid,
         "x": URL_SAFE_NO_PAD.encode(&point[1..33]),
         "y": URL_SAFE_NO_PAD.encode(&point[33..]),
-    })
+    });
+    merged(key, &json!({ "kid": kid }))
 }
 
 fn refusal(status: u16, code: &str) -> Response {
