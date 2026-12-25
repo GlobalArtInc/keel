@@ -83,6 +83,7 @@ formats! {
     NetworkId, is_hash, "a full network id of 64 hexadecimal digits";
     Name, is_name, "a name of up to 63 lowercase letters, digits, dots, dashes and underscores";
     AdoptedName, is_adopted_name, "a name of up to 63 letters, digits, dots, dashes and underscores, or the hash of a nameless volume";
+    FileName, is_file_name, "a name of a file of up to 63 letters, digits, dots, dashes and underscores";
     Registry, is_registry, "a registry such as docker.io or registry.example.com:5000";
     ImageRef, is_image_ref, "an image with its registry and a tag or a digest";
     Digest, is_digest, "a digest of sha256";
@@ -247,6 +248,12 @@ fn is_given_name(text: &str) -> bool {
         && text.starts_with(|first: char| first.is_ascii_alphanumeric())
         && text.bytes().all(is_name_byte)
         && !text.contains("..")
+}
+
+fn is_file_name(text: &str) -> bool {
+    (1..=NAME_LIMIT).contains(&text.len())
+        && text.bytes().all(is_name_byte)
+        && !matches!(text, "." | "..")
 }
 
 fn is_name_byte(byte: u8) -> bool {

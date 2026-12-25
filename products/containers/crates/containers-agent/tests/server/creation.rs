@@ -1,0 +1,249 @@
+use std::fs;
+use std::time::SystemTime;
+
+use keel_containers_agent::{Create, Store};
+use keel_containers_rules::names::Digest;
+use keel_containers_rules::ports::{Protocol, Taken};
+use serde_json::{Value, json};
+
+use super::fake::Cut;
+use super::{SECRET, asked, create, key, op, plain, shop, spec};
+
+#[test]
+fn a_container_is_made_and_started_and_the_same_call_gives_the_same_answer() {
+    let room = shop();
+    let server = room.server();
+    let done = server.create(&create(1)).unwrap();
+    let made = done.id.clone().unwrap();
+    assert!(room.fake.world().is_running(made.as_str()));
+    assert_eq!(room.ports.guarded.lock().unwrap().len(), 1);
+    room.fake.calls();
+    assert_eq!(server.create(&create(1)).unwrap(), done);
+    assert!(room.fake.calls().is_empty());
+    let other = asked(json!({ "op": op(1), "id": made }));
+    assert_eq!(key(server.start(&other)), "failed.other_arguments");
+    let listed = server.list().unwrap();
+    assert_eq!((listed.containers.len(), listed.missing.len()), (1, 0));
+}
+
+#[test]
+fn the_state_and_the_answers_name_a_secret_and_never_hold_it() {
+    let room = shop();
+    let server = room.server();
+    let made = server.create(&create(1)).unwrap().id.unwrap();
+    let kept = room.kept();
+    let hash = Digest::of(SECRET.as_bytes());
+    assert!(!kept.contains(SECRET) && !kept.contains(hash.hex()));
+    let record = fs::read(room.state().join("containers/1.json")).unwrap();
+    let record: Value = serde_json::from_slice(&record).unwrap();
+    let described = &record["content"]["current"]["bound"]["record"]["described"];
+    assert_eq!(
+        described["/Config/Env"],
+        json!(["NODE_ENV=production", "PASSWORD"])
+    );
+    let one = asked(json!({ "id": made }));
+    let shown = serde_json::to_string(&server.get(&one).unwrap()).unwrap();
+    assert!(shown.contains("PASSWORD") && !shown.contains(SECRET));
+    let values = server.env_read(&one).unwrap();
+    assert!(values.iter().any(|one| one.secret && one.value == SECRET));
+    assert!(!format!("{values:?}").contains(SECRET));
+}
+
+#[test]
+fn a_lost_answer_makes_neither_a_second_container_nor_a_lost_one() {
+    for lost in ["containers/create", "start"] {
+        let room = shop();
+        room.fake.world().lost = Some(lost);
+        let server = room.server();
+        let mut answer = server.create(&create(1));
+        if answer.is_err() {
+            answer = server.create(&create(1));
+        }
+        let made = answer.unwrap().id.unwrap();
+        let world = room.fake.world();
+        assert_eq!(world.containers.len(), 1, "{lost}");
+        assert!(world.is_running(made.as_str()), "{lost}");
+    }
+}
+
+#[test]
+fn a_creation_cut_at_any_call_of_the_engine_goes_on_or_is_cleaned_up() {
+    for performed in [false, true] {
+        for after in 0.. {
+            assert!(after < 200, "the creation never ends");
+            let cut_off = || {
+                let room = shop();
+                room.fake.world().cut = Some(Cut {
+                    after,
+                    performed,
+                    has_come: false,
+                });
+                let answer = room.server().create(&create(1));
+                let cut = room.fake.world().cut.take().unwrap();
+                (room, answer, cut.has_come)
+            };
+            let (room, answer, has_come) = cut_off();
+            if !has_come {
+                answer.unwrap();
+                break;
+            }
+            let place = format!("cut after {after}, performed: {performed}");
+            let made = room.server().create(&create(1)).unwrap().id.unwrap();
+            {
+                let world = room.fake.world();
+                assert_eq!(world.containers.len(), 1, "{place}");
+                assert_eq!(world.volumes.len(), 1, "{place}");
+                assert!(world.is_running(made.as_str()), "{place}");
+            }
+            let listed = room.server().list().unwrap();
+            assert_eq!(listed.containers.len(), 1, "{place}");
+            assert_eq!(listed.missing.len(), 0, "{place}");
+            assert!(listed.containers[0].record.is_some(), "{place}");
+
+            let (room, answer, _) = cut_off();
+            let server = room.server();
+            server.recover(SystemTime::now()).unwrap();
+            server.settle().unwrap();
+            let listed = server.list().unwrap();
+            assert_eq!(listed.missing.len(), 0, "{place}");
+            assert!(
+                listed.containers.iter().all(|one| one.record.is_some()),
+                "{place}"
+            );
+            if answer.is_err() {
+                let again = key(server.create(&create(1)));
+                assert!(["yes", "failed.interrupted"].contains(&&*again), "{place}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_container_that_is_not_as_described_never_starts() {
+    let room = shop();
+    let server = room.server();
+    for (number, place, value, refused) in [
+        (1, "/HostConfig/Privileged", json!(true), "not_as_described"),
+        (2, "/Config/Env", json!(["PASSWORD=x"]), "not_as_described"),
+        (3, "/State/Running", json!(true), "started_elsewhere"),
+    ] {
+        room.fake.world().spoil = Some((place, value));
+        room.fake.calls();
+        let answer = key(server.create(&create(number)));
+        assert_eq!(answer, format!("failed.{refused}"), "{place}");
+        let calls = room.fake.calls();
+        assert!(
+            calls.iter().all(|call| !call.ends_with("/start")),
+            "{calls:?}"
+        );
+        assert!(room.fake.world().containers.is_empty());
+        assert!(server.list().unwrap().missing.is_empty());
+    }
+}
+
+#[test]
+fn a_nameless_volume_of_an_image_gets_a_name_of_its_own() {
+    let room = shop();
+    room.fake.world().image_volumes = vec!["/var/lib/content", "/cache"];
+    let server = room.server();
+    server.create(&create(1)).unwrap();
+    server.create(&create(2)).unwrap();
+    let volumes = server.volume_list().unwrap();
+    let ours: Vec<_> = volumes.iter().filter(|volume| volume.is_ours).collect();
+    assert_eq!((volumes.len(), ours.len()), (3, 2));
+    assert!(ours.iter().all(|volume| volume.used_by.len() == 1));
+}
+
+#[test]
+fn what_is_taken_or_missing_refuses_a_creation_and_leaves_nothing() {
+    let room = shop();
+    let server = room.server();
+    let field = |number, refused: &str| {
+        let answer = server.create(&create(number)).unwrap_err();
+        assert_eq!(answer.refusals()[0].key, refused);
+    };
+    room.ports.busy.lock().unwrap().push(Taken {
+        port: 18080,
+        protocol: Protocol::Tcp,
+    });
+    field(1, "containers.refusal.port_taken");
+    room.ports.busy.lock().unwrap().clear();
+    room.fake.world().networks.remove("shop");
+    field(2, "containers.refusal.network_missing");
+    room.fake.world().volumes.clear();
+    assert_eq!(key(server.create(&create(3))), "failed.no_volume");
+    assert!(room.fake.world().containers.is_empty());
+    assert!(server.list().unwrap().missing.is_empty());
+}
+
+#[test]
+fn user_numbers_of_an_account_refuse_every_creation_on_podman() {
+    let room = shop();
+    room.fake.world().is_podman = true;
+    let from = 700_000_000;
+    let range = json!({ "from": from, "to": from + 10 * 65_536 - 1 });
+    let server = room.server_with(json!({ "engine": "podman", "id_range": range }));
+    let accounts = format!(
+        "root:x:0:0::/:/bin/sh\nmag:x:{0}:{0}::/:/bin/sh\n",
+        from + 5
+    );
+    fs::write(room.base().join("etc/passwd"), accounts).unwrap();
+    let request: Create = asked(json!({ "op": op(1), "spec": plain("magazine") }));
+    assert_eq!(key(server.create(&request)), "failed.user_numbers");
+    let calls = room.fake.calls();
+    assert!(calls.is_empty(), "{calls:?}");
+    let store = Store::open(&room.state(), nix::unistd::geteuid().as_raw()).unwrap();
+    assert!(store.containers().list().unwrap().is_empty());
+}
+
+#[test]
+fn an_unknown_field_is_refused_at_every_level_of_a_request() {
+    fn objects(value: &Value, at: &str, found: &mut Vec<String>) {
+        match value {
+            Value::Object(fields) => {
+                found.push(at.to_owned());
+                for (name, inner) in fields {
+                    objects(inner, &format!("{at}/{name}"), found);
+                }
+            }
+            Value::Array(items) => {
+                for (place, inner) in items.iter().enumerate() {
+                    objects(inner, &format!("{at}/{place}"), found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut spec = spec();
+    let file = json!([{ "name": "Caddyfile", "target": "/etc/caddy/Caddyfile" }]);
+    let folder = json!({ "stack": "shop", "folder": "pictures" });
+    for (field, value) in [
+        ("files", file.clone()),
+        ("secrets", file),
+        (
+            "folders",
+            json!([{ "source": folder, "target": "/pictures" }]),
+        ),
+        ("tmpfs", json!([{ "target": "/tmp" }])),
+        ("health", json!({ "test": ["CMD", "true"] })),
+        (
+            "ulimits",
+            json!([{ "name": "nofile", "soft": 1, "hard": 1 }]),
+        ),
+        ("labels", json!([{ "name": "a", "value": "b" }])),
+    ] {
+        spec[field] = value;
+    }
+    let files = json!([{ "name": "Caddyfile", "content": "a" }]);
+    let whole = json!({ "op": op(1), "spec": spec, "files": files });
+    let read = |request: Value| serde_json::from_value::<Create>(request);
+    read(whole.clone()).unwrap();
+    let mut places = Vec::new();
+    objects(&whole, "", &mut places);
+    assert_eq!(places.len(), 17);
+    for place in places {
+        let mut spoiled = whole.clone();
+        spoiled.pointer_mut(&place).unwrap()["extra"] = json!(1);
+        assert!(read(spoiled).is_err(), "{place}");
+    }
+}

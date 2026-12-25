@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use keel_containers_agent::{Bound, ContainerRecord, EngineName, Error, Guard, Made, Store, Want};
-use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, Name};
+use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, FileName, Name};
 use keel_containers_rules::spec::Spec;
 use nix::unistd::geteuid;
 use serde_json::{Value, json};
@@ -61,6 +61,10 @@ pub fn set_mode(path: &Path, mode: u32) {
 
 pub fn name(text: &str) -> Name {
     Name::new(text).unwrap()
+}
+
+pub fn file_name(text: &str) -> FileName {
+    FileName::new(text).unwrap()
 }
 
 pub fn stack(text: &str) -> AdoptedName {

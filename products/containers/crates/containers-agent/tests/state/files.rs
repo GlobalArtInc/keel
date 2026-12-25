@@ -10,7 +10,7 @@ use keel_containers_agent::{
 use keel_containers_rules::names::{AdoptedName, Name};
 use serde_json::json;
 
-use crate::support::{Room, container, guard, name, set_mode, stack};
+use crate::support::{Room, container, file_name, guard, set_mode, stack};
 
 fn content(text: &str) -> Content {
     Content::new(text).unwrap()
@@ -35,7 +35,7 @@ fn a_file_is_kept_by_its_content_and_goes_when_nothing_names_it() {
         let content = content(text);
         store
             .files()
-            .put(&lock, &owner, &name("app.conf"), &content, false)
+            .put(&lock, &owner, &file_name("app.conf"), &content, false)
             .unwrap()
     };
     let first = put("one");
@@ -78,7 +78,7 @@ fn a_file_is_kept_by_its_content_and_goes_when_nothing_names_it() {
     assert_eq!(cleaned.files, 1);
     assert!(!place(&room, number, &first).exists());
 
-    let removed = store.files().remove(&lock, &owner, &name("app.conf"));
+    let removed = store.files().remove(&lock, &owner, &file_name("app.conf"));
     assert!(removed.unwrap());
     assert!(store.files().list(&owner).unwrap().is_empty());
     assert!(place(&room, number, &second).exists());
@@ -97,7 +97,7 @@ fn a_lost_key_is_an_error_and_not_a_new_key() {
     let number = store.containers().add(&lock, &container()).unwrap();
     let owner = Owner::Container(number);
     let put = || {
-        let (name, content) = (name("app.conf"), content("one"));
+        let (name, content) = (file_name("app.conf"), content("one"));
         store.files().put(&lock, &owner, &name, &content, false)
     };
     let held = put().unwrap();
@@ -124,9 +124,13 @@ fn the_files_of_a_stack_go_with_its_last_container() {
     };
     let numbers = [0, 1].map(|_| store.containers().add(&lock, &of_stack).unwrap());
     let owner = Owner::Stack(stack("shop"));
-    let put = store
-        .files()
-        .put(&lock, &owner, &name("app.conf"), &content("one"), false);
+    let put = store.files().put(
+        &lock,
+        &owner,
+        &file_name("app.conf"),
+        &content("one"),
+        false,
+    );
     put.unwrap();
     let shelves = || fs::read_dir(room.at("files")).unwrap().count();
     assert!(store.containers().remove(&lock, numbers[0]).unwrap());
@@ -150,7 +154,7 @@ fn nothing_is_dropped_while_a_record_cannot_be_read() {
     let put = |text: &str| {
         store
             .files()
-            .put(&lock, &owner, &name("app.conf"), &content(text), false)
+            .put(&lock, &owner, &file_name("app.conf"), &content(text), false)
             .unwrap()
     };
     let first = put("one");
@@ -182,7 +186,7 @@ fn a_changed_file_or_a_link_in_its_place_reaches_no_container() {
         let content = content(text);
         store
             .files()
-            .put(&lock, &owner, &name("app.conf"), &content, false)
+            .put(&lock, &owner, &file_name("app.conf"), &content, false)
     };
     let held = put("ours").unwrap();
     let path = place(&room, number, &held);
@@ -227,7 +231,7 @@ fn an_owner_is_known_and_has_so_many_files_of_such_a_size() {
     let put = |owner: &Owner, file: &str| {
         store
             .files()
-            .put(&lock, owner, &name(file), &content(file), false)
+            .put(&lock, owner, &file_name(file), &content(file), false)
     };
     let unknown: Number = serde_json::from_value(json!(5)).unwrap();
     for owner in [Owner::Container(unknown), Owner::Stack(stack("shop"))] {

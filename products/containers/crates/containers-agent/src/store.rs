@@ -12,6 +12,7 @@ use crate::files::Files;
 use crate::keys::{self, Key, Mark};
 use crate::lock::{Guard, Line};
 use crate::operations::Operations;
+use crate::ours::{self, Ours, OursList};
 use crate::rights::guarded;
 use crate::stored;
 use crate::touched::{self, TouchedList};
@@ -92,6 +93,10 @@ impl Store {
         TouchedList::new(self)
     }
 
+    pub(crate) fn ours(&self) -> OursList<'_> {
+        OursList::new(self)
+    }
+
     pub fn files(&self) -> Files<'_> {
         Files::new(self)
     }
@@ -136,6 +141,9 @@ impl Store {
             }
             if !self.root.has(touched::FILE)? {
                 stored::save(&self.root, touched::FILE, &Touched::default())?;
+            }
+            if !self.root.has(ours::FILE)? {
+                stored::save(&self.root, ours::FILE, &Ours::default())?;
             }
             if !self.root.has(containers::NEXT)? {
                 stored::save(&self.root, containers::NEXT, &containers::Next::default())?;

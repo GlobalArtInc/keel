@@ -1,0 +1,209 @@
+use std::collections::BTreeMap;
+use std::fmt;
+
+use keel_containers_engine::Error as EngineError;
+use keel_containers_rules::gate::Denied;
+use keel_containers_rules::kind::Reason;
+use keel_containers_rules::refusal::Refusal;
+use serde::Serialize;
+
+use crate::error::Error;
+use crate::operations::Failure;
+use crate::secrets::Secrets;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Refused {
+    #[serde(flatten)]
+    failure: Failure,
+    refusals: Vec<Refusal>,
+    #[serde(skip)]
+    is_passing: bool,
+}
+
+impl Refused {
+    pub(crate) fn new(key: &'static str) -> Self {
+        Failure::plain(key).into()
+    }
+
+    pub(crate) fn with(mut self, name: &str, value: impl ToString) -> Self {
+        self.failure.add(name, &value.to_string());
+        self
+    }
+
+    pub(crate) fn because(self, reasons: &[Reason]) -> Self {
+        let Some(reason) = reasons.first() else {
+            return self;
+        };
+        let named = reason
+            .params
+            .iter()
+            .fold(self, |refused, (name, value)| refused.with(name, value));
+        named.with("why", reason.key)
+    }
+
+    pub fn key(&self) -> &str {
+        self.failure.key()
+    }
+
+    pub fn params(&self) -> &BTreeMap<String, String> {
+        self.failure.params()
+    }
+
+    pub fn refusals(&self) -> &[Refusal] {
+        &self.refusals
+    }
+
+    pub(crate) fn is_passing(&self) -> bool {
+        self.is_passing
+    }
+
+    pub(crate) fn failure(&self) -> Failure {
+        self.failure.clone()
+    }
+
+    pub(crate) fn hiding(mut self, secrets: &Secrets) -> Self {
+        self.failure.hide(secrets);
+        for refusal in &mut self.refusals {
+            for value in refusal.params.values_mut() {
+                *value = secrets.hide(value);
+            }
+        }
+        self
+    }
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.key())?;
+        for (name, value) in self.params() {
+            write!(formatter, " {name}={value:?}")?;
+        }
+        for refusal in &self.refusals {
+            write!(formatter, "; {} {}", refusal.field, refusal.key)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Refused {}
+
+impl From<Failure> for Refused {
+    fn from(failure: Failure) -> Self {
+        Self {
+            failure,
+            refusals: Vec::new(),
+            is_passing: false,
+        }
+    }
+}
+
+impl From<Denied> for Refused {
+    fn from(denied: Denied) -> Self {
+        denied
+            .params
+            .iter()
+            .fold(Self::new(denied.key), |refused, (name, value)| {
+                refused.with(name, value)
+            })
+    }
+}
+
+impl From<Vec<Refusal>> for Refused {
+    fn from(refusals: Vec<Refusal>) -> Self {
+        Self {
+            refusals,
+            ..Self::new("containers.failed.refused")
+        }
+    }
+}
+
+impl From<EngineError> for Refused {
+    fn from(error: EngineError) -> Self {
+        let refused = match &error {
+            EngineError::NotRunning => Self::new("containers.failed.engine_off"),
+            EngineError::Timeout { .. } => Self::new("containers.failed.engine_silent"),
+            EngineError::NotFound { message } => {
+                Self::new("containers.failed.not_found").with("message", message)
+            }
+            EngineError::Conflict { message } => {
+                Self::new("containers.failed.engine_conflict").with("message", message)
+            }
+            EngineError::Denied { message } | EngineError::Refused { message, .. } => {
+                Self::new("containers.failed.engine_refused").with("message", message)
+            }
+            EngineError::TooOld { version } => {
+                Self::new("containers.failed.engine_old").with("version", version)
+            }
+            EngineError::Invalid(_) | EngineError::TooLarge { .. } | EngineError::Broken { .. } => {
+                Self::new("containers.failed.engine_broken").with("message", &error)
+            }
+        };
+        Self {
+            is_passing: error.outcome_unknown()
+                || matches!(
+                    error,
+                    EngineError::NotRunning
+                        | EngineError::Timeout { .. }
+                        | EngineError::Broken { .. }
+                ),
+            ..refused
+        }
+    }
+}
+
+impl From<Error> for Refused {
+    fn from(error: Error) -> Self {
+        let key = match &error {
+            Error::Busy => "containers.failed.busy",
+            Error::BrokenRecord { .. } => "containers.failed.broken_record",
+            Error::NoRoom { .. } => "containers.failed.no_room",
+            Error::Open { .. } => "containers.failed.open_folder",
+            Error::Missing { .. } => "containers.failed.missing",
+            Error::FileMissing { .. } | Error::FileChanged { .. } => {
+                "containers.failed.settings_file"
+            }
+            Error::Overlap { .. } | Error::NoRangeLeft { .. } | Error::BadRemap(_) => {
+                "containers.failed.user_numbers"
+            }
+            Error::TooManyContainers(_)
+            | Error::TooManyFiles { .. }
+            | Error::TooManyOperations(_)
+            | Error::FileTooLarge { .. } => "containers.failed.limit",
+            Error::UnknownContainer(_) | Error::UnknownOperation(_) | Error::UnknownOwner(_) => {
+                "containers.failed.not_found"
+            }
+            Error::OtherArguments(_) => "containers.failed.other_arguments",
+            Error::UnknownFolder(_) => "containers.failed.folder",
+            _ => "containers.failed.state",
+        };
+        Self {
+            is_passing: matches!(error, Error::Busy | Error::Io { .. }),
+            ..Self::new(key).with("message", &error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_hides_the_secrets_in_every_text_it_carries() {
+        let refused = Refused {
+            refusals: vec![
+                Refusal::new("containers.refusal.name", "name").with("name", "hunter22"),
+            ],
+            ..Refused::from(EngineError::Conflict {
+                message: "PASSWORD=hunter22 is not known".to_owned(),
+            })
+        };
+        let hidden = refused.hiding(&Secrets::default().and("hunter22"));
+        for text in [
+            format!("{hidden:?}"),
+            hidden.to_string(),
+            serde_json::to_string(&hidden).unwrap(),
+        ] {
+            assert!(!text.contains("hunter22"), "{text}");
+        }
+    }
+}

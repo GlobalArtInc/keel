@@ -626,6 +626,27 @@ jobs:
         if: always()
         run: df -h /
 
+  containers-agent:
+    name: containers agent on ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [docker]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: The operations on a live engine
+        run: products/containers/crates/containers-agent/tests/live.sh ${{ matrix.engine }}
+
   frontend:
     name: frontend lint, format, test, build, storybook
     runs-on: ubuntu-24.04
@@ -766,7 +787,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [lint, test, build, binary, browser, bundles, system, import-reader, containers-engine, frontend, rehearsal]
+    needs: [lint, test, build, binary, browser, bundles, system, import-reader, containers-engine, containers-agent, frontend, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 

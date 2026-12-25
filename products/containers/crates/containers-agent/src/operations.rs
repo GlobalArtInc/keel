@@ -26,6 +26,7 @@ pub struct Operation {
     pub args: Mark,
     pub container: Option<Number>,
     pub step: Option<Name>,
+    pub cause: Option<Failure>,
     pub outcome: Option<Outcome>,
     pub started: u64,
     pub changed: u64,
@@ -66,6 +67,24 @@ impl Failure {
         Self {
             key: key.to_owned(),
             params: params.collect(),
+        }
+    }
+
+    pub(crate) fn plain(key: &'static str) -> Self {
+        Self {
+            key: key.to_owned(),
+            params: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn add(&mut self, name: &str, value: &str) {
+        let value = value.chars().take(PARAM_CHARS).collect();
+        self.params.insert(name.to_owned(), value);
+    }
+
+    pub(crate) fn hide(&mut self, secrets: &Secrets) {
+        for value in self.params.values_mut() {
+            *value = secrets.hide(value);
         }
     }
 
@@ -123,6 +142,20 @@ impl<'a> Operations<'a> {
         stored::load(&self.store.dir(OPERATIONS)?, &file_of(id))
     }
 
+    pub fn earlier(
+        &self,
+        id: &OperationId,
+        kind: &Name,
+        args: &Mark,
+    ) -> Result<Option<Operation>, Error> {
+        match self.get(id)? {
+            Some(earlier) if earlier.kind != *kind || earlier.args != *args => {
+                Err(Error::OtherArguments(id.clone()))
+            }
+            earlier => Ok(earlier),
+        }
+    }
+
     pub fn begin(
         &self,
         guard: &Guard<'_>,
@@ -132,12 +165,8 @@ impl<'a> Operations<'a> {
         now: SystemTime,
     ) -> Result<Begun, Error> {
         guard.holds(self.store)?;
-        if let Some(earlier) = self.get(id)? {
-            return if earlier.kind == *kind && earlier.args == *args {
-                Ok(Begun::Earlier(Box::new(earlier)))
-            } else {
-                Err(Error::OtherArguments(id.clone()))
-            };
+        if let Some(earlier) = self.earlier(id, kind, args)? {
+            return Ok(Begun::Earlier(Box::new(earlier)));
         }
         if self.is_full()? {
             self.clean(guard, now)?;
@@ -152,6 +181,7 @@ impl<'a> Operations<'a> {
             args: args.clone(),
             container: None,
             step: None,
+            cause: None,
             outcome: None,
             started: now,
             changed: now,
@@ -170,6 +200,21 @@ impl<'a> Operations<'a> {
         let mut operation = self.unfinished(guard, id)?;
         operation.step = Some(step.clone());
         operation.container = container.or(operation.container);
+        operation.changed = seconds(now);
+        self.save(&operation)
+    }
+
+    pub(crate) fn turn_back(
+        &self,
+        guard: &Guard<'_>,
+        id: &OperationId,
+        step: &Name,
+        cause: Failure,
+        now: SystemTime,
+    ) -> Result<(), Error> {
+        let mut operation = self.unfinished(guard, id)?;
+        operation.step = Some(step.clone());
+        operation.cause = operation.cause.or(Some(cause));
         operation.changed = seconds(now);
         self.save(&operation)
     }

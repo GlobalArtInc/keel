@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use keel_containers_agent::{Content, Entry, Failure, Outcome, Owner, Secrets};
 use keel_containers_rules::names::{Digest, OperationId};
 
-use crate::support::{Room, SECRET, container, guard, name, spec};
+use crate::support::{Room, SECRET, container, file_name, guard, name, spec};
 
 fn holders(directory: &Path, text: &str, found: &mut Vec<String>) {
     for entry in fs::read_dir(directory).unwrap() {
@@ -36,7 +36,7 @@ fn the_value_of_a_secret_stands_in_its_own_file_and_nowhere_else() {
     let put = |file: &str| {
         store
             .files()
-            .put(&lock, &owner, &name(file), &content, true)
+            .put(&lock, &owner, &file_name(file), &content, true)
     };
     let held = put("password").unwrap();
     record.current.files = vec![held.clone()];

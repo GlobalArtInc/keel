@@ -87,6 +87,7 @@ pub struct Pending {
     pub operation: OperationId,
     pub next: Option<Made>,
     pub former: Option<Former>,
+    pub was_running: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,8 +1,8 @@
 use std::fmt::Debug;
 
 use keel_containers_rules::names::{
-    AdoptedName, CapabilityName, ContainerId, ContainerPath, Digest, Folder, Hostname, ImageRef,
-    LabelName, Name, NetworkId, OperationId, Registry, RunAs, Shell, Text, VariableName,
+    AdoptedName, CapabilityName, ContainerId, ContainerPath, Digest, FileName, Folder, Hostname,
+    ImageRef, LabelName, Name, NetworkId, OperationId, Registry, RunAs, Shell, Text, VariableName,
 };
 use proptest::prelude::*;
 use serde::Serialize;
@@ -71,6 +71,18 @@ fn a_name_cannot_leave_its_folder_or_its_request() {
     holds::<Name>(&["a", "0", "shop_db-data.1", "a.", &longest], &refused);
     holds::<Name>(&[], &["Shop"]);
     holds::<AdoptedName>(&["Shop", "a", &longest], &refused);
+}
+
+#[test]
+fn a_file_is_named_as_people_name_it_and_never_as_a_path() {
+    let longest = "a".repeat(63);
+    let too_long = "a".repeat(64);
+    holds::<FileName>(
+        &["Caddyfile", ".env", "_a", "-a", "a..b", "...", &longest],
+        &[
+            "", ".", "..", "a/b", "../a", "/a", "a\\b", "a b", "a\n", "a\0", "\u{430}", &too_long,
+        ],
+    );
 }
 
 #[test]
@@ -291,6 +303,7 @@ proptest! {
         survives::<NetworkId>(&value)?;
         survives::<Name>(&value)?;
         survives::<AdoptedName>(&value)?;
+        survives::<FileName>(&value)?;
         survives::<ImageRef>(&value)?;
         survives::<Registry>(&value)?;
         survives::<Digest>(&value)?;

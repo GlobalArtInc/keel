@@ -1,0 +1,228 @@
+mod creation;
+mod fake;
+mod operations;
+mod steps;
+
+use std::fs::{self, Permissions};
+use std::net::IpAddr;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use fake::{DIGESTS, Fake, REMAP, REPOSITORY};
+use keel_containers_agent::{BusyPorts, Create, Paths, Refused, Server, System};
+use keel_containers_engine::Kind;
+use keel_containers_rules::names::{ContainerId, OperationId};
+use keel_containers_rules::policy::Policy;
+use keel_containers_rules::ports::{Published, Taken};
+use nix::unistd::geteuid;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+const SECRET: &str = "hunter2-correct-horse";
+const STACKS: &str = "/srv/containers";
+
+#[derive(Clone, Default)]
+struct Ports {
+    busy: Arc<Mutex<Vec<Taken>>>,
+    guarded: Arc<Mutex<Vec<Published>>>,
+}
+
+impl System for Ports {
+    fn addresses_of(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+        Ok(vec![IpAddr::from([192, 0, 2, 10])])
+    }
+
+    fn busy_ports(&self) -> Result<BusyPorts, String> {
+        Ok(BusyPorts {
+            service: Vec::new(),
+            listening: self.busy.lock().unwrap().clone(),
+        })
+    }
+
+    fn guard_ports(&self, published: &[Published]) -> Result<(), String> {
+        *self.guarded.lock().unwrap() = published.to_vec();
+        Ok(())
+    }
+
+    fn restart_engine(&self, _: Kind) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct Room {
+    temporary: tempfile::TempDir,
+    fake: Fake,
+    ports: Ports,
+}
+
+impl Room {
+    fn new() -> Self {
+        let temporary = tempfile::tempdir().unwrap();
+        let top = temporary.path().canonicalize().unwrap();
+        let room = Self {
+            fake: Fake::serve(&top.join("engine.sock")),
+            ports: Ports::default(),
+            temporary,
+        };
+        room.make(STACKS, 0o700);
+        room.make("/etc", 0o755);
+        room.make(&format!("/var/lib/docker/{REMAP}.{REMAP}"), 0o700);
+        let lent = format!("dockremap:{REMAP}:65536\n");
+        for (file, text) in [
+            ("passwd", "root:x:0:0::/:/bin/sh\n"),
+            ("group", "root:x:0:\n"),
+            ("subuid", lent.as_str()),
+            ("subgid", lent.as_str()),
+        ] {
+            fs::write(room.base().join("etc").join(file), text).unwrap();
+        }
+        room
+    }
+
+    fn top(&self) -> PathBuf {
+        self.temporary.path().canonicalize().unwrap()
+    }
+
+    fn base(&self) -> PathBuf {
+        self.top().join("base")
+    }
+
+    fn state(&self) -> PathBuf {
+        self.base().join("var/lib/keel-containers")
+    }
+
+    fn make(&self, path: &str, mode: u32) {
+        let mut whole = self.top();
+        for part in ["base"].into_iter().chain(path.split('/')) {
+            whole.push(part);
+            if !whole.exists() {
+                fs::create_dir(&whole).unwrap();
+                fs::set_permissions(&whole, Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        fs::set_permissions(whole, Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn server(&self) -> Server {
+        self.server_with(json!({ "engine": "docker" }))
+    }
+
+    fn server_with(&self, policy: Value) -> Server {
+        let paths = Paths {
+            state: self.state(),
+            base: self.base(),
+            docker: self.top().join("engine.sock"),
+            podman: self.top().join("engine.sock"),
+            owner: geteuid().as_raw(),
+        };
+        let policy = Policy::parse(&policy).unwrap();
+        Server::open(policy, None, paths, Box::new(self.ports.clone())).unwrap()
+    }
+
+    fn kept(&self) -> String {
+        let mut kept = String::new();
+        read_every_file(&self.state(), &mut kept);
+        kept
+    }
+}
+
+fn read_every_file(directory: &Path, kept: &mut String) {
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            read_every_file(&path, kept);
+        } else {
+            kept.push_str(&String::from_utf8_lossy(&fs::read(path).unwrap()));
+        }
+    }
+}
+
+fn op(number: usize) -> OperationId {
+    OperationId::new(format!("01JFZ3QK5V8N2M4R6T7W9XY{number:03}")).unwrap()
+}
+
+fn asked<T: DeserializeOwned>(request: Value) -> T {
+    serde_json::from_value(request).unwrap()
+}
+
+fn key<T>(answer: Result<T, Refused>) -> String {
+    match answer {
+        Ok(_) => "yes".to_owned(),
+        Err(refused) => refused.key().trim_start_matches("containers.").to_owned(),
+    }
+}
+
+fn plain(name: &str) -> Value {
+    json!({
+        "name": name,
+        "image": { "reference": format!("{REPOSITORY}:6"), "digest": DIGESTS[0] },
+        "restart": "always",
+    })
+}
+
+fn spec() -> Value {
+    let mut spec = plain("magazine");
+    for (field, value) in [
+        (
+            "variables",
+            json!([
+                { "name": "NODE_ENV", "value": "production" },
+                { "name": "PASSWORD", "value": SECRET, "secret": true },
+            ]),
+        ),
+        (
+            "volumes",
+            json!([{ "name": "content", "target": "/var/lib/content" }]),
+        ),
+        ("networks", json!([{ "name": "shop", "aliases": ["blog"] }])),
+        (
+            "ports",
+            json!([{ "server_port": 18080, "container_port": 80, "protocol": "tcp" }]),
+        ),
+    ] {
+        spec[field] = value;
+    }
+    spec
+}
+
+fn create(number: usize) -> Create {
+    asked(json!({ "op": op(number), "stack": "shop", "spec": spec(), "start": true }))
+}
+
+fn shop() -> Room {
+    let room = Room::new();
+    {
+        let mut world = room.fake.world();
+        world.put_volume("content");
+        world.networks.insert("shop".to_owned(), "a".repeat(64));
+    }
+    room
+}
+
+fn own(room: &Room) -> ContainerId {
+    room.server().create(&create(1)).unwrap().id.unwrap()
+}
+
+fn id(text: &str) -> ContainerId {
+    ContainerId::new(text).unwrap()
+}
+
+fn alone(inspect: &mut Value) {
+    inspect["HostConfig"]["NetworkMode"] = json!("none");
+    inspect["NetworkSettings"]["Networks"] = json!({ "none": { "NetworkID": "" } });
+}
+
+fn hold_the_socket(inspect: &mut Value) {
+    alone(inspect);
+    let socket = json!({
+        "Type": "bind", "Source": "/run/docker.sock", "Target": "/run/docker.sock",
+    });
+    inspect["Mounts"] = json!([fake::mounted(&socket)]);
+}
+
+#[test]
+fn a_server_serves_many_calls_at_once() {
+    fn is_shared<T: Send + Sync>() {}
+    is_shared::<Server>();
+}

@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::images;
 use crate::names::{
-    AdoptedName, CapabilityName, ContainerPath, Digest, Folder, FormatError, Hostname, ImageRef,
-    LabelName, Name, RunAs, Text, VariableName, is_root,
+    AdoptedName, CapabilityName, ContainerPath, Digest, FileName, Folder, FormatError, Hostname,
+    ImageRef, LabelName, Name, RunAs, Text, VariableName, is_root,
 };
 use crate::policy::{ExtraCapability, Policy, RESERVED_NETWORKS, bare_capability};
 use crate::ports::{self, Port};
@@ -186,7 +186,7 @@ pub struct Label {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileMount {
-    pub name: Name,
+    pub name: FileName,
     pub target: ContainerPath,
 }
 

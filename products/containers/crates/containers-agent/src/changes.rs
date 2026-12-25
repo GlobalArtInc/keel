@@ -1,0 +1,675 @@
+use std::time::{Duration, SystemTime};
+
+use keel_containers_engine::{ContainerState, Error as EngineError, Timeouts};
+use keel_containers_rules::gate::{self, EngineOperation, Operation};
+use keel_containers_rules::kind::Kind;
+use keel_containers_rules::names::{
+    AdoptedName, ContainerId, FileName, Name, NetworkId, OperationId,
+};
+use keel_containers_rules::policy::RESERVED_NETWORKS;
+use keel_containers_rules::taint::{Seen, Uses};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::containers::{ContainerRecord, Made, Number, Want};
+use crate::error::Error;
+use crate::files::{Content, FileText, Owner};
+use crate::folders::Inside;
+use crate::keys::Mark;
+use crate::lock::Guard;
+use crate::look::{Look, Watched};
+use crate::operations::{Begun, Done, Outcome};
+use crate::refused::Refused;
+use crate::server::{CHANGING, Held, READING, Server};
+
+const GRACE: u32 = 10;
+const MOST_GRACE: u32 = 600;
+const SPARE: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Start {
+    pub op: OperationId,
+    pub id: ContainerId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stop {
+    pub op: OperationId,
+    pub id: ContainerId,
+    pub grace: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Which {
+    Id(ContainerId),
+    Number(Number),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Remove {
+    pub op: OperationId,
+    pub container: Which,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VolumeCreate {
+    pub op: OperationId,
+    pub name: Name,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VolumeRemove {
+    pub op: OperationId,
+    pub name: AdoptedName,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkCreate {
+    pub op: OperationId,
+    pub name: Name,
+    #[serde(default)]
+    pub internal: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkRemove {
+    pub op: OperationId,
+    pub id: NetworkId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilePut {
+    pub op: OperationId,
+    pub owner: Owner,
+    pub name: FileName,
+    pub content: FileText,
+    #[serde(default)]
+    pub secret: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileRemove {
+    pub op: OperationId,
+    pub owner: Owner,
+    pub name: FileName,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderCreate {
+    pub op: OperationId,
+    pub stack: AdoptedName,
+    pub folder: Name,
+    pub inside: Inside,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineRestart {
+    pub op: OperationId,
+}
+
+impl Server {
+    pub fn start(&self, request: &Start) -> Result<Done, Refused> {
+        self.once("start", &request.op, request, |held, _| {
+            let container = held.look.expect(request.id.as_str())?;
+            self.is_at_rest(&held.look, container)?;
+            self.is_current(&held.look, container)?;
+            self.run(held, container)
+        })
+    }
+
+    pub fn restart(&self, request: &Stop) -> Result<Done, Refused> {
+        let grace = grace(request.grace)?;
+        self.once("restart", &request.op, request, |held, _| {
+            let look = &held.look;
+            let container = look.expect(request.id.as_str())?;
+            self.is_at_rest(look, container)?;
+            self.is_current(look, container)?;
+            self.before_start(look, container, Operation::Restart)?;
+            self.touch(held, container)?;
+            self.want(&held.guard, look, container, Want::Running)?;
+            let within = Timeouts::new(CHANGING.write, grace + SPARE);
+            let restarted = look
+                .client
+                .containers(within)
+                .restart(&container.seen.id, grace);
+            settled(look, &container.seen.id, restarted, |state| state.running)?;
+            done(look, container)
+        })
+    }
+
+    pub fn stop(&self, request: &Stop) -> Result<Done, Refused> {
+        let grace = grace(request.grace)?;
+        let look = self.look()?;
+        let container = look.expect(request.id.as_str())?;
+        gate::allowed(
+            Operation::Stop,
+            &container.seen,
+            &look.taint,
+            &look.facts.bounds,
+        )?;
+        let args = self.args(request)?;
+        let kind = kind("stop")?;
+        {
+            let guard = self.lock()?;
+            if let Some(answer) = self.answered(&request.op, &kind, &args)? {
+                return answer;
+            }
+            self.is_at_rest(&look, container)?;
+            let operations = self.store.operations();
+            operations.begin(&guard, &request.op, &kind, &args, SystemTime::now())?;
+            self.want(&guard, &look, container, Want::Stopped)?;
+        }
+        let stopped = stop(&look, &container.seen.id, grace).and_then(|()| done(&look, container));
+        let guard = self.lock()?;
+        self.finish(&guard, &request.op, stopped)
+    }
+
+    pub fn remove(&self, request: &Remove) -> Result<Done, Refused> {
+        self.once("remove", &request.op, request, |held, _| {
+            let look = &held.look;
+            let entry = match &request.container {
+                Which::Number(number) => {
+                    let entry = look.records.iter().find(|entry| entry.number == *number);
+                    Some(entry.ok_or(Error::UnknownContainer(*number))?)
+                }
+                Which::Id(id) => look.recorded(id.as_str()).map(|(entry, _)| entry),
+            };
+            let Some(entry) = entry else {
+                let Which::Id(id) = &request.container else {
+                    return Ok(Done::default());
+                };
+                let container = look.expect(id.as_str())?;
+                self.may_remove(look, container)?;
+                remove(look, &container.seen.id)?;
+                return done(look, container);
+            };
+            if let Some(pending) = &entry.container.pending {
+                return Err(in_progress(&pending.operation));
+            }
+            let bound = || {
+                entry
+                    .container
+                    .all_made()
+                    .filter_map(|made| made.bound.as_ref())
+            };
+            for container in bound().filter_map(|bound| look.find(bound.id.as_str())) {
+                self.may_remove(look, container)?;
+            }
+            for bound in bound() {
+                stop(look, bound.id.as_str(), Duration::from_secs(GRACE.into()))?;
+                remove(look, bound.id.as_str())?;
+            }
+            self.store.containers().remove(&held.guard, entry.number)?;
+            Ok(Done {
+                container: Some(entry.number),
+                ..Done::default()
+            })
+        })
+    }
+
+    pub fn volume_create(&self, request: &VolumeCreate) -> Result<Done, Refused> {
+        self.once(
+            "volume.create",
+            &request.op,
+            request,
+            |held, is_repeated| {
+                let wanted = EngineOperation::VolumeCreate {
+                    driver: "local",
+                    has_options: false,
+                };
+                gate::allowed_on_engine(wanted, &held.look.taint)?;
+                let is_there = |look: &Look| {
+                    let mut volumes = look.volumes.iter();
+                    volumes.any(|volume| volume.name == request.name.as_str())
+                };
+                if is_there(&held.look) && !is_repeated {
+                    return Err(exists(&request.name));
+                }
+                self.make_volume(held, request.name.as_str())?;
+                Ok(Done::default())
+            },
+        )
+    }
+
+    pub fn volume_remove(&self, request: &VolumeRemove) -> Result<Done, Refused> {
+        self.once(
+            "volume.remove",
+            &request.op,
+            request,
+            |held, is_repeated| {
+                let look = &held.look;
+                let name = request.name.as_str();
+                let ours = self.store.ours().get()?;
+                match look.volumes.iter().find(|volume| volume.name == name) {
+                    Some(volume) => {
+                        let wanted = EngineOperation::VolumeRemove {
+                            name,
+                            made_by_keel: ours.has_volume(volume),
+                        };
+                        gate::allowed_on_engine(wanted, &look.taint)?;
+                        gone(look.client.volumes(CHANGING).remove(name))?;
+                    }
+                    None if is_repeated => {}
+                    None => return Err(absent(name)),
+                }
+                self.store.touched().forget_volume(&held.guard, name)?;
+                Ok(Done::default())
+            },
+        )
+    }
+
+    pub fn network_create(&self, request: &NetworkCreate) -> Result<Done, Refused> {
+        self.once(
+            "network.create",
+            &request.op,
+            request,
+            |held, is_repeated| {
+                let look = &held.look;
+                let name = request.name.as_str();
+                let wanted = EngineOperation::NetworkCreate {
+                    driver: "bridge",
+                    has_options: false,
+                };
+                gate::allowed_on_engine(wanted, &look.taint)?;
+                let there = look.networks.iter().find(|network| network.name == name);
+                let id = match there {
+                    Some(network) if is_repeated => network.id.clone(),
+                    Some(_) => return Err(exists(&request.name)),
+                    None if RESERVED_NETWORKS.contains(&name) => return Err(exists(&request.name)),
+                    None => {
+                        let body = json!({
+                            "Name": name,
+                            "Driver": "bridge",
+                            "Internal": request.internal,
+                            "CheckDuplicate": true,
+                        });
+                        look.client.networks(CHANGING).create(&body)?.id
+                    }
+                };
+                self.store.ours().add_network(&held.guard, &id)?;
+                Ok(Done::default())
+            },
+        )
+    }
+
+    pub fn network_remove(&self, request: &NetworkRemove) -> Result<Done, Refused> {
+        self.once(
+            "network.remove",
+            &request.op,
+            request,
+            |held, is_repeated| {
+                let look = &held.look;
+                let id = request.id.as_str();
+                if !look.networks.iter().any(|network| network.id == id) {
+                    return match is_repeated {
+                        true => Ok(Done::default()),
+                        false => Err(absent(id)),
+                    };
+                }
+                let wanted = EngineOperation::NetworkRemove {
+                    id,
+                    made_by_keel: self.store.ours().get()?.has_network(id),
+                };
+                gate::allowed_on_engine(wanted, &look.taint)?;
+                gone(look.client.networks(CHANGING).remove(id))?;
+                Ok(Done::default())
+            },
+        )
+    }
+
+    pub fn file_put(&self, request: &FilePut) -> Result<Done, Refused> {
+        let content = Content::new(request.content.as_str())?;
+        self.once("file.put", &request.op, request, |held, _| {
+            self.may_change(&held.look, &request.owner, Operation::FilePut)?;
+            self.store.files().put(
+                &held.guard,
+                &request.owner,
+                &request.name,
+                &content,
+                request.secret,
+            )?;
+            Ok(Done::default())
+        })
+    }
+
+    pub fn file_remove(&self, request: &FileRemove) -> Result<Done, Refused> {
+        self.once("file.remove", &request.op, request, |held, _| {
+            self.may_change(&held.look, &request.owner, Operation::FileRemove)?;
+            let files = self.store.files();
+            files.remove(&held.guard, &request.owner, &request.name)?;
+            Ok(Done::default())
+        })
+    }
+
+    pub fn folder_create(&self, request: &FolderCreate) -> Result<Done, Refused> {
+        self.once("folder.create", &request.op, request, |held, _| {
+            let owner = Owner::Stack(request.stack.clone());
+            self.may_change(&held.look, &owner, Operation::FolderCreate)?;
+            self.folders().ensure(
+                &held.guard,
+                &request.stack,
+                &request.folder,
+                request.inside,
+                held.look.remap,
+            )?;
+            Ok(Done::default())
+        })
+    }
+
+    pub fn engine_restart(&self, request: &EngineRestart) -> Result<Done, Refused> {
+        self.once("engine.restart", &request.op, request, |held, _| {
+            let look = &held.look;
+            gate::allowed_on_engine(EngineOperation::EngineRestart, &look.taint)?;
+            self.system
+                .restart_engine(look.client.kind())
+                .map_err(|message| {
+                    Refused::new("containers.failed.engine_restart").with("message", message)
+                })?;
+            Ok(Done::default())
+        })
+    }
+
+    pub(crate) fn once<R: Serialize>(
+        &self,
+        name: &str,
+        op: &OperationId,
+        request: &R,
+        run: impl FnOnce(&Held<'_>, bool) -> Result<Done, Refused>,
+    ) -> Result<Done, Refused> {
+        let args = self.args(request)?;
+        let kind = kind(name)?;
+        let guard = self.lock()?;
+        if let Some(answer) = self.answered(op, &kind, &args)? {
+            return answer;
+        }
+        let held = self.held(guard)?;
+        let operations = self.store.operations();
+        let begun = operations.begin(&held.guard, op, &kind, &args, SystemTime::now())?;
+        let result = run(&held, matches!(begun, Begun::Earlier(_)));
+        self.finish(&held.guard, op, result)
+    }
+
+    pub(crate) fn begin(&self, op: &OperationId, kind: &Name, args: &Mark) -> Result<(), Refused> {
+        let guard = self.lock()?;
+        let operations = self.store.operations();
+        operations.begin(&guard, op, kind, args, SystemTime::now())?;
+        Ok(())
+    }
+
+    pub(crate) fn args<R: Serialize>(&self, request: &R) -> Result<Mark, Refused> {
+        let text = serde_json::to_vec(request)
+            .map_err(|error| Refused::new("containers.failed.state").with("message", error))?;
+        Ok(self.store.mark(&text)?)
+    }
+
+    pub(crate) fn answered(
+        &self,
+        op: &OperationId,
+        kind: &Name,
+        args: &Mark,
+    ) -> Result<Option<Result<Done, Refused>>, Refused> {
+        let earlier = self.store.operations().earlier(op, kind, args)?;
+        Ok(earlier
+            .and_then(|operation| operation.outcome)
+            .map(|outcome| match outcome {
+                Outcome::Done(done) => Ok(done),
+                Outcome::Failed(failure) => Err(failure.into()),
+            }))
+    }
+
+    pub(crate) fn finish(
+        &self,
+        guard: &Guard<'_>,
+        op: &OperationId,
+        result: Result<Done, Refused>,
+    ) -> Result<Done, Refused> {
+        if result.as_ref().is_err_and(Refused::is_passing) {
+            return result;
+        }
+        let outcome = match &result {
+            Ok(done) => Outcome::Done(done.clone()),
+            Err(refused) => Outcome::Failed(refused.failure()),
+        };
+        let operations = self.store.operations();
+        operations.finish(guard, op, outcome, SystemTime::now())?;
+        result
+    }
+
+    pub(crate) fn run(&self, held: &Held<'_>, container: &Watched) -> Result<Done, Refused> {
+        let look = &held.look;
+        self.start_checked(held, container)?;
+        self.want(&held.guard, look, container, Want::Running)?;
+        done(look, container)
+    }
+
+    pub(crate) fn start_checked(
+        &self,
+        held: &Held<'_>,
+        container: &Watched,
+    ) -> Result<(), Refused> {
+        if container.is_running() {
+            return Ok(());
+        }
+        let look = &held.look;
+        self.before_start(look, container, Operation::Start)?;
+        self.touch(held, container)?;
+        let id = &container.seen.id;
+        let started = look.client.containers(CHANGING).start(id);
+        settled(look, id, started, |state| state.running)
+    }
+
+    fn touch(&self, held: &Held<'_>, container: &Watched) -> Result<(), Refused> {
+        if container.seen.verdict.kind == Kind::Own {
+            self.store
+                .touched()
+                .add(&held.guard, &container.seen.uses)?;
+        }
+        Ok(())
+    }
+
+    fn want(
+        &self,
+        guard: &Guard<'_>,
+        look: &Look,
+        container: &Watched,
+        want: Want,
+    ) -> Result<(), Refused> {
+        let Some((entry, _)) = look.recorded(&container.seen.id) else {
+            return Ok(());
+        };
+        let Some(mut record) = self.store.containers().get(entry.number)? else {
+            return Ok(());
+        };
+        if record.want != want {
+            record.want = want;
+            self.store.containers().save(guard, entry.number, &record)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_at_rest(&self, look: &Look, container: &Watched) -> Result<(), Refused> {
+        let id = container.seen.id.as_str();
+        for entry in &look.records {
+            let Some(record) = self.store.containers().get(entry.number)? else {
+                continue;
+            };
+            let is_former = |record: &ContainerRecord| {
+                let pending = record.pending.as_ref();
+                let former = pending.and_then(|pending| pending.former.as_ref());
+                former.is_some_and(|former| former.id.as_str() == id)
+            };
+            let is_ours = record.all_made().any(|made| is_bound_to(made, id));
+            if let Some(pending) = &record.pending
+                && (is_ours || is_former(&record))
+            {
+                return Err(in_progress(&pending.operation));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_current(&self, look: &Look, container: &Watched) -> Result<(), Refused> {
+        let id = container.seen.id.as_str();
+        match look.recorded(id) {
+            Some((entry, _)) if !is_bound_to(&entry.container.current, id) => {
+                Err(Refused::new("containers.failed.previous_container"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn may_remove(&self, look: &Look, container: &Watched) -> Result<(), Refused> {
+        let operation = Operation::Remove {
+            stopped: !container.is_running(),
+        };
+        Ok(gate::allowed(
+            operation,
+            &container.seen,
+            &look.taint,
+            &look.facts.bounds,
+        )?)
+    }
+
+    pub(crate) fn may_change(
+        &self,
+        look: &Look,
+        owner: &Owner,
+        operation: Operation<'_>,
+    ) -> Result<(), Refused> {
+        let bounds = &look.facts.bounds;
+        if let Owner::Container(number) = owner {
+            let entry = look.records.iter().find(|entry| entry.number == *number);
+            let record = &entry.ok_or(Error::UnknownContainer(*number))?.container;
+            if let Some(bound) = &record.current.bound {
+                let container = look.expect(bound.id.as_str())?;
+                return Ok(gate::allowed(
+                    operation,
+                    &container.seen,
+                    &look.taint,
+                    bounds,
+                )?);
+            }
+        }
+        let planned = Seen::planned(
+            look.engine(),
+            "",
+            Uses::default(),
+            look.shares_ids(),
+            &look.facts,
+        );
+        Ok(gate::allowed(operation, &planned, &look.taint, bounds)?)
+    }
+
+    pub(crate) fn make_volume(&self, held: &Held<'_>, name: &str) -> Result<(), Refused> {
+        let body = json!({ "Name": name, "Driver": "local" });
+        let volumes = held.look.client.volumes(CHANGING);
+        let volume = match volumes.create(&body) {
+            Err(error) if error.outcome_unknown() => volumes.inspect(name)?.typed,
+            other => other?,
+        };
+        if volume.name != name || volume.driver != "local" || !volume.options.is_empty() {
+            return Err(exists(name));
+        }
+        Ok(self.store.ours().add_volume(&held.guard, &volume)?)
+    }
+}
+
+fn is_bound_to(made: &Made, id: &str) -> bool {
+    made.bound
+        .as_ref()
+        .is_some_and(|bound| bound.id.as_str() == id)
+}
+
+pub(crate) fn kind(name: &str) -> Result<Name, Refused> {
+    Name::new(name).map_err(|error| Refused::new("containers.failed.state").with("message", error))
+}
+
+fn grace(asked: Option<u32>) -> Result<Duration, Refused> {
+    let seconds = asked.unwrap_or(GRACE);
+    if seconds > MOST_GRACE {
+        return Err(Refused::new("containers.failed.grace").with("most", MOST_GRACE));
+    }
+    Ok(Duration::from_secs(seconds.into()))
+}
+
+pub(crate) fn in_progress(operation: &OperationId) -> Refused {
+    Refused::new("containers.failed.in_progress").with("operation", operation)
+}
+
+pub(crate) fn exists(name: impl ToString) -> Refused {
+    Refused::new("containers.failed.exists").with("name", name)
+}
+
+fn absent(name: &str) -> Refused {
+    Refused::new("containers.failed.not_found").with("message", name)
+}
+
+pub(crate) fn done(look: &Look, container: &Watched) -> Result<Done, Refused> {
+    let recorded = look.recorded(&container.seen.id);
+    Ok(Done {
+        container: recorded.map(|(entry, _)| entry.number),
+        id: Some(ContainerId::new(&container.seen.id).map_err(|error| {
+            Refused::new("containers.failed.engine_broken").with("message", error)
+        })?),
+        image: recorded.map(|(_, made)| made.image.clone()),
+    })
+}
+
+pub(crate) fn gone<T>(result: Result<T, EngineError>) -> Result<(), Refused> {
+    match result {
+        Ok(_) | Err(EngineError::NotFound { .. }) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(crate) fn settled<T>(
+    look: &Look,
+    id: &str,
+    result: Result<T, EngineError>,
+    is_so: impl Fn(&ContainerState) -> bool,
+) -> Result<(), Refused> {
+    let Err(error) = result else {
+        return Ok(());
+    };
+    if error.outcome_unknown()
+        && let Ok(found) = look.client.containers(READING).inspect(id)
+        && is_so(&found.typed.state)
+    {
+        return Ok(());
+    }
+    Err(error.into())
+}
+
+pub(crate) fn stop(look: &Look, id: &str, grace: Duration) -> Result<(), Refused> {
+    let within = Timeouts::new(CHANGING.write, grace + SPARE);
+    let stopped = look.client.containers(within).stop(id, grace);
+    match stopped {
+        Err(EngineError::NotFound { .. }) => Ok(()),
+        other => settled(look, id, other, |state| !state.running),
+    }
+}
+
+pub(crate) fn remove(look: &Look, id: &str) -> Result<(), Refused> {
+    let removed = look.client.containers(CHANGING).remove(id, false);
+    match removed {
+        Err(error) if error.outcome_unknown() => {
+            match look.client.containers(READING).inspect(id) {
+                Err(EngineError::NotFound { .. }) => Ok(()),
+                _ => Err(error.into()),
+            }
+        }
+        other => gone(other),
+    }
+}

@@ -1,0 +1,20 @@
+use std::net::IpAddr;
+
+use keel_containers_engine::Kind;
+use keel_containers_rules::ports::{Published, Taken};
+
+#[derive(Clone, Debug, Default)]
+pub struct BusyPorts {
+    pub service: Vec<u16>,
+    pub listening: Vec<Taken>,
+}
+
+pub trait System: Send + Sync {
+    fn addresses_of(&self, host: &str) -> Result<Vec<IpAddr>, String>;
+
+    fn busy_ports(&self) -> Result<BusyPorts, String>;
+
+    fn guard_ports(&self, published: &[Published]) -> Result<(), String>;
+
+    fn restart_engine(&self, engine: Kind) -> Result<(), String>;
+}

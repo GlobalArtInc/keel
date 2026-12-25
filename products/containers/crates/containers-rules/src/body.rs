@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use crate::images;
 use crate::names::{
-    AdoptedName, ContainerPath, Digest, FormatError, Name, NetworkId, OperationId, Text,
+    AdoptedName, ContainerPath, Digest, FileName, FormatError, Name, NetworkId, OperationId, Text,
 };
 use crate::policy::{ContainerIds, Policy};
 use crate::ports::Published;
@@ -34,12 +34,12 @@ pub struct NoIds;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredFile {
-    name: Name,
+    name: FileName,
     path: String,
 }
 
 impl StoredFile {
-    pub fn new(name: Name, owner: &str, content: &Digest) -> Result<Self, FormatError> {
+    pub fn new(name: FileName, owner: &str, content: &Digest) -> Result<Self, FormatError> {
         let owner = owner_of(owner)?;
         Ok(Self {
             name,

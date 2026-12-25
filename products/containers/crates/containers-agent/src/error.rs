@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use keel_containers_rules::names::{Name, OperationId};
+use keel_containers_rules::names::{FileName, Name, OperationId};
 
 use crate::containers::Number;
 use crate::files::Owner;
@@ -92,9 +92,9 @@ pub enum Error {
     #[error("a settings file is over {limit} bytes")]
     FileTooLarge { limit: u64 },
     #[error("the settings file {name} of the {owner} is not in its place")]
-    FileMissing { owner: Owner, name: Name },
+    FileMissing { owner: Owner, name: FileName },
     #[error("the settings file {name} of the {owner} is not the recorded one")]
-    FileChanged { owner: Owner, name: Name },
+    FileChanged { owner: Owner, name: FileName },
     #[error("{} is not understood at line {line}", path.display())]
     Accounts { path: PathBuf, line: usize },
     #[error("the user numbers of containers {from}-{to} overlap {with}")]

@@ -1,0 +1,210 @@
+use std::net::IpAddr;
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+use keel_containers_agent::{
+    BusyPorts, Outcome, Paths, Progress, Refused, Server, System, VolumeView, Which,
+};
+use keel_containers_engine::Kind;
+use keel_containers_rules::names::{ContainerId, OperationId};
+use keel_containers_rules::policy::Policy;
+use keel_containers_rules::ports::Published;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+const REPOSITORY: &str = "mirror.gcr.io/library/alpine";
+const SECRET: &str = "hunter2-correct-horse";
+const PATIENCE: Duration = Duration::from_secs(180);
+
+struct Nothing;
+
+impl System for Nothing {
+    fn addresses_of(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+        Ok(Vec::new())
+    }
+
+    fn busy_ports(&self) -> Result<BusyPorts, String> {
+        Ok(BusyPorts::default())
+    }
+
+    fn guard_ports(&self, _: &[Published]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn restart_engine(&self, _: Kind) -> Result<(), String> {
+        Err("the live engine stays as it is".to_owned())
+    }
+}
+
+struct Live {
+    engine: String,
+    server: Server,
+}
+
+impl Live {
+    fn open() -> Self {
+        let engine = std::env::var("KEEL_TEST_ENGINE").expect("KEEL_TEST_ENGINE");
+        let policy = Policy::parse(&json!({ "engine": engine })).unwrap();
+        let server = Server::open(policy, None, Paths::default(), Box::new(Nothing)).unwrap();
+        server.recover(SystemTime::now()).unwrap();
+        server.settle().unwrap();
+        Self { engine, server }
+    }
+
+    fn cli(&self, arguments: &[&str]) -> String {
+        let said = Command::new(&self.engine).args(arguments).output().unwrap();
+        let errors = String::from_utf8_lossy(&said.stderr);
+        assert!(said.status.success(), "{arguments:?}: {errors}");
+        String::from_utf8(said.stdout).unwrap().trim().to_owned()
+    }
+
+    fn digest(&self, tag: &str) -> String {
+        let name = format!("{REPOSITORY}:{tag}");
+        let format = "{{range .RepoDigests}}{{println .}}{{end}}";
+        let digests = self.cli(&["image", "inspect", "--format", format, &name]);
+        let (_, digest) = digests.lines().next().unwrap().split_once('@').unwrap();
+        digest.to_owned()
+    }
+
+    fn finish(&self, number: u32, begun: Result<Progress, Refused>) -> ContainerId {
+        let started = Instant::now();
+        let mut progress = begun.unwrap();
+        while started.elapsed() < PATIENCE {
+            match progress {
+                Progress::Finished(Outcome::Done(done)) => return done.id.unwrap(),
+                Progress::Finished(Outcome::Failed(failure)) => panic!("{failure:?}"),
+                Progress::Going { .. } | Progress::Waiting { .. } => {}
+            }
+            thread::sleep(Duration::from_millis(500));
+            progress = self.server.advance(&op(number), SystemTime::now()).unwrap();
+        }
+        panic!("the change never ends: {progress:?}");
+    }
+
+    fn running(&self) -> Vec<String> {
+        let listed = self.server.list().unwrap();
+        assert!(listed.missing.is_empty() && listed.broken.is_empty());
+        let running = listed.containers.into_iter().filter(|one| one.running);
+        running.map(|one| one.id).collect()
+    }
+
+    fn volume(&self, name: &str) -> Option<VolumeView> {
+        let mut volumes = self.server.volume_list().unwrap().into_iter();
+        volumes.find(|volume| volume.name == name)
+    }
+}
+
+fn op(number: u32) -> OperationId {
+    OperationId::new(format!("01JFZ3QK5V8N2M4R6T7W9XY{number:03}")).unwrap()
+}
+
+fn asked<T: DeserializeOwned>(request: Value) -> T {
+    serde_json::from_value(request).unwrap()
+}
+
+fn spec(name: &str, digest: &str, script: &str) -> Value {
+    json!({
+        "name": name,
+        "image": { "reference": format!("{REPOSITORY}:3.20"), "digest": digest },
+        "command": ["sh", "-c", script],
+        "health": { "test": ["CMD", "true"], "interval": 1, "timeout": 5, "retries": 3 },
+        "init": true,
+        "stop_grace_period": 5,
+        "memory": 64 << 20,
+        "restart": "always",
+    })
+}
+
+#[test]
+#[ignore = "needs a server with a live engine, see tests/live.sh"]
+fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
+    let live = Live::open();
+    let server = &live.server;
+    let info = server.engine_info().unwrap();
+    assert_eq!(info.kind, live.engine);
+    assert!(!info.shares_ids, "{info:?}");
+
+    server
+        .volume_create(&asked(json!({ "op": op(1), "name": "content" })))
+        .unwrap();
+    server
+        .network_create(&asked(json!({ "op": op(2), "name": "shop" })))
+        .unwrap();
+    let script = "echo \"$PASSWORD\" >>/content/passwords; exec sleep 900";
+    let mut wanted = spec("magazine", &live.digest("3.20"), script);
+    wanted["variables"] = json!([{ "name": "PASSWORD", "value": SECRET, "secret": true }]);
+    wanted["volumes"] = json!([{ "name": "content", "target": "/content" }]);
+    wanted["networks"] = json!([{ "name": "shop", "aliases": ["blog"] }]);
+    wanted["ports"] = json!([{ "server_port": 18080, "container_port": 80, "protocol": "tcp" }]);
+    let request = json!({ "op": op(3), "stack": "shop", "spec": wanted, "start": true });
+    let done = server.create(&asked(request.clone())).unwrap();
+    assert_eq!(server.create(&asked(request)).unwrap(), done);
+    let first = done.id.unwrap();
+    assert_eq!(live.running(), [first.as_str()]);
+
+    let update = json!({ "op": op(4), "id": first, "digest": live.digest("3.21") });
+    let second = live.finish(4, server.update_start(&asked(update)));
+    assert_eq!(live.running(), [second.as_str()]);
+    let release = ["exec", second.as_str(), "cat", "/etc/alpine-release"];
+    assert!(live.cli(&release).starts_with("3.21."));
+    let passwords = ["exec", second.as_str(), "cat", "/content/passwords"];
+    assert_eq!(live.cli(&passwords), format!("{SECRET}\n{SECRET}"));
+
+    let revert = json!({ "op": op(5), "id": second });
+    let returned = live.finish(5, server.update_revert(&asked(revert)));
+    assert_eq!(returned, first);
+    assert_eq!(live.running(), [first.as_str()]);
+
+    let stop = json!({ "op": op(6), "id": first });
+    server.stop(&asked(stop)).unwrap();
+    assert!(live.running().is_empty());
+    let start = json!({ "op": op(7), "id": first });
+    server.start(&asked(start)).unwrap();
+    assert_eq!(live.running(), [first.as_str()]);
+
+    let script = "echo kept >/data/file; exec sleep 900";
+    let image = format!("{REPOSITORY}:3.20");
+    live.cli(&[
+        "run",
+        "--detach",
+        "--name",
+        "legacy",
+        "--init",
+        "--volume",
+        "legacy:/data",
+        &image,
+        "sh",
+        "-c",
+        script,
+    ]);
+    let inspect = ["inspect", "--format", "{{.Id}}", "legacy"];
+    let legacy = ContainerId::new(live.cli(&inspect)).unwrap();
+    let mut wanted = spec("legacy", &live.digest("3.20"), "exec sleep 900");
+    wanted["volumes"] = json!([{ "name": "legacy", "target": "/data" }]);
+    let adopt = json!({ "op": op(8), "id": legacy, "spec": wanted });
+    let taken = live.finish(8, server.adopt(&asked(adopt)));
+    assert_eq!(live.running().len(), 2);
+    let script = "echo more >>/data/file && cat /data/file";
+    let kept = ["exec", taken.as_str(), "sh", "-c", script];
+    assert_eq!(live.cli(&kept), "kept\nmore");
+    assert!(live.volume("legacy").unwrap().is_ours);
+    let listed = server.list().unwrap();
+    assert!(listed.containers.iter().all(|one| one.record.is_some()));
+
+    for (number, id) in [(9, first), (10, taken)] {
+        let container = Which::Id(id);
+        let remove = json!({ "op": op(number), "container": container });
+        server.remove(&asked(remove)).unwrap();
+    }
+    assert!(server.list().unwrap().containers.is_empty());
+    for (number, name) in [(11, "content"), (12, "legacy")] {
+        let remove = json!({ "op": op(number), "name": name });
+        server.volume_remove(&asked(remove)).unwrap();
+        assert!(live.volume(name).is_none());
+    }
+    let networks = server.network_list().unwrap();
+    let shop = networks.iter().find(|network| network.name == "shop");
+    let remove = json!({ "op": op(13), "id": shop.unwrap().id });
+    server.network_remove(&asked(remove)).unwrap();
+}

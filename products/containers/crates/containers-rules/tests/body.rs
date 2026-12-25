@@ -3,7 +3,7 @@ mod support;
 use std::collections::BTreeMap;
 
 use keel_containers_rules::body::{self, Assigned, NoIds, Prepared, StoredFile};
-use keel_containers_rules::names::{Digest, Name, NetworkId, OperationId};
+use keel_containers_rules::names::{Digest, FileName, Name, NetworkId, OperationId};
 use keel_containers_rules::policy::Policy;
 use keel_containers_rules::spec::CAPABILITIES;
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use support::{DIGEST, OPERATION, full, full_policy, keys, policy, small, spec, w
 
 fn stored(name: &str) -> StoredFile {
     StoredFile::new(
-        Name::new(name).unwrap(),
+        FileName::new(name).unwrap(),
         "shop",
         &Digest::of(name.as_bytes()),
     )
@@ -474,7 +474,7 @@ fn a_file_lies_under_its_owner_and_its_hash() {
     );
     for owner in ["", ".", "..", "a/b", "../x", "a\0", &"a".repeat(65)] {
         assert!(
-            StoredFile::new(Name::new("a").unwrap(), owner, &hash).is_err(),
+            StoredFile::new(FileName::new("a").unwrap(), owner, &hash).is_err(),
             "{owner:?}"
         );
     }

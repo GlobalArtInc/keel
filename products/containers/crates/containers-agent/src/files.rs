@@ -2,8 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use keel_containers_rules::body::StoredFile;
-use keel_containers_rules::names::{AdoptedName, Digest, Name};
+use keel_containers_rules::names::{AdoptedName, Digest, FileName};
+use serde::de::{Deserializer, Error as _};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::containers::{Number, Numbered};
 use crate::dir::Dir;
@@ -46,6 +48,31 @@ impl fmt::Display for Owner {
     }
 }
 
+#[derive(Clone, Serialize)]
+#[serde(transparent)]
+pub struct FileText(String);
+
+impl FileText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for FileText {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "FileText({} bytes)", self.0.len())
+    }
+}
+
+impl<'de> Deserialize<'de> for FileText {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match Value::deserialize(deserializer)? {
+            Value::String(text) if text.len() as u64 <= FILE_LIMIT => Ok(Self(text)),
+            _ => Err(D::Error::custom("expected a text of up to 256 KiB")),
+        }
+    }
+}
+
 pub struct Content(Vec<u8>);
 
 impl Content {
@@ -68,7 +95,7 @@ impl fmt::Debug for Content {
 #[serde(deny_unknown_fields)]
 pub struct HeldFile {
     pub owner: Owner,
-    pub name: Name,
+    pub name: FileName,
     pub mark: Mark,
     pub size: u64,
     pub secret: bool,
@@ -95,7 +122,7 @@ impl<'a> Files<'a> {
         &self,
         guard: &Guard<'_>,
         owner: &Owner,
-        name: &Name,
+        name: &FileName,
         content: &Content,
         secret: bool,
     ) -> Result<HeldFile, Error> {
@@ -128,7 +155,7 @@ impl<'a> Files<'a> {
         Ok(held)
     }
 
-    pub fn remove(&self, guard: &Guard<'_>, owner: &Owner, name: &Name) -> Result<bool, Error> {
+    pub fn remove(&self, guard: &Guard<'_>, owner: &Owner, name: &FileName) -> Result<bool, Error> {
         guard.holds(self.store)?;
         self.owner_is_known(owner)?;
         let Some(shelf) = self.shelf(owner)? else {

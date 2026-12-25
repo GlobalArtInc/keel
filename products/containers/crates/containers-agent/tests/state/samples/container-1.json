@@ -311,7 +311,8 @@
       "former": {
         "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
         "name": "blog"
-      }
+      },
+      "was_running": true
     }
   }
 }
