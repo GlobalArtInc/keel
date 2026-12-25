@@ -1,17 +1,24 @@
 mod common;
 
 use std::io::{ErrorKind, Read, Write};
+use std::ops::ControlFlow;
+use std::os::unix::net::UnixListener;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use common::*;
 use keel_containers_engine::*;
 use serde_json::json;
 
-const SHORT: Timeouts = Timeouts::new(Duration::from_secs(5), Duration::from_millis(100));
+const SHORT: Timeouts = Timeouts::new(Duration::from_secs(5), Duration::from_millis(500));
+const MINUTE: Duration = Duration::from_secs(60);
 const SIZE: TerminalSize = TerminalSize {
     columns: 120,
     rows: 40,
 };
+
+fn go_on<T>(_: T) -> ControlFlow<()> {
+    ControlFlow::Continue(())
+}
 
 fn frame(stream: u8, bytes: &[u8]) -> Vec<u8> {
     let mut frame = vec![stream, 0, 0, 0];
@@ -24,7 +31,8 @@ fn line(stream: LogStream, text: &str) -> LogLine {
     LogLine {
         stream,
         text: text.to_owned(),
-        truncated: false,
+        cut: false,
+        continued: false,
     }
 }
 
@@ -69,7 +77,7 @@ fn a_missing_and_an_abandoned_socket_mean_the_engine_is_not_running() {
         Engine::connect(&socket, QUICK).err(),
         Some(Error::NotRunning)
     );
-    drop(std::os::unix::net::UnixListener::bind(&socket).expect("a socket"));
+    drop(UnixListener::bind(&socket).expect("a socket"));
     assert_eq!(
         Engine::connect(&socket, QUICK).err(),
         Some(Error::NotRunning)
@@ -161,14 +169,14 @@ fn an_answer_over_the_limit_is_an_error_and_not_a_cut() {
 #[test]
 fn a_dripping_answer_does_not_outlive_the_time_for_the_whole_answer() {
     let mut pieces = vec![b"HTTP/1.1 200 OK\r\n\r\n".to_vec()];
-    pieces.extend(std::iter::repeat_n(b" ".to_vec(), 2000));
+    pieces.extend(std::iter::repeat_n(b" ".to_vec(), 5000));
     let (_fake, engine) = Fake::docker(vec![Reply::Pieces(pieces)]);
     let started = Instant::now();
     assert_eq!(
         engine.images(SHORT).list().err(),
         Some(Error::Timeout { sent: true })
     );
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(started.elapsed() < Duration::from_secs(3));
 }
 
 #[test]
@@ -236,7 +244,7 @@ fn a_hostile_value_never_reaches_the_socket() {
     assert!(matches!(
         engine
             .images(QUICK)
-            .pull("docker.io/library/nginx", None, &mut |_| {}),
+            .pull("docker.io/library/nginx", None, MINUTE, &mut go_on),
         Err(Error::Invalid(_))
     ));
 }
@@ -291,11 +299,61 @@ fn the_inspected_containers_of_real_engines_are_understood() {
             let case = case.split('.').next().expect("a case");
             assert_eq!(inspect.typed.name, format!("keel-test-{case}"));
             assert!(inspect.typed.state.running);
+            assert!(inspect.typed.state.health.is_none());
+            assert!(inspect.typed.image_id.starts_with("sha256:"));
+            assert_eq!(inspect.typed.image_id.len(), 71);
             assert_eq!(inspect.raw, raw);
             seen += 1;
         }
     }
     assert_eq!(seen, 20);
+}
+
+#[test]
+fn health_is_told_only_of_a_container_that_is_checked() {
+    let inspect = |test: serde_json::Value| {
+        let checked = json!({
+            "Id": ID, "Name": "web", "Image": "00", "Created": "",
+            "State": {
+                "Status": "running", "Running": true, "Pid": 7, "ExitCode": 0,
+                "Error": "a\u{1b}[31m", "StartedAt": "", "FinishedAt": "",
+                "Health": { "Status": "starting" },
+            },
+            "Config": { "Image": "nginx", "Healthcheck": { "Test": test } },
+        });
+        let (_fake, engine) = Fake::podman(vec![sized("200 OK", &checked)]);
+        let inspect = engine.containers(QUICK).inspect(ID).expect("a container");
+        assert_eq!(inspect.typed.state.error, "a [31m");
+        inspect.typed.state.health.map(|health| health.status)
+    };
+    assert_eq!(inspect(json!(["CMD", "true"])).as_deref(), Some("starting"));
+    assert_eq!(inspect(json!(["NONE"])), None);
+    assert_eq!(inspect(json!(null)), None);
+}
+
+#[test]
+fn a_terminal_of_an_old_interface_is_resized_after_the_start() {
+    let fake = Fake::new(vec![
+        sized("200 OK", &json!("OK")),
+        version("Engine", "20.10.24", "1.41"),
+        raw("HTTP/1.1 101 UPGRADED\r\n\r\n$ "),
+        raw("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"),
+        sized(
+            "200 OK",
+            &json!({ "Running": true, "ExitCode": null, "ContainerID": ID, "Pid": -1 }),
+        ),
+    ]);
+    let engine = Engine::connect(&fake.socket, QUICK).expect("an engine");
+    let exec = engine.exec(QUICK);
+    exec.start("session", SIZE).expect("a terminal");
+    for _ in 0..3 {
+        fake.request();
+    }
+    assert!(
+        fake.request()
+            .starts_with("POST /v1.41/exec/session/resize?h=40&w=120 ")
+    );
+    assert_eq!(exec.inspect("session").expect("the session").pid, None);
 }
 
 #[test]
@@ -322,7 +380,7 @@ fn a_terminal_carries_bytes_both_ways_after_the_upgrade() {
         let mut echoed = [0; 5];
         reader.read_exact(&mut echoed).expect("the echo");
         assert_eq!(&echoed, b"ls\x1b[A");
-        writer.shutdown().expect("closed");
+        drop(writer);
         assert_eq!(reader.read(&mut echoed).expect("the end"), 0);
     }
     let (_fake, engine) = Fake::docker(vec![chunked(&[b"$ "], true)]);
@@ -393,20 +451,65 @@ fn a_log_that_is_cut_oversized_or_unknown_is_an_error() {
 }
 
 #[test]
-fn a_log_of_a_terminal_has_no_frames_and_a_long_line_is_cut_with_a_mark() {
-    let long = format!("x{}\r\nnext\r\n", "я".repeat(10 * 1024));
+fn a_log_of_a_terminal_has_no_frames_and_a_long_line_comes_in_pieces() {
+    let long = "я".repeat(10 * 1024);
     let (_fake, engine) = Fake::docker(vec![
         container(true),
-        raw(format!("HTTP/1.1 200 OK\r\n\r\n{long}")),
+        raw(format!("HTTP/1.1 200 OK\r\n\r\nx{long}\r\nnext\r\n")),
     ]);
     let mut logs = engine
         .containers(QUICK)
         .logs(ID, &LogQuery::default())
         .expect("the log");
     let lines = lines(&mut logs).expect("the lines");
-    assert!(lines[0].truncated);
+    let marks: Vec<_> = lines
+        .iter()
+        .map(|line| (line.cut, line.continued))
+        .collect();
+    assert_eq!(marks, [(true, false), (false, true), (false, false)]);
     assert_eq!(lines[0].text, format!("x{}", "я".repeat(8191)));
-    assert_eq!(lines[1], line(LogStream::Stdout, "next"));
+    assert_eq!(
+        format!("{}{}", lines[0].text, lines[1].text),
+        format!("x{long}")
+    );
+    assert_eq!(lines[2], line(LogStream::Stdout, "next"));
+}
+
+#[test]
+fn output_without_a_line_break_neither_holds_the_call_nor_outlives_its_time() {
+    let head = b"HTTP/1.1 200 OK\r\n\r\n".to_vec();
+    let progress = b"\r42%".repeat(1000);
+    for tty in [true, false] {
+        let endless = if tty {
+            progress.clone()
+        } else {
+            frame(2, &progress)
+        };
+        let (_fake, engine) = Fake::docker(vec![
+            container(tty),
+            Reply::Endless(head.clone(), endless),
+            container(tty),
+            Reply::Endless(head.clone(), frame(1, b"")),
+        ]);
+        let open = || {
+            engine
+                .containers(SHORT)
+                .logs(ID, &LogQuery::default())
+                .expect("the log")
+        };
+        let mut logs = open();
+        for number in 0..100 {
+            let line = logs.next_line().expect("a piece").expect("a piece");
+            assert_eq!((line.cut, line.continued), (true, number > 0));
+            assert_eq!(line.text.len(), 16 * 1024);
+        }
+        drop(logs);
+        if !tty {
+            let started = Instant::now();
+            assert_eq!(open().next_line(), Err(Error::Timeout { sent: true }));
+            assert!(started.elapsed() < Duration::from_secs(3));
+        }
+    }
 }
 
 #[test]
@@ -443,9 +546,15 @@ fn an_error_inside_a_pull_fails_it_without_the_password() {
     let mut seen = Vec::new();
     let images = engine.images(QUICK);
     let mut pull = || {
-        images.pull("registry.example/app:1", Some(&auth), &mut |progress| {
-            seen.push(progress)
-        })
+        images.pull(
+            "registry.example/app:1",
+            Some(&auth),
+            MINUTE,
+            &mut |progress| {
+                seen.push(progress);
+                ControlFlow::Continue(())
+            },
+        )
     };
     let refused = pull().expect_err("a refused pull");
     assert!(
@@ -467,10 +576,45 @@ fn an_error_inside_a_pull_fails_it_without_the_password() {
     assert!(!request.contains("word"));
 }
 
-fn follow(engine: &Engine, within: Timeouts) -> (Vec<ContainerEvent>, Result<(), Error>) {
+#[test]
+fn a_pull_stops_when_the_caller_or_the_time_says_so() {
+    let head = b"HTTP/1.1 200 OK\r\n\r\n".to_vec();
+    let progress = b"{\"status\":\"Downloading\"}\r\n".to_vec();
+    let (_fake, engine) = Fake::docker(vec![
+        Reply::Endless(head.clone(), progress.clone()),
+        Reply::Endless(head, progress),
+        chunked(&[&vec![b' '; 1024 * 1024 + 1], b"\n{}\n"], true),
+    ]);
+    let images = engine.images(QUICK);
+    let mut left = 3;
+    let stopped = images.pull("r.io/a:1", None, MINUTE, &mut |_| {
+        left -= 1;
+        if left == 0 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    });
+    assert_eq!((stopped, left), (Ok(Ending::Stopped), 0));
+    let started = Instant::now();
+    let late = images.pull("r.io/a:1", None, Duration::from_millis(500), &mut go_on);
+    assert_eq!(late, Err(Error::Timeout { sent: true }));
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(
+        images.pull("r.io/a:1", None, MINUTE, &mut go_on),
+        Err(Error::TooLarge { limit: 1024 * 1024 })
+    );
+}
+
+fn follow(engine: &Engine, within: Timeouts) -> (Vec<EngineEvent>, Result<Ending, Error>) {
     let mut events = Vec::new();
     let since = SystemTime::UNIX_EPOCH + Duration::from_secs(1700);
-    let end = engine.events(within, Some(since), &mut |event| events.push(event));
+    let end = engine.events(within, Some(since), &mut |event| {
+        events.push(event);
+        ControlFlow::Continue(())
+    });
+    assert_eq!(events.first(), Some(&EngineEvent::Opened));
+    events.remove(0);
     (events, end)
 }
 
@@ -483,36 +627,56 @@ fn said(action: &str, attributes: serde_json::Value) -> String {
         + "\n"
 }
 
+fn happened(action: ContainerAction, exit_code: Option<i64>) -> EngineEvent {
+    EngineEvent::Container(ContainerEvent {
+        id: ID.to_owned(),
+        action,
+        exit_code,
+        at: UNIX_EPOCH + Duration::from_nanos(1_700_000_000_000_000_005),
+    })
+}
+
 #[test]
 fn events_are_read_from_json_cut_anywhere() {
+    let podman_health =
+        said("health_status", json!({})).replacen('{', "{\"HealthStatus\":\"healthy\",", 1);
     let stream = said("die", json!({ "exitCode": "137", "name": "web" }))
         + &said("exec_start: sh", json!({}))
         + &said("health_status: unhealthy", json!(null))
+        + &podman_health
         + &said("remove", json!({ "containerExitCode": "1" }));
     let pieces: Vec<&[u8]> = stream.as_bytes().chunks(7).collect();
     let (fake, engine) = Fake::podman(vec![chunked(&pieces, true)]);
     let (events, end) = follow(&engine, QUICK);
-    assert_eq!(end, Ok(()));
-    let seen: Vec<_> = events
-        .iter()
-        .map(|event| (event.action, event.exit_code))
-        .collect();
+    assert_eq!(end, Ok(Ending::Finished));
     assert_eq!(
-        seen,
+        events,
         [
-            (ContainerAction::Die, Some(137)),
-            (ContainerAction::HealthStatus, None),
-            (ContainerAction::Destroy, None),
+            happened(ContainerAction::Die, Some(137)),
+            happened(ContainerAction::HealthStatus(HealthState::Unhealthy), None),
+            happened(ContainerAction::HealthStatus(HealthState::Healthy), None),
+            happened(ContainerAction::Destroy, None),
         ]
-    );
-    assert_eq!(events[0].id, ID);
-    assert_eq!(
-        events[0].at,
-        UNIX_EPOCH + Duration::from_nanos(1_700_000_000_000_000_005)
     );
     let request = fake.request();
     assert!(request.starts_with("GET /v1.41/events?filters=%7B"));
     assert!(request.contains("&since=1699.999999000 HTTP/1.1"));
+}
+
+#[test]
+fn a_label_cannot_forge_an_exit_code_or_end_the_events() {
+    let forged = said("die", json!({ "exitCode": "0" }));
+    let oversized = said("start", json!({ "label": "x".repeat(1024 * 1024) }));
+    let (_fake, engine) = Fake::docker(vec![chunked(
+        &[oversized.as_bytes(), forged.as_bytes()],
+        true,
+    )]);
+    let (events, end) = follow(&engine, QUICK);
+    assert_eq!(end, Ok(Ending::Finished));
+    assert_eq!(
+        events,
+        [EngineEvent::Skipped, happened(ContainerAction::Die, None)]
+    );
 }
 
 #[test]
@@ -524,9 +688,9 @@ fn an_event_stream_that_ends_is_told_from_one_that_is_silent() {
     let (_fake, engine) = Fake::docker(vec![
         chunked(&[start.as_bytes()], false),
         chunked(&[start.as_bytes(), half], true),
-        Reply::Silence(silent),
-        chunked(&[&vec![b' '; 1024 * 1024 + 1]], true),
+        Reply::Silence(silent.clone()),
         chunked(&[start.replace(ID, "web").as_bytes()], true),
+        Reply::Silence(silent),
     ]);
     let (events, end) = follow(&engine, QUICK);
     assert_eq!((events.len(), end), (1, Err(cut_short())));
@@ -535,8 +699,55 @@ fn an_event_stream_that_ends_is_told_from_one_that_is_silent() {
     assert!(matches!(end, Err(Error::Broken { .. })), "{end:?}");
     let (events, end) = follow(&engine, SHORT);
     assert_eq!((events.len(), end), (1, Err(Error::Timeout { sent: true })));
-    let (_, end) = follow(&engine, QUICK);
-    assert_eq!(end, Err(Error::TooLarge { limit: 1024 * 1024 }));
     let (events, end) = follow(&engine, QUICK);
     assert!(events.is_empty() && matches!(end, Err(Error::Broken { .. })));
+    let end = engine.events(QUICK, None, &mut |event| match event {
+        EngineEvent::Opened => ControlFlow::Continue(()),
+        _ => ControlFlow::Break(()),
+    });
+    assert_eq!(end, Ok(Ending::Stopped));
+}
+
+#[test]
+fn a_request_that_was_not_written_whole_counts_as_not_sent() {
+    let within = Timeouts::new(Duration::from_millis(500), Duration::from_secs(5));
+    let (fake, engine) = Fake::docker(vec![]);
+    let socket = fake.socket.clone();
+    std::fs::remove_file(&socket).expect("the old socket");
+    let listener = UnixListener::bind(&socket).expect("a socket");
+    let body = json!({ "image": "x".repeat(16 * 1024 * 1024) });
+    let containers = engine.containers(within);
+    let unsent = containers.create("web", &body).expect_err("nobody reads");
+    assert_eq!(unsent, Error::Timeout { sent: false });
+    assert!(!unsent.outcome_unknown());
+    drop(listener.accept().expect("the first connection"));
+    let closing = std::thread::spawn(move || drop(listener.accept()));
+    let unsent = containers.create("web", &body).expect_err("closed at once");
+    assert!(
+        matches!(unsent, Error::Broken { sent: false, .. }),
+        "{unsent:?}"
+    );
+    closing.join().expect("closed");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_full_queue_of_the_socket_does_not_hold_the_connection() {
+    use socket2::{Domain, SockAddr, Socket, Type};
+
+    let directory = tempfile::tempdir().expect("a directory");
+    let path = directory.path().join("engine.sock");
+    let listener = Socket::new(Domain::UNIX, Type::STREAM, None).expect("a socket");
+    listener
+        .bind(&SockAddr::unix(&path).expect("an address"))
+        .expect("bound");
+    listener.listen(0).expect("listening");
+    let _waiting = std::os::unix::net::UnixStream::connect(&path).expect("the one in the queue");
+    let within = Timeouts::new(Duration::from_millis(500), Duration::from_secs(5));
+    let started = Instant::now();
+    assert_eq!(
+        Engine::connect(&path, within).err(),
+        Some(Error::Timeout { sent: false })
+    );
+    assert!(started.elapsed() < Duration::from_secs(3));
 }

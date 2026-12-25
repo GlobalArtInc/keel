@@ -1,4 +1,5 @@
 use std::fmt;
+use std::ops::ControlFlow;
 use std::path::{Path as FilePath, PathBuf};
 use std::time::SystemTime;
 
@@ -6,11 +7,11 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::auth::Secrets;
 use crate::containers::Containers;
+use crate::decode::Ending;
 use crate::decode::or_default;
-use crate::error::{Error, tidy};
-use crate::events::{self, ContainerEvent};
+use crate::error::{Error, plain};
+use crate::events::{self, EngineEvent};
 use crate::exec::Exec;
 use crate::http::{ANSWER_LIMIT, Answer, INSPECT_LIMIT, Request, exchange};
 use crate::images::Images;
@@ -74,7 +75,6 @@ pub struct Info {
     pub cgroup_version: String,
     pub cgroup_driver: String,
     pub memory_total: i64,
-    pub memory_available: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -128,14 +128,7 @@ struct SaidInfo {
 
 #[derive(Deserialize)]
 struct SaidPodmanInfo {
-    host: PodmanHost,
     store: PodmanStore,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PodmanHost {
-    mem_available: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -191,7 +184,7 @@ impl Engine {
         Ok(Self {
             socket: socket.to_owned(),
             kind,
-            version: tidy(&said.version, &Secrets::default()),
+            version: plain(&said.version),
             api: newest.min(NEWEST_API),
         })
     }
@@ -250,15 +243,14 @@ impl Engine {
             userns_remap: has("name=userns"),
             rootless: has("name=rootless"),
             storage_driver: said.driver,
-            root_dir: match &podman {
-                Some(podman) => podman.store.graph_root.clone(),
+            root_dir: match podman {
+                Some(podman) => podman.store.graph_root,
                 None => said.docker_root_dir,
             },
             security_options: said.security_options,
             cgroup_version: said.cgroup_version,
             cgroup_driver: said.cgroup_driver,
             memory_total: said.mem_total,
-            memory_available: podman.and_then(|podman| podman.host.mem_available),
         })
     }
 
@@ -266,8 +258,8 @@ impl Engine {
         &self,
         within: Timeouts,
         since: Option<SystemTime>,
-        on_event: &mut dyn FnMut(ContainerEvent),
-    ) -> Result<(), Error> {
+        on_event: &mut dyn FnMut(EngineEvent) -> ControlFlow<()>,
+    ) -> Result<Ending, Error> {
         events::follow(self, within, since, on_event)
     }
 
@@ -279,8 +271,13 @@ impl Engine {
         exchange(&self.socket, request, Patience::WholeAnswer, within)
     }
 
-    pub(crate) fn listen(&self, request: &Request<'_>, within: Timeouts) -> Result<Answer, Error> {
-        exchange(&self.socket, request, Patience::Silence, within)
+    pub(crate) fn listen(
+        &self,
+        request: &Request<'_>,
+        patience: Patience,
+        within: Timeouts,
+    ) -> Result<Answer, Error> {
+        exchange(&self.socket, request, patience, within)
     }
 
     pub(crate) fn read<T: DeserializeOwned>(
@@ -310,6 +307,6 @@ impl Engine {
 
 fn too_old(version: &str) -> Error {
     Error::TooOld {
-        version: tidy(version, &Secrets::default()),
+        version: plain(version),
     }
 }

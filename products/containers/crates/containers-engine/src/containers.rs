@@ -4,7 +4,7 @@ use std::time::Duration;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::decode::{or_default, whole_seconds};
+use crate::decode::{image_id, or_default, tidied, tidied_list, whole_seconds};
 use crate::engine::{Engine, Inspect, Kind};
 use crate::error::Error;
 use crate::http::{ANSWER_LIMIT, Request};
@@ -31,7 +31,7 @@ pub enum Change {
 #[serde(rename_all = "PascalCase")]
 pub struct Created {
     pub id: String,
-    #[serde(default, deserialize_with = "or_default")]
+    #[serde(default, deserialize_with = "tidied_list")]
     pub warnings: Vec<String>,
 }
 
@@ -43,7 +43,7 @@ pub struct ContainerSummary {
     pub names: Vec<String>,
     #[serde(default, deserialize_with = "or_default")]
     pub image: String,
-    #[serde(rename = "ImageID", default, deserialize_with = "or_default")]
+    #[serde(rename = "ImageID", default, deserialize_with = "image_id")]
     pub image_id: String,
     #[serde(default, deserialize_with = "or_default")]
     pub command: String,
@@ -114,7 +114,7 @@ pub struct Mount {
 pub struct Container {
     pub id: String,
     pub name: String,
-    #[serde(rename = "Image")]
+    #[serde(rename = "Image", deserialize_with = "image_id")]
     pub image_id: String,
     pub created: String,
     #[serde(default, deserialize_with = "or_default")]
@@ -136,7 +136,7 @@ pub struct ContainerState {
     pub oom_killed: bool,
     pub pid: i64,
     pub exit_code: i64,
-    #[serde(default, deserialize_with = "or_default")]
+    #[serde(default, deserialize_with = "tidied")]
     pub error: String,
     pub started_at: String,
     pub finished_at: String,
@@ -191,7 +191,11 @@ impl<'a> Containers<'a> {
 
     pub fn list(&self, all: bool) -> Result<Vec<ContainerSummary>, Error> {
         let path = self.path().fixed("json").flag("all", all)?;
-        self.engine.read(path, self.within)
+        let mut listed: Vec<ContainerSummary> = self.engine.read(path, self.within)?;
+        for name in listed.iter_mut().flat_map(|container| &mut container.names) {
+            bare(name);
+        }
+        Ok(listed)
     }
 
     pub fn inspect(&self, id: &str) -> Result<Inspect<Container>, Error> {
@@ -201,8 +205,9 @@ impl<'a> Containers<'a> {
         };
         let path = path.name(CONTAINER, id)?.fixed("json");
         let mut inspect: Inspect<Container> = self.engine.inspect(path, self.within)?;
-        if let Some(bare) = inspect.typed.name.strip_prefix('/') {
-            inspect.typed.name = bare.to_owned();
+        bare(&mut inspect.typed.name);
+        if !has_health_check(&inspect.raw) {
+            inspect.typed.state.health = None;
         }
         Ok(inspect)
     }
@@ -276,7 +281,7 @@ impl<'a> Containers<'a> {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct Failure {
-            #[serde(default, deserialize_with = "or_default")]
+            #[serde(default, deserialize_with = "tidied")]
             message: String,
         }
         let path = self
@@ -287,7 +292,10 @@ impl<'a> Containers<'a> {
         let said: Said = answer.body.json(ANSWER_LIMIT)?;
         Ok(Exit {
             code: said.status_code,
-            error: said.error.map(|failure| failure.message),
+            error: said
+                .error
+                .map(|failure| failure.message)
+                .filter(|message| !message.is_empty()),
         })
     }
 
@@ -304,8 +312,8 @@ impl<'a> Containers<'a> {
     pub fn logs(&self, id: &str, query: &LogQuery) -> Result<Logs, Error> {
         let path = logs::path(self.of(id)?.fixed("logs"), query)?;
         let tty = self.inspect(id)?.typed.config.tty;
-        let answer = self.engine.listen(&Request::get(path), self.within)?;
-        Ok(Logs::new(answer.body, tty))
+        let answer = self.engine.ask(&Request::get(path), self.within)?;
+        Ok(Logs::new(answer.body, tty, self.within.read))
     }
 
     fn path(&self) -> Path {
@@ -324,6 +332,19 @@ impl<'a> Containers<'a> {
             Change::Done
         })
     }
+}
+
+fn bare(name: &mut String) {
+    if name.starts_with('/') {
+        name.remove(0);
+    }
+}
+
+fn has_health_check(inspected: &Value) -> bool {
+    inspected
+        .pointer("/Config/Healthcheck/Test/0")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| kind != "NONE")
 }
 
 #[derive(Deserialize)]

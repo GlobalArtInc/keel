@@ -1,13 +1,14 @@
 use std::io::{ErrorKind, Read, Write};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use keel_containers_engine::*;
 use serde_json::{Value, json};
 
-const IMAGE: &str = "public.ecr.aws/docker/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028";
+const IMAGE: &str = "mirror.gcr.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028";
 const ORDINARY: Timeouts = Timeouts::new(Duration::from_secs(10), Duration::from_secs(60));
-const PULL: Timeouts = Timeouts::new(Duration::from_secs(10), Duration::from_secs(180));
+const PULL: Duration = Duration::from_secs(180);
 const QUIET: Timeouts = Timeouts::new(Duration::from_secs(10), Duration::from_secs(3));
 const SCRIPT: &str = "echo out; echo err >&2; printf 'long '; exec sleep 300";
 const GRACE: Duration = Duration::from_secs(1);
@@ -32,12 +33,13 @@ impl Stand {
 
     fn body(&self) -> Value {
         let command = json!(["sh", "-c", SCRIPT]);
-        let labels = json!({ "keel-test": self.name });
+        let labels = json!({ "exitCode": "0", "containerExitCode": "0" });
         match self.engine.kind() {
             Kind::Docker => json!({
                 "Image": IMAGE,
                 "Cmd": command,
                 "Labels": labels,
+                "Healthcheck": { "Test": ["CMD", "true"], "Interval": 1_000_000_000 },
                 "HostConfig": {
                     "NetworkMode": self.name,
                     "Mounts": [{ "Type": "volume", "Source": self.name, "Target": "/data" }],
@@ -98,12 +100,16 @@ fn a_container_lives_its_whole_life() {
     println!("{info:?}");
     assert!(info.root_dir.starts_with('/') && info.memory_total > 0);
 
-    let images = engine.images(PULL);
+    let images = engine.images(ORDINARY);
     stand.pulled = matches!(images.inspect(IMAGE), Err(Error::NotFound { .. }));
     let mut steps = 0;
-    images
-        .pull(IMAGE, None, &mut |_| steps += 1)
+    let ending = images
+        .pull(IMAGE, None, PULL, &mut |_| {
+            steps += 1;
+            ControlFlow::Continue(())
+        })
         .expect("the pull");
+    assert_eq!(ending, Ending::Finished);
     assert!(steps > 0);
     let image = images.inspect(IMAGE).expect("the image").typed;
     assert_eq!(image.os, "linux");
@@ -115,7 +121,7 @@ fn a_container_lives_its_whole_life() {
             .any(|listed| listed.id == image.id)
     );
     let missing = IMAGE.replace("5b0da975", "00000000");
-    let refused = images.pull(&missing, None, &mut |_| {});
+    let refused = images.pull(&missing, None, PULL, &mut |_| ControlFlow::Continue(()));
     println!("{refused:?}");
     assert!(matches!(
         refused,
@@ -173,11 +179,16 @@ fn a_container_lives_its_whole_life() {
         (id, name.as_str())
     );
     assert!(inspect.typed.state.running && !inspect.typed.config.tty);
+    assert_eq!(inspect.typed.image_id, image.id);
+    let checked = engine.kind() == Kind::Docker;
+    assert_eq!(inspect.typed.state.health.is_some(), checked);
     let listed = containers.list(false).expect("the containers");
     let listed = listed
         .iter()
         .find(|listed| listed.id == id)
         .expect("listed");
+    assert_eq!(listed.names, [name.as_str()]);
+    assert_eq!(listed.image_id, image.id);
     assert!(listed.networks.contains_key(&name));
     assert_eq!(listed.mounts[0].destination, "/data");
     assert!(
@@ -230,11 +241,14 @@ fn a_container_lives_its_whole_life() {
         },
     )
     .expect("resized");
-    terminal.write_all(b"stty size\n").expect("typed");
+    terminal.write_all(b"\x10").expect("typed");
+    terminal.write_all(b"\x11").expect("typed");
+    terminal.write_all(b"\x15stty size\n").expect("typed");
     let screen = read_until(&mut terminal, "20 90");
     assert!(screen.contains("20 90"), "{screen}");
     let state = exec.inspect(&session).expect("the session");
     assert_eq!((state.running, state.exit_code), (true, None));
+    assert!(state.pid.is_some());
     terminal.write_all(b"exit 7\n").expect("typed");
     let mut rest = Vec::new();
     terminal.read_to_end(&mut rest).expect("the end");
@@ -242,10 +256,16 @@ fn a_container_lives_its_whole_life() {
     while exec.inspect(&session).expect("the session").running && started.elapsed() < GRACE * 5 {
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(
-        exec.inspect(&session).expect("the session").exit_code,
-        Some(7)
-    );
+    let state = exec.inspect(&session).expect("the session");
+    assert_eq!((state.exit_code, state.pid), (Some(7), None));
+
+    let abandoned = exec.create(id, "/bin/sh", size).expect("the session");
+    let mut terminal = exec.start(&abandoned, size).expect("the terminal");
+    read_until(&mut terminal, "#");
+    drop(terminal);
+    std::thread::sleep(GRACE * 3);
+    let left = exec.inspect(&abandoned).expect("the session");
+    println!("left by a closed terminal: {left:?}");
 
     let stats = containers.stats_once(id).expect("the usage");
     println!("{stats:?}");
@@ -273,9 +293,19 @@ fn a_container_lives_its_whole_life() {
     ));
 
     let mut events = Vec::new();
-    let end = engine.events(QUIET, Some(since), &mut |event| events.push(event));
+    let mut healthy = false;
+    let end = engine.events(QUIET, Some(since), &mut |event| {
+        match event {
+            EngineEvent::Container(event) if event.id == id => match event.action {
+                ContainerAction::HealthStatus(state) => healthy |= state == HealthState::Healthy,
+                _ => events.push(event),
+            },
+            _ => {}
+        }
+        ControlFlow::Continue(())
+    });
     assert_eq!(end, Err(Error::Timeout { sent: true }));
-    events.retain(|event| event.id == id);
+    assert_eq!(healthy, checked);
     println!("{events:?}");
     let actions: Vec<_> = events.iter().map(|event| event.action).collect();
     assert_eq!(
@@ -289,7 +319,11 @@ fn a_container_lives_its_whole_life() {
             ContainerAction::Destroy,
         ]
     );
-    assert_eq!(events[3].exit_code, Some(137));
+    let exit_code = match engine.kind() {
+        Kind::Docker => None,
+        Kind::Podman => Some(137),
+    };
+    assert_eq!(events[3].exit_code, exit_code);
 
     networks
         .remove(&network.id)

@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -93,8 +95,9 @@ pub(crate) fn exchange(
     within: Timeouts,
 ) -> Result<Answer, Error> {
     let bytes = request.bytes()?;
-    let mut wire = Wire::open(socket)?;
-    wire.send(&bytes, within.write)?;
+    let deadline = Instant::now().checked_add(within.write);
+    let mut wire = Wire::open(socket, deadline)?;
+    wire.send(&bytes, deadline)?;
     wire.expect(Patience::WholeAnswer, within.read);
     let head = Head::read(&mut wire)?;
     let accepted = match head.status {
@@ -103,7 +106,7 @@ pub(crate) fn exchange(
         _ => false,
     };
     if accepted {
-        if matches!(patience, Patience::Silence) {
+        if !matches!(patience, Patience::WholeAnswer) {
             wire.expect(patience, within.read);
         }
         let body = Body::new(wire, &head);
@@ -255,6 +258,10 @@ impl Body {
                 }
             }
         }
+    }
+
+    pub(crate) fn allow(&mut self, time: Duration) {
+        self.wire.expect(Patience::WholeAnswer, time);
     }
 
     pub(crate) fn bytes(&self, count: usize) -> &[u8] {

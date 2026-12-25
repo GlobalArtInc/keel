@@ -50,6 +50,12 @@ impl TerminalWriter {
     }
 }
 
+impl Drop for TerminalWriter {
+    fn drop(&mut self) {
+        self.stream.shutdown(Shutdown::Both).ok();
+    }
+}
+
 impl Read for TerminalReader {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
         if into.is_empty() {

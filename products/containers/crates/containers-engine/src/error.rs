@@ -70,6 +70,10 @@ pub(crate) fn tidy(text: &str, secrets: &Secrets) -> String {
         .collect()
 }
 
+pub(crate) fn plain(text: &str) -> String {
+    tidy(text, &Secrets::default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -16,6 +16,7 @@ pub enum Reply {
     Pieces(Vec<Vec<u8>>),
     Silence(Vec<u8>),
     Echo(Vec<u8>),
+    Endless(Vec<u8>, Vec<u8>),
 }
 
 pub struct Fake {
@@ -115,6 +116,10 @@ fn answer(mut stream: UnixStream, reply: Reply) {
             stream.write_all(&start).expect("the start");
             let mut rest = Vec::new();
             stream.read_to_end(&mut rest).ok();
+        }
+        Reply::Endless(start, piece) => {
+            stream.write_all(&start).expect("the start");
+            while stream.write_all(&piece).is_ok() {}
         }
         Reply::Echo(start) => {
             stream.write_all(&start).expect("the head");

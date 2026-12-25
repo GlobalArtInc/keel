@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::containers::{CONTAINER, Created};
-use crate::decode::or_default;
+use crate::decode::{or_default, tidied};
 use crate::engine::{Engine, Inspect};
 use crate::error::Error;
 use crate::http::{ANSWER_LIMIT, Request};
@@ -64,7 +64,7 @@ impl<'a> Networks<'a> {
         #[serde(rename_all = "PascalCase")]
         struct Said {
             id: String,
-            #[serde(default, deserialize_with = "or_default")]
+            #[serde(default, deserialize_with = "tidied")]
             warning: String,
         }
         let request = Request::post(self.path().fixed("create")).with(body);

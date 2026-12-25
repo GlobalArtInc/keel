@@ -1,12 +1,15 @@
+use std::ops::ControlFlow;
+use std::time::Instant;
+
 use serde::Deserialize;
 
 use crate::auth::RegistryAuth;
-use crate::decode::{each_object, or_default};
+use crate::decode::{Ending, RECORD_LIMIT, Record, each_record, or_default};
 use crate::engine::Engine;
 use crate::error::{Error, tidy};
 use crate::http::Request;
 use crate::path::IMAGE;
-use crate::wire::Timeouts;
+use crate::wire::{Patience, Timeouts};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Progress {
@@ -43,10 +46,11 @@ struct Failure {
 pub(crate) fn pull(
     engine: &Engine,
     within: Timeouts,
+    until: Option<Instant>,
     reference: &str,
     auth: Option<&RegistryAuth>,
-    on_progress: &mut dyn FnMut(Progress),
-) -> Result<(), Error> {
+    on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+) -> Result<Ending, Error> {
     let (name, version) = split(reference).ok_or(Error::Invalid(IMAGE))?;
     let path = engine
         .path()
@@ -58,9 +62,14 @@ pub(crate) fn pull(
         auth,
         ..Request::post(path)
     };
-    let answer = engine.listen(&request, within)?;
+    let answer = engine.listen(&request, Patience::SilenceUntil(until), within)?;
     let secrets = auth.map(RegistryAuth::secrets).unwrap_or_default();
-    each_object(answer.body, |said: Said| {
+    each_record(answer.body, |said: Record<Said>| {
+        let Record::Whole(said) = said else {
+            return Err(Error::TooLarge {
+                limit: RECORD_LIMIT,
+            });
+        };
         let detail = said.error_detail.map(|failure| failure.message);
         if let Some(message) = said.error.or(detail) {
             return Err(Error::Refused {
@@ -68,13 +77,12 @@ pub(crate) fn pull(
                 message: tidy(&message, &secrets),
             });
         }
-        on_progress(Progress {
+        Ok(on_progress(Progress {
             layer: said.id.map(|id| tidy(&id, &secrets)),
             status: tidy(&said.status, &secrets),
             current: said.progress_detail.current,
             total: said.progress_detail.total,
-        });
-        Ok(())
+        }))
     })
 }
 

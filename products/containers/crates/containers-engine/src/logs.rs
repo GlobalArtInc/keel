@@ -1,8 +1,7 @@
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-use crate::auth::Secrets;
 use crate::decode::unix_time;
-use crate::error::{Error, tidy};
+use crate::error::{Error, plain};
 use crate::http::Body;
 use crate::path::Path;
 
@@ -47,7 +46,8 @@ pub enum LogStream {
 pub struct LogLine {
     pub stream: LogStream,
     pub text: String,
-    pub truncated: bool,
+    pub cut: bool,
+    pub continued: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -59,28 +59,30 @@ enum Channel {
 #[derive(Default)]
 struct Unfinished {
     bytes: Vec<u8>,
-    truncated: bool,
+    continued: bool,
 }
 
 impl Unfinished {
-    fn push(&mut self, bytes: &[u8]) {
-        let room = LINE_LIMIT - self.bytes.len();
-        self.truncated |= bytes.len() > room;
-        self.bytes
-            .extend_from_slice(&bytes[..bytes.len().min(room)]);
+    fn push(&mut self, bytes: &[u8]) -> usize {
+        let taken = bytes.len().min(LINE_LIMIT - self.bytes.len());
+        self.bytes.extend_from_slice(&bytes[..taken]);
+        taken
     }
 
-    fn finish(&mut self, stream: LogStream) -> LogLine {
-        let Self { bytes, truncated } = std::mem::take(self);
-        let whole = if truncated {
-            whole_characters(&bytes)
-        } else {
-            &bytes
-        };
+    fn is_full(&self) -> bool {
+        self.bytes.len() == LINE_LIMIT
+    }
+
+    fn finish(&mut self, stream: LogStream, cut: bool) -> LogLine {
+        let mut bytes = std::mem::take(&mut self.bytes);
+        if cut {
+            self.bytes = bytes.split_off(whole_characters(&bytes).len());
+        }
         LogLine {
             stream,
-            text: String::from_utf8_lossy(whole).into_owned(),
-            truncated,
+            text: String::from_utf8_lossy(&bytes).into_owned(),
+            cut,
+            continued: std::mem::replace(&mut self.continued, cut),
         }
     }
 }
@@ -103,6 +105,7 @@ fn whole_characters(bytes: &[u8]) -> &[u8] {
 pub struct Logs {
     body: Body,
     tty: bool,
+    patience: Duration,
     head: Vec<u8>,
     channel: Channel,
     rest: usize,
@@ -113,10 +116,11 @@ pub struct Logs {
 }
 
 impl Logs {
-    pub(crate) fn new(body: Body, tty: bool) -> Self {
+    pub(crate) fn new(body: Body, tty: bool, patience: Duration) -> Self {
         Self {
             body,
             tty,
+            patience,
             head: Vec::with_capacity(FRAME_HEAD),
             channel: Channel::Of(LogStream::Stdout),
             rest: 0,
@@ -131,6 +135,7 @@ impl Logs {
         if let Some(error) = &self.broken {
             return Err(error.clone());
         }
+        self.body.allow(self.patience);
         let line = self.read_line();
         if let Err(error) = &line
             && !matches!(error, Error::Timeout { .. })
@@ -164,24 +169,23 @@ impl Logs {
                 Channel::Of(LogStream::Stderr) => &mut self.stderr,
                 Channel::EngineFailure => &mut self.failure,
             };
-            line.push(&bytes[..end.unwrap_or(ready)]);
-            let taken = end.map_or(ready, |end| end + 1);
+            let pushed = line.push(&bytes[..end.unwrap_or(ready)]);
+            let ended = end == Some(pushed);
+            let full = line.is_full() && !ended;
+            let taken = pushed + usize::from(ended);
             self.body.consume(taken);
             if !self.tty {
                 self.rest -= taken;
             }
             match self.channel {
-                Channel::Of(stream) if end.is_some() => {
-                    let line = line.finish(stream);
+                Channel::Of(stream) if ended || full => {
+                    let line = line.finish(stream, full);
                     return Ok(Some(if self.tty { without_return(line) } else { line }));
                 }
-                Channel::EngineFailure if end.is_some() || self.rest == 0 => {
+                Channel::EngineFailure if ended || full || self.rest == 0 => {
                     return Err(Error::Refused {
                         status: 200,
-                        message: tidy(
-                            &String::from_utf8_lossy(&self.failure.bytes),
-                            &Secrets::default(),
-                        ),
+                        message: plain(&String::from_utf8_lossy(&self.failure.bytes)),
                     });
                 }
                 _ => {}
@@ -228,7 +232,7 @@ impl Logs {
             (&mut self.stderr, LogStream::Stderr),
         ] {
             if !line.bytes.is_empty() {
-                let line = line.finish(stream);
+                let line = line.finish(stream, false);
                 return Some(if self.tty { without_return(line) } else { line });
             }
         }
@@ -237,7 +241,7 @@ impl Logs {
 }
 
 fn without_return(mut line: LogLine) -> LogLine {
-    if line.text.ends_with('\r') {
+    if !line.cut && line.text.ends_with('\r') {
         line.text.pop();
     }
     line

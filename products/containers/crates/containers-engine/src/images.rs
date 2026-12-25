@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
 use crate::auth::RegistryAuth;
-use crate::decode::or_default;
+use crate::decode::{Ending, image_id, or_default};
 use crate::engine::{Engine, Inspect};
 use crate::error::Error;
 use crate::http::{ANSWER_LIMIT, Request};
@@ -19,6 +21,7 @@ pub struct Images<'a> {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ImageSummary {
+    #[serde(deserialize_with = "image_id")]
     pub id: String,
     #[serde(default, deserialize_with = "or_default")]
     pub repo_tags: Vec<String>,
@@ -33,6 +36,7 @@ pub struct ImageSummary {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Image {
+    #[serde(deserialize_with = "image_id")]
     pub id: String,
     #[serde(default, deserialize_with = "or_default")]
     pub repo_tags: Vec<String>,
@@ -61,6 +65,7 @@ pub struct ImageConfig {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub enum RemovedImage {
     Untagged(String),
+    #[serde(deserialize_with = "image_id")]
     Deleted(String),
 }
 
@@ -80,6 +85,7 @@ pub struct Usage {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ImageUsage {
+    #[serde(deserialize_with = "image_id")]
     pub id: String,
     pub size: i64,
     #[serde(default, deserialize_with = "or_default")]
@@ -131,9 +137,15 @@ impl<'a> Images<'a> {
         &self,
         reference: &str,
         auth: Option<&RegistryAuth>,
-        on_progress: &mut dyn FnMut(Progress),
-    ) -> Result<(), Error> {
-        pull::pull(self.engine, self.within, reference, auth, on_progress)
+        total: Duration,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Ending, Error> {
+        let within = Timeouts {
+            read: self.within.read.min(total),
+            ..self.within
+        };
+        let until = Instant::now().checked_add(total);
+        pull::pull(self.engine, within, until, reference, auth, on_progress)
     }
 
     pub fn remove(&self, reference: &str) -> Result<Vec<RemovedImage>, Error> {

@@ -1,17 +1,19 @@
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::json;
 
 use crate::containers::CONTAINER;
 use crate::decode::or_default;
-use crate::engine::Engine;
+use crate::engine::{ApiVersion, Engine, Kind};
 use crate::error::Error;
 use crate::http::{ANSWER_LIMIT, Request};
 use crate::path::{Path, printable};
 use crate::terminal::Terminal;
-use crate::wire::Timeouts;
+use crate::wire::{Patience, Timeouts};
 
 const SESSION: &str = "the number of the terminal";
 const SHELL: &str = "the shell";
+const DETACH_KEYS: &str = "ctrl-^,ctrl-@,ctrl-^,ctrl-@,ctrl-_,ctrl-@,ctrl-^,ctrl-_";
+const SIZED_START: ApiVersion = ApiVersion::new(1, 42);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalSize {
@@ -27,6 +29,16 @@ pub struct ExecState {
     pub exit_code: Option<i64>,
     #[serde(rename = "ContainerID", default, deserialize_with = "or_default")]
     pub container: String,
+    #[serde(rename = "Pid", default, deserialize_with = "process")]
+    pub pid: Option<u32>,
+}
+
+fn process<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
+    let pid: i64 = or_default(deserializer)?;
+    Ok(i32::try_from(pid)
+        .ok()
+        .filter(|pid| *pid > 1)
+        .map(i32::unsigned_abs))
 }
 
 pub struct Exec<'a> {
@@ -65,6 +77,7 @@ impl<'a> Exec<'a> {
             "AttachStdout": true,
             "AttachStderr": true,
             "Tty": true,
+            "DetachKeys": DETACH_KEYS,
             "ConsoleSize": [size.rows, size.columns],
             "Cmd": [shell],
         });
@@ -87,8 +100,14 @@ impl<'a> Exec<'a> {
             upgrade: true,
             ..Request::post(self.of(id)?.fixed("start")).with(&body)
         };
-        let answer = self.engine.listen(&request, self.within)?;
-        Terminal::new(answer.body.into_raw()?, self.within.write)
+        let answer = self
+            .engine
+            .listen(&request, Patience::Silence, self.within)?;
+        let terminal = Terminal::new(answer.body.into_raw()?, self.within.write)?;
+        if self.engine.kind() == Kind::Docker && self.engine.api() < SIZED_START {
+            self.resize(id, size)?;
+        }
+        Ok(terminal)
     }
 
     pub fn resize(&self, id: &str, size: TerminalSize) -> Result<(), Error> {
@@ -105,6 +124,7 @@ impl<'a> Exec<'a> {
         let state: ExecState = self.engine.read(path, self.within)?;
         Ok(ExecState {
             exit_code: state.exit_code.filter(|_| !state.running),
+            pid: state.pid.filter(|_| state.running),
             ..state
         })
     }
