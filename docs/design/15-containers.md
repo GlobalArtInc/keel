@@ -281,8 +281,10 @@ The first release has no upload of files into a live volume.
 The panel states no port rules. The agent derives them from its own records at a start, at a stop
 and when the service starts.
 
-The table is `inet keel_containers`, the chain `prerouting`, priority `-310` (before `raw`, before
-the DNAT of the engine):
+The table is `inet keel_containers` with the chains `prerouting` and `output`, both of priority
+`-310` (before `raw`, before the DNAT of the engine). Rule 1 stands in `prerouting` only and rule 2
+in both: a connection the server makes itself goes through `output`, and the DNAT of the engine
+catches it there.
 
 1. a packet with a destination in `127.0.0.0/8` that did not come from `lo` is dropped. This closes
    the `127.0.0.1` ports of Docker before version 28, which neighbours on the network can reach;
