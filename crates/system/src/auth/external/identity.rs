@@ -410,7 +410,8 @@ pub fn confirm(external: Arc<External>) -> FunctionDef {
                     return Err(stale("the password changed meanwhile"));
                 }
                 let row = signin::held(&call, &proof).await?;
-                signin::admitted(&row, &proof)?;
+                signin::admitted(&row, &proof)
+                    .inspect_err(|_| signin::turned_away(&call, &row, &proof))?;
                 let name = name_of(&row);
                 refuse_second(tx, &row.id, me, name).await?;
                 identity::Entity::insert(identity::ActiveModel {
