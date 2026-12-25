@@ -1,3 +1,19 @@
+{%- if target is defined and target -%}
+{%- if target.address is not string -%}{{ target|refused_address }}{%- endif -%}
+{%- if target.port is not integer or target.port < 1024 or target.port > 65535 or target.port in [1500, 1501, 1502, 2375, 2376, 3306, 5432] -%}{{ target|refused_port }}{%- endif -%}
+{%- if ":" in target.address -%}
+{%- for sign in target.address|list if sign not in "0123456789abcdef:" -%}{{ target|refused_address }}{%- endfor -%}
+{%- if target.address|split(":")|first|length != 4 or target.address[:2] not in ["fc", "fd"] -%}{{ target|refused_address }}{%- endif -%}
+{%- else -%}
+{%- set octets = target.address|split(".")|list -%}
+{%- set numbers = range(256)|map("string")|list -%}
+{%- if octets|length != 4 -%}{{ target|refused_address }}{%- endif -%}
+{%- for octet in octets if octet not in numbers -%}{{ target|refused_address }}{%- endfor -%}
+{%- set first = octets[0]|int -%}
+{%- set second = octets[1]|int -%}
+{%- if not (target.address == "127.0.0.1" or first == 10 or (first == 172 and second >= 16 and second <= 31) or (first == 192 and second == 168) or (first == 100 and second >= 64 and second <= 127)) -%}{{ target|refused_address }}{%- endif -%}
+{%- endif -%}
+{%- endif -%}
 server {
     listen 80;
     listen [::]:80;
@@ -8,8 +24,21 @@ server {
     ssl_certificate_key {{ tls.key }};
 {%- endif %}
     server_name {{ domain }}{% for alias in aliases %} {{ alias }}{% endfor %};
+{%- if root %}
     root {{ root }};
+{%- endif %}
     disable_symlinks if_not_owner from={{ home }};
+{%- if target is defined and target %}
+{%- if not target.own_body %}
+    client_max_body_size 100m;
+{%- endif %}
+    set $keel_upgrade "";
+    set $keel_connection close;
+    if ($http_upgrade ~* "^websocket$") {
+        set $keel_upgrade websocket;
+        set $keel_connection upgrade;
+    }
+{%- endif %}
 {%- for line in custom %}
 {% if line %}    {{ line }}{% endif %}
 {%- endfor %}
@@ -21,10 +50,46 @@ server {
         alias {{ acme }}/keel-panel-$1;
     }
 {%- endif %}
-{%- if suspended %}
+{%- if removing is defined and removing %}
+
+    location / {
+        return 503;
+    }
+{%- elif suspended %}
 
     location / {
         return 403;
+    }
+{%- elif target is defined and target %}
+
+    location / {
+        proxy_pass http://{% if ":" in target.address %}[{{ target.address }}]{% else %}{{ target.address }}{% endif %}:{{ target.port }};
+        proxy_http_version 1.1;
+        proxy_read_timeout 300s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Prefix "";
+        proxy_set_header X-Forwarded-Server "";
+        proxy_set_header X-Forwarded-Ssl "";
+        proxy_set_header X-Forwarded-Scheme "";
+        proxy_set_header X-Forwarded-Protocol "";
+        proxy_set_header X-Url-Scheme "";
+        proxy_set_header Front-End-Https "";
+        proxy_set_header X-Client-IP "";
+        proxy_set_header True-Client-IP "";
+        proxy_set_header CF-Connecting-IP "";
+        proxy_set_header X-Cluster-Client-IP "";
+        proxy_set_header Fastly-Client-IP "";
+        proxy_set_header X-Original-URL "";
+        proxy_set_header X-Rewrite-URL "";
+        proxy_set_header Proxy "";
+        proxy_set_header Forwarded "";
+        proxy_set_header Upgrade $keel_upgrade;
+        proxy_set_header Connection $keel_connection;
     }
 {%- else %}
     index{% if socket %} index.php{% endif %} index.html index.htm;

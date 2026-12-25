@@ -88,6 +88,12 @@
               "null"
             ]
           },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "suspended": {
             "type": "boolean"
           },
@@ -154,13 +160,15 @@
         "map": {
           "active": "success",
           "error": "danger",
-          "pending": "neutral"
+          "pending": "neutral",
+          "removing": "neutral"
         },
         "filter": {
           "options": [
             "pending",
             "active",
-            "error"
+            "error",
+            "removing"
           ]
         }
       },
@@ -174,6 +182,10 @@
       },
       {
         "key": "root",
+        "type": "text"
+      },
+      {
+        "key": "target",
         "type": "text"
       },
       {
