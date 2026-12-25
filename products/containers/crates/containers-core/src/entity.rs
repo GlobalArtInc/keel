@@ -19,7 +19,7 @@ pub(crate) mod container {
     use keel::sdk::sea_orm;
     use keel::sdk::sea_orm::entity::prelude::*;
 
-    use super::{Names, Reasons};
+    use super::Reasons;
 
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
     #[sea_orm(table_name = "containers_container")]
@@ -36,7 +36,7 @@ pub(crate) mod container {
         pub kind: String,
         pub shared_ids: bool,
         #[sea_orm(column_type = "JsonBinary")]
-        pub reasons: Names,
+        pub reasons: Reasons,
         pub status: String,
         pub health: Option<String>,
         pub exit_code: Option<i32>,

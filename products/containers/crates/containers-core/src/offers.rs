@@ -3,7 +3,7 @@ use crate::store::UNKNOWN;
 
 const OWN: &str = "own";
 pub(crate) const FOREIGN: &str = "foreign";
-const VIOLATOR: &str = "violator";
+pub(crate) const VIOLATOR: &str = "violator";
 const UNUSED: &str = "unused";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

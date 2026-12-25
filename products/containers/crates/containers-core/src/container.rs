@@ -7,7 +7,7 @@ use keel::sdk::system::Texts;
 use crate::actions::{REMOVE, RESTART, REVERT, START, STOP, UPDATE};
 use crate::api::Projects;
 use crate::busy::{Busy, of_container};
-use crate::entity::container;
+use crate::entity::{Reasons, container};
 use crate::offers::{self, Offers};
 use crate::text::{notes, on_row, removing, say};
 
@@ -15,6 +15,7 @@ const LIST: &str = "containers.container.list";
 const READ: &str = "containers.container.read";
 const SERVERS: &str = "containers.server.options";
 const FOREIGN_NOTE: &str = "containers.container.foreign";
+const VIOLATOR_NOTE: &str = "containers.denied.violator";
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -104,12 +105,21 @@ impl ListSource for Containers {
 }
 
 fn note(row: &container::Model, texts: &dyn Texts, lang: &str) -> Option<String> {
-    let problems = row.problems.0.iter();
-    let told: Vec<String> = problems
-        .map(|problem| problem.spoken(texts, lang))
-        .collect();
-    if !told.is_empty() {
-        return Some(told.join("; "));
+    let spoken = |reasons: &Reasons| {
+        let told: Vec<String> = reasons
+            .0
+            .iter()
+            .map(|reason| reason.spoken(texts, lang))
+            .collect();
+        (!told.is_empty()).then(|| told.join("; "))
+    };
+    if let Some(problems) = spoken(&row.problems) {
+        return Some(problems);
+    }
+    if row.kind == offers::VIOLATOR
+        && let Some(why) = spoken(&row.reasons)
+    {
+        return Some(say(texts, lang, VIOLATOR_NOTE, json!({ "why": why })));
     }
     (row.kind == offers::FOREIGN).then(|| say(texts, lang, FOREIGN_NOTE, json!({})))
 }
