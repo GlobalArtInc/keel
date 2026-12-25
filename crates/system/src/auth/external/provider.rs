@@ -105,6 +105,14 @@ impl Tools<'_> {
     fn place(&self, kind: Kind) -> Result<Fixed, Trouble> {
         fixed(&*self.places, kind).ok_or_else(|| misplaced(kind))
     }
+
+    async fn described(&self, ask: &Ask<'_>, now: DateTime<Utc>) -> Result<Arc<Document>, Fault> {
+        if ask.linking {
+            self.documents.kept(ask.settings, now).await
+        } else {
+            self.documents.of(ask.settings, now).await
+        }
+    }
 }
 
 impl Ask<'_> {
@@ -148,11 +156,11 @@ pub async fn depart(
     };
     match settings.kind {
         Kind::Google | Kind::Microsoft | Kind::Gitlab | Kind::Oidc => {
-            let document = tools.documents.of(settings, now).await?;
+            let document = tools.described(&ask, now).await?;
             Ok(oidc::depart(&document, &ask))
         }
         Kind::Apple => {
-            let document = tools.documents.of(settings, now).await?;
+            let document = tools.described(&ask, now).await?;
             Ok(apple::depart(&document, &ask))
         }
         Kind::Github => Ok(github::depart(&tools.place(settings.kind)?, &ask)),
@@ -678,6 +686,25 @@ mod tests {
             expected.extend(prompt.map(|prompt| ("prompt".to_owned(), prompt.to_owned())));
             assert_eq!(query(&linking), expected, "{kind:?}");
         }
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn a_link_leaves_with_the_document_in_memory_and_never_waits_for_the_service() {
+        let bench = Bench::new().await;
+        let settings = bench.settings(Kind::Oidc);
+        assert_eq!(
+            bench.leave(&settings, true).await,
+            Err(Trouble::Unreachable)
+        );
+        assert_eq!(bench.idp.count(DISCOVERY), 0);
+        bench.idp.delay(Pause::from_millis(500));
+        let (read, waited) =
+            keel_testkit::tokio::join!(bench.leave(&settings, false), bench.leave(&settings, true));
+        assert!(read.is_ok());
+        assert_eq!(waited, Err(Trouble::Unreachable));
+        assert!(bench.leave(&settings, true).await.is_ok());
+        assert_eq!(bench.idp.count(DISCOVERY), 1);
         bench.finish().await;
     }
 

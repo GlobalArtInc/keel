@@ -2,16 +2,18 @@ use std::sync::Arc;
 
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel_sdk::system::{CallExt, Client, PermissionCatalogue, PrincipalSource, SessionChange};
 use keel_sdk::types::{ErrorCode, MetaPrincipal, Via};
 
 use super::admission::{self, Entry, Factor, PASSWORD};
 use super::api::{LOCAL_METHOD, LoginMethod};
+use super::entity::{identity, method, passkey};
 use super::limits::Lockout;
 use super::mail::{self, Purpose};
 use super::password::{self, Passwords, check_policy, credentials};
 use super::reach::{self, PASSWORD_MANAGE, PASSWORD_SET};
-use super::{State, own, policy, session, standing, totp};
+use super::{State, own, policy, session, sever, standing, totp};
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
@@ -130,7 +132,11 @@ pub fn password_set(passwords: Arc<Passwords>, lockout: Arc<Lockout>) -> Functio
                 };
                 let hash = passwords.hash(&params.password).await?;
                 let tx = call.tx()?;
+                let now = call.require::<dyn Clock>()?.now();
                 let held = password::hold(tx, target).await?;
+                if params.principal.is_some() && held.is_some() {
+                    forget_ways(tx, target, now).await?;
+                }
                 if verified.is_some_and(|verified| held != Some(verified)) {
                     return Err(credentials());
                 }
@@ -142,7 +148,6 @@ pub fn password_set(passwords: Arc<Passwords>, lockout: Arc<Lockout>) -> Functio
                     Some(_) => None,
                     None => call.client().and_then(|client| client.session.clone()),
                 };
-                let now = call.require::<dyn Clock>()?.now();
                 password::store(tx, target, hash, now).await?;
                 retire_password(tx, target, now, session::REASON_PASSWORD, keep.as_deref()).await?;
                 Ok(PasswordChanged { principal: target })
@@ -162,6 +167,29 @@ pub(super) async fn retire_password(
     totp::challenge::void_of(tx, principal, now).await?;
     session::revoke_held(tx, principal, now, reason, keep).await?;
     Ok(())
+}
+
+pub(super) async fn forget_ways(tx: &Db, principal: Id, now: DateTime<Utc>) -> Result<u64> {
+    let id = principal.to_string();
+    let linked = identity::Entity::delete_many()
+        .filter(identity::Column::PrincipalId.eq(id.as_str()))
+        .exec(tx)
+        .await?
+        .rows_affected;
+    let keys = passkey::Entity::delete_many()
+        .filter(passkey::Column::PrincipalId.eq(id.as_str()))
+        .exec(tx)
+        .await?
+        .rows_affected;
+    let methods = method::Entity::find()
+        .filter(method::Column::Id.ne(admission::PASSWORD))
+        .order_by_asc(method::Column::Id)
+        .all(tx)
+        .await?;
+    for method in methods {
+        sever::of_method(tx, &method.id, Some(principal), now, None).await?;
+    }
+    Ok(linked + keys)
 }
 
 async fn login_of<P>(call: &Call<P>, id: Id) -> Result<String> {

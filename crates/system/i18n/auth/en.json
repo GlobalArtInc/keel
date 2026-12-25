@@ -32,6 +32,8 @@
       "handover": "Only a neighbouring installation acting for its customer hands that customer over with a login key",
       "hashing": "The password could not be processed",
       "http_only": "Signing in is possible over HTTP only",
+      "identity_linked": "This login already has a linked {name} account",
+      "identity_taken": "This {name} account is linked to another login",
       "identity_unknown": "This {name} account is not linked to any login. Sign in with the password and link it on the Security page",
       "invite_address": "The user has no confirmed email address to mail the link to",
       "ip_denied": "Access from your address is not allowed",

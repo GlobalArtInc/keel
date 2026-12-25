@@ -70,9 +70,9 @@ pub struct ProviderFinish {
     pub iss: Option<String>,
 }
 
-struct Service {
-    settings: Settings,
-    redirect: String,
+pub struct Service {
+    pub settings: Settings,
+    pub redirect: String,
 }
 
 struct Return<'a> {
@@ -351,18 +351,18 @@ impl Return<'_> {
     }
 }
 
-fn secret() -> Result<String> {
+pub fn secret() -> Result<String> {
     Ok(hex(&random_bytes(RANDOM_LEN)?))
 }
 
-fn tools<'a, P>(call: &Call<P>, external: &'a External) -> Tools<'a> {
+pub fn tools<'a, P>(call: &Call<P>, external: &'a External) -> Tools<'a> {
     Tools {
         documents: &external.documents,
         places: places_or_public(call.require::<dyn Places>().ok()),
     }
 }
 
-async fn service<P>(call: &Call<P>, method: &str) -> Result<Option<Service>> {
+pub async fn service<P>(call: &Call<P>, method: &str) -> Result<Option<Service>> {
     let Some(row) = method::Entity::find_by_id(method).one(call.db()).await? else {
         return Ok(None);
     };
@@ -412,7 +412,7 @@ fn mismatch(
     }
 }
 
-fn refused<P>(call: &Call<P>, method: &str, reason: &'static str) -> KeelError {
+pub fn refused<P>(call: &Call<P>, method: &str, reason: &'static str) -> KeelError {
     tracing::warn!(
         request_id = call.request_id(),
         method,

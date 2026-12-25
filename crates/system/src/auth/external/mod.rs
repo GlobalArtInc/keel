@@ -6,6 +6,7 @@ mod flows;
 mod gate;
 mod github;
 mod http;
+pub mod identity;
 #[cfg(test)]
 #[path = "../../../tests/system/idp.rs"]
 mod idp;

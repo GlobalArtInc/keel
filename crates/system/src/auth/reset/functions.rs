@@ -3,7 +3,7 @@ use std::sync::Arc;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{CallExt, Caller, PrincipalSource};
 
-use super::super::functions::{Nothing, below_caller, retire_password};
+use super::super::functions::{Nothing, below_caller, forget_ways, retire_password};
 use super::super::mail::{self, Purpose, SETTING_SHELL_URL};
 use super::super::password::{self, Passwords, check_policy};
 use super::super::{address, policy, standing};
@@ -139,7 +139,9 @@ pub fn confirm(passwords: Arc<Passwords>) -> FunctionDef {
                     .ok_or_else(token_refused)?;
                 check_policy(&params.password, &login, policy::min_length(&call).await?)?;
                 let hash = passwords.hash(&params.password).await?;
-                password::hold(tx, principal).await?;
+                if password::hold(tx, principal).await?.is_some() {
+                    forget_ways(tx, principal, now).await?;
+                }
                 standing::admit(tx, principal).await?;
                 mail::redeem(tx, Purpose::Reset, params.token.expose(), now)
                     .await?

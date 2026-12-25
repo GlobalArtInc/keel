@@ -1,0 +1,55 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: auth.identity.unlink
+  level: user
+---
+{
+  "keel": 1,
+  "name": "auth.identity.unlink",
+  "module": "auth",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "auth.password.manage"
+  },
+  "params": {
+    "title": "IdentityUnlink",
+    "type": "object",
+    "properties": {
+      "id": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "IdentityUnlinked",
+    "type": "object",
+    "properties": {
+      "removed": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "removed"
+    ]
+  }
+}

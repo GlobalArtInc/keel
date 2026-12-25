@@ -16,6 +16,8 @@ mod auth_grants;
 mod auth_group;
 #[cfg(feature = "auth")]
 mod auth_guards;
+#[cfg(all(feature = "auth", feature = "settings", feature = "notify"))]
+mod auth_identity;
 #[cfg(feature = "auth")]
 mod auth_keys;
 #[cfg(all(feature = "auth", feature = "settings"))]

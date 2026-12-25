@@ -17,6 +17,7 @@ pub const LOCKOUT_MINUTES: i64 = 15;
 
 const PROVIDER_FUNCTIONS: &str = "auth.provider.";
 const PASSKEY_FUNCTIONS: [&str; 2] = ["auth.passkey.challenge", "auth.passkey.verify"];
+const IDENTITY_FUNCTIONS: [&str; 2] = ["auth.identity.link", "auth.identity.confirm"];
 
 #[derive(Default)]
 pub struct RateLimit {
@@ -77,6 +78,7 @@ fn counted(function: &str, level: Level) -> bool {
     level == Level::Guest
         || function.starts_with(PROVIDER_FUNCTIONS)
         || PASSKEY_FUNCTIONS.contains(&function)
+        || IDENTITY_FUNCTIONS.contains(&function)
 }
 
 #[async_trait]
@@ -372,17 +374,24 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_is_counted_everywhere_and_a_signed_in_caller_only_where_a_sign_in_is_proven() {
+    fn a_guest_is_counted_everywhere_and_a_signed_in_caller_only_where_a_person_is_proven() {
         for function in [
             "auth.provider.begin",
             "auth.passkey.challenge",
             "auth.passkey.verify",
+            "auth.identity.link",
+            "auth.identity.confirm",
         ] {
             assert!(counted(function, Level::Guest), "{function}");
             assert!(counted(function, Level::User), "{function}");
             assert!(counted(function, Level::Owner), "{function}");
         }
-        for function in ["auth.login", "auth.passkey.verify.more", "auth.providers"] {
+        for function in [
+            "auth.login",
+            "auth.passkey.verify.more",
+            "auth.providers",
+            "auth.identity.overview",
+        ] {
             assert!(counted(function, Level::Guest), "{function}");
             assert!(!counted(function, Level::Service), "{function}");
             assert!(!counted(function, Level::User), "{function}");

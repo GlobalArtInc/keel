@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration as Pause;
 
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::serde_json::Value;
 use reqwest::Url;
 use tokio::sync::Mutex as Turn;
+use tokio::time::timeout;
 
 use super::http::{self, Failure, Outbound};
 use super::settings::{Kind, Settings};
@@ -16,6 +18,7 @@ const KEPT_MINUTES: i64 = 60;
 const FAILED_SECONDS: i64 = 30;
 const REREAD_SECONDS: i64 = 60;
 const REMEMBERED_SECONDS: i64 = 30;
+const GLANCE: Pause = Pause::from_millis(100);
 const TOO_MANY_REQUESTS: u16 = 429;
 const SERVER_ERROR: u16 = 500;
 
@@ -165,6 +168,18 @@ impl Documents {
         let outcome = read_named(settings).await.map(Arc::new);
         shelf.document = Some(Kept::new(outcome.clone(), now));
         outcome
+    }
+
+    pub async fn kept(
+        &self,
+        settings: &Settings,
+        now: DateTime<Utc>,
+    ) -> Result<Arc<Document>, Fault> {
+        let shelf = self.shelf(settings, now);
+        let shelf = timeout(GLANCE, shelf.lock())
+            .await
+            .map_err(|_| Fault::Unreachable)?;
+        Kept::standing(shelf.document.as_ref(), now).unwrap_or(Err(Fault::Unreachable))
     }
 
     pub async fn keys(

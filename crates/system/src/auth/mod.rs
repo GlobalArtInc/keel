@@ -4,7 +4,6 @@ mod address;
 mod admission;
 mod authenticator;
 mod entity;
-#[allow(dead_code)]
 mod external;
 mod functions;
 mod grant;
@@ -147,6 +146,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let external = Arc::new(External::default());
     let discovery = external.clone();
     let finishing = external.clone();
+    let (warmed, linked) = (external.clone(), external.clone());
     r.require::<dyn SecretCipher>()
         .require::<dyn SettingsSource>()
         .require::<dyn PermissionCatalogue>()
@@ -222,6 +222,20 @@ fn init(r: &mut Registrar) -> Result<()> {
         })
         .before(external::signin::FINISH, move |call| {
             external::signin::prove(finishing.clone(), call, false)
+        })
+        .function(external::identity::overview())
+        .function(external::identity::link(
+            external.clone(),
+            passwords.clone(),
+            lockout.clone(),
+        ))
+        .function(external::identity::confirm(external.clone()))
+        .function(external::identity::unlink())
+        .before(external::identity::LINK, move |call| {
+            external::identity::warm(warmed.clone(), call)
+        })
+        .before(external::identity::CONFIRM, move |call| {
+            external::identity::prove(linked.clone(), call)
         })
         .function(passkey::challenge(external.clone()))
         .function(passkey::verify(external.clone(), lockout.clone()))
@@ -302,7 +316,7 @@ mod tests {
 
     use super::*;
 
-    const FUNCTIONS: [&str; 48] = [
+    const FUNCTIONS: [&str; 52] = [
         "auth.password.set",
         "auth.login",
         "auth.logout",
@@ -346,6 +360,10 @@ mod tests {
         "auth.method.delete",
         "auth.provider.start",
         "auth.provider.finish",
+        "auth.identity.overview",
+        "auth.identity.link",
+        "auth.identity.confirm",
+        "auth.identity.unlink",
         "auth.passkey.challenge",
         "auth.passkey.verify",
         "auth.passkey.begin",
@@ -455,6 +473,20 @@ mod tests {
                     Kind::Action,
                     Mode::Write,
                     Level::Guest,
+                ),
+                ("auth.identity.overview", Kind::Get, Mode::Read, Level::User),
+                ("auth.identity.link", Kind::Action, Mode::Write, Level::User),
+                (
+                    "auth.identity.confirm",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::User
+                ),
+                (
+                    "auth.identity.unlink",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::User
                 ),
                 (
                     "auth.passkey.challenge",
