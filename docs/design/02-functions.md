@@ -635,15 +635,20 @@ The details the mechanism fixes:
   job `cron.idempotency.prune`, so a composition without `cron` keeps expired records, which are
   never replayed and are taken over by the next call with their key.
 - A key is 1 to 255 printable ASCII characters, otherwise the write answers `422` with
-  `keel.error.idempotency_key`. The request fingerprint covers the caller's level beside the
-  canonical parameters, so a key replays only at the level its answer was stripped for.
+  `keel.error.idempotency_key`. The request fingerprint covers the principal, the key, the
+  function and the caller's level beside the canonical parameters, so a key replays only at the
+  level its answer was stripped for.
 - The parameters may carry a password whose neighbours in the call are easy to guess, so the
   fingerprint is not a plain digest a reader of the database could test guesses against: it is
   HMAC-SHA-256 under a key derived from the installation's data key
-  ([04-storage.md](04-storage.md)), recorded as `v1:<hex>`. A record without that mark comes from an
-  earlier release and is compared with the plain SHA-256 it holds until it expires; every new record
-  is keyed. Both comparisons take constant time. A composition without a data key, which no
-  installation is, refuses a keyed write with `500 internal` instead of recording a plain digest.
+  ([04-storage.md](04-storage.md)), recorded as `v1:<hex>`. The principal, the key and the function
+  are part of its input, so whoever reads the database cannot test a guess by sending it in another
+  call, even one under the same principal, and comparing the two records. A record without the mark
+  comes from an earlier release and is compared with the SHA-256 of the level and the parameters
+  alone; every new record is keyed. The records of earlier releases stay a plain SHA-256 until they
+  expire, and in copies of the database taken before then for good. Both comparisons take constant
+  time. A composition without a data key, which no installation is, refuses a keyed write with `500
+  internal` instead of recording a plain digest.
 - A function declares `.idempotent(Idempotency::Required)`, which puts `idempotency: required` in
   its descriptor and a required `Idempotency-Key` header in its OpenAPI operation; a call without a
   key then answers `422 validation` with `keel.error.idempotency_required`, except a call through

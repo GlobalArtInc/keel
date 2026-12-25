@@ -629,6 +629,9 @@ impl Inner {
                     idempotency::admit(key)?;
                     let fingerprint = idempotency::fingerprint(
                         self.fingerprints.as_deref(),
+                        principal.id,
+                        key,
+                        def.name(),
                         principal.level,
                         &params,
                     )?;
@@ -1405,8 +1408,17 @@ mod tests {
     fn a_replay_needs_the_same_function_and_the_same_body() {
         let key = crate::secret::Key::from_slice(&[1; 32]).unwrap();
         let fingerprints = idempotency::Fingerprints::new(&key);
-        let body = fingerprints.of(Level::User, &json!({ "title": "x" }));
-        let other = fingerprints.of(Level::User, &json!({ "title": "y" }));
+        let of = |params: Value| {
+            fingerprints.of(
+                Id::ROOT_ACCOUNT,
+                "order-1",
+                "t.item.edit",
+                Level::User,
+                &params,
+            )
+        };
+        let body = of(json!({ "title": "x" }));
+        let other = of(json!({ "title": "y" }));
         let record = || idempotency::Record {
             func: "t.item.edit".into(),
             request_hash: body.recorded().to_owned(),

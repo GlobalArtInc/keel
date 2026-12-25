@@ -416,12 +416,13 @@ with `keel.error.idempotency_key` and `{ max: 255 }`. A key is the caller's: the
 the principal and the key, so another principal sending the same key and body is answered anew. A
 repeat with the same key and the same body is a replay of the stored response marked with
 `X-Keel-Idempotent-Replay`; the same key with a different body, or from a credential of the same
-principal at another level, since the request fingerprint covers the caller's level beside the
-canonical body, is `409 idempotency_mismatch`, so a key replays only at the level its answer was
-stripped for. The stored response is masked like every stored copy, `once` members included, so a replay
-answers the first answer with its `once` members as `***` and never hands out a secret again. A
-concurrent repeat waits for the first call and is then replayed or refused by what it committed,
-so the handler runs once ([02-functions.md](02-functions.md)). A record lives the hours of the
+principal at another level, since the request fingerprint covers the principal, the key, the
+function and the caller's level beside the canonical body, is `409 idempotency_mismatch`, so a key
+replays only at the level its answer was stripped for. The stored response is masked like every
+stored copy, `once` members included, so a replay answers the first answer with its `once` members
+as `***` and never hands out a secret again. A concurrent repeat waits for the first call and is
+then replayed or refused by what it committed, so the handler runs once
+([02-functions.md](02-functions.md)). A record lives the hours of the
 kernel's setting `keel.idempotency.hours` (1 to 720, 24 by default). A function that declares
 `.idempotent(Idempotency::Required)` carries `idempotency: required` in its descriptor and a
 required `Idempotency-Key` header in its OpenAPI operation; a call without a key answers `422

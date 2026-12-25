@@ -19,7 +19,7 @@ pub const MALFORMED_KEY: &str = "keel.error.idempotency_key";
 pub const REQUIRED_KEY: &str = "keel.error.idempotency_required";
 pub const MISMATCH_KEY: &str = "keel.error.idempotency_mismatch";
 pub const RACE_KEY: &str = "keel.error.idempotency_race";
-pub const UNKEYED_KEY: &str = "keel.error.secret_seal";
+pub const UNKEYED_KEY: &str = "keel.error.internal";
 
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 const LOCK_PREFIX: &str = "keel_idempotency";
@@ -88,12 +88,28 @@ impl Fingerprints {
         }
     }
 
-    pub fn of(&self, level: Level, params: &Value) -> Fingerprint {
-        let shaped = serde_json::json!({ "level": level, "params": canonical(params) }).to_string();
+    pub fn of(
+        &self,
+        principal: Id,
+        key: &str,
+        func: &str,
+        level: Level,
+        params: &Value,
+    ) -> Fingerprint {
+        let params = canonical(params);
+        let bound = serde_json::json!({
+            "func": func,
+            "key": key,
+            "level": level,
+            "params": params,
+            "principal": principal,
+        })
+        .to_string();
+        let shaped = serde_json::json!({ "level": level, "params": params }).to_string();
         Fingerprint {
             keyed: format!(
                 "{FINGERPRINT_VERSION}{}",
-                encode_hex(&self.key.mac(shaped.as_bytes()))
+                encode_hex(&self.key.mac(bound.as_bytes()))
             ),
             unkeyed: encode_hex(&Sha256::digest(shaped.as_bytes())),
         }
@@ -117,12 +133,20 @@ impl Fingerprint {
 
 pub fn fingerprint(
     fingerprints: Option<&Fingerprints>,
+    principal: Id,
+    key: &str,
+    func: &str,
     level: Level,
     params: &Value,
 ) -> Result<Fingerprint, KeelError> {
-    fingerprints
-        .map(|fingerprints| fingerprints.of(level, params))
-        .ok_or_else(|| KeelError::internal(UNKEYED_KEY))
+    let Some(fingerprints) = fingerprints else {
+        tracing::error!(
+            func,
+            "the composition has no data key, so a write with an idempotency key is refused"
+        );
+        return Err(KeelError::internal(UNKEYED_KEY));
+    };
+    Ok(fingerprints.of(principal, key, func, level, params))
 }
 
 fn canonical(value: &Value) -> Value {
@@ -254,6 +278,9 @@ mod tests {
 
     use super::*;
 
+    const KEY: &str = "order-1";
+    const FUNC: &str = "t.item.edit";
+
     fn fingerprints(byte: u8) -> Fingerprints {
         Fingerprints::new(&Key::from_slice(&[byte; 32]).unwrap())
     }
@@ -262,7 +289,11 @@ mod tests {
     fn the_fingerprint_ignores_key_order_and_sees_every_value_and_the_level() {
         let user = Level::User;
         let fingerprints = fingerprints(1);
-        let hash = |level, params: Value| fingerprints.of(level, &params).keyed;
+        let hash = |level, params: Value| {
+            fingerprints
+                .of(Id::ROOT_ACCOUNT, KEY, FUNC, level, &params)
+                .keyed
+        };
         let a = hash(
             user,
             json!({ "title": "x", "nested": { "b": 1, "a": [1, { "z": 0, "y": 1 }] } }),
@@ -289,8 +320,8 @@ mod tests {
     #[test]
     fn the_recorded_fingerprint_depends_on_the_key_and_is_not_the_plain_digest() {
         let body = json!({ "password": "hunter2" });
-        let own = fingerprints(1).of(Level::User, &body);
-        let foreign = fingerprints(2).of(Level::User, &body);
+        let own = fingerprints(1).of(Id::ROOT_ACCOUNT, KEY, FUNC, Level::User, &body);
+        let foreign = fingerprints(2).of(Id::ROOT_ACCOUNT, KEY, FUNC, Level::User, &body);
         let plain = encode_hex(&Sha256::digest(
             br#"{"level":"user","params":{"password":"hunter2"}}"#,
         ));
@@ -302,7 +333,13 @@ mod tests {
         assert!(!foreign.matches(&own.keyed));
 
         assert!(own.matches(&plain), "a record of an earlier release");
-        let changed = fingerprints(1).of(Level::User, &json!({ "password": "hunter3" }));
+        let changed = fingerprints(1).of(
+            Id::ROOT_ACCOUNT,
+            KEY,
+            FUNC,
+            Level::User,
+            &json!({ "password": "hunter3" }),
+        );
         for recorded in [own.keyed.as_str(), &plain] {
             assert!(!changed.matches(recorded), "{recorded}");
         }
@@ -316,8 +353,28 @@ mod tests {
     }
 
     #[test]
+    fn another_principal_key_or_function_records_another_fingerprint_of_the_same_body() {
+        let fingerprints = fingerprints(1);
+        let (own, foreign) = (Id::generate(), Id::generate());
+        let body = json!({ "password": "hunter2" });
+        let of = |principal, key, func| fingerprints.of(principal, key, func, Level::User, &body);
+        let recorded = of(own, KEY, FUNC);
+        assert!(of(own, KEY, FUNC).matches(recorded.recorded()));
+        for other in [
+            of(foreign, KEY, FUNC),
+            of(own, "order-2", FUNC),
+            of(own, KEY, "t.item.create"),
+        ] {
+            assert_ne!(other.recorded(), recorded.recorded());
+            assert!(!other.matches(recorded.recorded()));
+            assert_eq!(other.unkeyed, recorded.unkeyed);
+        }
+    }
+
+    #[test]
     fn without_a_key_nothing_is_fingerprinted() {
-        let Err(error) = fingerprint(None, Level::User, &json!({})) else {
+        let Err(error) = fingerprint(None, Id::ROOT_ACCOUNT, KEY, FUNC, Level::User, &json!({}))
+        else {
             panic!("a composition without a key must not record a fingerprint");
         };
         assert_eq!(error.code(), keel_types::ErrorCode::Internal);
