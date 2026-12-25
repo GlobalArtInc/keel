@@ -9,6 +9,8 @@ use keel_system::auth::{
 };
 use keel_testkit::{Answer, EVENTS_PATH, Harness, HttpOptions, TestHttp, Who, tokio};
 
+use super::notify_mail::wait_until;
+
 const PASSWORD: &str = "correct-horse";
 const RENEWED: &str = "battery-staple-renewed";
 const JSON: (&str, &str) = ("content-type", "application/json");
@@ -425,6 +427,11 @@ async fn suspending_a_reseller_closes_the_sessions_below_it_and_keeps_a_delegati
     let entered = call(&http, &admin, "auth.su", json!({ "principal": a1 })).await;
     assert_eq!(entered.status, 200, "{}", entered.body);
     switch(&harness, "keel.account.suspend", accounts.reseller).await;
+    let closed = "SELECT reason FROM auth_session WHERE reason IS NOT NULL";
+    wait_until("the sessions below the reseller are closed", || async {
+        !rows(&harness, closed).await.is_empty()
+    })
+    .await;
     assert_eq!(
         rows(
             &harness,
