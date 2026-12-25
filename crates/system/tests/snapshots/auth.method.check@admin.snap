@@ -1,0 +1,278 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: auth.method.check
+  level: admin
+---
+{
+  "keel": 1,
+  "name": "auth.method.check",
+  "module": "auth",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "MethodDraft",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "google",
+          "microsoft",
+          "apple",
+          "facebook",
+          "github",
+          "gitlab",
+          "oidc"
+        ]
+      },
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "issuer": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 512,
+        "x-ui": {
+          "help": "auth.method.help.issuer"
+        }
+      },
+      "tenant": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 128,
+        "x-ui": {
+          "help": "auth.method.help.tenant"
+        }
+      },
+      "clientId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "secret": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password",
+          "placeholder": "auth.method.placeholder.secret",
+          "help": "auth.method.help.secret"
+        },
+        "maxLength": 1024
+      },
+      "teamId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[A-Z0-9]{10}$"
+      },
+      "keyId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[A-Z0-9]{10}$"
+      },
+      "privateKey": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "auth.method.help.secret"
+        },
+        "maxLength": 4096
+      },
+      "audience": {
+        "$ref": "#/$defs/MethodAudience",
+        "default": "linked",
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "group": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 200,
+        "x-ui": {
+          "help": "auth.method.help.group"
+        }
+      },
+      "createLogin": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "auth.method.createLogin.caption",
+          "help": "auth.method.help.createLogin"
+        }
+      },
+      "account": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "options": "keel.account.options"
+        }
+      },
+      "level": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/MethodLevel"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-ui": {
+          "help": "auth.method.help.level"
+        }
+      },
+      "factor": {
+        "$ref": "#/$defs/MethodFactor",
+        "default": "ask",
+        "x-ui": {
+          "control": "select",
+          "help": "auth.method.help.factor"
+        }
+      }
+    },
+    "required": [
+      "kind",
+      "clientId"
+    ],
+    "$defs": {
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      },
+      "MethodAudience": {
+        "type": "string",
+        "enum": [
+          "linked",
+          "group"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "MethodLevel": {
+        "type": "string",
+        "enum": [
+          "user",
+          "reseller",
+          "admin"
+        ]
+      },
+      "MethodFactor": {
+        "type": "string",
+        "enum": [
+          "ask",
+          "trust"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "Checked",
+    "type": "object",
+    "properties": {
+      "issuer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "keys": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0
+      },
+      "client": {
+        "$ref": "#/$defs/ClientVerdict"
+      },
+      "answer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "groups": {
+        "$ref": "#/$defs/GroupsVerdict"
+      }
+    },
+    "required": [
+      "client",
+      "groups"
+    ],
+    "$defs": {
+      "ClientVerdict": {
+        "type": "string",
+        "enum": [
+          "accepted",
+          "refused",
+          "unknown"
+        ]
+      },
+      "GroupsVerdict": {
+        "type": "string",
+        "enum": [
+          "declared",
+          "undeclared"
+        ]
+      }
+    }
+  }
+}

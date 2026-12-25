@@ -1,0 +1,49 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: auth.method.delete
+  level: owner
+---
+{
+  "keel": 1,
+  "name": "auth.method.delete",
+  "module": "auth",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "MethodPicks",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "minItems": 1,
+        "maxItems": 50
+      }
+    },
+    "required": [
+      "ids"
+    ]
+  },
+  "result": {
+    "title": "MethodsDeleted",
+    "type": "object",
+    "properties": {
+      "deleted": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "deleted"
+    ]
+  }
+}

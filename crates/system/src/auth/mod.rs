@@ -20,7 +20,6 @@ mod reach;
 mod reset;
 mod retire;
 mod session;
-#[allow(dead_code)]
 mod sever;
 mod standing;
 mod su;
@@ -38,6 +37,7 @@ use keel_sdk::system::{
 
 use api::{Lockout, LoginMethod, RateLimit};
 use authenticator::CredentialAuthenticator;
+use external::External;
 use functions::Local;
 use grant::Grants;
 use ip_rule::IpRules;
@@ -144,6 +144,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     let ip_rules = Arc::new(IpRules::default());
     let reset_limit = Arc::new(ResetLimit::default());
     let reaches = Arc::new(reach::Reaches::default());
+    let external = Arc::new(External::default());
+    let discovery = external.clone();
     r.require::<dyn SecretCipher>()
         .require::<dyn SettingsSource>()
         .require::<dyn PermissionCatalogue>()
@@ -206,6 +208,15 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(external::method::get())
         .function(external::method::new())
         .function(external::method::offered())
+        .function(external::method::create(external.clone()))
+        .function(external::method::update(external.clone()))
+        .function(external::method::check(external.clone()))
+        .function(external::method::enable(external.clone()))
+        .function(external::method::disable(external.clone()))
+        .function(external::method::delete(external))
+        .before(external::method::CREATE, move |call| {
+            external::method::discover(discovery.clone(), call)
+        })
         .permission(reach::PASSWORD_MANAGE, &[Level::User, Level::Reseller])
         .permission(TOKEN_READ, &[Level::User, Level::Reseller])
         .permission(TOKEN_MANAGE, &[Level::User, Level::Reseller])
@@ -280,7 +291,7 @@ mod tests {
 
     use super::*;
 
-    const FUNCTIONS: [&str; 35] = [
+    const FUNCTIONS: [&str; 41] = [
         "auth.password.set",
         "auth.login",
         "auth.logout",
@@ -316,6 +327,12 @@ mod tests {
         "auth.method.get",
         "auth.method.new",
         "auth.method.offered",
+        "auth.method.create",
+        "auth.method.update",
+        "auth.method.check",
+        "auth.method.enable",
+        "auth.method.disable",
+        "auth.method.delete",
     ];
 
     #[test]
@@ -388,6 +405,27 @@ mod tests {
                 ("auth.method.get", Kind::Get, Mode::Read, Level::Admin),
                 ("auth.method.new", Kind::Get, Mode::Read, Level::Admin),
                 ("auth.method.offered", Kind::Get, Mode::Read, Level::Guest),
+                ("auth.method.create", Kind::Form, Mode::Write, Level::Admin),
+                ("auth.method.update", Kind::Form, Mode::Write, Level::Admin),
+                ("auth.method.check", Kind::Action, Mode::Read, Level::Admin),
+                (
+                    "auth.method.enable",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::Admin
+                ),
+                (
+                    "auth.method.disable",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::Admin
+                ),
+                (
+                    "auth.method.delete",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::Admin
+                ),
             ]
         );
         let names: Vec<&str> = functions.iter().map(|(name, ..)| *name).collect();

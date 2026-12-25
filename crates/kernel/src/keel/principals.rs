@@ -10,9 +10,9 @@ use keel_sdk::sea_orm::{
     QuerySelect, Set, SqlErr,
 };
 use keel_sdk::serde_json;
-use keel_sdk::system::PLUGIN_ROLE;
+use keel_sdk::system::{PLUGIN_ROLE, level_fits};
 
-use super::accounts::{self, AccountUpsert, RESELLER_KIND, SYSTEM_KIND, Upserted};
+use super::accounts::{self, AccountUpsert, Upserted};
 use super::entity::{account, principal};
 use super::lifecycle::{self, rows_remain};
 use super::{Pick, Saved};
@@ -682,12 +682,7 @@ fn check_level(caller: &Principal, level: Level, account: &account::Model) -> Re
                 .param("level", level.as_str()),
         );
     }
-    let fits = match level {
-        Level::Admin | Level::Owner => account.kind == SYSTEM_KIND,
-        Level::Reseller => account.kind == RESELLER_KIND,
-        Level::Guest | Level::Service | Level::User => true,
-    };
-    if !fits {
+    if !level_fits(level, &account.kind) {
         return Err(KeelError::validation("keel.principal.error.level_account")
             .field("level")
             .param("level", level.as_str())

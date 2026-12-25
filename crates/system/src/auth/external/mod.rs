@@ -17,10 +17,22 @@ mod provider;
 mod settings;
 
 use std::net::IpAddr;
+use std::sync::Arc;
 
 use reqwest::Url;
 
+use documents::Documents;
+use flows::Flows;
+use gate::Gate;
+
 pub const CALLBACK_PATH: &str = "/auth/callback/";
+
+#[derive(Default)]
+pub struct External {
+    flows: Flows,
+    gate: Arc<Gate>,
+    documents: Documents,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Address {

@@ -14,9 +14,10 @@ use super::super::super::mail::SETTING_SHELL_URL;
 use super::super::super::session::KIND_SESSION;
 use super::super::settings::{Kind as ServiceKind, usable};
 use super::super::{Address, address, redirect};
+use super::no_shell_address;
 
-const PASSWORD: &str = "password";
-const PASSKEY: &str = "passkey";
+pub const PASSWORD: &str = "password";
+pub const PASSKEY: &str = "passkey";
 const ORDER: [&str; 9] = [
     PASSWORD,
     PASSKEY,
@@ -141,7 +142,7 @@ fn ordered() -> Select<method::Entity> {
         .order_by_asc(method::Column::Id)
 }
 
-async fn shell_address<P>(call: &Call<P>) -> Result<Option<Address>> {
+pub async fn shell_address<P>(call: &Call<P>) -> Result<Option<Address>> {
     let url: String = call.setting(SETTING_SHELL_URL).await?;
     Ok(address(&url))
 }
@@ -299,7 +300,9 @@ fn view_of(row: method::Model, address: Option<&Address>, cipher: &dyn SecretCip
     let factor = if row.trust_factor { "trust" } else { "ask" };
     MethodView {
         state: state_of(&row, address, cipher).to_owned(),
-        redirect: address.map(|address| redirect(address, &row.id)),
+        redirect: address
+            .filter(|_| ServiceKind::named(&row.kind).is_some())
+            .map(|address| redirect(address, &row.id)),
         has_secret: row.secret.is_some(),
         audience: audience.to_owned(),
         factor: factor.to_owned(),
@@ -358,7 +361,9 @@ pub fn list() -> FunctionDef {
         .unowned()
         .ui(List::new("auth.method.list.title")
             .column(
-                Column::new("name", ColumnType::Text)
+                Column::new("name", ColumnType::Link)
+                    .to("auth.method.update", [("id", "$id")])
+                    .plain_if("builtin")
                     .primary()
                     .icon_from("icon"),
             )
@@ -371,6 +376,45 @@ pub fn list() -> FunctionDef {
             .column(Column::new("factor", ColumnType::Text))
             .column(Column::new("linked", ColumnType::Number))
             .column(Column::new("lastSignIn", ColumnType::Datetime).empty_text("auth.method.never"))
+            .action(
+                Action::new("create", ActionRole::New)
+                    .screen("auth.method.create")
+                    .icon("plus"),
+            )
+            .action(
+                Action::new("edit", ActionRole::Edit)
+                    .screen("auth.method.update")
+                    .default()
+                    .hidden_if("builtin"),
+            )
+            .action(
+                Action::new("delete", ActionRole::Delete)
+                    .function("auth.method.delete")
+                    .hidden_if("builtin")
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        items: Some("name".to_owned()),
+                        input: Some(ConfirmInput::Count),
+                    }),
+            )
+            .action(
+                Action::new("enable", ActionRole::Button)
+                    .function("auth.method.enable")
+                    .params([("id", "$id")])
+                    .icon("power")
+                    .hidden_if("state != 'off'")
+                    .row_only(),
+            )
+            .action(
+                Action::new("disable", ActionRole::Button)
+                    .function("auth.method.disable")
+                    .params([("id", "$id")])
+                    .icon("power-off")
+                    .confirm()
+                    .hidden_if("state == 'off' || id == 'password'")
+                    .row_only(),
+            )
+            .row_actions(["edit", "enable", "disable", "delete"])
             .invalidate_on(["auth.method.*"]))
         .source(MethodSource)
 }
@@ -397,9 +441,7 @@ pub fn new() -> FunctionDef {
         .level(Level::Admin)
         .unowned()
         .handler(|call: Call<NewMethod>| async move {
-            let address = shell_address(&call)
-                .await?
-                .ok_or_else(|| KeelError::validation("auth.error.shell_url_https"))?;
+            let address = shell_address(&call).await?.ok_or_else(no_shell_address)?;
             let kind = call.params().kind.as_str();
             let id = if kind == ServiceKind::Oidc.as_str() {
                 Id::generate().to_string().to_lowercase()

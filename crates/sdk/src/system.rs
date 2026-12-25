@@ -194,6 +194,18 @@ pub trait AccountSource: Send + Sync {
     }
 }
 
+const SYSTEM_KIND: &str = "system";
+const RESELLER_KIND: &str = "reseller";
+
+pub fn level_fits(level: Level, kind: &str) -> bool {
+    match level {
+        Level::Admin | Level::Owner => kind == SYSTEM_KIND,
+        Level::Reseller => kind == RESELLER_KIND,
+        Level::Service | Level::User => true,
+        Level::Guest => false,
+    }
+}
+
 pub fn account_chain(account: &'static str) -> String {
     format!("(string_to_array(btrim({account}.path, '/'), '/') || {account}.id)")
 }
@@ -1034,6 +1046,24 @@ mod tests {
             format!("{:?}", SessionChange::Set(Secret::new("ks_1"))),
             "Set(Secret(***))"
         );
+    }
+
+    #[test]
+    fn a_level_fits_only_the_kind_of_account_it_manages() {
+        let fitting = |level| {
+            ["system", "reseller", "client"]
+                .into_iter()
+                .filter(|kind| level_fits(level, kind))
+                .collect::<Vec<_>>()
+        };
+        for level in [Level::Admin, Level::Owner] {
+            assert_eq!(fitting(level), ["system"]);
+        }
+        assert_eq!(fitting(Level::Reseller), ["reseller"]);
+        for level in [Level::Service, Level::User] {
+            assert_eq!(fitting(level), ["system", "reseller", "client"]);
+        }
+        assert!(fitting(Level::Guest).is_empty());
     }
 
     #[tokio::test]
