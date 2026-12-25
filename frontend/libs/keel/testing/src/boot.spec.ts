@@ -45,7 +45,7 @@ describe('KEEL_BOOT', () => {
     expect(KEEL_BOOT.two.products.map((product) => product.id)).toEqual(['dns', 'panel']);
     expect(KEEL_BOOT.one.brand.name).toBe(KEEL_BOOT.one.products[0].brand.name);
     expect(KEEL_BOOT.one.brand.logo).toBe('/brand/logo.svg');
-    expect(KEEL_BOOT.two.brand.name).toBe('keel.brand');
+    expect(KEEL_BOOT.two.brand.name).toBe('product.panel.brand');
     expect(KEEL_BOOT.none.brand.name).toBe('keel.brand');
   });
 });

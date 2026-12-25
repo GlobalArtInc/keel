@@ -80,9 +80,9 @@ async fn effective(
         Ok(_) => {}
         Err(error) => return reply::error(error, request_id),
     }
-    match live.registry.products() {
-        [single] => answer(pick(single), request_id),
-        _ => image(SVG, Bytes::from_static(platform)),
+    match boot::leading(live.registry.products()) {
+        Some(main) => answer(pick(main), request_id),
+        None => image(SVG, Bytes::from_static(platform)),
     }
 }
 

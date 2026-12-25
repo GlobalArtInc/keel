@@ -4,7 +4,7 @@
       "brand": { "name": "product.dns.brand", "logo": "/brand/dns/logo.svg", "mark": "/brand/dns/mark.svg", "hue": 264, "chroma": 0.18 } },
     { "id": "panel", "name": "product.panel.brand", "edition": null,
       "brand": { "name": "product.panel.brand", "logo": "/brand/panel/logo.svg", "mark": "/brand/panel/mark.svg", "hue": 264, "chroma": 0.18 } } ],
-  "brand": { "name": "keel.brand", "mark": "/brand/mark.svg", "hue": 264, "chroma": 0.18 },
+  "brand": { "name": "product.panel.brand", "logo": "/brand/logo.svg", "mark": "/brand/mark.svg", "hue": 264, "chroma": 0.18 },
   "principal": { "id": "01J8A0000000000000000000B1", "login": "res1", "level": "reseller", "account": "01J8A0000000000000000000A1",
                  "actor": null, "lang": "ru", "tz": null, "totp": false },
   "features": [],

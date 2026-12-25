@@ -334,8 +334,8 @@ fn boot_fixture_round_trips_with_the_platform_brand_and_a_product_on_every_group
         Some("/brand/dns/mark.svg")
     );
     assert_eq!(boot.products[1].brand.hue, 264);
-    assert_eq!(boot.brand.name, "keel.brand");
-    assert!(boot.brand.logo.is_none());
+    assert_eq!(boot.brand.name, "product.panel.brand");
+    assert_eq!(boot.brand.logo.as_deref(), Some("/brand/logo.svg"));
     assert_eq!(boot.brand.mark.as_deref(), Some("/brand/mark.svg"));
     let principal = boot.principal.expect("a signed-in principal");
     assert_eq!(principal.level, Level::Reseller);

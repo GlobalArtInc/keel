@@ -202,12 +202,12 @@ function activeFuncs(fixture: ComponentFixture<unknown>): string[] {
 const MAIN_DNS: ShownGroup = { id: 'main', label: 'KeelDNS', items: ['Zones /f/dns.zone.list'] };
 const MAIN_UNDER_PLATFORM: ShownGroup = {
   id: 'main',
-  label: 'Keel',
+  label: 'KeelPanel',
   items: ['Zones /f/dns.zone.list'],
 };
 const MAIN_BOTH: ShownGroup = {
   id: 'main',
-  label: 'Keel',
+  label: 'KeelPanel',
   items: ['Zones /f/dns.zone.list', 'Sites /f/hosting.site.list'],
 };
 const MONITOR: ShownGroup = {
@@ -298,7 +298,7 @@ describe('the sidebar rule', () => {
     expect(element.querySelectorAll('phx-sidebar .eyebrow')).toHaveLength(0);
     const groups = [...element.querySelectorAll<HTMLElement>('phx-sidebar-group.group')];
     expect(groups.map((group) => group.classList.contains('divided'))).toEqual([true, true]);
-    expect(groupsOf(fixture).map((group) => group.label)).toEqual(['Keel', 'System']);
+    expect(groupsOf(fixture).map((group) => group.label)).toEqual(['KeelPanel', 'System']);
     const sidebar = fixture.debugElement.query(By.directive(PhxSidebarComponent))
       .componentInstance as PhxSidebarComponent;
     expect(sidebar.density()).toBe('compact');
@@ -309,7 +309,7 @@ describe('the sidebar rule', () => {
     boot.menu.reverse();
     const fixture = await render(boot);
     expect(groupsOf(fixture)).toEqual([MAIN_BOTH, SYSTEM]);
-    expect(brandShown(fixture)).toEqual({ alt: null, text: 'Keel' });
+    expect(brandShown(fixture)).toEqual({ alt: null, text: 'KeelPanel' });
     expect(fixture.nativeElement.querySelector('phx-brand-logo img')).toBeNull();
     expect(fixture.nativeElement.querySelector('phx-sidebar-group.section')).toBeNull();
     expect(levelShown(fixture)).toBe('Reseller');
@@ -365,7 +365,7 @@ describe('the sidebar rule', () => {
   it('a product with no visible item adds nothing to the main block', async () => {
     const fixture = await render(withoutVisibleItem());
     expect(groupsOf(fixture)).toEqual([MAIN_UNDER_PLATFORM, SYSTEM]);
-    expect(brandShown(fixture)).toEqual({ alt: null, text: 'Keel' });
+    expect(brandShown(fixture)).toEqual({ alt: null, text: 'KeelPanel' });
   });
 
   it('a platform group of an unknown id follows the system block instead of vanishing', () => {
@@ -411,7 +411,7 @@ describe('the sidebar rule', () => {
       ['system', 'menu.system', 2],
     ]);
     expect(shape(withSecondGroup())).toEqual([
-      ['main', 'keel.brand', 3],
+      ['main', 'product.panel.brand', 3],
       ['system', 'menu.system', 2],
     ]);
     const empty = twoProducts();

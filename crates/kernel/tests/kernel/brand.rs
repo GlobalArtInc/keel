@@ -8,6 +8,8 @@ use keel_testkit::{Answer, Harness, TestHttp, Who, tokio};
 const DEMO_LOGO: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"#1f9d6a\"/></svg>";
 const HOST_LOGO: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><rect width=\"8\" height=\"8\" fill=\"#c41e3a\"/></svg>";
 const DEMO_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M1 1h6v6z\" fill=\"#1f9d6a\"/></svg>";
+const FRONT_LOGO: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><ellipse cx=\"4\" cy=\"4\" rx=\"3\" ry=\"2\" fill=\"#2b6cb0\"/></svg>";
+const FRONT_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0 0h8v2H0z\" fill=\"#2b6cb0\"/></svg>";
 const KEEL_LOGO: &str = include_str!("../../assets/keel.svg");
 const KEEL_MARK: &str = include_str!("../../assets/mark.svg");
 const WHITE_LABEL_HOST: &str = "panel.example";
@@ -68,6 +70,66 @@ static BARE_BUNDLE: ProductManifest = ProductManifest {
     i18n: &[("en", r#"{ "product": { "bare": { "brand": "Bare" } } }"#)],
     assets: &[],
 };
+
+static FRONT_LOCAL: ModuleDef = ModuleDef {
+    id: "front_local",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: bridge_init,
+};
+
+static FRONT_REMOTE: ModuleDef = ModuleDef {
+    id: "front_remote",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: bridge_init,
+};
+
+static FRONT_BUNDLE: ProductManifest = ProductManifest {
+    id: "front",
+    name: "product.front.brand",
+    version: "0.1.0",
+    api: keel_types::DESCRIPTOR_VERSION,
+    brand: Brand {
+        logo: "product.front.logo",
+        hue: 210,
+        chroma: 0.12,
+    },
+    modules: &[],
+    bridges: &[Bridge {
+        to: "bare",
+        local: &FRONT_LOCAL,
+        remote: &FRONT_REMOTE,
+    }],
+    menu: &[],
+    levels: LevelLabels {
+        labels: &[],
+        disabled: &[],
+    },
+    account_kinds: &["user"],
+    editions: &[],
+    i18n: &[("en", r#"{ "product": { "front": { "brand": "Front" } } }"#)],
+    assets: &[
+        Asset {
+            id: "product.front.logo",
+            content_type: "image/svg+xml",
+            bytes: FRONT_LOGO.as_bytes(),
+        },
+        Asset {
+            id: "product.front.mark",
+            content_type: "image/svg+xml",
+            bytes: FRONT_MARK.as_bytes(),
+        },
+    ],
+};
+
+fn bridge_init(_: &mut Registrar) -> Result<()> {
+    Ok(())
+}
 
 struct HostPatches;
 
@@ -275,5 +337,25 @@ async fn a_manifest_patch_for_the_request_host_changes_boot_and_the_effective_lo
     };
     assert_eq!(data.brand.name, "product.demo.brand");
     socket.stop().await.expect("the socket stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_product_that_bridges_the_other_names_the_installation_and_gives_its_files() {
+    let harness = Harness::new()
+        .product(&FRONT_BUNDLE)
+        .product(&BARE_BUNDLE)
+        .boot()
+        .await;
+    let http = harness.http().await;
+    let boot = http.get(Who::Guest, "/api/v1/boot").await;
+    assert_eq!(boot.json()["brand"]["name"], json!("product.front.brand"));
+    assert_eq!(boot.json()["brand"]["logo"], json!("/brand/logo.svg"));
+    assert_eq!(boot.json()["brand"]["mark"], json!("/brand/mark.svg"));
+    let logo = svg(&http, "/brand/logo.svg", "keel.test").await;
+    assert_svg(&logo, FRONT_LOGO, "/brand/logo.svg with a bridging product");
+    let mark = svg(&http, "/brand/mark.svg", "keel.test").await;
+    assert_svg(&mark, FRONT_MARK, "/brand/mark.svg with a bridging product");
+    http.stop().await.expect("the server stops");
     harness.finish().await;
 }

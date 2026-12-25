@@ -306,7 +306,7 @@ export const TwoProducts: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByRole('tree', { name: 'Accounts' });
-    await expect(brandTextOf(canvasElement)).toBe('Keel');
+    await expect(brandTextOf(canvasElement)).toBe('KeelPanel');
     await expect(canvasElement.querySelector('phx-brand-logo img')).toBeNull();
     await expect(groupsOf(canvasElement)).toEqual(['main', 'system']);
     await expect(captionsOf(canvasElement)).toBe(0);
@@ -338,7 +338,7 @@ export const CompactHeader: Story = {
     ]);
     await expect(canvasElement.querySelector('phx-brand-logo .brand')).toHaveAttribute(
       'title',
-      'Keel',
+      'KeelPanel',
     );
   },
 };

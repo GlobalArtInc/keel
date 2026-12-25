@@ -551,7 +551,13 @@ export const BOOT_TWO: Boot = {
       },
     },
   ],
-  brand: { name: 'keel.brand', mark: '/brand/mark.svg', hue: 264, chroma: 0.18 },
+  brand: {
+    name: 'product.panel.brand',
+    logo: '/brand/logo.svg',
+    mark: '/brand/mark.svg',
+    hue: 264,
+    chroma: 0.18,
+  },
   principal: {
     id: '01J8A0000000000000000000B1',
     login: 'res1',

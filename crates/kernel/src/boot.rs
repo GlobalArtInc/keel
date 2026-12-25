@@ -31,16 +31,28 @@ pub(crate) fn platform_brand() -> BootBrand {
     }
 }
 
+pub(crate) fn leading(products: &[&'static ProductManifest]) -> Option<&'static ProductManifest> {
+    let mut mains = products.iter().copied().filter(|main| {
+        products.iter().all(|other| {
+            other.id == main.id || main.bridges.iter().any(|bridge| bridge.to == other.id)
+        })
+    });
+    match (mains.next(), mains.next()) {
+        (Some(main), None) => Some(main),
+        _ => None,
+    }
+}
+
 pub(crate) fn brand(registry: &Registry) -> BootBrand {
-    match registry.products() {
-        [single] => BootBrand {
-            name: single.name.to_owned(),
+    match leading(registry.products()) {
+        Some(main) => BootBrand {
+            name: main.name.to_owned(),
             logo: Some(EFFECTIVE_LOGO.to_owned()),
-            mark: single.mark().map(|_| EFFECTIVE_MARK.to_owned()),
-            hue: single.brand.hue,
-            chroma: single.brand.chroma,
+            mark: main.mark().map(|_| EFFECTIVE_MARK.to_owned()),
+            hue: main.brand.hue,
+            chroma: main.brand.chroma,
         },
-        _ => platform_brand(),
+        None => platform_brand(),
     }
 }
 
@@ -334,10 +346,68 @@ pub(crate) async fn payload(
 mod tests {
     use std::collections::BTreeMap;
 
+    use keel_sdk::{Brand, Bridge, LevelLabels, ModuleDef, Registrar};
     use keel_types::{ErrorCode, Id, Level, Scope, Via, WidgetKind};
     use serde_json::json;
 
     use super::*;
+
+    static LINK: ModuleDef = ModuleDef {
+        id: "link",
+        version: "0.1.0",
+        sdk: keel_sdk::VERSION,
+        requires: &[],
+        migrations: None,
+        init: no_init,
+    };
+
+    static TO_B: [Bridge; 1] = [Bridge {
+        to: "b",
+        local: &LINK,
+        remote: &LINK,
+    }];
+
+    static TO_B_AND_C: [Bridge; 2] = [
+        Bridge {
+            to: "b",
+            local: &LINK,
+            remote: &LINK,
+        },
+        Bridge {
+            to: "c",
+            local: &LINK,
+            remote: &LINK,
+        },
+    ];
+
+    fn no_init(_: &mut Registrar) -> keel_sdk::Result<()> {
+        Ok(())
+    }
+
+    fn product(id: &'static str, bridges: &'static [Bridge]) -> &'static ProductManifest {
+        Box::leak(Box::new(ProductManifest {
+            id,
+            name: id,
+            version: "0.1.0",
+            api: keel_types::DESCRIPTOR_VERSION,
+            brand: Brand {
+                logo: "",
+                hue: 0,
+                chroma: 0.0,
+            },
+            modules: &[],
+            bridges,
+            menu: &[],
+            levels: LevelLabels {
+                labels: &[],
+                disabled: &[],
+            },
+            account_kinds: &[],
+            editions: &[],
+            i18n: &[],
+            assets: &[],
+        }))
+    }
 
     fn someone(level: Level) -> Principal {
         Principal {
@@ -512,6 +582,18 @@ mod tests {
                 ("update.about".to_owned(), false)
             ]
         );
+    }
+
+    #[test]
+    fn the_leading_product_is_the_only_one_or_the_one_that_bridges_every_other() {
+        let a = product("a", &TO_B_AND_C);
+        let b = product("b", &[]);
+        let c = product("c", &[]);
+        assert_eq!(leading(&[a]).map(|main| main.id), Some("a"));
+        assert_eq!(leading(&[b, a, c]).map(|main| main.id), Some("a"));
+        assert!(leading(&[product("a", &TO_B), b, c]).is_none());
+        assert!(leading(&[b, c]).is_none());
+        assert!(leading(&[]).is_none());
     }
 
     #[test]
