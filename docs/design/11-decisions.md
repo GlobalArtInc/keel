@@ -254,7 +254,8 @@ initial scripts reach only through a dynamic import, which `tools/product-chunks
 every `pnpm build`; the cap for the release binary, set at the start of M5 at 42,000,000 bytes in
 `hack/size-cap` and measured by `hack/check-size.sh` in the Build and release workflows, against
 33,777,536 bytes measured then, leaving 8.2 MB for `panel`, its ACME client and the code editor,
-and raised to 45,000,000 bytes for the secondary DNS servers and to 48,000,000 for 0.7.0;
+and raised to 45,000,000 bytes for the secondary DNS servers, to 48,000,000 for 0.7.0 and to
+60,000,000 for the products that follow in 0.8.0;
 the crates of the products compiled for size (`opt-level = "s"`) since the import from another panel,
 and `keel-system` since the sign-in through outside services;
 `cargo` incremental builds in CI. The binary still embeds every chunk of the shell, since leaving
