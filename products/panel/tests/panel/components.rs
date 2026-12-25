@@ -280,7 +280,33 @@ async fn the_components_screen_says_what_the_web_server_runs_on_and_holds() {
         .iter()
         .find(|row| row["id"] == "hosting.site")
         .expect("the web server");
-    assert_eq!(web["facts"], json!("nginx 1.26.3, PHP 8.4, 1 site"));
+    assert_eq!(web["facts"], json!("1 site"));
+    let programs: Vec<String> = data(&listed)["data"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter(|row| row["program"] == true)
+        .map(|row| {
+            format!(
+                "{} {} {}",
+                row["id"].as_str().expect("an id"),
+                row["state"].as_str().unwrap_or("unknown"),
+                row["facts"].as_str().unwrap_or("-")
+            )
+        })
+        .collect();
+    assert_eq!(
+        programs,
+        [
+            "hosting.site:nginx installed 1.26.3",
+            "hosting.site:php running 8.4.29",
+            "hosting.ftp:vsftpd absent -",
+            "hosting.database:mariadb installed 11.8.3",
+            "hosting.database:postgresql absent -",
+            "hosting.mail:postfix installed 3.10.5",
+            "hosting.mail:dovecot stopped 2.4.1",
+        ]
+    );
     harness.finish().await;
 }
 
@@ -554,7 +580,7 @@ async fn states_of(harness: &Harness) -> Vec<(String, Value)> {
         .await;
     let rows = data(&page)["data"].as_array().expect("rows").clone();
     rows.iter()
-        .filter(|row| row["state"] != "on")
+        .filter(|row| row["program"] != true && row["state"] != "on")
         .map(|row| {
             let id = row["id"].as_str().expect("an id").to_owned();
             (id, json!([row["state"], row["stateText"]]))
@@ -586,11 +612,28 @@ async fn the_web_server_stops_with_ftp_and_php_and_its_dialog_counts_what_that_c
             .await;
         data(&reply).clone()
     };
+    let mut told = preview("hosting.site").await;
+    let option = told.as_object_mut().and_then(|told| told.remove("option"));
+    let option = option.expect("the choice to only hide it");
+    assert_eq!(option["param"], "hide");
     assert_eq!(
-        preview("hosting.site").await,
+        option["label"],
+        "Only hide it, keep nginx, PHP 8.3, PHP 8.4 and vsftpd running"
+    );
+    assert_eq!(
+        option["hint"],
+        "2 sites keep working, their certificates are renewed, FTP accounts keep signing in and scheduled backups are made"
+    );
+    assert_eq!(
+        option["content"]["banner"],
+        "Nothing is stopped or deleted. 2 sites keep working, their certificates are renewed, 2 FTP accounts keep working and scheduled backups are made. Turn it on again here at any time."
+    );
+    assert_eq!(
+        told,
         json!({
             "title": "Turn off Web server",
             "banner": "nginx, PHP 8.3, PHP 8.4 and vsftpd stop now and stay stopped after a restart of the server. Sites, files and settings are kept.",
+            "banner_status": "warning",
             "text": "What this changes",
             "items": [
                 "2 sites no longer open",
@@ -604,6 +647,10 @@ async fn the_web_server_stops_with_ftp_and_php_and_its_dialog_counts_what_that_c
     );
     let backups = preview("hosting.backup").await;
     assert_eq!(backups["banner"], "Backups and schedules are kept.");
+    assert_eq!(
+        (&backups["banner_status"], &backups["option"]),
+        (&Value::Null, &Value::Null)
+    );
     assert_eq!(backups["items"][0], "1 backup schedule is paused");
 
     let ids = json!({ "ids": ["hosting.site"] });

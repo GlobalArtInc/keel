@@ -1,7 +1,9 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
 use keel::sdk::{ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget};
-use keel_host::api::{HostExecutor, Origin, ServiceUnit, component_services, package_fact};
+use keel_host::api::{
+    HostExecutor, Origin, ServiceUnit, component_programs, component_services, package_fact,
+};
 
 use crate::api::SiteCertificates;
 use crate::host::NGINX;
@@ -33,6 +35,21 @@ pub(crate) fn definition() -> ComponentDef {
         .facts(facts)
         .switch("hosting.site.component.keeps", WebServer(services))
         .may_carry_panel()
+        .programs(
+            component_programs(PRODUCT, ["nginx", "php"])
+                .open(
+                    "php",
+                    ProgramState::Running,
+                    "hosting.site.component.modules",
+                    "hosting.site.php.modules",
+                )
+                .open(
+                    "php",
+                    ProgramState::Installed,
+                    "hosting.site.component.modules",
+                    "hosting.site.php.modules",
+                ),
+        )
 }
 
 #[async_trait]

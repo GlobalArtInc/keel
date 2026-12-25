@@ -7,6 +7,9 @@
     },
     "component": {
       "keeps": "Zones and records are kept, and other servers can still take the list of zones.",
+      "program": {
+        "bind": "Answers for the zones"
+      },
       "replicas": "{count} zones of other servers",
       "replicas_kept": "{count} zones of other servers are still served",
       "replicas_kept_one": "1 zone of another server is still served",

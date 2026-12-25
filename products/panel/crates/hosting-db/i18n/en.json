@@ -70,11 +70,16 @@
         "databases_zero": "no databases",
         "here_lost": "{count} databases on this server no longer answer",
         "here_lost_one": "1 database on this server no longer answers",
+        "install": "Install",
         "keeps": "Databases, their users and passwords are kept. Databases on other servers keep working, and so does the database of the panel.",
         "logins": "{count} database users",
         "logins_kept": "{count} database users keep working",
         "logins_kept_one": "1 database user keeps working",
         "logins_one": "1 database user",
+        "program": {
+          "mariadb": "Databases of the clients",
+          "postgresql": "Databases of the clients, on a server of its own"
+        },
         "servers": "{count} servers",
         "servers_one": "1 server",
         "servers_zero": "no servers",

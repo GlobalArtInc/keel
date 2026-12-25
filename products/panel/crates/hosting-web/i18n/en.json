@@ -21,6 +21,11 @@
       "component": {
         "certificates_lost": "Certificates are not renewed until it is on again",
         "keeps": "Sites, files and settings are kept.",
+        "modules": "Modules",
+        "program": {
+          "nginx": "Serves the sites",
+          "php": "Runs the scripts of the sites"
+        },
         "sites": "{count} sites",
         "sites_kept": "{count} sites keep working, their certificates are renewed",
         "sites_kept_one": "1 site keeps working, its certificate is renewed",

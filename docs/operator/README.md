@@ -269,6 +269,12 @@ and in forms, and a call of a person or of an API token to it, `keel ctl` includ
 with `keel.error.component_off`. FTP server and Site backups need Web server: they go off with it
 and come back with it, except one that was turned off by hand.
 
+Under a part the list shows the programs it runs on: nginx and PHP, vsftpd, MariaDB and PostgreSQL,
+BIND, Postfix and Dovecot, each with its state and version. A program that is not installed reads
+`Not installed`; PostgreSQL then offers `Install`, and PHP leads to the page of its modules. When the
+host agent does not answer, or is of a version before the software catalogue, the programs are listed
+without a state. The rows of programs cannot be selected: a part is turned off and on as a whole.
+
 Every part stops working when it is turned off, except Files, which has no service and only leaves the
 screens. Turning a part on again brings everything back.
 
@@ -295,7 +301,8 @@ stopped`, the reason is in the log of the task, and the action can be repeated. 
 watch the service afterwards: one that root starts by hand keeps running. Version 0.8.0-rc.2 only
 hides a part, so after going back to it the services are started with `systemctl enable --now nginx
 php8.4-fpm vsftpd mariadb postfix dovecot named`, with the PHP versions of the server and without what
-is not installed. To hide the part and leave its services alone, pass `hide=true`:
+is not installed. To hide the part and leave its services alone, tick `Only hide it` in the dialog of
+Turn off, or pass `hide=true`:
 
 ```
 runuser -u keel -- keel ctl keel.component.off ids='["hosting.ftp"]' hide=true

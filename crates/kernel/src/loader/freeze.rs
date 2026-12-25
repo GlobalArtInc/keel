@@ -39,7 +39,9 @@ use crate::dispatcher::strip::{Plan, describes_band_row, describes_row};
 use crate::dispatcher::{CallerHandle, LiveBus, MaskHandle, OutboxFeed};
 use crate::doctor;
 use crate::instance;
-use crate::keel::{SetupHandle, StoredAccounts, StoredLimits, StoredPrincipals};
+use crate::keel::{
+    COMPONENT_LIST, SetupHandle, StoredAccounts, StoredLimits, StoredPrincipals, link_programs,
+};
 use crate::menu::{
     PLATFORM_GROUPS, SECTION_DEPTH, TAB_DEPTH, depth_of, group_of, has_empty_segment, label_of,
     section_of,
@@ -1855,11 +1857,35 @@ impl Freezer {
                 ));
             }
         }
+        let opens: Vec<(String, String)> = defs
+            .iter()
+            .filter_map(|def| Some((def.id(), def.program_source()?)))
+            .flat_map(|(id, programs)| {
+                let opens = programs.opens().into_iter();
+                opens.map(move |open| (id.to_owned(), open.screen))
+            })
+            .collect();
         self.problems.extend(
             faults
                 .into_iter()
                 .map(|(component, problem)| FreezeProblem::Component { component, problem }),
         );
+        let mut screens = BTreeSet::new();
+        for (component, screen) in opens {
+            if self.known.contains_key(&screen) || self.views.contains_key(&screen) {
+                screens.insert(screen);
+            } else {
+                tracing::warn!(
+                    component,
+                    screen,
+                    "a program links to a screen that is not registered, so its row has no link"
+                );
+            }
+        }
+        let list = self.functions.get_mut(COMPONENT_LIST);
+        if let Some(ui) = list.and_then(|list| list.descriptor.ui.as_mut()) {
+            link_programs(ui, &screens);
+        }
     }
 
     fn tasks(&mut self) {
@@ -1958,6 +1984,17 @@ impl Freezer {
                 required.push((
                     format!("component {} when it stops", def.id()),
                     keeps.to_owned(),
+                    None,
+                ));
+            }
+            for open in def
+                .program_source()
+                .iter()
+                .flat_map(|source| source.opens())
+            {
+                required.push((
+                    format!("component {} program link", def.id()),
+                    open.label_key,
                     None,
                 ));
             }

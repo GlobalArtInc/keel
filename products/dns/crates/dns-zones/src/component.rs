@@ -5,7 +5,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
 use keel::sdk::tokio;
 use keel::sdk::{ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget};
-use keel_host::api::{HostExecutor, Origin, component_services, package_fact};
+use keel_host::api::{HostExecutor, Origin, component_programs, component_services, package_fact};
 use keel_system::cron::api::Scheduler;
 
 use crate::bind::SERVICE;
@@ -26,6 +26,7 @@ pub(crate) fn definition() -> ComponentDef {
             "dns.component.keeps",
             NameServer(component_services(PRODUCT, [SERVICE])),
         )
+        .programs(component_programs(PRODUCT, ["bind"]))
 }
 
 #[async_trait]

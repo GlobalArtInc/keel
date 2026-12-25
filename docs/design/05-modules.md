@@ -260,7 +260,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `CronJob` | A periodic job: id, schedule, handler | `cron` |
 | `DashboardWidget` | A widget for the `dashboard` block of `GET /api/v1/boot`: `stat`, `list`, `props` or `chart` over a function, with an optional title key, an optional screen its link opens, an optional `headerless` that hides the column header of a `list`, fixed equality filters for a `list` and `series` for a `chart` over `StatCollector` keys, an `order` (default 0, a stable sort by it comes before the layout the user saved), `aside` for the right column of the page, `stacked` for a `props` card that puts each label above its value, and for a `list` `columns` (names of columns of the list function in the order shown) and `row_action` (the one row action the card shows as a button); the freeze checks the function, the screen, the filter keys, the series keys, the column names and the row action | the shell ([08-frontend.md](08-frontend.md)) |
 | `DashboardShortcut` | A tile of the home screen: the screen (a function or a view), the label key and a phoenix icon, and an `order` (default 0, a stable sort); shown to a principal who may open the screen, and the freeze refuses an unknown screen, a duplicate or an unknown icon | the shell ([08-frontend.md](08-frontend.md)) |
-| `ComponentDef` | A part of a product a person can turn off: an id, a title key, an icon, an order, what it needs, the names it covers and the services it stops ([Components](#components)) | the kernel |
+| `ComponentDef` | A part of a product a person can turn off: an id, a title key, an icon, an order, what it needs, the names it covers, the services it stops and the programs it runs on ([Components](#components)) | the kernel |
 | `ProblemSource` | A source of problems for the problem registry | `notify` |
 | `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of its letters without depending on `notify` | `notify` |
 | `ConfigTemplate` | A configuration file template with its validate command, overridable in `/etc/keel/templates/`; ids are unique across the loaded set | `keel-host` ([06-host.md](06-host.md)) |
@@ -358,12 +358,36 @@ r.contribute(
   the component and `php8.4-fpm-exporter` does not. People read `php8.4-fpm` as "PHP 8.4" in the
   dialog, in the list and in an error; the record, the audit trail and the log of the task keep its own
   name. The implementation goes through `host.service.stop` and `host.service.start` with `boot`
-  ([06-host.md](06-host.md)), the operations of the Services screen, skips a service that is not installed, leaves alone one that is already
-  where it should be, starts in the reverse order, goes on after a failure and answers what each
-  service does afterwards.
+  ([06-host.md](06-host.md)), the operations of the Services screen, skips a service that is not
+  installed, leaves alone one that is already where it should be, starts in the reverse order, goes on
+  after a failure and answers what each service does afterwards.
+- `programs(programs)` names the programs the list of components shows in rows of their own under
+  the component. `programs` is a `ComponentPrograms`: `list` answers a `ProgramNow` for each, with an
+  id, a title, a `ProgramState` (`Running`, `Stopped`, `Installed`, `Partial`, `Absent` or
+  `Unknown`), a version, an optional `note` shown beside the version and an optional `ProgramOpen`,
+  the label and the screen of the link of its row; `opens` answers every link it may give, so that
+  the kernel knows the screens when the registry is frozen. The implementation for the software
+  catalogue of the host agent is `keel_host::api::component_programs`:
+
+  ```rust
+  .programs(component_programs("panel", ["mariadb", "postgresql"]).open(
+      "postgresql",
+      ProgramState::Absent,
+      "hosting.database.component.install",
+      "hosting.database.postgresql.install",
+  ))
+  ```
+
+  One list of components asks the agent once for all the parts, `host.software.list` and
+  `host.service.status`, and waits 3 s. A program whose package is there takes `Running` or
+  `Stopped` from its services and is `Installed` without one. An agent that does not answer or does
+  not know the operation leaves `Unknown`: the row stays, without a state. A link to a screen no
+  loaded module registers is left out, with a warning at start. The words under "Covers" are the
+  module's, under `<component id>.component.program.<program id>`.
 - Off has two modes. `stopped` hides the sections, stops the services and keeps them from starting
   with the server; `hidden` only hides the sections. `keel.component.off` stops a component that has a
-  `switch` or a `pause` and hides one that has neither or that is called with `hide: true`. A component that is off
+  `switch` or a `pause` and hides one that has neither or that is called with `hide: true`, which the
+  dialog of a component that stops something offers as a checkbox that starts unticked. A component that is off
   only through a need takes the mode of the need, so one that needs a hidden component is hidden with
   it and its services run on; a choice of its own comes before that. An off without `hide` over a
   hidden component stops it.
@@ -437,8 +461,8 @@ that:
 The freeze refuses an id declared twice, prefixes of two components that overlap, a component that
 covers no registered function or view, a prefix of a module outside the product bundles, so the
 platform cannot be turned off, a need no module declares, a cycle of needs, an icon outside the set
-and a title key or a `keeps` key without `en`. A prefix of a module that is not loaded is allowed,
-because of the two sides of a bridge only one exists.
+and a title key, a `keeps` key or the label key of a program link without `en`. A prefix of a module
+that is not loaded is allowed, because of the two sides of a bridge only one exists.
 
 ## Isolation rules
 

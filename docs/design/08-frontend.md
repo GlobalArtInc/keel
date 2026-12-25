@@ -880,7 +880,15 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   only left the screens; it shows `stateText` when only a needed component holds it there, "Off with
   {name}" or "Hidden with {name}", and when a service does not match, does not answer or is on its
   way, such as "Off, {services} is still running" or "Stopping {services}"), the sections it hides
-  (the labels of its menu nodes, in menu order), what is on this server and what it needs. `keel.component.on` and `keel.component.off` are
+  (the labels of its menu nodes, in menu order) and what is on this server. The programs of a component are rows of their own under it,
+  drawn nested (`nested_from`) and fixed (`fixed_if`), so they have no checkbox, no menu and no part
+  in a group action: the name, the state ("Running", "Stopped", "Installed", "Partly installed",
+  "Not installed", or nothing when it is not known), under "On this server" the version and the words
+  of its link, and under "Covers" what it does for the component. The kernel adds to that column one
+  `links` alternative for each screen the programs of the loaded components may open. While the
+  state of every program of a component is known, the row of the component leaves their packages out
+  of "On this server". The list counts the rows of programs in its total and offers neither search
+  nor sorting, so a program stays under its component. `keel.component.on` and `keel.component.off` are
   `group` actions over `{ ids }`: Turn on is hidden for a row whose needed component is off and for
   one that is on with its services running, Turn off for a row that is off with its services stopped
   and for a hidden one that has nothing to stop or pause; the row says so in `startable` and `stoppable`. Turn
@@ -896,12 +904,17 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   holds nothing gets a note over the list. For the dialog a module may add `<key>_kept` and
   `<key>_kept_one`, a clause about what keeps working while the component is off; the clauses of the
   counts above zero make up the banner, and the kernel adds none of its own. The dialog of a
-  component that stops services names them and what is kept in the banner and lists the consequences
+  component that stops services names them and what is kept in a `warning` banner and lists the
+  consequences
   under "What this changes": `<key>_lost` and `<key>_lost_one`, such as "4 FTP accounts can no longer
   sign in", with "they need Web server" behind those of a component that goes only because of a need,
   then what leaves the menu, a section by its own name when all of its tabs leave. `<key>_kept` is told
   only of a component that ends up hidden, and not of one whose services are not installed or already
-  stopped, because nothing of it works.
+  stopped, because nothing of it works. Under the consequences the dialog offers "Only hide it, keep
+  {services} running": ticked, it shows the dialog of hiding and sends `hide: true`. The hint under it
+  is made of `<key>_hidden`, such as "FTP accounts keep signing in", or of the `_kept` clause when a
+  module has none, for everything that would stop or pause. When no service would stop, there is no
+  checkbox and the banner has no tone.
 - The shell consumes the event stream: the progress modal, the task drawer and the notification
   centre above, scope-filtered `data.invalidate` through the lists, and catch-up by
   `Last-Event-ID`; the shell arms `KeelEvents` once and the client binds the stream to the
