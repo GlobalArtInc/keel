@@ -1,6 +1,7 @@
 use keel_sdk::prelude::*;
 
 use super::Host;
+use crate::frame::{ERROR_RELOAD_FAILED, failure};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(crate = "keel_sdk::serde")]
@@ -89,6 +90,12 @@ struct ServiceStatuses {
 
 #[derive(Deserialize)]
 #[serde(crate = "keel_sdk::serde")]
+struct Reloaded {
+    reload: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel_sdk::serde")]
 struct Version {
     version: Option<String>,
 }
@@ -121,7 +128,19 @@ impl<'a> Services<'a> {
     }
 
     pub async fn reload(&self, name: &str, validate: Option<&str>) -> Result<()> {
-        self.act("host.service.reload", name, validate).await
+        if self.refresh(name, validate).await? {
+            return Ok(());
+        }
+        Err(failure(
+            ERROR_RELOAD_FAILED,
+            format!("{name} is stopped and does not start with the server"),
+        ))
+    }
+
+    pub async fn refresh(&self, name: &str, validate: Option<&str>) -> Result<bool> {
+        let args = named(name, validate);
+        let answer: Reloaded = self.host.call("host.service.reload", args).await?;
+        Ok(answer.reload)
     }
 
     pub async fn restart(&self, name: &str, validate: Option<&str>) -> Result<()> {
@@ -161,12 +180,19 @@ impl<'a> Services<'a> {
     }
 
     async fn act(&self, op: &str, name: &str, validate: Option<&str>) -> Result<()> {
-        let mut args = json!({ "name": name });
-        if let Some(check) = validate {
-            args["validate"] = json!(check);
-        }
-        self.host.call::<Value>(op, args).await.map(drop)
+        self.host
+            .call::<Value>(op, named(name, validate))
+            .await
+            .map(drop)
     }
+}
+
+fn named(name: &str, validate: Option<&str>) -> Value {
+    let mut args = json!({ "name": name });
+    if let Some(check) = validate {
+        args["validate"] = json!(check);
+    }
+    args
 }
 
 pub fn upstream_version(version: &str) -> String {
@@ -359,6 +385,23 @@ mod tests {
                 ("host.quota.list".to_owned(), json!({ "root": "www" })),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_reload_left_out_is_no_error_to_who_only_wrote_a_file_and_one_to_who_asked_for_it() {
+        let left_out = json!({ "name": "nginx", "reload": false });
+        let recorder = Recorder::answering(vec![
+            left_out.clone(),
+            left_out,
+            json!({ "name": "nginx", "reload": true }),
+        ]);
+        let executor: &dyn HostExecutor = &recorder;
+        let host = executor.on(origin());
+        let services = host.services();
+        assert!(!services.refresh("nginx", Some("nginx.test")).await.unwrap());
+        let refused = services.reload("nginx", None).await.unwrap_err();
+        assert_eq!(refused.key(), ERROR_RELOAD_FAILED);
+        services.reload("nginx", None).await.unwrap();
     }
 
     #[tokio::test]

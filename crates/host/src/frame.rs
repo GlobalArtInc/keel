@@ -11,6 +11,7 @@ pub(crate) const ERROR_ARGS: &str = "host.error.args";
 pub(crate) const ERROR_UNREACHABLE: &str = "host.error.unreachable";
 pub(crate) const ERROR_TIMEOUT: &str = "host.error.timeout";
 pub(crate) const ERROR_POLICY: &str = "host.error.policy";
+pub(crate) const ERROR_RELOAD_FAILED: &str = "host.error.reload_failed";
 const ERROR_NOT_FOUND: &str = "host.error.not_found";
 const ERROR_RENDER_FAILED: &str = "host.error.render_failed";
 const ERROR_VALIDATE_FAILED: &str = "host.error.validate_failed";
@@ -182,7 +183,7 @@ mod tests {
             ("host.error.unavailable", ErrorCode::Unavailable),
             ("host.error.unreachable", ErrorCode::Unavailable),
             ("host.error.timeout", ErrorCode::Unavailable),
-            ("host.error.reload_failed", ErrorCode::Internal),
+            (ERROR_RELOAD_FAILED, ErrorCode::Internal),
             ("host.error.exec_failed", ErrorCode::Internal),
             ("host.error.io", ErrorCode::Internal),
             ("host.error.frame", ErrorCode::Internal),

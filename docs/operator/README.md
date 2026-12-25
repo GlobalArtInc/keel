@@ -269,17 +269,36 @@ and in forms, and a call of a person or of an API token to it, `keel ctl` includ
 with `keel.error.component_off`. FTP server and Site backups need Web server: they go off with it
 and come back with it, except one that was turned off by hand.
 
-Turning FTP server off stops `vsftpd` and takes it out of the start of the server, so it stays
-stopped after a reboot; open FTP sessions end. Accounts, passwords and files are kept, and turning
-the part on starts the service again. A service that did not stop or start leaves the state `Off,
-vsftpd is still running` or `On, vsftpd is stopped`, the reason is in the log of the task, and the
-action can be repeated. The panel does not watch the service afterwards: one that root starts by hand
-keeps running. Version 0.8.0-rc.2 only hides a part, so after going back to it FTP is started with
-`systemctl enable --now vsftpd`. To hide the part and leave the service alone, pass `hide=true`:
+Web server, FTP server and Site backups stop working when they are turned off; the other parts only
+leave the screens. Turning a part on again brings everything back.
+
+| Part | What Turn off does |
+|---|---|
+| Web server | stops nginx and every installed `php*-fpm`, and with them FTP server and Site backups; sites do not open and certificates are not renewed |
+| FTP server | stops `vsftpd`; open FTP sessions end and nobody signs in |
+| Site backups | pauses the schedules; it has no service, and backups that exist are kept |
+
+A service that is stopped this way is also taken out of the start of the server, so it stays stopped
+after a reboot. Sites, accounts, passwords, files and settings are kept. While Web server is off, users
+can still be suspended, resumed and deleted: the configuration is written and checked, and the
+services start with it later. When Web server is turned on, certificates that came due are ordered at
+once. A scheduled backup missed in between is not made up for, the next one runs by its schedule.
+
+A service that did not stop or start leaves the state `Off, vsftpd is still running` or `On, vsftpd is
+stopped`, the reason is in the log of the task, and the action can be repeated. The panel does not
+watch the service afterwards: one that root starts by hand keeps running. Version 0.8.0-rc.2 only
+hides a part, so after going back to it the services are started with `systemctl enable --now nginx
+php8.4-fpm vsftpd`, with the PHP versions of the server. To hide the part and leave its services
+alone, pass `hide=true`:
 
 ```
 runuser -u keel -- keel ctl keel.component.off ids='["hosting.ftp"]' hide=true
 ```
+
+If nginx on this server stands in front of the panel, Web server cannot be turned off, because the panel
+would close with it. The panel takes this from `trusted_proxies` in its configuration: an entry that is
+`127.0.0.1` or another loopback address, or exactly an address of this server. A wider network such as
+`10.0.0.0/8` does not count. `hide=true` still works there.
 
 A part that is only hidden shows `Hidden`; the other parts are always of this kind, and so is a part
 turned off by 0.8.0-rc.2 or earlier. Hiding stops, deletes and uninstalls nothing. Data,

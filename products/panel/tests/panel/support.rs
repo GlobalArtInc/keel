@@ -46,6 +46,9 @@ case $1 in
       if [ -e "ROOT/disabled-$unit" ]; then echo UnitFileState=disabled; else echo UnitFileState=enabled; fi
     done
     ;;
+  reload)
+    if [ -e "ROOT/stopped-$2" ]; then echo "$2.service is not active, cannot reload." >&2; exit 1; fi
+    ;;
   stop) : > "ROOT/stopped-$2" ;;
   start | restart) rm -f "ROOT/stopped-$2" ;;
   disable)

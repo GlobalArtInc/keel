@@ -244,6 +244,11 @@ async fn a_service_of_a_turned_off_part_is_started_only_by_turning_the_part_on()
             json!("Web server, FTP server")
         ]
     );
+    let php = json!({ "name": "php8.4-fpm" });
+    let refused = harness.call(Who::Admin, "hosting.service.start", php).await;
+    let error = refused.error().expect("the web server is turned off");
+    assert_eq!(error.key, "hosting.service.error.component_off");
+    assert_eq!(error.params["name"], "Web server");
     turn("keel.component.on", json!({ "ids": both[4] }), false).await;
     let on = [
         json!("active"),

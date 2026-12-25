@@ -277,6 +277,13 @@ pub(crate) fn due() -> FunctionDef {
                     .await?;
                 sites.push(row.site_id);
             }
+            if call.require::<dyn Components>()?.paused(DUE) {
+                tracing::info!(
+                    skipped = sites.len(),
+                    "the site backups are turned off, so the scheduled ones that came due are left out"
+                );
+                return Ok(Started { started: 0 });
+            }
             let started = u64::try_from(sites.len()).unwrap_or(u64::MAX);
             spawn_after_commit(&call, sites)?;
             Ok(Started { started })

@@ -22,9 +22,12 @@
         "backups_kept_one": "1 копия сохраняется",
         "backups_one": "1 копия",
         "backups_zero": "нет копий",
+        "keeps": "Копии и расписания остаются.",
         "schedules": "расписаний: {count}",
         "schedules_kept": "копии по расписанию создаются",
         "schedules_kept_one": "копии по расписанию создаются",
+        "schedules_lost": "Приостановятся расписания копий: {count}",
+        "schedules_lost_one": "Приостановится 1 расписание копий",
         "schedules_one": "1 расписание",
         "schedules_zero": "нет расписаний",
         "title": "Копии сайтов"

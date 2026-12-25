@@ -11,7 +11,7 @@ use crate::install::{Installer, Store, origin, parse_id};
 
 pub(crate) const EXPIRING: &str = "hosting.certificate.expiring";
 
-const RENEW_JOB: &str = "hosting.certificate.renew";
+pub(crate) const RENEW_JOB: &str = "hosting.certificate.renew";
 const RENEW_SCHEDULE: &str = "40 3 * * *";
 const EXPIRING_DAYS: i64 = 14;
 
