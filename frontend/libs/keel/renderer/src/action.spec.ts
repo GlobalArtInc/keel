@@ -155,7 +155,7 @@ describe('the action runner', () => {
     const open = dialog();
     expect(open.querySelector('.title')?.textContent).toBe('Delete');
     expect(open.querySelector('.text')?.textContent).toBe('Continue with Delete for 2 items?');
-    expect([...open.querySelectorAll('.item')].map((item) => item.textContent)).toEqual([
+    expect([...open.querySelectorAll('.item')].map((item) => item.textContent?.trim())).toEqual([
       'a.org',
       'b.org',
     ]);
@@ -385,7 +385,7 @@ describe('the action runner', () => {
     expect(open.querySelector('.title')?.textContent).toBe('Suspend a.org');
     expect(open.querySelector('phx-banner')?.textContent?.trim()).toBe('Nothing is deleted.');
     expect(open.querySelector('.window > .text')?.textContent).toBe('Hidden from everyone.');
-    expect([...open.querySelectorAll('.item')].map((item) => item.textContent)).toEqual([
+    expect([...open.querySelectorAll('.item')].map((item) => item.textContent?.trim())).toEqual([
       'Records',
       'Reports',
     ]);

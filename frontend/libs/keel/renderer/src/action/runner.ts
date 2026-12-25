@@ -351,6 +351,7 @@ export class KeelActionRunner {
       title: label,
       text: this.confirmText(request, label, count),
       confirmLabel: label,
+      confirmAppearance: 'primary',
     };
     if (confirm !== true) {
       options.destructive = confirm.destructive ?? false;
@@ -378,6 +379,7 @@ export class KeelActionRunner {
       options.title = preview.title ?? label;
       options.text = preview.text ?? '';
       options.items = preview.items ?? [];
+      options.itemsWrap = true;
       if (preview.banner) {
         options.banner = preview.banner;
         options.bannerStatus = 'info';
