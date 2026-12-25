@@ -316,12 +316,7 @@ fn running_row(
         digest: record.map(|record| record.image.clone()),
         kind: one.kind.clone(),
         shared_ids: one.shares_ids && refuses_shared,
-        reasons: Names(
-            one.reasons
-                .iter()
-                .map(|reason| reason.key.clone())
-                .collect(),
-        ),
+        reasons: Reasons(one.reasons.clone()),
         status: status_of(one, want).to_owned(),
         health: one
             .health
@@ -372,7 +367,7 @@ fn missing_row(
         digest: Some(record.image.clone()),
         kind: OWN.to_owned(),
         shared_ids: false,
-        reasons: Names(Vec::new()),
+        reasons: Reasons(Vec::new()),
         status: FAILED.to_owned(),
         health: None,
         exit_code: None,

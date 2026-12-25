@@ -147,6 +147,31 @@ async fn a_container_offers_only_what_its_kind_and_state_allow() {
 }
 
 #[tokio::test]
+async fn a_violator_says_why_it_breaks_the_policy() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    let mut violator = container("root", '1', "violator", true);
+    violator["reasons"] = json!([
+        { "key": "containers.violation.privileged", "params": {} },
+        { "key": "containers.violation.capability", "params": { "capability": "SYS_ADMIN" } },
+    ]);
+    agent.answers(
+        "containers.list",
+        Answer::Gives(listing(vec![violator], Vec::new())),
+    );
+    polled(&harness).await;
+
+    let page = listed(&harness, "containers.container.list").await;
+    assert_eq!(
+        page["data"][0]["note"],
+        json!(
+            "The container breaks the policy of the server: it runs with all the rights of the server; the capability SYS_ADMIN is given"
+        )
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn an_action_reaches_the_agent_once_is_audited_and_is_followed_by_a_poll() {
     let agent = Agent::start();
     let harness = agent.boot().await;

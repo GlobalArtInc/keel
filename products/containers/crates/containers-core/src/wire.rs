@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use keel::prelude::*;
 use keel::sdk::serde_json::{self, Map};
 
+use crate::words::Reason;
+
 const OURS: &str = "containers.";
 const DETAIL: &str = "detail";
 
@@ -110,12 +112,6 @@ pub(crate) struct Container {
     pub(crate) labels: BTreeMap<String, String>,
     pub(crate) ports: Vec<Port>,
     pub(crate) record: Option<Record>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(crate = "keel::sdk::serde")]
-pub(crate) struct Reason {
-    pub(crate) key: String,
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
