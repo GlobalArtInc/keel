@@ -1501,6 +1501,7 @@
         "extends": "Keel does not support extends. Write the service in full",
         "external": "{name} is made outside this stack. Keel does not support external",
         "external_links": "Keel does not support external_links",
+        "file_not_secret": "The section secrets uses the file {name}, but it is not marked as secret",
         "file_writable": "The settings file {name} is mounted read-only. Add :ro",
         "folder_beside": "{name} looks like a folder of settings. Mount its files one by one",
         "given_twice": "{name} is given twice in different ways",
@@ -1533,6 +1534,7 @@
         "runtime": "Keel does not support runtime",
         "scale": "Keel runs one container of a service, not {value}",
         "second_document": "The file has a second document. Keep one",
+        "secret_in_text": "The content of the secret {name} is written in the text. Put it in a file marked as secret and point to it with file, or take it from a secret variable such as $NAME",
         "secret_not_allowed": "A secret variable cannot stand in {field}: it would be visible there",
         "security_opt": "Keel does not support security_opt {value}",
         "syntax": "The line is not valid YAML",
@@ -1595,8 +1597,9 @@
           "revision": "Say which revision was changed",
           "server": "There is no such server",
           "stored": "The stored value could not be read",
+          "total": "With everything already saved the stack takes more than {limit} MiB",
           "twice": "This name is given twice",
-          "variable": "Use Latin letters, digits, dots, dashes and underscores, and do not start with a digit"
+          "variable": "Start with a Latin letter or an underscore. Letters, digits, dots, dashes and underscores may follow"
         },
         "list": {
           "title": "Stacks"
