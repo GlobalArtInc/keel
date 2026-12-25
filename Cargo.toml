@@ -169,5 +169,8 @@ opt-level = "s"
 [profile.release.package.keel-panel]
 opt-level = "s"
 
+[profile.release.package.keel-system]
+opt-level = "s"
+
 [profile.release.package.sqlx-mysql]
 opt-level = "s"
