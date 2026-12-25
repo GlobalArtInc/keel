@@ -31,6 +31,7 @@ static CREDENTIALS: LazyLock<Mutex<HashMap<String, Principal>>> = LazyLock::new(
 static DELEGATIONS: LazyLock<Mutex<HashMap<String, Principal>>> = LazyLock::new(Mutex::default);
 static REFUSALS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 static TAIL: LazyLock<broadcast::Sender<String>> = LazyLock::new(|| broadcast::channel(16).0);
+static TAIL_IN_USE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Labelled {
@@ -900,6 +901,7 @@ async fn a_stream_opened_on_behalf_keeps_the_customer_at_each_keep_alive_until_t
 
 #[tokio::test]
 async fn a_stream_whose_credential_stands_for_another_principal_says_so_before_it_closes() {
+    let _alone = TAIL_IN_USE.lock().await;
     let harness = boot_with_credentials().await;
     let http = harness
         .http_with(HttpOptions {
@@ -983,6 +985,7 @@ async fn next_line(tail: &mut EventStream) -> Value {
 
 #[tokio::test]
 async fn a_line_stream_opened_on_behalf_keeps_the_customer_until_the_delegation_is_refused() {
+    let _alone = TAIL_IN_USE.lock().await;
     let harness = boot_with_credentials().await;
     let http = harness
         .http_with(HttpOptions {
