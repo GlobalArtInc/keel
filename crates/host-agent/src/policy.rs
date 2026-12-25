@@ -1044,6 +1044,13 @@ policy:
             "postgresql",
             "nginx",
             "php-fpm",
+            "php-curl",
+            "php-gd",
+            "php-intl",
+            "php-mbstring",
+            "php-mysql",
+            "php-xml",
+            "php-zip",
             "mariadb-server",
             "mariadb-client",
             "postfix",
@@ -1056,7 +1063,7 @@ policy:
             assert!(policy.allows_package(package), "{package}");
         }
         assert!(!policy.allows_package("openssh-server"));
-        assert_eq!(policy.packages.allow.len(), 18);
+        assert_eq!(policy.packages.allow.len(), 25);
     }
 
     #[test]
