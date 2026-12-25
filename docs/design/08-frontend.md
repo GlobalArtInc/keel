@@ -160,6 +160,18 @@ The HTTP and SSE client.
   time zone.
 - In-flight calls are counted into the global progress indicator of phoenix-ui
   (`PhxGlobalProgressService`).
+- Byte streams. `KeelPipes.open(func, params)` gives a screen such as a remote display or a serial
+  port a `KeelPipe`: it calls the function, dials the address of the answered `PipeTicket` through
+  `KEEL_WEB_SOCKET` with the protocols `keel.pipe.1` and the ticket, and hands out on `sockets`
+  every socket that is already open, with `binaryType` `arraybuffer`; a late subscriber gets the
+  current one. The screen must start its protocol over on each new socket, since a reconnect is a new
+  stream. Close codes `1012`, `1011` and `1006`, a call that throws and an `unavailable` envelope
+  lead to `waiting`: after a delay that doubles from `MIN_BACKOFF_MS` to `MAX_BACKOFF_MS`, and
+  starts over only after a connection that lasted ten seconds, `KEEL_READY_PROBE` is asked and, once
+  it says ready, the function is called again for a new ticket. Any other close code ends in `closed`
+  with the reason of the close frame, and any other error envelope in `closed` with `error`; after
+  `done` the screen offers to connect again through `retry()`. The screen calls `close()` when it is
+  destroyed, and closing a console that has had no input is its job too, through `close()`.
 
 ### `/forms`
 
