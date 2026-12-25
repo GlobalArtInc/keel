@@ -262,7 +262,19 @@ impl World {
                 (201, json!({ "Id": id, "Warnings": [] }))
             }
             ("POST", ["libpod", "containers", id, "init"]) => {
+                let wanted = held_ports(&self.containers[*id]);
+                let is_held = self.containers.iter().any(|(other, inspect)| {
+                    let state = inspect["State"]["Status"].as_str().unwrap();
+                    other.as_str() != *id
+                        && matches!(state, "initialized" | "running" | "paused")
+                        && held_ports(inspect).iter().any(|port| wanted.contains(port))
+                });
                 let inspect = self.containers.get_mut(*id).unwrap();
+                let refused = ("init", bare_name(inspect).to_owned());
+                if is_held || self.refusing.as_ref() == Some(&refused) {
+                    let message = "listen tcp4 127.0.0.1:18080: bind: address already in use";
+                    return (500, json!({ "message": message }));
+                }
                 podman::prepare(&self.base, inspect);
                 if self.started_early {
                     set_running(inspect, true, 0);
@@ -513,6 +525,13 @@ pub fn set_running(inspect: &mut Value, running: bool, code: i64) {
     inspect["State"]["Paused"] = json!(false);
     inspect["State"]["Status"] = json!(if running { "running" } else { "exited" });
     inspect["State"]["ExitCode"] = json!(code);
+}
+
+fn held_ports(inspect: &Value) -> Vec<Value> {
+    let ports = inspect["HostConfig"]["PortBindings"].as_object();
+    let bound = ports.into_iter().flat_map(Map::values);
+    let bound = bound.filter_map(Value::as_array).flatten();
+    bound.map(|one| one["HostPort"].clone()).collect()
 }
 
 fn bare_name(inspect: &Value) -> &str {

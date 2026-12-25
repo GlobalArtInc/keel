@@ -4,13 +4,14 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use keel_containers_agent::Want::{self, Running, Stopped};
 use keel_containers_agent::{
-    Clock, Entry, Keeper, Moment, Outcome, Progress, Recreate, Refused, Server, Step, Store,
-    UpdateStart,
+    Clock, Entry, Keeper, Moment, Outcome, Pending, Progress, Recreate, Refused, Server, Step,
+    Store, UpdateStart,
 };
+use keel_containers_rules::names::Name;
 use keel_containers_rules::policy::Span;
 use nix::unistd::geteuid;
 use serde_json::json;
@@ -223,6 +224,17 @@ fn step(room: &Room, number: usize) -> Option<(Option<String>, Option<Outcome>)>
     Some((step, operation.outcome))
 }
 
+fn lead(room: &Room, number: usize) -> fs::File {
+    let lead = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(room.state().join("leads").join(op(number).to_string()))
+        .unwrap();
+    lead.lock().unwrap();
+    lead
+}
+
 fn left_at(wanted: &str) -> Room {
     for after in 0..400 {
         let room = shop();
@@ -249,13 +261,7 @@ fn a_change_is_taken_over_only_when_nobody_leads_it_and_at_once() {
     let time = Time::default();
     let keeper = begin(&room, &time).unwrap();
     let mut driver = keeper.driver();
-    let lead = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(room.state().join("leads").join(op(2).to_string()))
-        .unwrap();
-    lead.lock().unwrap();
+    let lead = lead(&room, 2);
     for _ in 0..2 {
         driver.round();
         time.pass(Duration::from_secs(3600));
@@ -267,6 +273,50 @@ fn a_change_is_taken_over_only_when_nobody_leads_it_and_at_once() {
     driver.round();
     let (_, outcome) = step(&room, 2).unwrap();
     assert!(outcome.is_some());
+}
+
+#[test]
+fn a_restart_whose_agent_was_killed_is_closed_and_the_container_comes_up() {
+    let room = shop();
+    one_more(&room, 1, "magazine", "on-failure");
+    boot(&room, "one");
+    let time = Time::default();
+    let mut keeper = begin(&room, &time).unwrap();
+    keeper.pass();
+    fall(&room, FIRST, 0);
+    let store = Store::open(&room.state(), geteuid().as_raw()).unwrap();
+    {
+        let guard = store.lock(Instant::now()).unwrap();
+        let (kind, args) = (Name::new("restart").unwrap(), store.mark(b"args").unwrap());
+        let begun = store
+            .operations()
+            .begin(&guard, &op(2), &kind, &args, SystemTime::now());
+        begun.unwrap();
+        let Some(Entry::Whole(mut one)) = store.containers().list().unwrap().pop() else {
+            panic!("the container has no record");
+        };
+        one.container.pending = Some(Pending {
+            operation: op(2),
+            next: None,
+            former: None,
+            was_running: true,
+        });
+        let containers = store.containers();
+        containers.save(&guard, one.number, &one.container).unwrap();
+    }
+    let lead = lead(&room, 2);
+    keeper.pass();
+    assert_eq!(step(&room, 2).unwrap(), (None, None));
+    assert!(room.fake.world().running().is_empty());
+
+    drop(lead);
+    keeper.pass();
+    let Some((None, Some(Outcome::Failed(failure)))) = step(&room, 2) else {
+        panic!("the restart is left open");
+    };
+    assert_eq!(failure.key(), "containers.failed.interrupted");
+    assert_eq!(room.fake.world().running(), [FIRST]);
+    assert_eq!(room.server().problems().unwrap(), []);
 }
 
 #[test]

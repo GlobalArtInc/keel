@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use keel_containers_engine::Kind as EngineKind;
+use keel_containers_engine::{ContainerState, Error as EngineError, Kind as EngineKind};
 use keel_containers_rules::gate::{self, Operation};
 use keel_containers_rules::kind::Kind;
 use keel_containers_rules::names::{AdoptedName, Folder, Name};
@@ -14,6 +14,9 @@ use crate::ranges::Ranges;
 use crate::refused::Refused;
 use crate::server::Server;
 
+const PREPARED: &str = "initialized";
+const IN_USE: &str = "address already in use";
+const PORT_TAKEN: &str = "containers.refusal.port_taken";
 pub(crate) const LOCAL_TIME: [&str; 2] = ["/etc/localtime", "/etc/timezone"];
 
 impl Server {
@@ -43,14 +46,9 @@ impl Server {
                 let (entry, made) = recorded.ok_or_else(|| {
                     Refused::new("containers.failed.no_container").with("id", &container.seen.id)
                 })?;
-                self.numbers_are_its_own(look, &entry.container, &container.seen.id)?;
-                for folder in &made.spec.folders {
-                    self.folders().resolve(&folder.source)?;
-                }
-                self.store.files().verify(&made.files)?;
+                self.still_fits(look, &entry.container, made, &container.seen.id)?;
                 let published = made.published.as_slice();
-                self.addresses_are_allowed(published)?;
-                let own = match container.is_running() {
+                let own = match holds_its_ports(look, container) {
                     true => published,
                     false => &[],
                 };
@@ -59,6 +57,21 @@ impl Server {
                 self.guard_ports(look, published)
             }
         }
+    }
+
+    pub(crate) fn still_fits(
+        &self,
+        look: &Look,
+        container: &ContainerRecord,
+        made: &Made,
+        id: &str,
+    ) -> Result<(), Refused> {
+        self.numbers_are_its_own(look, container, id)?;
+        for folder in &made.spec.folders {
+            self.folders().resolve(&folder.source)?;
+        }
+        self.store.files().verify(&made.files)?;
+        self.addresses_are_allowed(&made.published)
     }
 
     pub(crate) fn engine_is_closed(&self, look: &Look) -> Result<(), Refused> {
@@ -102,6 +115,26 @@ impl Server {
         match refusals.is_empty() {
             true => Ok(()),
             false => Err(refusals.into()),
+        }
+    }
+
+    pub(crate) fn not_prepared(&self, published: &[Published], error: EngineError) -> Refused {
+        let refused = Refused::from(error);
+        let message = refused.params().get("message");
+        let is_in_use = message.is_some_and(|message| message.contains(IN_USE));
+        if !is_in_use {
+            return refused;
+        }
+        let Err(busy) = self.ports_are_free(published, &[]) else {
+            return refused;
+        };
+        let mut refusals = busy.refusals().iter();
+        match refusals.find(|refusal| refusal.key == PORT_TAKEN) {
+            Some(taken) => taken.params.iter().fold(
+                Refused::new("containers.failed.port_taken"),
+                |refused, (name, value)| refused.with(name, value),
+            ),
+            None => refused,
         }
     }
 
@@ -160,7 +193,15 @@ impl Server {
     }
 }
 
-fn networks_are_there(look: &Look, made: &Made) -> Result<(), Refused> {
+pub(crate) fn holds_its_ports(look: &Look, container: &Watched) -> bool {
+    container.is_running() || is_prepared(look, &container.inspect.typed.state)
+}
+
+pub(crate) fn is_prepared(look: &Look, state: &ContainerState) -> bool {
+    look.client.kind() == EngineKind::Podman && state.status == PREPARED
+}
+
+pub(crate) fn networks_are_there(look: &Look, made: &Made) -> Result<(), Refused> {
     let gone = record_of(made)
         .into_iter()
         .flat_map(|record| &record.networks)

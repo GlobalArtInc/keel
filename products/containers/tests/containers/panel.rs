@@ -549,7 +549,7 @@ async fn an_operation_whose_task_is_gone_does_not_hold_its_container() {
 }
 
 #[tokio::test]
-async fn an_update_that_does_not_move_for_ten_minutes_names_the_service() {
+async fn an_update_that_does_not_move_names_the_service() {
     let agent = Agent::start();
     let harness = agent.boot().await;
     polled(&harness).await;
@@ -559,7 +559,7 @@ async fn an_update_that_does_not_move_for_ten_minutes_names_the_service() {
         rows(&harness, PROGRESS).await == [step]
     })
     .await;
-    harness.clock().advance(TimeDelta::minutes(9));
+    harness.clock().advance(TimeDelta::minutes(15));
     let asked = agent.asked(STATE).len();
     eventually("the state is asked again", async || {
         agent.asked(STATE).len() > asked + 1

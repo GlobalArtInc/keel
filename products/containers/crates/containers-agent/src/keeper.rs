@@ -249,6 +249,10 @@ impl Keeper {
 
     fn raise_the_fallen(&mut self) -> Result<Duration, Refused> {
         let mut look = self.whole_look()?;
+        let closed = self
+            .server
+            .close_left_restarts(&look, (self.clock)().wall)?;
+        self.watch.waiting.extend(closed);
         if self.has_leftovers(&look)? {
             self.server.settle()?;
             look = self.whole_look()?;

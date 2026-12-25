@@ -266,6 +266,43 @@ impl Server {
         self.finish(guard, op, restarted)
     }
 
+    pub(crate) fn close_left_restarts(
+        &self,
+        look: &Look,
+        now: SystemTime,
+    ) -> Result<Vec<Number>, Refused> {
+        let operations = self.store.operations();
+        let is_open = |op: &OperationId| -> Result<bool, Refused> {
+            let operation = operations.get(op)?;
+            Ok(operation.is_some_and(|one| one.kind.as_str() == RESTART && one.outcome.is_none()))
+        };
+        let mut closed = Vec::new();
+        for Numbered { number, container } in &look.records {
+            let Some(Pending { operation: op, .. }) = &container.pending else {
+                continue;
+            };
+            if !is_open(op)? {
+                continue;
+            }
+            let _lead = match self.store.lead(op) {
+                Ok(Some(lead)) => lead,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::error!(%op, %error, "it is not known whether a restart goes on");
+                    continue;
+                }
+            };
+            let guard = self.lock()?;
+            if is_open(op)? {
+                let failure = Refused::new("containers.failed.interrupted").failure();
+                operations.finish(&guard, op, Outcome::Failed(failure), now)?;
+                tracing::warn!(%op, container = %number, "a restart nobody carries out is closed");
+                closed.push(*number);
+            }
+        }
+        Ok(closed)
+    }
+
     pub fn stop(&self, request: &Stop) -> Result<Done, Refused> {
         let grace = grace(request.grace)?;
         let op = &request.op;

@@ -97,6 +97,8 @@ pub(crate) enum Fault {
         "the storage of Podman is not closed to everyone but root, and this command leaves it as it is; put it right and run the setup again: {0}"
     )]
     OpenStorage(Error),
+    #[error("Podman does not name the folder of its storage: it says {0:?}")]
+    NoStorage(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -172,16 +174,25 @@ impl<'a> Setup<'a> {
 
     pub(crate) fn run(&mut self) -> Result<(), Fault> {
         let wanted = self.wanted()?;
+        let mut storage = PathBuf::from(STORAGE);
+        let brings_podman = wanted.engine == Kind::Podman && !self.has(&PODMAN);
         if wanted.engine == Kind::Podman {
-            self.close_storage()?;
+            if !brings_podman {
+                storage = self.storage_of_podman()?;
+            }
+            self.close_storage(&storage, brings_podman)?;
         }
         self.install(wanted.engine)?;
+        if brings_podman && !self.asked.check {
+            storage = self.storage_of_podman()?;
+            self.close_storage(&storage, brings_podman)?;
+        }
         if let Some((before, after)) = &wanted.text {
             self.replace_policy(before, after, &wanted.policy)?;
         }
         self.turn_on(&wanted)?;
         if wanted.engine == Kind::Podman && !self.asked.check {
-            let root = self.root_of_podman();
+            let root = self.storage_of_the_service(&storage);
             self.storage_is_closed(&root).map_err(Fault::OpenStorage)?;
         }
         match (self.changes, self.asked.check) {
@@ -286,13 +297,21 @@ impl<'a> Setup<'a> {
 
     fn accepts_shared_ids(&mut self) -> Result<bool, Fault> {
         let socket = self.base.join("run/docker.sock");
-        let info = Engine::connect(&socket, ANSWERING).and_then(|docker| docker.info(ANSWERING));
-        match info {
-            Ok(info) if info.userns_remap => return Ok(false),
-            Ok(_) => {}
-            Err(error) => (self.say)(&format!(
-                "Docker does not say whether it separates user numbers, so it is taken for one that does not: {error}"
-            )),
+        let docker = unit_of(Kind::Docker);
+        if self.is_on(docker)? {
+            let info =
+                Engine::connect(&socket, ANSWERING).and_then(|docker| docker.info(ANSWERING));
+            match info {
+                Ok(info) if info.userns_remap => return Ok(false),
+                Ok(_) => {}
+                Err(error) => (self.say)(&format!(
+                    "Docker does not say whether it separates user numbers, so it is taken for one that does not: {error}"
+                )),
+            }
+        } else {
+            (self.say)(&format!(
+                "Docker is stopped, and the setup does not start it. Whether it separates user numbers is not known, so it is taken for one that does not. For a sure answer run systemctl start {docker} and then the setup again"
+            ));
         }
         if let Some(asked) = self.asked.shared_ids {
             return Ok(asked == SharedIds::Accept);
@@ -305,36 +324,45 @@ impl<'a> Setup<'a> {
         Ok(accepts)
     }
 
-    fn close_storage(&mut self) -> Result<(), Fault> {
-        let path = self.base.join(&STORAGE[1..]);
+    fn storage_of_podman(&self) -> Result<PathBuf, Fault> {
+        let args = ["info", "--format", "{{.Store.GraphRoot}}"];
+        let said = self.programs.run(Program::Podman, &args, None)?.whole()?;
+        let root = said.out.trim();
+        match Path::new(root).is_absolute() {
+            true => Ok(root.into()),
+            false => Err(Fault::NoStorage(root.to_owned())),
+        }
+    }
+
+    fn close_storage(&mut self, root: &Path, is_new: bool) -> Result<(), Fault> {
+        let path = self.base.join(root.strip_prefix("/").unwrap_or(root));
+        let shown = root.display();
         if !path.try_exists().map_err(at(&path))? {
-            if self.plan(&format!("make {STORAGE} for root alone")) {
+            if self.plan(&format!("make {shown} for root alone")) {
                 let above = path.parent().unwrap_or(&path);
                 let mut parents = fs::DirBuilder::new();
                 parents.recursive(true).mode(0o755);
                 parents.create(above).map_err(at(above))?;
                 let made = fs::DirBuilder::new().mode(0o700).create(&path);
                 made.map_err(at(&path))?;
-                self.storage_is_closed(Path::new(STORAGE))
-                    .map_err(Fault::OpenStorage)?;
+                self.storage_is_closed(root).map_err(Fault::OpenStorage)?;
             }
             return Ok(());
         }
-        let Err(open) = self.storage_is_closed(Path::new(STORAGE)) else {
+        let Err(open) = self.storage_is_closed(root) else {
             return Ok(());
         };
-        let is_itself = matches!(&open, Error::Open { path, .. } if path == Path::new(STORAGE));
-        if !is_itself || (self.has(&PODMAN) && !is_unused(&path)?) {
+        let is_itself = matches!(&open, Error::Open { path, .. } if path == root);
+        if !is_itself || (!is_new && !is_unused(&path)?) {
             return Err(Fault::OpenStorage(open));
         }
-        if self.plan(&format!("close {STORAGE} to everyone but root")) {
+        if self.plan(&format!("close {shown} to everyone but root")) {
             let (owner, group) = ourselves();
             let storage = File::open(&path).map_err(at(&path))?;
             fchown(&storage, Some(owner), Some(group))
                 .and_then(|()| storage.set_permissions(Permissions::from_mode(0o700)))
                 .map_err(at(&path))?;
-            self.storage_is_closed(Path::new(STORAGE))
-                .map_err(Fault::OpenStorage)?;
+            self.storage_is_closed(root).map_err(Fault::OpenStorage)?;
         }
         Ok(())
     }
@@ -349,16 +377,17 @@ impl<'a> Setup<'a> {
         Host::new(self.base.clone(), owner).engine_is_closed(&storage, None)
     }
 
-    fn root_of_podman(&mut self) -> PathBuf {
+    fn storage_of_the_service(&mut self, known: &Path) -> PathBuf {
         let socket = self.base.join(PODMAN_SOCKET);
         let info = Engine::connect(&socket, ANSWERING).and_then(|podman| podman.info(ANSWERING));
         match info {
             Ok(info) => info.root_dir.into(),
             Err(error) => {
                 (self.say)(&format!(
-                    "Podman does not say where its storage is, so {STORAGE} is looked at: {error}"
+                    "the service of Podman does not say where its storage is, so {} is looked at: {error}",
+                    known.display()
                 ));
-                STORAGE.into()
+                known.to_owned()
             }
         }
     }
@@ -506,6 +535,13 @@ impl<'a> Setup<'a> {
         Ok(said.out.trim() == answer)
     }
 
+    fn is_on(&self, unit: &str) -> Result<bool, Fault> {
+        let said = self
+            .programs
+            .run(Program::Systemctl, &["is-active", unit], None)?;
+        Ok(matches!(said.out.trim(), "active" | "reloading"))
+    }
+
     fn has(&self, paths: &[&str]) -> bool {
         paths.iter().any(|path| {
             let path = self.base.join(path);
@@ -646,6 +682,7 @@ fn otherwise(key: &'static str, value: impl ValueEnum) -> Fault {
 mod tests {
     use std::collections::BTreeMap;
     use std::os::unix::fs::symlink;
+    use std::os::unix::net::UnixListener;
     use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use super::*;
@@ -657,8 +694,10 @@ mod tests {
 [ "$1" = install ] || exit 0
 shift 3
 for name; do echo "$name" >>"$here/installed"; done
-: >"$here/usr/bin/podman"
+cp -p "$here/podman-package" "$here/usr/bin/podman"
 "#;
+    const PODMAN_INFO: &str =
+        r#"cat "$here/graphroot" 2>/dev/null || echo /var/lib/containers/storage"#;
     const DPKG_QUERY: &str = r#"grep -qx "$3" "$here/installed" 2>/dev/null && echo installed"#;
     const SYSTEMCTL: &str = r#"case $1 in
   is-enabled) [ -e "$here/enabled-$2" ] && echo enabled || echo disabled ;;
@@ -694,6 +733,7 @@ esac
                 let path = format!("usr/bin/{name}");
                 room.put(&path, &(HERE.to_owned() + script), 0o755);
             }
+            room.put_podman("podman-package");
             room.put("etc/os-release", "ID=debian\nVERSION_ID=\"13\"\n", 0o644);
             room.put(POLICY, FOREIGN, 0o640);
             room.put("active-keel-privileged.service", "", 0o644);
@@ -717,9 +757,16 @@ esac
             fs::set_permissions(whole, Permissions::from_mode(mode)).unwrap();
         }
 
+        fn put_podman(&self, path: &str) {
+            self.put(path, &(HERE.to_owned() + PODMAN_INFO), 0o755);
+        }
+
         fn storage(&self) -> u32 {
-            let found = fs::metadata(self.path(&STORAGE[1..])).unwrap();
-            found.mode() & 0o777
+            self.mode(&STORAGE[1..])
+        }
+
+        fn mode(&self, path: &str) -> u32 {
+            fs::metadata(self.path(path)).unwrap().mode() & 0o777
         }
 
         fn put(&self, path: &str, text: &str, mode: u32) {
@@ -893,7 +940,7 @@ esac
     #[test]
     fn an_open_storage_is_closed_while_it_is_empty_and_left_alone_when_it_is_not() {
         let room = Room::new();
-        room.put("usr/bin/podman", "", 0o755);
+        room.put_podman("usr/bin/podman");
         let storage = &STORAGE[1..];
         room.folder(storage, 0o755);
         for (file, text, is_used) in [
@@ -930,9 +977,56 @@ esac
             fs::remove_dir_all(room.path(storage).join(top)).unwrap();
         }
         fs::remove_file(room.path("usr/bin/podman")).unwrap();
+        fs::remove_file(room.path("installed")).unwrap();
         room.put(&format!("{storage}/volumes/data/_data/file"), "", 0o600);
         room.run(Asked::default(), None).unwrap();
         assert_eq!(room.storage(), 0o700);
+    }
+
+    #[test]
+    fn a_storage_podman_keeps_elsewhere_is_looked_at_before_anything_changes() {
+        let room = Room::new();
+        room.put_podman("usr/bin/podman");
+        room.put("graphroot", "/data/podman\n", 0o644);
+        room.folder("data/podman", 0o755);
+        room.put("data/podman/volumes/data/_data/file", "", 0o600);
+        let before = room.files();
+        for check in [true, false] {
+            let asked = Asked {
+                check,
+                ..Asked::default()
+            };
+            let refused = room.run(asked, None).unwrap_err().to_string();
+            assert!(refused.ends_with(" /data/podman"), "{refused}");
+            assert_eq!(room.files(), before);
+        }
+        fs::remove_dir_all(room.path("data/podman/volumes")).unwrap();
+        room.run(Asked::default(), None).unwrap();
+        assert_eq!(room.mode("data/podman"), 0o700);
+        assert!(!room.path(&STORAGE[1..]).exists());
+        drop(room);
+
+        let room = Room::new();
+        room.put("graphroot", "/data/podman\n", 0o644);
+        room.run(Asked::default(), None).unwrap();
+        assert_eq!(room.mode("data/podman"), 0o700);
+    }
+
+    #[test]
+    fn a_stopped_docker_is_named_and_not_woken() {
+        let room = Room::new();
+        room.folder("run", 0o755);
+        let docker = UnixListener::bind(room.path("run/docker.sock")).unwrap();
+        docker.set_nonblocking(true).unwrap();
+        let asked = Asked {
+            check: true,
+            ..accept()
+        };
+        let said = room.run(asked, None).unwrap();
+        assert!(said[0].starts_with("Docker is stopped"), "{said:?}");
+        assert!(said[0].contains("systemctl start docker.service"));
+        let woken = docker.accept().map_err(|error| error.kind());
+        assert!(matches!(woken, Err(io::ErrorKind::WouldBlock)), "{woken:?}");
     }
 
     #[test]

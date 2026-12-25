@@ -396,7 +396,8 @@ impl Server {
             let (inspect, facts) = self.not_started(look, id)?;
             kind::confirm_before_init(engine, &inspect.raw, files(), described, &facts)
                 .map_err(differs)?;
-            look.client.containers(CHANGING).init(id)?;
+            let prepared = look.client.containers(CHANGING).init(id);
+            prepared.map_err(|error| self.not_prepared(ready.prepared.ports(), error))?;
         }
         let (inspect, facts) = self.not_started(look, id)?;
         let record =

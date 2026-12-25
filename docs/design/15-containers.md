@@ -408,6 +408,11 @@ It, and not the restart policy of the engine, decides what starts after a reboot
 - Whoever carries out an update holds `leads/<op>` while it works. The service takes over only an
   update that nobody holds, at any step, and does so beside its pass, one update at a time: a long
   stop delays neither the rules nor the containers that failed.
+- A restart of an own container whose agent was killed is closed as interrupted on the next pass, as
+  soon as nobody holds `leads/<op>`. The container then comes up by the rules of a reboot.
+- A way back is refused before the current container stops when the previous one could not start: a
+  network, a file or a folder of it is gone, or its ports were published on another address. An
+  update is not held up by an old address, it is what brings the new one.
 - An update that a reboot has caught at its check starts the new container again and counts the 60
   seconds from the beginning. While the server or the engine is being stopped an ended container
   proves nothing, whatever its exit code.
@@ -599,13 +604,16 @@ Podman 5.4 of Debian makes its storage, `/var/lib/containers/storage`, with the 
 agent does not work over an open storage. The setup makes it before the first start of Podman, or
 closes an open one, as `root:root 0700`, when it installs Podman itself or the storage holds no
 container, image or volume. An open storage in use is left as it is: the setup stops before any
-change and prints the `chmod` to run. The service does not mend it either: it starts nothing and
+change and prints the `chmod` to run. Where the storage is Podman itself says: before any change when
+it is there already, also with `--check`, otherwise right after its installation and before the
+policy is written. The service does not mend it either: it starts nothing and
 shows the problem `containers.failed.open_folder` of the server with the same command.
 
 The question it asks about Docker: the user numbers of containers and server are shared; may the
 panel create containers? A break-in into the panel then equals root on this server. "Yes" writes
 `shared_ids: accept`. "No", the default, leaves viewing, logs, start and stop. The other ways are
-`userns-remap` on an empty Docker, or Podman.
+`userns-remap` on an empty Docker, or Podman. A stopped Docker is not asked, because a connection to
+its socket would start it: the setup says so and takes it for one that shares the numbers.
 
 ## 16. Servers
 

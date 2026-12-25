@@ -44,7 +44,7 @@
         "rolled_back": "The new version was not kept, the former one is put back. The reason: {cause}",
         "server": "The server is no longer in the list",
         "stopped": "Stopped at your request",
-        "stalled": "{name}: nothing has moved for 10 minutes. The service keel-containers on the server may not be working. Run on the server as root: {command}. The action is not cancelled, the list will show how it ends.",
+        "stalled": "{name}: nothing has moved for 16 minutes. The service keel-containers on the server may not be working. Run on the server as root: {command}. The action is not cancelled, the list will show how it ends.",
         "stuck": "{name}: the former version is not back yet. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}",
         "not_reverted": "The previous version did not come up. {present} works again, the one that worked before. The reason: {cause}",
         "none_runs": "No version works now. The previous one did not come up, and {present}, which worked before, could not be started again: {why}"

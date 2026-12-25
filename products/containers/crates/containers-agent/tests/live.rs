@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use keel_containers_agent::{
-    BusyPorts, Outcome, Paths, Progress, Refused, Server, System, VolumeView, Which,
+    BusyPorts, Machine, Outcome, Paths, Progress, Refused, Server, System, VolumeView, Which,
 };
 use keel_containers_engine::Kind;
 use keel_containers_rules::names::{ContainerId, OperationId};
@@ -18,7 +18,7 @@ const REPOSITORY: &str = "mirror.gcr.io/library/alpine";
 const SECRET: &str = "hunter2-correct-horse";
 const PATIENCE: Duration = Duration::from_secs(180);
 
-struct Nothing;
+struct Nothing(Machine);
 
 impl System for Nothing {
     fn addresses_of(&self, _: &str) -> Result<Vec<IpAddr>, String> {
@@ -26,7 +26,7 @@ impl System for Nothing {
     }
 
     fn busy_ports(&self) -> Result<BusyPorts, String> {
-        Ok(BusyPorts::default())
+        self.0.busy_ports()
     }
 
     fn guard_ports(&self, _: &[Published]) -> Result<(), String> {
@@ -54,7 +54,8 @@ impl Live {
             &json!({ "engine": engine, "site_users": { "from": 100_000, "to": 165_535 } }),
         )
         .unwrap();
-        let server = Server::open(policy, None, Paths::default(), Box::new(Nothing)).unwrap();
+        let system = Box::new(Nothing(Machine::new(policy.clone(), "/")));
+        let server = Server::open(policy, None, Paths::default(), system).unwrap();
         server.recover(SystemTime::now()).unwrap();
         server.settle().unwrap();
         Self { engine, server }
@@ -231,6 +232,26 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
         server.volume_remove(&asked(remove)).unwrap();
         assert!(live.volume(name).is_none());
     }
+
+    let mut wanted = spec("waiting", &live.digest("3.20"), "exec sleep 900");
+    wanted["networks"] = json!([{ "name": "shop" }]);
+    wanted["ports"] = json!([{ "server_port": 18080, "container_port": 80, "protocol": "tcp" }]);
+    let request = json!({ "op": op(18), "spec": wanted, "start": false });
+    let waiting = server.create(&asked(request)).unwrap().id.unwrap();
+    assert!(live.running().is_empty());
+    let update = json!({ "op": op(19), "id": waiting, "digest": live.digest("3.21") });
+    let updated = live.finish(19, server.update_start(&asked(update)));
+    let start = json!({ "op": op(20), "id": updated });
+    server.start(&asked(start)).unwrap();
+    assert_eq!(live.running(), [updated.as_str()]);
+    let revert = json!({ "op": op(21), "id": updated });
+    let returned = live.finish(21, server.update_revert(&asked(revert)));
+    assert_eq!(returned, waiting);
+    assert_eq!(live.running(), [waiting.as_str()]);
+    let remove = json!({ "op": op(22), "container": Which::Id(waiting) });
+    server.remove(&asked(remove)).unwrap();
+    assert!(server.list().unwrap().containers.is_empty());
+
     let networks = server.network_list().unwrap();
     let shop = networks.iter().find(|network| network.name == "shop");
     let remove = json!({ "op": op(13), "id": shop.unwrap().id });
