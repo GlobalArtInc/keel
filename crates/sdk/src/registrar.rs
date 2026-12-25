@@ -16,7 +16,7 @@ use crate::error::Result;
 use crate::function::{ErasedHandler, FunctionBuilder, FunctionDef};
 use crate::guard::Guard;
 use crate::host::{AgentOp, ConfigTemplate};
-use crate::lifecycle::AccountLifecycle;
+use crate::lifecycle::{AccountLifecycle, PrincipalLifecycle};
 use crate::limit::{LimitDef, LimitUsage};
 use crate::services::{ServiceKey, Services};
 use crate::stream::Lines;
@@ -630,6 +630,16 @@ impl Registrar {
             let taken = self.contributions.of::<AccountLifecycle>().next().is_some();
             let module = self.module.clone();
             self.check_unique("account lifecycle", &module, taken);
+        }
+        if let Some(lifecycle) = any.downcast_mut::<PrincipalLifecycle>() {
+            lifecycle.stamp(&self.module);
+            let taken = self
+                .contributions
+                .of::<PrincipalLifecycle>()
+                .next()
+                .is_some();
+            let module = self.module.clone();
+            self.check_unique("principal lifecycle", &module, taken);
         }
         if let Some(endpoint) = any.downcast_mut::<Endpoint>() {
             endpoint.stamp(&self.module);
@@ -1295,6 +1305,30 @@ mod tests {
         assert_eq!(
             listed,
             ["module zones: account lifecycle \"zones\" is registered twice"]
+        );
+    }
+
+    #[test]
+    fn a_principal_lifecycle_carries_the_contributing_module_and_is_contributed_once() {
+        let mut r = Registrar::new("zones");
+        r.contribute(AccountLifecycle::new())
+            .contribute(PrincipalLifecycle::new().on_delete(|_| async { Ok(()) }));
+        let registrations = r.into_registrations().expect("one of each is valid");
+        let modules: Vec<&str> = registrations
+            .contributions
+            .of::<PrincipalLifecycle>()
+            .map(PrincipalLifecycle::module)
+            .collect();
+        assert_eq!(modules, ["zones"]);
+        let mut twice = Registrar::new("zones");
+        twice
+            .contribute(PrincipalLifecycle::new())
+            .contribute(PrincipalLifecycle::new());
+        let errors = twice.into_registrations().unwrap_err();
+        let listed: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            listed,
+            ["module zones: principal lifecycle \"zones\" is registered twice"]
         );
     }
 

@@ -102,9 +102,10 @@ the modules), `keelledg` is the per-catalogue lock sqlmig takes underneath for t
 `keelschm` is the transaction lock around the creation of the schema `keel`, and `keelinst`
 the transaction lock around the first-start rows of `keel_kv` and around every write of the
 enabled product set by `keel product enable|disable`, `keeltask` is the session lock the task
-worker holds while it is the leader, `keelcron` the session lock of the cron leader, and
-`keeloutb` the transaction lock the dispatcher takes before the first outbox row of a call, so
-that the transactions that write events commit in `seq` order. A module holds a session lock
+worker holds while it is the leader, `keelcron` the session lock of the cron leader, `keelprin`
+the transaction lock under which a login is deleted or an administrator demoted, and `keeloutb` the
+transaction lock the dispatcher takes before the first outbox row of a call, so that the
+transactions that write events commit in `seq` order. A module holds a session lock
 through the hidden `AdvisoryLock` seam of the SDK, `take(key)` answering a guard on a pinned
 connection that releases the lock when dropped; a module never calls `pg_advisory_lock` itself.
 A transaction lock that serialises calls on one object, released with the transaction, is taken

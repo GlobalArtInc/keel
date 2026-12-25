@@ -321,6 +321,7 @@
       "account": "Account",
       "action": {
         "create": "New user",
+        "delete": "Delete",
         "edit": "Edit"
       },
       "column": {
@@ -333,19 +334,26 @@
         "role": "Role",
         "state": "State"
       },
+      "confirm": {
+        "delete": "The login is deleted with its password, sessions, API tokens, webhooks and notifications. Its account and everything in the account stay. This cannot be undone."
+      },
       "create": {
         "title": "New user"
       },
       "empty": "No users yet",
       "error": {
         "account_unknown": "The stored account {account} of user {id} is not a ULID",
+        "changed": "{login} changed while you were editing it; open it again",
+        "delete_own": "{login} is the login you are signed in as; another administrator has to delete it",
         "external_taken": "The external id {externalId} of {origin} belongs to a user outside your reach",
         "id_unknown": "The stored id {id} of a user is not a ULID",
+        "last_admin": "{login} is the last active administrator; create another one first",
         "level_above_caller": "The level {level} is above your own",
         "level_account": "A user of level {level} cannot belong to an account of kind {kind}",
         "level_guest": "A user cannot have the guest level",
         "level_unknown": "The stored level {level} of user {id} is not on the ladder",
-        "login_exists": "A user with this login exists"
+        "login_exists": "A user with this login exists",
+        "rows_remain": "Something still refers to {login} ({detail}); it may have been created during the deletion, try again"
       },
       "lang": "Language",
       "level": "Level",

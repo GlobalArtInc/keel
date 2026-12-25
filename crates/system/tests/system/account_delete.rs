@@ -4,9 +4,9 @@ use keel_sdk::types::TaskState;
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
-const VICTIM_SECOND: &str = "x-victim-second";
+pub(super) const VICTIM_SECOND: &str = "x-victim-second";
 
-async fn seed(harness: &Harness, victim: &Principal, bystander: &Principal) {
+pub(super) async fn seed(harness: &Harness, victim: &Principal, bystander: &Principal) {
     let (v, va) = (victim.id, victim.account_id);
     let (b, ba) = (bystander.id, bystander.account_id);
     let v2 = Id::generate();
@@ -100,7 +100,7 @@ async fn seed(harness: &Harness, victim: &Principal, bystander: &Principal) {
         .unwrap();
 }
 
-const MARKED: &str = "SELECT id FROM auth_token WHERE id LIKE '%-token%' \
+pub(super) const MARKED: &str = "SELECT id FROM auth_token WHERE id LIKE '%-token%' \
     UNION ALL SELECT key_hash FROM auth_login_key WHERE key_hash LIKE '%-key%' \
     UNION ALL SELECT id_hash FROM auth_session WHERE id_hash LIKE '%-session%' \
     UNION ALL SELECT id FROM auth_grant WHERE id LIKE '%-grant%' \

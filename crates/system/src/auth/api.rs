@@ -1,6 +1,7 @@
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::{Db, Id, Result, Secret};
 
+pub use super::key::issuer_level;
 pub use super::limits::{GUEST_PER_MINUTE, Lockout, RateLimit};
 pub use super::mail::SETTING_SHELL_URL;
 pub use super::policy::SETTING_RATE_GUEST_PER_MINUTE;

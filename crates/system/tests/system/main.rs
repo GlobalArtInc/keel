@@ -97,6 +97,18 @@ mod plugins_frames;
 mod plugins_manifest;
 #[cfg(feature = "plugins")]
 mod plugins_process;
+#[cfg(all(
+    feature = "auth",
+    feature = "settings",
+    feature = "notify",
+    feature = "webhooks",
+    feature = "tasks",
+    feature = "audit",
+    feature = "update",
+    feature = "peers",
+    feature = "plugins"
+))]
+mod principal_delete;
 #[cfg(all(feature = "auth", feature = "settings"))]
 mod settings;
 #[cfg(feature = "settings")]

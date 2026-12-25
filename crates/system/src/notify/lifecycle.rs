@@ -4,7 +4,8 @@ use keel_sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement,
 };
 
-use super::entity::{message, problem};
+use super::entity::{direct, message, problem};
+use crate::among::among;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Dropped {
@@ -57,5 +58,19 @@ pub(super) async fn forget(call: Call<Id>) -> Result<()> {
         ))
         .await?;
     }
+    Ok(())
+}
+
+pub(super) async fn forget_principals(call: Call<Vec<Id>>) -> Result<()> {
+    let leaving = call.params();
+    let tx = call.tx()?;
+    message::Entity::delete_many()
+        .filter(among(message::Column::PrincipalId, leaving))
+        .exec(tx)
+        .await?;
+    direct::Entity::delete_many()
+        .filter(among(direct::Column::PrincipalId, leaving))
+        .exec(tx)
+        .await?;
     Ok(())
 }

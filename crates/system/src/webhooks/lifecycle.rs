@@ -1,7 +1,9 @@
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::sea_query::Query;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 use super::entity::{delivery, subscription};
+use crate::among::among;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Dropped {
@@ -35,5 +37,24 @@ pub(super) async fn forget(call: Call<Id>) -> Result<()> {
         ))
         .await?;
     }
+    Ok(())
+}
+
+pub(super) async fn forget_principals(call: Call<Vec<Id>>) -> Result<()> {
+    let leaving = call.params();
+    let tx = call.tx()?;
+    let held = Query::select()
+        .column(subscription::Column::Id)
+        .from(subscription::Entity)
+        .and_where(among(subscription::Column::PrincipalId, leaving))
+        .to_owned();
+    delivery::Entity::delete_many()
+        .filter(delivery::Column::SubscriptionId.in_subquery(held))
+        .exec(tx)
+        .await?;
+    subscription::Entity::delete_many()
+        .filter(among(subscription::Column::PrincipalId, leaving))
+        .exec(tx)
+        .await?;
     Ok(())
 }

@@ -6,15 +6,15 @@ use keel_sdk::sea_orm::prelude::DateTimeUtc;
 use keel_sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel_sdk::sea_orm::sea_query::{Condition, Expr, OnConflict};
 use keel_sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, Statement,
 };
 use keel_sdk::system::{PermissionCatalogue, TaskRunner};
 use keel_sdk::types::AccountState;
-use keel_sdk::{TaskHandle, escape_like, referenced};
+use keel_sdk::{TaskHandle, escape_like};
 
 use super::entity::{account, principal};
-use super::lifecycle::{self, STATE_CHANGED};
+use super::lifecycle::{self, STATE_CHANGED, rows_remain};
 use super::{Pick, Saved, acl, principals};
 use crate::clock::Clock;
 use crate::dispatcher::guards;
@@ -665,7 +665,7 @@ async fn erase(call: &Call<Pick>, task: &TaskHandle) -> Result<Deletion> {
             [current.id.as_str().into()],
         ))
         .await
-        .map_err(rows_remain)?;
+        .map_err(|error| rows_remain(error, || KeelError::conflict(ROWS_REMAIN)))?;
     }
     for member in &members {
         principals::emit_deleted(call, member)?;
@@ -779,13 +779,6 @@ async fn held(call: &Call<Pick>) -> Result<Held> {
         children: u64::try_from(children).unwrap_or_default(),
         holds,
     })
-}
-
-fn rows_remain(error: DbErr) -> KeelError {
-    match referenced(&error) {
-        Some(detail) => KeelError::conflict(ROWS_REMAIN).param("detail", detail),
-        None => error.into(),
-    }
 }
 
 async fn locked(tx: &Db, id: Id) -> Result<account::Model> {

@@ -36,7 +36,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     init,
 };
 
-pub const FUNCTIONS: [&str; 28] = [
+pub const FUNCTIONS: [&str; 29] = [
     "keel.export",
     DOCTOR_RUN,
     LOGS_TAIL,
@@ -61,6 +61,7 @@ pub const FUNCTIONS: [&str; 28] = [
     "keel.principal.create",
     "keel.principal.update",
     principals::UPSERT,
+    principals::DELETE,
     "keel.product.list",
     "keel.product.enable",
     "keel.product.disable",
@@ -95,6 +96,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(principals::create())
         .function(principals::update())
         .function(principals::upsert())
+        .function(principals::delete())
         .function(products::list())
         .function(products::enable())
         .function(products::disable())
@@ -175,7 +177,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_kernel_module_registers_its_twenty_eight_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
+    fn the_kernel_module_registers_its_twenty_nine_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
      {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");

@@ -14,10 +14,10 @@ use super::authenticator::stored_principal;
 use super::codes;
 use super::continuation;
 use super::entity::{pair_code, product};
-use super::functions::{EVENT_CREATED, Peer, STATUS_ACTIVE, by_instance, peer_of};
+use super::functions::{EVENT_CREATED, Peer, STATUS_ACTIVE, by_instance, peer_of, scopes_of};
 use super::identity::subscribed;
 use super::remote::{HOOK_PATH, Remote, base_of, checked};
-use crate::auth::api::{SETTING_SHELL_URL, is_peer_token, peer_token, token_hash};
+use crate::auth::api::{SETTING_SHELL_URL, is_peer_token, issuer_level, peer_token, token_hash};
 use crate::webhooks::api::{
     PeerSubscription, Resolver, check_target, is_mask as is_event_mask, private_targets,
     resolver_or_system, subscribe_peer,
@@ -359,6 +359,28 @@ pub(super) fn pair_code() -> FunctionDef {
         })
 }
 
+fn code_refused() -> KeelError {
+    KeelError::validation(ERROR_CODE).field("code")
+}
+
+async fn standing_of(
+    principals: &dyn PrincipalSource,
+    issuer: Id,
+    tx: &Db,
+) -> Result<Option<Level>> {
+    let Some(stored) = issuer_level(principals, issuer, tx).await? else {
+        return Ok(None);
+    };
+    let link = product::Entity::find()
+        .filter(product::Column::PrincipalId.eq(issuer.to_string()))
+        .one(tx)
+        .await?;
+    Ok(Some(match link {
+        Some(link) => scopes_of(&link)?.level.min(Level::Admin),
+        None => stored,
+    }))
+}
+
 pub(super) fn pair() -> FunctionDef {
     function::<PairRequest, PairAnswer>(PAIR)
         .kind(Kind::Action)
@@ -392,12 +414,20 @@ pub(super) fn pair() -> FunctionDef {
                 .await?
                 .pop()
                 .filter(|code| code.expires_at > now)
-                .ok_or_else(|| KeelError::validation(ERROR_CODE).field("code"))?;
+                .ok_or_else(code_refused)?;
+            let issuer: Id = code.created_by.parse().map_err(|_| {
+                KeelError::internal(super::functions::ERROR_STORED).param("id", code.id.as_str())
+            })?;
+            let principals = call.require::<dyn PrincipalSource>()?;
+            let standing = standing_of(principals.as_ref(), issuer, tx).await?;
             let scopes: PeerScope = serde_json::from_value(code.scopes_json).map_err(|error| {
                 KeelError::internal(super::functions::ERROR_STORED)
                     .param("id", code.id.as_str())
                     .source(error)
             })?;
+            if standing.is_none_or(|level| level < scopes.level.max(Level::Admin)) {
+                return Err(code_refused());
+            }
             let url = params
                 .url
                 .as_deref()

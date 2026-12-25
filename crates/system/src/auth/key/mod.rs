@@ -3,6 +3,8 @@ pub mod functions;
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use keel_sdk::system::PrincipalSource;
+use keel_sdk::types::Level;
 use keel_sdk::{Db, Id, KeelError, Result, Secret};
 
 use super::entity::login_key;
@@ -88,6 +90,18 @@ pub fn issued_by(row: &login_key::Model) -> Result<Id> {
     row.issued_by.parse().map_err(|_| {
         KeelError::internal("auth.error.key_issuer").param("issuer", row.issued_by.as_str())
     })
+}
+
+pub async fn issuer_level(
+    principals: &dyn PrincipalSource,
+    issuer: Id,
+    db: &Db,
+) -> Result<Option<Level>> {
+    if issuer == Id::ROOT_ACCOUNT {
+        return Ok(Some(Level::Owner));
+    }
+    let principal = principals.by_id(issuer, db).await?;
+    Ok(principal.map(|principal| principal.level))
 }
 
 #[cfg(test)]

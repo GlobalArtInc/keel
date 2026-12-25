@@ -377,6 +377,10 @@ impl<P> CallExt for Call<P> {
     }
 }
 
+pub fn call_with<P, T>(call: &Call<P>, params: T) -> Call<T> {
+    Call::from_parts(call.state_clone(), params)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditEvent {
@@ -812,6 +816,8 @@ impl fmt::Debug for ExternalHook {
             .finish_non_exhaustive()
     }
 }
+
+pub const PLUGIN_ROLE: &str = "plugin";
 
 #[derive(Debug)]
 pub struct PluginProcess {

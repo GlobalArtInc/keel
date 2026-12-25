@@ -155,6 +155,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .on_suspend(lifecycle::close_sessions)
                 .on_delete(lifecycle::forget),
         )
+        .contribute(PrincipalLifecycle::new().on_delete(lifecycle::forget_principals))
         .guard(ip_rules.clone())
         .guard(rate_limit)
         .function(functions::password_set(passwords.clone()))

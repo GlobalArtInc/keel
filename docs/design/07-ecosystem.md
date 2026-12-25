@@ -175,7 +175,11 @@ The code is `PAIR-XXXX-XXXX`, eight symbols of a 32-symbol alphabet without `I`,
 forty bits from the operating system's generator, stored as the SHA-256 of the trimmed, uppercased
 code and consumed by `DELETE … RETURNING` inside the pairing transaction: a used code is gone, a
 pairing that fails afterwards rolls back and leaves it usable, and an expired code is refused and
-pruned by the daily check. `peerId` is the receiver's instance id, which the initiator checks
+pruned by the daily check. A code goes with the login that issued it, and pairs only while that
+login could issue it itself: one whose issuer no longer exists, or has now a level below `admin` or
+below the level of the code, is refused like an expired one. The level of a link is the one of its
+grant, so its codes end with the link; the socket owner, who has no row, stays the owner.
+`peerId` is the receiver's instance id, which the initiator checks
 against the handshake it read, together with the form of the token. Every grant, the code's and
 the one `peer.create` sends back, checks its masks, keeps its level between `service` and the lower
 of the caller's level and `admin`, and must fit inside the caller's own scope
@@ -472,8 +476,8 @@ administrator; origins of any other shape stay open to resellers.
 A peer link can carry the role `identity`. The identity peer, the billing instance, is the source
 of truth for its accounts and principals. Changes on its side are emitted as standard events
 through the outbox: `keel.account.created`, `suspended`, `resumed` and `deleted`, and
-`keel.principal.created`, `renamed` (a change of the login) and `deleted` (each principal removed
-with its account, before its account's event). An account carries no name, so
+`keel.principal.created`, `renamed` (a change of the login) and `deleted` (a principal removed alone,
+or with its account before its account's event). An account carries no name, so
 `keel.account.renamed` is not emitted and `on_rename` keeps no caller; no function suspends a
 principal, so `keel.principal.suspended` and `resumed` are not emitted either. The subjects are `{
 keel.account, id, accountId: id }` and `{ keel.principal, id, accountId }`, and the data carries no
@@ -500,8 +504,9 @@ The account events reach the initiator only when the receiver's code granted a l
 scope covers those accounts, that is `admin`. On the receiving side the `peers` module applies them
 from its inbox after relaying them onto the bus, and only for events whose module is `keel`:
 `keel.account.suspended`, `resumed` and `deleted` and `keel.principal.renamed`. `created` events
-are not applied, since records arrive on demand through the upserts, and a principal's `deleted`
-follows its account. An event names its record by its id on the identity peer, and the receiver
+are not applied, since records arrive on demand through the upserts, nor is a principal's `deleted`:
+one removed with its account follows the account's event, one deleted alone stays on the receiver
+until it is deleted there. An event names its record by its id on the identity peer, and the receiver
 finds the record whose `external_id` is that id under an origin naming the peer's instance, a
 principal's account's origin naming it as well; no match is skipped, several are skipped with an
 error in the log. The change is applied through the `Caller` as the link's principal raised to

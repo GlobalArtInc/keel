@@ -193,10 +193,21 @@
         "role": "edit",
         "screen": "keel.principal.update",
         "default": true
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "keel.principal.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "login",
+          "input": "count"
+        }
       }
     ],
     "row_actions": [
-      "edit"
+      "edit",
+      "delete"
     ],
     "empty": {
       "title": "keel.principal.empty",

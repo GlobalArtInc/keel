@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use keel_sdk::chrono::Duration;
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::ConnectionTrait;
 use keel_sdk::serde_json;
 use keel_sdk::system::{AuditEvent, AuditSink};
 use keel_system::auth::{
@@ -146,6 +147,35 @@ async fn a_key_issued_for_a1_is_redeemed_once_and_refused_when_spent_expired_or_
         .await;
     assert_eq!(sessions, ["1"]);
     http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_key_opens_no_session_once_its_issuer_is_gone_and_one_of_the_socket_owner_does() {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).id;
+    let params = json!({ "principal": a1, "ttl": 60, "redirect": REDIRECT });
+    let (orphan, _) = issue(&harness, Who::Reseller, params.clone()).await;
+    harness
+        .db()
+        .execute_unprepared(&format!(
+            "UPDATE auth_login_key SET issued_by = '{}'",
+            Id::generate()
+        ))
+        .await
+        .expect("the issuer is gone");
+    let refused = redeem(&http, &orphan, &[]).await;
+    error_of(&refused, 401, "unauthenticated", "auth.error.key");
+    assert_eq!(refused.set_cookie(), None);
+    let sessions = harness
+        .database()
+        .rows("SELECT id_hash FROM auth_session")
+        .await;
+    assert!(sessions.is_empty(), "{sessions:?}");
+
+    let (owned, _) = issue(&harness, Who::Owner, params).await;
+    let opened = redeem(&http, &owned, &[]).await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
     harness.finish().await;
 }
 

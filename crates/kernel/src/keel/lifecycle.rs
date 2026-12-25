@@ -1,8 +1,11 @@
-use keel_sdk::TaskHandle;
+use std::error::Error as StdError;
+
 use keel_sdk::lifecycle::{AccountChange, AccountLifecycle};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{EntityTrait, QuerySelect};
-use keel_sdk::types::AccountState;
+use keel_sdk::sea_orm::{DbErr, EntityTrait, QuerySelect};
+use keel_sdk::system::call_with;
+use keel_sdk::types::{AccountState, ErrorCode};
+use keel_sdk::{TaskHandle, referenced};
 
 use super::accounts::state_name;
 use super::entity::account;
@@ -119,6 +122,42 @@ pub(super) async fn delete_modules<P>(
     }
     task.progress(step, Some(total), Some(PROGRESS_ROW)).await?;
     Ok((done, total))
+}
+
+pub(super) async fn delete_principals<P>(
+    call: &Call<P>,
+    function: &str,
+    leaving: &[Id],
+) -> Result<()> {
+    let mut lifecycles: Vec<PrincipalLifecycle> = dispatcher(call, function)?
+        .registry()
+        .contributions()
+        .of::<PrincipalLifecycle>()
+        .cloned()
+        .collect();
+    lifecycles.reverse();
+    for lifecycle in &lifecycles {
+        if let Some(handler) = lifecycle.handler() {
+            handler(call_with(call, leaving.to_vec())).await?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn rows_remain(
+    error: impl Into<KeelError>,
+    refusal: impl FnOnce() -> KeelError,
+) -> KeelError {
+    let error = error.into();
+    let detail = StdError::source(&error)
+        .filter(|_| error.code() == ErrorCode::Internal)
+        .and_then(|source| source.downcast_ref::<DbErr>())
+        .and_then(referenced)
+        .map(str::to_owned);
+    match detail {
+        Some(detail) => refusal().param("detail", detail),
+        None => error,
+    }
 }
 
 async fn run(

@@ -26,6 +26,7 @@
       "level": "The plugin {id} asks for the level {level}, which a plugin may not hold",
       "manifest": "The manifest of the plugin {id} cannot be used: {reason}",
       "not_started": "The plugin module has not started",
+      "principal_plugin": "{login} is the service login of the plugin {plugin} and cannot be deleted",
       "stopped": "The plugin {plugin} has stopped and is not restarted",
       "too_large": "A frame of the plugin {plugin} is above {limit} bytes",
       "unavailable": "The plugin {plugin} does not answer yet",

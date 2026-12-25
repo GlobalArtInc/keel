@@ -273,10 +273,11 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `LimitDef` | An account limit: key, unit, default, level, whether `unlimited` is allowed | `keel_limit` and `call.check_limit` ([03-access.md](03-access.md)) |
 | `LimitUsage` | What one account uses of a limit: the key of a `LimitDef` of the same module and a source that counts it, `LimitUsage::counting(key, |account, db| ...)`; a module contributes it with the counting query its own enforcement runs, so the two never disagree, and a usage whose limit the module does not declare is refused at registration like a duplicate | the edit form of `hosting-users`, "In use" |
 | `AccountLifecycle` | `on_suspend`, `on_resume`, `on_delete`, `on_rename` handlers | `keel.account.*` ([03-access.md](03-access.md)) |
+| `PrincipalLifecycle` | One `on_delete` handler, called once with the ids of all the logins of a call, ascending and without repeats, inside the transaction that deletes them: it removes the module's rows of the logins or refuses the whole call with an error | `keel.principal.delete` ([03-access.md](03-access.md)) |
 | `StatCollector` | A metric: key, unit (`count`, `bytes`, `seconds` or `percent`), an interval of whole minutes and the collector; `new` samples one installation-wide value, `per_account` a value per account id and `per_subject` a value per named subject of an installation-wide key, such as a service | `stats` |
 | `InstanceInfoSource` | Extra `features` and `serviceKinds` of `GET /api/v1/instance`, which the kernel unions, sorts and serves without knowing what they mean: `peers` contributes the feature `peers`, `svc` the feature `svc` and the name of every kind | the instance endpoint ([07-ecosystem.md](07-ecosystem.md)) |
 
-`LimitDef`, `LimitUsage`, `AccountLifecycle`, `SettingDef`, `ConfigSection`, `StatCollector` and `MailTemplate`
+`LimitDef`, `LimitUsage`, `AccountLifecycle`, `PrincipalLifecycle`, `SettingDef`, `ConfigSection`, `StatCollector` and `MailTemplate`
 are part of what the SDK gives every module: a product module contributes a setting or claims a section of `config.yaml` without
 naming `settings` in `requires`, as the `dns` example at the end of this document does, and the
 resolution of a setting is the public trait `SettingsSource` behind `call.setting::<T>(key)`. The
@@ -327,7 +328,7 @@ What module code sees is `ModuleDef`, `Registrar`, `Context` and `Call<P>` with 
 re-entered as a job, answering its `TaskRef`); `Principal`, `Account` and `Level`; `KeelError` with
 an i18n key, an optional field and a source; `ListQuery`, `Page` and `ListSource`, with `fetch_page`
 for a module source that narrows its own query; `MenuNode`; `Secret`; `Id`; the `Owned` trait with
-`scope_by_account`, `resolve_account`, `LimitDef` and `AccountLifecycle`; `SettingDef`,
+`scope_by_account`, `resolve_account`, `LimitDef`, `AccountLifecycle` and `PrincipalLifecycle`; `SettingDef`,
 `SettingsSource` and `ConfigSection`; `ProductManifest` with `Brand`, `MenuGroup`, `LevelLabels` and
 `Edition`; `Download` and `DownloadOutcome` for the handler of a `download` function and
 `keel_sdk::multipart` with `FileAttrs` for the file fields of an `upload`; `DashboardWidget`, the
@@ -687,7 +688,11 @@ function attribute ([06-host.md](06-host.md)).
   before the sessions, tokens, links and challenges of the principal and before the chain of
   accounts from the root down; this holds for the retirement of a link's credentials and for the
   `on_delete` of an account, which takes the password rows of all its principals, ordered by id,
-  before anything else, after the kernel read the account row `FOR SHARE` for the handler. A principal of an account out of
+  before anything else, after the kernel read the account row `FOR SHARE` for the handler. The
+  `on_delete` of principals takes the password rows of all of them `FOR UPDATE` first as well,
+  ordered by id, and the kernel locks no row of `keel_principal` before it: a sign-in in flight
+  either commits first, and the session it opened is deleted, or finds no password row and is
+  refused. A principal of an account out of
   service, itself or an ancestor `suspended` or `deleting`, signs in by no path and its sessions and
   tokens are refused on every request ([03-access.md](03-access.md)). A principal
   at or above `owner` is never mailed a link and `confirm` refuses one, so a mailbox is never
@@ -718,7 +723,8 @@ function attribute ([06-host.md](06-host.md)).
   the ladder, as a separate session with an `actor`; audit records both sides.
 - One-time login keys: `auth.key.issue { principal | externalId, ttl <= 300, redirect }` returns
   a `kok_` key and the relative `url` `/login?key=…`, redeemed by a same-origin `POST
-  auth.key.redeem` that answers `{ redirect, principal, issuedBy }`; the key dies on first use.
+  auth.key.redeem` that answers `{ redirect, principal, issuedBy }`; the key dies on first use and
+  is refused once the login that issued it is gone, the socket owner excepted.
   `externalId` is accepted only from a caller that arrived through a peer link, and through a link
   the target must be a principal of the peer's origin. `auth.key.handover { ttl, redirect }`, at
   the `user` level, issues the key for the caller itself and answers a call on behalf of a customer

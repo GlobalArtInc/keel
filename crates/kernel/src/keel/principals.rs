@@ -1,15 +1,24 @@
+use std::collections::BTreeSet;
+use std::iter::successors;
+use std::slice;
+
 use chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::{Expr, OnConflict};
 use keel_sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, DbErr, EntityTrait, QueryFilter, QuerySelect, Set, SqlErr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, SqlErr,
 };
 use keel_sdk::serde_json;
+use keel_sdk::system::PLUGIN_ROLE;
 
 use super::accounts::{self, AccountUpsert, RESELLER_KIND, SYSTEM_KIND, Upserted};
 use super::entity::{account, principal};
+use super::lifecycle::{self, rows_remain};
 use super::{Pick, Saved};
 use crate::clock::Clock;
+use crate::dispatcher::idempotency;
+use crate::storage::lock;
 
 pub(super) const LIST: &str = "keel.principal.list";
 pub(super) const READ: &str = "keel.principal.read";
@@ -17,13 +26,19 @@ pub const DEFAULT_ROLE: &str = "owner";
 pub const DEFAULT_LANG: &str = "en";
 pub const EXTERNAL_PATTERN: &str = keel_types::EXTERNAL_PATTERN;
 pub(super) const UPSERT: &str = "keel.principal.upsert";
+pub(super) const DELETE: &str = "keel.principal.delete";
 const CREATED: &str = "keel.principal.created";
 const RENAMED: &str = "keel.principal.renamed";
 const DELETED: &str = "keel.principal.deleted";
 const SUBJECT: &str = "keel.principal";
 const EXTERNAL_TAKEN: &str = "keel.principal.error.external_taken";
+const CHANGED: &str = "keel.principal.error.changed";
+const DELETE_OWN: &str = "keel.principal.error.delete_own";
+const LAST_ADMIN: &str = "keel.principal.error.last_admin";
+const ROWS_REMAIN: &str = "keel.principal.error.rows_remain";
 const EXTERNAL_ID: &str = "externalId";
 const ACCOUNT: &str = "account";
+const ACTIVE: &str = "active";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 pub struct PrincipalCreate {
@@ -62,6 +77,17 @@ pub struct PrincipalUpsert {
     pub role: Option<String>,
     pub lang: Option<String>,
     pub account: AccountUpsert,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct PrincipalBatch {
+    #[schemars(length(min = 1))]
+    ids: Vec<Id>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct PrincipalsDeleted {
+    deleted: u64,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -134,7 +160,16 @@ pub fn list() -> FunctionDef {
                     .screen("keel.principal.update")
                     .default(),
             )
-            .row_actions(["edit"])
+            .action(
+                Action::new("delete", ActionRole::Delete)
+                    .function(DELETE)
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        items: Some("login".to_owned()),
+                        input: Some(ConfirmInput::Count),
+                    }),
+            )
+            .row_actions(["edit", "delete"])
             .empty("keel.principal.empty", Some("create"))
             .invalidate_on(["keel.principal.*"]))
         .default_sort("login", SortDir::Asc)
@@ -203,7 +238,7 @@ fn row(id: Id, principal: NewPrincipal, now: DateTime<Utc>) -> principal::Active
         login: Set(principal.login),
         level: Set(principal.level.as_str().to_owned()),
         role: Set(principal.role),
-        state: Set("active".to_owned()),
+        state: Set(ACTIVE.to_owned()),
         lang: Set(principal.lang),
         external_id: Set(None),
         origin: Set(None),
@@ -234,6 +269,7 @@ pub fn update() -> FunctionDef {
             let params = call.params();
             let id = params.id;
             let current = load(call.tx()?, &id.to_string()).await?;
+            refuse_out_of_reach(&call, slice::from_ref(&current)).await?;
             refuse_above(&call, &current)?;
             let account_id = match params.account {
                 Some(requested) => Some(call.resolve_account(Some(requested)).await?),
@@ -253,6 +289,135 @@ pub fn update() -> FunctionDef {
             .await?;
             Ok(Saved { id })
         })
+}
+
+pub fn delete() -> FunctionDef {
+    function::<PrincipalBatch, PrincipalsDeleted>(DELETE)
+        .kind(Kind::Action)
+        .access(Level::User, "keel.principal.manage")
+        .key("ids")
+        .owned::<principal::Entity>()
+        .handler(|call: Call<PrincipalBatch>| async move { erase(&call).await })
+}
+
+async fn erase(call: &Call<PrincipalBatch>) -> Result<PrincipalsDeleted> {
+    let ids: BTreeSet<Id> = call.params().ids.iter().copied().collect();
+    let ids: Vec<Id> = ids.into_iter().collect();
+    let tx = call.tx()?;
+    hold_administrators(tx).await?;
+    let leaving = principal::Entity::find()
+        .filter(principal::Column::Id.is_in(ids.iter().map(Id::to_string)))
+        .order_by_asc(principal::Column::Id)
+        .all(tx)
+        .await?;
+    if leaving.len() != ids.len() {
+        return Err(unknown());
+    }
+    refuse_out_of_reach(call, &leaving).await?;
+    for row in &leaving {
+        refuse_own(call, row)?;
+        refuse_above(call, row)?;
+    }
+    refuse_last_admin(tx, &leaving).await?;
+    lifecycle::delete_principals(call, DELETE, &ids)
+        .await
+        .map_err(|error| rows_remain(error, || still_referred_to(&leaving)))?;
+    let mut deleted = 0;
+    for row in &leaving {
+        deleted += remove(tx, row).await?;
+        emit_deleted(call, row)?;
+    }
+    Ok(PrincipalsDeleted { deleted })
+}
+
+async fn refuse_out_of_reach<P>(call: &Call<P>, rows: &[principal::Model]) -> Result<()> {
+    let mut accounts = BTreeSet::new();
+    for row in rows {
+        accounts.insert(ids_of(row)?.1);
+    }
+    for account in accounts {
+        if !call.account_scope().includes(call.tx()?, account).await? {
+            return Err(unknown());
+        }
+    }
+    Ok(())
+}
+
+fn still_referred_to(leaving: &[principal::Model]) -> KeelError {
+    let logins: Vec<&str> = leaving.iter().map(|row| row.login.as_str()).collect();
+    KeelError::conflict(ROWS_REMAIN).param("login", logins.join(", "))
+}
+
+fn refuse_own<P>(call: &Call<P>, row: &principal::Model) -> Result<()> {
+    let own = successors(Some(call.principal()), |acting| acting.actor.as_deref())
+        .any(|acting| acting.id.to_string() == row.id);
+    if own {
+        return Err(KeelError::conflict(DELETE_OWN).param("login", row.login.as_str()));
+    }
+    Ok(())
+}
+
+async fn hold_administrators(tx: &Db) -> Result<()> {
+    tx.execute_unprepared(&format!(
+        "SELECT pg_advisory_xact_lock({})",
+        lock::PRINCIPALS
+    ))
+    .await?;
+    Ok(())
+}
+
+fn administers(level: Level, role: &str, account_id: &str) -> bool {
+    level >= Level::Admin && role != PLUGIN_ROLE && account_id == Id::ROOT_ACCOUNT.to_string()
+}
+
+fn active_admin(row: &principal::Model) -> Result<bool> {
+    Ok(row.state == ACTIVE && administers(stored_level(row)?, &row.role, &row.account_id))
+}
+
+async fn refuse_last_admin(tx: &Db, leaving: &[principal::Model]) -> Result<()> {
+    let mut last = None;
+    for row in leaving {
+        if active_admin(row)? {
+            last = Some(row);
+        }
+    }
+    let Some(last) = last else {
+        return Ok(());
+    };
+    let staying = principal::Entity::find()
+        .filter(principal::Column::AccountId.eq(Id::ROOT_ACCOUNT.to_string()))
+        .filter(principal::Column::State.eq(ACTIVE))
+        .filter(principal::Column::Level.is_in([Level::Admin.as_str(), Level::Owner.as_str()]))
+        .filter(principal::Column::Role.ne(PLUGIN_ROLE))
+        .filter(principal::Column::Id.is_not_in(leaving.iter().map(|row| row.id.as_str())))
+        .one(tx)
+        .await?;
+    if staying.is_none() {
+        return Err(KeelError::conflict(LAST_ADMIN).param("login", last.login.as_str()));
+    }
+    Ok(())
+}
+
+async fn remove(tx: &Db, row: &principal::Model) -> Result<u64> {
+    idempotency::forget(tx, ids_of(row)?.0).await?;
+    let removed = principal::Entity::delete_many()
+        .filter(principal::Column::Id.eq(row.id.as_str()))
+        .filter(principal::Column::Level.eq(row.level.as_str()))
+        .filter(principal::Column::Role.eq(row.role.as_str()))
+        .filter(principal::Column::AccountId.eq(row.account_id.as_str()))
+        .exec(tx)
+        .await
+        .map_err(|error| rows_remain(error, || still_referred_to(slice::from_ref(row))))?
+        .rows_affected;
+    if removed == 0 {
+        return Err(changed_meanwhile(tx, &row.id).await?);
+    }
+    Ok(removed)
+}
+
+async fn changed_meanwhile(tx: &Db, id: &str) -> Result<KeelError> {
+    let row = load(tx, id).await?;
+    Ok(KeelError::conflict(CHANGED).param("login", row.login))
 }
 
 pub fn upsert() -> FunctionDef {
@@ -404,6 +569,10 @@ async fn change<P>(call: &Call<P>, current: &principal::Model, change: Change<'_
         check_level(call.principal(), level, &account)?;
     }
     let role = change.role.unwrap_or(&current.role);
+    if active_admin(current)? && !administers(level, role, &account_id) {
+        hold_administrators(tx).await?;
+        refuse_last_admin(tx, slice::from_ref(current)).await?;
+    }
     let rights_changed =
         level != current_level || role != current.role || account_id != current.account_id;
     let mut update = principal::Entity::update_many()
@@ -417,7 +586,10 @@ async fn change<P>(call: &Call<P>, current: &principal::Model, change: Change<'_
             principal::Column::UpdatedAt,
             Expr::value(call.require::<dyn Clock>()?.now()),
         )
-        .filter(principal::Column::Id.eq(current.id.as_str()));
+        .filter(principal::Column::Id.eq(current.id.as_str()))
+        .filter(principal::Column::Level.eq(current.level.as_str()))
+        .filter(principal::Column::Role.eq(current.role.as_str()))
+        .filter(principal::Column::AccountId.eq(current.account_id.as_str()));
     if let Some(login) = change.login {
         update = update.col_expr(principal::Column::Login, Expr::value(login));
     }
@@ -430,7 +602,10 @@ async fn change<P>(call: &Call<P>, current: &principal::Model, change: Change<'_
             Expr::col(principal::Column::AclGen).add(1),
         );
     }
-    update.exec(tx).await.map_err(login_taken)?;
+    let updated = update.exec(tx).await.map_err(login_taken)?;
+    if updated.rows_affected == 0 {
+        return Err(changed_meanwhile(tx, &current.id).await?);
+    }
     if let Some(login) = change.login.filter(|login| *login != current.login) {
         let account = account_id.parse().map_err(|_| account_unknown(current))?;
         call.emit_about(RENAMED, subject(id, account), &Renamed { id, login })?;
@@ -477,11 +652,15 @@ fn account_unknown(row: &principal::Model) -> KeelError {
         .param(ACCOUNT, row.account_id.as_str())
 }
 
-async fn load<C: keel_sdk::sea_orm::ConnectionTrait>(db: &C, id: &str) -> Result<principal::Model> {
+async fn load<C: ConnectionTrait>(db: &C, id: &str) -> Result<principal::Model> {
     principal::Entity::find_by_id(id)
         .one(db)
         .await?
-        .ok_or_else(|| KeelError::not_found("keel.error.not_found"))
+        .ok_or_else(unknown)
+}
+
+fn unknown() -> KeelError {
+    KeelError::not_found("keel.error.not_found")
 }
 
 fn stored_level(row: &principal::Model) -> Result<Level> {

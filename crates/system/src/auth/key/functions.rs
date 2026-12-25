@@ -7,7 +7,7 @@ use super::super::mail::{SETTING_SHELL_URL, shell_base};
 use super::super::retire::{lineage, parsed};
 use super::{
     Issue as Row, MAX_TTL_SECONDS, hash, is_local_path, issue as issue_row, issued_by,
-    principal_id, redeem as redeem_row, url_of,
+    issuer_level, principal_id, redeem as redeem_row, url_of,
 };
 
 pub const PERMISSION_ISSUE: &str = "auth.key.issue";
@@ -252,6 +252,13 @@ pub fn redeem() -> FunctionDef {
                 .await?
                 .ok_or_else(key_refused)?;
             let issued_by = issued_by(&row)?;
+            let principals = call.require::<dyn PrincipalSource>()?;
+            if issuer_level(principals.as_ref(), issued_by, tx)
+                .await?
+                .is_none()
+            {
+                return Err(key_refused());
+            }
             let principal = login_principal(&call, principal_id(&row)?, key_refused).await?;
             let link = parsed(row.link_principal_id.as_deref());
             let principal = open_session(&call, principal, client, now, link).await?;

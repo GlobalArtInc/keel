@@ -1,3 +1,5 @@
+#[cfg(any(feature = "notify", feature = "settings"))]
+mod among;
 #[cfg(feature = "audit")]
 pub mod audit;
 #[cfg(feature = "auth")]

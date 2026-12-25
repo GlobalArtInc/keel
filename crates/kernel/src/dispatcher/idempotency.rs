@@ -185,6 +185,18 @@ pub async fn prune<C: ConnectionTrait>(db: &C, now: DateTime<Utc>) -> Result<u64
     Ok(pruned)
 }
 
+pub async fn forget<C: ConnectionTrait>(db: &C, principal: Id) -> Result<u64, KeelError> {
+    let forgotten = db
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM keel_idempotency WHERE principal_id = $1",
+            [DbValue::from(principal.to_string())],
+        ))
+        .await?
+        .rows_affected();
+    Ok(forgotten)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

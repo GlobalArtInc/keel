@@ -788,9 +788,37 @@ peer was placed by that peer or by an administrator. The `peers` module checks i
 the transaction of both upserts; origins of any other shape stay open to resellers, and a
 composition without `peers` binds nothing.
 
+`keel.principal.delete { ids }` (user, `keel.principal.manage`, owned) deletes logins and leaves
+their accounts, answering `{ deleted }`. Under the transaction lock `keelprin`, which it takes
+first, it reads the rows ordered by id, refuses with `404` a set with a missing row or an account
+outside the caller's reach, the caller's own login and, in a `su` session, the login that entered it
+with `409 keel.principal.error.delete_own`, a level above the caller's with
+`keel.principal.error.level_above_caller`, and a call after which the root account keeps no `active`
+login of the level `admin` or `owner` with `409 keel.principal.error.last_admin`; the login of a
+plugin, which has the role `plugin`, counts for none, whatever its level. Then it runs the
+`on_delete` of every contributed `PrincipalLifecycle` ([05-modules.md](05-modules.md)) once with all
+the ids, in reverse `requires` order inside the call's transaction: a handler removes the module's
+rows of the logins or refuses, as `peers` does for the login of a link and `plugins` for the login
+of a plugin, and one refusal rolls the whole call back. Last go the kernel's idempotency rows and
+the rows themselves, each only while it still holds the level, the role and the account that were
+checked: a login changed meanwhile answers `409 keel.principal.error.changed` with `login`, one gone
+`404`, and one another table still references, by a token minted meanwhile for example, `409
+keel.principal.error.rows_remain` with `login` and `detail`. Tasks, the audit log and the columns
+naming who made a change keep the id as history. No answer about a credential is cached, so sessions
+and tokens of a deleted login are refused on the next request and its event streams close at the
+next keep-alive, as after a revocation.
+
+`keel.principal.update` and `upsert` keep an administrator as well: a change that takes an `active`
+login of the level `admin` or `owner` out of the root account or below `admin`, or gives it the role
+`plugin`, takes `keelprin` before it writes and answers `last_admin` when no other remains, so of
+two calls that remove or demote each other's logins one is refused. `update` checks the caller's
+reach again on the row it read, and a change is written only over the level, the role and the account
+it read: when another call changed them meanwhile it answers `409 keel.principal.error.changed` with
+`login`, and `404` when the login is gone or out of reach.
+
 Changes to accounts and principals are published through the outbox as `keel.account.created`,
 `suspended`, `resumed` and `deleted` and `keel.principal.created`, `renamed` (a change of the
-login) and `deleted` (each principal removed with its account); `keel.setup.admin` and the
+login) and `deleted` (a principal removed alone or with its account); `keel.setup.admin` and the
 principals of peer links emit nothing. A billing peer with the `identity` role is the source of
 truth, and the installations it pairs with apply its suspensions, resumptions, deletions and
 renames in the `peers` module, through the same functions a local change calls

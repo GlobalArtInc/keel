@@ -93,6 +93,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn OutboxSubscriber>()
         .contribute(poll::job(sources))
         .contribute(AccountLifecycle::new().on_delete(lifecycle::forget))
+        .contribute(PrincipalLifecycle::new().on_delete(lifecycle::forget_principals))
         .contribute(
             DashboardWidget::list(PROBLEM_LIST, WIDGET_LIMIT)
                 .filter("open", "true")
