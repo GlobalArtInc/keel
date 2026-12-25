@@ -1058,9 +1058,10 @@ functions cannot see:
 
 - the address belongs to an application of that account. `hosting-web` knows which networks and ports
   are admitted and not who listens there;
-- an address that was given up is not handed to another application while a site still names it. A
-  server block that could not be replaced goes on forwarding to the old address, so the port is free
-  only when the site is `active` with the new one or is deleted.
+- an address that was given up is not handed to another application while a server block may still
+  name it. After `hosting.site.unpublish`, which answers `{ state: "removing" }` before the block is
+  replaced, the port is free when the row of the site is gone, and not before; after
+  `hosting.site.retarget` the old port is free when the site is `active` with the new address.
 
 `origin` ties the site to the application: a call with another `origin` does not find it. One
 application may have several domains, each a site of its own.

@@ -1,13 +1,18 @@
 use std::fs;
+use std::path::Path;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{Datelike, Days};
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
-use keel::types::{ErrorCode, FieldError, Scope, Via};
+use keel::types::{ErrorCode, FieldError, Scope, TaskState, Via};
 use keel_host::api::{HostExecutor, Origin};
-use keel_testkit::{Harness, Reply, Who, tokio};
+use keel_system::tasks::api::Drain;
+use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 
-use crate::support::{Site, composed, create, data, eventually, panel, rows, state_becomes};
+use crate::bridge::with_dns;
+use crate::support::{
+    PATIENCE, Site, composed, create, data, eventually, panel, rows, state_becomes,
+};
 
 const PUBLISH: &str = "hosting.site.publish";
 const RETARGET: &str = "hosting.site.retarget";
@@ -19,11 +24,117 @@ const ALIAS: &str = "www.app.example.net";
 const ORIGIN: &str = "containers:web";
 const TARGET: &str = "http://127.0.0.1:3000";
 const TARGET_REFUSED: &str = "hosting.site.error.target";
+const REMOVING: &str = "hosting.site.error.removing";
+const NOWHERE: &str = "https://127.0.0.1:1/directory";
 
 async fn module(harness: &Harness, func: &str, params: Value) -> Reply {
-    let mut principal = harness.principal(Who::A1).clone();
+    module_for(harness, Who::A1, func, params).await
+}
+
+async fn module_for(harness: &Harness, who: Who, func: &str, params: Value) -> Reply {
+    let mut principal = harness.principal(who).clone();
     principal.via = Via::Internal;
     harness.call_as_principal(&principal, func, params).await
+}
+
+fn with_certificates(site: &Site, builder: Builder) -> Builder {
+    builder.section(
+        "hosting_certificate",
+        json!({
+            "certs_dir": site.path("certs").display().to_string(),
+            "challenges_dir": site.path("acme").display().to_string(),
+        }),
+    )
+}
+
+async fn certified(harness: &Harness, site: &Site, id: &str) -> String {
+    let expiry = harness.clock().now() + Days::new(90);
+    let mut params = rcgen::CertificateParams::new(vec![DOMAIN.to_owned(), ALIAS.to_owned()])
+        .expect("certificate parameters");
+    params.not_after = rcgen::date_time_ymd(
+        expiry.year(),
+        u8::try_from(expiry.month()).expect("a month"),
+        u8::try_from(expiry.day()).expect("a day"),
+    );
+    let key = rcgen::KeyPair::generate().expect("a key");
+    let certificate = params.self_signed(&key).expect("a certificate");
+    data(
+        &harness
+            .call(
+                Who::A1,
+                "hosting.certificate.upload",
+                json!({ "site": id, "certificate": certificate.pem(), "key": key.serialize_pem() }),
+            )
+            .await,
+    );
+    eventually("the server block serves the pair", async || {
+        served(site).contains("listen 443 ssl;")
+    })
+    .await;
+    stands(harness, id, "active").await;
+    rows(harness, "SELECT installed FROM hosting_certificate")
+        .await
+        .remove(0)
+}
+
+fn files(root: &Path) -> usize {
+    fs::read_dir(root).map_or(0, |entries| entries.count())
+}
+
+fn checks(site: &Site) -> usize {
+    site.calls()
+        .iter()
+        .filter(|call| *call == "nginx -t")
+        .count()
+}
+
+async fn count(harness: &Harness, table: &str) -> String {
+    rows(harness, &format!("SELECT count(*)::text FROM {table}"))
+        .await
+        .remove(0)
+}
+
+async fn stuck(harness: &Harness) {
+    eventually("the site stays with the error of its removal", async || {
+        rows(
+            harness,
+            "SELECT state FROM hosting_site WHERE error IS NOT NULL AND target IS NOT NULL",
+        )
+        .await
+            == ["removing"]
+    })
+    .await;
+}
+
+async fn gone(harness: &Harness, site: &Site) {
+    eventually("the site and its server block go", async || {
+        count(harness, "hosting_site").await == "0" && !site.vhost(DOMAIN).exists()
+    })
+    .await;
+}
+
+async fn account_deleted(harness: &Harness) -> TaskState {
+    let queued = harness
+        .call(
+            Who::Reseller,
+            "keel.account.delete",
+            json!({ "id": harness.fixtures().accounts.a1 }),
+        )
+        .await;
+    let task: Id = data(&queued)["task"]["id"]
+        .as_str()
+        .expect("the task id")
+        .parse()
+        .expect("a ulid");
+    let drain = harness
+        .registry()
+        .services()
+        .get::<Drain>()
+        .expect("the tasks module provides the drain");
+    tokio::time::timeout(PATIENCE, drain.wait(task))
+        .await
+        .expect("the job ends in time")
+        .expect("the state is read")
 }
 
 async fn hosted(harness: &Harness, who: Who, name: &str) -> String {
@@ -80,8 +191,8 @@ fn block(site: &Site, tls: &str, acme: &str, port: u16) -> String {
     listen 80;
     listen [::]:80;
 {tls}    server_name {DOMAIN} {ALIAS};
-    root {home}/{DOMAIN};
     disable_symlinks if_not_owner from={home};
+    client_max_body_size 100m;
     set $keel_upgrade "";
     set $keel_connection close;
     if ($http_upgrade ~* "^websocket$") {{
@@ -104,6 +215,17 @@ fn block(site: &Site, tls: &str, acme: &str, port: u16) -> String {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Prefix "";
+        proxy_set_header X-Forwarded-Server "";
+        proxy_set_header X-Forwarded-Ssl "";
+        proxy_set_header X-Forwarded-Scheme "";
+        proxy_set_header X-Client-IP "";
+        proxy_set_header True-Client-IP "";
+        proxy_set_header CF-Connecting-IP "";
+        proxy_set_header X-Original-URL "";
+        proxy_set_header X-Rewrite-URL "";
+        proxy_set_header Proxy "";
         proxy_set_header Forwarded "";
         proxy_set_header Upgrade $keel_upgrade;
         proxy_set_header Connection $keel_connection;
@@ -236,11 +358,8 @@ async fn a_published_site_forwards_follows_its_application_and_keeps_its_address
     );
 
     let withdrawn = module(&harness, UNPUBLISH, json!({ "id": id, "origin": ORIGIN })).await;
-    assert_eq!(data(&withdrawn)["deleted"], json!(1));
-    eventually("the server block goes", async || {
-        !site.vhost(DOMAIN).exists()
-    })
-    .await;
+    assert_eq!(*data(&withdrawn), json!({ "state": "removing" }));
+    gone(&harness, &site).await;
     harness.finish().await;
 }
 
@@ -396,7 +515,7 @@ async fn the_agent_and_the_renderer_refuse_an_address_that_was_never_checked() {
                 "root": site.home("alice").display().to_string(),
                 "socket": null,
                 "suspended": false,
-                "target": { "address": address, "port": port },
+                "target": { "address": address, "port": port, "own_body": false },
                 "acme": null,
                 "tls": null,
                 "custom": [],
@@ -441,43 +560,12 @@ async fn the_agent_and_the_renderer_refuse_an_address_that_was_never_checked() {
 async fn a_published_site_takes_a_certificate_and_own_lines_and_is_refused_while_suspended() {
     let site = Site::new();
     let acme = site.path("acme").display().to_string();
-    let harness = composed(&site)
-        .section(
-            "hosting_certificate",
-            json!({ "certs_dir": site.path("certs").display().to_string(), "challenges_dir": acme }),
-        )
-        .boot()
-        .await;
+    let harness = with_certificates(&site, composed(&site)).boot().await;
     let id = published(&harness).await;
-    let expiry = harness.clock().now() + Days::new(90);
-    let mut params = rcgen::CertificateParams::new(vec![DOMAIN.to_owned(), ALIAS.to_owned()])
-        .expect("certificate parameters");
-    params.not_after = rcgen::date_time_ymd(
-        expiry.year(),
-        u8::try_from(expiry.month()).expect("a month"),
-        u8::try_from(expiry.day()).expect("a day"),
-    );
-    let key = rcgen::KeyPair::generate().expect("a key");
-    let certificate = params.self_signed(&key).expect("a certificate");
-    data(
-        &harness
-            .call(
-                Who::A1,
-                "hosting.certificate.upload",
-                json!({ "site": id, "certificate": certificate.pem(), "key": key.serialize_pem() }),
-            )
-            .await,
-    );
-    eventually("the server block serves the pair", async || {
-        served(&site).contains("listen 443 ssl;")
-    })
-    .await;
-    stands(&harness, &id, "active").await;
-    let stem = rows(&harness, "SELECT installed FROM hosting_certificate").await;
+    let stem = certified(&harness, &site, &id).await;
     let certs = site.path("certs").display().to_string();
     let tls = format!(
-        "    listen 443 ssl;\n    listen [::]:443 ssl;\n    ssl_certificate {certs}/{0}.crt;\n    ssl_certificate_key {certs}/{0}.key;\n",
-        stem[0]
+        "    listen 443 ssl;\n    listen [::]:443 ssl;\n    ssl_certificate {certs}/{stem}.crt;\n    ssl_certificate_key {certs}/{stem}.key;\n"
     );
     assert_eq!(served(&site), block(&site, &tls, &acme, 3000));
 
@@ -501,6 +589,7 @@ async fn a_published_site_takes_a_certificate_and_own_lines_and_is_refused_while
     })
     .await;
     assert!(served(&site).contains("proxy_pass http://127.0.0.1:3000;"));
+    assert!(!served(&site).contains("client_max_body_size 100m;"));
 
     for (verb, refused) in [("suspend", true), ("resume", false)] {
         let changed = harness
@@ -518,6 +607,270 @@ async fn a_published_site_takes_a_certificate_and_own_lines_and_is_refused_while
         let vhost = served(&site);
         assert_eq!(vhost.contains("proxy_pass"), !refused, "{vhost}");
         assert!(vhost.contains("acme-challenge"), "{vhost}");
+        assert!(!vhost.contains("    root "), "{vhost}");
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_withdrawn_site_goes_only_after_its_block_forwards_nowhere_and_takes_all_it_had() {
+    let site = Site::new();
+    let harness = with_certificates(&site, composed(&site))
+        .section(
+            "hosting_backup",
+            json!({ "archives_dir": site.path("backups").display().to_string() }),
+        )
+        .boot()
+        .await;
+    let id = published(&harness).await;
+    certified(&harness, &site, &id).await;
+    let ftp = harness
+        .call(
+            Who::A1,
+            "hosting.ftp.create",
+            json!({ "site": id, "name": "upload", "password": "correct horse battery" }),
+        )
+        .await;
+    data(&ftp);
+    let backup = harness
+        .call(Who::A1, "hosting.backup.create", json!({ "site": id }))
+        .await;
+    data(&backup);
+    eventually("the backup is taken", async || {
+        rows(&harness, "SELECT state FROM hosting_backup").await == ["active"]
+    })
+    .await;
+    let before = served(&site);
+
+    site.break_check("nginx", true);
+    let withdraw = json!({ "id": id, "origin": ORIGIN });
+    for _ in 0..2 {
+        let withdrawn = module(&harness, UNPUBLISH, withdraw.clone()).await;
+        assert_eq!(*data(&withdrawn), json!({ "state": "removing" }));
+        stuck(&harness).await;
+    }
+    assert_eq!(served(&site), before);
+    assert_eq!(files(&site.path("certs")), 2);
+    assert_eq!(count(&harness, "hosting_certificate").await, "1");
+    for (func, params) in [
+        (PUBLISH, application(&harness)),
+        (
+            RETARGET,
+            json!({ "id": id, "origin": ORIGIN, "target": TARGET }),
+        ),
+    ] {
+        let refused = module(&harness, func, params).await;
+        assert_eq!(
+            refused.error().expect("the site is going").key,
+            REMOVING,
+            "{func}"
+        );
+    }
+    let edited = harness
+        .call(Who::A1, EDIT, json!({ "id": id, "aliases": [] }))
+        .await;
+    assert_eq!(edited.error().expect("the site is going").key, REMOVING);
+
+    site.break_check("nginx", false);
+    let again = module(&harness, UNPUBLISH, withdraw).await;
+    assert!(
+        again
+            .error()
+            .is_none_or(|error| error.code == ErrorCode::NotFound),
+        "{:?}",
+        again.error()
+    );
+    gone(&harness, &site).await;
+    for table in ["hosting_certificate", "hosting_ftp_user", "hosting_backup"] {
+        assert_eq!(count(&harness, table).await, "0", "{table}");
+    }
+    eventually(
+        "the files of the certificate and the backup go",
+        async || files(&site.path("certs")) == 0 && files(&site.path("backups")) == 0,
+    )
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_site_deleted_while_the_agent_is_away_goes_after_the_next_start() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let id = published(&harness).await;
+    let before = served(&site);
+    let socket = harness.agent_socket().expect("the socket of the agent");
+    fs::remove_file(&socket).expect("the agent is out of reach");
+    fs::create_dir(&socket).expect("the agent cannot bind its socket again");
+    let deleted = harness
+        .call(Who::A1, "hosting.site.delete", json!({ "ids": [id] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    stuck(&harness).await;
+    assert_eq!(served(&site), before);
+
+    let database = harness.stop().await;
+    let harness = composed(&site).database(database).boot().await;
+    gone(&harness, &site).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_account_is_deleted_only_after_its_sites_forward_nowhere() {
+    let site = Site::new();
+    let harness = with_certificates(&site, composed(&site)).boot().await;
+    let id = published(&harness).await;
+    certified(&harness, &site, &id).await;
+    let before = served(&site);
+
+    site.break_check("nginx", true);
+    assert_eq!(account_deleted(&harness).await, TaskState::Failed);
+    stuck(&harness).await;
+    assert_eq!(served(&site), before);
+    assert_eq!(files(&site.path("certs")), 2);
+
+    site.break_check("nginx", false);
+    assert_eq!(account_deleted(&harness).await, TaskState::Done);
+    gone(&harness, &site).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_site_moved_while_its_block_is_checked_is_not_active_before_it_has_the_new_address() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let id = published(&harness).await;
+    site.hold("nginx");
+    let edited = harness
+        .call(Who::A1, EDIT, json!({ "id": id, "aliases": [] }))
+        .await;
+    data(&edited);
+    eventually("the block of the old address is checked", async || {
+        site.held("nginx")
+    })
+    .await;
+    let seen = checks(&site);
+    let moved = module(
+        &harness,
+        RETARGET,
+        json!({ "id": id, "origin": ORIGIN, "target": "http://127.0.0.1:4000" }),
+    )
+    .await;
+    data(&moved);
+    site.pass_nginx_once();
+    eventually("the next block is checked", async || checks(&site) > seen).await;
+    let state = rows(&harness, "SELECT state FROM hosting_site").await;
+    site.release("nginx");
+    assert_eq!(state, ["pending"]);
+    stands(&harness, &id, "active").await;
+    assert!(served(&site).contains("proxy_pass http://127.0.0.1:4000;"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_repeat_makes_what_is_asked_for_the_first_time_and_redraws_a_site_in_error() {
+    let site = Site::new();
+    let harness = with_certificates(&site, with_dns(&site)).boot().await;
+    data(
+        &harness
+            .call(
+                Who::Admin,
+                "settings.set",
+                json!({ "key": "hosting.certificate.directory", "value": NOWHERE }),
+            )
+            .await,
+    );
+    let id = published(&harness).await;
+    for table in ["dns_zone", "hosting_certificate"] {
+        assert_eq!(count(&harness, table).await, "0", "{table}");
+    }
+    let asked = with(
+        with(application(&harness), "dnsZone", json!(true)),
+        "letsEncrypt",
+        json!(true),
+    );
+    for _ in 0..2 {
+        let again = module(&harness, PUBLISH, asked.clone()).await;
+        assert_eq!(data(&again)["id"], json!(id));
+    }
+    assert_eq!(rows(&harness, "SELECT name FROM dns_zone").await, [DOMAIN]);
+    assert_eq!(
+        rows(&harness, "SELECT site_id FROM hosting_certificate").await,
+        [id.clone()]
+    );
+    let first = with(
+        with(asked, "domain", json!("two.example")),
+        "aliases",
+        json!([]),
+    );
+    let second = module(&harness, PUBLISH, first).await;
+    let second = data(&second)["id"].as_str().expect("an id").to_owned();
+    assert_eq!(
+        rows(
+            &harness,
+            &format!(
+                "SELECT z.name FROM dns_zone z, hosting_certificate c WHERE z.name = 'two.example' AND c.site_id = '{second}'"
+            )
+        )
+        .await,
+        ["two.example"]
+    );
+    stands(&harness, &second, "active").await;
+    stands(&harness, &id, "active").await;
+    eventually("both orders end without an answer", async || {
+        rows(&harness, "SELECT DISTINCT state FROM hosting_certificate").await == ["error"]
+    })
+    .await;
+
+    site.break_check("nginx", true);
+    let edited = harness
+        .call(Who::A1, EDIT, json!({ "id": id, "aliases": [ALIAS] }))
+        .await;
+    data(&edited);
+    stands(&harness, &id, "error").await;
+    site.break_check("nginx", false);
+    let redrawn = module(&harness, PUBLISH, application(&harness)).await;
+    assert_eq!(data(&redrawn)["state"], json!("pending"));
+    stands(&harness, &id, "active").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_suspended_site_is_moved_without_forwarding_until_it_is_resumed() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let id = published(&harness).await;
+    let account = json!({ "id": harness.fixtures().accounts.a1 });
+    let switch = async |verb: &str| {
+        let reply = harness
+            .call(
+                Who::Reseller,
+                &format!("keel.account.{verb}"),
+                account.clone(),
+            )
+            .await;
+        data(&reply);
+    };
+    switch("suspend").await;
+    eventually("the suspended site is refused", async || {
+        served(&site).contains("return 403;")
+    })
+    .await;
+    stands(&harness, &id, "active").await;
+    let moved = module_for(
+        &harness,
+        Who::Reseller,
+        RETARGET,
+        json!({ "id": id, "origin": ORIGIN, "target": "http://127.0.0.1:4000" }),
+    )
+    .await;
+    data(&moved);
+    stands(&harness, &id, "active").await;
+    assert!(served(&site).contains("return 403;"));
+    assert!(!served(&site).contains("proxy_pass"));
+    switch("resume").await;
+    eventually("the site forwards to the new address", async || {
+        served(&site).contains("proxy_pass http://127.0.0.1:4000;")
+    })
+    .await;
     harness.finish().await;
 }

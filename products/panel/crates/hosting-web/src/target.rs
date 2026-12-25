@@ -34,8 +34,8 @@ impl Target {
             })
     }
 
-    pub(crate) fn vars(self) -> Value {
-        json!({ "address": self.address.to_string(), "port": self.port })
+    pub(crate) fn vars(self, own_body: bool) -> Value {
+        json!({ "address": self.address.to_string(), "port": self.port, "own_body": own_body })
     }
 
     fn admitted(self) -> bool {
@@ -166,7 +166,7 @@ mod tests {
             let text = address_of(address, &port.to_string());
             let target = Target::parse(&text).unwrap_or_else(|_| panic!("{text}"));
             assert_eq!(target.to_string(), text);
-            let block = served(target.vars()).unwrap_or_else(|kind| panic!("{text}: {kind}"));
+            let block = served(target.vars(false)).unwrap_or_else(|kind| panic!("{text}: {kind}"));
             assert!(
                 block.contains(&format!("        proxy_pass {text};\n")),
                 "{block}"

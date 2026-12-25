@@ -20,7 +20,7 @@ mod widget;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
-use keel::sdk::system::AccountSource;
+use keel::sdk::system::{AccountSource, Caller};
 use keel_host::api::HostExecutor;
 use keel_hosting_users::api::{HostingHomes, HostingUsers};
 
@@ -39,7 +39,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "hosting_site",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["host", "hosting", "notify", "stats"],
+    requires: &["host", "hosting", "cron", "notify", "stats"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -49,10 +49,12 @@ fn init(r: &mut Registrar) -> Result<()> {
     let renderer = Arc::new(Renderer::new(Arc::clone(&turn)));
     let started = Arc::clone(&renderer);
     let catching_up = Arc::clone(&renderer);
+    let emptying = Arc::clone(&renderer);
     r.require::<dyn HostExecutor>()
         .require::<dyn HostingUsers>()
         .require::<dyn HostingHomes>()
         .require::<dyn AccountSource>()
+        .require::<dyn Caller>()
         .require::<dyn api::DnsProvider>()
         .provide::<dyn api::Sites>(renderer)
         .function(functions::list())
@@ -105,7 +107,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(widget::shortcut())
         .contribute(svc::kind(Arc::clone(&turn)))
         .contribute(problems::source(Arc::clone(&turn)))
-        .contribute(lifecycle::contribution(turn))
+        .contribute(lifecycle::contribution(turn, emptying))
         .contribute(
             ConfigTemplate::new(
                 SERVER_TEMPLATE,

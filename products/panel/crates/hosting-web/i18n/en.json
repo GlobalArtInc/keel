@@ -78,6 +78,7 @@
         "page": "The first page of the site could not be rendered",
         "php": "{php} is not a PHP version",
         "publisher": "The account has no hosting user or has several of them; name the one the site belongs to",
+        "removing": "The site {name} is being deleted; wait until it is gone",
         "root": "{root} cannot be the document root: it has to be a directory inside the home directory, and no name in it may start with a dot",
         "root_deep": "The document root is {levels} directories deep; at most {max} are allowed",
         "site_id": "The site id {site} is not an id",
@@ -120,7 +121,8 @@
       "state": {
         "active": "Active",
         "error": "Error",
-        "pending": "Pending"
+        "pending": "Pending",
+        "removing": "Being deleted"
       },
       "target": "Address of the application",
       "user": "Hosting user",

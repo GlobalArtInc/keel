@@ -2,6 +2,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::Duration;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::serde_json;
+use keel_hosting_web::api::Sites;
 use keel_system::cron::api::CronJob;
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
@@ -24,8 +25,11 @@ struct Expiring {
 
 pub(crate) async fn forget_sites(call: Call<Value>, store: Arc<Store>) -> Result<()> {
     let ids: Vec<Id> = serde_json::from_value(call.params()["ids"].clone())?;
-    let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
-    let gone = drop_rows(call.tx()?, certificate::Column::SiteId.is_in(ids)).await?;
+    let mut ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    let tx = call.tx()?;
+    let forwarding = call.require::<dyn Sites>()?.forwarding(tx, &ids).await?;
+    ids.retain(|id| !forwarding.contains(id));
+    let gone = drop_rows(tx, certificate::Column::SiteId.is_in(ids)).await?;
     drop_after_commit(&call, &store, gone)
 }
 
@@ -34,6 +38,9 @@ pub(crate) fn lifecycle(store: Arc<Store>) -> AccountLifecycle {
         let store = Arc::clone(&store);
         async move {
             let account = call.params().to_string();
+            call.require::<dyn Sites>()?
+                .stop_forwarding(origin(call.principal(), call.request_id()), &account)
+                .await?;
             let gone = drop_rows(
                 call.tx()?,
                 certificate::Column::AccountId.eq(account.as_str()),

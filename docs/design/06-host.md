@@ -779,13 +779,26 @@ port is known to neither side when an operator has chosen another than 1500; the
 alone there, so a forwarded request gets no answer from it.
 
 The application learns the client from `X-Real-IP` and `X-Forwarded-For`, which are replaced by the
-address of the connection and never appended to, from `X-Forwarded-Proto` and `X-Forwarded-Host`;
-`Forwarded` is removed, since the client could write a false address there. `Upgrade` is passed on
-only for `websocket`, decided by two variables of the server block: any other protocol, `h2c` above
-all, would open a tunnel in which nginx no longer replaces these headers. The answer may take 300
-seconds. The challenge location and the `403` of a suspended site work as for any other site, and a
-suspended one names no address at all. A template an operator placed under `/etc/keel/templates`
-before serves the folder of such a site until it is brought up to date.
+address of the connection and never appended to, from `X-Forwarded-Proto`, `X-Forwarded-Host` and
+`X-Forwarded-Port`. Headers in which the client could write a false address, name or path are
+removed: `Forwarded`, `X-Forwarded-Prefix`, `X-Forwarded-Server`, `X-Forwarded-Ssl`,
+`X-Forwarded-Scheme`, `X-Client-IP`, `True-Client-IP`, `CF-Connecting-IP`, `X-Original-URL`,
+`X-Rewrite-URL` and `Proxy`. `Upgrade` is passed on only for `websocket`, decided by two variables
+of the server block: any other protocol, `h2c` above all, would open a tunnel in which nginx no
+longer replaces these headers. The answer may take 300 seconds. The body of a request may be 100 MB,
+unless the own lines of the site set `client_max_body_size` outside a `location`. The block has no
+`root`: the only files it serves are the answers to the challenges, whose location names their
+directory itself. The challenge location and the `403` of a suspended site work as for any other
+site, and a suspended one names no address at all. One that is being deleted answers `503` and names
+no address either.
+
+The template takes `target` and `removing` as variables that may be absent, so an agent of this
+release renders the sites of a panel of the previous one while the two are updated in turn. The way
+back is not covered: after a rollback to the previous release forwarding does not work, since that
+release knows nothing of the address, and the site serves its folder. The address stays in the row,
+so the start of a release that knows it opens the site to its application again; a site deleted in
+between has to be published anew. A template an operator placed under `/etc/keel/templates` before
+serves the folder of such a site until it is brought up to date.
 
 ## Configuration templates
 

@@ -1,4 +1,4 @@
-{%- if target -%}
+{%- if target is defined and target -%}
 {%- if target.address is not string -%}{{ target|refused_address }}{%- endif -%}
 {%- if target.port is not integer or target.port < 1024 or target.port > 65535 or target.port in [1500, 1501, 1502, 2375, 2376, 3306, 5432] -%}{{ target|refused_port }}{%- endif -%}
 {%- if ":" in target.address -%}
@@ -24,9 +24,14 @@ server {
     ssl_certificate_key {{ tls.key }};
 {%- endif %}
     server_name {{ domain }}{% for alias in aliases %} {{ alias }}{% endfor %};
+{%- if root %}
     root {{ root }};
+{%- endif %}
     disable_symlinks if_not_owner from={{ home }};
-{%- if target %}
+{%- if target is defined and target %}
+{%- if not target.own_body %}
+    client_max_body_size 100m;
+{%- endif %}
     set $keel_upgrade "";
     set $keel_connection close;
     if ($http_upgrade ~* "^websocket$") {
@@ -45,12 +50,17 @@ server {
         alias {{ acme }}/keel-panel-$1;
     }
 {%- endif %}
-{%- if suspended %}
+{%- if removing is defined and removing %}
+
+    location / {
+        return 503;
+    }
+{%- elif suspended %}
 
     location / {
         return 403;
     }
-{%- elif target %}
+{%- elif target is defined and target %}
 
     location / {
         proxy_pass http://{% if ":" in target.address %}[{{ target.address }}]{% else %}{{ target.address }}{% endif %}:{{ target.port }};
@@ -61,6 +71,17 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Prefix "";
+        proxy_set_header X-Forwarded-Server "";
+        proxy_set_header X-Forwarded-Ssl "";
+        proxy_set_header X-Forwarded-Scheme "";
+        proxy_set_header X-Client-IP "";
+        proxy_set_header True-Client-IP "";
+        proxy_set_header CF-Connecting-IP "";
+        proxy_set_header X-Original-URL "";
+        proxy_set_header X-Rewrite-URL "";
+        proxy_set_header Proxy "";
         proxy_set_header Forwarded "";
         proxy_set_header Upgrade $keel_upgrade;
         proxy_set_header Connection $keel_connection;

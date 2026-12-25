@@ -1526,17 +1526,37 @@ permission and the account of the principal passed are checked on top.
 
 | Function | What it does |
 |----------|--------------|
-| `hosting.site.publish` | makes the site for `account`, `domain`, `aliases`, `target` and `origin`, with `dnsZone` and `letsEncrypt` as in the wizard; `user` names the hosting user and may be left out where the account has exactly one. A repeat with the same `origin`, domain, aliases and address answers the site that is there, at the limit too; the domain with anything else is refused as taken |
+| `hosting.site.publish` | makes the site for `account`, `domain`, `aliases`, `target` and `origin`, with `dnsZone` and `letsEncrypt` as in the wizard; `user` names the hosting user and may be left out where the account has exactly one. A repeat with the same `origin`, domain, aliases and address answers the site that is there, at the limit too: one in `error` is rendered again, and a zone or a certificate asked for the first time is made then, once, as the columns `zone_asked` and `certificate_asked` remember; the domain with anything else is refused as taken |
 | `hosting.site.retarget` | moves the site `id` of `origin` to another address |
-| `hosting.site.unpublish` | deletes the site `id` of `origin` through `hosting.site.delete`, so its certificate, its FTP accounts and its backups go with it |
+| `hosting.site.unpublish` | deletes the site `id` of `origin` through `hosting.site.delete`, so its certificate, its FTP accounts and its backups go with it, and answers `{ state: "removing" }`; a repeat is allowed until the site is gone and tries again |
 
 The last two answer `not_found` for a site without `target` or of another `origin`, so an ordinary
-site never becomes a forwarding one. The edit form shows the address of such a site read-only, without
-the root and PHP, and the function refuses another address and a PHP version. A person may delete the
-site. Which addresses are admitted is a rule of [06-host.md](06-host.md), and it is checked again at
-every render, so an address that came into the table past the panel puts the site into `error` and
-leaves its server block as it was. A backup of the site holds its files and not its address, and a
-restore leaves the address the site has now: the port of an older one may serve another customer.
+site never becomes a forwarding one. The edit form shows the address of such a site read-only,
+without the root and PHP, and the function refuses another address and a PHP version. A person may
+delete the site.
+
+A site that forwards is deleted in two steps, whether by `hosting.site.unpublish`, by
+`hosting.site.delete` or with its account, since a server block left behind would go on sending the
+domain of one customer to a port that another one has by then. The first step commits the state
+`removing` and renders the block without an address, with `503` for every request. Only when the
+agent has accepted that block is `target` cleared, and the second step, a `hosting.site.delete` of
+the installation itself, removes the row, the certificate and the block; a block that stays after
+that forwards nowhere. While the agent does not answer or refuses the block, the row stays in
+`removing` with the error, and its certificate stays too; the module tries again by itself, after 30
+seconds and then more rarely, up to once an hour, and at every start. Its FTP accounts and backups
+go with the first step. A site in `removing` keeps its domain and its place in the limit, and
+refuses an edit, own lines, another address and a repeat of `publish` with
+`hosting.site.error.removing`. The deletion of an account does the first step before the
+certificates go and fails, to be repeated, when a block was refused.
+
+A render records its outcome only for the address it was made with, compared in the same `UPDATE`; a
+row that has another one by then, or is being removed, is rendered again. A site is therefore never
+`active` with an address its block does not have.
+
+Which addresses are admitted is a rule of [06-host.md](06-host.md), and it is checked again at every
+render, so an address that came into the table past the panel puts the site into `error` and leaves
+its server block as it was. A backup of the site holds its files and not its address, and a restore
+leaves the address the site has now: the port of an older one may serve another customer.
 
 **Database servers.** Every database and database user of `hosting-db` belongs to a row of
 `hosting_database_server` by `server_id`. The migration that brought the table inserts the row

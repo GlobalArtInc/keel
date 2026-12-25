@@ -1,7 +1,9 @@
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::sea_query::{Condition, Expr, IntoCondition};
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Set,
-    Statement,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
+    QuerySelect, Set, Statement,
 };
 use keel::sdk::serde_json;
 use keel::sdk::system::AccountSource;
@@ -26,10 +28,11 @@ const PHP: &str = "hosting.site.php";
 const EXISTS: &str = "hosting.site.error.exists";
 pub(crate) const USER: &str = "hosting.site.error.user";
 const USER_PENDING: &str = "hosting.site.error.user_pending";
-const SITE_ID: &str = "hosting.site.error.site_id";
+pub(crate) const SITE_ID: &str = "hosting.site.error.site_id";
 const FOREIGN_ZONE: &str = "hosting.site.error.foreign_zone";
 const TARGET_FIXED: &str = "hosting.site.error.target_fixed";
 const TARGET_PHP: &str = "hosting.site.error.target_php";
+const REMOVING: &str = "hosting.site.error.removing";
 const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
 const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const VERSIONS: [&str; 3] = ["8.2", "8.3", "8.4"];
@@ -97,7 +100,7 @@ struct Batch {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-pub(crate) struct Deleted {
+struct Deleted {
     deleted: u64,
 }
 
@@ -128,8 +131,14 @@ pub(crate) fn list() -> FunctionDef {
                         (site::STATE_PENDING, Tone::Neutral),
                         (site::STATE_ACTIVE, Tone::Success),
                         (site::STATE_ERROR, Tone::Danger),
+                        (site::STATE_REMOVING, Tone::Neutral),
                     ])
-                    .filter_options([site::STATE_PENDING, site::STATE_ACTIVE, site::STATE_ERROR]),
+                    .filter_options([
+                        site::STATE_PENDING,
+                        site::STATE_ACTIVE,
+                        site::STATE_ERROR,
+                        site::STATE_REMOVING,
+                    ]),
             )
             .column(Column::new("suspended", ColumnType::Boolean))
             .column(Column::new("php", ColumnType::Text))
@@ -278,6 +287,7 @@ pub(crate) async fn place<P: Send + Sync>(
     let suspended = lifecycle::off(tx, accounts.as_ref(), tx, account).await?;
     let now = call.require::<dyn Clock>()?.now();
     let id = Id::generate();
+    let zone = new.dns_zone && zones(call)?;
     let row = site::ActiveModel {
         id: Set(id.to_string()),
         account_id: Set(account.to_string()),
@@ -289,6 +299,8 @@ pub(crate) async fn place<P: Send + Sync>(
         php_applied: Set(None),
         target: Set(new.target),
         origin: Set(new.origin),
+        zone_asked: Set(zone),
+        certificate_asked: Set(new.lets_encrypt),
         suspended: Set(suspended),
         server_config: Set(String::new()),
         pool_config: Set(String::new()),
@@ -300,29 +312,45 @@ pub(crate) async fn place<P: Send + Sync>(
     }
     .insert(tx)
     .await?;
+    ask(call, &id, account, &new.domain, zone, new.lets_encrypt).await?;
+    apply_after_commit(call, turn, vec![row.id.clone()], Files::Prepare)?;
+    Ok(row)
+}
+
+pub(crate) fn zones<P>(call: &Call<P>) -> Result<bool> {
+    Ok(call.require::<dyn Components>()?.shown("dns"))
+}
+
+pub(crate) async fn ask<P: Send + Sync>(
+    call: &Call<P>,
+    id: &Id,
+    account: Id,
+    domain: &str,
+    zone: bool,
+    certificate: bool,
+) -> Result<()> {
     let invoke = |func: &str, params: Value| call.invoke(func, params);
-    if new.dns_zone && call.require::<dyn Components>()?.shown("dns") {
+    if zone {
         let dns = call.require::<dyn DnsProvider>()?;
         let after = |hook: Deferred| call.after_commit(hook);
         dns.add_zone(
             &invoke,
             &after,
-            &id,
+            id,
             &SiteZone {
-                name: new.domain,
+                name: domain.to_owned(),
                 account,
                 own_account: account == call.principal().account_id,
             },
         )
         .await?;
     }
-    if new.lets_encrypt {
+    if certificate {
         call.require::<dyn SiteCertificates>()?
-            .request(&invoke, &id)
+            .request(&invoke, id)
             .await?;
     }
-    apply_after_commit(call, turn, vec![row.id.clone()], Files::Prepare)?;
-    Ok(row)
+    Ok(())
 }
 
 pub(crate) fn edit(turn: Turn) -> FunctionDef {
@@ -346,7 +374,7 @@ pub(crate) fn edit(turn: Turn) -> FunctionDef {
             async move {
                 let params = call.params();
                 let tx = call.tx()?;
-                let current = load(tx, &params.id).await?;
+                let current = claim(tx, &params.id).await?;
                 refuse_target(&current, params)?;
                 let aliases = names::aliases(&current.domain, &params.aliases)?;
                 let root = names::chosen_root(
@@ -436,9 +464,15 @@ pub(crate) fn delete(turn: Turn) -> FunctionDef {
             let turn = Arc::clone(&turn);
             async move {
                 let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
-                let gone = drop_rows(call.tx()?, site::Column::Id.is_in(ids)).await?;
-                let deleted = u64::try_from(gone.len()).unwrap_or(u64::MAX);
+                let tx = call.tx()?;
+                let now = call.require::<dyn Clock>()?.now();
+                let leaving = leave(tx, now, site::Column::Id.is_in(ids.clone())).await?;
+                let gone = drop_rows(tx, site::Column::Id.is_in(ids)).await?;
+                let deleted = u64::try_from(gone.len() + leaving.len()).unwrap_or(u64::MAX);
                 remove_after_commit(&call, &turn, gone)?;
+                if !leaving.is_empty() {
+                    apply_after_commit(&call, &turn, leaving, Files::Keep)?;
+                }
                 Ok(Deleted { deleted })
             }
         })
@@ -462,11 +496,29 @@ pub(crate) fn php() -> FunctionDef {
         })
 }
 
+pub(crate) async fn leave<C: ConnectionTrait>(
+    db: &C,
+    now: DateTime<Utc>,
+    filter: impl IntoCondition,
+) -> Result<Vec<String>> {
+    let rows = site::Entity::update_many()
+        .col_expr(site::Column::State, Expr::value(site::STATE_REMOVING))
+        .col_expr(site::Column::Error, Expr::value(None::<String>))
+        .col_expr(site::Column::UpdatedAt, Expr::value(now))
+        .filter(filter.into_condition())
+        .filter(site::Column::Target.is_not_null())
+        .exec_with_returning(db)
+        .await?;
+    Ok(rows.into_iter().map(|row| row.id).collect())
+}
+
 pub(crate) async fn drop_rows<C: ConnectionTrait>(
     db: &C,
-    filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,
+    filter: impl IntoCondition,
 ) -> Result<Vec<Gone>> {
-    let condition = filter.into_condition();
+    let condition = Condition::all()
+        .add(filter.into_condition())
+        .add(site::Column::Target.is_null());
     let rows = site::Entity::find()
         .filter(condition.clone())
         .all(db)
@@ -557,6 +609,23 @@ pub(crate) async fn held<C: ConnectionTrait>(
         .map(|row| row.try_get("", "n"))
         .transpose()
         .map_err(KeelError::from)
+}
+
+pub(crate) async fn claim<C: ConnectionTrait>(db: &C, id: &Id) -> Result<site::Model> {
+    let row = site::Entity::find_by_id(id.to_string())
+        .lock_exclusive()
+        .one(db)
+        .await?
+        .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
+    staying(row)
+}
+
+pub(crate) fn staying(row: site::Model) -> Result<site::Model> {
+    if row.is_removing() {
+        Err(KeelError::conflict(REMOVING).param("name", row.domain))
+    } else {
+        Ok(row)
+    }
 }
 
 pub(crate) async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<site::Model> {

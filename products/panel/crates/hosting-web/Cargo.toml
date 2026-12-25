@@ -13,7 +13,7 @@ repository.workspace = true
 keel = { workspace = true }
 keel-host = { workspace = true }
 keel-hosting-users = { workspace = true }
-keel-system = { workspace = true, features = ["notify"] }
+keel-system = { workspace = true, features = ["cron", "notify"] }
 minijinja = { workspace = true }
 tracing = { workspace = true }
 
