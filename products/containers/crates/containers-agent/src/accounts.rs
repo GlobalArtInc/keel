@@ -164,6 +164,7 @@ mod tests {
         let lent: Vec<Span> = accounts.lent_to("containers").collect();
         assert_eq!(lent, [span(200_000); 2]);
         assert!(accounts.claim(span(400_000)).is_none());
-        assert_eq!(accounts.claim(span(250_000)).unwrap().span, span(200_000));
+        let inside = Span::counted(250_000, 1).unwrap();
+        assert_eq!(accounts.claim(inside).unwrap().span, span(200_000));
     }
 }
