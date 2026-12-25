@@ -12,10 +12,11 @@ name = "keel"
 path = "src/main.rs"
 
 [features]
-default = ["demo", "demo-host", "dns", "panel"]
+default = ["demo", "demo-host", "dns", "kube", "panel"]
 demo = ["dep:keel-demo"]
 demo-host = ["demo", "keel-demo/host"]
 dns = ["dep:keel-dns"]
+kube = ["dep:keel-kube"]
 panel = ["dep:keel-panel"]
 plugins = ["keel-system/plugins"]
 
@@ -23,6 +24,7 @@ plugins = ["keel-system/plugins"]
 keel = { workspace = true }
 keel-demo = { workspace = true, optional = true }
 keel-dns = { workspace = true, optional = true }
+keel-kube = { workspace = true, optional = true }
 keel-panel = { workspace = true, optional = true }
 keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "webhooks", "update", "backup", "peers", "svc", "stats"] }
 

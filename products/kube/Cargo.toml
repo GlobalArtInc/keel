@@ -11,3 +11,8 @@ repository.workspace = true
 
 [dependencies]
 keel = { workspace = true }
+keel-kube-clusters = { workspace = true }
+keel-kube-releases = { workspace = true }
+
+[dev-dependencies]
+keel-testkit = { workspace = true }
