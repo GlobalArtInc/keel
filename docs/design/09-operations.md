@@ -316,8 +316,9 @@ M0 acceptance criterion.
 
 A product that drives daemons of its own is prepared by the installer between the policy and the
 units: for `panel` the step `prepare_products` answers the mailer question of postfix, installs
-`nginx`, `php-fpm`, `mariadb-server`, `mariadb-client`, `postfix`, `dovecot-core`,
-`dovecot-imapd`, `dovecot-lmtpd`, `vsftpd` and `libpam-pwdfile` in one `apt-get install`,
+`nginx`, `php-fpm` with the modules `curl`, `gd`, `intl`, `mbstring`, `mysql`, `xml` and `zip`,
+`mariadb-server`, `mariadb-client`, `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd`,
+`vsftpd` and `libpam-pwdfile` in one `apt-get install`,
 creates the roots of the policy's `panel` section (`/var/www` and `/var/lib/keel-panel-acme`
 root's with `0755`, `/var/lib/keel-panel-dumps` and `/var/lib/keel-panel-backups` root's with
 `0711`, `/etc/ssl/keel` root's with `0700`, `/var/lib/keel-panel-transfer` keel's with `0700`, the

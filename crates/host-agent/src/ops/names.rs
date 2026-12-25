@@ -178,7 +178,7 @@ mod tests {
         }
     }
 
-    const PACKAGE_ACCOUNTS: [(&str, &[&str]); 18] = [
+    const PACKAGE_ACCOUNTS: [(&str, &[&str]); 25] = [
         ("curl", &[]),
         ("ca-certificates", &[]),
         ("openssl", &[]),
@@ -189,6 +189,13 @@ mod tests {
             "php-fpm",
             &["www-data", "systemd-network", "systemd-journal"],
         ),
+        ("php-curl", &[]),
+        ("php-gd", &[]),
+        ("php-intl", &[]),
+        ("php-mbstring", &[]),
+        ("php-mysql", &[]),
+        ("php-xml", &[]),
+        ("php-zip", &[]),
         ("mariadb-server", &["mysql"]),
         ("mariadb-client", &[]),
         ("postfix", &["postfix", "postdrop"]),
