@@ -2,7 +2,7 @@ use std::process::Command;
 
 use serde_json::json;
 
-use super::server::{Ca, Cluster, PATIENT, Reply, TOKEN, client, name, shop, token};
+use super::server::{Ca, Cluster, Reply, TOKEN, client, name, patient, shop, token};
 use crate::address::Server;
 use crate::client::Client;
 use crate::credential::{Credential, SecretText};
@@ -18,7 +18,7 @@ fn version() -> Reply {
 async fn only_a_certificate_of_the_given_authority_for_the_given_name_is_accepted() {
     let good = Cluster::start(|_| version());
     assert_eq!(good.client().version().await.unwrap().text, "1.33.6");
-    let stranger = client(&good.address, &Ca::new(), token(), PATIENT);
+    let stranger = client(&good.address, &Ca::new(), token(), patient());
     let expired = |params: &mut rcgen::CertificateParams| {
         params.not_before = rcgen::date_time_ymd(2020, 1, 1);
         params.not_after = rcgen::date_time_ymd(2021, 1, 1);
@@ -160,7 +160,9 @@ async fn a_client_certificate_replaces_the_token() {
 
     let server = Server::parse(&cluster.address).unwrap();
     let authority = Authority::from_pem(&cluster.ca.pem()).unwrap();
+    let both = format!("{}{}", pair.cert, pair.key);
     for (cert, key, fault) in [
+        (&both, &pair.key, CertificateFault::ClientCertificate),
         (&pair.cert, &other.key, CertificateFault::ClientKey),
         (&pair.cert, &pair.cert, CertificateFault::ClientKey),
         (&pair.key, &pair.key, CertificateFault::ClientCertificate),

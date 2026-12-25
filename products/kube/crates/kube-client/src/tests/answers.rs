@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::server::{Cluster, HASTY, Reply, TOKEN, client, name, shop, token};
+use super::server::{Cluster, Reply, TOKEN, client, hasty_to_connect, name, patient, shop, token};
 use crate::address::Scope;
 use crate::client::Client;
 use crate::error::{Error, Outcome};
@@ -19,13 +19,13 @@ async fn a_change_that_was_not_sent_differs_from_one_whose_answer_was_lost() {
     let address = format!("https://{}", closed.local_addr().unwrap());
     drop(closed);
     let cluster = Cluster::start(|_| Reply::Raw(Vec::new()));
-    let refused = restart(client(&address, &cluster.ca, token(), HASTY)).await;
+    let refused = restart(client(&address, &cluster.ca, token(), patient())).await;
     assert!(matches!(refused, Error::Unreachable { sent: false, .. }));
     assert_eq!(refused.outcome(), Outcome::NotSent);
 
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("https://{}", silent.local_addr().unwrap());
-    let unanswered = restart(client(&address, &cluster.ca, token(), HASTY)).await;
+    let unanswered = restart(client(&address, &cluster.ca, token(), hasty_to_connect())).await;
     assert_eq!(unanswered.outcome(), Outcome::NotSent, "{unanswered:?}");
 
     let dropped = restart(cluster.client()).await;
@@ -37,6 +37,59 @@ async fn a_change_that_was_not_sent_differs_from_one_whose_answer_was_lost() {
     let late = restart(slow.hasty_client()).await;
     assert_eq!(late, Error::Timeout { sent: true });
     assert_eq!(late.outcome(), Outcome::Lost);
+}
+
+#[tokio::test]
+async fn a_change_that_stops_before_its_request_was_never_sent() {
+    let version = |number: &str| {
+        json!({
+            "metadata": {
+                "name": "checkout-a", "annotations": { "deployment.kubernetes.io/revision": number },
+                "ownerReferences": [{ "uid": "u-1", "controller": true }],
+            },
+            "spec": { "template": {} },
+        })
+    };
+    let found = json!({
+        "metadata": { "name": "checkout", "uid": "u-1" },
+        "spec": { "selector": { "matchLabels": { "app": "checkout" } } },
+    });
+    let answers = move |workload: u16, versions: u16| {
+        let (found, kept) = (found.clone(), json!({ "items": [version("1")] }));
+        Cluster::start(move |seen| match seen.method.as_str() {
+            "GET" if seen.target.contains("replicasets") => Reply::Json(versions, kept.clone()),
+            "GET" => Reply::Json(workload, found.clone()),
+            _ => Reply::Json(500, json!({})),
+        })
+    };
+    for (workload, versions, number, expected) in [
+        (403, 200, 1, Outcome::NotSent),
+        (500, 200, 1, Outcome::NotSent),
+        (200, 500, 1, Outcome::NotSent),
+        (200, 200, 2, Outcome::NotSent),
+        (200, 200, 1, Outcome::Lost),
+    ] {
+        let cluster = answers(workload, versions);
+        let (kind, checkout) = (Kind::Deployment, name("checkout"));
+        let client = cluster.client();
+        let rolled = client.rollback(kind, &shop(), &checkout, number).await;
+        let error = rolled.unwrap_err();
+        assert_eq!(error.outcome(), expected, "{error:?}");
+        assert_eq!(error.to_string(), error.cause().to_string());
+        let sent = cluster.seen().iter().any(|seen| seen.method == "PATCH");
+        assert_eq!(sent, expected == Outcome::Lost);
+    }
+    let cluster = Cluster::start(|_| Reply::Json(200, json!({})));
+    let (client, backup) = (cluster.client(), name("backup"));
+    for refused in [
+        client.restart(Kind::CronJob, &shop(), &backup).await,
+        client.scale(Kind::DaemonSet, &shop(), &backup, 2).await,
+        client.delete_pod(&shop(), &backup, "").await,
+        client.rollback(Kind::Job, &shop(), &backup, 1).await,
+    ] {
+        assert_eq!(refused.unwrap_err().outcome(), Outcome::NotSent);
+    }
+    assert!(cluster.seen().is_empty());
 }
 
 #[tokio::test]
@@ -135,7 +188,25 @@ async fn a_list_that_expires_midway_starts_again_once() {
 }
 
 #[tokio::test]
+async fn a_list_that_starts_again_is_counted_again() {
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let long = ["a"; 15];
+    let cluster =
+        Cluster::start(
+            move |_| match calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 | 2 => page(&long, "more"),
+                1 => Reply::Json(410, json!({})),
+                _ => page(&["b"], ""),
+            },
+        );
+    assert_eq!(cluster.client().namespaces().await.unwrap().len(), 16);
+}
+
+#[tokio::test]
 async fn a_list_without_an_end_stops_at_the_limit() {
+    let hollow = Cluster::start(|_| page(&[], "more"));
+    assert_eq!(hollow.client().namespaces().await, Err(Error::TooLarge));
+    assert_eq!(hollow.seen().len(), 8);
     let endless = Cluster::start(|_| page(&["a", "b", "c"], "more"));
     assert_eq!(endless.client().namespaces().await, Err(Error::TooLarge));
     assert_eq!(endless.seen().len(), 7);

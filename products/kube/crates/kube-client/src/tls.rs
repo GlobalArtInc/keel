@@ -62,6 +62,9 @@ pub struct Authority(String);
 
 impl Authority {
     pub fn from_pem(text: &str) -> Result<Self, CertificateFault> {
+        if holds_key(text) {
+            return Err(CertificateFault::Authority);
+        }
         let authority = Self(text.trim().to_owned());
         authority.roots()?;
         Ok(authority)
@@ -72,9 +75,6 @@ impl Authority {
     }
 
     fn roots(&self) -> Result<RootCertStore, CertificateFault> {
-        if self.0.contains(PRIVATE) {
-            return Err(CertificateFault::Authority);
-        }
         let mut roots = RootCertStore::empty();
         for certificate in certificates(&self.0).ok_or(CertificateFault::Authority)? {
             roots
@@ -150,7 +150,14 @@ pub(crate) fn identity(
     Ok(Arc::new(SingleCertAndKey::from(certified)))
 }
 
+pub(crate) fn holds_key(pem: &str) -> bool {
+    pem.contains(PRIVATE)
+}
+
 fn certificates(pem: &str) -> Option<Vec<CertificateDer<'static>>> {
+    if holds_key(pem) {
+        return None;
+    }
     let found = CertificateDer::pem_slice_iter(pem.as_bytes())
         .collect::<Result<Vec<_>, _>>()
         .ok()?;

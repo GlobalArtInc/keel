@@ -94,6 +94,7 @@ rules:
   - applications
   verbs:
   - get
+  - list
 ---
 kind: ClusterRoleBinding
 apiVersion: rbac.authorization.k8s.io/v1

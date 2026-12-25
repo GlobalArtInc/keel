@@ -90,7 +90,7 @@ impl Client {
     }
 }
 
-fn served<T>(answer: Result<Vec<T>, Error>) -> Result<Option<Vec<T>>, Error> {
+pub(crate) fn served<T>(answer: Result<Vec<T>, Error>) -> Result<Option<Vec<T>>, Error> {
     match answer {
         Ok(found) => Ok(Some(found)),
         Err(

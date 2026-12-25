@@ -8,9 +8,9 @@ use crate::client::{Call, Client, FIELD_MANAGER, STRATEGIC_PATCH};
 use crate::error::Error;
 use crate::model::{Kind, Meta, Template};
 
-const REPLICA_SETS: Resource = Resource::new("apps", "v1", "replicasets");
+pub(crate) const REPLICA_SETS: Resource = Resource::new("apps", "v1", "replicasets");
 const CONTROLLER_REVISIONS: Resource = Resource::new("apps", "v1", "controllerrevisions");
-const NUMBER: &str = "deployment.kubernetes.io/revision";
+pub(crate) const NUMBER: &str = "deployment.kubernetes.io/revision";
 const TEMPLATE_HASH: &str = "pod-template-hash";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,14 +66,17 @@ impl Client {
         name: &Name,
         number: i64,
     ) -> Result<(), Error> {
-        let (uid, versions) = self.versions(kind, namespace, name).await?;
-        let mut template = versions
+        let (uid, versions) = self
+            .versions(kind, namespace, name)
+            .await
+            .map_err(Error::unsent)?;
+        let kept = versions
             .into_iter()
             .find(|version| version.revision.number == number)
             .ok_or_else(|| Error::NotFound {
                 text: format!("the workload keeps no version {number}"),
-            })?
-            .template;
+            });
+        let mut template = kept.map_err(Error::unsent)?.template;
         template.insert("$patch".to_owned(), json!("replace"));
         let patch = json!({ "metadata": { "uid": uid }, "spec": { "template": template } });
         let path = Path::of(kind.resource(), Some(namespace))

@@ -5,11 +5,13 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::address::{Name, Resource};
+use crate::history::NUMBER;
 use crate::ownership::{self, Owner};
 use crate::quantity;
 use crate::status::Facts;
 
 const ROLE_LABEL: &str = "node-role.kubernetes.io/";
+const TEMPLATE_GENERATION: &str = "deprecated.daemonset.template.generation";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
@@ -92,11 +94,12 @@ pub struct Workload {
     pub wanted: i32,
     pub ready: i32,
     pub images: Vec<String>,
-    pub owner: Option<Owner>,
     pub image_updater: bool,
     pub created_at: Option<DateTime<Utc>>,
     pub changed_at: Option<DateTime<Utc>>,
     pub(crate) selector: Option<String>,
+    pub(crate) marked: Option<Owner>,
+    pub(crate) revision: Option<String>,
     pub(crate) facts: Facts,
 }
 
@@ -109,7 +112,9 @@ pub struct Pod {
     pub node: Option<String>,
     pub ready: bool,
     pub closing: bool,
-    pub no_room: bool,
+    pub current: bool,
+    pub unready_since: Option<DateTime<Utc>>,
+    pub no_room_since: Option<DateTime<Utc>>,
     pub restarts: i32,
     pub created_at: Option<DateTime<Utc>>,
     pub containers: Vec<Container>,
@@ -129,7 +134,7 @@ pub struct Container {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContainerState {
-    Waiting { reason: String },
+    Waiting { reason: String, text: String },
     Running { since: Option<DateTime<Utc>> },
     Ended(Ended),
 }
@@ -229,6 +234,11 @@ impl Meta {
 }
 
 #[derive(Deserialize)]
+pub(crate) struct Entry {
+    pub metadata: Meta,
+}
+
+#[derive(Deserialize)]
 pub(crate) struct Named {
     pub metadata: Meta,
     pub status: Option<Phase>,
@@ -249,10 +259,12 @@ impl From<Named> for NamespaceEntry {
 }
 
 #[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Condition {
     pub r#type: String,
     pub status: String,
     pub reason: Option<String>,
+    last_transition_time: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]
@@ -396,6 +408,8 @@ pub(crate) struct Status {
     pub replicas: Option<i64>,
     pub ready_replicas: Option<i64>,
     pub updated_replicas: Option<i64>,
+    pub current_revision: Option<String>,
+    pub update_revision: Option<String>,
     pub desired_number_scheduled: Option<i64>,
     pub number_ready: Option<i64>,
     pub updated_number_scheduled: Option<i64>,
@@ -429,7 +443,13 @@ impl RawWorkload {
             wanted: facts.wanted,
             ready: facts.ready,
             images: template.unwrap_or_default(),
-            owner: ownership::of(&labels, &annotations),
+            marked: ownership::marked(&labels, &annotations),
+            revision: match kind {
+                Kind::Deployment => annotations.get(NUMBER).cloned(),
+                Kind::StatefulSet => status.update_revision,
+                Kind::DaemonSet => annotations.get(TEMPLATE_GENERATION).cloned(),
+                Kind::Job | Kind::CronJob => None,
+            },
             image_updater: ownership::image_updater(&annotations),
             created_at: self.metadata.creation_timestamp,
             changed_at: self.metadata.changed_at(),
@@ -490,7 +510,7 @@ fn is_word(text: &str) -> bool {
 
 #[derive(Deserialize)]
 pub(crate) struct RawPod {
-    metadata: Meta,
+    pub metadata: Meta,
     spec: Option<PodSpec>,
     status: Option<PodStatus>,
 }
@@ -532,6 +552,7 @@ struct RawState {
 #[derive(Deserialize)]
 struct RawWaiting {
     reason: Option<String>,
+    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -562,7 +583,7 @@ impl From<RawEnded> for Ended {
 }
 
 impl ContainerStatus {
-    fn read(self, init: bool) -> Container {
+    fn read(self, init: bool, say: impl Fn(&str) -> String) -> Container {
         let state = self.state.unwrap_or_default();
         Container {
             name: self.name,
@@ -576,11 +597,15 @@ impl ContainerStatus {
                 (None, Some(running), _) => ContainerState::Running {
                     since: running.started_at,
                 },
-                (None, None, waiting) => ContainerState::Waiting {
-                    reason: waiting
-                        .and_then(|waiting| waiting.reason)
-                        .unwrap_or_default(),
-                },
+                (None, None, waiting) => {
+                    let (reason, message) = waiting
+                        .map(|waiting| (waiting.reason, waiting.message))
+                        .unwrap_or_default();
+                    ContainerState::Waiting {
+                        reason: reason.unwrap_or_default(),
+                        text: say(&message.unwrap_or_default()),
+                    }
+                }
             },
             last_end: self
                 .last_state
@@ -590,40 +615,50 @@ impl ContainerStatus {
     }
 }
 
-impl From<RawPod> for Pod {
-    fn from(raw: RawPod) -> Self {
-        let status = raw.status.unwrap_or_default();
+impl RawPod {
+    pub(crate) fn read(self, current: bool, say: impl Fn(&str) -> String) -> Pod {
+        let status = self.status.unwrap_or_default();
+        let since = |kind: &str, reason: Option<&str>| {
+            let condition = status.conditions.iter().flatten().find(|condition| {
+                condition.r#type == kind
+                    && condition.status == "False"
+                    && (reason.is_none() || condition.reason.as_deref() == reason)
+            })?;
+            condition
+                .last_transition_time
+                .or(self.metadata.creation_timestamp)
+        };
+        let unready_since = since("Ready", None);
+        let no_room_since = since("PodScheduled", Some("Unschedulable"));
         let mut containers: Vec<Container> = status
             .init_container_statuses
             .unwrap_or_default()
             .into_iter()
-            .map(|container| container.read(true))
+            .map(|container| container.read(true, &say))
             .collect();
         containers.extend(
             status
                 .container_statuses
                 .unwrap_or_default()
                 .into_iter()
-                .map(|container| container.read(false)),
+                .map(|container| container.read(false, &say)),
         );
-        Self {
+        Pod {
             ready: holds(status.conditions.as_deref(), "Ready"),
-            no_room: status.conditions.iter().flatten().any(|condition| {
-                condition.r#type == "PodScheduled"
-                    && condition.status == "False"
-                    && condition.reason.as_deref() == Some("Unschedulable")
-            }),
-            closing: raw.metadata.deletion_timestamp.is_some(),
+            closing: self.metadata.deletion_timestamp.is_some(),
+            current,
+            unready_since,
+            no_room_since,
             restarts: containers.iter().fold(0, |sum: i32, container| {
                 sum.saturating_add(container.restarts)
             }),
             phase: status.phase.unwrap_or_default(),
-            node: raw.spec.and_then(|spec| spec.node_name),
-            created_at: raw.metadata.creation_timestamp,
+            node: self.spec.and_then(|spec| spec.node_name),
+            created_at: self.metadata.creation_timestamp,
             containers,
-            namespace: raw.metadata.namespace,
-            name: raw.metadata.name,
-            uid: raw.metadata.uid,
+            namespace: self.metadata.namespace,
+            name: self.metadata.name,
+            uid: self.metadata.uid,
         }
     }
 }

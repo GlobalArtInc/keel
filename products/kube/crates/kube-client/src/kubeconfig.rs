@@ -3,7 +3,7 @@ use std::fmt;
 use crate::address::Server;
 use crate::credential::{Bearer, Credential, SecretText};
 use crate::document::{self, Fault, Fields, Node, decoded};
-use crate::tls::{Authority, identity};
+use crate::tls::{Authority, holds_key, identity};
 
 const CONTEXT_CAP: usize = 100;
 const NAME_CAP: usize = 253;
@@ -291,7 +291,10 @@ fn credential(user: &Fields) -> Result<Credential, Reason> {
         }
         (None, Some(cert), Some(key)) => {
             let pem = |node: &Node| node.text().and_then(decoded);
-            let cert = pem(cert).ok_or(Reason::ClientCertificate)?.to_string();
+            let cert = pem(cert)
+                .filter(|cert| !holds_key(cert))
+                .ok_or(Reason::ClientCertificate)?
+                .to_string();
             let key = SecretText::from(pem(key).ok_or(Reason::ClientCertificate)?);
             identity(&cert, &key).map_err(|_| Reason::ClientCertificate)?;
             Ok(Credential::ClientCertificate { cert, key })

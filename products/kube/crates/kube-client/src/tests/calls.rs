@@ -12,6 +12,7 @@ use crate::model::Kind;
 use crate::objects::{Object, owners};
 use crate::ownership::{Owner, Tool};
 use crate::source::Source;
+use crate::status::{Trouble, trouble};
 
 fn path(seen: &Seen) -> &str {
     seen.target.split('?').next().unwrap()
@@ -108,7 +109,14 @@ async fn missing_metrics_are_none_and_forbidden_ones_an_error() {
 
 #[tokio::test]
 async fn pods_are_found_by_the_selector_and_never_by_guessing() {
-    let cluster = Cluster::start(|seen| match path(seen) {
+    let message = format!("secret \"db\" not found\n{TOKEN}");
+    let state =
+        json!({ "waiting": { "reason": "CreateContainerConfigError", "message": message } });
+    let found = json!([{
+        "metadata": { "name": "found" },
+        "status": { "containerStatuses": [{ "name": "checkout", "state": state }] },
+    }]);
+    let cluster = Cluster::start(move |seen| match path(seen) {
         "/apis/apps/v1/namespaces/shop/deployments/checkout" => Reply::Json(200, deployment()),
         "/apis/apps/v1/namespaces/shop/deployments/blank" => Reply::Json(
             200,
@@ -122,12 +130,25 @@ async fn pods_are_found_by_the_selector_and_never_by_guessing() {
             { "metadata": { "name": "backup-1", "ownerReferences": [{ "uid": "c-1", "controller": true }] } },
             { "metadata": { "name": "other-1", "ownerReferences": [{ "uid": "c-2", "controller": true }] } },
         ])),
-        "/api/v1/namespaces/shop/pods" => list(&json!([{ "metadata": { "name": "found" } }])),
+        "/api/v1/namespaces/shop/pods" => list(&found),
+        "/apis/apps/v1/namespaces/shop/replicasets" => Reply::Json(
+            200,
+            json!({ "kind": "PartialObjectMetadataList", "items": [] }),
+        ),
         _ => missing(),
     });
     let client = cluster.client();
     let pods = async |kind, workload| client.pods(kind, &shop(), &name(workload)).await;
-    assert_eq!(pods(Kind::Deployment, "checkout").await.unwrap().len(), 1);
+    let checkout = pods(Kind::Deployment, "checkout").await.unwrap();
+    assert_eq!(checkout.len(), 1);
+    match trouble(&checkout[0], chrono::Utc::now()) {
+        Some(Trouble::ContainerConfig { container, text }) => {
+            assert_eq!(container, "checkout");
+            assert!(text.starts_with("secret \"db\" not found "), "{text}");
+            assert!(!text.contains(&TOKEN[..8]), "{text}");
+        }
+        other => panic!("the broken container was not named: {other:?}"),
+    }
     assert_eq!(pods(Kind::CronJob, "backup").await.unwrap().len(), 1);
     assert!(matches!(
         pods(Kind::Deployment, "blank").await,
@@ -146,6 +167,65 @@ async fn pods_are_found_by_the_selector_and_never_by_guessing() {
             "labelSelector=job-name+in+%28backup-1%29&limit=500",
         ]
     );
+}
+
+#[tokio::test]
+async fn a_pod_tells_whether_it_is_of_the_newest_version() {
+    let selector = json!({ "matchLabels": { "app": "checkout" } });
+    let workload = move |mark: Value, revision: &str| {
+        json!({
+            "metadata": { "name": "checkout", "uid": "u-1", "annotations": mark },
+            "spec": { "selector": selector }, "status": { "updateRevision": revision },
+        })
+    };
+    let set = |uid: &str, owner: &str, number: &str| {
+        json!({ "metadata": {
+            "name": uid, "uid": uid, "annotations": { "deployment.kubernetes.io/revision": number },
+            "ownerReferences": [{ "uid": owner, "controller": true }],
+        } })
+    };
+    let sets = json!([
+        set("r-1", "u-1", "1"),
+        set("r-9", "u-9", "2"),
+        set("r-2", "u-1", "2")
+    ]);
+    let sets = json!({ "kind": "PartialObjectMetadataList", "items": sets });
+    let pod = |name: &str, set: &str, revision: &str, generation: &str| {
+        json!({ "metadata": {
+            "name": name, "ownerReferences": [{ "uid": set, "controller": true }],
+            "labels": { "controller-revision-hash": revision, "pod-template-generation": generation },
+        } })
+    };
+    let pods = json!([
+        pod("new", "r-2", "checkout-2", "7"),
+        pod("old", "r-1", "checkout-1", "6")
+    ]);
+    let hidden = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hide = hidden.clone();
+    let cluster = Cluster::start(move |seen| match path(seen).rsplit('/').nth(1) {
+        Some("deployments") => {
+            let mark = json!({ "deployment.kubernetes.io/revision": "2" });
+            Reply::Json(200, workload(mark, ""))
+        }
+        Some("statefulsets") => Reply::Json(200, workload(json!({}), "checkout-2")),
+        Some("daemonsets") => {
+            let mark = json!({ "deprecated.daemonset.template.generation": "7" });
+            Reply::Json(200, workload(mark, ""))
+        }
+        _ if path(seen).ends_with("/pods") => list(&pods),
+        _ if hidden.load(std::sync::atomic::Ordering::SeqCst) => Reply::Json(403, json!({})),
+        _ => Reply::Json(200, sets.clone()),
+    });
+    let client = cluster.client();
+    let current = async |kind| {
+        let pods = client.pods(kind, &shop(), &name("checkout")).await.unwrap();
+        pods.iter().map(|pod| pod.current).collect::<Vec<_>>()
+    };
+    for kind in [Kind::Deployment, Kind::StatefulSet, Kind::DaemonSet] {
+        assert_eq!(current(kind).await, [true, false], "{kind:?}");
+    }
+    hide.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(current(Kind::Deployment).await, [false, false]);
 }
 
 #[tokio::test]
@@ -315,9 +395,10 @@ async fn a_rollback_sends_only_the_pod_template_of_an_own_version() {
             (1, false, "shop/checkout:3.8.0")
         ]
     );
+    let strange = client.rollback(kind, &shop(), &checkout, 3).await;
     assert!(matches!(
-        client.rollback(kind, &shop(), &checkout, 3).await,
-        Err(Error::NotFound { .. })
+        strange.unwrap_err().cause(),
+        Error::NotFound { .. }
     ));
     client.rollback(kind, &shop(), &checkout, 1).await.unwrap();
     let sent = cluster.seen().pop().unwrap();
@@ -429,6 +510,24 @@ async fn a_log_arrives_by_line_and_ends_with_silence_or_a_refusal() {
         cluster.seen()[0].target,
         "/api/v1/namespaces/shop/pods/quiet/log?container=checkout&follow=true&tailLines=50"
     );
+}
+
+#[tokio::test]
+async fn the_applications_of_argo_cd_are_read_or_absent() {
+    let cluster = Cluster::start(|seen| match path(seen) {
+        "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications" => {
+            list(&json!([{ "metadata": { "name": "web", "namespace": "argocd" } }]))
+        }
+        "/apis/argoproj.io/v1alpha1/applications" => Reply::Json(403, json!({})),
+        _ => missing(),
+    });
+    let client = cluster.client();
+    let argocd = Namespace::parse("argocd").unwrap();
+    let found = client.applications(&Scope::Named([argocd].into())).await;
+    assert_eq!(found.unwrap().unwrap()[0].name, "web");
+    assert_eq!(client.applications(&Scope::All).await, Ok(None));
+    let elsewhere = client.applications(&Scope::Named([shop()].into())).await;
+    assert_eq!(elsewhere, Ok(None));
 }
 
 #[tokio::test]

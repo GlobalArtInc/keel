@@ -21,6 +21,7 @@ const RIGHTS: [&str; 4] = [
 const RBAC: &str = "rbac.authorization.k8s.io/v1";
 const RBAC_GROUP: &str = "rbac.authorization.k8s.io";
 const VIEW_ROLE: &str = "keel-view";
+const CLUSTER_ROLE: &str = "keel-cluster";
 const WORK_ROLE: &str = "keel-work";
 const FULL_ROLE: &str = "cluster-admin";
 const LOOK: &[&str] = &["get", "list"];
@@ -48,7 +49,7 @@ const VIEW_RULES: [Rule; 9] = [
         &["gitrepositories", "helmrepositories", "ocirepositories"],
         GET,
     ),
-    ("argoproj.io", &["applications"], GET),
+    ("argoproj.io", &["applications"], LOOK),
 ];
 const WORK_RULES: [Rule; 4] = [
     (
@@ -63,6 +64,10 @@ const WORK_RULES: [Rule; 4] = [
     ),
     ("batch", &["cronjobs", "jobs"], &["create", "update"]),
     ("", &["pods"], &["delete"]),
+];
+const CLUSTER_RULES: [Rule; 2] = [
+    ("", &["namespaces", "nodes"], LOOK),
+    ("metrics.k8s.io", &["nodes"], LOOK),
 ];
 const SECRET_RULES: [Rule; 1] = [("", &["secrets"], LOOK)];
 const SPECIAL: [&str; 9] = ["y", "n", "yes", "no", "on", "off", "true", "false", "null"];
@@ -106,10 +111,12 @@ pub fn manifest(level: Level, scope: &Scope, secrets: bool) -> String {
     match scope {
         Scope::All => documents.push(binding(role, None)),
         Scope::Named(namespaces) => {
-            if level != Level::View {
-                documents.push(cluster_role(VIEW_ROLE, &[&VIEW_RULES]));
-                documents.push(binding(VIEW_ROLE, None));
-            }
+            let (everywhere, rules): (_, &[Rule]) = match level {
+                Level::View => (CLUSTER_ROLE, &CLUSTER_RULES),
+                Level::Work | Level::Full => (VIEW_ROLE, &VIEW_RULES),
+            };
+            documents.push(cluster_role(everywhere, &[rules]));
+            documents.push(binding(everywhere, None));
             for namespace in namespaces {
                 documents.push(binding(role, Some(namespace.as_str())));
             }
@@ -354,6 +361,10 @@ mod tests {
     fn the_manifests_are_the_agreed_ones() {
         insta::assert_snapshot!("view", manifest(Level::View, &Scope::All, false));
         insta::assert_snapshot!(
+            "view_in_one_namespace",
+            manifest(Level::View, &named(&["shop"]), false)
+        );
+        insta::assert_snapshot!(
             "work_in_two_namespaces",
             manifest(Level::Work, &named(&["shop", "data"]), false)
         );
@@ -383,9 +394,9 @@ mod tests {
             (
                 Level::View,
                 named(&["shop"]),
-                vec![(Some("shop"), VIEW_ROLE)],
+                vec![(None, CLUSTER_ROLE), (Some("shop"), VIEW_ROLE)],
             ),
-            (Level::View, named(&[]), vec![]),
+            (Level::View, named(&[]), vec![(None, CLUSTER_ROLE)]),
             (Level::Work, Scope::All, vec![(None, WORK_ROLE)]),
             (
                 Level::Work,
@@ -434,7 +445,7 @@ mod tests {
         let documents = documents(&manifest);
         let namespaces: Vec<_> = bindings(&documents)
             .into_iter()
-            .map(|(namespace, _)| namespace.unwrap())
+            .filter_map(|(namespace, _)| namespace)
             .collect();
         assert_eq!(namespaces, ["123", "1e3", "no", "null"]);
         assert!(manifest.contains("namespace: \"no\"\n"));

@@ -11,7 +11,7 @@ use crate::address::{Name, Namespace, Path, Resource, Scope};
 use crate::client::Client;
 use crate::credential::SecretBytes;
 use crate::error::Error;
-use crate::model::Meta;
+use crate::model::{Entry, Meta};
 
 const SECRETS: Resource = Resource::new("", "v1", "secrets");
 const HELM_OWNER: &str = "helm";
@@ -47,11 +47,6 @@ pub struct ReleaseEntry {
     pub status: String,
     pub secret: String,
     pub created_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Deserialize)]
-struct Entry {
-    metadata: Meta,
 }
 
 #[derive(Deserialize)]

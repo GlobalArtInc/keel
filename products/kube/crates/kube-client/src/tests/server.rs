@@ -19,8 +19,9 @@ use crate::tls::Authority;
 
 pub(super) const TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LWtleQ.signature_of-the.key";
 
-pub(super) const PATIENT: Duration = Duration::from_secs(10);
-pub(super) const HASTY: Duration = Duration::from_secs(1);
+const PATIENT: Duration = Duration::from_secs(20);
+const HASTY: Duration = Duration::from_secs(2);
+const HOLD: Duration = Duration::from_secs(60);
 
 pub(super) struct Ca(CertifiedIssuer<'static, KeyPair>);
 
@@ -145,26 +146,42 @@ impl Cluster {
     }
 
     pub(super) fn client_with(&self, credential: Credential) -> Client {
-        client(&self.address, &self.ca, credential, PATIENT)
+        client(&self.address, &self.ca, credential, patient())
     }
 
     pub(super) fn hasty_client(&self) -> Client {
-        client(&self.address, &self.ca, token(), HASTY)
+        let limits = Limits {
+            answer: HASTY,
+            follow_silence: HASTY,
+            ..patient()
+        };
+        client(&self.address, &self.ca, token(), limits)
     }
 }
 
-pub(super) fn client(address: &str, ca: &Ca, credential: Credential, patience: Duration) -> Client {
-    let limits = Limits {
-        connect: patience,
-        answer: patience,
-        silence: patience,
-        follow_silence: patience,
+pub(super) fn patient() -> Limits {
+    Limits {
+        connect: PATIENT,
+        answer: PATIENT,
+        silence: PATIENT,
+        follow_silence: PATIENT,
         body: 64 << 10,
         values: 10_000,
         list_bytes: 256 << 10,
         list_items: 20,
+        list_pages: 8,
         ..Limits::default()
-    };
+    }
+}
+
+pub(super) fn hasty_to_connect() -> Limits {
+    Limits {
+        connect: HASTY,
+        ..patient()
+    }
+}
+
+pub(super) fn client(address: &str, ca: &Ca, credential: Credential, limits: Limits) -> Client {
     let authority = Authority::from_pem(&ca.pem()).unwrap();
     Client::limited(
         Server::parse(address).unwrap(),
@@ -188,9 +205,7 @@ pub(super) fn name(text: &str) -> Name {
 }
 
 fn serve(socket: TcpStream, config: Arc<ServerConfig>, log: &Mutex<Vec<Seen>>, handler: &Handler) {
-    socket
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .unwrap();
+    socket.set_read_timeout(Some(HOLD)).unwrap();
     let mut stream = StreamOwned::new(ServerConnection::new(config).unwrap(), socket);
     let Some(request) = request(&mut stream) else {
         return;

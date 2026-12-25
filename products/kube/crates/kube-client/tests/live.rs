@@ -2,7 +2,7 @@ use std::env;
 use std::time::Duration;
 
 use futures::StreamExt;
-use keel_kube_client::ownership::Tool;
+use keel_kube_client::ownership::{self, Tool};
 use keel_kube_client::status::{self, Status};
 use keel_kube_client::{
     Access, Authority, Client, Credential, Error, FIELD_MANAGER, Kind, LogQuery, Name, Namespace,
@@ -63,7 +63,7 @@ async fn settled(client: &Client) {
             .workload(Kind::Deployment, &namespace("shop"), &workload())
             .await
             .unwrap();
-        if status::of(&found) == Status::Ready {
+        if status::of(&found, &[], chrono::Utc::now()) == Status::Ready {
             return;
         }
         sleep(Duration::from_secs(1)).await;
@@ -96,7 +96,8 @@ async fn view() {
         .workload(Kind::Deployment, &shop, &workload())
         .await
         .unwrap();
-    let owner = found.owner.clone().unwrap();
+    assert_eq!(client.applications(&Scope::All).await, Ok(None));
+    let owner = ownership::of(&found, &[]).unwrap();
     assert_eq!(owner.tool, Tool::FluxKustomization);
     assert_eq!((found.ready, found.wanted), (1, 1));
     assert_eq!(client.managed_by(&owner).await, Ok(None));
@@ -104,7 +105,8 @@ async fn view() {
         .pods(Kind::Deployment, &shop, &workload())
         .await
         .unwrap();
-    assert!(pods[0].ready && status::trouble(&pods[0]).is_none());
+    assert!(pods[0].ready && pods[0].current);
+    assert!(status::trouble(&pods[0], chrono::Utc::now()).is_none());
     let subject = Subject::Workload(Kind::Deployment, workload());
     let events = client.events(&shop, &subject).await.unwrap();
     assert!(
@@ -175,6 +177,39 @@ fn planned(namespace: &str) -> Object {
     .unwrap()
 }
 
+async fn broken(client: &Client, kind: Kind) {
+    let labels = json!({ "app": "broken", "kind": kind.as_str() });
+    let mut spec = json!({
+        "selector": { "matchLabels": labels },
+        "template": {
+            "metadata": { "labels": labels },
+            "spec": { "containers": [{ "name": "broken", "image": "registry.invalid/none:1" }] },
+        },
+    });
+    if kind == Kind::StatefulSet {
+        spec["serviceName"] = json!("broken");
+    }
+    let object = Object::new(json!({
+        "apiVersion": "apps/v1",
+        "kind": kind.as_str(),
+        "metadata": { "name": "broken", "namespace": "shop" },
+        "spec": spec,
+    }));
+    client.create(&object.unwrap()).await.unwrap();
+    let (shop, name) = (namespace("shop"), Name::parse("broken").unwrap());
+    let mut seen = Status::Ready;
+    for _ in 0..120 {
+        let found = client.workload(kind, &shop, &name).await.unwrap();
+        let pods = client.pods(kind, &shop, &name).await.unwrap();
+        seen = status::of(&found, &pods, chrono::Utc::now());
+        if seen == Status::Failed {
+            return;
+        }
+        sleep(Duration::from_millis(500)).await;
+    }
+    panic!("a {kind:?} without an image stayed {seen:?}");
+}
+
 #[tokio::test]
 #[ignore = "needs a cluster with the work manifest for the namespace shop"]
 async fn work() {
@@ -234,6 +269,9 @@ async fn work() {
         Err(Error::Conflict { .. })
     ));
     assert!(is_forbidden(&client.create(&planned("data")).await));
+    for kind in [Kind::Deployment, Kind::StatefulSet, Kind::DaemonSet] {
+        broken(&client, kind).await;
+    }
     settled(&client).await;
     client.scale(kind, &shop, &workload(), 1).await.unwrap();
     settled(&client).await;

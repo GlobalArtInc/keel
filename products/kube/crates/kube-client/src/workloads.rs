@@ -5,9 +5,10 @@ use serde_json::json;
 use crate::address::{Name, Namespace, Path, Resource, Scope};
 use crate::client::{Call, Client, FIELD_MANAGER, JSON, MERGE_PATCH, STRATEGIC_PATCH};
 use crate::error::Error;
+use crate::history::{NUMBER, REPLICA_SETS};
 use crate::model::{
-    Event, Kind, Named, NamespaceEntry, Node, Pod, RawEvent, RawNode, RawPod, RawWorkload, Subject,
-    Workload,
+    Entry, Event, Kind, Meta, Named, NamespaceEntry, Node, Pod, RawEvent, RawNode, RawPod,
+    RawWorkload, Subject, Workload,
 };
 
 pub(crate) const PODS: Resource = Resource::new("", "v1", "pods");
@@ -15,7 +16,30 @@ const NAMESPACES: Resource = Resource::new("", "v1", "namespaces");
 const NODES: Resource = Resource::new("", "v1", "nodes");
 const EVENTS: Resource = Resource::new("", "v1", "events");
 const RESTARTED: &str = "kubectl.kubernetes.io/restartedAt";
+const REVISION_LABEL: &str = "controller-revision-hash";
+const GENERATION_LABEL: &str = "pod-template-generation";
 const RUNS_SHOWN: usize = 20;
+
+struct Newest<'w> {
+    kind: Kind,
+    revision: Option<&'w str>,
+    replica_set: Option<String>,
+}
+
+impl Newest<'_> {
+    fn made(&self, pod: &Meta) -> bool {
+        let marked = |label: &str| self.revision.is_some() && pod.label(label) == self.revision;
+        match self.kind {
+            Kind::Deployment => self
+                .replica_set
+                .as_deref()
+                .is_some_and(|set| pod.controlled_by(set)),
+            Kind::StatefulSet => marked(REVISION_LABEL),
+            Kind::DaemonSet => marked(GENERATION_LABEL),
+            Kind::Job | Kind::CronJob => true,
+        }
+    }
+}
 
 impl Client {
     pub async fn namespaces(&self) -> Result<Vec<NamespaceEntry>, Error> {
@@ -71,6 +95,7 @@ impl Client {
         } else {
             workload
                 .selector
+                .clone()
                 .ok_or_else(|| Error::broken("the workload does not say which pods belong to it"))?
         };
         let raw: Vec<RawPod> = self
@@ -79,7 +104,48 @@ impl Client {
                 Path::of(PODS, namespace).query("labelSelector", selector.as_str())
             })
             .await?;
-        Ok(raw.into_iter().map(Pod::from).collect())
+        let newest = Newest {
+            kind,
+            revision: workload.revision.as_deref(),
+            replica_set: match kind {
+                Kind::Deployment => self.newest_set(&workload, &scope, &selector).await?,
+                _ => None,
+            },
+        };
+        Ok(raw
+            .into_iter()
+            .map(|raw| {
+                let current = newest.made(&raw.metadata);
+                raw.read(current, |text| self.wire.say(text))
+            })
+            .collect())
+    }
+
+    async fn newest_set(
+        &self,
+        workload: &Workload,
+        scope: &Scope,
+        selector: &str,
+    ) -> Result<Option<String>, Error> {
+        let kept = self
+            .wire
+            .list_metadata::<Entry>(scope, |namespace| {
+                Path::of(REPLICA_SETS, namespace).query("labelSelector", selector)
+            })
+            .await;
+        let kept = match kept {
+            Err(Error::Forbidden { .. }) => return Ok(None),
+            kept => kept?,
+        };
+        Ok(kept
+            .into_iter()
+            .map(|kept| kept.metadata)
+            .find(|kept| {
+                kept.controlled_by(&workload.uid)
+                    && workload.revision.is_some()
+                    && kept.annotation(NUMBER) == workload.revision.as_deref()
+            })
+            .map(|kept| kept.uid))
     }
 
     async fn runs(&self, workload: &Workload, scope: &Scope) -> Result<Option<String>, Error> {

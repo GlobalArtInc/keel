@@ -108,7 +108,7 @@ impl Reader {
             let chunk = timeout(self.silence, response.chunk())
                 .await
                 .map_err(|_| Error::Timeout { sent: true })?
-                .map_err(|error| self.wire.failed(&error))?;
+                .map_err(|error| self.wire.torn(&error))?;
             match chunk {
                 Some(chunk) => self.lines.push(&chunk),
                 None => {

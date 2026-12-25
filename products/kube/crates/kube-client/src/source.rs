@@ -3,11 +3,12 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
-use crate::address::{Name, Namespace, Path, Resource};
+use crate::address::{Name, Namespace, Path, Resource, Scope};
 use crate::client::Client;
 use crate::error::Error;
+use crate::metrics::served;
 use crate::model::{Condition, holds};
-use crate::ownership::{Owner, Tool};
+use crate::ownership::{self, Owner, RawApplication, Tool};
 
 const KUSTOMIZATIONS: Resource =
     Resource::new("kustomize.toolkit.fluxcd.io", "v1", "kustomizations");
@@ -138,6 +139,21 @@ struct Sync {
 }
 
 impl Client {
+    pub async fn applications(
+        &self,
+        scope: &Scope,
+    ) -> Result<Option<Vec<ownership::Application>>, Error> {
+        let raw = self
+            .wire
+            .list_heavy::<RawApplication>(scope, |namespace| Path::of(APPLICATIONS, namespace))
+            .await;
+        let raw = match raw {
+            Err(Error::Forbidden { .. }) => None,
+            raw => served(raw)?,
+        };
+        Ok(raw.map(|raw| raw.into_iter().map(RawApplication::read).collect()))
+    }
+
     pub async fn managed_by(&self, owner: &Owner) -> Result<Option<Source>, Error> {
         let namespace = match (&owner.namespace, owner.tool) {
             (Some(namespace), _) => namespace.as_str(),
@@ -281,7 +297,11 @@ impl From<Application> for Source {
 }
 
 fn address(text: &str) -> Option<String> {
-    let text = text.trim().split(['?', '#']).next()?;
+    let text = text.trim();
+    let (text, tail) = text.split_at(text.find(['?', '#']).unwrap_or(text.len()));
+    if tail.contains('@') {
+        return None;
+    }
     let (scheme, rest) = match text.split_once("://") {
         Some((scheme, rest)) if SCHEMES.contains(&scheme) => (Some(scheme), rest),
         Some(_) => return None,
@@ -364,6 +384,8 @@ mod tests {
                 "registry.example.com/charts",
                 Some("oci://registry.example.com/charts"),
             ),
+            ("https://robot:hun#ter2@git.example.com/a", None),
+            ("https://robot:hun?ter2@git.example.com/a", None),
             ("robot:hunter2@git.example.com/org/repo", None),
             ("x@javascript:alert(1)", Some("ssh://javascript/alert(1)")),
             ("https://robot:hun/ter2@git.example.com/a", None),

@@ -1,9 +1,21 @@
+use chrono::{DateTime, TimeDelta, Utc};
+
 use crate::model::{self, ContainerState, Ended, Kind, Pod, Spec, Workload, count};
 
 const OUT_OF_MEMORY: &str = "OOMKilled";
 const CRASH_LOOP: &str = "CrashLoopBackOff";
 const IMAGE_REASONS: [&str; 3] = ["ImagePullBackOff", "ErrImagePull", "InvalidImageName"];
+const CONFIG_REASONS: [&str; 2] = ["CreateContainerConfigError", "CreateContainerError"];
+const HOPELESS: [&str; 6] = [
+    CRASH_LOOP,
+    "ImagePullBackOff",
+    "ErrImagePull",
+    "InvalidImageName",
+    CONFIG_REASONS[0],
+    CONFIG_REASONS[1],
+];
 const ROLLED_OUT: &str = "NewReplicaSetAvailable";
+const PATIENCE: TimeDelta = TimeDelta::minutes(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -24,9 +36,10 @@ impl Status {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trouble {
     ImagePull,
+    ContainerConfig { container: String, text: String },
     CrashLoop,
     OutOfMemory,
     NoRoom,
@@ -34,9 +47,10 @@ pub enum Trouble {
 }
 
 impl Trouble {
-    pub fn key(self) -> &'static str {
+    pub fn key(&self) -> &'static str {
         match self {
             Self::ImagePull => "image_pull",
+            Self::ContainerConfig { .. } => "container_config",
             Self::CrashLoop => "crash_loop",
             Self::OutOfMemory => "out_of_memory",
             Self::NoRoom => "no_room",
@@ -50,14 +64,43 @@ pub(crate) struct Facts {
     pub wanted: i32,
     pub ready: i32,
     status: Status,
+    judged_by_pods: bool,
 }
 
-pub fn of(workload: &Workload) -> Status {
-    workload.facts.status
+pub fn of(workload: &Workload, pods: &[Pod], now: DateTime<Utc>) -> Status {
+    let Facts {
+        status,
+        judged_by_pods,
+        ..
+    } = workload.facts;
+    let broken = || pods.iter().any(|pod| is_hopeless(pod, now));
+    if status == Status::Progress && judged_by_pods && broken() {
+        Status::Failed
+    } else {
+        status
+    }
 }
 
-pub fn trouble(pod: &Pod) -> Option<Trouble> {
-    if pod.no_room {
+fn is_hopeless(pod: &Pod, now: DateTime<Utc>) -> bool {
+    let stuck = |state: &ContainerState| match state {
+        ContainerState::Waiting { reason, .. } => HOPELESS.contains(&reason.as_str()),
+        ContainerState::Running { .. } | ContainerState::Ended(_) => false,
+    };
+    pod.current
+        && !pod.closing
+        && (is_overdue(pod.no_room_since, now)
+            || pod
+                .containers
+                .iter()
+                .any(|container| stuck(&container.state)))
+}
+
+fn is_overdue(since: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    since.is_some_and(|since| now - since > PATIENCE)
+}
+
+pub fn trouble(pod: &Pod, now: DateTime<Utc>) -> Option<Trouble> {
+    if pod.no_room_since.is_some() {
         return Some(Trouble::NoRoom);
     }
     let short_of_memory = |ended: &Ended| ended.reason == OUT_OF_MEMORY;
@@ -65,14 +108,22 @@ pub fn trouble(pod: &Pod) -> Option<Trouble> {
     for container in pod.containers.iter().filter(|container| !container.ready) {
         let trouble = match &container.state {
             ContainerState::Ended(ended) if short_of_memory(ended) => Trouble::OutOfMemory,
-            ContainerState::Waiting { reason } if IMAGE_REASONS.contains(&reason.as_str()) => {
+            ContainerState::Waiting { reason, .. } if IMAGE_REASONS.contains(&reason.as_str()) => {
                 Trouble::ImagePull
             }
-            ContainerState::Waiting { reason } if reason == CRASH_LOOP => {
+            ContainerState::Waiting { reason, .. } if reason == CRASH_LOOP => {
                 if container.last_end.as_ref().is_some_and(short_of_memory) {
                     Trouble::OutOfMemory
                 } else {
                     Trouble::CrashLoop
+                }
+            }
+            ContainerState::Waiting { reason, text }
+                if CONFIG_REASONS.contains(&reason.as_str()) =>
+            {
+                Trouble::ContainerConfig {
+                    container: container.name.clone(),
+                    text: text.clone(),
                 }
             }
             ContainerState::Running { .. } if container.started && !container.init => {
@@ -85,7 +136,7 @@ pub fn trouble(pod: &Pod) -> Option<Trouble> {
         }
         found = Some(trouble);
     }
-    found.filter(|_| !pod.closing)
+    found.filter(|_| !pod.closing && is_overdue(pod.unready_since, now))
 }
 
 impl Facts {
@@ -125,27 +176,28 @@ impl Facts {
             count(status.replicas)
         };
         let seen = status.observed_generation >= generation && status.observed_generation.is_some();
-        let by_hand = spec.update_strategy.as_ref().is_some_and(|strategy| {
-            strategy.r#type.as_deref() == Some("OnDelete")
-                || strategy
-                    .rolling_update
-                    .as_ref()
-                    .and_then(|rolling| rolling.partition)
-                    .is_some_and(|partition| partition > 0)
-        });
+        let strategy = spec.update_strategy.as_ref();
+        let by_hand =
+            strategy.is_some_and(|strategy| strategy.r#type.as_deref() == Some("OnDelete"));
+        let held_back = strategy
+            .and_then(|strategy| strategy.rolling_update.as_ref())
+            .map_or(0, |rolling| count(rolling.partition));
+        let rolling = match kind {
+            _ if by_hand => false,
+            Kind::StatefulSet if held_back == 0 => {
+                status.current_revision != status.update_revision
+            }
+            Kind::Deployment if is_unfinished(status) => true,
+            _ => updated < wanted.saturating_sub(held_back),
+        };
         let state = if !seen {
             Status::Progress
         } else if wanted == 0 && present == 0 {
             Status::Stopped
-        } else if stuck(status) {
+        } else if kind == Kind::Deployment && has_given_up(status) {
             Status::Failed
-        } else if (updated < wanted && !by_hand)
-            || present > wanted
-            || (kind == Kind::Deployment && ready < wanted && !rolled_out(status))
-        {
+        } else if rolling || present > wanted || ready < wanted {
             Status::Progress
-        } else if ready < wanted {
-            Status::Failed
         } else {
             Status::Ready
         };
@@ -153,6 +205,7 @@ impl Facts {
             wanted,
             ready,
             status: state,
+            judged_by_pods: seen,
         }
     }
 
@@ -172,6 +225,7 @@ impl Facts {
             wanted,
             ready: count(status.succeeded).min(wanted),
             status: state,
+            judged_by_pods: false,
         }
     }
 
@@ -195,21 +249,24 @@ impl Facts {
             wanted: active,
             ready: active,
             status: state,
+            judged_by_pods: false,
         }
     }
 }
 
-fn stuck(status: &model::Status) -> bool {
-    status.conditions.iter().flatten().any(|condition| {
-        (condition.r#type == "Progressing" && condition.status == "False")
-            || (condition.r#type == "ReplicaFailure" && condition.status == "True")
+fn has_given_up(status: &model::Status) -> bool {
+    progressing(status).is_some_and(|condition| condition.status == "False")
+}
+
+fn is_unfinished(status: &model::Status) -> bool {
+    progressing(status).is_some_and(|condition| {
+        condition.status == "True" && condition.reason.as_deref() != Some(ROLLED_OUT)
     })
 }
 
-fn rolled_out(status: &model::Status) -> bool {
-    status.conditions.iter().flatten().any(|condition| {
-        condition.r#type == "Progressing" && condition.reason.as_deref() == Some(ROLLED_OUT)
-    })
+fn progressing(status: &model::Status) -> Option<&model::Condition> {
+    let mut conditions = status.conditions.iter().flatten();
+    conditions.find(|condition| condition.r#type == "Progressing")
 }
 
 #[cfg(test)]
@@ -217,17 +274,34 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::error::clip;
     use crate::model::{RawPod, RawWorkload};
 
-    fn workload(kind: Kind, spec: Value, status: Value) -> (Status, i32, i32) {
+    const NOW: &str = "2026-12-25T17:00:00Z";
+
+    fn now() -> DateTime<Utc> {
+        NOW.parse().unwrap()
+    }
+
+    fn read(kind: Kind, spec: &Value, status: &Value) -> Workload {
         let raw: RawWorkload = serde_json::from_value(json!({
             "metadata": { "name": "checkout", "namespace": "shop", "generation": 3 },
             "spec": spec,
             "status": status,
         }))
         .unwrap();
-        let workload = raw.read(kind);
-        (of(&workload), workload.ready, workload.wanted)
+        raw.read(kind)
+    }
+
+    fn pod(status: &Value) -> RawPod {
+        let metadata = json!({ "name": "checkout-1" });
+        serde_json::from_value(json!({ "metadata": metadata, "status": status })).unwrap()
+    }
+
+    fn unplaced(since: &str) -> Value {
+        json!({ "conditions": [{
+            "type": "PodScheduled", "status": "False", "reason": "Unschedulable", "lastTransitionTime": since,
+        }] })
     }
 
     #[test]
@@ -236,6 +310,13 @@ mod tests {
         let rolling =
             json!([{ "type": "Progressing", "status": "True", "reason": "ReplicaSetUpdated" }]);
         let late = json!([{ "type": "Progressing", "status": "False", "reason": "ProgressDeadlineExceeded" }]);
+        let held = |partition: i32| json!({ "replicas": 2, "updateStrategy": { "rollingUpdate": { "partition": partition } } });
+        let revisions = |ready: i32, updated: i32| {
+            json!({
+                "observedGeneration": 3, "replicas": 2, "readyReplicas": ready, "updatedReplicas": updated,
+                "currentRevision": "checkout-1", "updateRevision": "checkout-2",
+            })
+        };
         for (kind, spec, status, expected) in [
             (
                 Kind::Deployment,
@@ -247,7 +328,19 @@ mod tests {
                 Kind::Deployment,
                 json!({ "replicas": 3 }),
                 json!({ "observedGeneration": 3, "replicas": 3, "readyReplicas": 2, "updatedReplicas": 3, "conditions": rolled }),
-                (Status::Failed, 2, 3),
+                (Status::Progress, 2, 3),
+            ),
+            (
+                Kind::Deployment,
+                json!({ "replicas": 3 }),
+                json!({ "observedGeneration": 3, "replicas": 3, "readyReplicas": 3, "updatedReplicas": 3, "conditions": rolling }),
+                (Status::Progress, 3, 3),
+            ),
+            (
+                Kind::Deployment,
+                json!({ "replicas": 3 }),
+                json!({ "observedGeneration": 3, "replicas": 3, "readyReplicas": 3, "updatedReplicas": 3 }),
+                (Status::Ready, 3, 3),
             ),
             (
                 Kind::Deployment,
@@ -287,15 +380,33 @@ mod tests {
             ),
             (
                 Kind::StatefulSet,
-                json!({ "replicas": 2, "updateStrategy": { "type": "RollingUpdate", "rollingUpdate": { "partition": 1 } } }),
-                json!({ "observedGeneration": 3, "replicas": 2, "readyReplicas": 2, "updatedReplicas": 1 }),
+                held(1),
+                revisions(2, 1),
+                (Status::Ready, 2, 2),
+            ),
+            (
+                Kind::StatefulSet,
+                held(1),
+                revisions(2, 0),
+                (Status::Progress, 2, 2),
+            ),
+            (
+                Kind::StatefulSet,
+                held(0),
+                revisions(2, 2),
+                (Status::Progress, 2, 2),
+            ),
+            (
+                Kind::StatefulSet,
+                json!({ "replicas": 2, "updateStrategy": { "type": "OnDelete" } }),
+                revisions(2, 0),
                 (Status::Ready, 2, 2),
             ),
             (
                 Kind::StatefulSet,
                 json!({ "replicas": 2 }),
                 json!({ "observedGeneration": 3, "replicas": 2, "readyReplicas": 1, "updatedReplicas": 2 }),
-                (Status::Failed, 1, 2),
+                (Status::Progress, 1, 2),
             ),
             (
                 Kind::DaemonSet,
@@ -346,12 +457,59 @@ mod tests {
                 (Status::Failed, 0, 0),
             ),
         ] {
+            let found = read(kind, &spec, &status);
+            let shown = (of(&found, &[], now()), found.ready, found.wanted);
+            assert_eq!(shown, expected, "{kind:?} {spec} {status}");
+        }
+    }
+
+    #[test]
+    fn a_rollout_fails_only_on_the_evidence_of_a_pod_of_the_newest_version() {
+        let rolling = |generation: i32| {
+            json!({
+                "observedGeneration": generation, "replicas": 3, "readyReplicas": 2, "updatedReplicas": 1,
+                "currentRevision": "checkout-1", "updateRevision": "checkout-2",
+            })
+        };
+        let waiting = |reason: &str| {
+            let state = json!({ "waiting": { "reason": reason } });
+            pod(&json!({ "containerStatuses": [{ "name": "checkout", "state": state }] }))
+        };
+        let status = |kind: Kind, generation: i32, pod: Pod| {
+            let found = read(kind, &json!({ "replicas": 3 }), &rolling(generation));
+            of(&found, &[pod], now())
+        };
+        for reason in HOPELESS {
+            let broken = waiting(reason).read(true, clip);
+            assert_eq!(status(Kind::StatefulSet, 3, broken), Status::Failed);
+        }
+        let mut closing = waiting(CRASH_LOOP).read(true, clip);
+        closing.closing = true;
+        for (pod, expected) in [
+            (waiting(CRASH_LOOP).read(false, clip), Status::Progress),
+            (closing, Status::Progress),
+            (
+                waiting("ContainerCreating").read(true, clip),
+                Status::Progress,
+            ),
+            (
+                pod(&unplaced("2026-12-25T16:56:00Z")).read(true, clip),
+                Status::Progress,
+            ),
+            (
+                pod(&unplaced("2026-12-25T16:54:00Z")).read(true, clip),
+                Status::Failed,
+            ),
+        ] {
             assert_eq!(
-                workload(kind, spec.clone(), status.clone()),
+                status(Kind::Deployment, 3, pod.clone()),
                 expected,
-                "{kind:?} {spec} {status}"
+                "{pod:?}"
             );
         }
+        let broken = || waiting(CRASH_LOOP).read(true, clip);
+        assert_eq!(status(Kind::Deployment, 2, broken()), Status::Progress);
+        assert_eq!(status(Kind::Job, 3, broken()), Status::Progress);
     }
 
     #[test]
@@ -391,30 +549,49 @@ mod tests {
                 &memory,
                 Some("out_of_memory"),
             ),
+            (
+                false,
+                false,
+                waiting("CreateContainerConfigError"),
+                &none,
+                Some("container_config"),
+            ),
+            (
+                false,
+                false,
+                waiting("CreateContainerError"),
+                &none,
+                Some("container_config"),
+            ),
             (false, false, memory.clone(), &none, Some("out_of_memory")),
             (false, true, running.clone(), &none, Some("probe")),
             (false, false, running.clone(), &none, None),
             (false, false, waiting("ContainerCreating"), &none, None),
             (true, true, running.clone(), &memory, None),
         ] {
-            let raw: RawPod = serde_json::from_value(json!({
-                "metadata": { "name": "checkout-1" },
-                "status": { "containerStatuses": [{
-                    "name": "checkout", "ready": ready, "started": started, "state": state, "lastState": last,
-                }] },
-            }))
-            .unwrap();
+            let since = |since: &str| {
+                pod(&json!({
+                    "conditions": [{ "type": "Ready", "status": "False", "lastTransitionTime": since }],
+                    "containerStatuses": [{
+                        "name": "checkout", "ready": ready, "started": started, "state": state, "lastState": last,
+                    }],
+                }))
+                .read(true, clip)
+            };
+            let late = since("2026-12-25T16:54:00Z");
             assert_eq!(
-                trouble(&raw.into()).map(Trouble::key),
+                trouble(&late, now()).as_ref().map(Trouble::key),
                 expected,
                 "{state} {last}"
             );
+            let early = since("2026-12-25T16:56:00Z");
+            assert_eq!(
+                trouble(&early, now()).as_ref().map(Trouble::key),
+                expected.filter(|key| *key != "probe"),
+                "{state} {last}"
+            );
         }
-        let raw: RawPod = serde_json::from_value(json!({
-            "metadata": { "name": "checkout-1" },
-            "status": { "conditions": [{ "type": "PodScheduled", "status": "False", "reason": "Unschedulable" }] },
-        }))
-        .unwrap();
-        assert_eq!(trouble(&raw.into()), Some(Trouble::NoRoom));
+        let unplaced = pod(&unplaced("2026-12-25T16:59:00Z")).read(true, clip);
+        assert_eq!(trouble(&unplaced, now()), Some(Trouble::NoRoom));
     }
 }

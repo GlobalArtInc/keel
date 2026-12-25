@@ -28,11 +28,17 @@ pub enum Error {
     #[error("the cluster holds another state of the object: {text}")]
     Conflict { text: String },
     #[error("the request is not valid: {text}")]
-    Invalid { fields: Vec<Field>, text: String },
+    Invalid {
+        sent: bool,
+        fields: Vec<Field>,
+        text: String,
+    },
     #[error("the answer of the cluster is too large")]
     TooLarge,
     #[error("the answer of the cluster is not understood: {text}")]
     Broken { status: Option<u16>, text: String },
+    #[error(transparent)]
+    Unsent(Box<Error>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,12 +59,14 @@ impl Error {
         match self {
             Self::Unreachable { sent: false, .. }
             | Self::Timeout { sent: false }
-            | Self::Certificate(_) => Outcome::NotSent,
+            | Self::Invalid { sent: false, .. }
+            | Self::Certificate(_)
+            | Self::Unsent(_) => Outcome::NotSent,
             Self::Unauthorized { .. }
             | Self::Forbidden { .. }
             | Self::NotFound { .. }
             | Self::Conflict { .. }
-            | Self::Invalid { .. } => Outcome::Refused,
+            | Self::Invalid { sent: true, .. } => Outcome::Refused,
             Self::Broken {
                 status: Some(300..=499),
                 ..
@@ -70,8 +78,23 @@ impl Error {
         }
     }
 
+    pub fn cause(&self) -> &Self {
+        match self {
+            Self::Unsent(cause) => cause.cause(),
+            cause => cause,
+        }
+    }
+
+    pub(crate) fn unsent(self) -> Self {
+        match self.outcome() {
+            Outcome::NotSent => self,
+            Outcome::Refused | Outcome::Lost => Self::Unsent(Box::new(self)),
+        }
+    }
+
     pub(crate) fn invalid(path: &str, text: &str) -> Self {
         Self::Invalid {
+            sent: false,
             fields: vec![Field {
                 path: path.to_owned(),
                 text: text.to_owned(),
@@ -164,6 +187,7 @@ pub(crate) fn refused(
         StatusCode::BAD_REQUEST
         | StatusCode::UNPROCESSABLE_ENTITY
         | StatusCode::PAYLOAD_TOO_LARGE => Error::Invalid {
+            sent: true,
             fields: fields(&causes, say),
             text,
         },

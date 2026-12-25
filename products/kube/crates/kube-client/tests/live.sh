@@ -75,7 +75,8 @@ prove() {
   test -n "$token"
   test "$token" = "${known:-$token}"
   known=$token
-  KEEL_TEST_KUBE_TOKEN="$token" cargo test -p keel-kube-client --test live -- --ignored --exact "$level"
+  KEEL_TEST_KUBE_TOKEN="$token" cargo test -p keel-kube-client --test live -- --ignored --exact "$level" | tee "$work/live.log"
+  grep -q '^test result: ok\. 1 passed;' "$work/live.log"
 }
 
 prove view

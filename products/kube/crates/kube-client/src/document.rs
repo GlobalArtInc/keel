@@ -26,6 +26,10 @@ pub(crate) fn read(text: &str) -> Result<Fields, Fault> {
     if flows.count() > FLOW_CAP {
         return Err(Fault::Unreadable);
     }
+    let mut lines = text.trim_start_matches('\u{feff}').split(is_break);
+    if lines.any(|line| line.starts_with('%')) {
+        return Err(Fault::Unreadable);
+    }
     let budget = Cell::new(Some(text.len() * 2 + 64));
     let root = Loader { budget: &budget }
         .deserialize(serde_yaml_ng::Deserializer::from_str(text))
@@ -37,6 +41,10 @@ pub(crate) fn read(text: &str) -> Result<Fields, Fault> {
         Node::Map(root) => Ok(root),
         _ => Err(Fault::Unreadable),
     }
+}
+
+fn is_break(sign: char) -> bool {
+    matches!(sign, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
 pub(crate) fn decoded(text: &str) -> Option<Zeroizing<String>> {

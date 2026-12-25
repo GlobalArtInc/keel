@@ -29,7 +29,8 @@ const METADATA_KIND: &str = "PartialObjectMetadataList";
 const AGENT: &str = "keel-kube-client";
 const REVIEWS: Resource = Resource::new("authorization.k8s.io", "v1", "selfsubjectaccessreviews");
 const REVIEWS_AT_ONCE: usize = 8;
-const PAGE: &str = "500";
+const PAGE: usize = 500;
+const HEAVY_PAGE: usize = 50;
 const CONTINUE_CAP: usize = 16 << 10;
 const ERROR_BODY_CAP: usize = 256 << 10;
 const GONE: u16 = 410;
@@ -46,6 +47,7 @@ pub(crate) struct Limits {
     pub values: usize,
     pub list_bytes: usize,
     pub list_items: usize,
+    pub list_pages: usize,
 }
 
 impl Default for Limits {
@@ -61,6 +63,7 @@ impl Default for Limits {
             values: 1_000_000,
             list_bytes: 128 << 20,
             list_items: 50_000,
+            list_pages: 1000,
         }
     }
 }
@@ -271,11 +274,31 @@ pub(crate) struct Wire {
     pub(crate) limits: Limits,
 }
 
+#[derive(Clone, Copy)]
 struct Budget {
     until: Instant,
     bytes: usize,
     items: usize,
 }
+
+#[derive(Clone, Copy)]
+struct Listing {
+    accept: &'static str,
+    page: usize,
+}
+
+const WHOLE: Listing = Listing {
+    accept: JSON,
+    page: PAGE,
+};
+const HEAVY: Listing = Listing {
+    accept: JSON,
+    page: HEAVY_PAGE,
+};
+const NAMES: Listing = Listing {
+    accept: METADATA,
+    page: PAGE,
+};
 
 impl Wire {
     pub(crate) async fn read<T: DeserializeOwned>(&self, path: Path) -> Result<T, Error> {
@@ -329,16 +352,21 @@ impl Wire {
             .await
             .unwrap_or(Err(Error::Timeout { sent: true }))
             .unwrap_or_default();
-        Err(refused(status, &body, asked, |text| {
-            clip(&self.scrubbed(text))
-        }))
+        Err(refused(status, &body, asked, |text| self.say(text)))
     }
 
     pub(crate) fn failed(&self, error: &reqwest::Error) -> Error {
-        let sent = !error.is_connect();
-        if let Some(fault) = tls::fault(error) {
-            return Error::Certificate(fault);
+        match tls::fault(error) {
+            Some(fault) => Error::Certificate(fault),
+            None => self.cut(error, !error.is_connect()),
         }
+    }
+
+    pub(crate) fn torn(&self, error: &reqwest::Error) -> Error {
+        self.cut(error, true)
+    }
+
+    fn cut(&self, error: &reqwest::Error, sent: bool) -> Error {
         if error.is_timeout() {
             return Error::Timeout { sent };
         }
@@ -348,8 +376,12 @@ impl Wire {
         }
         Error::Unreachable {
             sent,
-            text: clip(&self.scrubbed(&deepest.to_string())),
+            text: self.say(&deepest.to_string()),
         }
+    }
+
+    pub(crate) fn say(&self, text: &str) -> String {
+        clip(&self.scrubbed(text))
     }
 
     fn scrubbed(&self, text: &str) -> Zeroizing<String> {
@@ -366,11 +398,7 @@ impl Wire {
             return Err(Error::TooLarge);
         }
         let mut body = Zeroizing::new(Vec::with_capacity(announced));
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|error| self.failed(&error))?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|error| self.torn(&error))? {
             if body.len() + chunk.len() > cap {
                 return Err(Error::TooLarge);
             }
@@ -384,7 +412,15 @@ impl Wire {
         scope: &Scope,
         path: impl Fn(Option<&Namespace>) -> Path,
     ) -> Result<Vec<T>, Error> {
-        self.pages(scope, path, JSON).await
+        self.pages(scope, path, WHOLE).await
+    }
+
+    pub(crate) async fn list_heavy<T: DeserializeOwned>(
+        &self,
+        scope: &Scope,
+        path: impl Fn(Option<&Namespace>) -> Path,
+    ) -> Result<Vec<T>, Error> {
+        self.pages(scope, path, HEAVY).await
     }
 
     pub(crate) async fn list_metadata<T: DeserializeOwned>(
@@ -392,14 +428,14 @@ impl Wire {
         scope: &Scope,
         path: impl Fn(Option<&Namespace>) -> Path,
     ) -> Result<Vec<T>, Error> {
-        self.pages(scope, path, METADATA).await
+        self.pages(scope, path, NAMES).await
     }
 
     async fn pages<T: DeserializeOwned>(
         &self,
         scope: &Scope,
         path: impl Fn(Option<&Namespace>) -> Path,
-        accept: &'static str,
+        listing: Listing,
     ) -> Result<Vec<T>, Error> {
         let mut budget = Budget {
             until: Instant::now() + self.limits.list,
@@ -408,7 +444,8 @@ impl Wire {
         };
         let mut found = Vec::new();
         for namespace in scope.places() {
-            let mut walked = self.walk(|| path(namespace), accept, &mut budget).await;
+            let before = budget;
+            let mut walked = self.walk(|| path(namespace), listing, &mut budget).await;
             if matches!(
                 walked,
                 Err(Error::Broken {
@@ -416,7 +453,8 @@ impl Wire {
                     ..
                 })
             ) {
-                walked = self.walk(|| path(namespace), accept, &mut budget).await;
+                budget = before;
+                walked = self.walk(|| path(namespace), listing, &mut budget).await;
             }
             found.extend(walked?);
         }
@@ -426,17 +464,17 @@ impl Wire {
     async fn walk<T: DeserializeOwned>(
         &self,
         path: impl Fn() -> Path,
-        accept: &'static str,
+        listing: Listing,
         budget: &mut Budget,
     ) -> Result<Vec<T>, Error> {
         let mut found = Vec::new();
         let mut next: Option<String> = None;
-        loop {
-            let mut path = path().query("limit", PAGE);
+        for _ in 0..self.limits.list_pages {
+            let mut path = path().query("limit", listing.page.to_string());
             if let Some(next) = next.take() {
                 path = path.query("continue", next);
             }
-            let call = Call::new(Method::GET, "list", path).accept(accept);
+            let call = Call::new(Method::GET, "list", path).accept(listing.accept);
             let body = timeout_at(budget.until, self.answer(call))
                 .await
                 .unwrap_or(Err(Error::Timeout { sent: true }))?;
@@ -445,7 +483,7 @@ impl Wire {
                 .checked_sub(body.len())
                 .ok_or(Error::TooLarge)?;
             let page: Page<T> = self.decode(&body)?;
-            if accept == METADATA && page.kind.as_deref() != Some(METADATA_KIND) {
+            if listing.accept == METADATA && page.kind.as_deref() != Some(METADATA_KIND) {
                 return Err(Error::broken(
                     "the cluster sent whole objects instead of their names",
                 ));
@@ -468,6 +506,7 @@ impl Wire {
                 Some(_) => {}
             }
         }
+        Err(Error::TooLarge)
     }
 
     pub(crate) fn decode<T: DeserializeOwned>(&self, body: &[u8]) -> Result<T, Error> {
