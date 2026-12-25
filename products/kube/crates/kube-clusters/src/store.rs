@@ -5,14 +5,16 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::{Expr, OnConflict};
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
-    QueryFilter, QuerySelect, Set, TransactionTrait,
+    QueryFilter, Set, TransactionTrait,
 };
 
 use crate::poll::{Failure, Reading};
-use crate::{cluster, workload};
+use crate::{cluster, snapshot, workload};
 
 const UNKNOWN: &str = "unknown";
 const FAILED: &str = "failed";
+const SILENT: &str = "silent";
+const VIEW: &str = "view";
 const BATCH: usize = 500;
 const MISSING: &str = "keel.error.service_missing";
 
@@ -33,20 +35,14 @@ pub(crate) async fn write(
         .ok_or_else(|| KeelError::internal(MISSING).param("service", "database"))?
         .begin()
         .await?;
-    let Some(before) = cluster::Entity::find_by_id(polled.id.as_str())
-        .lock_exclusive()
-        .one(&tx)
-        .await?
-    else {
+    let Some(before) = snapshot::locked(&tx, polled).await? else {
         return Ok(Changed::default());
     };
-    if !same_access(polled, &before) {
-        return Ok(Changed::default());
-    }
+    let removed = forget_outside(&tx, &before).await?;
     let mut after = before.clone();
-    let workloads = match outcome {
+    let stored = match outcome {
         Ok(reading) => {
-            let workloads = store_workloads(&tx, &before.id, &reading, now).await?;
+            let stored = store_workloads(&tx, &before.id, &reading, now).await?;
             after.state = "connected".to_owned();
             after.error = None;
             after.seen_at = Some(now);
@@ -59,13 +55,17 @@ pub(crate) async fn write(
             }
             after.cpu_used = reading.usage.as_ref().map(|usage| usage.cpu);
             after.memory_used = reading.usage.as_ref().map(|usage| usage.memory);
-            workloads
+            stored
         }
         Err(failure) => {
             let second = before.error.is_some();
             after.error = Some(failure.error);
             if second {
                 after.state = failure.state.to_owned();
+                if failure.state == SILENT {
+                    after.cpu_used = None;
+                    after.memory_used = None;
+                }
                 forget_statuses(&tx, &before.id).await?
             } else {
                 false
@@ -75,7 +75,7 @@ pub(crate) async fn write(
     after.problems = problems(&tx, &after).await?;
     let changed = Changed {
         cluster: shown(&before) != shown(&after),
-        workloads,
+        workloads: removed || stored,
     };
     if after != before {
         let mut row: cluster::ActiveModel = before.into_active_model();
@@ -96,12 +96,19 @@ pub(crate) async fn write(
     Ok(changed)
 }
 
-fn same_access(polled: &cluster::Model, stored: &cluster::Model) -> bool {
-    polled.server == stored.server
-        && polled.authority == stored.authority
-        && polled.credential_sealed == stored.credential_sealed
-        && polled.access == stored.access
-        && polled.namespaces == stored.namespaces
+async fn forget_outside<C: ConnectionTrait>(tx: &C, row: &cluster::Model) -> Result<bool> {
+    let Some(names) = (row.access == VIEW)
+        .then(|| snapshot::listed(row))
+        .flatten()
+    else {
+        return Ok(false);
+    };
+    let deleted = workload::Entity::delete_many()
+        .filter(workload::Column::ClusterId.eq(row.id.as_str()))
+        .filter(workload::Column::Namespace.is_not_in(names.iter().map(|name| name.as_str())))
+        .exec(tx)
+        .await?;
+    Ok(deleted.rows_affected > 0)
 }
 
 #[derive(PartialEq)]
@@ -189,6 +196,10 @@ async fn store_workloads<C: ConnectionTrait>(
             Some(old) if unmarked => (old.manager.clone(), old.manager_name.clone()),
             _ => (found.manager.map(str::to_owned), found.manager_name.clone()),
         };
+        let status = match &old {
+            Some(old) if found.pods_unread && old.status == FAILED => FAILED,
+            _ => found.status,
+        };
         let row = workload::Model {
             id: old
                 .as_ref()
@@ -200,7 +211,7 @@ async fn store_workloads<C: ConnectionTrait>(
             uid: found.uid.clone(),
             ready: found.ready,
             wanted: found.wanted,
-            status: found.status.to_owned(),
+            status: status.to_owned(),
             image: found.images.first().cloned().unwrap_or_default(),
             images: json!(found.images),
             manager,

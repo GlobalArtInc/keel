@@ -13,6 +13,7 @@ use keel::sdk::system::Texts;
 use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_kube_client::{Error, Name, Namespace, ReleaseEntry, Scope};
 use keel_kube_clusters::api::{Clusters, Connected};
+use keel_kube_clusters::snapshot::{self, Snapshot};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
 use crate::release;
@@ -43,9 +44,13 @@ struct Attached {
     components: Arc<dyn Components>,
 }
 
-struct Visit {
-    changed: bool,
-    denied: Option<bool>,
+enum Seen {
+    Off,
+    Silent,
+    Listed {
+        found: Vec<ReleaseEntry>,
+        complete: Vec<Place>,
+    },
 }
 
 impl Poller {
@@ -74,42 +79,59 @@ impl Poller {
             return Ok(());
         }
         let db = run.db();
+        let mut snapshots = snapshot::all(&db).await?;
         let known = attached.clusters.connected(&db).await?;
-        let ids: BTreeSet<String> = known.iter().map(|cluster| cluster.id.clone()).collect();
+        self.denied
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|id| known.iter().any(|cluster| cluster.id == *id));
         let visits: Vec<_> = known
             .into_iter()
-            .map(|cluster| attached.visit(&db, cluster))
+            .filter_map(|cluster| {
+                let snapshot = snapshots.remove(&cluster.id)?;
+                Some(self.visit(attached, run, cluster, snapshot))
+            })
             .collect();
-        let visited: Vec<(String, Result<Visit>)> = stream::iter(visits)
+        stream::iter(visits)
             .buffer_unordered(AT_ONCE)
-            .collect()
+            .collect::<Vec<()>>()
             .await;
-        if self.remember(&ids, visited) {
+        Ok(())
+    }
+
+    async fn visit(&self, attached: &Attached, run: &JobRun, cluster: Connected, seen: Snapshot) {
+        if let Err(error) = self.refresh(attached, run, &cluster, &seen).await {
+            tracing::warn!(cluster = cluster.id, error = %error, "the releases of a cluster were not polled; the former rows stay");
+        }
+    }
+
+    async fn refresh(
+        &self,
+        attached: &Attached,
+        run: &JobRun,
+        cluster: &Connected,
+        snapshot: &Snapshot,
+    ) -> Result<()> {
+        let db = run.db();
+        let (seen, denied) = attached.read(&db, cluster).await;
+        let now = attached.clock.now();
+        let Some(changed) = write(&db, &cluster.id, snapshot, seen, now).await? else {
+            return Ok(());
+        };
+        let noted = denied.is_some_and(|denied| self.note(&cluster.id, denied));
+        if changed || noted {
             run.invoke(POLLED, json!({})).await?;
         }
         Ok(())
     }
 
-    fn remember(&self, known: &BTreeSet<String>, visited: Vec<(String, Result<Visit>)>) -> bool {
-        let mut denied = self.denied.lock().unwrap_or_else(PoisonError::into_inner);
-        denied.retain(|id| known.contains(id));
-        let mut changed = false;
-        for (id, visit) in visited {
-            match visit {
-                Ok(visit) => {
-                    changed |= visit.changed;
-                    changed |= match visit.denied {
-                        Some(true) => denied.insert(id),
-                        Some(false) => denied.remove(&id),
-                        None => false,
-                    };
-                }
-                Err(error) => {
-                    tracing::warn!(cluster = id, error = %error, "the releases of a cluster were not read; the former rows stay");
-                }
-            }
+    fn note(&self, id: &str, denied: bool) -> bool {
+        let mut noted = self.denied.lock().unwrap_or_else(PoisonError::into_inner);
+        if denied {
+            noted.insert(id.to_owned())
+        } else {
+            noted.remove(id)
         }
-        changed
     }
 
     fn is_denied(&self, id: &str) -> bool {
@@ -121,37 +143,29 @@ impl Poller {
 }
 
 impl Attached {
-    async fn visit(&self, db: &Db, cluster: Connected) -> (String, Result<Visit>) {
-        let visit = self.read(db, &cluster).await;
-        (cluster.id, visit)
-    }
-
-    async fn read(&self, db: &Db, cluster: &Connected) -> Result<Visit> {
-        if !cluster.reachable {
-            return Ok(Visit {
-                changed: forget_statuses(db, &cluster.id).await?,
-                denied: None,
-            });
-        }
+    async fn read(&self, db: &Db, cluster: &Connected) -> (Seen, Option<bool>) {
         let Some(scope) = &cluster.secrets else {
-            let deleted = release::Entity::delete_many()
-                .filter(release::Column::ClusterId.eq(cluster.id.as_str()))
-                .exec(db)
-                .await?;
-            return Ok(Visit {
-                changed: deleted.rows_affected > 0,
-                denied: None,
-            });
+            return (Seen::Off, None);
         };
-        let client = self.clusters.open(db, &cluster.id).await?;
+        if !cluster.reachable {
+            return (Seen::Silent, None);
+        }
+        let mut found = Vec::new();
+        let mut complete = Vec::new();
+        let client = match self.clusters.open(db, &cluster.id).await {
+            Ok(client) => client,
+            Err(error) => {
+                tracing::warn!(cluster = cluster.id, error = %error, "a cluster was not opened");
+                return (Seen::Listed { found, complete }, None);
+            }
+        };
         let until = Instant::now() + PER_CLUSTER;
         let places: Vec<Option<&Namespace>> = match scope {
             Scope::All => vec![None],
             Scope::Named(namespaces) => namespaces.iter().map(Some).collect(),
         };
-        let mut found = Vec::new();
-        let mut complete = Vec::new();
-        let mut denied = false;
+        let mut answered = false;
+        let mut refused = false;
         for place in places {
             let asked = place.map_or(Scope::All, |namespace| {
                 Scope::Named(BTreeSet::from([namespace.clone()]))
@@ -159,22 +173,68 @@ impl Attached {
             let listed = timeout_at(until, client.releases(&asked))
                 .await
                 .unwrap_or(Err(Error::Timeout { sent: true }));
+            let place = place.map(|namespace| namespace.as_str().to_owned());
             match listed {
                 Ok(entries) => {
+                    answered = true;
                     found.extend(entries);
-                    complete.push(place.map(|namespace| namespace.as_str().to_owned()));
+                    complete.push(place);
+                }
+                Err(error) if matches!(error.cause(), Error::Forbidden { .. }) => {
+                    refused = true;
+                    complete.push(place);
                 }
                 Err(error) => {
-                    denied |= matches!(error, Error::Forbidden { .. });
                     tracing::warn!(cluster = cluster.id, error = %error, "a list of releases was not read");
                 }
             }
         }
-        Ok(Visit {
-            changed: store(db, &cluster.id, &found, &complete, self.clock.now()).await?,
-            denied: Some(denied),
-        })
+        let denied = (refused || answered).then_some(refused);
+        (Seen::Listed { found, complete }, denied)
     }
+}
+
+async fn write(
+    db: &Db,
+    cluster: &str,
+    snapshot: &Snapshot,
+    seen: Seen,
+    now: DateTime<Utc>,
+) -> Result<Option<bool>> {
+    let tx = db
+        .connection()
+        .ok_or_else(|| KeelError::internal(MISSING).param("service", "database"))?
+        .begin()
+        .await?;
+    if !snapshot.holds(&tx).await? {
+        return Ok(None);
+    }
+    let outside = match snapshot.namespaces() {
+        Some(names) => {
+            let deleted = release::Entity::delete_many()
+                .filter(release::Column::ClusterId.eq(cluster))
+                .filter(
+                    release::Column::Namespace.is_not_in(names.iter().map(|name| name.as_str())),
+                )
+                .exec(&tx)
+                .await?;
+            deleted.rows_affected > 0
+        }
+        None => false,
+    };
+    let inside = match seen {
+        Seen::Off => {
+            let deleted = release::Entity::delete_many()
+                .filter(release::Column::ClusterId.eq(cluster))
+                .exec(&tx)
+                .await?;
+            deleted.rows_affected > 0
+        }
+        Seen::Silent => forget_statuses(&tx, cluster).await?,
+        Seen::Listed { found, complete } => store(&tx, cluster, &found, &complete, now).await?,
+    };
+    tx.commit().await?;
+    Ok(Some(outside || inside))
 }
 
 async fn forget_statuses<C: ConnectionTrait>(db: &C, cluster: &str) -> Result<bool> {
@@ -187,8 +247,8 @@ async fn forget_statuses<C: ConnectionTrait>(db: &C, cluster: &str) -> Result<bo
     Ok(updated.rows_affected > 0)
 }
 
-async fn store(
-    db: &Db,
+async fn store<C: ConnectionTrait>(
+    tx: &C,
     cluster: &str,
     found: &[ReleaseEntry],
     complete: &[Place],
@@ -205,14 +265,9 @@ async fn store(
             *kept = entry;
         }
     }
-    let tx = db
-        .connection()
-        .ok_or_else(|| KeelError::internal(MISSING).param("service", "database"))?
-        .begin()
-        .await?;
     let mut stored: BTreeMap<(String, String), release::Model> = release::Entity::find()
         .filter(release::Column::ClusterId.eq(cluster))
-        .all(&tx)
+        .all(tx)
         .await?
         .into_iter()
         .map(|row| ((row.namespace.clone(), row.name.clone()), row))
@@ -277,36 +332,26 @@ async fn store(
                 ])
                 .to_owned(),
             )
-            .exec_without_returning(&tx)
+            .exec_without_returning(tx)
             .await?;
     }
-    let (gone, unread): (Vec<_>, Vec<_>) = stored.into_values().partition(|row| {
-        complete.iter().any(|namespace| {
-            namespace
-                .as_ref()
-                .is_none_or(|namespace| *namespace == row.namespace)
+    let gone: Vec<release::Model> = stored
+        .into_values()
+        .filter(|row| {
+            complete.iter().any(|namespace| {
+                namespace
+                    .as_ref()
+                    .is_none_or(|namespace| *namespace == row.namespace)
+            })
         })
-    });
-    let unread: Vec<String> = unread
-        .into_iter()
-        .filter(|row| row.status != UNKNOWN)
-        .map(|row| row.id)
         .collect();
-    changed |= !gone.is_empty() || !unread.is_empty();
+    changed |= !gone.is_empty();
     for batch in gone.chunks(BATCH) {
         release::Entity::delete_many()
             .filter(release::Column::Id.is_in(batch.iter().map(|row| row.id.as_str())))
-            .exec(&tx)
+            .exec(tx)
             .await?;
     }
-    for batch in unread.chunks(BATCH) {
-        release::Entity::update_many()
-            .col_expr(release::Column::Status, Expr::value(UNKNOWN))
-            .filter(release::Column::Id.is_in(batch.iter().map(String::as_str)))
-            .exec(&tx)
-            .await?;
-    }
-    tx.commit().await?;
     Ok(changed)
 }
 

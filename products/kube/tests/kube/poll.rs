@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -32,6 +33,9 @@ const WORKLOADS: &str = "SELECT concat_ws('|', kind, name, status, ready, wanted
     FROM kube_workload ORDER BY kind, name";
 const STATE: &str = "SELECT state FROM kube_cluster";
 const SEEN: &str = "SELECT coalesce(seen_at::text, '-') FROM kube_cluster";
+const RELEASED: &str = "SELECT concat_ws('|', namespace, name, status) FROM kube_release";
+const NOTED: &str = "SELECT coalesce(error, '-') FROM kube_cluster";
+const LOAD: &str = "SELECT concat_ws('|', cpu_used, memory_used) FROM kube_cluster";
 const EVENTS: &str = "SELECT type FROM keel_outbox WHERE type LIKE 'kube.%' ORDER BY type";
 const AUDITED: &str = "SELECT function FROM audit_call WHERE module = 'kube' ORDER BY at, id";
 
@@ -45,6 +49,8 @@ enum Mood {
     Unauthorized,
     Stuck,
     NoSecrets,
+    NoPods,
+    Gated,
 }
 
 enum Answer {
@@ -58,6 +64,7 @@ struct Fake {
     authority: String,
     mood: Arc<Mutex<Mood>>,
     seen: Arc<Mutex<Vec<String>>>,
+    gate: Arc<AtomicBool>,
 }
 
 impl Fake {
@@ -89,11 +96,13 @@ impl Fake {
         let address = format!("https://{}", listener.local_addr().expect("an address"));
         let mood = Arc::new(Mutex::new(Mood::Well));
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let (shared, log) = (Arc::clone(&mood), Arc::clone(&seen));
+        let gate = Arc::new(AtomicBool::new(false));
+        let (shared, log, open) = (Arc::clone(&mood), Arc::clone(&seen), Arc::clone(&gate));
         thread::spawn(move || {
             for socket in listener.incoming().flatten() {
-                let (config, mood, log) = (config.clone(), shared.clone(), log.clone());
-                thread::spawn(move || serve(socket, config, &mood, &log));
+                let (config, mood) = (config.clone(), shared.clone());
+                let (log, open) = (log.clone(), open.clone());
+                thread::spawn(move || serve(socket, config, &mood, &log, &open));
             }
         });
         Self {
@@ -101,7 +110,12 @@ impl Fake {
             authority: ca.pem(),
             mood,
             seen,
+            gate,
         }
+    }
+
+    fn lets_through(&self, open: bool) {
+        self.gate.store(open, Ordering::SeqCst);
     }
 
     fn becomes(&self, mood: Mood) {
@@ -119,6 +133,7 @@ fn serve(
     config: Arc<ServerConfig>,
     mood: &Mutex<Mood>,
     log: &Mutex<Vec<String>>,
+    gate: &AtomicBool,
 ) {
     socket
         .set_read_timeout(Some(Duration::from_secs(60)))
@@ -140,6 +155,11 @@ fn serve(
         .unwrap_or_else(PoisonError::into_inner)
         .push(path.clone());
     let mood = *mood.lock().unwrap_or_else(PoisonError::into_inner);
+    if mood == Mood::Gated && path == "/api/v1/secrets" {
+        while !gate.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
     match answer(&path, mood) {
         Answer::Json(status, body) => {
             let body = body.to_string();
@@ -175,6 +195,7 @@ fn answer(path: &str, mood: Mood) -> Answer {
         (Mood::Stuck, _) => return Answer::Hold,
         (Mood::Changed, "/apis/apps/v1/statefulsets") => return refused(403),
         (Mood::NoSecrets, "/api/v1/secrets") => return refused(403),
+        (Mood::NoPods, "/api/v1/namespaces/shop/pods") => return refused(500),
         _ => {}
     }
     match path {
@@ -445,18 +466,22 @@ async fn a_gone_workload_is_removed_and_a_refused_kind_keeps_its_rows_as_unknown
 async fn one_silent_poll_changes_no_state_and_the_second_keeps_the_rows_as_unknown() {
     let (harness, fake) = connected("new").await;
     filled(&harness).await;
+    run(&harness, RELEASES).await;
     let seen = rows(&harness, SEEN).await;
     let workloads = rows(&harness, WORKLOADS).await;
 
     fake.becomes(Mood::Silent);
     run(&harness, CLUSTERS).await;
     eventually("the failure is noted", async || {
-        rows(&harness, "SELECT coalesce(error, '-') FROM kube_cluster").await != ["-"]
+        rows(&harness, NOTED).await != ["-"]
     })
     .await;
     tokio::time::sleep(PAUSE).await;
+    run(&harness, RELEASES).await;
     assert_eq!(rows(&harness, STATE).await, ["connected"]);
     assert_eq!(rows(&harness, WORKLOADS).await, workloads);
+    assert_eq!(rows(&harness, LOAD).await, ["1|4294967296"]);
+    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
 
     eventually("the cluster is silent", async || {
         run(&harness, CLUSTERS).await;
@@ -472,6 +497,9 @@ async fn one_silent_poll_changes_no_state_and_the_second_keeps_the_rows_as_unkno
         ]
     );
     assert_eq!(rows(&harness, SEEN).await, seen);
+    assert_eq!(rows(&harness, LOAD).await, [""]);
+    run(&harness, RELEASES).await;
+    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|unknown"]);
     harness.finish().await;
 }
 
@@ -506,8 +534,10 @@ async fn a_cluster_whose_poll_is_still_going_is_not_asked_again() {
 #[tokio::test]
 async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why() {
     let (harness, fake) = connected("connected").await;
-    fake.becomes(Mood::NoSecrets);
+    run(&harness, RELEASES).await;
+    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
 
+    fake.becomes(Mood::NoSecrets);
     run(&harness, RELEASES).await;
     let reply = harness
         .call(Who::Admin, "kube.release.list", json!({}))
@@ -523,9 +553,11 @@ async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why
 #[tokio::test]
 async fn with_secrets_switched_off_they_are_not_asked_for_at_any_level() {
     let (harness, fake) = connected("connected").await;
+    run(&harness, RELEASES).await;
+    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
     execute(
         &harness,
-        "UPDATE kube_cluster SET secrets = false, access = 'full'",
+        "UPDATE kube_cluster SET secrets = false, access = 'full', state = 'silent'",
     )
     .await;
 
@@ -538,6 +570,90 @@ async fn with_secrets_switched_off_they_are_not_asked_for_at_any_level() {
         data(&reply)["notes"],
         json!(["Keel may not see Secrets on production, so it does not read the releases there"])
     );
-    assert_eq!(fake.asked("/api/v1/secrets"), 0);
+    assert_eq!(fake.asked("/api/v1/secrets"), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn rows_outside_the_listed_namespaces_leave_even_when_the_cluster_does_not_answer() {
+    for (access, namespaces, workloads, releases) in [
+        ("view", r#"["elsewhere"]"#, 0, 0),
+        ("work", r#"["elsewhere"]"#, 3, 0),
+        ("view", r#"["Not a name"]"#, 3, 1),
+    ] {
+        let (harness, fake) = connected("new").await;
+        filled(&harness).await;
+        run(&harness, RELEASES).await;
+
+        fake.becomes(Mood::Silent);
+        execute(
+            &harness,
+            &format!("UPDATE kube_cluster SET access = '{access}', namespaces = '{namespaces}'"),
+        )
+        .await;
+        eventually("the failure is noted", async || {
+            run(&harness, CLUSTERS).await;
+            rows(&harness, NOTED).await != ["-"]
+        })
+        .await;
+        run(&harness, RELEASES).await;
+
+        let left = (
+            rows(&harness, WORKLOADS).await.len(),
+            rows(&harness, RELEASED).await.len(),
+        );
+        assert_eq!(left, (workloads, releases), "{access} {namespaces}");
+        harness.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn what_was_read_under_a_former_access_or_of_a_deleted_cluster_is_not_written() {
+    let (harness, fake) = connected("connected").await;
+    fake.becomes(Mood::Gated);
+
+    for (asked, change) in [
+        (1, "UPDATE kube_cluster SET access = 'work'"),
+        (2, "DELETE FROM kube_cluster"),
+    ] {
+        fake.lets_through(false);
+        tokio::join!(run(&harness, RELEASES), async {
+            eventually("the releases are asked for", async || {
+                fake.asked("/api/v1/secrets") == asked
+            })
+            .await;
+            execute(&harness, change).await;
+            fake.lets_through(true);
+        });
+        assert_eq!(
+            rows(&harness, RELEASED).await,
+            Vec::<String>::new(),
+            "{change}"
+        );
+        assert_eq!(
+            rows(&harness, EVENTS).await,
+            Vec::<String>::new(),
+            "{change}"
+        );
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_failed_workload_whose_pods_are_not_read_stays_failed() {
+    let (harness, fake) = connected("new").await;
+    filled(&harness).await;
+    let workloads = rows(&harness, WORKLOADS).await;
+
+    fake.becomes(Mood::NoPods);
+    let before = rows(&harness, SEEN).await;
+    harness.clock().advance(TimeDelta::seconds(1));
+    eventually("the second poll is stored", async || {
+        run(&harness, CLUSTERS).await;
+        rows(&harness, SEEN).await != before
+    })
+    .await;
+    assert!(fake.asked("/api/v1/namespaces/shop/pods") > 1);
+    assert_eq!(rows(&harness, WORKLOADS).await, workloads);
     harness.finish().await;
 }

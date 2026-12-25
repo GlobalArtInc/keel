@@ -68,6 +68,7 @@ pub(crate) struct Found {
     pub image_updater: bool,
     pub system: bool,
     pub changed_at: Option<DateTime<Utc>>,
+    pub pods_unread: bool,
 }
 
 pub(crate) struct Failure {
@@ -318,7 +319,7 @@ async fn read(
         .collect();
     let workloads: Vec<Found> = stream::iter(asked)
         .buffer_unordered(PODS_AT_ONCE)
-        .map(|(workload, status)| found(workload, status, &applications))
+        .map(|(workload, status, pods_unread)| found(workload, status, pods_unread, &applications))
         .collect()
         .await;
     Ok(Reading {
@@ -370,34 +371,39 @@ async fn judged(
     workload: Workload,
     now: DateTime<Utc>,
     until: Instant,
-) -> (Workload, Status) {
+) -> (Workload, Status, bool) {
     let status = status::of(&workload, &[], now);
     let by_pods = matches!(
         workload.kind,
         Kind::Deployment | Kind::StatefulSet | Kind::DaemonSet
     );
     if status != Status::Progress || !by_pods {
-        return (workload, status);
+        return (workload, status, false);
     }
     let (Ok(namespace), Ok(name)) = (
         Namespace::parse(&workload.namespace),
         Name::parse(&workload.name),
     ) else {
-        return (workload, status);
+        return (workload, status, false);
     };
     match within(until, client.pods(workload.kind, &namespace, &name)).await {
         Ok(pods) => {
             let status = status::of(&workload, &pods, now);
-            (workload, status)
+            (workload, status, false)
         }
         Err(error) => {
             tracing::warn!(namespace = %namespace, name = %name, error = %error, "the pods of a workload were not read");
-            (workload, status)
+            (workload, status, true)
         }
     }
 }
 
-fn found(workload: Workload, status: Status, applications: &[Application]) -> Found {
+fn found(
+    workload: Workload,
+    status: Status,
+    pods_unread: bool,
+    applications: &[Application],
+) -> Found {
     let owner = ownership::of(&workload, applications);
     Found {
         system: workload.namespace.starts_with(SYSTEM_PREFIX),
@@ -411,6 +417,7 @@ fn found(workload: Workload, status: Status, applications: &[Application]) -> Fo
         manager_name: owner.map(|owner| plain(&owner.name)),
         image_updater: workload.image_updater,
         changed_at: workload.changed_at,
+        pods_unread,
         namespace: workload.namespace,
         name: workload.name,
     }

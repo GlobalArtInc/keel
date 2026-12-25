@@ -4,6 +4,7 @@ mod cluster;
 mod clusters;
 mod component;
 mod poll;
+pub mod snapshot;
 mod store;
 mod workload;
 mod workloads;
