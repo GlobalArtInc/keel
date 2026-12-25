@@ -786,7 +786,7 @@ check "task.list answers an empty page" json_is "$site/tasks-before.json" 'doc["
 check "ctl note.export format=csv" keel_ok "$site/export.json" ctl note.export format=csv
 check "note.export answers a task ref" json_is "$site/export.json" 'doc["ok"] is True and list(doc["data"]) == ["task"] and re.fullmatch("[0-7][0-9A-HJKMNP-TV-Z]{25}", doc["data"]["task"]["id"])'
 export_id=$(json_get "$site/export.json" 'doc["data"]["task"]["id"]')
-check "task.get answers done within ${timeout}s" task_reaches "$site/export-done.json" "$export_id" done
+check "task.get answers done within ${timeout}s" task_reaches "$site/export-done.json" "$export_id" 'done'
 check "task.get answers the note count as progress, the exported count, the download and a log line per note" json_is "$site/export-done.json" "doc['data']['function'] == 'note.export' and doc['data']['class'] == 'export' and doc['data']['progress'] == '4/4' and doc['data']['result'] == {'exported': 4, 'download': {'function': 'task.download', 'params': {'id': '$export_id'}}} and sorted(line.split(' ', 1)[1] for line in doc['data']['logTail']) == ['exported alpha', 'exported beta', 'exported hers', 'exported x']"
 check "the export file holds the header and one record per note" test "$(cut -d, -f2 "$site/lib/tasks/$export_id.out" | sort | tr '\n' ' ')" = "alpha beta hers title x "
 check "GET /api/v1/x/task/download as root streams the export file" http_is "$site/export-download.csv" 200 GET "/api/v1/x/task/download?id=$export_id" '' "$root_cookie"
@@ -819,7 +819,7 @@ check "task.get answers running after the first note of the paced export" task_r
 check "keel serve stops on SIGTERM while the export runs" stop_serve
 check "the export is interrupted with its checkpoint kept" test "$(task_sql "SELECT state || ' ' || (checkpoint_json->>'written' = progress_done::text)::text FROM keel.task_job WHERE id = '$paced_id'")" = "interrupted true"
 start_serve resumed
-check "task.get answers done after the restart" task_reaches "$site/export-resumed.json" "$paced_id" done
+check "task.get answers done after the restart" task_reaches "$site/export-resumed.json" "$paced_id" 'done'
 check "GET /api/v1/instance after the restart is 200" http_is "$site/instance-resumed.json" 200 GET /api/v1/instance
 check "the handshake keeps its instance key across the restart" json_is "$site/instance-resumed.json" "doc['publicKey'] == $(json_get "$site/instance.json" 'json.dumps(doc["publicKey"])')"
 check "the resumed export answers the note count with each exported line exactly once" json_is "$site/export-resumed.json" "doc['data']['state'] == 'done' and doc['data']['progress'] == '4/4' and doc['data']['result'] == {'exported': 4, 'download': {'function': 'task.download', 'params': {'id': '$paced_id'}}} and doc['data']['error'] is None and sorted(line.split(' ', 1)[1] for line in doc['data']['logTail']) == ['exported alpha', 'exported beta', 'exported hers', 'exported x']"
