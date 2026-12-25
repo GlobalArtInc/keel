@@ -1,8 +1,9 @@
 <keel-terminal-styles />
 
-<div #bar class="bar">
+<div class="bar">
   <div class="seg">
     <button
+      #closer
       phxButton
       type="button"
       rounded
@@ -115,10 +116,13 @@
     <div class="over" data-ended>
       <p>{{ text().ended }}</p>
       <button
+        #again
         phxButton="primary"
         type="button"
         icon="refresh-cw"
         data-action="retry"
+        (keydown)="absorb($event)"
+        (keyup)="absorb($event)"
         (click)="retry()"
       >
         {{ text().retry }}
@@ -174,7 +178,7 @@
   </button>
 </div>
 
-<div class="foot">
+<div #foot class="foot" role="group" tabindex="-1" [attr.aria-label]="text().status">
   <span class="chip" role="status" [attr.data-phase]="state()">{{ stateText() }}</span>
   <span class="note"><ng-content /></span>
   <span class="note">{{ text().leave }}</span>
@@ -183,7 +187,7 @@
 <div class="problem" role="alert">
   @if (problem()) {
     <span>{{ problemText() }}</span>
-    @if (problem() === 'load') {
+    @if (problem()?.kind === 'load') {
       <button phxButton type="button" data-action="reload" (click)="start()">
         {{ text().retry }}
       </button>

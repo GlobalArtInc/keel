@@ -162,6 +162,8 @@
     },
     "diff": {
       "added": "Added line",
+      "endings": "Only the line endings changed",
+      "first": "Showing the first {shown} lines of {total}",
       "label": "File with its changes",
       "mode": {
         "changes": "Only changes",
@@ -806,7 +808,8 @@
       "close": "Close the session",
       "closeShort": "Close",
       "confirm": {
-        "text": "Lines in the text: {count}. A line that ends with a line break runs as a command.",
+        "list": "Text to paste",
+        "text": "Lines in the text: {count}. A line with ↵ runs as a command. Characters that cannot be seen are shown by their codes.",
         "title": "Paste text that runs at once?"
       },
       "copy": "Copy",
@@ -823,6 +826,7 @@
       "previous": "Previous match",
       "problem": {
         "copy": "Could not copy",
+        "large": "Not pasted. Lines in the text: {lines}, size: {size} KiB. One paste takes up to {maxLines} lines and {maxSize} KiB",
         "load": "The terminal could not be loaded",
         "lost": "Output came faster than it could be shown, part of it is missing",
         "paste": "The browser did not give the clipboard. Press Ctrl+Shift+V or Cmd+V in the terminal"
@@ -836,6 +840,7 @@
         "open": "Connected",
         "waiting": "Waiting for the connection"
       },
+      "status": "Terminal status",
       "up": "Arrow up"
     },
     "title": "Title",

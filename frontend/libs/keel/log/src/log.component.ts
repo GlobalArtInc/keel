@@ -18,6 +18,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
+import { saveFile } from '@globalart/keel/forms';
 import {
   PhxButtonComponent,
   PhxCheckboxComponent,
@@ -74,6 +75,7 @@ interface Anchor {
 
 const ROW_ESTIMATE = 22;
 const OVERSCAN = 12;
+const ANNOUNCE_INTERVAL = 1000;
 const SOURCE_COLORS = 6;
 const PERIODS: readonly KeelLogPeriodKind[] = ['tail', 'quarter', 'hour', 'day', 'custom'];
 const FILTERS: readonly KeelLogFilter[] = ['all', 'warn', 'error'];
@@ -118,6 +120,9 @@ export class KeelLogComponent {
   private frame: number | null = null;
   private seq = 0;
   private lastTop = 0;
+  private announcement = '';
+  private announceTimer: ReturnType<typeof setTimeout> | null = null;
+  private announcedAt = 0;
   private readonly heights = new Map<number, number>();
   private readonly colors = new Map<string, number>();
 
@@ -139,8 +144,15 @@ export class KeelLogComponent {
   protected readonly current = signal<number | null>(null);
   protected readonly notice = signal<'copied' | 'failed' | null>(null);
   protected readonly periodKind = linkedSignal(() => this.initialPeriod().kind);
-  protected readonly from = signal<string | null>(null);
-  protected readonly to = signal<string | null>(null);
+  protected readonly from = linkedSignal(() => {
+    const period = this.initialPeriod();
+    return period.kind === 'custom' ? period.from : null;
+  });
+  protected readonly to = linkedSignal(() => {
+    const period = this.initialPeriod();
+    return period.kind === 'custom' ? period.to : null;
+  });
+  protected readonly announced = signal('');
   protected readonly rangeError = signal<'start' | 'order' | null>(null);
 
   protected readonly paused = computed(() => this.frozen() !== null);
@@ -337,6 +349,11 @@ export class KeelLogComponent {
       onCleanup(() => subscription?.unsubscribe());
     });
 
+    effect(() => {
+      const text = this.query() === '' ? '' : this.foundText();
+      untracked(() => this.announce(text));
+    });
+
     afterRenderEffect(() => {
       this.rows();
       this.following();
@@ -359,6 +376,9 @@ export class KeelLogComponent {
     destroyRef.onDestroy(() => {
       resize?.disconnect();
       this.cancelFrame();
+      if (this.announceTimer !== null) {
+        clearTimeout(this.announceTimer);
+      }
     });
   }
 
@@ -462,12 +482,8 @@ export class KeelLogComponent {
   }
 
   protected download(): void {
-    const url = URL.createObjectURL(new Blob([this.export()], { type: 'text/plain' }));
-    const link = this.document.createElement('a');
-    link.href = url;
-    link.download = this.fileName();
-    link.click();
-    URL.revokeObjectURL(url);
+    const blob = new Blob([this.export()], { type: 'text/plain' });
+    saveFile({ blob, filename: this.fileName() }, this.document);
   }
 
   protected async copy(): Promise<void> {
@@ -487,13 +503,26 @@ export class KeelLogComponent {
           time ? (entry.at?.toISOString() ?? '') : '',
           entry.source ?? '',
           entry.level?.toUpperCase() ?? '',
-          entry.text,
+          entry.cut ? `${entry.text} … ${this.text().cut}` : entry.text,
         ]
           .filter((part) => part !== '')
           .join(' '),
       )
       .map((line) => `${line}\n`)
       .join('');
+  }
+
+  private announce(text: string): void {
+    this.announcement = text;
+    if (this.announceTimer !== null || text === this.announced()) {
+      return;
+    }
+    const wait = Math.max(0, this.announcedAt + ANNOUNCE_INTERVAL - Date.now());
+    this.announceTimer = setTimeout(() => {
+      this.announceTimer = null;
+      this.announcedAt = Date.now();
+      this.announced.set(this.announcement);
+    }, wait);
   }
 
   private timeText(entry: LogEntry): string {

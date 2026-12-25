@@ -204,8 +204,9 @@
 <div class="foot">
   <span class="chip state" role="status" [attr.data-phase]="phase()">{{ stateText() }}</span>
   @if (query()) {
-    <span class="chip" data-found>{{ foundText() }}</span>
+    <span class="chip" aria-hidden="true" data-found>{{ foundText() }}</span>
   }
+  <span class="sr-only" role="status" data-announce>{{ announced() }}</span>
   @if (waiting() > 0) {
     <span class="chip" data-waiting>{{ waitingText() }}</span>
   }

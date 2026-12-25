@@ -10,10 +10,13 @@
 @if (note(); as message) {
   <p class="note" role="status">{{ message }}</p>
 }
-@if (rows().length > 0) {
+@if (limitNote(); as message) {
+  <p class="note" role="status" data-limit>{{ message }}</p>
+}
+@if (drawn().rows.length > 0) {
   <div class="code" role="region" tabindex="0" [attr.aria-label]="text().label">
     <div class="lines">
-      @for (row of rows(); track row.id) {
+      @for (row of drawn().rows; track row.id) {
         @if (row.kind === 'skip') {
           <div class="row row_skip">
             <span class="num"></span><span class="sign"></span

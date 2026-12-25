@@ -9,10 +9,11 @@ const LEVELS: readonly KeelLogLevel[] = ['trace', 'debug', 'info', 'warn', 'erro
 const ESCAPE = String.fromCharCode(27);
 const BELL = String.fromCharCode(7);
 const ANSI = new RegExp(
-  `${ESCAPE}(?:\\[[0-?]*[ -/]*[@-~]|\\][^${BELL}${ESCAPE}]*(?:${BELL}|${ESCAPE}\\\\)?|[@-Z\\\\^_])`,
+  `${ESCAPE}(?:\\[[0-?]*[ -/]*[@-~]|\\][^${BELL}${ESCAPE}]*(?:${BELL}|${ESCAPE}\\\\)?|[ -/]+[0-~]|[@-Z\\\\^_])`,
   'g',
 );
 const CONTROL = /\p{Cc}/gu;
+const HIDDEN = /[\p{Cf}\u2028\u2029]/gu;
 
 export interface LogEntry {
   readonly seq: number;
@@ -26,23 +27,38 @@ export interface LogEntry {
 export function cleanText(text: string): string {
   return text
     .replace(ANSI, '')
-    .replace(CONTROL, (char) => (char === '\t' || char === '\n' ? char : ''));
+    .replace(CONTROL, (char) => (char === '\t' || char === '\n' ? char : ''))
+    .replace(HIDDEN, spelledOut);
 }
 
 export function entryOf(line: KeelLogLine, seq: number): LogEntry {
   const raw = String(line.text ?? '');
   const text = cleanText(raw.slice(0, KEEL_LOG_LINE_LIMIT * RAW_FACTOR));
   const cut = text.length > KEEL_LOG_LINE_LIMIT || raw.length > KEEL_LOG_LINE_LIMIT * RAW_FACTOR;
-  const source = line.source ? cleanText(line.source).slice(0, SOURCE_LIMIT) : '';
+  const source = line.source ? kept(line.source, cleanText(line.source), SOURCE_LIMIT) : '';
   const level = line.level ?? null;
   return {
     seq,
     at: timeOf(line.time),
     source: source === '' ? null : source,
     level: level !== null && LEVELS.includes(level) ? level : null,
-    text: cut ? text.slice(0, KEEL_LOG_LINE_LIMIT) : text,
+    text: kept(raw, text, KEEL_LOG_LINE_LIMIT),
     cut,
   };
+}
+
+function kept(raw: string, cleaned: string, limit: number): string {
+  const text = cleaned.slice(0, limit);
+  return raw.length > limit ? ownCopy(text) : text;
+}
+
+function ownCopy(text: string): string {
+  return JSON.parse(JSON.stringify(text)) as string;
+}
+
+function spelledOut(char: string): string {
+  const code = char.codePointAt(0) ?? 0;
+  return `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`;
 }
 
 export function passes(entry: LogEntry, filter: KeelLogFilter): boolean {

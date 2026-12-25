@@ -126,6 +126,11 @@
 .keys button:disabled {
   color: var(--phx-ink-muted);
 }
+.foot:focus-visible {
+  outline: var(--phx-focus-ring);
+  outline-offset: 4px;
+  border-radius: var(--phx-radius-small);
+}
 .chip {
   display: inline-flex;
   align-items: center;

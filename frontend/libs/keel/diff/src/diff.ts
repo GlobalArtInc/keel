@@ -1,5 +1,6 @@
 export const KEEL_DIFF_SIZE_LIMIT = 256 * 1024;
 export const KEEL_DIFF_EDIT_LIMIT = 3000;
+export const KEEL_DIFF_ROW_LIMIT = 5000;
 export const DIFF_CONTEXT = 3;
 
 export type DiffKind = 'same' | 'add' | 'del';
@@ -14,6 +15,13 @@ export interface DiffResult {
   readonly status: 'compared' | 'too-large' | 'too-different';
   readonly lines: readonly DiffLine[];
   readonly changed: boolean;
+  readonly endings: boolean;
+  readonly visited: number;
+}
+
+interface Script {
+  readonly steps: DiffKind[] | null;
+  readonly visited: number;
 }
 
 export function splitLines(text: string): string[] {
@@ -46,12 +54,12 @@ export function compare(before: string, after: string): DiffResult {
     tail += 1;
   }
   const middle = myers(a.slice(head, a.length - tail), b.slice(head, b.length - tail));
-  if (middle === null) {
-    return whole('too-different', after, true);
+  if (middle.steps === null) {
+    return whole('too-different', after, true, middle.visited);
   }
   const steps: DiffKind[] = [
     ...new Array<DiffKind>(head).fill('same'),
-    ...middle,
+    ...middle.steps,
     ...new Array<DiffKind>(tail).fill('same'),
   ];
   let from = 0;
@@ -65,31 +73,39 @@ export function compare(before: string, after: string): DiffResult {
     to += 1;
     return { kind, text: b[to - 1], line: to };
   });
-  return { status: 'compared', lines, changed: middle.some((kind) => kind !== 'same') };
+  const changed = middle.steps.some((kind) => kind !== 'same');
+  const endings = !changed && before !== after;
+  return { status: 'compared', lines, changed, endings, visited: middle.visited };
 }
 
 function sizeOf(text: string): number {
   return text.length > KEEL_DIFF_SIZE_LIMIT ? text.length : new Blob([text]).size;
 }
 
-function whole(status: 'too-large' | 'too-different', after: string, changed: boolean): DiffResult {
+function whole(
+  status: 'too-large' | 'too-different',
+  after: string,
+  changed: boolean,
+  visited = 0,
+): DiffResult {
   const lines = splitLines(after).map((text, index): DiffLine => ({
     kind: 'same',
     text,
     line: index + 1,
   }));
-  return { status, lines, changed };
+  return { status, lines, changed, endings: false, visited };
 }
 
-function myers(a: readonly string[], b: readonly string[]): DiffKind[] | null {
+function myers(a: readonly string[], b: readonly string[]): Script {
   if (a.length === 0 || b.length === 0) {
-    return [
+    const steps = [
       ...new Array<DiffKind>(a.length).fill('del'),
       ...new Array<DiffKind>(b.length).fill('add'),
     ];
+    return { steps, visited: 0 };
   }
   if (Math.abs(a.length - b.length) > KEEL_DIFF_EDIT_LIMIT) {
-    return null;
+    return { steps: null, visited: 0 };
   }
   const ids = new Map<string, number>();
   const intern = (line: string): number => {
@@ -106,6 +122,7 @@ function myers(a: readonly string[], b: readonly string[]): DiffKind[] | null {
   const offset = limit + 1;
   const reach = new Int32Array(2 * limit + 3);
   const trace: Int32Array[] = [];
+  let visited = 0;
   for (let edits = 0; edits <= limit; edits += 1) {
     for (let diagonal = -edits; diagonal <= edits; diagonal += 2) {
       const down =
@@ -113,18 +130,20 @@ function myers(a: readonly string[], b: readonly string[]): DiffKind[] | null {
         (diagonal !== edits && reach[offset + diagonal - 1] < reach[offset + diagonal + 1]);
       let x = down ? reach[offset + diagonal + 1] : reach[offset + diagonal - 1] + 1;
       let y = x - diagonal;
+      const start = x;
       while (x < left.length && y < right.length && left[x] === right[y]) {
         x += 1;
         y += 1;
       }
       reach[offset + diagonal] = x;
+      visited += x - start + 1;
       if (x >= left.length && y >= right.length) {
-        return backtrack(trace, left.length, right.length);
+        return { steps: backtrack(trace, left.length, right.length), visited };
       }
     }
     trace.push(reach.slice(offset - edits, offset + edits + 1));
   }
-  return null;
+  return { steps: null, visited };
 }
 
 function backtrack(trace: readonly Int32Array[], width: number, height: number): DiffKind[] {

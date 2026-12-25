@@ -18,37 +18,44 @@ import {
 import { KeelI18n } from '@globalart/keel/client';
 import {
   PhxButtonComponent,
-  PhxConfirmService,
   PhxIconButtonComponent,
+  PhxModalService,
   PhxSearchbarComponent,
+  type PhxModalRef,
 } from '@globalart/phoenix-ui';
-import type { FitAddon } from '@xterm/addon-fit';
-import type { SearchAddon } from '@xterm/addon-search';
-import type { Terminal } from '@xterm/xterm';
-import type { Subscription } from 'rxjs';
+import { firstValueFrom, type Subscription } from 'rxjs';
 import type { KeelDuplex, KeelDuplexState } from './duplex';
-import { KEEL_TERMINAL_ENGINE } from './engine';
+import { KEEL_TERMINAL_ENGINE, type KeelTerminalEngine } from './engine';
 import {
+  PASTE_BYTES,
+  PASTE_LINES,
   arrowSequence,
   cleanPaste,
-  harden,
+  endsLine,
   openLink,
-  pastedLines,
+  pasteSize,
   runsAtOnce,
   withControl,
   type ArrowKey,
+  type PasteSize,
 } from './guard';
+import { KeelTerminalPasteComponent } from './paste.component';
+import { TerminalSession } from './session';
 import { KeelTerminalStylesComponent } from './styles.component';
 import { readTheme } from './theme';
 
-export const HELD_OUTPUT_LIMIT = 1024 * 1024;
-export const PENDING_OUTPUT_LIMIT = 8 * 1024 * 1024;
+type ProblemKind = 'load' | 'lost' | 'paste' | 'large' | 'copy';
 
-type Problem = 'load' | 'lost' | 'paste' | 'copy';
+interface Problem {
+  readonly kind: ProblemKind;
+  readonly params?: Record<string, number>;
+}
 
 const FONT_SIZE = 14;
 const SCROLLBACK = 5000;
-const PASTE_PREVIEW = 50;
+const PASTE_WIDTH = 720;
+
+let questions = 0;
 
 @Component({
   selector: 'keel-terminal',
@@ -72,7 +79,7 @@ export class KeelTerminalComponent {
 
   private readonly i18n = inject(KeelI18n);
   private readonly load = inject(KEEL_TERMINAL_ENGINE);
-  private readonly confirm = inject(PhxConfirmService);
+  private readonly modals = inject(PhxModalService);
   private readonly zone = inject(NgZone);
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
@@ -80,22 +87,24 @@ export class KeelTerminalComponent {
 
   private readonly screen = viewChild.required<ElementRef<HTMLElement>>('screen');
   private readonly mount = viewChild.required<ElementRef<HTMLElement>>('mount');
-  private readonly bar = viewChild.required<ElementRef<HTMLElement>>('bar');
+  private readonly foot = viewChild.required<ElementRef<HTMLElement>>('foot');
+  private readonly closer = viewChild.required<string, ElementRef<HTMLElement>>('closer', {
+    read: ElementRef,
+  });
+  private readonly again = viewChild<string, ElementRef<HTMLElement>>('again', {
+    read: ElementRef,
+  });
   private readonly finder = viewChild(PhxSearchbarComponent);
 
-  private terminal: Terminal | null = null;
-  private fitter: FitAddon | null = null;
-  private searcher: SearchAddon | null = null;
-  private held: Uint8Array[] = [];
-  private heldSize = 0;
-  private pending = 0;
+  private engine: KeelTerminalEngine | null = null;
+  private subscription: Subscription | null = null;
+  private question: PhxModalRef<boolean, string> | null = null;
+  private unfinished = false;
   private frame: number | null = null;
   private destroyed = false;
   private readonly releases: (() => void)[] = [];
 
-  private readonly ready = signal(false);
-  private readonly attempt = signal(0);
-  private readonly broken = signal(false);
+  private readonly session = signal<TerminalSession | null>(null);
   protected readonly problem = signal<Problem | null>(null);
   protected readonly selected = signal(false);
   protected readonly control = signal(false);
@@ -104,8 +113,8 @@ export class KeelTerminalComponent {
   protected readonly missed = signal(false);
   protected readonly maximized = signal(false);
 
-  protected readonly state = computed<KeelDuplexState>(() =>
-    this.broken() ? 'closed' : this.duplex().state(),
+  protected readonly state = computed<KeelDuplexState>(
+    () => this.session()?.state() ?? this.duplex().state(),
   );
   protected readonly open = computed(() => this.state() === 'open');
 
@@ -127,46 +136,45 @@ export class KeelTerminalComponent {
     keys: this.i18n.t('keel.terminal.keys'),
     up: this.i18n.t('keel.terminal.up'),
     down: this.i18n.t('keel.terminal.down'),
+    status: this.i18n.t('keel.terminal.status'),
     leave: this.i18n.t('keel.terminal.leave'),
   }));
   protected readonly stateText = computed(() => this.i18n.t(`keel.terminal.state.${this.state()}`));
   protected readonly problemText = computed(() => {
     const problem = this.problem();
-    return problem === null ? '' : this.i18n.t(`keel.terminal.problem.${problem}`);
+    return problem === null
+      ? ''
+      : this.i18n.t(`keel.terminal.problem.${problem.kind}`, problem.params);
   });
 
   constructor() {
-    let current: KeelDuplex | null = null;
-    effect((onCleanup) => {
+    effect(() => {
       const duplex = this.duplex();
-      this.attempt();
-      let subscription: Subscription | undefined;
-      untracked(() => {
-        if (current !== null && current !== duplex) {
-          this.clear();
-        }
-        current = duplex;
-        this.broken.set(false);
-        this.zone.runOutsideAngular(() => {
-          subscription = duplex.output.subscribe({
-            next: (bytes) => this.receive(bytes),
-            error: () => this.zone.run(() => this.broken.set(true)),
-          });
-        });
-      });
-      onCleanup(() => subscription?.unsubscribe());
+      untracked(() => this.connect(duplex));
     });
 
     effect(() => {
-      const open = this.open();
-      const duplex = this.duplex();
-      if (open && this.ready()) {
-        untracked(() => this.announceSize(duplex));
+      const session = this.session();
+      if (session !== null && session.mounted() && session.open()) {
+        untracked(() => session.announce());
+      }
+    });
+
+    effect(() => {
+      if (!this.open()) {
+        untracked(() => this.question?.close(false));
+      }
+    });
+
+    effect(() => {
+      if (this.state() === 'closed') {
+        afterNextRender(() => this.offerRetry(), { injector: this.injector });
       }
     });
 
     afterNextRender(() => {
       this.guardInput();
+      this.watch();
       void this.start();
     });
 
@@ -178,7 +186,10 @@ export class KeelTerminalComponent {
       for (const release of this.releases) {
         release();
       }
-      this.terminal?.dispose();
+      this.subscription?.unsubscribe();
+      this.question?.close(false);
+      this.session()?.end();
+      this.session.set(null);
     });
   }
 
@@ -186,118 +197,97 @@ export class KeelTerminalComponent {
     this.problem.set(null);
     try {
       const engine = await this.load();
-      const view = this.document.defaultView;
-      const family = view
-        ?.getComputedStyle(this.host.nativeElement)
-        .getPropertyValue('--phx-font-mono');
-      const fontFamily = family?.trim() || 'monospace';
-      await Promise.allSettled([this.document.fonts?.load(`${FONT_SIZE}px ${fontFamily}`)]);
-      if (this.destroyed) {
+      await Promise.allSettled([this.document.fonts?.load(`${FONT_SIZE}px ${this.fontFamily()}`)]);
+      if (this.destroyed || this.engine !== null) {
         return;
       }
-      this.zone.runOutsideAngular(() => {
-        const terminal = engine.terminal({
-          fontFamily,
-          fontSize: FONT_SIZE,
-          scrollback: SCROLLBACK,
-          cursorBlink: true,
-          minimumContrastRatio: 4.5,
-          theme: readTheme(this.host.nativeElement),
-        });
-        this.terminal = terminal;
-        harden(terminal);
-        this.fitter = engine.fit();
-        this.searcher = engine.search();
-        terminal.loadAddon(this.fitter);
-        terminal.loadAddon(this.searcher);
-        terminal.loadAddon(engine.links((uri) => this.follow(uri)));
-        terminal.open(this.mount().nativeElement);
-        terminal.textarea?.setAttribute('aria-label', this.text().input);
-        terminal.attachCustomKeyEventHandler((event) => this.onKey(event));
-        terminal.onData((data) => this.typed(data));
-        terminal.onBinary((data) => this.send(Uint8Array.from(data, (char) => char.charCodeAt(0))));
-        terminal.onResize(({ cols, rows }) => {
-          if (untracked(this.open)) {
-            this.duplex().resize(cols, rows);
-          }
-        });
-        terminal.onSelectionChange(() =>
-          this.zone.run(() => this.selected.set(terminal.hasSelection())),
-        );
-        this.watch();
-        this.fit();
-        for (const bytes of this.held) {
-          this.write(bytes);
-        }
-        this.held = [];
-        this.heldSize = 0;
-      });
-      this.ready.set(true);
+      this.engine = engine;
+      const session = this.session();
+      if (session !== null) {
+        this.show(session);
+      }
     } catch (error) {
-      console.error(error);
-      this.terminal?.dispose();
-      this.terminal = null;
-      this.problem.set('load');
+      this.unloaded(error);
     }
   }
 
   protected close(): void {
-    this.duplex().close();
+    this.session()?.duplex.close();
   }
 
   protected retry(): void {
-    const failed = this.broken();
-    this.problem.set(null);
-    this.duplex().retry();
-    if (failed) {
-      this.attempt.update((count) => count + 1);
+    const duplex = this.session()?.duplex;
+    if (duplex === undefined) {
+      return;
     }
-    this.terminal?.focus();
+    const session = this.renew(duplex);
+    duplex.retry();
+    if (this.subscription === null || this.subscription.closed) {
+      this.listen(duplex);
+    }
+    session.focus();
   }
 
   protected async pasteClipboard(): Promise<void> {
+    const session = this.session();
     let text: string;
     try {
       text = await navigator.clipboard.readText();
     } catch {
-      this.problem.set('paste');
+      if (this.session() === session) {
+        this.problem.set({ kind: 'paste' });
+      }
       return;
     }
-    await this.paste(text);
+    if (this.session() === session) {
+      await this.paste(text);
+    }
   }
 
   async paste(text: string): Promise<void> {
-    const terminal = this.terminal;
-    const clean = cleanPaste(text);
-    if (terminal === null || clean === '' || !this.open()) {
+    const session = this.session();
+    if (session === null || !session.mounted() || !session.open()) {
       return;
     }
-    if (runsAtOnce(clean)) {
-      const lines = pastedLines(clean);
-      const confirmed = await this.confirm.confirm({
-        title: this.i18n.t('keel.terminal.confirm.title'),
-        text: this.i18n.t('keel.terminal.confirm.text', { count: lines.length }),
-        items: lines.slice(0, PASTE_PREVIEW),
-        confirmLabel: this.i18n.t('keel.terminal.paste'),
-      });
-      if (!confirmed || this.destroyed || !this.open()) {
-        return;
-      }
+    this.settle();
+    const clean = cleanPaste(text);
+    if (clean === '') {
+      return;
     }
-    terminal.paste(clean);
-    terminal.focus();
+    const size = pasteSize(clean);
+    if (size.lines > PASTE_LINES || size.bytes > PASTE_BYTES) {
+      this.refuse(size);
+      return;
+    }
+    if (runsAtOnce(clean) && !(await this.ask(clean))) {
+      return;
+    }
+    if (this.session() !== session || !session.open()) {
+      return;
+    }
+    session.insert(clean);
+    session.focus();
   }
 
   protected async copy(): Promise<void> {
-    const selection = this.terminal?.getSelection() ?? '';
+    const session = this.session();
+    const selection = session?.parts?.terminal.getSelection() ?? '';
     if (selection === '') {
       return;
     }
+    let copied = true;
     try {
       await navigator.clipboard.writeText(selection);
-      this.problem.set(null);
     } catch {
-      this.problem.set('copy');
+      copied = false;
+    }
+    if (this.session() !== session) {
+      return;
+    }
+    if (copied) {
+      this.settle();
+    } else {
+      this.problem.set({ kind: 'copy' });
     }
   }
 
@@ -314,9 +304,10 @@ export class KeelTerminalComponent {
     this.searching.set(false);
     this.query.set('');
     this.missed.set(false);
-    this.searcher?.clearDecorations();
-    this.terminal?.clearSelection();
-    this.terminal?.focus();
+    const session = this.session();
+    session?.parts?.searcher.clearDecorations();
+    session?.parts?.terminal.clearSelection();
+    session?.focus();
   }
 
   protected search(query: string): void {
@@ -326,8 +317,8 @@ export class KeelTerminalComponent {
 
   protected find(direction: 1 | -1): void {
     const query = this.query();
-    const searcher = this.searcher;
-    if (searcher === null || query === '') {
+    const searcher = this.session()?.parts?.searcher;
+    if (searcher === undefined || query === '') {
       this.missed.set(false);
       return;
     }
@@ -340,8 +331,9 @@ export class KeelTerminalComponent {
   }
 
   protected press(key: 'escape' | 'tab' | ArrowKey): void {
-    const terminal = this.terminal;
-    if (terminal === null) {
+    const session = this.session();
+    const terminal = session?.parts?.terminal;
+    if (session === null || terminal === undefined) {
       return;
     }
     let data = String.fromCharCode(key === 'tab' ? 9 : 27);
@@ -349,32 +341,186 @@ export class KeelTerminalComponent {
       data = arrowSequence(key, terminal.modes.applicationCursorKeysMode, this.control());
     }
     this.control.set(false);
-    this.send(new TextEncoder().encode(data));
-    terminal.focus();
+    session.send(data);
+    session.focus();
   }
 
   protected toggleControl(): void {
     this.control.update((control) => !control);
-    this.terminal?.focus();
+    this.session()?.focus();
+  }
+
+  protected absorb(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    const printable = event.key.length === 1;
+    if (printable && event.key !== ' ') {
+      this.unfinished = true;
+    }
+    if ((printable || event.key === 'Enter') && (this.unfinished || event.repeat)) {
+      event.preventDefault();
+    }
+    if (event.type === 'keydown' && (event.key === 'Enter' || event.key === 'Tab')) {
+      this.unfinished = false;
+    }
   }
 
   protected holdFocus(event: Event): void {
     event.preventDefault();
   }
 
-  private typed(data: string): void {
+  private connect(duplex: KeelDuplex): void {
+    this.question?.close(false);
+    const typing = this.session()?.parts?.terminal.element?.contains(this.document.activeElement);
+    this.subscription?.unsubscribe();
+    this.renew(duplex);
+    this.listen(duplex);
+    if (typing === true) {
+      this.leave();
+    }
+  }
+
+  private listen(duplex: KeelDuplex): void {
+    this.zone.runOutsideAngular(() => {
+      this.subscription = duplex.output.subscribe({
+        next: (bytes) => untracked(this.session)?.receive(bytes),
+        error: () => this.zone.run(() => untracked(this.session)?.fail()),
+      });
+    });
+  }
+
+  private renew(duplex: KeelDuplex): TerminalSession {
+    this.question?.close(false);
+    this.session()?.end();
+    this.unfinished = false;
+    this.selected.set(false);
+    this.control.set(false);
+    this.missed.set(false);
+    this.settle();
+    const session = new TerminalSession(duplex, {
+      typed: (data) => this.typed(data),
+      review: (text) => this.zone.run(() => void this.paste(text)),
+      lost: () => this.lose(),
+    });
+    this.session.set(session);
+    try {
+      this.show(session);
+    } catch (error) {
+      this.unloaded(error);
+    }
+    return session;
+  }
+
+  private show(session: TerminalSession): void {
+    const engine = this.engine;
+    if (engine === null) {
+      return;
+    }
+    this.zone.runOutsideAngular(() => {
+      const terminal = engine.terminal({
+        fontFamily: this.fontFamily(),
+        fontSize: FONT_SIZE,
+        lineHeight: 1.12,
+        scrollback: SCROLLBACK,
+        cursorBlink: true,
+        minimumContrastRatio: 4.5,
+        theme: readTheme(this.host.nativeElement),
+      });
+      try {
+        const fitter = engine.fit();
+        const searcher = engine.search();
+        terminal.loadAddon(fitter);
+        terminal.loadAddon(searcher);
+        terminal.loadAddon(engine.links((uri) => this.follow(uri)));
+        terminal.open(this.mount().nativeElement);
+        terminal.textarea?.setAttribute('aria-label', this.text().input);
+        terminal.attachCustomKeyEventHandler((event) => this.onKey(event));
+        terminal.onSelectionChange(() =>
+          this.zone.run(() => this.selected.set(terminal.hasSelection())),
+        );
+        fitter.fit();
+        session.attach({ terminal, fitter, searcher });
+      } catch (error) {
+        terminal.dispose();
+        throw error;
+      }
+    });
+  }
+
+  private unloaded(error: unknown): void {
+    console.error(error);
+    this.engine = null;
+    this.problem.set({ kind: 'load' });
+  }
+
+  private fontFamily(): string {
+    const family = this.document.defaultView
+      ?.getComputedStyle(this.host.nativeElement)
+      .getPropertyValue('--phx-font-mono');
+    return family?.trim() || 'monospace';
+  }
+
+  private async ask(text: string): Promise<boolean> {
+    this.question?.close(false);
+    questions += 1;
+    const question = this.modals.open<KeelTerminalPasteComponent, string, boolean>(
+      KeelTerminalPasteComponent,
+      {
+        title: this.i18n.t('keel.terminal.confirm.title'),
+        width: PASTE_WIDTH,
+        data: text,
+        key: `keel-terminal-paste-${questions}`,
+      },
+    );
+    this.question = question;
+    const confirmed = await firstValueFrom(question.afterClosed);
+    if (this.question === question) {
+      this.question = null;
+    }
+    return confirmed === true;
+  }
+
+  private refuse(size: PasteSize): void {
+    this.problem.set({
+      kind: 'large',
+      params: {
+        lines: size.lines,
+        size: Math.ceil(size.bytes / 1024),
+        maxLines: PASTE_LINES,
+        maxSize: PASTE_BYTES / 1024,
+      },
+    });
+  }
+
+  private settle(): void {
+    if (this.problem()?.kind !== 'load') {
+      this.problem.set(null);
+    }
+  }
+
+  private typed(data: string): string {
     let sent = data;
     if (untracked(this.control) && data.length === 1) {
       sent = withControl(data);
       this.zone.run(() => this.control.set(false));
     }
-    this.send(new TextEncoder().encode(sent));
+    this.unfinished = !endsLine(sent);
+    return sent;
   }
 
-  private send(bytes: Uint8Array): void {
-    if (untracked(this.open)) {
-      this.duplex().input(bytes);
+  private offerRetry(): void {
+    const active = this.document.activeElement;
+    if (
+      this.state() === 'closed' &&
+      (this.screen().nativeElement.contains(active) || this.closer().nativeElement === active)
+    ) {
+      this.again()?.nativeElement.focus();
     }
+  }
+
+  private leave(): void {
+    this.foot().nativeElement.focus();
   }
 
   private follow(uri: string): void {
@@ -385,12 +531,14 @@ export class KeelTerminalComponent {
   }
 
   private onKey(event: KeyboardEvent): boolean {
+    if (event.key === 'Tab' && untracked(this.state) === 'closed') {
+      return false;
+    }
     if (!event.ctrlKey || !event.shiftKey) {
       return true;
     }
     const actions: Partial<Record<string, () => void>> = {
-      Enter: () =>
-        this.bar().nativeElement.querySelector<HTMLElement>('button:not([disabled])')?.focus(),
+      Enter: () => this.leave(),
       KeyF: () => this.toggleSearch(),
       KeyC: () => void this.copy(),
     };
@@ -405,53 +553,10 @@ export class KeelTerminalComponent {
     return false;
   }
 
-  private receive(bytes: Uint8Array): void {
-    if (this.terminal !== null) {
-      this.write(bytes);
-      return;
-    }
-    if (this.heldSize + bytes.length > HELD_OUTPUT_LIMIT) {
-      this.lose();
-      return;
-    }
-    this.held.push(bytes);
-    this.heldSize += bytes.length;
-  }
-
-  private write(bytes: Uint8Array): void {
-    if (this.pending + bytes.length > PENDING_OUTPUT_LIMIT) {
-      this.lose();
-      return;
-    }
-    this.pending += bytes.length;
-    this.terminal?.write(bytes, () => {
-      this.pending -= bytes.length;
-    });
-  }
-
   private lose(): void {
-    if (untracked(this.problem) !== 'lost') {
-      this.zone.run(() => this.problem.set('lost'));
+    if (untracked(this.problem)?.kind !== 'lost') {
+      this.zone.run(() => this.problem.set({ kind: 'lost' }));
     }
-  }
-
-  private clear(): void {
-    this.held = [];
-    this.heldSize = 0;
-    this.problem.set(null);
-    this.control.set(false);
-    this.terminal?.reset();
-  }
-
-  private announceSize(duplex: KeelDuplex): void {
-    const terminal = this.terminal;
-    if (terminal !== null) {
-      duplex.resize(terminal.cols, terminal.rows);
-    }
-  }
-
-  private fit(): void {
-    this.fitter?.fit();
   }
 
   private watch(): void {
@@ -462,13 +567,14 @@ export class KeelTerminalComponent {
       }
       this.frame = requestAnimationFrame(() => {
         this.frame = null;
-        this.fit();
+        this.session()?.parts?.fitter.fit();
       });
     });
     resize.observe(this.mount().nativeElement);
     const repaint = (): void => {
-      if (this.terminal !== null) {
-        this.terminal.options.theme = readTheme(this.host.nativeElement);
+      const terminal = this.session()?.parts?.terminal;
+      if (terminal !== undefined) {
+        terminal.options.theme = readTheme(this.host.nativeElement);
       }
     };
     const theme = new MutationObserver(repaint);

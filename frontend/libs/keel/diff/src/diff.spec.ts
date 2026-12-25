@@ -38,7 +38,7 @@ describe('the line diff', () => {
     expect(compare('a\n', 'a').changed).toBe(false);
   });
 
-  it('compares a file of 256 KiB quickly and rebuilds both sides', () => {
+  it('compares a file of 256 KiB in few steps and rebuilds both sides', () => {
     const before = numbered(14_000);
     const after = [...before];
     for (let index = 0; index < after.length; index += 70) {
@@ -48,9 +48,7 @@ describe('the line diff', () => {
     expect(right.length).toBeLessThanOrEqual(KEEL_DIFF_SIZE_LIMIT);
     expect(right.length).toBeGreaterThan(200 * 1024);
 
-    const started = performance.now();
     const result = compare(left, right);
-    const spent = performance.now() - started;
 
     expect(result.status).toBe('compared');
     const side = (dropped: string): string =>
@@ -60,7 +58,13 @@ describe('the line diff', () => {
         .join('\n');
     expect(side('add')).toBe(left);
     expect(side('del')).toBe(right);
-    expect(spent).toBeLessThan(1000);
+    expect(result.visited).toBeLessThan(200_000);
+  });
+
+  it('tells a change of line endings from no change at all', () => {
+    expect(compare('a\r\nb\r\n', 'a\nb\n')).toMatchObject({ changed: false, endings: true });
+    expect(compare('a\n', 'a')).toMatchObject({ changed: false, endings: true });
+    expect(compare('a\n', 'a\n')).toMatchObject({ changed: false, endings: false });
   });
 
   it('gives up on a file over the limit or on two unrelated files and shows the new one', () => {
@@ -145,6 +149,28 @@ describe('keel-diff', () => {
     const marked = element.querySelector<HTMLElement>('[data-tone="danger"]');
     expect(marked?.dataset['line']).toBe('2');
     expect(marked?.querySelector('.sr-only')?.textContent).toBe('No build');
+  });
+
+  it('says that only the line endings changed', () => {
+    fixture.componentRef.setInput('before', 'a\r\nb\r\n');
+    fixture.componentRef.setInput('after', 'a\nb\n');
+    fixture.detectChanges();
+
+    expect(element.querySelector('.note')?.textContent).toBe('Only the line endings changed');
+  });
+
+  it('draws the first five thousand lines and says how many there are', () => {
+    const file = numbered(6000).join('\n');
+    fixture.componentRef.setInput('before', file);
+    fixture.componentRef.setInput('after', file);
+    fixture.detectChanges();
+
+    expect(element.querySelectorAll('.row')).toHaveLength(5000);
+    expect(element.querySelector('[data-limit]')?.textContent).toBe(
+      'Showing the first 5000 lines of 6000',
+    );
+    expect(fixture.componentInstance.reveal(5000)).toBe(true);
+    expect(fixture.componentInstance.reveal(5001)).toBe(false);
   });
 
   it('reveals a hidden line by opening the whole file', () => {

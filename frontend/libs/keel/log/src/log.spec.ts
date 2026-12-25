@@ -1,7 +1,10 @@
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { KeelBoot, KeelI18n } from '@globalart/keel/client';
 import { format, lookup } from '@globalart/keel/meta';
-import { providePhoenixIcons } from '@globalart/phoenix-ui';
+import { PhxSelectComponent, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { Subject } from 'rxjs';
 import en from '../../../../../crates/kernel/i18n/en.json';
 import { KEEL_LOG_LINE_LIMIT, entryOf } from './buffer';
@@ -55,6 +58,8 @@ describe('keel-log', () => {
     input!.value = query;
     input!.dispatchEvent(new Event('input'));
     tick(FRAME);
+    fixture.detectChanges();
+    tick();
     fixture.detectChanges();
   };
   const textOf = (selector: string): string =>
@@ -166,24 +171,19 @@ describe('keel-log', () => {
   it('asks its host for a period and refuses a range that ends before it starts', () => {
     const asked: KeelLogPeriod[] = [];
     fixture.componentInstance.period.subscribe((period) => asked.push(period));
-    const component = fixture.componentInstance as unknown as {
-      choosePeriod(value: string): void;
-      from: { set(value: string): void };
-      to: { set(value: string): void };
-    };
-    component.choosePeriod('hour');
-    component.choosePeriod('custom');
-    fixture.detectChanges();
-    const submit = (): void => {
+    const show = (from: string, to: string): void => {
+      fixture.componentRef.setInput('initialPeriod', { kind: 'custom', from, to });
+      fixture.detectChanges();
       element.querySelector<HTMLButtonElement>('.range button[type="submit"]')?.click();
       fixture.detectChanges();
     };
-    component.from.set('2026-12-25T12:00:00Z');
-    component.to.set('2026-12-25T11:00:00Z');
-    submit();
+    fixture.debugElement
+      .query(By.directive(PhxSelectComponent))
+      .triggerEventHandler('change', 'hour');
+
+    show('2026-12-25T12:00:00Z', '2026-12-25T11:00:00Z');
     expect(textOf('.range__error')).toBe('The end must be later than the start');
-    component.to.set('2026-12-25T13:00:00Z');
-    submit();
+    show('2026-12-25T12:00:00Z', '2026-12-25T13:00:00Z');
 
     expect(asked).toEqual([
       { kind: 'hour' },
@@ -191,7 +191,27 @@ describe('keel-log', () => {
     ]);
   });
 
-  it('downloads what is shown, without the time once the time is hidden', async () => {
+  it('tells a screen reader how many lines match, at most once a second', fakeAsync(() => {
+    source.next({ text: 'hit 1' });
+    render();
+    search('hit');
+    tick(1000);
+    source.next({ text: 'hit 2' });
+    render();
+    tick();
+    fixture.detectChanges();
+    expect(textOf('[data-announce]')).toBe('Found: 2 lines');
+
+    source.next({ text: 'hit 3' });
+    render();
+    expect(textOf('[data-found]')).toBe('Found: 3 lines');
+    expect(textOf('[data-announce]')).toBe('Found: 2 lines');
+    tick(1000);
+    fixture.detectChanges();
+    expect(textOf('[data-announce]')).toBe('Found: 3 lines');
+  }));
+
+  it('downloads what is shown, marking cut lines and leaving out a hidden time', async () => {
     const saved: Blob[] = [];
     URL.createObjectURL = (blob: Blob) => {
       saved.push(blob);
@@ -201,20 +221,26 @@ describe('keel-log', () => {
     const followed = jest
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(() => undefined);
-    source.next([{ text: 'one', level: 'info', time: '2026-12-25T10:00:00Z' }, { text: 'two' }]);
-    await new Promise((done) => setTimeout(done, FRAME * 2));
-    fixture.detectChanges();
-    const input = element.querySelector<HTMLInputElement>('input[type="search"]');
-    input!.value = 'one';
-    input!.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    element.querySelector<HTMLInputElement>('phx-checkbox input')?.click();
-    click('download');
-    click('time');
-    click('download');
+    const long = `one ${'x'.repeat(KEEL_LOG_LINE_LIMIT)}`;
 
+    fakeAsync(() => {
+      source.next([
+        { text: 'one', level: 'info', time: '2026-12-25T10:00:00Z' },
+        { text: 'two' },
+        { text: long },
+      ]);
+      render();
+      search('one');
+      element.querySelector<HTMLInputElement>('phx-checkbox input')?.click();
+      click('download');
+      click('time');
+      click('download');
+      tick(1000);
+    })();
+
+    const cut = `${long.slice(0, KEEL_LOG_LINE_LIMIT)} … the line is cut at 8000 characters\n`;
     const texts = await Promise.all(saved.map((blob) => blob.text()));
-    expect(texts).toEqual(['2026-12-25T10:00:00.000Z INFO one\n', 'INFO one\n']);
+    expect(texts).toEqual([`2026-12-25T10:00:00.000Z INFO one\n${cut}`, `INFO one\n${cut}`]);
     followed.mockRestore();
   });
 
@@ -226,6 +252,37 @@ describe('keel-log', () => {
     expect(colored.text).toBe('red\ttab');
     expect(long.text).toHaveLength(KEEL_LOG_LINE_LIMIT);
     expect(long.cut).toBe(true);
+  });
+
+  it('drops a choice of character set and spells out invisible characters', () => {
+    const escape = String.fromCharCode(27);
+    const entry = entryOf(
+      { text: `a${escape}(B${escape}[mb \u202Ec\u200B\u2028d`, source: 'web\u2066' },
+      1,
+    );
+
+    expect(entry.text).toBe('ab <U+202E>c<U+200B><U+2028>d');
+    expect(entry.source).toBe('web<U+2066>');
+  });
+
+  it('does not keep a huge line in memory for the sake of its beginning', () => {
+    setFlagsFromString('--expose-gc');
+    const collect = runInNewContext('gc') as () => void;
+    const used = (): number => {
+      collect();
+      return process.memoryUsage().heapUsed;
+    };
+    const before = used();
+
+    const entries = Array.from({ length: 100 }, (_, index) =>
+      entryOf(
+        { text: String(index).padEnd(400_000, 'x'), source: String(index).padEnd(100_000, 's') },
+        index,
+      ),
+    );
+
+    expect(used() - before).toBeLessThan(10_000_000);
+    expect(entries).toHaveLength(100);
   });
 
   it('shows hostile markup as characters', fakeAsync(() => {

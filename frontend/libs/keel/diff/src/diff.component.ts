@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { KeelI18n } from '@globalart/keel/client';
 import { PhxSwitcherComponent, type PhxSwitcherOption } from '@globalart/phoenix-ui';
-import { DIFF_CONTEXT, compare, type DiffKind, type DiffLine } from './diff';
+import { DIFF_CONTEXT, KEEL_DIFF_ROW_LIMIT, compare, type DiffKind, type DiffLine } from './diff';
 import { highlightYaml, type Token } from './highlight';
 
 export type KeelDiffMode = 'whole' | 'changes';
@@ -24,13 +24,17 @@ export interface KeelDiffMark {
   text: string;
 }
 
-interface CodeRow {
+interface PlainRow {
   id: string;
   kind: DiffKind;
   line: number | null;
-  tokens: Token[];
+  source: string;
   tone: KeelDiffTone | null;
   note: string | null;
+}
+
+interface CodeRow extends PlainRow {
+  tokens: Token[];
 }
 
 interface SkipRow {
@@ -90,8 +94,7 @@ export class KeelDiffComponent {
     return noted;
   });
 
-  private readonly all = computed<CodeRow[]>(() => {
-    const yaml = this.language() === 'yaml';
+  private readonly all = computed<PlainRow[]>(() => {
     const noted = this.noted();
     return this.result().lines.map((line: DiffLine, index) => {
       const mark = line.line === null ? undefined : noted.get(line.line);
@@ -99,14 +102,14 @@ export class KeelDiffComponent {
         id: `line-${index}`,
         kind: line.kind,
         line: line.line,
-        tokens: yaml ? highlightYaml(line.text) : [{ kind: 'plain' as const, text: line.text }],
+        source: line.text,
         tone: mark?.tone ?? null,
         note: mark?.text ?? null,
       };
     });
   });
 
-  protected readonly rows = computed<(CodeRow | SkipRow)[]>(() => {
+  private readonly rows = computed<(PlainRow | SkipRow)[]>(() => {
     const all = this.all();
     if (!this.partial()) {
       return all;
@@ -121,7 +124,7 @@ export class KeelDiffComponent {
     if (!keep.includes(1)) {
       return [];
     }
-    const rows: (CodeRow | SkipRow)[] = [];
+    const rows: (PlainRow | SkipRow)[] = [];
     let skipped = 0;
     const skip = (at: number): void => {
       if (skipped > 0) {
@@ -142,6 +145,34 @@ export class KeelDiffComponent {
     return rows;
   });
 
+  protected readonly drawn = computed(() => {
+    const yaml = this.language() === 'yaml';
+    const rows: (CodeRow | SkipRow)[] = [];
+    let shown = 0;
+    let total = 0;
+    for (const row of this.rows()) {
+      total += row.kind === 'skip' ? 0 : 1;
+      if (shown === KEEL_DIFF_ROW_LIMIT) {
+        continue;
+      }
+      if (row.kind === 'skip') {
+        rows.push(row);
+        continue;
+      }
+      const tokens: Token[] = yaml
+        ? highlightYaml(row.source)
+        : [{ kind: 'plain', text: row.source }];
+      rows.push({ ...row, tokens });
+      shown += 1;
+    }
+    return { rows, shown, total };
+  });
+
+  protected readonly limitNote = computed(() => {
+    const { shown, total } = this.drawn();
+    return shown < total ? this.i18n.t('keel.diff.first', { shown, total }) : null;
+  });
+
   protected readonly modes = computed<PhxSwitcherOption<KeelDiffMode>[]>(() =>
     (['whole', 'changes'] as const).map((value) => ({
       value,
@@ -155,6 +186,9 @@ export class KeelDiffComponent {
     }
     if (result.status === 'too-different') {
       return this.i18n.t('keel.diff.tooDifferent');
+    }
+    if (result.endings) {
+      return this.i18n.t('keel.diff.endings');
     }
     return this.partial() && !result.changed && this.marks().length === 0
       ? this.i18n.t('keel.diff.same')
@@ -172,10 +206,11 @@ export class KeelDiffComponent {
   }
 
   reveal(line: number): boolean {
-    if (!this.all().some((row) => row.line === line)) {
-      return false;
-    }
-    if (!this.rows().some((row) => row.kind !== 'skip' && row.line === line)) {
+    if (!this.drawn().rows.some((row) => row.kind !== 'skip' && row.line === line)) {
+      const index = this.all().findIndex((row) => row.line === line);
+      if (index < 0 || index >= KEEL_DIFF_ROW_LIMIT) {
+        return false;
+      }
       this.mode.set('whole');
     }
     this.revealed.set(line);

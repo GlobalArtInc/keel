@@ -647,21 +647,47 @@ only for what it shows, and their labels are `keel.log.*`, `keel.diff.*` and `ke
   them, and `state`, one of `live`, `ended` and `broken`; a source that completes or fails says so
   itself. It asks for nothing: a chosen period leaves as the `period` output and the host answers
   with a new `lines`. Lines are gathered and drawn once per frame, the last 10 000 are kept, one
-  line is kept up to 8 000 characters, ANSI and other control sequences are removed, and only the
-  rows around the visible ones are in the document. Download and Copy give what is shown.
+  line is kept up to 8 000 characters, ANSI and other control sequences are removed, invisible and
+  direction-changing characters are spelled out (`<U+202E>`), and only the rows around the visible
+  ones are in the document. Download and Copy give what is shown, cut lines marked as such.
 - `keel-diff` takes `before`, `after`, `language` (`yaml` is coloured, anything else is plain),
   `marks` of `{ line, tone, text }` against the lines of `after`, and `mode`, `whole` or `changes`
   with three lines around each. `reveal(line)` scrolls to a line, opening the whole file when the
   line is hidden. A side over 256 KiB, or two sides more than 3 000 line edits apart, are not
-  compared: `after` is shown whole, with the reason.
+  compared: `after` is shown whole, with the reason. At most 5 000 lines are drawn, and the widget
+  says out of how many. Two sides that differ only in line endings are reported as such.
 - `keel-terminal` takes a `KeelDuplex`: `input(bytes)`, `resize(cols, rows)`, `output`, a `state`
   signal of `connecting`, `open`, `waiting` and `closed`, `close()` and `retry()`. The transport is
   the host's, and so is the session: the widget never closes it on its own. xterm.js is loaded when
   the first terminal is drawn. What the terminal prints is hostile: the operating system commands
   that set the title, write the clipboard (OSC 52) or hide a link behind other text (OSC 8) are
-  swallowed, and a link opens only for `http` and `https`, in a new tab without an opener. Pasted
-  text loses its control characters, and text with a line break is confirmed first.
-  Ctrl+Shift+Enter moves the keyboard out of the terminal.
+  swallowed, and a link opens only for `http` and `https`, in a new tab without an opener.
+
+  A session has an xterm.js instance of its own, which speaks to its `KeelDuplex` and to no other. A
+  new `duplex` and `retry()` dispose of the instance with its queue of unparsed output and start a
+  clean one, and an open question about a paste is withdrawn. A host that restarts a session without
+  being asked by `retry()` hands over a new `KeelDuplex`.
+
+  Pasted text loses its control characters except tabs and line breaks. Text with a line break is
+  confirmed first: the dialog shows all of it, wrapped and scrolled but never cut, with ↵ after each
+  line that runs and with invisible and direction-changing characters spelled out (`<U+202E>`); what
+  is shown and what is sent are made from one string, and the focus is on Cancel. More than 200 lines
+  or 64 KiB are refused with the reason. Text that a phone keyboard, a composition or a drop brings
+  past the paste event meets the same rule when it holds a control character; keys do not.
+
+  A terminal also answers some output with input. The reports of colours (OSC 4, 10, 11, 12, 104, 110,
+  111, 112), of settings (DECRQSS) and of modes (DECRQM) are swallowed. DSR 5 and 6, DA1 and DA2 are
+  answered, because editors, shells and inline prompts wait for them. Answering only on the alternate
+  screen or under bracketed paste does not help: hostile output switches both on itself, while line
+  editors that ask from the main screen without either, the one of BusyBox among them, would lose
+  track of the cursor. What remains is noise and not a command: printing a file that asks can leave
+  text like `[24;80R` at the prompt, but the text is made of the terminal's own numbers and never
+  holds a line break. Focus and mouse reports, which output can switch on too, are of the same kind.
+
+  Tab and Shift+Tab belong to the shell while the session lives. Ctrl+Shift+Enter moves the keyboard
+  to the status line under the terminal, which does nothing by itself, and Tab goes on from there.
+  When the session ends under the keyboard, the focus moves to Try again; the rest of a line that was
+  being typed does not press it.
 
 ### `/shell`
 
