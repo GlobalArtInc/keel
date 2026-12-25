@@ -27,6 +27,7 @@ import {
   ATTEMPT_LIFETIME_MS,
   ATTEMPT_PREFIX,
   KEEL_PAGE_ADDRESS,
+  KeelMethodFormComponent,
   KeelSecurityComponent,
   KeelSettingsValueComponent,
   KeelSignInState,
@@ -652,16 +653,23 @@ describe('the security page of the shell', () => {
     expect(panel?.getAttribute('data-verified')).toBe('false');
   });
 
-  it('frontend/apps/shell/views.json names exactly the two views the shell registers', () => {
+  it('frontend/apps/shell/views.json names exactly the views the shell registers', () => {
     const listed = JSON.parse(readFileSync(VIEWS, 'utf8')) as string[];
     expect(listed).toEqual(SHELL_VIEWS.map((view) => view.func));
-    expect(listed).toEqual(['settings.set', 'auth.totp.enroll']);
+    expect(listed).toEqual([
+      'settings.set',
+      'auth.totp.enroll',
+      'auth.method.create',
+      'auth.method.update',
+    ]);
     TestBed.configureTestingModule({ providers: [provideKeelShellViews()] });
     const views = TestBed.runInInjectionContext(injectKeelViews);
     expect(views.map((view) => view.func)).toEqual(listed);
     expect(views.map((view) => view.component)).toEqual([
       KeelSettingsValueComponent,
       KeelSecurityComponent,
+      KeelMethodFormComponent,
+      KeelMethodFormComponent,
     ]);
   });
 

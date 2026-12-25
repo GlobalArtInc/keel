@@ -108,6 +108,7 @@ import {
   MOBILE_QUERY,
   SELECT_WIDTH,
   columnsOf,
+  emptyWordOf,
   alsoHidden,
   blankColumnsOf,
   hiddenInMaster,
@@ -121,6 +122,7 @@ import {
 } from '../columns';
 import { describeError } from '../messages';
 import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form.component';
+import { KeelMethodIconComponent } from '../icon/method-icon.component';
 import { KeelNavigation } from '../navigation';
 import { KEEL_SCREEN_DEPTH } from '../depth';
 import { selectedFieldsOf, selectionTarget } from '../selected';
@@ -151,6 +153,7 @@ import { markFixedRows } from './fixed';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
 import { invalidations } from './invalidate';
 import { hasAlternatives, linkOf } from './links';
+import { CELL_ICON_GAP, CELL_ICON_SIZE, iconKindOf, isBlankCell, isDressed } from './dressed';
 import { RemoteLabels, answersOf, remoteColumnsOf, valuesOf, type LabelAnswers } from './labels';
 import { type ColumnPref, KeelColumnOrders, reordered } from './order';
 import { scopeOf, searchOf } from './scope';
@@ -212,6 +215,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
     PhxToolbarComponent,
     PhxToolbarButtonComponent,
     PhxToolbarDividerComponent,
+    KeelMethodIconComponent,
   ],
   template: `
     @if (compact() !== null) {
@@ -431,6 +435,9 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
           }
           @for (key of tagKeys(); track key) {
             <ng-template [phxTableCell]="key" let-value>
+              @if (emptyOf(key, value); as word) {
+                <span class="empty">{{ word }}</span>
+              }
               @if (tagText(value); as text) {
                 <span
                   class="tag"
@@ -460,7 +467,38 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
           }
           @for (key of bytesKeys(); track key) {
             <ng-template [phxTableCell]="key" let-value>
-              <span class="bytes" [attr.title]="value">{{ bytesOf(value) }}</span>
+              @if (emptyOf(key, value); as word) {
+                <span class="empty">{{ word }}</span>
+              } @else {
+                <span class="bytes" [attr.title]="value">{{ bytesOf(value) }}</span>
+              }
+            </ng-template>
+          }
+          @for (column of dressedColumns(); track column.key) {
+            <ng-template [phxTableCell]="column.key" let-value let-row="row">
+              <span class="dressed">
+                @if (iconOfCell(column, row); as kind) {
+                  <keel-method-icon [kind]="kind" [size]="iconSize" />
+                }
+                @let text = textOfCell(column, value);
+                @if (emptyOf(column.key, value); as word) {
+                  <span class="empty">{{ word }}</span>
+                } @else if (linkTarget(column.key, row) !== null) {
+                  <a
+                    class="link"
+                    href="#"
+                    [attr.title]="titleOfCell(column, row, text)"
+                    (click)="followLink($event, column.key, row, value)"
+                    >{{ text }}</a
+                  >
+                } @else {
+                  <span
+                    [class]="wraps(column) ? 'wrapped' : 'plain'"
+                    [attr.title]="titleOfCell(column, row, text)"
+                    >{{ text }}</span
+                  >
+                }
+              </span>
             </ng-template>
           }
           @for (toggle of readonlyToggles(); track toggle.key) {
@@ -668,6 +706,19 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
       overflow: hidden;
       font: var(--phx-text-14);
       color: var(--phx-ink);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dressed {
+      display: flex;
+      gap: ${CELL_ICON_GAP}px;
+      align-items: center;
+      min-width: 0;
+    }
+    .empty {
+      overflow: hidden;
+      font: var(--phx-text-14);
+      color: var(--phx-ink-muted);
       text-overflow: ellipsis;
       white-space: nowrap;
     }
@@ -924,8 +975,12 @@ export class KeelListComponent {
     const filled = this.pickedColumns().filter((column) => !blank.includes(column.key));
     return compactColumnsOf(filled, this.descriptor(), scope);
   });
+  protected readonly iconSize = CELL_ICON_SIZE;
+  readonly dressedColumns = computed(() => (this.descriptor().ui?.columns ?? []).filter(isDressed));
   readonly remoteKeys = computed(() =>
-    remoteColumnsOf(this.descriptor()).map((column) => column.key),
+    remoteColumnsOf(this.descriptor())
+      .filter((column) => !isDressed(column))
+      .map((column) => column.key),
   );
   readonly tagKeys = computed(() =>
     (this.descriptor().ui?.columns ?? [])
@@ -938,10 +993,14 @@ export class KeelListComponent {
       .map((column) => column.key),
   );
   readonly linkedKeys = computed(() =>
-    (this.descriptor().ui?.columns ?? []).filter(hasAlternatives).map((column) => column.key),
+    (this.descriptor().ui?.columns ?? [])
+      .filter((column) => hasAlternatives(column) && !isDressed(column))
+      .map((column) => column.key),
   );
   readonly wrappedKeys = computed(() =>
-    (this.descriptor().ui?.columns ?? []).filter(wrapsOf).map((column) => column.key),
+    (this.descriptor().ui?.columns ?? [])
+      .filter((column) => wrapsOf(column) && !isDressed(column))
+      .map((column) => column.key),
   );
   readonly chips = computed<PhxFilterChip[]>(() =>
     chipsOf(this.columns(), this.tableFilters(), CHIP_OPTIONS),
@@ -1226,6 +1285,39 @@ export class KeelListComponent {
       };
       untracked(() => this.keepState(state));
     });
+  }
+
+  protected readonly wraps = wrapsOf;
+
+  protected emptyOf(key: string, value: unknown): string | null {
+    const column = this.columnOf(key);
+    return column === null || !isBlankCell(value)
+      ? null
+      : emptyWordOf(column, this.i18n.messages());
+  }
+
+  protected iconOfCell(column: Column, row: unknown): string | null {
+    return isObject(row) ? iconKindOf(column, row) : null;
+  }
+
+  protected textOfCell(column: Column, value: unknown): string {
+    if (isBlankCell(value)) {
+      return '';
+    }
+    const shown = this.columns().find((entry) => entry.key === column.key);
+    if (shown?.type === 'date') {
+      const date = new Date(String(value));
+      return Number.isNaN(date.getTime())
+        ? String(value)
+        : new Intl.DateTimeFormat(shown.locale, shown.dateFormat).format(date);
+    }
+    return column.type === 'number' && typeof value === 'number'
+      ? new Intl.NumberFormat(this.dates.locale()).format(value)
+      : String(value);
+  }
+
+  protected titleOfCell(column: Column, row: unknown, text: string): string | null {
+    return remoteOf(column) === null ? text : this.rawOf(row, column.key);
   }
 
   protected bytesOf(value: unknown): string {

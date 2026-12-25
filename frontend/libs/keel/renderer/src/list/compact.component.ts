@@ -21,7 +21,9 @@ import {
 import { PhxButtonComponent, type PhxRowAction, type PhxStatusValue } from '@globalart/phoenix-ui';
 import type { Row } from '../action/runner';
 import { NO_STATUS } from '../columns';
+import { KeelMethodIconComponent } from '../icon/method-icon.component';
 import { restOf, stagesOf, type CompactColumn, type CompactStage } from './compact';
+import { CELL_ICON_GAP, CELL_ICON_SIZE, isBlankCell } from './dressed';
 import { RELATIVE_TICK_MS, relativeText } from './relative';
 import { tagTextOf } from './tag';
 
@@ -32,7 +34,7 @@ export interface CompactAct {
 
 @Component({
   selector: 'keel-compact-table',
-  imports: [NgTemplateOutlet, PhxButtonComponent],
+  imports: [NgTemplateOutlet, PhxButtonComponent, KeelMethodIconComponent],
   template: `
     <div #wrap class="wrap">
       <table
@@ -100,9 +102,18 @@ export interface CompactAct {
                       />
                     }
                     @default {
-                      <span class="text" [attr.title]="titleOf(column, row)">{{
-                        textOf(column, row)
-                      }}</span>
+                      @if (column.icon?.(row); as kind) {
+                        <span class="iconed">
+                          <keel-method-icon [kind]="kind" [size]="iconSize" />
+                          <ng-container
+                            *ngTemplateOutlet="plain; context: { column: column, row: row }"
+                          />
+                        </span>
+                      } @else {
+                        <ng-container
+                          *ngTemplateOutlet="plain; context: { column: column, row: row }"
+                        />
+                      }
                     }
                   }
                   @for (tag of column.tags; track tag.key) {
@@ -130,6 +141,13 @@ export interface CompactAct {
         </tbody>
       </table>
     </div>
+    <ng-template #plain let-column="column" let-row="row">
+      @if (column.empty && blank(column, row)) {
+        <span class="text empty">{{ column.empty }}</span>
+      } @else {
+        <span class="text" [attr.title]="titleOf(column, row)">{{ textOf(column, row) }}</span>
+      }
+    </ng-template>
     <ng-template #pill let-column="column" let-row="row">
       @if (tagText(column, row); as text) {
         @let hue = slotOf()(column.key, column.read(row));
@@ -199,6 +217,16 @@ export interface CompactAct {
       display: block;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    .iconed {
+      display: inline-flex;
+      gap: ${CELL_ICON_GAP}px;
+      align-items: center;
+      max-width: 100%;
+      min-width: 0;
+    }
+    .empty {
+      color: var(--phx-ink-muted);
     }
     .clickable {
       cursor: pointer;
@@ -284,6 +312,7 @@ export class KeelCompactTableComponent {
   private readonly now = signal(Date.now());
 
   protected readonly none = NO_STATUS;
+  protected readonly iconSize = CELL_ICON_SIZE;
   protected readonly rest = computed(() => restOf(this.columns()));
   protected readonly stages = computed<CompactStage[]>(() =>
     stagesOf(this.columns(), this.dotFirst()),
@@ -354,6 +383,10 @@ export class KeelCompactTableComponent {
 
   protected wordless(column: CompactColumn, index: number): boolean {
     return column.kind === 'status' && (this.dotted() || (this.dotFirst() && index === 0));
+  }
+
+  protected blank(column: CompactColumn, row: Row): boolean {
+    return isBlankCell(column.read(row));
   }
 
   protected statusOf(column: CompactColumn, row: Row): PhxStatusValue {

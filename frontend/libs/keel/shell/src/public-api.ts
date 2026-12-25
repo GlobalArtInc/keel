@@ -332,4 +332,16 @@ export { KeelTotpEnrollComponent } from './security/enroll.component';
 export type { EnrollStage } from './security/enroll.component';
 export { KeelTotpDisableComponent } from './security/disable.component';
 
+export {
+  METHOD_CHECK,
+  METHOD_CREATE,
+  METHOD_GET,
+  METHOD_KINDS,
+  METHOD_NEW,
+  METHOD_UPDATE,
+} from './method/method';
+export { KeelMethodCardsComponent } from './method/method-cards.component';
+export { KeelMethodFormComponent } from './method/method-form.component';
+export type { MethodState } from './method/method-form.component';
+
 export const KEEL_SHELL_VERSION = '0.7.0-rc.15';

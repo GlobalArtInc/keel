@@ -24,6 +24,7 @@ import type {
 import type { Row } from './action/runner';
 import { FALSE_KEY, TRUE_KEY } from './messages';
 import { bytesText, widestBytes } from './list/bytes';
+import { CELL_ICON_GAP, CELL_ICON_SIZE, hasIcon } from './list/dressed';
 import { TAG_MIN_WIDTH, TAG_PADDING } from './list/tag';
 
 export const COLUMN_TYPES: Readonly<Record<ColumnType, PhxColumnType>> = {
@@ -245,10 +246,26 @@ export function sizingOf(descriptor: Descriptor, column: Column, scope: ColumnSc
       return sharedOf(Math.ceil(Math.max(TEXT_MIN_WIDTH, label)), scope.needs?.[column.key]);
     }
     default: {
-      const width = Math.ceil(Math.max(contentWidthOf(descriptor, column, scope), label));
+      const width = Math.ceil(
+        Math.max(
+          contentWidthOf(descriptor, column, scope),
+          label,
+          emptyWidthOf(column, scope.messages),
+        ),
+      );
       return { width, minWidth: width };
     }
   }
+}
+
+export function emptyWordOf(column: Column, messages: Messages): string | null {
+  const key = column.empty_text ?? null;
+  return key === null ? null : (lookup(messages, key) ?? key);
+}
+
+function emptyWidthOf(column: Column, messages: Messages): number {
+  const word = emptyWordOf(column, messages);
+  return word === null ? 0 : textWidthOf(word) + CELL_PADDING;
 }
 
 function sharedOf(minWidth: number, content: number | undefined): ColumnSizing {
@@ -271,15 +288,17 @@ export function needsOf(
       column.type === 'tags'
         ? (row: Row) => compactOf(row[column.key])
         : textValueOf(column, prefix, scope.messages, scope.label?.bind(scope));
+    const word = emptyWordOf(column, scope.messages) ?? '';
+    const icon = hasIcon(column) ? CELL_ICON_SIZE + CELL_ICON_GAP : 0;
     let longest = 0;
     for (const row of rows) {
       const width =
         column.type === 'tags' && !joinsTags(scope)
           ? chipsWidthOf(row[column.key])
-          : textWidthOf(shownOf(value?.(row)));
+          : textWidthOf(shownOf(value?.(row)) || word);
       longest = Math.max(longest, width);
     }
-    needs[column.key] = Math.ceil(longest + CELL_PADDING);
+    needs[column.key] = Math.ceil(longest + icon + CELL_PADDING);
   }
   return needs;
 }

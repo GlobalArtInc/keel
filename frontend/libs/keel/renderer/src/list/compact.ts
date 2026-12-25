@@ -1,8 +1,9 @@
 import type { Choice, Descriptor, Page } from '@globalart/keel/meta';
 import type { PhxColumn } from '@globalart/phoenix-ui';
-import { MOMENT_FORMAT, usableZone, type ColumnScope } from '../columns';
+import { MOMENT_FORMAT, emptyWordOf, usableZone, type ColumnScope } from '../columns';
 import type { Row } from '../action/runner';
 import { bytesText } from './bytes';
+import { hasIcon, iconKindOf } from './dressed';
 
 export type CompactKind = 'text' | 'number' | 'moment' | 'relative' | 'status' | 'icon' | 'tag';
 
@@ -21,6 +22,8 @@ export interface CompactColumn {
   full: Intl.DateTimeFormatOptions;
   tags: readonly CompactColumn[];
   title?: (row: Row) => string;
+  empty?: string;
+  icon?: (row: Row) => string | null;
 }
 
 export interface CompactStage {
@@ -58,6 +61,11 @@ export function compactColumnsOf(
       kind = 'number';
     }
     const read = column.value ?? ((row: Row) => row[key]);
+    const empty = source === undefined ? null : emptyWordOf(source, scope.messages);
+    const icon =
+      source !== undefined && source.primary === true && hasIcon(source)
+        ? (row: Row) => iconKindOf(source, row)
+        : null;
     return {
       key,
       label: column.label,
@@ -68,6 +76,8 @@ export function compactColumnsOf(
       full: { ...MOMENT_FORMAT, timeZone: zone },
       tags: [],
       ...(bytes ? { title: (row: Row) => String(row[key] ?? '') } : {}),
+      ...(empty === null ? {} : { empty }),
+      ...(icon === null ? {} : { icon }),
     };
   });
   return attachTags(made);

@@ -535,6 +535,23 @@
           "verify": "Verify"
         },
         "logout": "Log out",
+        "method": {
+          "add": "Add",
+          "check": {
+            "accepted": "The provider accepts the client and its secret",
+            "action": "Check the connection",
+            "refused": "The provider refuses the client or its secret",
+            "unknown": "The provider answered: {answer}",
+            "unknown_silent": "The provider did not say whether it accepts the client"
+          },
+          "groups": {
+            "declared": "The provider names the groups",
+            "undeclared": "The provider does not say that it names the groups"
+          },
+          "redirect": "Redirect address",
+          "redirect_help": "Enter this address in the settings of the provider",
+          "services": "Service"
+        },
         "multi": {
           "cancel": "Cancel",
           "change": "Change",

@@ -211,7 +211,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `control` | Component | From the schema |
 |-----------|-----------|-----------------|
 | `input` | `phx-input` | `type` `email` or `url` from `format`, `text` otherwise |
-| `password` | `phx-password` | forced by `x-keel.secret` whatever the control says; `generate` from `x-ui.generate` |
+| `password` | `phx-password` | forced by `x-keel.secret` over every control but `textarea`, which a secret of several lines keeps; `generate` from `x-ui.generate` |
 | `select` | `phx-select` | the `enum` as local choices, or the remote mode when `x-keel.options` names a function; on an array of strings a choice of several shown as chips, its choices from the options function or the `enum` of the items, a value the source does not know shown as it is and kept; the freeze refuses it on an array without either |
 | `toggle` | `phx-toggle` | |
 | `checkbox` | `phx-checkbox` | a `boolean` only; the box and the text of `x-ui.caption` stand in the control column, the label of the field stays in the first one, the caption falling back to the label when it is absent |
@@ -252,7 +252,7 @@ components, with the schema deciding what the descriptor leaves open:
   `403 forbidden_field` with the field path, which the form reports by path like a validation
   error.
 - Secret. Fields marked `secret` use the password control, with generation when `x-ui.generate`
-  is set; the same flag masks the value in audit, logs and the support bundle.
+  is set, unless they ask for a textarea; the same flag masks the value in audit, logs and the support bundle.
 - Once. A result field marked `once` is shown by the form the one time the call answers it, with
   a copy control, since no replay and no later read answers it again.
 - Notice. A result field of a `form` or an `action` marked `x-ui.notice` holds lines that say what
