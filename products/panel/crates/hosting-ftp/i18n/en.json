@@ -36,6 +36,7 @@
         "site_row": "The site {site} could not be read"
       },
       "hint": {
+        "directory": "Inside the document root of the site; empty means the root itself",
         "name": "Lowercase letters, digits, _ and -, starting with a letter; a server with strict names puts hp_ before it"
       },
       "list": {

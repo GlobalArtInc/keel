@@ -91,6 +91,15 @@
         "items": {
           "$ref": "#/$defs/HostingDatabaseOverLimit"
         }
+      },
+      "notices": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "notice": true
+        }
       }
     },
     "required": [
@@ -98,7 +107,8 @@
       "refused",
       "logins",
       "refusedLogins",
-      "overLimit"
+      "overLimit",
+      "notices"
     ],
     "$defs": {
       "HostingDatabaseRefusal": {
@@ -119,8 +129,7 @@
         },
         "required": [
           "name",
-          "reason",
-          "params"
+          "reason"
         ]
       },
       "HostingDatabaseOverLimit": {

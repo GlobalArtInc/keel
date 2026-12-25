@@ -11825,6 +11825,15 @@
                           "items": {
                             "$ref": "#/components/schemas/HostingDatabaseOverLimit"
                           }
+                        },
+                        "notices": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "x-ui": {
+                            "notice": true
+                          }
                         }
                       },
                       "required": [
@@ -11832,7 +11841,8 @@
                         "refused",
                         "logins",
                         "refusedLogins",
-                        "overLimit"
+                        "overLimit",
+                        "notices"
                       ]
                     },
                     "meta": {
@@ -16269,7 +16279,10 @@
                     "type": "string",
                     "maxLength": 200,
                     "pattern": "^$|^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$",
-                    "default": ""
+                    "default": "",
+                    "x-ui": {
+                      "help": "hosting.ftp.hint.directory"
+                    }
                   }
                 },
                 "required": [
@@ -16498,7 +16511,10 @@
                     "type": "string",
                     "maxLength": 200,
                     "pattern": "^$|^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$",
-                    "default": ""
+                    "default": "",
+                    "x-ui": {
+                      "help": "hosting.ftp.hint.directory"
+                    }
                   }
                 },
                 "required": [
@@ -18794,7 +18810,10 @@
                     "minLength": 1,
                     "maxLength": 200,
                     "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$",
-                    "default": null
+                    "default": null,
+                    "x-ui": {
+                      "help": "hosting.site.hint.root"
+                    }
                   },
                   "php": {
                     "type": [
@@ -19051,7 +19070,10 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200,
-                    "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$"
+                    "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$",
+                    "x-ui": {
+                      "help": "hosting.site.hint.root"
+                    }
                   },
                   "php": {
                     "type": [
@@ -35897,8 +35919,7 @@
         },
         "required": [
           "name",
-          "reason",
-          "params"
+          "reason"
         ]
       },
       "HostingDatabaseRow": {

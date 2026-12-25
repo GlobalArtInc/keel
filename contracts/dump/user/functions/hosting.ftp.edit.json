@@ -40,7 +40,10 @@
         "type": "string",
         "maxLength": 200,
         "pattern": "^$|^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$",
-        "default": ""
+        "default": "",
+        "x-ui": {
+          "help": "hosting.ftp.hint.directory"
+        }
       }
     },
     "required": [

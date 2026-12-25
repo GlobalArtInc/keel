@@ -431,7 +431,7 @@ async fn the_databases_to_take_over_are_offered_to_an_administrator_only() {
         .await;
     let server = server_of(&harness, scene.server("prod1-postgres", postgres().port)).await;
     let key = format!("{server}/{a}");
-    let choice = json!([{ "value": key, "label": a, "hint": "prod1-postgres" }]);
+    let choice = json!([{ "value": key, "label": format!("{a} · prod1-postgres") }]);
     for query in [
         json!({ "search": scene.prefix }),
         json!({ "search": key }),

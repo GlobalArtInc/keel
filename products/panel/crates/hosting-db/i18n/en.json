@@ -18,6 +18,12 @@
           "local": "Databases of this server are not taken over in the panel; they are only shown"
         },
         "note": "Taking a database over only records it in the panel: owners, grants and data on the server stay as they are. A suspension of the account locks its taken-over logins on their server too; the sessions already open stay open.",
+        "notice": {
+          "refused": "{name} was not taken over: {reason}",
+          "refused_login": "The login {name} was not taken over: {reason}",
+          "over_databases": "The account is now over its limit of databases: {kept} of {max}",
+          "over_logins": "The account is now over its limit of database users: {kept} of {max}"
+        },
         "reason": {
           "foreign": "A database user of that name belongs to another account or is not ready",
           "gone": "Not on the server any more",

@@ -264,7 +264,7 @@
         "id": "repair",
         "role": "button",
         "function": "hosting.database.repair",
-        "icon": "refresh-cw",
+        "icon": "wrench",
         "params": {
           "id": "$id"
         },

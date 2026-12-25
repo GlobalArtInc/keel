@@ -308,6 +308,9 @@
         "users": "Users"
       },
       "name": "Name",
+      "notice": {
+        "more": "and {count} more"
+      },
       "once": {
         "title": "Shown only once: copy the values now"
       },
@@ -2208,6 +2211,12 @@
             "local": "Databases of this server are not taken over in the panel; they are only shown"
           },
           "note": "Taking a database over only records it in the panel: owners, grants and data on the server stay as they are. A suspension of the account locks its taken-over logins on their server too; the sessions already open stay open.",
+          "notice": {
+            "refused": "{name} was not taken over: {reason}",
+            "refused_login": "The login {name} was not taken over: {reason}",
+            "over_databases": "The account is now over its limit of databases: {kept} of {max}",
+            "over_logins": "The account is now over its limit of database users: {kept} of {max}"
+          },
           "reason": {
             "foreign": "A database user of that name belongs to another account or is not ready",
             "gone": "Not on the server any more",
@@ -2649,6 +2658,9 @@
           "user_gone": "The hosting user {user} of the site does not exist on the host",
           "user_pending": "The hosting user {user} is not ready yet"
         },
+        "hint": {
+          "root": "Inside the user's home directory"
+        },
         "letsEncrypt": "Request a Let's Encrypt certificate for the domain and its aliases",
         "list": {
           "title": "Sites"
@@ -2781,6 +2793,7 @@
           "site_row": "The site {site} could not be read"
         },
         "hint": {
+          "directory": "Inside the document root of the site; empty means the root itself",
           "name": "Lowercase letters, digits, _ and -, starting with a letter; a server with strict names puts hp_ before it"
         },
         "list": {

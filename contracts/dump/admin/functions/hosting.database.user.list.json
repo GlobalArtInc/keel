@@ -219,7 +219,8 @@
         "type": "text",
         "access": {
           "level": "admin"
-        }
+        },
+        "message": true
       },
       {
         "key": "accountId",
@@ -274,7 +275,7 @@
         "id": "repair",
         "role": "button",
         "screen": "hosting.database.user.repair",
-        "icon": "refresh-cw",
+        "icon": "wrench",
         "params": {
           "id": "$id"
         },

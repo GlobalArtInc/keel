@@ -78,6 +78,9 @@
         "user_gone": "The hosting user {user} of the site does not exist on the host",
         "user_pending": "The hosting user {user} is not ready yet"
       },
+      "hint": {
+        "root": "Inside the user's home directory"
+      },
       "letsEncrypt": "Request a Let's Encrypt certificate for the domain and its aliases",
       "list": {
         "title": "Sites"

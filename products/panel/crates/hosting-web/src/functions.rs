@@ -52,7 +52,7 @@ struct SiteCreate {
     #[schemars(length(max = ALIASES_MAX), extend("x-keel" = json!({ "check": "domain" }), "x-ui" = json!({ "control": "tags" })))]
     aliases: Vec<String>,
     #[serde(default)]
-    #[schemars(length(min = 1, max = ROOT_MAX), pattern(ROOT_PATTERN))]
+    #[schemars(length(min = 1, max = ROOT_MAX), pattern(ROOT_PATTERN), extend("x-ui" = json!({ "help": "hosting.site.hint.root" })))]
     root: Option<String>,
     #[serde(default)]
     #[schemars(pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP })))]
@@ -71,7 +71,7 @@ struct SiteEdit {
     #[serde(default)]
     #[schemars(length(max = ALIASES_MAX), extend("x-keel" = json!({ "check": "domain" }), "x-ui" = json!({ "control": "tags" })))]
     aliases: Vec<String>,
-    #[schemars(length(min = 1, max = ROOT_MAX), pattern(ROOT_PATTERN))]
+    #[schemars(length(min = 1, max = ROOT_MAX), pattern(ROOT_PATTERN), extend("x-ui" = json!({ "help": "hosting.site.hint.root" })))]
     root: String,
     #[serde(default)]
     #[schemars(pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP })))]

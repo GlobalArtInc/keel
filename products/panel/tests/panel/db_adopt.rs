@@ -91,6 +91,12 @@ async fn an_owner_login_is_taken_over_only_with_every_database_it_reaches() {
     let shared = adopt(&harness, &server, &alice, &[&a], true).await;
     assert_eq!(shared["adopted"], json!([]));
     assert_eq!(reasons(&shared, "refused"), [format!("{a} owner_foreign")]);
+    assert_eq!(
+        shared["notices"],
+        json!([format!(
+            "{a} was not taken over: Its owner on the server, {owner}, also gives access to databases of another account"
+        )])
+    );
     data(
         &harness
             .call(
@@ -107,6 +113,12 @@ async fn an_owner_login_is_taken_over_only_with_every_database_it_reaches() {
         [format!("{owner} other_database")]
     );
     assert_eq!(mine["refusedLogins"][0]["params"]["database"], json!(b));
+    assert_eq!(
+        mine["notices"],
+        json!([format!(
+            "The login {owner} was not taken over: It also owns the database {b}, which does not belong to this account, and could read it"
+        )])
+    );
     execute(&harness, &format!("INSERT INTO hosting_database (id, account_id, user_id, server_id, name, state, on_host, created_at, updated_at) VALUES ('{}', '{}', '{alice}', '{server}', '{c}', 'error', false, now(), now())", Id::generate(), harness.fixtures().accounts.a1)).await;
     let claimed = adopt(&harness, &server, &alice, &[&b], true).await;
     assert_eq!(claimed["refusedLogins"][0]["params"]["database"], json!(c));
@@ -171,6 +183,18 @@ async fn a_login_the_panel_cannot_lock_stays_out_and_a_locked_one_is_not_release
                 "reason": "hosting.database.adopt.reason.unalterable",
                 "params": { "owner": owner, "login": scene.prefix },
             }])
+        );
+        let line = plain["notices"][0]
+            .as_str()
+            .expect("a line about the login");
+        assert!(
+            line.starts_with(&format!(
+                "The login {owner} was not taken over: The login of the panel may not lock it"
+            )) && line.contains(&format!(
+                "GRANT \"{owner}\" TO \"{}\" WITH ADMIN OPTION",
+                scene.prefix
+            )) && !line.contains('{'),
+            "{line}"
         );
     }
     trusted(&harness, &scene).await;

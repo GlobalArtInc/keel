@@ -262,4 +262,30 @@ keelTest.describe('databases on a server of your own', { tag: TAG }, () => {
       await expect(login).toHaveCount(0);
     },
   );
+
+  keelTest('a take over says which database it left where it was', async ({ page, keel }) => {
+    const taken = legacy[0]!;
+    const gone = `${service}_legacy_c`;
+    sql(`CREATE DATABASE "${gone}" OWNER "${service}_own"`);
+    await keel.asAdmin();
+    await page.goto(SERVERS);
+    await toolbar(page, 'hosting.database.server.list', 'unassigned').click();
+    for (const name of [taken, gone]) {
+      await rows(page, 'hosting.database.unassigned.list', name)
+        .locator('phx-checkbox label')
+        .click();
+    }
+    await page.getByRole('button', { name: 'Take over 2' }).click();
+    const form = screen(page, 'hosting.database.adopt');
+    await expect(field(form, 'Databases')).toContainText(`${gone} · ${serverName}`);
+    await choose(page, form, 'Owner', variable(HOSTING_USER_VARIABLE));
+    sql(`DROP DATABASE "${gone}" WITH (FORCE)`);
+    await submit(page, form, 'Take over', 'hosting.database.adopt');
+    const notice = page.locator('phx-toast').filter({ hasText: gone });
+    await expect(notice).toContainText(`${gone} was not taken over: Not on the server any more`);
+    await expect(page.locator('phx-toast').filter({ hasText: 'completed' })).toHaveCount(0);
+    await page.goto(DATABASES);
+    await expect(rows(page, 'hosting.database.list', taken)).toHaveCount(1);
+    await expect(rows(page, 'hosting.database.list', gone)).toHaveCount(0);
+  });
 });

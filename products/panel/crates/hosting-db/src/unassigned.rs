@@ -45,6 +45,10 @@ const REASON_OWNER_FOREIGN: &str = "hosting.database.adopt.reason.owner_foreign"
 const REASON_OTHER_DATABASE: &str = "hosting.database.adopt.reason.other_database";
 const REASON_MEMBER: &str = "hosting.database.adopt.reason.member";
 const REASON_UNALTERABLE: &str = "hosting.database.adopt.reason.unalterable";
+const NOTICE_REFUSED: &str = "hosting.database.adopt.notice.refused";
+const NOTICE_REFUSED_LOGIN: &str = "hosting.database.adopt.notice.refused_login";
+const NOTICE_OVER_DATABASES: &str = "hosting.database.adopt.notice.over_databases";
+const NOTICE_OVER_LOGINS: &str = "hosting.database.adopt.notice.over_logins";
 const NOTE_FAILED: &str = "hosting.database.unassigned.note.failed";
 const ERROR_LOCAL: &str = "hosting.database.adopt.error.local";
 const ERROR_CHOOSE: &str = "hosting.database.error.owner";
@@ -152,6 +156,8 @@ struct Adopted {
     logins: Vec<String>,
     refused_logins: Vec<Refusal>,
     over_limit: Vec<Over>,
+    #[schemars(extend("x-ui" = json!({ "notice": true })))]
+    notices: Vec<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -160,7 +166,7 @@ struct Adopted {
 struct Refusal {
     name: String,
     reason: String,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     params: BTreeMap<String, String>,
 }
 
@@ -270,6 +276,13 @@ async fn gathered<P>(call: &Call<P>, wanted: Option<&BTreeSet<String>>) -> Resul
     for (row, answer) in answers {
         let found = match answer {
             Ok(found) => found,
+            Err(failure) if wanted.is_none() && row.via == VIA_AGENT => {
+                tracing::debug!(
+                    detail = detail_of(&failure),
+                    "this server offered no databases to show"
+                );
+                continue;
+            }
             Err(failure) => {
                 notes.push(servers::say(
                     texts.as_ref(),
@@ -351,13 +364,15 @@ async fn offered(call: &Call<OptionsQuery>) -> Result<Choices> {
     let lang = call.principal().lang.as_str();
     let data = rows
         .into_iter()
-        .map(|row| {
-            let choice = Choice::new(row.id, row.name);
-            match servers.iter().find(|server| server.id == row.server_id) {
-                Some(server) => choice.hint(servers::shown_name(texts.as_ref(), lang, server)),
-                None => choice,
-            }
-        })
+        .map(
+            |row| match servers.iter().find(|server| server.id == row.server_id) {
+                Some(server) => {
+                    let server = servers::shown_name(texts.as_ref(), lang, server);
+                    choice_of(row.id, &row.name, &server)
+                }
+                None => Choice::new(row.id, row.name),
+            },
+        )
         .collect();
     Ok(Choices { data, more })
 }
@@ -378,10 +393,14 @@ async fn named<P>(call: &Call<P>, keys: &[String]) -> Result<Vec<Choice>> {
         .into_iter()
         .filter_map(|(key, server, name)| {
             let server = servers.get(server).filter(|row| row.via != VIA_AGENT)?;
-            let hint = servers::shown_name(texts.as_ref(), lang, server);
-            Some(Choice::new(key, name).hint(hint))
+            let server = servers::shown_name(texts.as_ref(), lang, server);
+            Some(choice_of(key, name, &server))
         })
         .collect())
+}
+
+fn choice_of(key: impl Into<String>, name: &str, server: &str) -> Choice {
+    Choice::new(key.into(), format!("{name} · {server}"))
 }
 
 fn sole_server(rows: &[Unassigned]) -> Option<String> {
@@ -590,6 +609,7 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
         logins: Vec::new(),
         refused_logins: Vec::new(),
         over_limit: Vec::new(),
+        notices: Vec::new(),
     };
     let mut open: Vec<(&str, &Seen)> = Vec::new();
     for name in names {
@@ -769,12 +789,41 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
             answer.over_limit.push(over);
         }
     }
+    let texts = call.require::<dyn Texts>()?;
+    answer.notices = notices(texts.as_ref(), call.principal().lang.as_str(), &answer);
     let taken = i32::try_from(answer.adopted.len()).unwrap_or(i32::MAX);
     if taken > 0 {
         let server = row.id;
         call.after_commit(move |ctx| async move { correct(ctx.db()?, &server, -taken).await });
     }
     Ok(answer)
+}
+
+fn notices(texts: &dyn Texts, lang: &str, answer: &Adopted) -> Vec<String> {
+    let refused = |key: &str, refusal: &Refusal| {
+        let mut params = json!(refusal.params);
+        params["name"] = json!(refusal.name);
+        params["reason"] = json!(refusal.reason);
+        servers::say(texts, lang, key, params)
+    };
+    let databases = answer
+        .refused
+        .iter()
+        .map(|refusal| refused(NOTICE_REFUSED, refusal));
+    let logins = answer
+        .refused_logins
+        .iter()
+        .map(|refusal| refused(NOTICE_REFUSED_LOGIN, refusal));
+    let limits = answer.over_limit.iter().map(|over| {
+        let key = if over.limit == LOGIN_LIMIT {
+            NOTICE_OVER_LOGINS
+        } else {
+            NOTICE_OVER_DATABASES
+        };
+        let params = json!({ "kept": over.kept, "max": over.max });
+        servers::say(texts, lang, key, params)
+    });
+    databases.chain(logins).chain(limits).collect()
 }
 
 async fn outside(

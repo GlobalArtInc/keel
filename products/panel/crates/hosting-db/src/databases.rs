@@ -152,7 +152,11 @@ pub(crate) fn list() -> FunctionDef {
                     ]),
             )
             .column(Column::new("error", ColumnType::Text).message())
-            .column(Column::new("detail", ColumnType::Text).level(Level::Admin))
+            .column(
+                Column::new("detail", ColumnType::Text)
+                    .message()
+                    .level(Level::Admin),
+            )
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)
@@ -174,7 +178,7 @@ pub(crate) fn list() -> FunctionDef {
                 Action::new("repair", ActionRole::Button)
                     .function(REPAIR)
                     .params([("id", "$id")])
-                    .icon("refresh-cw")
+                    .icon("wrench")
                     .hidden_if("state != 'error'"),
             )
             .action(

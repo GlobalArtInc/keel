@@ -47,7 +47,7 @@ struct FtpCreate {
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     password: Secret,
     #[serde(default)]
-    #[schemars(length(max = DIRECTORY_MAX), pattern(DIRECTORY))]
+    #[schemars(length(max = DIRECTORY_MAX), pattern(DIRECTORY), extend("x-ui" = json!({ "help": "hosting.ftp.hint.directory" })))]
     directory: String,
 }
 
@@ -60,7 +60,7 @@ struct FtpEdit {
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     password: Option<Secret>,
     #[serde(default)]
-    #[schemars(length(max = DIRECTORY_MAX), pattern(DIRECTORY))]
+    #[schemars(length(max = DIRECTORY_MAX), pattern(DIRECTORY), extend("x-ui" = json!({ "help": "hosting.ftp.hint.directory" })))]
     directory: String,
 }
 

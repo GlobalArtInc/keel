@@ -625,7 +625,7 @@
           "id": "repair",
           "role": "button",
           "function": "hosting.database.repair",
-          "icon": "refresh-cw",
+          "icon": "wrench",
           "params": {
             "id": "$id"
           },
@@ -1682,7 +1682,7 @@
           "id": "repair",
           "role": "button",
           "screen": "hosting.database.user.repair",
-          "icon": "refresh-cw",
+          "icon": "wrench",
           "params": {
             "id": "$id"
           },

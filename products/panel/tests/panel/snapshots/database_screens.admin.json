@@ -92,6 +92,15 @@
           "items": {
             "$ref": "#/$defs/HostingDatabaseOverLimit"
           }
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-ui": {
+            "notice": true
+          }
         }
       },
       "required": [
@@ -99,7 +108,8 @@
         "refused",
         "logins",
         "refusedLogins",
-        "overLimit"
+        "overLimit",
+        "notices"
       ],
       "$defs": {
         "HostingDatabaseRefusal": {
@@ -120,8 +130,7 @@
           },
           "required": [
             "name",
-            "reason",
-            "params"
+            "reason"
           ]
         },
         "HostingDatabaseOverLimit": {
@@ -775,7 +784,8 @@
           "type": "text",
           "access": {
             "level": "admin"
-          }
+          },
+          "message": true
         },
         {
           "key": "accountId",
@@ -811,7 +821,7 @@
           "id": "repair",
           "role": "button",
           "function": "hosting.database.repair",
-          "icon": "refresh-cw",
+          "icon": "wrench",
           "params": {
             "id": "$id"
           },
@@ -3149,7 +3159,8 @@
           "type": "text",
           "access": {
             "level": "admin"
-          }
+          },
+          "message": true
         },
         {
           "key": "accountId",
@@ -3204,7 +3215,7 @@
           "id": "repair",
           "role": "button",
           "screen": "hosting.database.user.repair",
-          "icon": "refresh-cw",
+          "icon": "wrench",
           "params": {
             "id": "$id"
           },

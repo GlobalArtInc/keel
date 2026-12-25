@@ -145,6 +145,15 @@ async fn taking_over_writes_nothing_on_the_server_and_refuses_name_by_name() {
         reasons(data(&again), "refused"),
         [format!("{a} taken"), format!("{closed} hidden")]
     );
+    assert_eq!(
+        data(&again)["notices"],
+        json!([
+            format!(
+                "{closed} was not taken over: Reserved on the server, a template, closed to connections or a login the panel does not take"
+            ),
+            format!("{a} was not taken over: The name is already taken in the panel"),
+        ])
+    );
     scene
         .run(
             &harness,
@@ -162,6 +171,23 @@ async fn taking_over_writes_nothing_on_the_server_and_refuses_name_by_name() {
     assert_eq!(
         data(&over)["overLimit"],
         json!([{ "limit": "hosting.database.max", "max": 1, "kept": 3 }])
+    );
+    assert_eq!(
+        data(&over)["notices"],
+        json!(["The account is now over its limit of databases: 3 of 1"])
+    );
+    let mut russian = harness.fixtures().principals.admin.clone();
+    russian.lang = "ru".into();
+    let told = harness
+        .call_as_principal(
+            &russian,
+            ADOPT,
+            json!({ "server": server, "names": [closed], "owner": alice }),
+        )
+        .await;
+    assert_eq!(
+        data(&told)["notices"],
+        json!([format!("{closed} не принята: Имя уже занято в панели")])
     );
     assert!(writes(&recorder.take()).is_empty());
     eventually("taking over corrects the count of its server", async || {
@@ -373,6 +399,27 @@ async fn databases_of_this_server_made_outside_the_panel_are_shown_and_never_tak
 
 fn hex(text: &str) -> String {
     text.bytes().map(|b| format!("{b:02X}")).collect()
+}
+
+#[tokio::test]
+async fn a_failed_listing_of_this_server_is_told_only_when_it_is_asked_for() {
+    let site = Site::new();
+    let stub = site.path("bin/mariadb.next");
+    fs::write(&stub, "#!/bin/sh\ncat > /dev/null\nexit 1\n").expect("a host without MariaDB");
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("its mode");
+    fs::rename(&stub, site.path("bin/mariadb")).expect("the stub replaces the host MariaDB");
+    let harness = panel(&site).await;
+    let listed = harness.call(Who::Admin, UNASSIGNED, json!({})).await;
+    assert_eq!(data(&listed).get("notes"), None, "{listed:?}");
+    let asked = harness
+        .call(Who::Admin, UNASSIGNED, by_server("local", ""))
+        .await;
+    let notes = data(&asked)["notes"].to_string();
+    assert!(
+        notes.contains("This server: its databases could not be listed"),
+        "{notes}"
+    );
+    harness.finish().await;
 }
 
 #[tokio::test]
