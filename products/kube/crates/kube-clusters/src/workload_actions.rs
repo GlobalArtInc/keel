@@ -10,13 +10,15 @@ use keel::sdk::system::{
 };
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout};
-use keel_kube_client::ownership::{self, Owner, Tool};
+use keel_kube_client::ownership::{Owner, Tool};
 use keel_kube_client::status;
 use keel_kube_client::{Client, Error, Kind as WorkloadKind, Name, Outcome, Scope, Workload};
 
 use crate::api::Clusters;
 use crate::workload;
-use crate::workload_page::{self, ERROR_GONE, LIMIT, Place, clean, label, opened, within};
+use crate::workload_page::{
+    self, Doubt, ERROR_GONE, LIMIT, Place, clean, label, opened, owned, within,
+};
 
 pub(crate) const RESTART: &str = "kube.workload.restart";
 pub(crate) const SCALE: &str = "kube.workload.scale";
@@ -38,6 +40,7 @@ const ERROR_KIND: &str = "kube.workload.error.kind";
 const ERROR_BUSY: &str = "kube.workload.error.busy";
 const ERROR_CHANGED: &str = "kube.workload.error.changed";
 const ERROR_MANAGED: &str = "kube.workload.error.managed";
+const ERROR_SOURCE: &str = "kube.workload.error.source";
 const ERROR_POD: &str = "kube.workload.error.pod";
 const ERROR_POD_CHANGED: &str = "kube.workload.error.pod_changed";
 const ERROR_VERSION: &str = "kube.workload.error.version";
@@ -106,6 +109,10 @@ impl Act {
         }
     }
 
+    fn rewrites_the_source(&self) -> bool {
+        matches!(self, Self::Scale(_) | Self::Rollback(_))
+    }
+
     async fn send(&self, client: &Client, place: &Place) -> Result<(), Error> {
         let (kind, namespace, name) = (place.kind, &place.namespace, &place.name);
         match self {
@@ -122,9 +129,6 @@ impl Act {
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct WorkloadRestart {
     id: Id,
-    #[serde(default)]
-    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "help": "kube.workload.help.managed" })))]
-    managed: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -148,8 +152,6 @@ struct WorkloadPodDelete {
     pod: String,
     #[schemars(length(min = 1, max = UID_MAX))]
     uid: String,
-    #[serde(default)]
-    managed: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -212,21 +214,14 @@ impl Drop for Lane {
 pub(crate) fn restart(lanes: &Arc<Lanes>) -> FunctionDef {
     let lanes = Arc::clone(lanes);
     function::<WorkloadRestart, Done>(RESTART)
-        .kind(Kind::Form)
+        .kind(Kind::Action)
         .mode(Mode::Read)
         .access(Level::Admin, OPERATE)
         .key("id")
         .unowned()
-        .ui(Form::new("kube.workload.restart.title")
-            .page("main", [MANAGED])
-            .submit("kube.workload.action.restart")
-            .submit_icon("rotate-cw"))
         .handler(move |call: Call<WorkloadRestart>| {
             let lanes = Arc::clone(&lanes);
-            async move {
-                let WorkloadRestart { id, managed } = call.params();
-                perform(&call, lanes, id, *managed, Act::Restart).await
-            }
+            async move { perform(&call, lanes, &call.params().id, false, Act::Restart).await }
         })
 }
 
@@ -269,7 +264,7 @@ pub(crate) fn delete_pod(lanes: &Arc<Lanes>) -> FunctionDef {
                         .map_err(|_| KeelError::validation(ERROR_POD).field(POD))?,
                     uid: params.uid.clone(),
                 };
-                perform(&call, lanes, &params.id, params.managed, act).await
+                perform(&call, lanes, &params.id, false, act).await
             }
         })
 }
@@ -413,7 +408,9 @@ impl Desk {
         )
         .await
         .map_err(|error| self.unread(&error))?;
-        if let Some(owner) = self.owner(&client, &live, &reading, until).await? {
+        if self.act.rewrites_the_source()
+            && let Some(owner) = self.owner(&client, &live, &reading, until).await?
+        {
             told.insert(MANAGED.to_owned(), json!(manager(owner.tool)));
             if !self.managed {
                 return Err(KeelError::validation(ERROR_MANAGED)
@@ -442,14 +439,11 @@ impl Desk {
         reading: &Scope,
         until: Instant,
     ) -> Result<Option<Owner>> {
-        if let Some(owner) = ownership::of(live, &[]) {
-            return Ok(Some(owner));
+        match owned(client, live, reading, until).await {
+            Ok(owner) => Ok(owner),
+            Err(Doubt::Unread(error)) => Err(self.unread(&error)),
+            Err(Doubt::Partial) => Err(KeelError::conflict(ERROR_SOURCE)),
         }
-        let applications = within(until, client.applications(reading))
-            .await
-            .map_err(|error| self.unread(&error))?
-            .unwrap_or_default();
-        Ok(ownership::of(live, &applications))
     }
 
     async fn aim(
@@ -544,17 +538,8 @@ impl Desk {
     }
 
     fn tell(&self, told: Map<String, Value>, error: Option<&KeelError>, started: Instant) {
-        let row = &self.place.row;
-        let mut params = told;
-        for (key, value) in [
-            ("cluster", self.place.cluster.name.as_str()),
-            ("clusterId", row.cluster_id.as_str()),
-            ("namespace", row.namespace.as_str()),
-            ("kind", row.kind.as_str()),
-            ("name", row.name.as_str()),
-        ] {
-            params.insert(key.to_owned(), json!(value));
-        }
+        let mut params = self.place.named();
+        params.extend(told);
         let params = Value::Object(params);
         let Some(sink) = &self.sink else {
             tracing::warn!(
@@ -571,7 +556,7 @@ impl Desk {
             mode: Mode::Write,
             principal: self.principal.clone(),
             client: self.visitor.clone(),
-            subject: Some(row.id.clone()),
+            subject: Some(self.place.row.id.clone()),
             params,
             result: None,
             outcome: match error {

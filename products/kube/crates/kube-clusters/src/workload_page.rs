@@ -6,14 +6,15 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::futures::stream::{self, StreamExt};
 use keel::sdk::sea_orm::EntityTrait;
+use keel::sdk::serde_json::Map;
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel::types::ErrorCode;
 use keel_kube_client::ownership::{self, Owner};
 use keel_kube_client::status::{self, Trouble};
 use keel_kube_client::{
-    Client, Container, ContainerState, Error, Event, Kind as WorkloadKind, Name, Namespace, Pod,
-    PodUsage, Revision, Scope, Source, Subject, Workload,
+    Access as Question, Client, Container, ContainerState, Error, Event, Kind as WorkloadKind,
+    Name, Namespace, Pod, PodUsage, Revision, Scope, Source, Subject, Workload,
 };
 
 use crate::access::{Granted, Refused, Rights};
@@ -30,6 +31,9 @@ const READ: &str = "kube.workload.read";
 const ERROR_VIEW_ONLY: &str = "kube.workload.error.view_only";
 const ERROR_TIMEOUT: &str = "kube.cluster.error.timeout";
 const ERROR_METRICS: &str = "kube.cluster.error.metrics";
+const SOURCE_PARTIAL: &str = "kube.workload.source.partial";
+const ARGO_GROUP: &str = "argoproj.io";
+const ARGO_APPLICATIONS: &str = "applications";
 const NAME_CAP: usize = 253;
 const TEXT_CAP: usize = 1000;
 const PODS_CAP: usize = 500;
@@ -93,6 +97,19 @@ impl Place {
                 && now.access == self.cluster.access
                 && now.namespaces == self.cluster.namespaces
         }) && row.is_some())
+    }
+
+    pub(crate) fn named(&self) -> Map<String, Value> {
+        [
+            ("cluster", &self.cluster.name),
+            ("clusterId", &self.row.cluster_id),
+            ("namespace", &self.row.namespace),
+            ("kind", &self.row.kind),
+            ("name", &self.row.name),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), json!(value)))
+        .collect()
     }
 
     pub(crate) fn readable(&self) -> Result<Scope, &'static str> {
@@ -652,30 +669,64 @@ async fn pod_events(
         .await
 }
 
+pub(crate) enum Doubt {
+    Unread(Error),
+    Partial,
+}
+
+pub(crate) async fn owned(
+    client: &Client,
+    live: &Workload,
+    reading: &Scope,
+    until: Instant,
+) -> Result<Option<Owner>, Doubt> {
+    let marked = ownership::of(live, &[]);
+    let applications = match within(until, client.applications(reading)).await {
+        Ok(applications) => applications,
+        Err(_) if marked.is_some() => return Ok(marked),
+        Err(error) => return Err(Doubt::Unread(error)),
+    };
+    let read = applications.is_some();
+    if let Some(owner) = ownership::of(live, &applications.unwrap_or_default()) {
+        return Ok(Some(owner));
+    }
+    if matches!(reading, Scope::Named(_)) {
+        return Err(Doubt::Partial);
+    }
+    if read {
+        return Ok(None);
+    }
+    let question = [Question::new("list", ARGO_GROUP, ARGO_APPLICATIONS)];
+    match within(until, client.can_i(&question)).await {
+        Ok(allowed) if allowed.first() == Some(&true) => Ok(None),
+        Ok(_) => Err(Doubt::Partial),
+        Err(error) => Err(Doubt::Unread(error)),
+    }
+}
+
 async fn managed(
     client: &Client,
     live: &Workload,
     reading: &Scope,
     until: Instant,
 ) -> (Option<ManagerView>, Option<String>) {
-    let (applications, mut reason) = match within(until, client.applications(reading)).await {
-        Ok(applications) => (applications.unwrap_or_default(), None),
-        Err(error) => (Vec::new(), Some(probe::reason(&error))),
-    };
-    let Some(owner) = ownership::of(live, &applications) else {
-        return (None, reason);
-    };
-    let source = if follows(reading, &owner) {
-        match within(until, client.managed_by(&owner)).await {
-            Ok(source) => source,
-            Err(error) => {
-                reason.get_or_insert_with(|| probe::reason(&error));
-                None
+    let owner = match owned(client, live, reading, until).await {
+        Ok(Some(owner)) => owner,
+        Ok(None) => return (None, None),
+        Err(doubt) => {
+            if let Doubt::Unread(error) = doubt {
+                tracing::warn!(namespace = live.namespace, name = live.name, error = %error, "the source of a workload was not read");
             }
+            return (None, Some(SOURCE_PARTIAL.to_owned()));
+        }
+    };
+    let (source, reason) = if follows(reading, &owner) {
+        match within(until, client.managed_by(&owner)).await {
+            Ok(source) => (source, None),
+            Err(error) => (None, Some(probe::reason(&error))),
         }
     } else {
-        reason.get_or_insert_with(|| ERROR_NAMESPACE.to_owned());
-        None
+        (None, Some(ERROR_NAMESPACE.to_owned()))
     };
     (Some(ManagerView::of(&owner, source.as_ref())), reason)
 }

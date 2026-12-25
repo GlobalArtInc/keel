@@ -152,7 +152,6 @@
     "workload": {
       "action": {
         "restart": "Restart",
-        "restart_managed": "Restart",
         "scale": "Set the number of pods"
       },
       "column": {
@@ -181,6 +180,7 @@
         "pod": "The workload has no such pod any more",
         "pod_changed": "The pod {pod} has been replaced by a new one. Nothing was deleted",
         "refused": "The cluster refused: {reason}",
+        "source": "Keel cannot tell whether Flux or Argo CD manages this workload. Nothing was sent",
         "unread": "The log cannot be read: {reason}",
         "version": "The cluster no longer keeps version {number}",
         "version_current": "Version {number} is the one that runs now",
@@ -214,12 +214,12 @@
       },
       "readiness": "{ready} of {wanted}",
       "replicas": "Number of pods",
-      "restart": {
-        "title": "Restart"
-      },
       "scale": {
         "submit": "Set",
         "title": "Number of pods"
+      },
+      "source": {
+        "partial": "Keel may not read every source: Flux or Argo CD may still manage this workload"
       },
       "status": {
         "failed": "Failed",

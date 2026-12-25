@@ -158,15 +158,7 @@ pub(crate) fn list() -> FunctionDef {
                         items: Some("name".to_owned()),
                         ..ConfirmDetails::default()
                     })
-                    .hidden_if("manager != null || kind in ['Job', 'CronJob']")
-                    .row_only(),
-            )
-            .action(
-                Action::new("restart_managed", ActionRole::Button)
-                    .screen(RESTART)
-                    .params([("id", "$id")])
-                    .icon("rotate-cw")
-                    .hidden_if("manager == null || kind in ['Job', 'CronJob']")
+                    .hidden_if("kind in ['Job', 'CronJob']")
                     .row_only(),
             )
             .action(
@@ -177,7 +169,7 @@ pub(crate) fn list() -> FunctionDef {
                     .hidden_if("kind in ['DaemonSet', 'Job', 'CronJob']")
                     .row_only(),
             )
-            .row_actions(["restart", "restart_managed", "scale"])
+            .row_actions(["restart", "scale"])
             .empty("kube.workload.empty", None)
             .invalidate_on(["kube.workload.*", "kube.cluster.*"]))
         .default_sort("name", SortDir::Asc)

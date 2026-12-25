@@ -5,7 +5,7 @@ use keel::prelude::*;
 use keel::sdk::Lines;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::futures::stream::{self, StreamExt};
-use keel::sdk::system::Texts;
+use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, Texts};
 use keel::sdk::tokio;
 use keel::sdk::tokio::sync::mpsc;
 use keel::sdk::tokio::time::{Instant, MissedTickBehavior, interval_at};
@@ -67,7 +67,9 @@ pub(crate) fn register(r: &mut Registrar) {
             .key("id")
             .unowned(),
         |call: Call<WorkloadLog>| async move {
+            let started = Instant::now();
             let tail = admitted(&call).await?;
+            tell(&call, &tail, started)?;
             let (tx, rx) = mpsc::channel(QUEUE);
             tokio::spawn(async move { tail.pump(&tx).await });
             Ok(Lines::new(stream::unfold(rx, |mut rx| async move {
@@ -137,6 +139,32 @@ async fn admitted(call: &Call<WorkloadLog>) -> Result<Tail> {
         texts,
         lang,
     })
+}
+
+fn tell(call: &Call<WorkloadLog>, tail: &Tail, started: Instant) -> Result<()> {
+    let mut params = tail.place.named();
+    params.insert(POD.to_owned(), json!(tail.pod.as_str()));
+    params.insert(CONTAINER.to_owned(), json!(tail.container.as_str()));
+    let params = Value::Object(params);
+    let Ok(sink) = call.require::<dyn AuditSink>() else {
+        tracing::warn!(workload = %params, "a log was opened and there is no audit to name it");
+        return Ok(());
+    };
+    sink.record(AuditEvent {
+        request_id: call.request_id().to_owned(),
+        function: LOG.to_owned(),
+        module: crate::MODULE.id.to_owned(),
+        mode: call.mode(),
+        principal: call.principal().clone(),
+        client: call.client().cloned(),
+        subject: Some(tail.place.row.id.clone()),
+        params,
+        result: None,
+        outcome: AuditOutcome::Committed,
+        at: call.require::<dyn Clock>()?.now(),
+        elapsed: started.elapsed(),
+    });
+    Ok(())
 }
 
 impl Tail {
