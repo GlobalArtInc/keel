@@ -40,14 +40,36 @@ apt-get install -y -q --no-install-recommends \
   util-linux uidmap openssl apache2-utils e2fsprogs
 
 install -d -m 0755 /run/stand
+PROBE_DIR=/usr/local/libexec/keel-stand
+install -d -m 0755 "$PROBE_DIR"
+install -m 0755 probe-open.py "$PROBE_DIR/probe-open.py"
+
+MIRROR=${STAND_MIRROR:-mirror.gcr.io/library}
+prepull() {
+  local cli=$1
+  shift
+  local img
+  say "pre-pulling images: $*"
+  for img in "$@"; do
+    "$cli" pull "$MIRROR/$img" >>"$OUT/logs/prepull.log" 2>&1 &
+  done
+  wait
+}
 
 if [ "$engine" = both ]; then
   say "installing engine: podman (docker is added by check 60)"
   bash engines/install-podman.sh
+  prepull podman alpine:3.20 || true
   checks=(checks/60-network-coexist.sh)
 else
   say "installing engine: $engine"
   bash "engines/install-$engine.sh"
+  cli=$(. /run/stand/engine.env >/dev/null 2>&1; printf '%s' "${CLI:-}")
+  if [ "$engine" = podman ]; then
+    prepull "$cli" alpine:3.20 nginx:1.27-alpine postgres:16-alpine registry:2 || true
+  else
+    prepull "$cli" alpine:3.20 nginx:1.27-alpine || true
+  fi
   checks=()
   for c in checks/*.sh; do
     [ "$(basename "$c")" = 60-network-coexist.sh ] && continue

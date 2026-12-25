@@ -106,6 +106,13 @@ fi
 podman rmi -f "$PRIV" >/dev/null 2>&1 || true
 run_fact podman --url "unix://$KEEL_SOCK" run -d --name stand_survivor "$IMG_ALPINE" sleep 3600
 before=$(podman inspect stand_survivor --format '{{.State.Running}}' 2>/dev/null || echo false)
+svc_cg=$(awk -F: '/^0::/{print $3}' "/proc/$(systemctl show -p MainPID --value "$UNIT")/cgroup" 2>/dev/null || true)
+conmon_pid=$(podman inspect stand_survivor --format '{{.State.ConmonPid}}' 2>/dev/null || true)
+ctr_pid=$(podman inspect stand_survivor --format '{{.State.Pid}}' 2>/dev/null || true)
+conmon_cg=$(awk -F: '/^0::/{print $3}' "/proc/${conmon_pid}/cgroup" 2>/dev/null || true)
+ctr_cg=$(awk -F: '/^0::/{print $3}' "/proc/${ctr_pid}/cgroup" 2>/dev/null || true)
+note C7 "where conmon and the container live in the cgroup tree" \
+  "service=${svc_cg:-?} conmon=${conmon_cg:-?} container=${ctr_cg:-?}; a separate scope means KillMode does not reach them"
 systemctl restart "$UNIT"
 sleep 3
 after=$(podman inspect stand_survivor --format '{{.State.Running}}' 2>/dev/null || echo false)

@@ -41,7 +41,7 @@ not_proven() { _emit FAIL "$1" "$2" "not proven: $3"; }
 verdict() {
   local number=$1 what=$2 hold=$3 broke=$4
   shift 4
-  if "$@"; then
+  if "$@" >>"$STAND_LOG" 2>&1; then
     ok "$number" "$what" "$hold"
   else
     fail "$number" "$what" "$broke"
@@ -99,10 +99,25 @@ KEEL_UID=${KEEL_UID:-61000}
 PANEL_CLIENT_UID=${PANEL_CLIENT_UID:-100000}
 RANGE_BASE=${RANGE_BASE:-700000000}
 RANGE_SIZE=${RANGE_SIZE:-65536}
-PROBE=${PROBE:-$PWD/probe-open.py}
+PROBE=${PROBE:-/usr/local/libexec/keel-stand/probe-open.py}
 
 open_as() {
-  local uid=$1 path=$2
-  setpriv --reuid="$uid" --regid="$uid" --clear-groups \
-    python3 -I "$PROBE" "$path"
+  local uid=$1 path=$2 out
+  out=$(setpriv --reuid="$uid" --regid="$uid" --clear-groups \
+    python3 -I "$PROBE" "$path" 2>&1) || true
+  if [ "$out" = OPEN ] || [ "${out#errno=}" != "$out" ]; then
+    printf '%s\n' "$out"
+  else
+    printf 'probe-error: %s\n' "${out:-no output}"
+  fi
+}
+
+probe_or_die() {
+  case "$1" in
+    probe-error:*)
+      log "probe failed: $1"
+      printf 'the open probe did not run: %s\n' "$1" >&2
+      exit 71
+      ;;
+  esac
 }

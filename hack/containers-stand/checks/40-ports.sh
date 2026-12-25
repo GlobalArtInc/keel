@@ -32,6 +32,9 @@ ip link set veth-h up
 ip -n nb addr add "$NB_IP/24" dev veth-n
 ip -n nb link set veth-n up
 ip -n nb route add 127.0.0.0/8 via "$HOST_IP" dev veth-n
+sysctl -wq net.ipv4.conf.all.rp_filter=0
+sysctl -wq net.ipv4.conf.veth-h.rp_filter=0
+ip netns exec nb sysctl -wq net.ipv4.conf.all.rp_filter=0
 
 reach_nb() { ip netns exec nb curl -s -o /dev/null -m 4 -w '%{http_code}' "$1" 2>>"$STAND_LOG" || true; }
 reach_srv() { curl -s -o /dev/null -m 4 -w '%{http_code}' "$1" 2>>"$STAND_LOG" || true; }
@@ -109,7 +112,16 @@ verdict C6 "the same port opens once the neighbour is a panel address" \
   "the port stayed closed to the panel address (HTTP $site_panel)" \
   test "$site_panel" = 200
 
-nft flush ruleset
-flushed=$(reach_nb "http://127.0.0.1:$LOOP_PORT/")
-note C6 "flushing the ruleset reopens the port" \
-  "after flush the neighbour got '$flushed'; docs/design/15-containers.md keeps keel-containers.service to restore the rules within 30s, which this stand does not run"
+nft delete table inet keel_containers
+srv_reopen=$(reach_srv "http://$HOST_IP:$SITE_PORT/")
+if [ "$srv_pre" = 200 ]; then
+  verdict C6 "deleting the keel table reopens the site port" \
+    "the server got '$srv_reopen' once the table is gone (200 before, closed with it)" \
+    "the port did not reopen after the table was deleted (got '$srv_reopen')" \
+    test "$srv_reopen" = 200
+else
+  not_proven C6 "deleting the keel table reopens the site port" \
+    "the server could not reach the site port even before the rules (got '$srv_pre')"
+fi
+note C6 "the rules do not survive a flush on their own" \
+  "docs/design/15-containers.md keeps keel-containers.service to restore the rules within 30s; this stand deletes only its own table"

@@ -4,7 +4,10 @@ cd "$(dirname "$0")/.." || exit 1
 . lib.sh
 engine_env
 
-KEEL_CAPS="CHOWN,DAC_OVERRIDE,FOWNER,FSETID,KILL,NET_BIND_SERVICE,SETGID,SETPCAP,SETUID,SYS_CHROOT"
+KEEL_CAP_FLAGS=(--cap-drop ALL)
+for _cap in CHOWN DAC_OVERRIDE FOWNER FSETID KILL NET_BIND_SERVICE SETGID SETPCAP SETUID SYS_CHROOT; do
+  KEEL_CAP_FLAGS+=(--cap-add "$_cap")
+done
 STACKS=/srv/containers
 SUAPP=$STACKS/sapp
 SUDATA=$SUAPP/data
@@ -49,9 +52,12 @@ if [ "$FORMAT" = podman ]; then
   run_fact podman run -d --name stand_a_ctl --userns=host --user "$KEEL_UID" "$devimg" sleep 3600
   psub=$(pid_of stand_a_sub)
   pctl=$(pid_of stand_a_ctl)
-  ctl=$(open_as "$KEEL_UID" "/proc/$pctl/root/diskdev" 2>>"$STAND_LOG" || true)
-  s1=$(open_as "$KEEL_UID" "/proc/$psub/root/diskdev" 2>>"$STAND_LOG" || true)
-  s2=$(open_as "$PANEL_CLIENT_UID" "/proc/$psub/root/diskdev" 2>>"$STAND_LOG" || true)
+  ctl=$(open_as "$KEEL_UID" "/proc/$pctl/root/diskdev")
+  s1=$(open_as "$KEEL_UID" "/proc/$psub/root/diskdev")
+  s2=$(open_as "$PANEL_CLIENT_UID" "/proc/$psub/root/diskdev")
+  probe_or_die "$ctl"
+  probe_or_die "$s1"
+  probe_or_die "$s2"
   log "C1a control=$ctl keel=$s1 panel=$s2"
   if [ "$ctl" != OPEN ]; then
     not_proven C1a "the separated container device is closed to the server" \
@@ -65,7 +71,8 @@ if [ "$FORMAT" = podman ]; then
 else
   run_fact "$CLI" run -d --name stand_b --user "$KEEL_UID" "$devimg" sleep 3600
   pb=$(pid_of stand_b)
-  res=$(open_as "$KEEL_UID" "/proc/$pb/root/diskdev" 2>>"$STAND_LOG" || true)
+  res=$(open_as "$KEEL_UID" "/proc/$pb/root/diskdev")
+  probe_or_die "$res"
   log "C1b open=$res"
   if [ "$res" = OPEN ]; then
     note C1b "without userns-remap the escape chain reproduces" \
@@ -83,7 +90,8 @@ else
   run_fact "$CLI" run -d --name stand_match --user "$KEEL_UID" "$devimg" sleep 3600
 fi
 pm=$(pid_of stand_match)
-cctl=$(open_as "$KEEL_UID" "/proc/$pm/root/diskdev" 2>>"$STAND_LOG" || true)
+cctl=$(open_as "$KEEL_UID" "/proc/$pm/root/diskdev")
+probe_or_die "$cctl"
 cdef=$(systemd-run -q --wait --pipe --collect \
   -p "User=$KEEL_UID" -p PrivateDevices=yes -p DevicePolicy=closed \
   python3 -I "$PROBE" "/proc/$pm/root/diskdev" 2>>"$STAND_LOG" || true)
@@ -105,10 +113,13 @@ chown 1000:1000 "$SUDATA"
 cp /bin/true "$SUDATA/suid"
 chmod 4755 "$SUDATA/suid"
 nobody=$(id -u nobody)
-b1=$(open_as "$nobody" "$SUDATA/suid" 2>>"$STAND_LOG" || true)
-b2=$(open_as "$PANEL_CLIENT_UID" "$SUDATA/suid" 2>>"$STAND_LOG" || true)
+b1=$(open_as "$nobody" "$SUDATA/suid")
+b2=$(open_as "$PANEL_CLIENT_UID" "$SUDATA/suid")
 chmod 755 "$STACKS" "$SUAPP" "$SUDATA"
-a1=$(open_as "$nobody" "$SUDATA/suid" 2>>"$STAND_LOG" || true)
+a1=$(open_as "$nobody" "$SUDATA/suid")
+probe_or_die "$b1"
+probe_or_die "$b2"
+probe_or_die "$a1"
 log "C1d before nobody=$b1 panel=$b2 after=$a1"
 if [ "$a1" != OPEN ]; then
   not_proven C1d "the stack folder permissions keep other server accounts out" \
@@ -120,8 +131,8 @@ else
     test "$b1" = errno=EACCES -a "$b2" = errno=EACCES
 fi
 
-run_fact "$CLI" run -d --name stand_e_sub --cap-drop ALL --cap-add "$KEEL_CAPS" "$IMG_ALPINE" sleep 3600
-run_fact "$CLI" run -d --name stand_e_ctl "$IMG_ALPINE" sleep 3600
+run_fact "$CLI" run -d --name stand_e_sub "${KEEL_CAP_FLAGS[@]}" "$IMG_ALPINE" sleep 3600
+run_fact "$CLI" run -d --name stand_e_ctl --cap-add MKNOD --cap-add SETFCAP "$IMG_ALPINE" sleep 3600
 sub=$("$CLI" exec stand_e_sub sh -c 'mknod /tmp/n b 1 3 2>&1; echo rc=$?' 2>>"$STAND_LOG" || true)
 ctl=$("$CLI" exec stand_e_ctl sh -c 'mknod /tmp/n b 1 3 2>&1; echo rc=$?' 2>>"$STAND_LOG" || true)
 sub_rc=$(grep -o 'rc=[0-9]*' <<<"$sub" | tail -n1 | cut -d= -f2)

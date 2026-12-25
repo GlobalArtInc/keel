@@ -40,10 +40,10 @@ verdict C8 "image labels outside the allowlist are overridden with empty values"
   test "$empty" = 0
 
 if [ "$FORMAT" = podman ]; then
-  run_fact podman create --name stand_au_ctl \
+  run_fact podman run -d --name stand_au_ctl \
     --label io.containers.autoupdate=local \
     --label PODMAN_SYSTEMD_UNIT=stand-ctl.service "$LABELLED" sleep 3600
-  run_fact podman create --name stand_au_sub \
+  run_fact podman run -d --name stand_au_sub \
     --label io.containers.autoupdate= \
     --label PODMAN_SYSTEMD_UNIT=stand-sub.service "$LABELLED" sleep 3600
   au=$(podman auto-update --dry-run 2>>"$STAND_LOG" || true)

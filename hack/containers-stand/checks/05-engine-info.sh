@@ -17,3 +17,8 @@ if [ "$FORMAT" = podman ]; then
   idmap=$(podman info --format '{{.Host.IDMappings.GIDMap}}' 2>/dev/null || true)
   note info "rootful id mappings" "Host.IDMappings.GIDMap=${idmap:-none}"
 fi
+
+if [ "$ENGINE" = docker-deb ]; then
+  note info "docker cli package" \
+    "on Debian 13 the docker command ships in the separate package docker-cli; keel containers setup must install it beside docker.io"
+fi

@@ -49,6 +49,9 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           test -e /dev/kvm
 
+      - name: Fetch and verify the Debian image into the cache
+        run: hack/containers-stand/run.sh --fetch
+
       - name: Run the stand
         run: hack/containers-stand/run.sh ${{ matrix.engine }}
 

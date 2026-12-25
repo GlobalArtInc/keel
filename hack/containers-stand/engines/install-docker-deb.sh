@@ -2,7 +2,7 @@
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get install -y -q --no-install-recommends docker.io
+apt-get install -y -q --no-install-recommends docker.io docker-cli
 
 systemctl enable --now docker.service
 sock=/var/run/docker.sock

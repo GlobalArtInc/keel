@@ -48,7 +48,7 @@ printf '%s' "$secret_content" >"$FILES/$sha"
 chmod 0444 "$FILES/$sha"
 
 body=$(jq -n --arg img "$IMG_ALPINE" --arg data "$DATA" --arg files "$FILES" \
-  --argjson base "$BASE" --argjson size "$RANGE_SIZE" '{
+  --arg file "$FILES/$sha" --argjson base "$BASE" --argjson size "$RANGE_SIZE" '{
   name: "stand_c4", image: $img, command: ["sleep", "3600"], user: "1000:1000",
   userns: { nsmode: "private" },
   idmappings: {
@@ -58,6 +58,7 @@ body=$(jq -n --arg img "$IMG_ALPINE" --arg data "$DATA" --arg files "$FILES" \
   },
   mounts: [
     { destination: "/data", type: "bind", source: $data, options: ["idmap", "rw"] },
+    { destination: "/etc/app/settings", type: "bind", source: $file, options: ["idmap", "ro"] },
     { destination: "/files", type: "bind", source: $files, options: ["idmap", "ro"] }
   ]
 }')
@@ -84,15 +85,20 @@ owner=$(stat -c '%u' "$DATA/f" 2>/dev/null || echo -1)
 verdict C4 "the folder file keeps the container id 1000 on disk" \
   "owner uid on disk is $owner" "owner uid on disk is $owner, not 1000" test "$owner" = 1000
 
-readfile=$(podman exec --user 1000 stand_c4 cat "/files/$sha" 2>>"$STAND_LOG" || true)
-verdict C4 "the read-only settings file is readable inside at uid 1000" \
+readfile=$(podman exec --user 1000 stand_c4 cat /etc/app/settings 2>>"$STAND_LOG" || true)
+verdict C4 "a settings file mounted one by one is readable inside at uid 1000" \
   "file content matched" "file content was '$readfile'" test "$readfile" = "$secret_content"
+
+viafolder=$(podman exec --user 1000 stand_c4 cat "/files/$sha" 2>>"$STAND_LOG" || true)
+verdict C4 "the 0700 files folder itself is not readable at uid 1000 (control)" \
+  "reading through the folder gave '$viafolder'" \
+  "the folder was readable at uid 1000 ('$viafolder')" test -z "$viafolder"
 
 podman rm -f stand_c4 >>"$STAND_LOG" 2>&1
 run_fact podman run -d --name stand_c4b --user 1000 --uidmap "$RANGE_B" --gidmap "$RANGE_B" \
   --mount "type=bind,src=$DATA,dst=/data,idmap" \
-  --mount "type=bind,src=$FILES,dst=/files,idmap,ro" "$IMG_ALPINE" sleep 3600
-again=$(podman exec --user 1000 stand_c4b sh -c 'cat /data/f; cat /files/'"$sha" 2>>"$STAND_LOG" || true)
+  --mount "type=bind,src=$FILES/$sha,dst=/etc/app/settings,idmap,ro" "$IMG_ALPINE" sleep 3600
+again=$(podman exec --user 1000 stand_c4b sh -c 'cat /data/f; cat /etc/app/settings' 2>>"$STAND_LOG" || true)
 verdict C4 "recreating with a different range still reads the folder and the file" \
   "read '$again'" "read '$again', not 'hi$secret_content'" test "$again" = "hi$secret_content"
 

@@ -47,6 +47,7 @@ die() { printf 'run.sh: %s\n' "$1" >&2; exit 1; }
 engine=${1:-}
 case "$engine" in
   -h|--help) usage; exit 0 ;;
+  --fetch) ;;
   podman|docker-deb|docker-29|both) ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -166,6 +167,12 @@ render() {
   fi
   [ "$failc" -eq 0 ] || die "$failc protection promise(s) broke on $engine"
 }
+
+if [ "$engine" = --fetch ]; then
+  fetch_image
+  say "the image is cached under $CACHE"
+  exit 0
+fi
 
 command -v qemu-system-x86_64 >/dev/null || die "qemu-system-x86_64 is missing"
 command -v cloud-localds >/dev/null || die "cloud-localds is missing (cloud-image-utils)"
