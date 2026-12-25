@@ -773,9 +773,9 @@ with their editions and the schema versions of the modules. It contains:
 `keel backup [--out <path>] [--with-secret-key]` writes the archive, by default
 `<data_dir>/backups/keel-<version>-<instant>.tar.zst`, never over an existing one; `keel backup
 inspect <archive>` prints its manifest; the screen "Backups" runs `backup.create` as a task whose
-archive is offered for download. This local target is the only one: the S3 target, and the crate
-`keel-storage` that is to hold the targets, were moved to M5 with `hosting-backup`, which M5 built
-with local archives only, so remote targets wait for a later milestone. The per-site backups of
+archive is offered for download. This local target is the only one so far: the client of targets
+outside the server is built ([below](#copies-outside-the-server)) and no backup uses it yet. The
+per-site backups of
 `panel` are archives of their own in the agent's root `backups`, taken and restored by
 `hosting-backup` as tasks of that module ([06-host.md](06-host.md)); the installation backup
 carries the module's two tables like every other table and none of the site archives, and its
@@ -826,6 +826,73 @@ archive's copy lands beside it as `config.yaml.restored`, and when `/etc/keel` i
 root's policy and root copies it. Restore from the UI is the task `backup.restore`, which checks the
 archive and writes `<data_dir>/restore.request`; `keel serve` consumes the request before it opens
 its port, so the restore runs at the next restart.
+
+### Copies outside the server
+
+`keel-storage` (`crates/storage`) is the one client of a place outside the server. It holds files
+under names and knows neither what is in them nor who asks; it encrypts nothing, so the caller hands
+it a file that may be read by strangers. `Storage::open(target, limits)` checks the target and
+connects to nothing; then come `put`, `get`, `head`, `list`, `delete` and `features`. A target is an
+S3 bucket (`endpoint`, `region`, `bucket`, `prefix`, `path_style`, `key`, `secret`) or a folder
+(`path`), such as a mounted share.
+
+- **Names.** A name is up to 512 characters in segments of 1 to 128 of `A-Z a-z 0-9 . _ -` joined by
+  `/`; `.` and anything with `..` are refused. The prefix of a target is the owner's own text and may
+  hold spaces and other alphabets. The storage is not trusted: a key from a list that is not under
+  the asked prefix or is not such a name is dropped and counted in `Page::skipped`.
+- **The key.** An address with a login, a path or a query is refused, and so is `http://`;
+  `Limits::plain_loopback`, off by default, admits `http://127.0.0.1` for tests. A redirect is not
+  followed. The key and the secret appear in no error, no `Debug` and no log line.
+- **The signature.** Requests carry AWS Signature Version 4, checked against the four examples AWS
+  publishes for the signature in a header, with the SHA-256 of the body, never `UNSIGNED-PAYLOAD`; a
+  body also carries it as `x-amz-checksum-sha256`. A file is therefore read twice, once for the sum
+  and once to send. In return the storage itself compares what it received, a file changed between
+  two attempts is refused, and a bucket with a default retention of Object Lock, which takes no
+  object without a checksum, works. `Stored` returns the size and the sum.
+- **Limits.** One `put` is up to 5 GiB and its length is given beforehand and must match. A
+  connection has 10 seconds; 60 seconds without a byte in either direction is a break. The answer to
+  a `put` has five times that, counted from the moment the last of the body was handed to the
+  connection, whose buffers may still hold megabytes of it. `put`, `get` until its copy begins,
+  `head` and `list` are tried three times on a break and on 429, 500, 502, 503 and 504, `delete`
+  goes once. An answer to a list may be 8 MiB, the text of a refusal 64 KiB; XML with a DTD, a
+  comment, CDATA, more than 16 levels, more than 8 attributes in one tag, more than 4 declarations
+  of namespaces or a namespace longer than 128 bytes is refused before it is parsed: the parser
+  recurses, its time grows with the square of the attributes and of the namespaces, and it reads the
+  whole namespace again for every pair of attributes that carry its prefix.
+- **Success.** Only the answer S3 promises is one: 200 for `get`, `head` and `list`, 200 with an
+  `ETag` for `put`, 204 or a 200 without a body for `delete`. Any other 2xx, such as the page of a
+  web console or an error sent with 200, is `http_<status>`.
+- **Breaks.** `get` ends only after the whole length: a copy cut short is an error of `chunk`, never
+  an end. A `list` that broke off, that is not a list, that promises a next page without saying which
+  or that leads back to a page already read is an error, never an empty or a shorter list. A `put`
+  that was cancelled or lost its answer may have stored the whole object, and never a part of it.
+- **A folder.** A copy is written to `~<32 hex digits>.part` in the folder of its name, synced every
+  64 MiB, so that a slow disk is not taken for a break, and at the end, renamed, and the folder is
+  synced; files have mode 0600 and folders 0700. No link is followed, the folder of the target
+  included, and a target that is missing is not made. A share that is not mounted usually leaves an
+  empty folder, and a copy put there lands on the disk of this server; the crate cannot tell. A
+  cancelled or failed `put` removes its unfinished file; one that a dead process left behind goes
+  with the first copy put into the same folder a day later. The order of a list is the one of a
+  bucket.
+
+| `Error` | When |
+|---------|------|
+| `Denied` | 401 and 403; the rights of a folder, a file system mounted read-only |
+| `Missing` | 404; no such file or folder |
+| `Full` | 507 and `QuotaExceeded`; no space or quota left |
+| `Unreachable` | no connection, no trusted certificate, a break; the cause is in the log |
+| `Locked` | 409 and `ObjectLocked`; a refusal of Object Lock |
+| `Clock` | `RequestTimeTooSkewed`: the clock of this server is wrong; a refusal of `head` has no text, so there it is `Denied` |
+| `Invalid` | refused here before any request, with the field at fault |
+| `Other` | the code the storage gave, one word of letters and digits, or `http_<status>` |
+
+`features` says whether the bucket keeps versions, whether it has Object Lock and with how many days
+by default, and whether this key can delete. A question the key has no right to ask, or one answered
+with something other than the configuration it asks for, is `None`, not a guess. To learn about
+deletion it deletes `keel-storage-probe` under the prefix, a name nobody writes: `can_delete` is true
+on 204 alone, and a storage that says there is no such object has said nothing about the right. In a
+bucket with versions each such question leaves a delete marker on that one name, and `can_delete`
+there means that the key can hide a copy, not that it can destroy a version.
 
 ## Observability
 

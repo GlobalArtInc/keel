@@ -1102,9 +1102,9 @@ function attribute ([06-host.md](06-host.md)).
   table that does not carry the module's prefix (`dns_zone` for `dns`). The kernel
   provides `dyn Backups` as a platform service, so the module reaches the archive writer without
   depending on the kernel. The archive has one target, the local directory
-  `<data_dir>/backups/`. The S3 target and the crate `keel-storage` were moved to M5 with
-  `hosting-backup`, which M5 built with local archives only; remote targets wait for a later
-  milestone, for this module and for `hosting-backup` alike.
+  `<data_dir>/backups/`. The client of targets outside the server, `keel-storage`, is built
+  ([09-operations.md](09-operations.md#copies-outside-the-server)); neither this module nor
+  `hosting-backup` uses it yet.
 - The home page reads the last channel check from the table `update_check`, written by every
   check, manual or the daily poll, and never from the channel: `update.about` (version, channel,
   newest version with a tone, `null` without an answer about the running version, time of the

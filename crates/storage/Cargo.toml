@@ -1,0 +1,31 @@
+[package]
+name = "keel-storage"
+description = "Where a copy goes outside the server: one client for an S3 bucket and for a folder, with signed requests, checked names and a closed list of failures"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+hmac = { workspace = true }
+http-body = { workspace = true }
+rand = { workspace = true }
+reqwest = { workspace = true }
+roxmltree = { workspace = true }
+rustix = { workspace = true }
+rustls = { workspace = true }
+rustls-platform-verifier = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true }
+futures = { workspace = true }
+tempfile = { workspace = true }

@@ -135,8 +135,11 @@ loaded, the kernel never connects to the agent and the privileged unit serves th
 alone. What proves the kernel clean is the cargo graph (`hack/check-deps.sh`) and the CI
 composition of the kernel without `keel-host`, not the absence of the agent from a shipped binary.
 The root boundary and the agent are described in [06-host.md](06-host.md). The other shared
-libraries, `keel-host-agent`, `keel-storage`, `keel-client` and `keel-dbclient`, follow the same
-rule: the kernel never imports them. `keel-client`, the Rust client of the wire contract, depends on `keel-types`
+libraries, `keel-host-agent`, `keel-client` and `keel-dbclient`, follow the same rule: the kernel
+never imports them. `keel-storage` is the exception: it depends on no workspace crate and knows
+nothing of Keel, so the kernel may link it to send a copy of the installation away, a bundle
+reaches it through the facade alone, and the SDK, the system modules and the agent never see it.
+`keel-client`, the Rust client of the wire contract, depends on `keel-types`
 alone among the workspace crates and the SDK does not import it either; `keel-conformance` is a
 client on it, and a product module crate may depend on it as on `keel-host`, as `dns-peer` does to
 reach a neighbouring installation ([05-modules.md](05-modules.md)); `hack/check-deps.sh` holds the
@@ -237,7 +240,7 @@ lists them with the product they belong to, not as a fixed path.
 | `crates/host-agent` | `keel-host-agent`: the agent side, run as the `privileged` subcommand |
 | `crates/dbclient` | `keel-dbclient`: the `DbClient` service for remote PostgreSQL, MariaDB and MySQL servers and the `dbclient` module ([05-modules.md](05-modules.md)) |
 | `crates/release` | `keel-release`: the release manifest, its Ed25519 signature and the verifier the root side and the facade share, the bin `keel-release` (`keygen`, `sign`, `refresh`, `verify`), the public release keys under `keys/` and `channel.json` with the `contract` and `min_upgrade_from` of the next release; from M4 |
-| `crates/storage` | `keel-storage`: the S3 backup target and the encryption of remote archives, not built yet; the installation backup and the site archives of `panel` are written to local directories without it |
+| `crates/storage` | `keel-storage`: a place outside the server for copies, an S3 bucket or a folder: put, get, head, list, delete and the question what protects the copies ([09-operations.md](09-operations.md#copies-outside-the-server)); it encrypts nothing, its caller hands it a closed file; depends on no workspace crate; nothing uses it yet, the installation backup and the site archives of `panel` are written to local directories |
 | `crates/client` | `keel-client`: the Rust client of the wire contract, for a peer installation and the conformance suite: typed calls, credentials, on-behalf, keyed retries, a pinned certificate or the system roots, the pull feed as a stream; depends on `keel-types` alone; from M6 |
 | `crates/testkit` | `keel-testkit` |
 | `crates/conformance` | `keel-conformance` (bin) |

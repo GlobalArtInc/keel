@@ -106,6 +106,28 @@ for forbidden in keel-kernel keel-system keel-host keel-host-agent keel-testkit 
 done
 echo "keel-dbclient graph checked"
 
+storage=$(cargo tree -p keel-storage -e normal,build,dev --prefix none | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
+if [ -n "$storage" ]; then
+  echo "keel-storage depends on workspace crates: $storage" >&2
+  fail=1
+fi
+for dependant in $(cargo tree -i keel-storage --workspace --all-features -e normal,build --depth 1 --prefix none | awk 'NR > 1 {print $1}' | sort -u); do
+  case "$dependant" in
+    keel|keel-kernel) ;;
+    *)
+      echo "keel-storage is depended on by $dependant; only the kernel and the facade keel may, a bundle takes it as keel::storage" >&2
+      fail=1
+      ;;
+  esac
+done
+for blind in keel-types keel-sdk keel-system keel-host keel-host-agent keel-client; do
+  if cargo tree -p "$blind" --all-features -e normal --prefix none | awk '{print $1}' | grep -qx keel-storage; then
+    echo "$blind reaches keel-storage through its dependencies" >&2
+    fail=1
+  fi
+done
+echo "keel-storage graph checked"
+
 client=$(cargo tree -p keel-client -e normal,build --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep '^keel' | sort -u | tr '\n' ' ')
 if [ "$client" != "keel-types " ]; then
   echo "keel-client depends on workspace crates other than keel-types: $client" >&2
@@ -154,9 +176,9 @@ if cargo tree -p keel-dev -e normal,build,dev --prefix none | awk '{print $1}' |
 fi
 echo "keel-dev graph checked"
 
-facade=$(cargo tree -p keel -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep '^keel' | sort -u | tr '\n' ' ')
+facade=$(cargo tree -p keel -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep '^keel' | grep -vx keel-storage | sort -u | tr '\n' ' ')
 if [ "$facade" != "keel-client keel-host-agent keel-kernel keel-release keel-sdk keel-types " ]; then
-  echo "the facade keel depends on workspace crates other than keel-client, keel-host-agent, keel-kernel, keel-release, keel-sdk and keel-types: $facade" >&2
+  echo "the facade keel depends on workspace crates other than keel-client, keel-host-agent, keel-kernel, keel-release, keel-sdk, keel-storage and keel-types: $facade" >&2
   fail=1
 fi
 echo "keel graph checked"

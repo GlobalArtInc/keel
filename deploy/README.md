@@ -767,7 +767,7 @@ values (the second factor's seed, channel passwords) need it. `keel backup inspe
 prints the manifest. The same backup runs from the screen "Backups" of the system group or with
 `keel ctl backup.create` as a task that writes under `/var/lib/keel/backups/` and offers the
 archive for download. Archives stay in that local directory; copying them off the host is the
-operator's until the S3 target of M5.
+operator's until a backup uses `keel-storage`.
 
 `keel restore <archive> [--with-secret-key]` runs as the user `keel` with the service stopped.
 It refuses an archive of another major version or one newer than the binary, and one naming a
@@ -874,7 +874,7 @@ records.
 - The edition ceiling of account limits and `keel product features`, which lists every feature
   of every edition.
 - Backup targets other than the local directory, for the installation backup and the site
-  archives alike: the S3 target and the crate `keel-storage`.
+  archives alike: their client, the crate `keel-storage`, is built and nothing uses it yet.
 - The findings of the M5 security review recorded without a fix: an FTP directory the hosting
   user turns into a link is followed at login with that user's rights; a mail domain for a name
   with no zone on this host needs no proof of control; a zone inside another account's zone; the

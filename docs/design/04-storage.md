@@ -19,10 +19,10 @@ database, distinguished by their module prefix; there is nothing per product in 
 Database access goes through sea-orm 1.1 (`sqlx-postgres`, `runtime-tokio-rustls`); modules
 contain no raw sqlx. The connection pool belongs to `keel-kernel`. `keel-sdk` knows nothing about
 the pool: a module receives only the transaction of the current call through `call.tx()`. The
-`keel-storage` crate, the library of remote backup targets (S3) the design foresees, has nothing to
-do with the database and is not built: backups, the per-site archives of M5 included, are written
-to local directories without it, and remote targets wait for a later milestone, see
-[09-operations.md](09-operations.md).
+`keel-storage` crate, the client of an S3 bucket or a folder that holds copies outside the server,
+has nothing to do with the database. Nothing uses it yet: backups, the per-site archives of M5
+included, are written to local directories, see
+[09-operations.md](09-operations.md#copies-outside-the-server).
 
 A single engine for the whole line means one SQL dialect, one migrator without extensions, and one
 test matrix instead of the whole class of tests that would have to run against two engines. The
