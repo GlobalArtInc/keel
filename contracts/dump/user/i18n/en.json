@@ -1,895 +1,6 @@
 {
   "lang": "en",
   "messages": {
-    "keel": {
-      "account": {
-        "action": {
-          "create": "New account",
-          "delete": "Delete",
-          "edit": "Edit",
-          "resume": "Resume",
-          "suspend": "Suspend"
-        },
-        "column": {
-          "createdAt": "Created",
-          "id": "Id",
-          "kind": "Kind",
-          "label": "Account",
-          "origin": "Origin",
-          "parentId": "Parent",
-          "state": "State"
-        },
-        "create": {
-          "title": "New account"
-        },
-        "delete": {
-          "progress": {
-            "modules": "Removing the account's data from each module",
-            "row": "Removing the account"
-          },
-          "title": "Delete an account"
-        },
-        "empty": "No accounts yet",
-        "error": {
-          "deleting": "The account {id} is being deleted",
-          "external_taken": "The external id {externalId} of {origin} belongs to an account outside your reach",
-          "has_children": "The account {id} has accounts of its own; delete them first",
-          "kind_reserved": "The kind {kind} is reserved for the root account",
-          "own_account": "You cannot suspend, resume or delete the account you belong to",
-          "parent_cycle": "An account cannot be moved under itself or under one of its own accounts",
-          "parent_scope": "A level of the account tree is named by an account id, or by null for the top of the accounts you reach",
-          "path_unknown": "The stored path of an account carries the segment {segment}, which is not a ULID",
-          "root_immutable": "The root account cannot be changed",
-          "row_unknown": "The stored account {id} carries an unreadable {member}",
-          "rows_remain": "Data of the account remains in a module that did not remove it: {detail}",
-          "state_changed": "The account is {state}, not {expected}; it changed while the operation ran"
-        },
-        "id": "Account",
-        "kind": {
-          "reseller": "Reseller",
-          "system": "Installation",
-          "user": "User"
-        },
-        "list": {
-          "title": "Accounts"
-        },
-        "page": {
-          "main": "Account"
-        },
-        "parent": "Parent account",
-        "state": {
-          "active": "Active",
-          "deleting": "Deleting",
-          "suspended": "Suspended"
-        },
-        "update": {
-          "title": "Account"
-        }
-      },
-      "action": {
-        "apply": "Apply",
-        "back": "Back",
-        "create": "New",
-        "delete": "Delete",
-        "done": "{action} completed",
-        "edit": "Edit",
-        "export": "Export",
-        "finish": "Finish",
-        "next": "Next",
-        "note_lost": "Done, but its note could not be loaded: {reason}",
-        "refresh": "Refresh",
-        "retry": "Retry",
-        "save": "Save"
-      },
-      "brand": "Keel",
-      "check": {
-        "caa": "Enter the flags, the tag and the quoted value, as in 0 issue \"example.org\"",
-        "cidr": "Enter a network in CIDR notation",
-        "domain": "Enter a domain name",
-        "email": "Enter an e-mail address",
-        "int": "Enter a whole number",
-        "ip": "Enter an IP address",
-        "ipv4": "Enter an IPv4 address",
-        "ipv6": "Enter an IPv6 address",
-        "name": "Enter a name: a letter followed by letters, digits, underscores or dashes",
-        "path": "Enter an absolute path",
-        "port": "Enter a port between 1 and 65535",
-        "quoted": "Use printable characters only: Latin letters, digits, spaces and punctuation, without line breaks"
-      },
-      "column": {
-        "createdAt": "Created",
-        "id": "Id",
-        "kind": "Kind",
-        "lang": "Language",
-        "login": "Login",
-        "name": "Name",
-        "role": "Role",
-        "state": "State",
-        "title": "Title",
-        "updatedAt": "Updated"
-      },
-      "component": {
-        "action": {
-          "off": "Turn off",
-          "on": "Turn on"
-        },
-        "column": {
-          "facts": "On this server",
-          "name": "Component",
-          "needs": "Needs",
-          "sections": "Sections",
-          "state": "State"
-        },
-        "empty": "No module of this installation declares a component",
-        "error": {
-          "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
-          "stored": "The state of the components cannot be written: {reason}",
-          "unknown": "No component {id} in this installation"
-        },
-        "facts": {
-          "missing": "{name} is not installed",
-          "unknown": "Unknown"
-        },
-        "list": {
-          "title": "Components"
-        },
-        "note": {
-          "missing": "{package} is not installed on this server, so {sections} cannot work. Turn {name} off to take it out of the menu."
-        },
-        "preview": {
-          "again": "Turn it on again here at any time.",
-          "again_many": "Turn them on again here at any time.",
-          "and": "{first} and {last}",
-          "goes": "{sections}, they need {needs}",
-          "safe": "Nothing is stopped or deleted.",
-          "text": "Hidden from everyone in the menu, on the home page and in forms. Problems about them are no longer reported.",
-          "title": "Turn off {name}",
-          "title_many": "Turn off {count} components"
-        },
-        "state": {
-          "off": "Off",
-          "offWith": "Off with {name}",
-          "on": "On"
-        }
-      },
-      "confirm": {
-        "count": "Type {count} to confirm",
-        "many": "Continue with {action} for {count} items?",
-        "name": "Type {name} to confirm",
-        "one": "Continue with {action}?"
-      },
-      "createdAt": "Created",
-      "detail": {
-        "empty": "Select a row to see what it holds"
-      },
-      "doctor": {
-        "action": {
-          "refresh": "Run again"
-        },
-        "column": {
-          "check": "Check",
-          "message": "Finding",
-          "status": "Status"
-        },
-        "empty": "No check matches the filter",
-        "run": {
-          "title": "Health"
-        },
-        "status": {
-          "fail": "fail",
-          "ok": "ok",
-          "warn": "warn"
-        }
-      },
-      "error": {
-        "account_not_found": "The account does not exist or is outside your scope",
-        "actor_not_delegated": "The actor arrived without delegation",
-        "backup_archive": "{path} is not a usable backup archive: {reason}",
-        "backup_bundle": "The archive names the product {id}, which this binary does not carry; it carries {known}",
-        "backup_exists": "{path} exists already; a backup never overwrites an archive",
-        "backup_failed": "The backup operation failed: {reason}",
-        "backup_incompatible": "The archive was taken by keel {archive} and this binary is keel {running}: {reason}",
-        "backup_not_started": "The backup service has not started",
-        "body_not_json": "The request body is not JSON",
-        "body_not_multipart": "The request body is not multipart/form-data",
-        "body_too_large": "The request body is above {limit} bytes",
-        "call_still_shared": "The call is still referenced when it should commit",
-        "caller_unavailable": "The function {function} cannot be called yet: the dispatcher is not ready",
-        "challenge": "The challenge must be {min} to {max} letters, digits, - or _",
-        "component_off": "{name} is turned off on this server. Ask the administrator.",
-        "config_missing": "The configuration section {section} is not contributed",
-        "conflict": "The change conflicts with the current state",
-        "cross_site": "The request comes from another site",
-        "doctor_not_started": "The doctor is not attached to this process yet",
-        "download_route": "The function {function} streams a file; fetch it at {route}",
-        "download_stored_inline": "A stored download can only be written inside a task",
-        "enrich_not_object": "A hook of {module} on {function} enriched the parameters with a non-object",
-        "export_band": "The report {function} has no band {band}",
-        "export_columns": "The column {column} is not part of the list {function}",
-        "export_output": "The export could not be written",
-        "export_page": "The list {function} answered a page the export cannot read",
-        "export_report": "The report {function} did not answer the band {band} as a list of rows",
-        "file_encoding": "The file is not UTF-8 text",
-        "file_too_large": "The file is above {limit} bytes",
-        "file_type": "The file type {type} is not accepted; expected one of {types}",
-        "forbidden": "You are not allowed to do this",
-        "forbidden_field": "A field is above your level",
-        "frame_unknown": "The frame is not a func, describe or i18n frame",
-        "function_not_found": "The function {function} does not exist",
-        "group_body": "A group edit takes ids, fields and mask",
-        "group_enriched": "A hook of {module} on {function} enriched a row of a group edit, which a group edit does not take",
-        "group_read": "The function {function} cannot apply a group edit: it has no key or no read function",
-        "hook_timeout": "A hook of {module} on {function} took too long",
-        "idempotency_key": "The idempotency key must be 1 to {max} printable ASCII characters",
-        "idempotency_mismatch": "The same idempotency key was used with a different request",
-        "idempotency_race": "The same request is being processed; retry",
-        "idempotency_required": "The function {function} requires an idempotency key",
-        "internal": "Internal error",
-        "internal_only": "The function {function} is internal; it runs through the kernel alone",
-        "invocation_unknown": "The call does not know which function it runs",
-        "invoke_unavailable": "Nested calls are not available here",
-        "invoke_write_outside_transaction": "The write function {function} cannot be invoked from a read call",
-        "level": "The level {level} is required",
-        "license": "The license does not allow this action",
-        "limit_exceeded": "The limit is reached",
-        "list": {
-          "filter_value": "The value {value} does not fit the field",
-          "list_value_op": "A list of values only works with equality on {field}",
-          "not_filterable": "The list cannot be filtered by {field}",
-          "not_sortable": "The list cannot be sorted by {field}",
-          "page": "The page must be 1 or more",
-          "page_size": "The page size must be 1 or more",
-          "unknown_field": "The field {field} does not exist"
-        },
-        "lock_failed": "The lock {key} could not be taken",
-        "lock_unavailable": "The lock {key} cannot be taken: the database is not attached",
-        "masker_unavailable": "The parameters of {function} cannot be masked yet: the registries are not frozen",
-        "method_not_allowed": "The function {function} is called with {allowed}",
-        "multi_field": "The field {field} cannot be edited across several rows",
-        "multi_unmasked": "The field {field} is not in the mask of the group edit",
-        "not_found": "Not found",
-        "nul_character": "The text holds the character U+0000, which is not accepted",
-        "on_behalf": "This credential may not act on behalf of a customer",
-        "outbox_row": "The outbox row {seq} carries an unreadable {member}",
-        "outbox_seq": "The outbox did not answer the sequence number of a written event",
-        "outbox_unavailable": "The outbox cannot be read yet: the dispatcher is not attached",
-        "owned_composite_key": "The function {function} is owned through a composite key",
-        "ownership_undeclared": "The function {function} declares neither owned nor unowned",
-        "part_repeated": "The part {part} is sent twice",
-        "part_unknown": "The part {part} matches no file field",
-        "peer": "A neighbouring product did not answer",
-        "permission": "The permission {permission} is required",
-        "principal_not_found": "The user {login} does not exist",
-        "query_not_json": "The parameter {parameter} is not JSON",
-        "query_not_object": "The parameter {parameter} is not a JSON object",
-        "rate_limited": "Too many requests",
-        "read_call_has_no_outbox": "A read call has no outbox",
-        "read_call_has_no_transaction": "A read call has no transaction",
-        "relay_local": "The event {id} was emitted here, at {instanceId}, and cannot enter the bus as an event of another installation",
-        "relay_taken": "The event id {id} is already on the bus as an event of the installation {instanceId}",
-        "request": "{message} (request {id})",
-        "restart_inline": "A restart runs as a task, never inline",
-        "restart_pending": "A restart is already on its way: {reason}, requested by {requestedBy}",
-        "route_not_found": "The path {path} does not exist",
-        "secret_open": "The sealed value does not open under the data key",
-        "secret_seal": "The value could not be sealed under the data key",
-        "service_missing": "The service {service} is not provided",
-        "setting_value": "The setting {key} has no usable value",
-        "spawn_inside_task": "A task cannot spawn itself again",
-        "stream_route": "The function {function} is a stream; open it at {route}",
-        "target": "The action answered no address to open",
-        "task_checkpoint": "The checkpoint of task {task} does not fit the expected shape",
-        "task_output": "The task output at {path} could not be opened",
-        "tasks_unavailable": "Background tasks are not available on this installation",
-        "timeout": "The call took too long",
-        "token_level": "The token acts up to the level {ceiling}, and {function} was called as {level}",
-        "token_on_behalf": "The token may not act on behalf of a customer, so {function} is refused",
-        "token_read_only": "The token is read-only and {function} writes",
-        "token_scope": "The token is not scoped to {function}",
-        "unauthenticated": "Sign in to continue",
-        "unauthenticated_route": "The route serves calls without the authentication middleware",
-        "unavailable": "Temporarily unavailable",
-        "upload_route": "The function {function} takes a file; post it as multipart to {route}",
-        "validation": "The request is not valid",
-        "write_call_without_transaction": "A write call lost its transaction"
-      },
-      "export": {
-        "band": "Band",
-        "columns": "Columns",
-        "format": "Format",
-        "format.csv": "CSV",
-        "format.json": "JSON",
-        "func": "List",
-        "params": "Report parameters",
-        "query": "Query",
-        "title": "Export a list"
-      },
-      "form": {
-        "cut": "Only part of the list is shown; choose more in the fields above to narrow it",
-        "upload": "Upload a file",
-        "uploaded": "The file {name} is uploaded",
-        "uploading": "Uploading the file {name}"
-      },
-      "id": "Id",
-      "kind": "Kind",
-      "lang": "Language",
-      "level": {
-        "admin": "Administrator",
-        "guest": "Guest",
-        "owner": "Owner",
-        "reseller": "Reseller",
-        "service": "Service",
-        "user": "User"
-      },
-      "limit": {
-        "error": {
-          "above_max": "The limit {limit} can be at most {max} for this account",
-          "choice": "Give exactly one of a value, unlimited or inherit",
-          "moved": "The account {id} moved while its limits were changed; try again",
-          "no_unlimited": "The limit {limit} cannot be unlimited",
-          "own_account": "You cannot read or change the limits of the account you belong to",
-          "stored": "The stored value of the limit {limit} is neither a number nor unlimited",
-          "unit": "The limit {limit} declares a unit this function does not know",
-          "unknown": "The limit {limit} is not declared on this installation"
-        }
-      },
-      "list": {
-        "copyLink": "Copy link",
-        "linkCopied": "Link copied",
-        "linkFailed": "The link could not be copied"
-      },
-      "login": "Login",
-      "logs": {
-        "stream": {
-          "title": "Log"
-        }
-      },
-      "menu": {
-        "access": "Access",
-        "install": "Installation",
-        "logs": "Logs",
-        "principals": "Users",
-        "server_log": "Server log",
-        "settings": "Settings",
-        "tasks": "Tasks",
-        "users": "Users"
-      },
-      "name": "Name",
-      "notice": {
-        "more": "and {count} more"
-      },
-      "once": {
-        "title": "Shown only once: copy the values now"
-      },
-      "page": {
-        "main": "Main"
-      },
-      "principal": {
-        "account": "Account",
-        "action": {
-          "create": "New user",
-          "delete": "Delete",
-          "edit": "Edit"
-        },
-        "column": {
-          "accountId": "Account",
-          "createdAt": "Created",
-          "lang": "Language",
-          "level": "Level",
-          "login": "Login",
-          "origin": "Origin",
-          "role": "Role",
-          "state": "State"
-        },
-        "confirm": {
-          "delete": "The login is deleted with its password, sessions, API tokens, webhooks and notifications. Its account and everything in the account stay. This cannot be undone."
-        },
-        "create": {
-          "title": "New user"
-        },
-        "empty": "No users yet",
-        "error": {
-          "account_unknown": "The stored account {account} of user {id} is not a ULID",
-          "changed": "{login} changed while you were editing it; open it again",
-          "delete_own": "{login} is the login you are signed in as; another administrator has to delete it",
-          "external_taken": "The external id {externalId} of {origin} belongs to a user outside your reach",
-          "id_unknown": "The stored id {id} of a user is not a ULID",
-          "last_admin": "{login} is the last active administrator; create another one first",
-          "level_above_caller": "The level {level} is above your own",
-          "level_account": "A user of level {level} cannot belong to an account of kind {kind}",
-          "level_guest": "A user cannot have the guest level",
-          "level_unknown": "The stored level {level} of user {id} is not on the ladder",
-          "login_exists": "A user with this login exists",
-          "rows_remain": "Something still refers to {login} ({detail}); it may have been created during the deletion, try again"
-        },
-        "lang": "Language",
-        "level": "Level",
-        "list": {
-          "title": "Users"
-        },
-        "login": "Login",
-        "page": {
-          "main": "User"
-        },
-        "role": "Role",
-        "state": {
-          "active": "Active",
-          "suspended": "Suspended"
-        },
-        "update": {
-          "title": "User"
-        }
-      },
-      "product": {
-        "action": {
-          "disable": "Disable",
-          "enable": "Enable"
-        },
-        "column": {
-          "enabledAt": "Enabled at",
-          "enabledBy": "Enabled by",
-          "id": "Product",
-          "modules": "Modules",
-          "name": "Name",
-          "state": "State",
-          "version": "Version"
-        },
-        "confirm": {
-          "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again. To hide single sections, use Components.",
-          "enable": "Enable the product {id}? The service restarts to load its modules; the restart takes a few seconds and every open session stays valid."
-        },
-        "empty": "No products are compiled into this installation",
-        "error": {
-          "bridged": "{by} reaches {id} on this installation through a local bridge; disabling {id} moves {by} to its remote side, which answers unavailable until a neighbour is paired. Pass switchRemote to accept that",
-          "stored": "The stored product set cannot be read: {reason}",
-          "unknown": "The product {id} is not carried by this installation"
-        },
-        "list": {
-          "title": "Products"
-        },
-        "state": {
-          "disabled": "Disabled",
-          "enabled": "Enabled"
-        }
-      },
-      "report": {
-        "empty": "No data for this period"
-      },
-      "restart": {
-        "progress": {
-          "drain": "Waiting for running tasks to finish",
-          "dump": "Taking the pre-change dump of the database",
-          "request": "Handing the restart to the service manager"
-        },
-        "title": "Restart"
-      },
-      "role": "Role",
-      "schema": {
-        "additionalProperties": "The field is not part of the form",
-        "anyOf": "The value does not fit",
-        "const": "The value is fixed",
-        "enum": "The value is not one of the allowed values",
-        "format": "The value has the wrong format",
-        "maxItems": "Too many items",
-        "maxLength": "The value is too long",
-        "maxProperties": "Too many entries",
-        "maximum": "The value is too large",
-        "minItems": "Too few items",
-        "minLength": "The value is too short",
-        "minProperties": "Too few entries",
-        "minimum": "The value is too small",
-        "oneOf": "The value does not fit",
-        "pattern": "The value has the wrong format",
-        "required": "This field is required",
-        "type": "The value has the wrong type",
-        "uniqueItems": "The items must be unique"
-      },
-      "screen": {
-        "component_off": "{name} is turned off",
-        "component_off_open": "Open Components",
-        "component_off_text": "Its sections are hidden. What is already on this server keeps working.",
-        "forbidden": "No access",
-        "nothingSelected": "Nothing is selected. This screen works on rows selected in a list: select them there and open it from that list.",
-        "unsupported": "Screens of kind {kind} are not rendered yet"
-      },
-      "setup": {
-        "error": {
-          "entropy": "The operating system gave no randomness for the setup key",
-          "key": "The setup link is not valid; it may have been used, or the service was restarted since it was printed"
-        }
-      },
-      "shell": {
-        "about": {
-          "api": "API version",
-          "no_products": "No product is enabled",
-          "products": "Products",
-          "title": "About this installation",
-          "version": "Version"
-        },
-        "act_as": {
-          "empty": "No user matches",
-          "enter": "Enter",
-          "search": "Search by login",
-          "title": "Act as a user"
-        },
-        "acting_as": {
-          "banner": "You are acting as {login}",
-          "exit": "Return to your own session"
-        },
-        "boot_failed": "The installation did not answer; reload the page",
-        "callback": {
-          "back": "Back to sign in",
-          "cancelled": "The sign-in was cancelled",
-          "lost": "This sign-in was started in another browser; start again",
-          "pending": "Finishing the sign-in",
-          "title": "Sign in"
-        },
-        "home": {
-          "cards": "Cards",
-          "chart_empty": "No data for this period",
-          "chart_legend": "Series",
-          "chart_summary": "{label}: {last} now, from {min} to {max}",
-          "drag": "Drag to reorder",
-          "empty": "Every card is hidden",
-          "hide": "Hide",
-          "open": "Open {title}",
-          "range": {
-            "month": "30 days",
-            "today": "Today",
-            "week": "Week"
-          },
-          "range_label": "Period",
-          "refresh": {
-            "every": "Every {seconds} seconds",
-            "off": "Do not refresh",
-            "s10": "Every 10 seconds",
-            "s30": "Every 30 seconds",
-            "s300": "Every 5 minutes",
-            "s3600": "Every hour",
-            "s60": "Every minute",
-            "s900": "Every 15 minutes",
-            "title": "Refresh"
-          },
-          "restore": "Show all hidden cards",
-          "settings": "Home settings",
-          "sparkline": "Last 7 days",
-          "tiles": "Tiles",
-          "tiles_empty": "Every tile is hidden",
-          "title": "Home",
-          "unit": {
-            "count": "Total"
-          }
-        },
-        "language": {
-          "en": "English",
-          "ru": "Russian"
-        },
-        "loading": "Loading",
-        "login": {
-          "code": "Code",
-          "code_hint": "Enter the code from your authenticator app, or a recovery code",
-          "continue": "Continue with {name}",
-          "failed": "Sign-in failed",
-          "forgot": "Forgot the password?",
-          "key": "Signing in with the login key",
-          "key_failed": "The login key was not accepted",
-          "login": "Login",
-          "or": "or",
-          "passkey": "Use a passkey",
-          "password": "Password",
-          "submit": "Sign in",
-          "title": "Sign in",
-          "verify": "Verify"
-        },
-        "logout": "Log out",
-        "method": {
-          "add": "Add",
-          "check": {
-            "accepted": "The provider accepts the client and its secret",
-            "action": "Check the connection",
-            "refused": "The provider refuses the client or its secret",
-            "unknown": "The provider answered: {answer}",
-            "unknown_silent": "The provider did not say whether it accepts the client"
-          },
-          "groups": {
-            "declared": "The provider names the groups",
-            "undeclared": "The provider does not say that it names the groups"
-          },
-          "redirect": "Redirect address",
-          "redirect_help": "Enter this address in the settings of the provider",
-          "services": "Service"
-        },
-        "multi": {
-          "cancel": "Cancel",
-          "change": "Change",
-          "none": "Switch on at least one field to change",
-          "save": "Save",
-          "title": "Edit {count} rows",
-          "updated": "{count} rows updated"
-        },
-        "not_found": {
-          "home": "Go to the start page",
-          "text": "The address {path} does not exist in this installation",
-          "title": "Page not found"
-        },
-        "notifications": {
-          "clear": "Clear read notifications",
-          "dismiss": "Dismiss",
-          "no_problems": "No problem is open",
-          "problems": "Open problems",
-          "seen": "Seen {count} times",
-          "title": "Notifications",
-          "unread": "unread"
-        },
-        "rail": {
-          "help": "Help",
-          "notifications": "Notifications",
-          "tasks": "Tasks"
-        },
-        "reset": {
-          "done": "The password is changed, linked services and passkeys are removed and every session of the login is closed. Sign in with the new password.",
-          "failed": "The request failed; try again",
-          "intro": "Enter your login. If it has a confirmed email address, a link to choose a new password is mailed to it.",
-          "login": "Login",
-          "password": "New password",
-          "save": "Set the password",
-          "sent": "If the login has a confirmed email address, a link to reset the password is on its way. Open it before it expires.",
-          "submit": "Send the link",
-          "title": "Reset the password",
-          "to_login": "Back to sign in"
-        },
-        "restart": {
-          "lost": "No connection to Keel",
-          "stalled": "Keel has not answered for a minute. The page keeps trying and continues by itself.",
-          "text": "This page continues by itself when Keel is back.",
-          "title": "Keel is restarting"
-        },
-        "security": {
-          "add": "Add",
-          "add_another": "Add another",
-          "address": "Email address",
-          "address_none": "No address is set, so the password cannot be reset by mail",
-          "address_pending": "{value} waits for confirmation: open the link in the mail sent to it",
-          "address_sent": "A confirmation mail is on its way to {value}",
-          "address_verified": "{value} is confirmed and receives password reset links",
-          "change": "Change",
-          "changed": "Changed {date}",
-          "confirm": "Confirm",
-          "disable": "Disable",
-          "enroll": "Set up",
-          "enrolled": "Set up. Asked after a password and after every linked service",
-          "enrolled_except": "Set up. Asked after a password and after every linked service except {names}",
-          "link": "Link",
-          "link_done": "{name} is linked",
-          "link_done_as": "{name} ({label}) is linked",
-          "linked": "Linked {date}",
-          "linked_label": "{label}, linked {date}",
-          "managed": "Set by an administrator",
-          "not_enrolled": "No second factor is enrolled",
-          "not_linked": "Not linked",
-          "passkey_added": "{name}, added {date}",
-          "passkey_elsewhere": "added for another address",
-          "passkey_name": "Name of the passkey",
-          "passkeys": "Passkeys",
-          "password": "Password",
-          "password_hint": "Change the password of your account",
-          "recovery": "Recovery codes",
-          "recovery_hint": "Store these codes now: they are shown only once",
-          "remove": "Remove",
-          "revoke_note": "Sessions opened this way are closed and API tokens created from them stop working.",
-          "secret": "Secret",
-          "secret_hint": "Scan the code or enter the secret in your authenticator app, then confirm with a code",
-          "title": "Security",
-          "totp": "Second factor",
-          "totp_app": "Authenticator app",
-          "unlink": "Unlink",
-          "ways": "Ways to sign in"
-        },
-        "settings": {
-          "default": "Default",
-          "title": "Setting {key}",
-          "value": "Value"
-        },
-        "setup": {
-          "done": "This installation already has an administrator; sign in with that account",
-          "failed": "The administrator was not created",
-          "intro": "This installation has no administrator yet. Choose the login and the password of the first one.",
-          "login": "Login",
-          "no_key": "The address carries no setup key; open the link the installation printed at its first start",
-          "password": "Password",
-          "signing_in": "Signing in as the new administrator",
-          "submit": "Create the administrator",
-          "title": "Create the first administrator",
-          "to_login": "Go to the sign-in page"
-        },
-        "tasks": {
-          "details": "Details",
-          "empty": "No tasks have run yet",
-          "failed": "The task {function} failed",
-          "id": "Task",
-          "log": "Log",
-          "request": "Request",
-          "title": "Tasks"
-        },
-        "user": {
-          "act_as": "Act as",
-          "language": "Language",
-          "logout": "Log out",
-          "security": "Security",
-          "sessions": "Sessions",
-          "theme": "Theme",
-          "tokens": "API tokens"
-        },
-        "verify": {
-          "continue": "Continue",
-          "done": "The address {value} is confirmed",
-          "failed": "The confirmation link is not valid",
-          "pending": "Confirming the address",
-          "title": "Confirm the email address"
-        },
-        "workspace": {
-          "open_new": "Open in a new tab",
-          "refresh": "Refresh",
-          "tabs": "Open pages"
-        }
-      },
-      "state": "State",
-      "stream": {
-        "connecting": "Connecting…",
-        "ended": "The stream has ended.",
-        "failed": "The stream could not be opened or was interrupted.",
-        "live": "Live",
-        "reconnect": "Reconnect"
-      },
-      "title": "Title",
-      "type": "Type",
-      "unit": {
-        "b": "B",
-        "gib": "GiB",
-        "kib": "KiB",
-        "mib": "MiB",
-        "tib": "TiB"
-      },
-      "updatedAt": "Updated",
-      "value": {
-        "false": "No",
-        "true": "Yes"
-      },
-      "view": {
-        "missing": "The screen {view} belongs to {product}, whose views are not part of this shell"
-      },
-      "widget": {
-        "accounts": {
-          "title": "Accounts"
-        }
-      }
-    },
-    "menu": {
-      "access": "Access",
-      "monitor": "Monitoring",
-      "system": "System",
-      "demo": "Demo",
-      "dns": "DNS",
-      "kube": "Kubernetes",
-      "panel": "Hosting"
-    },
-    "phx": {
-      "add": "Add",
-      "addToFavourites": "Add to favourites",
-      "allLevels": "All levels",
-      "apply": "Apply",
-      "apps": "Applications",
-      "ascending": "Ascending",
-      "available": "Available",
-      "back": "Back",
-      "breadcrumb": "Breadcrumb",
-      "cancel": "Cancel",
-      "chooseFile": "Choose file",
-      "chooseTime": "Choose time",
-      "chosen": "Chosen",
-      "chroma": "Saturation",
-      "clear": "Clear",
-      "close": "Close",
-      "closeAll": "Close all",
-      "closeAllTabs": "Close all tabs",
-      "closeOthers": "Close others",
-      "collapse": "Collapse",
-      "collapseAll": "Collapse all",
-      "columns": "Columns",
-      "confirm": "Confirm",
-      "copied": "Copied",
-      "copy": "Copy",
-      "dark": "Dark",
-      "decrease": "Decrease",
-      "descending": "Descending",
-      "done": "Done",
-      "dropFilesHere": "Drop files here",
-      "duplicateKey": "This key is already used",
-      "edit": "Edit",
-      "editPath": "Edit path",
-      "emptyKey": "Enter a key",
-      "expand": "Expand",
-      "expandAll": "Expand all",
-      "filter": "Filter",
-      "generatePassword": "Generate password",
-      "help": "Help",
-      "hiddenTabs": "Show hidden tabs",
-      "hideNotifications": "Hide notifications",
-      "hidePassword": "Hide password",
-      "hours": "Hours",
-      "hue": "Hue",
-      "increase": "Increase",
-      "invalidKey": "This key is not allowed",
-      "key": "Key",
-      "light": "Light",
-      "loadFailed": "Could not load the data",
-      "loadFailedText": "The request failed. Check the connection and try again.",
-      "loadMore": "Load more",
-      "loading": "Loading",
-      "markAllRead": "Mark all as read",
-      "menu": "Menu",
-      "minimumLevel": "Minimum level",
-      "minutes": "Minutes",
-      "more": "More",
-      "moveAllToAvailable": "Move all to available",
-      "moveAllToChosen": "Move all to chosen",
-      "moveToAvailable": "Move selected to available",
-      "moveToChosen": "Move selected to chosen",
-      "next": "Next",
-      "nextMonth": "Next month",
-      "nextPage": "Next page",
-      "noNotifications": "No notifications",
-      "nothingFound": "Nothing found",
-      "nothingMatches": "No records match the current search.",
-      "of": "of",
-      "ok": "Ok",
-      "openCalendar": "Open calendar",
-      "openNotificationCenter": "Open notification center",
-      "page": "Page",
-      "pagination": "Pagination",
-      "passwordFair": "Fair",
-      "passwordGood": "Good",
-      "passwordStrength": "Password strength",
-      "passwordStrong": "Strong",
-      "passwordWeak": "Weak",
-      "path": "Path",
-      "pause": "Pause",
-      "perPage": "Per page",
-      "pin": "Pin",
-      "previousMonth": "Previous month",
-      "previousPage": "Previous page",
-      "refresh": "Refresh",
-      "remove": "Remove",
-      "removeFile": "Remove file",
-      "removeFromFavourites": "Remove from favourites",
-      "required": "Required",
-      "reset": "Reset",
-      "resetFilters": "Reset filters",
-      "resizeColumn": "Resize column",
-      "resume": "Resume",
-      "retry": "Retry",
-      "save": "Save",
-      "search": "Search",
-      "selectAll": "Select all",
-      "selectRow": "Select row",
-      "selected": "Selected",
-      "showColumn": "Show column",
-      "showLess": "Show less",
-      "showMore": "Show more",
-      "showNotifications": "Show notifications",
-      "showPassword": "Show password",
-      "skip": "Skip",
-      "sort": "Sort",
-      "system": "System",
-      "time": "Time",
-      "today": "Today",
-      "total": "Total",
-      "unlimited": "Unlimited",
-      "unpin": "Unpin",
-      "up": "Up",
-      "value": "Value",
-      "yesterday": "Yesterday"
-    },
     "audit": {
       "column": {
         "actorLogin": "Actor",
@@ -1267,6 +378,53 @@
         "title": "Unlock a login"
       }
     },
+    "backup": {
+      "action": {
+        "create": "Take a backup",
+        "refresh": "Refresh",
+        "restore": "Restore"
+      },
+      "archive": "Archive",
+      "column": {
+        "at": "Taken",
+        "bytes": "Size",
+        "file": "Archive",
+        "keel": "Keel version",
+        "products": "Products",
+        "secretKey": "Secret key",
+        "sources": "Sources",
+        "tables": "Tables"
+      },
+      "create": {
+        "title": "Take a backup"
+      },
+      "empty": "No backup has been taken yet",
+      "error": {
+        "directory": "The backup directory {path} could not be read",
+        "inline": "The backup runs as a task; call it through the task runner",
+        "link": "The archive {archive} could not be offered for download at {output}",
+        "name": "{archive} is not the name of an archive under the backup directory",
+        "not_found": "There is no archive named {archive} under the backup directory"
+      },
+      "list": {
+        "title": "Backups"
+      },
+      "menu": {
+        "title": "Panel backups"
+      },
+      "progress": {
+        "archive": "Dumping the database and packing the archive",
+        "check": "Reading the archive manifest",
+        "link": "Offering the archive for download",
+        "request": "Writing the restore request"
+      },
+      "restore": {
+        "title": "Restore a backup"
+      },
+      "shortcut": {
+        "create": "Back up the panel"
+      }
+    },
     "cron": {
       "error": {
         "not_leader": "This node does not hold the schedule; the job {id} runs on the leader",
@@ -1354,531 +512,6 @@
         "unsupported": "This database server or connection setting is not supported: {detail}"
       }
     },
-    "host": {
-      "error": {
-        "args": "The host operation does not accept these arguments: {detail}",
-        "exec_failed": "The program allowed on the host failed: {detail}",
-        "frame": "The host agent and the kernel did not understand each other: {detail}",
-        "io": "The host could not read or write a file: {detail}",
-        "not_found": "The host has no such resource: {detail}",
-        "not_started": "The host module has not started yet",
-        "policy": "The host policy does not allow this operation: {detail}",
-        "reload_failed": "The service did not accept the new configuration and was reloaded with the previous one: {detail}",
-        "render_failed": "The configuration template could not be rendered: {detail}",
-        "timeout": "The host agent did not answer in time: {detail}",
-        "unavailable": "The host lacks the tool this operation needs: {detail}",
-        "unknown_op": "The host agent does not know this operation: {detail}",
-        "unreachable": "The host agent cannot be reached: {detail}",
-        "validate_failed": "The configuration check failed and the previous file was restored: {detail}"
-      },
-      "system": {
-        "cpu": "CPU",
-        "disk": "Disk /",
-        "load": "Load average, 1 / 5 / 15 min",
-        "memory": "Memory",
-        "month": {
-          "1": "Jan",
-          "10": "Oct",
-          "11": "Nov",
-          "12": "Dec",
-          "2": "Feb",
-          "3": "Mar",
-          "4": "Apr",
-          "5": "May",
-          "6": "Jun",
-          "7": "Jul",
-          "8": "Aug",
-          "9": "Sep"
-        },
-        "processes": "Processes",
-        "summary": {
-          "title": "System"
-        },
-        "swap": "Swap",
-        "text": {
-          "cores": "{cores} cores",
-          "cores_one": "1 core",
-          "cpu": "{model}, {cores} cores",
-          "cpu_one": "{model}, 1 core",
-          "decimal": ".",
-          "none": "none",
-          "of": "{used} of {total}",
-          "since": "{month} {day}, {time}",
-          "up_days": "{days} d {hours} h, since {since}",
-          "up_hours": "{hours} h {minutes} min, since {since}",
-          "up_minutes": "{minutes} min, since {since}"
-        },
-        "unit": {
-          "b": "B",
-          "gib": "GiB",
-          "kib": "KiB",
-          "mib": "MiB",
-          "tib": "TiB"
-        },
-        "uptime": "Up"
-      }
-    },
-    "kube": {
-      "cluster": {
-        "access": "Rights",
-        "access.full": "Everything",
-        "access.submit": "Save",
-        "access.title": "Change the access",
-        "access.view": "Only look",
-        "access.work": "Change workloads",
-        "action": {
-          "connect": "Connect a cluster",
-          "disconnect": "Disconnect"
-        },
-        "answer": "Paste the answer",
-        "column": {
-          "cpu": "CPU",
-          "memory": "Memory",
-          "nodes": "Nodes",
-          "server": "Address",
-          "version": "Version"
-        },
-        "component": {
-          "clusters": "{count} clusters",
-          "clusters_one": "1 cluster",
-          "clusters_zero": "no clusters",
-          "title": "Kubernetes"
-        },
-        "confirm": {
-          "disconnect": "The cluster, its workloads and its releases leave the panel, and the stored key is erased. Nothing changes in the cluster: Keel then shows the command that removes its account there."
-        },
-        "context": "Context",
-        "create": {
-          "submit": "Connect",
-          "title": "Connect a cluster"
-        },
-        "empty": "No clusters yet",
-        "error": {
-          "answer": "The answer of the cluster is not understood",
-          "certificate": {
-            "authority": "The certificate of the authority is not readable",
-            "client_certificate": "The client certificate in the file is not readable",
-            "client_key": "The key of the client certificate is not readable or belongs to another certificate",
-            "client_refused": "The cluster does not accept the client certificate",
-            "expired": "The certificate of the cluster has expired",
-            "not_yet_valid": "The certificate of the cluster is not valid yet",
-            "unacceptable": "The certificate of the cluster is not acceptable",
-            "unknown_issuer": "The certificate of the cluster is not signed by the given authority",
-            "wrong_name": "The certificate of the cluster is issued for another address"
-          },
-          "changed": "The cluster was changed meanwhile. Check it again",
-          "choice": "The file names several contexts: choose one",
-          "context": "The file has no such context",
-          "context.auth_provider": "The context signs in through auth-provider, which Keel does not run",
-          "context.certificate_authority": "The context names a file with the certificate of the authority instead of holding it",
-          "context.certificate_authority_data": "The certificate of the authority is missing or not readable",
-          "context.client_certificate": "The context names a file with a client certificate instead of holding it",
-          "context.client_certificate_data": "The client certificate or its key is not readable",
-          "context.client_key": "The context names a file with a key instead of holding it",
-          "context.cluster": "The cluster of the context is missing in the file",
-          "context.exec": "The context starts a program to sign in (exec), and Keel starts no programs",
-          "context.impersonation": "The context acts as another user, which is not supported",
-          "context.insecure_skip_tls_verify": "The context turns the certificate check off",
-          "context.name": "The name of the context is empty, repeated or holds foreign signs",
-          "context.no_credential": "The user of the context has neither a token nor a client certificate",
-          "context.proxy_url": "The context goes through a proxy, which is not supported",
-          "context.server": "The address of the cluster is not valid",
-          "context.tls_server_name": "The context checks the certificate for another name, which is not supported",
-          "context.token": "The token of the context is not readable",
-          "context.token_file": "The context names a file with a token instead of holding it",
-          "context.two_credentials": "The user of the context has both a token and a client certificate",
-          "context.unknown_field": "The context holds a field Keel does not know",
-          "context.user": "The user of the context is missing in the file",
-          "context.username_password": "The context signs in with a user name and a password, which clusters no longer accept",
-          "credential": "The stored key of the cluster cannot be used",
-          "exists": "There is already a cluster named {name}",
-          "field": "There is no such parameter",
-          "file": {
-            "anchors": "The anchors of the file unfold into too much",
-            "empty": "The file names no context",
-            "too_large": "The file is larger than 256 KiB",
-            "too_many": "The file names too many contexts",
-            "unreadable": "This is not a kubeconfig file"
-          },
-          "forbidden": "The key has no right to ask the cluster",
-          "key": "The address changes only together with a new key",
-          "metrics": "The cluster has no metrics.k8s.io",
-          "missing": "This is needed",
-          "name": "The name is empty or holds foreign signs",
-          "namespace": "This is not a name of a namespace: small letters, digits and hyphens, at most 63",
-          "pasted": {
-            "anchors": "The anchors of the answer unfold into too much",
-            "authority": "The answer has no readable certificate of the cluster (ca.crt)",
-            "kind": "The answer is not a Secret. Paste the whole output of the command",
-            "no_token": "The Secret holds no token yet. Run the command again in a few seconds",
-            "token": "The token in the answer is not readable",
-            "too_large": "The answer is larger than 256 KiB",
-            "type": "The Secret does not hold the token of a service account",
-            "unreadable": "The answer cannot be read. Paste the whole output of the command"
-          },
-          "right": "The key has no such right. Apply the file again",
-          "server": "The address looks like https://10.0.0.7:6443: https only, without a path, a login or parameters",
-          "server_forbidden": "The panel never connects to this address",
-          "server_panel": "This is the address of the panel itself",
-          "server_unresolved": "The name of the cluster is not found",
-          "timeout": "The cluster did not answer in time",
-          "unauthorized": "The cluster does not accept the key",
-          "unchecked": "The cluster was not checked before saving",
-          "unreachable": "The cluster cannot be reached",
-          "detached": "The poll of the clusters has not started"
-        },
-        "help": {
-          "answer": "The whole output of the command. Stored encrypted",
-          "kubeconfig": "The keys must be inside the file. Stored encrypted",
-          "namespaces": "Elsewhere Keel can only look. Empty means the whole cluster",
-          "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden",
-          "server": "The panel must be able to reach it",
-          "way": "A service account has only the rights you choose here"
-        },
-        "hint": {
-          "key": "Only for a new key; leave it empty to keep the stored one"
-        },
-        "kubeconfig": "kubeconfig file",
-        "list": {
-          "title": "Clusters"
-        },
-        "name": "Name",
-        "namespaces": "In namespaces",
-        "nodes": "{ready} of {total}",
-        "note": {
-          "pods": "Whoever can change workloads can also reach the Secrets of the same namespaces through a pod."
-        },
-        "page": {
-          "cluster": "Cluster",
-          "key": "New key",
-          "rights": "What Keel may do"
-        },
-        "secrets": "Let Keel show values of Secrets",
-        "server": "Address",
-        "state": {
-          "connected": "Connected",
-          "error": "Error",
-          "new": "New",
-          "refused": "Refused",
-          "silent": "No answer"
-        },
-        "way": "How to connect",
-        "way.account": "Service account",
-        "way.kubeconfig": "kubeconfig file"
-      },
-      "menu": {
-        "title": "Kubernetes"
-      },
-      "workload": {
-        "column": {
-          "changedAt": "Changed",
-          "clusterId": "Cluster",
-          "image": "Image",
-          "kind": "Type",
-          "manager": "Managed by",
-          "namespace": "Namespace",
-          "status": "Ready"
-        },
-        "empty": "No workloads yet",
-        "kind": {
-          "CronJob": "CronJob",
-          "DaemonSet": "DaemonSet",
-          "Deployment": "Deployment",
-          "Job": "Job",
-          "StatefulSet": "StatefulSet"
-        },
-        "list": {
-          "title": "Workloads"
-        },
-        "manager": {
-          "argo": "Argo CD",
-          "flux": "Flux"
-        },
-        "readiness": "{ready} of {wanted}",
-        "status": {
-          "failed": "Failed",
-          "progress": "In progress",
-          "ready": "Ready",
-          "stopped": "Turned off",
-          "unknown": "Unknown"
-        }
-      },
-      "release": {
-        "column": {
-          "changedAt": "Changed",
-          "chart": "Chart",
-          "chartVersion": "Version",
-          "clusterId": "Cluster",
-          "namespace": "Namespace",
-          "revision": "Revision",
-          "status": "State"
-        },
-        "component": {
-          "releases": "{count} releases",
-          "releases_one": "1 release",
-          "releases_zero": "no releases",
-          "title": "Releases"
-        },
-        "empty": "No releases yet",
-        "error": {
-          "detached": "The poll of the releases has not started"
-        },
-        "list": {
-          "title": "Releases"
-        },
-        "note": {
-          "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there"
-        },
-        "status": {
-          "deployed": "Deployed",
-          "failed": "Failed",
-          "pending-install": "Installing",
-          "pending-rollback": "Rolling back",
-          "pending-upgrade": "Upgrading",
-          "superseded": "Replaced",
-          "uninstalled": "Uninstalled",
-          "uninstalling": "Uninstalling",
-          "unknown": "Unknown"
-        }
-      }
-    },
-    "notify": {
-      "channel": {
-        "action": {
-          "create": "Add channel",
-          "delete": "Delete",
-          "edit": "Edit",
-          "test": "Send test email"
-        },
-        "column": {
-          "createdAt": "Created",
-          "enabled": "Enabled",
-          "kind": "Kind",
-          "lastError": "Last error",
-          "lastSentAt": "Last sent",
-          "name": "Name"
-        },
-        "email": "Email settings",
-        "empty": "No channel delivers notifications yet",
-        "enabled": "Enabled",
-        "id": "Channel",
-        "kind": "Kind",
-        "kind.email": "Email",
-        "kind.telegram": "Telegram",
-        "kind.webhook": "Webhook",
-        "list": {
-          "title": "Delivery channels"
-        },
-        "name": "Name",
-        "page": {
-          "email": "Email",
-          "main": "Channel"
-        },
-        "set": {
-          "title": "Channel"
-        }
-      },
-      "delivery": {
-        "column": {
-          "attempt": "Attempts",
-          "channel": "Channel",
-          "createdAt": "Created",
-          "error": "Error",
-          "messageKey": "Message",
-          "nextAt": "Next attempt",
-          "sentAt": "Sent",
-          "state": "State"
-        },
-        "empty": "No delivery has been attempted",
-        "list": {
-          "title": "Deliveries"
-        },
-        "state": {
-          "failed": "Failed",
-          "pending": "Pending",
-          "sent": "Sent"
-        }
-      },
-      "delivery_failed": "Mail delivery to the channel {channel} failed",
-      "error": {
-        "account": "The stored account {account} of the problem {id} is not an identifier",
-        "channel_config": "The stored configuration of the channel {id} cannot be read",
-        "channel_email_missing": "An email channel needs its email settings",
-        "channel_gone": "The channel {id} no longer exists",
-        "channel_kind": "The stored kind {kind} of the channel {id} is unknown",
-        "channel_kind_unavailable": "Channels of kind {kind} are not available yet",
-        "email_address": "{value} is not an email address",
-        "email_send": "The mail to {host} was not sent: {reason}",
-        "email_transport": "The mail transport to {host} could not be built: {reason}",
-        "id": "The stored id {id} is not an identifier",
-        "level": "The stored level {level} of the notification {id} is unknown",
-        "message_gone": "The notification {id} no longer exists",
-        "no_address": "The recipient has no email address to mail",
-        "no_channel": "No enabled email channel can carry the mail",
-        "not_started": "The notify module has not started",
-        "principal_unknown": "The recipient is not a known user",
-        "severity": "The stored severity {severity} of the problem {id} is unknown",
-        "template_missing": "No mail template renders {id}",
-        "template_placeholder": "The {part} of the mail template {id} in {lang} carries the placeholder {found}; placeholders are written with single braces",
-        "template_render": "The {part} of the mail template {id} in {lang} did not render: {reason}",
-        "template_syntax": "The {part} of the mail template {id} in {lang} does not parse: {reason}",
-        "template_twice": "The mail template {id} is contributed twice"
-      },
-      "message": {
-        "action": {
-          "clear": "Clear read notifications",
-          "mark_read": "Mark as read"
-        },
-        "column": {
-          "createdAt": "Received",
-          "key": "Message",
-          "level": "Level",
-          "readAt": "Read",
-          "source": "Source",
-          "unread": "State"
-        },
-        "empty": "No notifications",
-        "level": {
-          "error": "Error",
-          "info": "Info",
-          "warning": "Warning"
-        },
-        "list": {
-          "title": "Notifications"
-        },
-        "unread": {
-          "false": "Read",
-          "true": "Unread"
-        }
-      },
-      "problem": {
-        "cleared": "Problem {key} cleared for {subject}",
-        "column": {
-          "accountId": "Account",
-          "clearedAt": "Cleared",
-          "count": "Seen",
-          "key": "Code",
-          "open": "State",
-          "raisedAt": "Raised",
-          "severity": "Severity",
-          "subject": "Subject",
-          "text": "Problem"
-        },
-        "empty": "No problem is open",
-        "list": {
-          "title": "Problems"
-        },
-        "open": {
-          "false": "Cleared",
-          "true": "Open"
-        },
-        "raised": "Problem {key} raised for {subject}",
-        "resolved": "Resolved: {text}",
-        "severity": {
-          "critical": "Critical",
-          "warning": "Warning"
-        }
-      },
-      "test": "Test email from the channel {channel}"
-    },
-    "settings": {
-      "action": {
-        "set": "Change"
-      },
-      "brand": {
-        "action": {
-          "create": "New white-label",
-          "delete": "Delete",
-          "logo": "Logo",
-          "set": "Edit"
-        },
-        "chroma": "Chroma (0 to 0.4)",
-        "chroma.empty": "From the product",
-        "column": {
-          "chroma": "Chroma",
-          "host": "Host name",
-          "hue": "Hue",
-          "logo": "Logo",
-          "name": "Name",
-          "updatedAt": "Updated"
-        },
-        "empty": "No host name carries its own white-label; the installation shows the brand of its product",
-        "host": "Host name",
-        "hue": "Hue (0 to 359)",
-        "hue.empty": "From the product",
-        "list": {
-          "title": "White-label by host name"
-        },
-        "logo": "Logo (SVG)",
-        "logo.title": "Logo of a host name",
-        "name": "Name",
-        "page": {
-          "main": "White-label"
-        },
-        "set": {
-          "title": "White-label of a host name"
-        }
-      },
-      "column": {
-        "key": "Key",
-        "level": "Level",
-        "module": "Module",
-        "scope": "Set for",
-        "value": "Value"
-      },
-      "empty": "No settings are defined",
-      "error": {
-        "brand_svg": "The logo must be an SVG document without a script element: {reason}",
-        "level": "The setting {key} is at level {level}, above your level {caller}",
-        "not_started": "The settings module has not started",
-        "pref_columns": "The columns preference is an object whose members list column keys, at most 64 keys of 64 characters each, within 4 KiB",
-        "pref_columns_many": "At most {max} columns preferences are kept per user",
-        "pref_dashboard": "The dashboard layout is an object with an order and a hidden list, each of at most 64 function names",
-        "pref_key": "The preference {key} is not one of lang, tz, theme, dashboard.layout or columns.<function>",
-        "pref_lang": "The language {lang} is not served by this installation",
-        "pref_owner": "The owner has no preferences; it acts over the socket",
-        "pref_text": "The value must be a short text",
-        "pref_tz": "The time zone {tz} is not known",
-        "schema": "The schema of the setting {key} does not compile"
-      },
-      "key": "Key",
-      "level": {
-        "admin": "Administrator",
-        "reseller": "Reseller",
-        "user": "User"
-      },
-      "list": {
-        "title": "Settings"
-      },
-      "menu": {
-        "brand": "Brand by host",
-        "general": "General"
-      },
-      "pref": {
-        "key": "Preference",
-        "set": {
-          "title": "Preference"
-        },
-        "value": "Value"
-      },
-      "set": {
-        "title": "Setting"
-      },
-      "value": "Value"
-    },
-    "stats": {
-      "error": {
-        "days": "The retention {key} holds {value}, which is not a number of days",
-        "duplicate": "The statistic {key} is contributed more than once",
-        "instant": "The instant {at} cannot be divided into periods",
-        "interval": "The statistic {key} is collected every {seconds} seconds; the interval must be a whole number of minutes",
-        "key": "No statistic {key} is available to you",
-        "not_started": "The stats module has not started yet",
-        "points": "The period holds more than {max} points; choose a coarser resolution or a shorter period",
-        "range": "The period must end after it starts",
-        "subject": "The statistic {key} has no subject {subject} available to you"
-      }
-    },
     "dns": {
       "account": {
         "error": {
@@ -1886,14 +519,22 @@
         }
       },
       "component": {
+        "keeps": "Zones and records are kept, and other servers can still take the list of zones.",
+        "outside_lost": "Other zones in the same BIND that are not listed here stop answering too",
         "replicas": "{count} zones of other servers",
         "replicas_kept": "{count} zones of other servers are still served",
         "replicas_kept_one": "1 zone of another server is still served",
+        "replicas_lost": "{count} zones of other servers are no longer answered or updated here",
+        "replicas_lost_one": "1 zone of another server is no longer answered or updated here",
         "replicas_one": "1 zone of another server",
+        "resolver_lost": "This server looks names up in its own BIND (/etc/resolv.conf): updates, certificates and outgoing mail may stop working",
+        "secondaries_lost": "Secondary servers cannot update their zones from here until it is on again",
         "title": "DNS",
         "zones": "{count} zones",
         "zones_kept": "{count} zones are still served",
         "zones_kept_one": "1 zone is still served",
+        "zones_lost": "{count} zones are no longer answered by this server",
+        "zones_lost_one": "1 zone is no longer answered by this server",
         "zones_one": "1 zone",
         "zones_zero": "no zones"
       },
@@ -1956,6 +597,67 @@
         },
         "peer": "Existing connection",
         "url": "Address of the primary panel"
+      },
+      "record": {
+        "action": {
+          "create": "New record",
+          "delete": "Delete",
+          "edit": "Edit"
+        },
+        "column": {
+          "name": "Name",
+          "origin": "Origin",
+          "priority": "Priority",
+          "ttl": "TTL",
+          "type": "Type",
+          "updatedAt": "Updated",
+          "value": "Value"
+        },
+        "create": {
+          "title": "New record"
+        },
+        "edit": {
+          "title": "Record"
+        },
+        "empty": "No records in this zone yet",
+        "error": {
+          "id": "The stored id {id} of a record is not an identifier",
+          "parent": "The zone a record list is narrowed to must be an identifier",
+          "zone": "The stored zone {zone} of a record is not an identifier"
+        },
+        "list": {
+          "heading": "DNS records: {zone}",
+          "title": "Records"
+        },
+        "name": "Name, @ for the zone itself",
+        "origin_settings": "from Settings",
+        "page": {
+          "main": "Record"
+        },
+        "port": "Port",
+        "priority": "Priority",
+        "ttl": "TTL, seconds",
+        "type": {
+          "A": "A, IPv4 address",
+          "AAAA": "AAAA, IPv6 address",
+          "CAA": "CAA, certificate authority",
+          "CNAME": "CNAME, alias",
+          "MX": "MX, mail server",
+          "NS": "NS, name server",
+          "SRV": "SRV, service",
+          "TXT": "TXT, text"
+        },
+        "value": "Value",
+        "value.hint.A": "IPv4 address, for example 203.0.113.10",
+        "value.hint.AAAA": "IPv6 address, for example 2001:db8::10",
+        "value.hint.CAA": "Flags, tag and quoted value, for example 0 issue \"letsencrypt.org\"",
+        "value.hint.CNAME": "Host name this name is an alias of, for example www.example.com.",
+        "value.hint.MX": "Mail server host name, for example mail.example.com.",
+        "value.hint.NS": "Name server host name, for example ns1.example.com.",
+        "value.hint.SRV": "Host name of the server providing the service, for example sip.example.com.",
+        "value.hint.TXT": "Text, for example v=spf1 -all; quotes are added by themselves",
+        "weight": "Weight",
+        "zone": "Zone"
       },
       "replica": {
         "behind": "Zones of the primary server {label} behind for 15 minutes or longer: {count} ({names}); check that named runs here and can transfer from the primary",
@@ -2141,6 +843,41 @@
           "glue": "{name} lies inside {zone}, which has no A or AAAA record for it. Add one, and glue records at the registrar."
         }
       },
+      "template": {
+        "account": "Account",
+        "action": {
+          "create": "New template",
+          "delete": "Delete",
+          "edit": "Edit"
+        },
+        "column": {
+          "accountId": "Account",
+          "name": "Name",
+          "updatedAt": "Updated"
+        },
+        "create": {
+          "title": "New template"
+        },
+        "edit": {
+          "title": "Template"
+        },
+        "empty": "No templates yet",
+        "error": {
+          "account": "The stored account {account} of a template is not an identifier",
+          "exists": "A template named {name} already exists",
+          "id": "The stored id {id} of a template is not an identifier",
+          "unknown": "The template {template} is not available to this account"
+        },
+        "list": {
+          "title": "Templates"
+        },
+        "name": "Name",
+        "page": {
+          "main": "Template",
+          "owner": "Owner"
+        },
+        "records": "Records; {zone}, {ip} and {ip6} are replaced when a zone is created"
+      },
       "widget": {
         "zones": {
           "received": "received from other servers: {count}",
@@ -2242,418 +979,240 @@
           "pending": "Pending"
         },
         "template": "Template"
+      }
+    },
+    "host": {
+      "error": {
+        "args": "The host operation does not accept these arguments: {detail}",
+        "exec_failed": "The program allowed on the host failed: {detail}",
+        "frame": "The host agent and the kernel did not understand each other: {detail}",
+        "io": "The host could not read or write a file: {detail}",
+        "not_found": "The host has no such resource: {detail}",
+        "not_started": "The host module has not started yet",
+        "policy": "The host policy does not allow this operation: {detail}",
+        "reload_failed": "The service did not accept the new configuration and was reloaded with the previous one: {detail}",
+        "render_failed": "The configuration template could not be rendered: {detail}",
+        "timeout": "The host agent did not answer in time: {detail}",
+        "unavailable": "The host lacks the tool this operation needs: {detail}",
+        "unknown_op": "The host agent does not know this operation: {detail}",
+        "unreachable": "The host agent cannot be reached: {detail}",
+        "validate_failed": "The configuration check failed and the previous file was restored: {detail}"
       },
-      "record": {
-        "action": {
-          "create": "New record",
-          "delete": "Delete",
-          "edit": "Edit"
+      "system": {
+        "cpu": "CPU",
+        "disk": "Disk /",
+        "load": "Load average, 1 / 5 / 15 min",
+        "memory": "Memory",
+        "month": {
+          "1": "Jan",
+          "10": "Oct",
+          "11": "Nov",
+          "12": "Dec",
+          "2": "Feb",
+          "3": "Mar",
+          "4": "Apr",
+          "5": "May",
+          "6": "Jun",
+          "7": "Jul",
+          "8": "Aug",
+          "9": "Sep"
         },
-        "column": {
-          "name": "Name",
-          "origin": "Origin",
-          "priority": "Priority",
-          "ttl": "TTL",
-          "type": "Type",
-          "updatedAt": "Updated",
-          "value": "Value"
+        "processes": "Processes",
+        "summary": {
+          "title": "System"
         },
-        "create": {
-          "title": "New record"
+        "swap": "Swap",
+        "text": {
+          "cores": "{cores} cores",
+          "cores_one": "1 core",
+          "cpu": "{model}, {cores} cores",
+          "cpu_one": "{model}, 1 core",
+          "decimal": ".",
+          "none": "none",
+          "of": "{used} of {total}",
+          "since": "{month} {day}, {time}",
+          "up_days": "{days} d {hours} h, since {since}",
+          "up_hours": "{hours} h {minutes} min, since {since}",
+          "up_minutes": "{minutes} min, since {since}"
         },
-        "edit": {
-          "title": "Record"
+        "unit": {
+          "b": "B",
+          "gib": "GiB",
+          "kib": "KiB",
+          "mib": "MiB",
+          "tib": "TiB"
         },
-        "empty": "No records in this zone yet",
-        "error": {
-          "id": "The stored id {id} of a record is not an identifier",
-          "parent": "The zone a record list is narrowed to must be an identifier",
-          "zone": "The stored zone {zone} of a record is not an identifier"
-        },
-        "list": {
-          "heading": "DNS records: {zone}",
-          "title": "Records"
-        },
-        "name": "Name, @ for the zone itself",
-        "origin_settings": "from Settings",
-        "page": {
-          "main": "Record"
-        },
-        "port": "Port",
-        "priority": "Priority",
-        "ttl": "TTL, seconds",
-        "type": {
-          "A": "A, IPv4 address",
-          "AAAA": "AAAA, IPv6 address",
-          "CAA": "CAA, certificate authority",
-          "CNAME": "CNAME, alias",
-          "MX": "MX, mail server",
-          "NS": "NS, name server",
-          "SRV": "SRV, service",
-          "TXT": "TXT, text"
-        },
-        "value": "Value",
-        "value.hint.A": "IPv4 address, for example 203.0.113.10",
-        "value.hint.AAAA": "IPv6 address, for example 2001:db8::10",
-        "value.hint.CAA": "Flags, tag and quoted value, for example 0 issue \"letsencrypt.org\"",
-        "value.hint.CNAME": "Host name this name is an alias of, for example www.example.com.",
-        "value.hint.MX": "Mail server host name, for example mail.example.com.",
-        "value.hint.NS": "Name server host name, for example ns1.example.com.",
-        "value.hint.SRV": "Host name of the server providing the service, for example sip.example.com.",
-        "value.hint.TXT": "Text, for example v=spf1 -all; quotes are added by themselves",
-        "weight": "Weight",
-        "zone": "Zone"
-      },
-      "template": {
-        "account": "Account",
-        "action": {
-          "create": "New template",
-          "delete": "Delete",
-          "edit": "Edit"
-        },
-        "column": {
-          "accountId": "Account",
-          "name": "Name",
-          "updatedAt": "Updated"
-        },
-        "create": {
-          "title": "New template"
-        },
-        "edit": {
-          "title": "Template"
-        },
-        "empty": "No templates yet",
-        "error": {
-          "account": "The stored account {account} of a template is not an identifier",
-          "exists": "A template named {name} already exists",
-          "id": "The stored id {id} of a template is not an identifier",
-          "unknown": "The template {template} is not available to this account"
-        },
-        "list": {
-          "title": "Templates"
-        },
-        "name": "Name",
-        "page": {
-          "main": "Template",
-          "owner": "Owner"
-        },
-        "records": "Records; {zone}, {ip} and {ip6} are replaced when a zone is created"
+        "uptime": "Up"
       }
     },
     "hosting": {
-      "service": {
+      "backup": {
         "action": {
-          "reload": "Reload",
-          "restart": "Restart",
-          "start": "Start",
-          "stop": "Stop"
-        },
-        "column": {
-          "bind": "BIND",
-          "dovecot": "Dovecot",
-          "installed": "Installed",
-          "kernel": "Kernel",
-          "mariadb": "MariaDB",
-          "memoryMib": "Memory, MiB",
-          "name": "Service",
-          "nginx": "nginx",
-          "php": "PHP-FPM",
-          "postfix": "Postfix",
-          "since": "Running since",
-          "state": "State",
-          "vsftpd": "vsftpd"
-        },
-        "down": "The service {name} is {state}",
-        "empty": "The policy of the host agent lists no services",
-        "error": {
-          "detached": "The service watch has not started yet"
-        },
-        "list": {
-          "title": "Services"
-        },
-        "menu": {
-          "server": "Server"
-        },
-        "software": {
-          "title": "Server software"
-        },
-        "state": {
-          "activating": "Starting",
-          "active": "Running",
-          "deactivating": "Stopping",
-          "failed": "Failed",
-          "inactive": "Stopped",
-          "reloading": "Reloading"
-        },
-        "widget": {
-          "cpu": "CPU, % busy",
-          "disk": "Disk, % used",
-          "memory": "Memory, % used",
-          "resources": "Server resources"
-        }
-      },
-      "file-manager": {
-        "action": {
-          "cancel": "Cancel",
-          "chmod": "Permissions",
+          "create": "Back up a site",
           "delete": "Delete",
           "download": "Download",
-          "mkdir": "New folder",
-          "open": "Open",
-          "rename": "Rename",
-          "save": "Save",
-          "upload": "Upload"
-        },
-        "chmod": {
-          "mode": "Mode in octal, such as 644",
-          "title": "Permissions of {name}"
-        },
-        "column": {
-          "mode": "Permissions",
-          "modified": "Modified",
-          "name": "Name",
-          "size": "Size"
-        },
-        "delete": {
-          "text": "{name} and everything inside it is removed from the home directory for good.",
-          "title": "Delete {name}?"
-        },
-        "empty": "This folder is empty",
-        "home": "Home",
-        "invalid": {
-          "mode": "Three octal digits, such as 644",
-          "name": "A name is not empty, is not . or .. and holds no slash"
-        },
-        "mkdir": {
-          "name": "Folder name",
-          "title": "New folder"
-        },
-        "none": "There are no hosting users with a home directory yet",
-        "pick": "Choose a hosting user to browse the home directory",
-        "rename": {
-          "name": "New name",
-          "title": "Rename {name}"
-        },
-        "title": "Files",
-        "truncated": "Only the first {count} entries are shown",
-        "uploaded": "{name} is uploaded",
-        "user": "Hosting user"
-      },
-      "file": {
-        "apply": {
-          "title": "Change files"
-        },
-        "component": {
-          "homes": "{count} home directories",
-          "homes_kept": "{count} home directories stay as they are",
-          "homes_kept_one": "1 home directory stays as it is",
-          "homes_one": "1 home directory",
-          "homes_zero": "no home directories",
-          "title": "Files"
-        },
-        "content": "File",
-        "error": {
-          "detached": "The panel is still starting and cannot reach the home directories yet",
-          "exists": "{path} already exists",
-          "failed": "The operation on {path} failed: {detail}",
-          "homeless": "The hosting user {user} has no home directory yet",
-          "missing": "{path} does not exist",
-          "not_directory": "{path} is not a directory the hosting user can open",
-          "outside": "{path} leads outside the home directory of the hosting user",
-          "transfer": "The file could not be handed between the panel and the host",
-          "unreadable": "The uploaded file could not be read"
-        },
-        "page": {
-          "main": "File"
-        },
-        "path": "Path",
-        "upload": {
-          "title": "Upload a file"
-        },
-        "user": "Hosting user"
-      },
-      "user": {
-        "account": "Account",
-        "action": {
-          "close": "Delete with all data",
-          "create": "New user",
-          "delete": "Delete",
-          "edit": "Edit",
-          "enter": "Sign in as the user",
-          "password": "Change password",
-          "repair": "Retry",
-          "resume": "Resume",
-          "suspend": "Suspend"
-        },
-        "apiTokens": "API tokens",
-        "caption": {
-          "apiTokens": "May create API tokens",
-          "certificates": "May issue and upload certificates",
-          "mailLink": "Mail a link to set the password instead",
-          "shell": "Allow SSH sign-in with bash"
-        },
-        "certificates": "Certificates",
-        "changePassword": {
-          "submit": "Change password",
-          "title": "Change password"
+          "restore": "Restore"
         },
         "column": {
           "accountId": "Account",
-          "databaseCount": "Databases",
+          "bytes": "Size, bytes",
+          "createdAt": "Taken",
+          "domain": "Site",
           "error": "Error",
-          "fullName": "Name",
-          "home": "Home",
-          "name": "Login",
-          "problem": "Problem",
-          "shell": "Shell access",
-          "signIn": "Sign-in",
-          "siteCount": "Sites",
-          "state": "State",
-          "uid": "UID"
+          "scheduled": "Scheduled",
+          "state": "State"
         },
-        "comment": "Comment",
+        "component": {
+          "backups": "{count} backups",
+          "backups_kept": "{count} backups are kept",
+          "backups_kept_one": "1 backup is kept",
+          "backups_one": "1 backup",
+          "backups_zero": "no backups",
+          "keeps": "Backups and schedules are kept.",
+          "schedules": "{count} schedules",
+          "schedules_kept": "scheduled backups are made",
+          "schedules_kept_one": "scheduled backups are made",
+          "schedules_lost": "{count} backup schedules are paused",
+          "schedules_lost_one": "1 backup schedule is paused",
+          "schedules_one": "1 schedule",
+          "schedules_zero": "no schedules",
+          "title": "Site backups"
+        },
         "confirm": {
-          "close": "The user, its login and its account are deleted, with every site, database, mailbox, DNS zone and backup of the account. This cannot be undone.",
-          "delete": "The system user and its home are removed. A login that signs in as this user stays in its account and keeps signing in to the panel."
+          "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten."
         },
         "create": {
-          "title": "New hosting user"
+          "title": "Back up a site"
         },
-        "databaseUsers": "Database users",
-        "databases": "Databases",
-        "dnsZones": "DNS zones",
-        "edit": {
-          "title": "User"
-        },
-        "email": "Email",
-        "empty": "No hosting users yet",
+        "empty": "No site backups yet",
         "error": {
-          "account": "The stored account {account} of a hosting user is not an identifier",
-          "answer": "{function} answered without {field}",
-          "close_kind": "The account of {name} is a {kind} account; only the account of a user goes with its user",
-          "close_logins": "The account of {name} has {count} more login(s); remove them first or delete only the user",
-          "close_no_sign_in": "{name} has no login of its own; delete only the user",
-          "close_own": "{name} is in your own account, which cannot be deleted from here",
-          "close_rows": "The account of {name} holds {count} more user(s); delete them first or delete only this user",
-          "exists": "The user {name} already exists",
-          "figure": "The figure {figure} of the user list is not known or comes twice",
-          "held": "The host holds an account {name}, perhaps from the attempt that failed. Check on the host that nothing in its home belongs to another client, remove it with userdel --remove {name}, then retry",
-          "home": "The home directory {path} is already taken on the host",
-          "host": "The host already has an account named {name}",
-          "id": "The stored id {id} of a hosting user is not an identifier",
-          "interrupted": "The panel stopped while the server was making this user; retry it",
-          "limits": "The limits of this installation are not known yet; try again in a moment",
-          "link_address": "A link to set the password needs an email address",
-          "linked": "This login already signs in another hosting user",
-          "login_fixed": "The login of a user cannot be changed",
-          "login_required": "A password needs a login",
-          "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
-          "no_owner": "The account has no login of its own to sign in with",
-          "no_sign_in": "This user has no login; give it one with a password first",
-          "not_failed": "{name} is not in error and needs no retry",
-          "out_of_service": "The account of {name} is suspended or being deleted; resume it, then retry",
-          "password_or_link": "Type a password or mail a link, not both",
-          "password_required": "Type a password or mail a link to set it",
-          "principal": "The login does not belong to the account {account}",
-          "principal_id": "The stored login {principal} of a hosting user is not an identifier",
-          "refused": "The host agent does not accept the name {name}",
-          "reserved": "The name {name} is reserved by the system or by Keel",
-          "shared": "The transaction that settles a new user is still held in {holders} places",
-          "text": "The text {key} is missing from the dictionaries",
-          "turned_off": "{name} is turned off, turn it on in Installation → Components to see them.",
-          "unchecked": "{name} changed while it was being retried; try again"
+          "databases_off": "{name} is turned off, so {databases} can be neither copied nor restored, and a backup without them would be incomplete. Turn it on in Installation → Components, then try again",
+          "gone": "The archive of backup {id} is missing from the host",
+          "id": "There is no site backup {id}",
+          "not_ready": "Backup {id} has not completed",
+          "site": "The site is not one of yours",
+          "site_gone": "The site {site} of the backup is gone",
+          "site_row": "The site {site} could not be read"
         },
-        "ftpAccounts": "FTP accounts",
-        "fullName": "Name",
-        "hint": {
-          "confirmed": "Confirmed",
-          "default": "Default {value}",
-          "email": "Set by an administrator, it counts as confirmed",
-          "inUse": "In use: {count}",
-          "limits": "∞ removes the limit",
-          "login": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to 32",
-          "loginBare": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to {max}. Home: {home}{sites}",
-          "loginFixed": "The login cannot be changed",
-          "loginSites": ", sites go to {home}/<domain>",
-          "loginStrict": "Signs in to the panel; the system user is {user}, lowercase letters, digits, _ and -, up to {max}. Home: {home}{sites}",
-          "mailLink": "Sends a link to set the password to the email above",
-          "mailLinkValid": "Sends a link valid for {minutes} minutes to the email above",
-          "minLength": "At least {count} characters",
-          "name": "Lowercase letters, digits, _ and -; a server with strict names puts hp_ before it",
-          "newPassword": "The password rules of the panel apply",
-          "owner": "Ticked, the user signs in with the login the account already has, when it has one of its own",
-          "ownerLogin": "Signs in with the login {login}, which the account already has",
-          "password": "Generated; copy it now, the panel shows it only once",
-          "passwordChange": "Saving a new password signs the user out of every session. API tokens keep working. FTP, SFTP and database passwords are separate.",
-          "passwordNever": "Never",
-          "passwordSet": "{month} {day}, {year}",
-          "shell": "Otherwise the system user has nologin",
-          "signIn": "Signs in to the panel; the login cannot be changed once it is set",
-          "unconfirmed": "Not confirmed"
-        },
-        "home": "Home",
         "list": {
-          "title": "Users"
+          "title": "Site backups"
         },
-        "login": "Login",
-        "mailDomains": "Mail domains",
-        "mailLink": "Mail a link",
-        "mailboxes": "Mailboxes",
-        "month": {
-          "apr": "Apr",
-          "aug": "Aug",
-          "dec": "Dec",
-          "feb": "Feb",
-          "jan": "Jan",
-          "jul": "Jul",
-          "jun": "Jun",
-          "mar": "Mar",
-          "may": "May",
-          "nov": "Nov",
-          "oct": "Oct",
-          "sep": "Sep"
+        "menu": {
+          "backup": "Backups"
         },
-        "name": "Name",
-        "owner": "Existing login",
         "page": {
-          "access": "Access",
-          "limits": "Limits",
-          "main": "Main",
-          "owner": "Owner",
-          "password": "Password"
+          "main": "Site backup"
         },
-        "parent": "Parent account",
-        "password": "Password",
-        "passwordSet": "Password set",
-        "placeholder": {
-          "email": "For password reset links",
-          "fullName": "Shown in lists",
-          "newPassword": "Leave empty to keep the password"
+        "restore": {
+          "title": "Restore a site"
         },
-        "principal": "Login",
-        "problem": {
-          "exists": "Name taken on the server",
-          "failed": "Not created on the server",
-          "policy": "Refused by the server"
+        "run": {
+          "title": "Site backup"
         },
-        "provision": {
-          "submit": "Create",
-          "title": "New user"
+        "schedule": {
+          "action": {
+            "create": "New schedule",
+            "delete": "Delete",
+            "edit": "Edit"
+          },
+          "column": {
+            "accountId": "Account",
+            "domain": "Site",
+            "keep": "Keep",
+            "nextAt": "Next run",
+            "schedule": "Schedule"
+          },
+          "create": {
+            "title": "New backup schedule"
+          },
+          "edit": {
+            "title": "Backup schedule"
+          },
+          "empty": "No backup schedules yet",
+          "error": {
+            "exists": "The site {site} already has a backup schedule",
+            "expression": "{schedule} is not a schedule: five cron fields, minute hour day month weekday",
+            "id": "There is no backup schedule {id}"
+          },
+          "keep": "Archives kept, the newest first",
+          "list": {
+            "title": "Backup schedules"
+          },
+          "page": {
+            "main": "Backup schedule"
+          },
+          "schedule": "Schedule in UTC as five cron fields, such as 0 3 * * * for every night at 03:00; checked at the top of every hour",
+          "site": "Site"
         },
-        "shell": "Shell",
-        "shortcut": {
-          "create": "New user"
+        "site": "Site",
+        "state": {
+          "active": "Ready",
+          "error": "Error",
+          "pending": "In progress"
+        }
+      },
+      "certificate": {
+        "action": {
+          "delete": "Delete",
+          "renew": "Renew now",
+          "request": "Let's Encrypt certificate",
+          "upload": "Upload a certificate"
         },
-        "signIn": {
-          "login": "Has a login",
-          "none": "No sign-in"
+        "certificate": "Certificate chain, PEM",
+        "column": {
+          "accountId": "Account",
+          "domain": "Domain",
+          "error": "Error",
+          "kind": "Source",
+          "notAfter": "Valid until",
+          "state": "State"
         },
-        "sites": "Sites",
+        "empty": "No certificates yet",
+        "error": {
+          "acme": "The ACME directory answered: {detail}",
+          "certificate": "The certificate cannot be read: {detail}",
+          "challenge": "The directory offers no HTTP-01 challenge for {name}",
+          "credentials": "The stored ACME account cannot be opened",
+          "detached": "The certificate store has not started yet",
+          "directory_ca": "The trust anchor {path} of the ACME directory cannot be used: {detail}",
+          "expired": "The certificate expired at {notAfter}",
+          "id": "{id} is not an id",
+          "key": "The private key must be one PEM block of an RSA, EC or PKCS #8 key",
+          "names": "The certificate does not cover {name}",
+          "order": "The order for {names} ended {status}: {detail}",
+          "pair": "The private key does not belong to the certificate: {detail}",
+          "paused": "Web server is turned off, so no certificate is issued. It is ordered again when Web server is turned on",
+          "pem": "This is not PEM text: {detail}",
+          "site": "No such site",
+          "site_row": "The site cannot be read: {detail}",
+          "token": "The challenge token {token} is not a plain token"
+        },
+        "expiring": "The certificate of {domain} expires at {notAfter}",
+        "issue": {
+          "title": "Issue a certificate"
+        },
+        "key": "Private key, PEM",
+        "kind": {
+          "acme": "Let's Encrypt",
+          "uploaded": "Uploaded"
+        },
+        "list": {
+          "title": "Certificates"
+        },
+        "page": {
+          "main": "Certificate"
+        },
+        "request": {
+          "title": "Let's Encrypt certificate"
+        },
+        "site": "Site",
         "state": {
           "active": "Active",
           "error": "Error",
-          "pending": "Pending",
-          "suspended": "Suspended"
+          "pending": "Pending"
+        },
+        "upload": {
+          "title": "Upload a certificate"
         }
       },
       "database": {
@@ -2718,15 +1277,21 @@
           "version": "Version"
         },
         "component": {
+          "copies_lost": "Backups of the sites whose users have databases here are paused",
           "databases": "{count} databases",
           "databases_kept": "{count} databases keep working",
           "databases_kept_one": "1 database keeps working",
           "databases_one": "1 database",
           "databases_zero": "no databases",
+          "dumps_lost": "Backups of the panel are made without these databases",
+          "here_lost": "{count} databases on this server no longer answer",
+          "here_lost_one": "1 database on this server no longer answers",
+          "keeps": "Databases, their users and passwords are kept. Databases on other servers keep working, and so does the database of the panel.",
           "logins": "{count} database users",
           "logins_kept": "{count} database users keep working",
           "logins_kept_one": "1 database user keeps working",
           "logins_one": "1 database user",
+          "outside_lost": "Databases on this server that are not in the panel stop too",
           "servers": "{count} servers",
           "servers_one": "1 server",
           "servers_zero": "no servers",
@@ -2739,6 +1304,7 @@
         "empty": "No databases yet",
         "error": {
           "account": "The stored account {account} of a database user is not an identifier",
+          "account_turned_off": "The account still has {databases} database(s) and {users} database user(s) on this server, and {name} is turned off, so they cannot be removed. Turn it on in Installation → Components, then delete the account again",
           "adopted": "The database {name} was taken over from its server; release it instead of deleting it",
           "after_database": "The database was not created, so this step did not run; retry the database first",
           "backup": "The dump {file} could not be copied into the backup",
@@ -2758,6 +1324,7 @@
           "made": "{name} was created by the panel; delete it instead, only a database taken over is released",
           "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
           "needed": "Fill this in",
+          "no_dump": "The restored backup has no dump of this database, and this server does not have it. Retry creates it empty",
           "no_hosts": "Give at least one address the database user may connect from",
           "not_failed": "{name} has not failed, so there is nothing to retry",
           "one_server": "Choose databases of one server",
@@ -2778,6 +1345,7 @@
           "rights_left": "The server has not confirmed the rights to {databases}, so the former ones may remain; use \"Apply again\", after a retry of the database if it failed",
           "server": "Choose one of the database servers",
           "server_gone": "The database server of this row is gone: {server}",
+          "undumped_list": "The list of databases without a dump, {file}, could not be written or read",
           "unready": "Only databases created on the server can be granted; {name} is not",
           "unready_rights": "{name} is not ready, so its rights may only stay as they are or be taken away altogether",
           "user_adopted": "The database user {name} was taken over from its server; release it instead of deleting it",
@@ -3032,190 +1600,85 @@
           "title": "Databases"
         }
       },
-      "site": {
-        "action": {
-          "create": "New site",
-          "delete": "Delete",
-          "edit": "Edit",
-          "open_zone": "Open in KeelDNS"
-        },
-        "aliases": "Aliases",
-        "column": {
-          "accountId": "Account",
-          "domain": "Domain",
-          "error": "Error",
-          "php": "PHP",
-          "root": "Document root",
-          "state": "State",
-          "suspended": "Suspended",
-          "zoneError": "DNS zone error"
+      "file": {
+        "apply": {
+          "title": "Change files"
         },
         "component": {
-          "sites": "{count} sites",
-          "sites_kept": "{count} sites keep working, their certificates are renewed",
-          "sites_kept_one": "1 site keeps working, its certificate is renewed",
-          "sites_one": "1 site",
-          "sites_zero": "no sites",
-          "title": "Web server"
+          "homes": "{count} home directories",
+          "homes_kept": "{count} home directories stay as they are",
+          "homes_kept_one": "1 home directory stays as it is",
+          "homes_one": "1 home directory",
+          "homes_zero": "no home directories",
+          "title": "Files"
         },
-        "config-editor": {
-          "noPool": "The site runs no PHP, so no pool is rendered",
-          "none": "No sites yet",
-          "notRendered": "Not rendered yet",
-          "overrides": "Overrides",
-          "pick": "Pick a site to edit its configuration",
-          "pool": "PHP pool",
-          "poolHint": "Lines appended to the pool of {domain}; a later line wins over the default",
-          "rendered": "Rendered",
-          "save": "Save",
-          "saved": "The configuration of {domain} is saved",
-          "server": "Server block",
-          "serverHint": "Directives placed inside the server block of {domain}; nginx -t checks them before they are kept",
-          "site": "Site",
-          "title": "Site configuration"
-        },
-        "config": {
-          "error": {
-            "block": "The block opened on line {line} is never closed",
-            "directive": "Line {line} is not an override the panel allows: a listed directive ending in a semicolon, a location or if block, a closing brace or a comment",
-            "setting": "Line {line} is not a pool setting the panel allows: a process manager setting or a PHP value, flag or admin value",
-            "text": "Only printable text, line breaks and tabs are allowed"
-          },
-          "page": {
-            "main": "Configuration"
-          },
-          "pool": "PHP pool overrides",
-          "server": "Server block overrides",
-          "set": {
-            "title": "Server configuration"
-          }
-        },
-        "create": {
-          "title": "New site"
-        },
-        "dnsZone": "Create a DNS zone for the domain",
-        "domain": "Domain",
-        "edit": {
-          "title": "Site"
-        },
-        "empty": "No sites yet",
+        "content": "File",
         "error": {
-          "alias_twice": "The alias {name} repeats the domain or another alias",
-          "detached": "The site renderer has not started yet",
-          "exists": "The name {name} is already served by a site",
-          "foreign_zone": "{name} lies in a DNS zone of another account",
-          "home": "The home directory {home} is not a plain absolute path",
-          "name": "{name} is not a host name",
-          "page": "The first page of the site could not be rendered",
-          "php": "{php} is not a PHP version",
-          "root": "{root} cannot be the document root: it has to be a directory inside the home directory, and no name in it may start with a dot",
-          "root_deep": "The document root is {levels} directories deep; at most {max} are allowed",
-          "site_id": "The site id {site} is not an id",
-          "tls_path": "The certificate path {path} is not a plain absolute path",
-          "unprepared": "The document root of the site could not be made; save the site again to retry",
-          "user": "No such hosting user",
-          "user_busy": "The user still serves {sites} site(s); delete them first{note}",
-          "user_gone": "The hosting user {user} of the site does not exist on the host",
-          "user_pending": "The hosting user {user} is not ready yet"
-        },
-        "hint": {
-          "root": "Inside the user's home directory"
-        },
-        "letsEncrypt": "Request a Let's Encrypt certificate for the domain and its aliases",
-        "list": {
-          "title": "Sites"
-        },
-        "menu": {
-          "web": "Sites"
-        },
-        "outdated": "The server block of the site {domain} could not be brought up to date: {error}. Until it is, nginx does not check the document root itself, and a link in its place can open files of another account",
-        "page": {
-          "dns": "DNS",
-          "main": "Site",
-          "php": "PHP",
-          "site": "Site",
-          "tls": "Certificate"
-        },
-        "php": "PHP version",
-        "root": "Document root",
-        "service": {
-          "title": "Sites"
-        },
-        "shortcut": {
-          "create": "New site"
-        },
-        "state": {
-          "active": "Active",
-          "error": "Error",
-          "pending": "Pending"
-        },
-        "user": "Hosting user",
-        "widget": {
-          "title": "Sites"
-        }
-      },
-      "certificate": {
-        "action": {
-          "delete": "Delete",
-          "renew": "Renew now",
-          "request": "Let's Encrypt certificate",
-          "upload": "Upload a certificate"
-        },
-        "certificate": "Certificate chain, PEM",
-        "column": {
-          "accountId": "Account",
-          "domain": "Domain",
-          "error": "Error",
-          "kind": "Source",
-          "notAfter": "Valid until",
-          "state": "State"
-        },
-        "empty": "No certificates yet",
-        "error": {
-          "acme": "The ACME directory answered: {detail}",
-          "certificate": "The certificate cannot be read: {detail}",
-          "challenge": "The directory offers no HTTP-01 challenge for {name}",
-          "credentials": "The stored ACME account cannot be opened",
-          "detached": "The certificate store has not started yet",
-          "directory_ca": "The trust anchor {path} of the ACME directory cannot be used: {detail}",
-          "expired": "The certificate expired at {notAfter}",
-          "id": "{id} is not an id",
-          "key": "The private key must be one PEM block of an RSA, EC or PKCS #8 key",
-          "names": "The certificate does not cover {name}",
-          "order": "The order for {names} ended {status}: {detail}",
-          "pair": "The private key does not belong to the certificate: {detail}",
-          "pem": "This is not PEM text: {detail}",
-          "site": "No such site",
-          "site_row": "The site cannot be read: {detail}",
-          "token": "The challenge token {token} is not a plain token"
-        },
-        "expiring": "The certificate of {domain} expires at {notAfter}",
-        "issue": {
-          "title": "Issue a certificate"
-        },
-        "key": "Private key, PEM",
-        "kind": {
-          "acme": "Let's Encrypt",
-          "uploaded": "Uploaded"
-        },
-        "list": {
-          "title": "Certificates"
+          "detached": "The panel is still starting and cannot reach the home directories yet",
+          "exists": "{path} already exists",
+          "failed": "The operation on {path} failed: {detail}",
+          "homeless": "The hosting user {user} has no home directory yet",
+          "missing": "{path} does not exist",
+          "not_directory": "{path} is not a directory the hosting user can open",
+          "outside": "{path} leads outside the home directory of the hosting user",
+          "transfer": "The file could not be handed between the panel and the host",
+          "unreadable": "The uploaded file could not be read"
         },
         "page": {
-          "main": "Certificate"
+          "main": "File"
         },
-        "request": {
-          "title": "Let's Encrypt certificate"
-        },
-        "site": "Site",
-        "state": {
-          "active": "Active",
-          "error": "Error",
-          "pending": "Pending"
-        },
+        "path": "Path",
         "upload": {
-          "title": "Upload a certificate"
-        }
+          "title": "Upload a file"
+        },
+        "user": "Hosting user"
+      },
+      "file-manager": {
+        "action": {
+          "cancel": "Cancel",
+          "chmod": "Permissions",
+          "delete": "Delete",
+          "download": "Download",
+          "mkdir": "New folder",
+          "open": "Open",
+          "rename": "Rename",
+          "save": "Save",
+          "upload": "Upload"
+        },
+        "chmod": {
+          "mode": "Mode in octal, such as 644",
+          "title": "Permissions of {name}"
+        },
+        "column": {
+          "mode": "Permissions",
+          "modified": "Modified",
+          "name": "Name",
+          "size": "Size"
+        },
+        "delete": {
+          "text": "{name} and everything inside it is removed from the home directory for good.",
+          "title": "Delete {name}?"
+        },
+        "empty": "This folder is empty",
+        "home": "Home",
+        "invalid": {
+          "mode": "Three octal digits, such as 644",
+          "name": "A name is not empty, is not . or .. and holds no slash"
+        },
+        "mkdir": {
+          "name": "Folder name",
+          "title": "New folder"
+        },
+        "none": "There are no hosting users with a home directory yet",
+        "pick": "Choose a hosting user to browse the home directory",
+        "rename": {
+          "name": "New name",
+          "title": "Rename {name}"
+        },
+        "title": "Files",
+        "truncated": "Only the first {count} entries are shown",
+        "uploaded": "{name} is uploaded",
+        "user": "Hosting user"
       },
       "ftp": {
         "action": {
@@ -3236,8 +1699,11 @@
           "accounts": "{count} accounts",
           "accounts_kept": "{count} FTP accounts keep working",
           "accounts_kept_one": "1 FTP account keeps working",
+          "accounts_lost": "{count} FTP accounts can no longer sign in",
+          "accounts_lost_one": "1 FTP account can no longer sign in",
           "accounts_one": "1 account",
           "accounts_zero": "no accounts",
+          "keeps": "Accounts, passwords and files are kept.",
           "title": "FTP server"
         },
         "create": {
@@ -3284,12 +1750,19 @@
           "domains": "{count} mail domains",
           "domains_kept": "{count} mail domains keep working",
           "domains_kept_one": "1 mail domain keeps working",
+          "domains_lost": "{count} mail domains receive no mail",
+          "domains_lost_one": "1 mail domain receives no mail",
           "domains_one": "1 mail domain",
+          "keeps": "Mailboxes, messages and passwords are kept.",
           "mailboxes": "{count} mailboxes",
           "mailboxes_kept": "{count} mailboxes keep working",
           "mailboxes_kept_one": "1 mailbox keeps working",
+          "mailboxes_lost": "{count} mailboxes receive no mail and cannot be opened",
+          "mailboxes_lost_one": "1 mailbox receives no mail and cannot be opened",
           "mailboxes_one": "1 mailbox",
           "mailboxes_zero": "no mailboxes",
+          "panel_lost": "The panel sends its own mail through this server: notifications and password links do not go out",
+          "queue_lost": "Mail that sites send through sendmail waits in the queue; sites that send to port 25 get an error",
           "title": "Mail server"
         },
         "domain": {
@@ -3387,207 +1860,375 @@
           "mail": "Mail"
         }
       },
-      "backup": {
+      "service": {
         "action": {
-          "create": "Back up a site",
+          "reload": "Reload",
+          "restart": "Restart",
+          "start": "Start",
+          "stop": "Stop",
+          "turnOn": "Turn on the component"
+        },
+        "column": {
+          "bind": "BIND",
+          "component": "Component",
+          "dovecot": "Dovecot",
+          "installed": "Installed",
+          "kernel": "Kernel",
+          "mariadb": "MariaDB",
+          "memoryMib": "Memory, MiB",
+          "name": "Service",
+          "nginx": "nginx",
+          "php": "PHP-FPM",
+          "postfix": "Postfix",
+          "since": "Running since",
+          "state": "State",
+          "vsftpd": "vsftpd"
+        },
+        "component": {
+          "off": "{name} is turned off"
+        },
+        "confirm": {
+          "turnOn": "These components will be turned on:"
+        },
+        "down": "The service {name} is {state}",
+        "empty": "The policy of the host agent lists no services",
+        "error": {
+          "component_off": "{name} is turned off. Turn it on in Components first",
+          "detached": "The service watch has not started yet"
+        },
+        "list": {
+          "title": "Services"
+        },
+        "menu": {
+          "server": "Server"
+        },
+        "software": {
+          "title": "Server software"
+        },
+        "state": {
+          "activating": "Starting",
+          "active": "Running",
+          "deactivating": "Stopping",
+          "failed": "Failed",
+          "inactive": "Stopped",
+          "reloading": "Reloading"
+        },
+        "widget": {
+          "cpu": "CPU, % busy",
+          "disk": "Disk, % used",
+          "memory": "Memory, % used",
+          "resources": "Server resources"
+        }
+      },
+      "site": {
+        "action": {
+          "create": "New site",
           "delete": "Delete",
-          "download": "Download",
-          "restore": "Restore"
+          "edit": "Edit",
+          "open_zone": "Open in KeelDNS"
+        },
+        "aliases": "Aliases",
+        "column": {
+          "accountId": "Account",
+          "domain": "Domain",
+          "error": "Error",
+          "php": "PHP",
+          "root": "Document root",
+          "state": "State",
+          "suspended": "Suspended",
+          "zoneError": "DNS zone error"
+        },
+        "component": {
+          "certificates_lost": "Certificates are not renewed until it is on again",
+          "keeps": "Sites, files and settings are kept.",
+          "sites": "{count} sites",
+          "sites_kept": "{count} sites keep working, their certificates are renewed",
+          "sites_kept_one": "1 site keeps working, its certificate is renewed",
+          "sites_lost": "{count} sites no longer open",
+          "sites_lost_one": "1 site no longer opens",
+          "sites_one": "1 site",
+          "sites_zero": "no sites",
+          "title": "Web server"
+        },
+        "config": {
+          "error": {
+            "block": "The block opened on line {line} is never closed",
+            "directive": "Line {line} is not an override the panel allows: a listed directive ending in a semicolon, a location or if block, a closing brace or a comment",
+            "setting": "Line {line} is not a pool setting the panel allows: a process manager setting or a PHP value, flag or admin value",
+            "text": "Only printable text, line breaks and tabs are allowed"
+          },
+          "page": {
+            "main": "Configuration"
+          },
+          "pool": "PHP pool overrides",
+          "server": "Server block overrides",
+          "set": {
+            "title": "Server configuration"
+          }
+        },
+        "config-editor": {
+          "noPool": "The site runs no PHP, so no pool is rendered",
+          "none": "No sites yet",
+          "notRendered": "Not rendered yet",
+          "overrides": "Overrides",
+          "pick": "Pick a site to edit its configuration",
+          "pool": "PHP pool",
+          "poolHint": "Lines appended to the pool of {domain}; a later line wins over the default",
+          "rendered": "Rendered",
+          "save": "Save",
+          "saved": "The configuration of {domain} is saved",
+          "server": "Server block",
+          "serverHint": "Directives placed inside the server block of {domain}; nginx -t checks them before they are kept",
+          "site": "Site",
+          "title": "Site configuration"
+        },
+        "create": {
+          "title": "New site"
+        },
+        "dnsZone": "Create a DNS zone for the domain",
+        "domain": "Domain",
+        "edit": {
+          "title": "Site"
+        },
+        "empty": "No sites yet",
+        "error": {
+          "alias_twice": "The alias {name} repeats the domain or another alias",
+          "detached": "The site renderer has not started yet",
+          "exists": "The name {name} is already served by a site",
+          "foreign_zone": "{name} lies in a DNS zone of another account",
+          "home": "The home directory {home} is not a plain absolute path",
+          "name": "{name} is not a host name",
+          "page": "The first page of the site could not be rendered",
+          "php": "{php} is not a PHP version",
+          "root": "{root} cannot be the document root: it has to be a directory inside the home directory, and no name in it may start with a dot",
+          "root_deep": "The document root is {levels} directories deep; at most {max} are allowed",
+          "site_id": "The site id {site} is not an id",
+          "tls_path": "The certificate path {path} is not a plain absolute path",
+          "unprepared": "The document root of the site could not be made; save the site again to retry",
+          "user": "No such hosting user",
+          "user_busy": "The user still serves {sites} site(s); delete them first{note}",
+          "user_gone": "The hosting user {user} of the site does not exist on the host",
+          "user_pending": "The hosting user {user} is not ready yet"
+        },
+        "hint": {
+          "root": "Inside the user's home directory"
+        },
+        "letsEncrypt": "Request a Let's Encrypt certificate for the domain and its aliases",
+        "list": {
+          "title": "Sites"
+        },
+        "menu": {
+          "web": "Sites"
+        },
+        "outdated": "The server block of the site {domain} could not be brought up to date: {error}. Until it is, nginx does not check the document root itself, and a link in its place can open files of another account",
+        "page": {
+          "dns": "DNS",
+          "main": "Site",
+          "php": "PHP",
+          "site": "Site",
+          "tls": "Certificate"
+        },
+        "php": "PHP version",
+        "root": "Document root",
+        "service": {
+          "title": "Sites"
+        },
+        "shortcut": {
+          "create": "New site"
+        },
+        "state": {
+          "active": "Active",
+          "error": "Error",
+          "pending": "Pending"
+        },
+        "user": "Hosting user",
+        "widget": {
+          "title": "Sites"
+        }
+      },
+      "user": {
+        "account": "Account",
+        "action": {
+          "close": "Delete with all data",
+          "create": "New user",
+          "delete": "Delete",
+          "edit": "Edit",
+          "enter": "Sign in as the user",
+          "password": "Change password",
+          "repair": "Retry",
+          "resume": "Resume",
+          "suspend": "Suspend"
+        },
+        "apiTokens": "API tokens",
+        "caption": {
+          "apiTokens": "May create API tokens",
+          "certificates": "May issue and upload certificates",
+          "mailLink": "Mail a link to set the password instead",
+          "shell": "Allow SSH sign-in with bash"
+        },
+        "certificates": "Certificates",
+        "changePassword": {
+          "submit": "Change password",
+          "title": "Change password"
         },
         "column": {
           "accountId": "Account",
-          "bytes": "Size, bytes",
-          "createdAt": "Taken",
-          "domain": "Site",
+          "databaseCount": "Databases",
           "error": "Error",
-          "scheduled": "Scheduled",
-          "state": "State"
+          "fullName": "Name",
+          "home": "Home",
+          "name": "Login",
+          "problem": "Problem",
+          "shell": "Shell access",
+          "signIn": "Sign-in",
+          "siteCount": "Sites",
+          "state": "State",
+          "uid": "UID"
         },
-        "component": {
-          "backups": "{count} backups",
-          "backups_kept": "{count} backups are kept",
-          "backups_kept_one": "1 backup is kept",
-          "backups_one": "1 backup",
-          "backups_zero": "no backups",
-          "schedules": "{count} schedules",
-          "schedules_kept": "scheduled backups are made",
-          "schedules_kept_one": "scheduled backups are made",
-          "schedules_one": "1 schedule",
-          "schedules_zero": "no schedules",
-          "title": "Site backups"
-        },
+        "comment": "Comment",
         "confirm": {
-          "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten."
+          "close": "The user, its login and its account are deleted, with every site, database, mailbox, DNS zone and backup of the account. This cannot be undone.",
+          "delete": "The system user and its home are removed. A login that signs in as this user stays in its account and keeps signing in to the panel."
         },
         "create": {
-          "title": "Back up a site"
+          "title": "New hosting user"
         },
-        "empty": "No site backups yet",
+        "databaseUsers": "Database users",
+        "databases": "Databases",
+        "dnsZones": "DNS zones",
+        "edit": {
+          "title": "User"
+        },
+        "email": "Email",
+        "empty": "No hosting users yet",
         "error": {
-          "gone": "The archive of backup {id} is missing from the host",
-          "id": "There is no site backup {id}",
-          "not_ready": "Backup {id} has not completed",
-          "site": "The site is not one of yours",
-          "site_gone": "The site {site} of the backup is gone",
-          "site_row": "The site {site} could not be read"
+          "account": "The stored account {account} of a hosting user is not an identifier",
+          "answer": "{function} answered without {field}",
+          "close_kind": "The account of {name} is a {kind} account; only the account of a user goes with its user",
+          "close_logins": "The account of {name} has {count} more login(s); remove them first or delete only the user",
+          "close_no_sign_in": "{name} has no login of its own; delete only the user",
+          "close_own": "{name} is in your own account, which cannot be deleted from here",
+          "close_rows": "The account of {name} holds {count} more user(s); delete them first or delete only this user",
+          "exists": "The user {name} already exists",
+          "figure": "The figure {figure} of the user list is not known or comes twice",
+          "held": "The host holds an account {name}, perhaps from the attempt that failed. Check on the host that nothing in its home belongs to another client, remove it with userdel --remove {name}, then retry",
+          "home": "The home directory {path} is already taken on the host",
+          "host": "The host already has an account named {name}",
+          "id": "The stored id {id} of a hosting user is not an identifier",
+          "interrupted": "The panel stopped while the server was making this user; retry it",
+          "limits": "The limits of this installation are not known yet; try again in a moment",
+          "link_address": "A link to set the password needs an email address",
+          "linked": "This login already signs in another hosting user",
+          "login_fixed": "The login of a user cannot be changed",
+          "login_required": "A password needs a login",
+          "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
+          "no_owner": "The account has no login of its own to sign in with",
+          "no_sign_in": "This user has no login; give it one with a password first",
+          "not_failed": "{name} is not in error and needs no retry",
+          "out_of_service": "The account of {name} is suspended or being deleted; resume it, then retry",
+          "password_or_link": "Type a password or mail a link, not both",
+          "password_required": "Type a password or mail a link to set it",
+          "principal": "The login does not belong to the account {account}",
+          "principal_id": "The stored login {principal} of a hosting user is not an identifier",
+          "refused": "The host agent does not accept the name {name}",
+          "reserved": "The name {name} is reserved by the system or by Keel",
+          "shared": "The transaction that settles a new user is still held in {holders} places",
+          "text": "The text {key} is missing from the dictionaries",
+          "turned_off": "{name} is turned off, turn it on in Installation → Components to see them.",
+          "unchecked": "{name} changed while it was being retried; try again"
         },
+        "ftpAccounts": "FTP accounts",
+        "fullName": "Name",
+        "hint": {
+          "confirmed": "Confirmed",
+          "default": "Default {value}",
+          "email": "Set by an administrator, it counts as confirmed",
+          "inUse": "In use: {count}",
+          "limits": "∞ removes the limit",
+          "login": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to 32",
+          "loginBare": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to {max}. Home: {home}{sites}",
+          "loginFixed": "The login cannot be changed",
+          "loginSites": ", sites go to {home}/<domain>",
+          "loginStrict": "Signs in to the panel; the system user is {user}, lowercase letters, digits, _ and -, up to {max}. Home: {home}{sites}",
+          "mailLink": "Sends a link to set the password to the email above",
+          "mailLinkValid": "Sends a link valid for {minutes} minutes to the email above",
+          "minLength": "At least {count} characters",
+          "name": "Lowercase letters, digits, _ and -; a server with strict names puts hp_ before it",
+          "newPassword": "The password rules of the panel apply",
+          "owner": "Ticked, the user signs in with the login the account already has, when it has one of its own",
+          "ownerLogin": "Signs in with the login {login}, which the account already has",
+          "password": "Generated; copy it now, the panel shows it only once",
+          "passwordChange": "Saving a new password signs the user out of every session. API tokens keep working. FTP, SFTP and database passwords are separate.",
+          "passwordNever": "Never",
+          "passwordSet": "{month} {day}, {year}",
+          "shell": "Otherwise the system user has nologin",
+          "signIn": "Signs in to the panel; the login cannot be changed once it is set",
+          "unconfirmed": "Not confirmed"
+        },
+        "home": "Home",
         "list": {
-          "title": "Site backups"
+          "title": "Users"
         },
-        "menu": {
-          "backup": "Backups"
+        "login": "Login",
+        "mailDomains": "Mail domains",
+        "mailLink": "Mail a link",
+        "mailboxes": "Mailboxes",
+        "month": {
+          "apr": "Apr",
+          "aug": "Aug",
+          "dec": "Dec",
+          "feb": "Feb",
+          "jan": "Jan",
+          "jul": "Jul",
+          "jun": "Jun",
+          "mar": "Mar",
+          "may": "May",
+          "nov": "Nov",
+          "oct": "Oct",
+          "sep": "Sep"
         },
+        "name": "Name",
+        "owner": "Existing login",
         "page": {
-          "main": "Site backup"
+          "access": "Access",
+          "limits": "Limits",
+          "main": "Main",
+          "owner": "Owner",
+          "password": "Password"
         },
-        "restore": {
-          "title": "Restore a site"
+        "parent": "Parent account",
+        "password": "Password",
+        "passwordSet": "Password set",
+        "placeholder": {
+          "email": "For password reset links",
+          "fullName": "Shown in lists",
+          "newPassword": "Leave empty to keep the password"
         },
-        "run": {
-          "title": "Site backup"
+        "principal": "Login",
+        "problem": {
+          "exists": "Name taken on the server",
+          "failed": "Not created on the server",
+          "policy": "Refused by the server"
         },
-        "schedule": {
-          "action": {
-            "create": "New schedule",
-            "delete": "Delete",
-            "edit": "Edit"
-          },
-          "column": {
-            "accountId": "Account",
-            "domain": "Site",
-            "keep": "Keep",
-            "nextAt": "Next run",
-            "schedule": "Schedule"
-          },
-          "create": {
-            "title": "New backup schedule"
-          },
-          "edit": {
-            "title": "Backup schedule"
-          },
-          "empty": "No backup schedules yet",
-          "error": {
-            "exists": "The site {site} already has a backup schedule",
-            "expression": "{schedule} is not a schedule: five cron fields, minute hour day month weekday",
-            "id": "There is no backup schedule {id}"
-          },
-          "keep": "Archives kept, the newest first",
-          "list": {
-            "title": "Backup schedules"
-          },
-          "page": {
-            "main": "Backup schedule"
-          },
-          "schedule": "Schedule in UTC as five cron fields, such as 0 3 * * * for every night at 03:00; checked at the top of every hour",
-          "site": "Site"
+        "provision": {
+          "submit": "Create",
+          "title": "New user"
         },
-        "site": "Site",
+        "shell": "Shell",
+        "shortcut": {
+          "create": "New user"
+        },
+        "signIn": {
+          "login": "Has a login",
+          "none": "No sign-in"
+        },
+        "sites": "Sites",
         "state": {
-          "active": "Ready",
+          "active": "Active",
           "error": "Error",
-          "pending": "In progress"
+          "pending": "Pending",
+          "suspended": "Suspended"
         }
-      }
-    },
-    "svc": {
-      "error": {
-        "answer": "The function {function} answered without {member}",
-        "closed": "The service {externalId} of the kind {kind} is closed",
-        "exists": "The service {externalId} of the kind {kind} is already open",
-        "kind": "The service kind {kind} cannot be offered: {reason}",
-        "no_principal": "The account {accountId} of the service holds no user to sign in as",
-        "not_found": "There is no service {externalId} of the kind {kind}",
-        "period": "The period must end after it starts",
-        "stored": "The stored service {id} cannot be read ({member})"
-      }
-    },
-    "task": {
-      "action": {
-        "cancel": "Cancel",
-        "open": "Open"
-      },
-      "column": {
-        "accountId": "Account",
-        "createdAt": "Started",
-        "finishedAt": "Finished",
-        "function": "Task",
-        "progress": "Progress",
-        "state": "State"
-      },
-      "empty": "No tasks have run yet",
-      "error": {
-        "cancelled": "The task was cancelled",
-        "finished": "The task has already ended as {state}",
-        "interrupted": "The task was interrupted by a restart",
-        "log": "The task log at {path} could not be written",
-        "no_file": "The task {id} left no file to download",
-        "not_found": "The task does not exist",
-        "not_local": "The task runs on another node and cannot be cancelled from here",
-        "not_running": "The task worker has not started",
-        "principal": "The stored user of task {id} cannot be read",
-        "state": "The stored state {state} of task {id} is unknown"
-      },
-      "id": "Task",
-      "list": {
-        "title": "Tasks"
-      },
-      "menu": {
-        "queue": "Queue"
-      },
-      "state": {
-        "cancelled": "Cancelled",
-        "done": "Done",
-        "failed": "Failed",
-        "interrupted": "Interrupted",
-        "queued": "Queued",
-        "running": "Running"
-      }
-    },
-    "backup": {
-      "action": {
-        "create": "Take a backup",
-        "refresh": "Refresh",
-        "restore": "Restore"
-      },
-      "archive": "Archive",
-      "column": {
-        "at": "Taken",
-        "bytes": "Size",
-        "file": "Archive",
-        "keel": "Keel version",
-        "products": "Products",
-        "secretKey": "Secret key",
-        "sources": "Sources",
-        "tables": "Tables"
-      },
-      "create": {
-        "title": "Take a backup"
-      },
-      "empty": "No backup has been taken yet",
-      "error": {
-        "directory": "The backup directory {path} could not be read",
-        "inline": "The backup runs as a task; call it through the task runner",
-        "link": "The archive {archive} could not be offered for download at {output}",
-        "name": "{archive} is not the name of an archive under the backup directory",
-        "not_found": "There is no archive named {archive} under the backup directory"
-      },
-      "list": {
-        "title": "Backups"
-      },
-      "menu": {
-        "title": "Panel backups"
-      },
-      "progress": {
-        "archive": "Dumping the database and packing the archive",
-        "check": "Reading the archive manifest",
-        "link": "Offering the archive for download",
-        "request": "Writing the restore request"
-      },
-      "restore": {
-        "title": "Restore a backup"
-      },
-      "shortcut": {
-        "create": "Back up the panel"
       }
     },
     "import": {
@@ -3947,6 +2588,1045 @@
         "zone_too_large": "The zone has more than {limit} records"
       }
     },
+    "keel": {
+      "account": {
+        "action": {
+          "create": "New account",
+          "delete": "Delete",
+          "edit": "Edit",
+          "resume": "Resume",
+          "suspend": "Suspend"
+        },
+        "column": {
+          "createdAt": "Created",
+          "id": "Id",
+          "kind": "Kind",
+          "label": "Account",
+          "origin": "Origin",
+          "parentId": "Parent",
+          "state": "State"
+        },
+        "create": {
+          "title": "New account"
+        },
+        "delete": {
+          "progress": {
+            "modules": "Removing the account's data from each module",
+            "row": "Removing the account"
+          },
+          "title": "Delete an account"
+        },
+        "empty": "No accounts yet",
+        "error": {
+          "deleting": "The account {id} is being deleted",
+          "external_taken": "The external id {externalId} of {origin} belongs to an account outside your reach",
+          "has_children": "The account {id} has accounts of its own; delete them first",
+          "kind_reserved": "The kind {kind} is reserved for the root account",
+          "own_account": "You cannot suspend, resume or delete the account you belong to",
+          "parent_cycle": "An account cannot be moved under itself or under one of its own accounts",
+          "parent_scope": "A level of the account tree is named by an account id, or by null for the top of the accounts you reach",
+          "path_unknown": "The stored path of an account carries the segment {segment}, which is not a ULID",
+          "root_immutable": "The root account cannot be changed",
+          "row_unknown": "The stored account {id} carries an unreadable {member}",
+          "rows_remain": "Data of the account remains in a module that did not remove it: {detail}",
+          "state_changed": "The account is {state}, not {expected}; it changed while the operation ran"
+        },
+        "id": "Account",
+        "kind": {
+          "reseller": "Reseller",
+          "system": "Installation",
+          "user": "User"
+        },
+        "list": {
+          "title": "Accounts"
+        },
+        "page": {
+          "main": "Account"
+        },
+        "parent": "Parent account",
+        "state": {
+          "active": "Active",
+          "deleting": "Deleting",
+          "suspended": "Suspended"
+        },
+        "update": {
+          "title": "Account"
+        }
+      },
+      "action": {
+        "apply": "Apply",
+        "back": "Back",
+        "create": "New",
+        "delete": "Delete",
+        "done": "{action} completed",
+        "edit": "Edit",
+        "export": "Export",
+        "finish": "Finish",
+        "next": "Next",
+        "note_lost": "Done, but its note could not be loaded: {reason}",
+        "refresh": "Refresh",
+        "retry": "Retry",
+        "save": "Save"
+      },
+      "brand": "Keel",
+      "check": {
+        "caa": "Enter the flags, the tag and the quoted value, as in 0 issue \"example.org\"",
+        "cidr": "Enter a network in CIDR notation",
+        "domain": "Enter a domain name",
+        "email": "Enter an e-mail address",
+        "int": "Enter a whole number",
+        "ip": "Enter an IP address",
+        "ipv4": "Enter an IPv4 address",
+        "ipv6": "Enter an IPv6 address",
+        "name": "Enter a name: a letter followed by letters, digits, underscores or dashes",
+        "path": "Enter an absolute path",
+        "port": "Enter a port between 1 and 65535",
+        "quoted": "Use printable characters only: Latin letters, digits, spaces and punctuation, without line breaks"
+      },
+      "column": {
+        "createdAt": "Created",
+        "id": "Id",
+        "kind": "Kind",
+        "lang": "Language",
+        "login": "Login",
+        "name": "Name",
+        "role": "Role",
+        "state": "State",
+        "title": "Title",
+        "updatedAt": "Updated"
+      },
+      "component": {
+        "action": {
+          "off": "Turn off",
+          "on": "Turn on"
+        },
+        "column": {
+          "facts": "On this server",
+          "name": "Component",
+          "needs": "Needs",
+          "sections": "Sections",
+          "state": "State"
+        },
+        "empty": "No module of this installation declares a component",
+        "error": {
+          "addresses": "The addresses of this server cannot be read: {reason}",
+          "carries_panel": "{name} cannot be stopped: the panel itself opens through it, since trusted_proxies in its configuration names {proxy}, and that is this server. The panel would close with it. {name} can only be hidden, with this command on the server as root: runuser -u keel -- keel ctl keel.component.off ids='[\"{id}\"]' hide=true",
+          "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
+          "not_started": "{services} did not start. The log of the task says why",
+          "not_stopped": "{services} did not stop. The log of the task says why",
+          "stored": "The state of the components cannot be written: {reason}",
+          "unknown": "No component {id} in this installation",
+          "unreadable": "The state of the components cannot be read: {reason}"
+        },
+        "facts": {
+          "missing": "{name} is not installed",
+          "unknown": "Unknown"
+        },
+        "list": {
+          "title": "Components"
+        },
+        "note": {
+          "missing": "{package} is not installed on this server, so {sections} cannot work. Turn {name} off to take it out of the menu.",
+          "running": "{name} is hidden, but {services} is still running. Turn it off to stop it, or leave it as it is.",
+          "running_many": "{name} is hidden, but {services} are still running. Turn it off to stop them, or leave it as it is."
+        },
+        "preview": {
+          "again": "Turn it on again here at any time.",
+          "again_many": "Turn them on again here at any time.",
+          "and": "{first} and {last}",
+          "changes": "What this changes",
+          "goes": "{sections}, they need {needs}",
+          "leaves": "The {sections} section leaves the menu for everyone",
+          "leaves_many": "{sections} leave the menu for everyone",
+          "lost": "{text}, they need {needs}",
+          "lost_one": "{text}, it needs {needs}",
+          "safe": "Nothing is stopped or deleted.",
+          "silent": "Problems about it are no longer reported",
+          "silent_many": "Problems about them are no longer reported",
+          "stops": "{services} stops now and stays stopped after a restart of the server.",
+          "stops_many": "{services} stop now and stay stopped after a restart of the server.",
+          "text": "Hidden from everyone in the menu, on the home page and in forms. Problems about them are no longer reported.",
+          "title": "Turn off {name}",
+          "title_many": "Turn off {count} components",
+          "undeleted": "Nothing is deleted."
+        },
+        "settle": {
+          "title": "Stop or start the services of components"
+        },
+        "state": {
+          "hidden": "Hidden",
+          "hiddenWith": "Hidden with {name}",
+          "off": "Off",
+          "offBoot": "Off, {services} starts again with the server",
+          "offBoot_many": "Off, {services} start again with the server",
+          "offRunning": "Off, {services} is still running",
+          "offRunning_many": "Off, {services} are still running",
+          "offUnknown": "Off, the state of {services} is unknown",
+          "offWith": "Off with {name}",
+          "on": "On",
+          "onNoBoot": "On, {services} does not start with the server",
+          "onNoBoot_many": "On, {services} do not start with the server",
+          "onStopped": "On, {services} is stopped",
+          "onStopped_many": "On, {services} are stopped",
+          "onUnknown": "On, the state of {services} is unknown",
+          "starting": "Starting {services}",
+          "stopping": "Stopping {services}"
+        }
+      },
+      "confirm": {
+        "count": "Type {count} to confirm",
+        "many": "Continue with {action} for {count} items?",
+        "name": "Type {name} to confirm",
+        "one": "Continue with {action}?"
+      },
+      "createdAt": "Created",
+      "detail": {
+        "empty": "Select a row to see what it holds"
+      },
+      "doctor": {
+        "action": {
+          "refresh": "Run again"
+        },
+        "column": {
+          "check": "Check",
+          "message": "Finding",
+          "status": "Status"
+        },
+        "empty": "No check matches the filter",
+        "run": {
+          "title": "Health"
+        },
+        "status": {
+          "fail": "fail",
+          "ok": "ok",
+          "warn": "warn"
+        }
+      },
+      "error": {
+        "account_not_found": "The account does not exist or is outside your scope",
+        "actor_not_delegated": "The actor arrived without delegation",
+        "backup_archive": "{path} is not a usable backup archive: {reason}",
+        "backup_bundle": "The archive names the product {id}, which this binary does not carry; it carries {known}",
+        "backup_exists": "{path} exists already; a backup never overwrites an archive",
+        "backup_failed": "The backup operation failed: {reason}",
+        "backup_incompatible": "The archive was taken by keel {archive} and this binary is keel {running}: {reason}",
+        "backup_not_started": "The backup service has not started",
+        "body_not_json": "The request body is not JSON",
+        "body_not_multipart": "The request body is not multipart/form-data",
+        "body_too_large": "The request body is above {limit} bytes",
+        "call_still_shared": "The call is still referenced when it should commit",
+        "caller_unavailable": "The function {function} cannot be called yet: the dispatcher is not ready",
+        "challenge": "The challenge must be {min} to {max} letters, digits, - or _",
+        "component_off": "{name} is turned off on this server. Ask the administrator.",
+        "config_missing": "The configuration section {section} is not contributed",
+        "conflict": "The change conflicts with the current state",
+        "cross_site": "The request comes from another site",
+        "doctor_not_started": "The doctor is not attached to this process yet",
+        "download_route": "The function {function} streams a file; fetch it at {route}",
+        "download_stored_inline": "A stored download can only be written inside a task",
+        "enrich_not_object": "A hook of {module} on {function} enriched the parameters with a non-object",
+        "export_band": "The report {function} has no band {band}",
+        "export_columns": "The column {column} is not part of the list {function}",
+        "export_output": "The export could not be written",
+        "export_page": "The list {function} answered a page the export cannot read",
+        "export_report": "The report {function} did not answer the band {band} as a list of rows",
+        "file_encoding": "The file is not UTF-8 text",
+        "file_too_large": "The file is above {limit} bytes",
+        "file_type": "The file type {type} is not accepted; expected one of {types}",
+        "forbidden": "You are not allowed to do this",
+        "forbidden_field": "A field is above your level",
+        "frame_unknown": "The frame is not a func, describe or i18n frame",
+        "function_not_found": "The function {function} does not exist",
+        "group_body": "A group edit takes ids, fields and mask",
+        "group_enriched": "A hook of {module} on {function} enriched a row of a group edit, which a group edit does not take",
+        "group_read": "The function {function} cannot apply a group edit: it has no key or no read function",
+        "hook_timeout": "A hook of {module} on {function} took too long",
+        "idempotency_key": "The idempotency key must be 1 to {max} printable ASCII characters",
+        "idempotency_mismatch": "The same idempotency key was used with a different request",
+        "idempotency_race": "The same request is being processed; retry",
+        "idempotency_required": "The function {function} requires an idempotency key",
+        "internal": "Internal error",
+        "internal_only": "The function {function} is internal; it runs through the kernel alone",
+        "invocation_unknown": "The call does not know which function it runs",
+        "invoke_unavailable": "Nested calls are not available here",
+        "invoke_write_outside_transaction": "The write function {function} cannot be invoked from a read call",
+        "level": "The level {level} is required",
+        "license": "The license does not allow this action",
+        "limit_exceeded": "The limit is reached",
+        "list": {
+          "filter_value": "The value {value} does not fit the field",
+          "list_value_op": "A list of values only works with equality on {field}",
+          "not_filterable": "The list cannot be filtered by {field}",
+          "not_sortable": "The list cannot be sorted by {field}",
+          "page": "The page must be 1 or more",
+          "page_size": "The page size must be 1 or more",
+          "unknown_field": "The field {field} does not exist"
+        },
+        "lock_failed": "The lock {key} could not be taken",
+        "lock_unavailable": "The lock {key} cannot be taken: the database is not attached",
+        "masker_unavailable": "The parameters of {function} cannot be masked yet: the registries are not frozen",
+        "method_not_allowed": "The function {function} is called with {allowed}",
+        "multi_field": "The field {field} cannot be edited across several rows",
+        "multi_unmasked": "The field {field} is not in the mask of the group edit",
+        "not_found": "Not found",
+        "nul_character": "The text holds the character U+0000, which is not accepted",
+        "on_behalf": "This credential may not act on behalf of a customer",
+        "outbox_row": "The outbox row {seq} carries an unreadable {member}",
+        "outbox_seq": "The outbox did not answer the sequence number of a written event",
+        "outbox_unavailable": "The outbox cannot be read yet: the dispatcher is not attached",
+        "owned_composite_key": "The function {function} is owned through a composite key",
+        "ownership_undeclared": "The function {function} declares neither owned nor unowned",
+        "part_repeated": "The part {part} is sent twice",
+        "part_unknown": "The part {part} matches no file field",
+        "peer": "A neighbouring product did not answer",
+        "permission": "The permission {permission} is required",
+        "principal_not_found": "The user {login} does not exist",
+        "query_not_json": "The parameter {parameter} is not JSON",
+        "query_not_object": "The parameter {parameter} is not a JSON object",
+        "rate_limited": "Too many requests",
+        "read_call_has_no_outbox": "A read call has no outbox",
+        "read_call_has_no_transaction": "A read call has no transaction",
+        "relay_local": "The event {id} was emitted here, at {instanceId}, and cannot enter the bus as an event of another installation",
+        "relay_taken": "The event id {id} is already on the bus as an event of the installation {instanceId}",
+        "request": "{message} (request {id})",
+        "restart_inline": "A restart runs as a task, never inline",
+        "restart_pending": "A restart is already on its way: {reason}, requested by {requestedBy}",
+        "route_not_found": "The path {path} does not exist",
+        "secret_open": "The sealed value does not open under the data key",
+        "secret_seal": "The value could not be sealed under the data key",
+        "service_missing": "The service {service} is not provided",
+        "setting_value": "The setting {key} has no usable value",
+        "spawn_inside_task": "A task cannot spawn itself again",
+        "stream_route": "The function {function} is a stream; open it at {route}",
+        "target": "The action answered no address to open",
+        "task_checkpoint": "The checkpoint of task {task} does not fit the expected shape",
+        "task_output": "The task output at {path} could not be opened",
+        "tasks_unavailable": "Background tasks are not available on this installation",
+        "timeout": "The call took too long",
+        "token_level": "The token acts up to the level {ceiling}, and {function} was called as {level}",
+        "token_on_behalf": "The token may not act on behalf of a customer, so {function} is refused",
+        "token_read_only": "The token is read-only and {function} writes",
+        "token_scope": "The token is not scoped to {function}",
+        "unauthenticated": "Sign in to continue",
+        "unauthenticated_route": "The route serves calls without the authentication middleware",
+        "unavailable": "Temporarily unavailable",
+        "upload_route": "The function {function} takes a file; post it as multipart to {route}",
+        "validation": "The request is not valid",
+        "write_call_without_transaction": "A write call lost its transaction"
+      },
+      "export": {
+        "band": "Band",
+        "columns": "Columns",
+        "format": "Format",
+        "format.csv": "CSV",
+        "format.json": "JSON",
+        "func": "List",
+        "params": "Report parameters",
+        "query": "Query",
+        "title": "Export a list"
+      },
+      "form": {
+        "cut": "Only part of the list is shown; choose more in the fields above to narrow it",
+        "upload": "Upload a file",
+        "uploaded": "The file {name} is uploaded",
+        "uploading": "Uploading the file {name}"
+      },
+      "id": "Id",
+      "kind": "Kind",
+      "lang": "Language",
+      "level": {
+        "admin": "Administrator",
+        "guest": "Guest",
+        "owner": "Owner",
+        "reseller": "Reseller",
+        "service": "Service",
+        "user": "User"
+      },
+      "limit": {
+        "error": {
+          "above_max": "The limit {limit} can be at most {max} for this account",
+          "choice": "Give exactly one of a value, unlimited or inherit",
+          "moved": "The account {id} moved while its limits were changed; try again",
+          "no_unlimited": "The limit {limit} cannot be unlimited",
+          "own_account": "You cannot read or change the limits of the account you belong to",
+          "stored": "The stored value of the limit {limit} is neither a number nor unlimited",
+          "unit": "The limit {limit} declares a unit this function does not know",
+          "unknown": "The limit {limit} is not declared on this installation"
+        }
+      },
+      "list": {
+        "copyLink": "Copy link",
+        "linkCopied": "Link copied",
+        "linkFailed": "The link could not be copied"
+      },
+      "login": "Login",
+      "logs": {
+        "stream": {
+          "title": "Log"
+        }
+      },
+      "menu": {
+        "access": "Access",
+        "install": "Installation",
+        "logs": "Logs",
+        "principals": "Users",
+        "server_log": "Server log",
+        "settings": "Settings",
+        "tasks": "Tasks",
+        "users": "Users"
+      },
+      "name": "Name",
+      "notice": {
+        "more": "and {count} more"
+      },
+      "once": {
+        "title": "Shown only once: copy the values now"
+      },
+      "page": {
+        "main": "Main"
+      },
+      "principal": {
+        "account": "Account",
+        "action": {
+          "create": "New user",
+          "delete": "Delete",
+          "edit": "Edit"
+        },
+        "column": {
+          "accountId": "Account",
+          "createdAt": "Created",
+          "lang": "Language",
+          "level": "Level",
+          "login": "Login",
+          "origin": "Origin",
+          "role": "Role",
+          "state": "State"
+        },
+        "confirm": {
+          "delete": "The login is deleted with its password, sessions, API tokens, webhooks and notifications. Its account and everything in the account stay. This cannot be undone."
+        },
+        "create": {
+          "title": "New user"
+        },
+        "empty": "No users yet",
+        "error": {
+          "account_unknown": "The stored account {account} of user {id} is not a ULID",
+          "changed": "{login} changed while you were editing it; open it again",
+          "delete_own": "{login} is the login you are signed in as; another administrator has to delete it",
+          "external_taken": "The external id {externalId} of {origin} belongs to a user outside your reach",
+          "id_unknown": "The stored id {id} of a user is not a ULID",
+          "last_admin": "{login} is the last active administrator; create another one first",
+          "level_above_caller": "The level {level} is above your own",
+          "level_account": "A user of level {level} cannot belong to an account of kind {kind}",
+          "level_guest": "A user cannot have the guest level",
+          "level_unknown": "The stored level {level} of user {id} is not on the ladder",
+          "login_exists": "A user with this login exists",
+          "rows_remain": "Something still refers to {login} ({detail}); it may have been created during the deletion, try again"
+        },
+        "lang": "Language",
+        "level": "Level",
+        "list": {
+          "title": "Users"
+        },
+        "login": "Login",
+        "page": {
+          "main": "User"
+        },
+        "role": "Role",
+        "state": {
+          "active": "Active",
+          "suspended": "Suspended"
+        },
+        "update": {
+          "title": "User"
+        }
+      },
+      "product": {
+        "action": {
+          "disable": "Disable",
+          "enable": "Enable"
+        },
+        "column": {
+          "enabledAt": "Enabled at",
+          "enabledBy": "Enabled by",
+          "id": "Product",
+          "modules": "Modules",
+          "name": "Name",
+          "state": "State",
+          "version": "Version"
+        },
+        "confirm": {
+          "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again. To hide single sections, use Components.",
+          "enable": "Enable the product {id}? The service restarts to load its modules; the restart takes a few seconds and every open session stays valid."
+        },
+        "empty": "No products are compiled into this installation",
+        "error": {
+          "bridged": "{by} reaches {id} on this installation through a local bridge; disabling {id} moves {by} to its remote side, which answers unavailable until a neighbour is paired. Pass switchRemote to accept that",
+          "stored": "The stored product set cannot be read: {reason}",
+          "unknown": "The product {id} is not carried by this installation"
+        },
+        "list": {
+          "title": "Products"
+        },
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "report": {
+        "empty": "No data for this period"
+      },
+      "restart": {
+        "progress": {
+          "drain": "Waiting for running tasks to finish",
+          "dump": "Taking the pre-change dump of the database",
+          "request": "Handing the restart to the service manager"
+        },
+        "title": "Restart"
+      },
+      "role": "Role",
+      "schema": {
+        "additionalProperties": "The field is not part of the form",
+        "anyOf": "The value does not fit",
+        "const": "The value is fixed",
+        "enum": "The value is not one of the allowed values",
+        "format": "The value has the wrong format",
+        "maxItems": "Too many items",
+        "maxLength": "The value is too long",
+        "maxProperties": "Too many entries",
+        "maximum": "The value is too large",
+        "minItems": "Too few items",
+        "minLength": "The value is too short",
+        "minProperties": "Too few entries",
+        "minimum": "The value is too small",
+        "oneOf": "The value does not fit",
+        "pattern": "The value has the wrong format",
+        "required": "This field is required",
+        "type": "The value has the wrong type",
+        "uniqueItems": "The items must be unique"
+      },
+      "screen": {
+        "component_off": "{name} is turned off",
+        "component_off_open": "Open Components",
+        "component_off_text": "Its sections are hidden. The data and settings on this server are kept.",
+        "forbidden": "No access",
+        "nothingSelected": "Nothing is selected. This screen works on rows selected in a list: select them there and open it from that list.",
+        "unsupported": "Screens of kind {kind} are not rendered yet"
+      },
+      "setup": {
+        "error": {
+          "entropy": "The operating system gave no randomness for the setup key",
+          "key": "The setup link is not valid; it may have been used, or the service was restarted since it was printed"
+        }
+      },
+      "shell": {
+        "about": {
+          "api": "API version",
+          "no_products": "No product is enabled",
+          "products": "Products",
+          "title": "About this installation",
+          "version": "Version"
+        },
+        "act_as": {
+          "empty": "No user matches",
+          "enter": "Enter",
+          "search": "Search by login",
+          "title": "Act as a user"
+        },
+        "acting_as": {
+          "banner": "You are acting as {login}",
+          "exit": "Return to your own session"
+        },
+        "boot_failed": "The installation did not answer; reload the page",
+        "callback": {
+          "back": "Back to sign in",
+          "cancelled": "The sign-in was cancelled",
+          "lost": "This sign-in was started in another browser; start again",
+          "pending": "Finishing the sign-in",
+          "title": "Sign in"
+        },
+        "home": {
+          "cards": "Cards",
+          "chart_empty": "No data for this period",
+          "chart_legend": "Series",
+          "chart_summary": "{label}: {last} now, from {min} to {max}",
+          "drag": "Drag to reorder",
+          "empty": "Every card is hidden",
+          "hide": "Hide",
+          "open": "Open {title}",
+          "range": {
+            "month": "30 days",
+            "today": "Today",
+            "week": "Week"
+          },
+          "range_label": "Period",
+          "refresh": {
+            "every": "Every {seconds} seconds",
+            "off": "Do not refresh",
+            "s10": "Every 10 seconds",
+            "s30": "Every 30 seconds",
+            "s300": "Every 5 minutes",
+            "s3600": "Every hour",
+            "s60": "Every minute",
+            "s900": "Every 15 minutes",
+            "title": "Refresh"
+          },
+          "restore": "Show all hidden cards",
+          "settings": "Home settings",
+          "sparkline": "Last 7 days",
+          "tiles": "Tiles",
+          "tiles_empty": "Every tile is hidden",
+          "title": "Home",
+          "unit": {
+            "count": "Total"
+          }
+        },
+        "language": {
+          "en": "English",
+          "ru": "Russian"
+        },
+        "loading": "Loading",
+        "login": {
+          "code": "Code",
+          "code_hint": "Enter the code from your authenticator app, or a recovery code",
+          "continue": "Continue with {name}",
+          "failed": "Sign-in failed",
+          "forgot": "Forgot the password?",
+          "key": "Signing in with the login key",
+          "key_failed": "The login key was not accepted",
+          "login": "Login",
+          "or": "or",
+          "passkey": "Use a passkey",
+          "password": "Password",
+          "submit": "Sign in",
+          "title": "Sign in",
+          "verify": "Verify"
+        },
+        "logout": "Log out",
+        "method": {
+          "add": "Add",
+          "check": {
+            "accepted": "The provider accepts the client and its secret",
+            "action": "Check the connection",
+            "refused": "The provider refuses the client or its secret",
+            "unknown": "The provider answered: {answer}",
+            "unknown_silent": "The provider did not say whether it accepts the client"
+          },
+          "groups": {
+            "declared": "The provider names the groups",
+            "undeclared": "The provider does not say that it names the groups"
+          },
+          "redirect": "Redirect address",
+          "redirect_help": "Enter this address in the settings of the provider",
+          "services": "Service"
+        },
+        "multi": {
+          "cancel": "Cancel",
+          "change": "Change",
+          "none": "Switch on at least one field to change",
+          "save": "Save",
+          "title": "Edit {count} rows",
+          "updated": "{count} rows updated"
+        },
+        "not_found": {
+          "home": "Go to the start page",
+          "text": "The address {path} does not exist in this installation",
+          "title": "Page not found"
+        },
+        "notifications": {
+          "clear": "Clear read notifications",
+          "dismiss": "Dismiss",
+          "no_problems": "No problem is open",
+          "problems": "Open problems",
+          "seen": "Seen {count} times",
+          "title": "Notifications",
+          "unread": "unread"
+        },
+        "rail": {
+          "help": "Help",
+          "notifications": "Notifications",
+          "tasks": "Tasks"
+        },
+        "reset": {
+          "done": "The password is changed, linked services and passkeys are removed and every session of the login is closed. Sign in with the new password.",
+          "failed": "The request failed; try again",
+          "intro": "Enter your login. If it has a confirmed email address, a link to choose a new password is mailed to it.",
+          "login": "Login",
+          "password": "New password",
+          "save": "Set the password",
+          "sent": "If the login has a confirmed email address, a link to reset the password is on its way. Open it before it expires.",
+          "submit": "Send the link",
+          "title": "Reset the password",
+          "to_login": "Back to sign in"
+        },
+        "restart": {
+          "lost": "No connection to Keel",
+          "stalled": "Keel has not answered for a minute. The page keeps trying and continues by itself.",
+          "text": "This page continues by itself when Keel is back.",
+          "title": "Keel is restarting"
+        },
+        "security": {
+          "add": "Add",
+          "add_another": "Add another",
+          "address": "Email address",
+          "address_none": "No address is set, so the password cannot be reset by mail",
+          "address_pending": "{value} waits for confirmation: open the link in the mail sent to it",
+          "address_sent": "A confirmation mail is on its way to {value}",
+          "address_verified": "{value} is confirmed and receives password reset links",
+          "change": "Change",
+          "changed": "Changed {date}",
+          "confirm": "Confirm",
+          "disable": "Disable",
+          "enroll": "Set up",
+          "enrolled": "Set up. Asked after a password and after every linked service",
+          "enrolled_except": "Set up. Asked after a password and after every linked service except {names}",
+          "link": "Link",
+          "link_done": "{name} is linked",
+          "link_done_as": "{name} ({label}) is linked",
+          "linked": "Linked {date}",
+          "linked_label": "{label}, linked {date}",
+          "managed": "Set by an administrator",
+          "not_enrolled": "No second factor is enrolled",
+          "not_linked": "Not linked",
+          "passkey_added": "{name}, added {date}",
+          "passkey_elsewhere": "added for another address",
+          "passkey_name": "Name of the passkey",
+          "passkeys": "Passkeys",
+          "password": "Password",
+          "password_hint": "Change the password of your account",
+          "recovery": "Recovery codes",
+          "recovery_hint": "Store these codes now: they are shown only once",
+          "remove": "Remove",
+          "revoke_note": "Sessions opened this way are closed and API tokens created from them stop working.",
+          "secret": "Secret",
+          "secret_hint": "Scan the code or enter the secret in your authenticator app, then confirm with a code",
+          "title": "Security",
+          "totp": "Second factor",
+          "totp_app": "Authenticator app",
+          "unlink": "Unlink",
+          "ways": "Ways to sign in"
+        },
+        "settings": {
+          "default": "Default",
+          "title": "Setting {key}",
+          "value": "Value"
+        },
+        "setup": {
+          "done": "This installation already has an administrator; sign in with that account",
+          "failed": "The administrator was not created",
+          "intro": "This installation has no administrator yet. Choose the login and the password of the first one.",
+          "login": "Login",
+          "no_key": "The address carries no setup key; open the link the installation printed at its first start",
+          "password": "Password",
+          "signing_in": "Signing in as the new administrator",
+          "submit": "Create the administrator",
+          "title": "Create the first administrator",
+          "to_login": "Go to the sign-in page"
+        },
+        "tasks": {
+          "details": "Details",
+          "empty": "No tasks have run yet",
+          "failed": "The task {function} failed",
+          "id": "Task",
+          "log": "Log",
+          "request": "Request",
+          "title": "Tasks"
+        },
+        "user": {
+          "act_as": "Act as",
+          "language": "Language",
+          "logout": "Log out",
+          "security": "Security",
+          "sessions": "Sessions",
+          "theme": "Theme",
+          "tokens": "API tokens"
+        },
+        "verify": {
+          "continue": "Continue",
+          "done": "The address {value} is confirmed",
+          "failed": "The confirmation link is not valid",
+          "pending": "Confirming the address",
+          "title": "Confirm the email address"
+        },
+        "workspace": {
+          "open_new": "Open in a new tab",
+          "refresh": "Refresh",
+          "tabs": "Open pages"
+        }
+      },
+      "state": "State",
+      "stream": {
+        "connecting": "Connecting…",
+        "ended": "The stream has ended.",
+        "failed": "The stream could not be opened or was interrupted.",
+        "live": "Live",
+        "reconnect": "Reconnect"
+      },
+      "title": "Title",
+      "type": "Type",
+      "unit": {
+        "b": "B",
+        "gib": "GiB",
+        "kib": "KiB",
+        "mib": "MiB",
+        "tib": "TiB"
+      },
+      "updatedAt": "Updated",
+      "value": {
+        "false": "No",
+        "true": "Yes"
+      },
+      "view": {
+        "missing": "The screen {view} belongs to {product}, whose views are not part of this shell"
+      },
+      "widget": {
+        "accounts": {
+          "title": "Accounts"
+        }
+      }
+    },
+    "kube": {
+      "cluster": {
+        "access": "Rights",
+        "access.full": "Everything",
+        "access.submit": "Save",
+        "access.title": "Change the access",
+        "access.view": "Only look",
+        "access.work": "Change workloads",
+        "action": {
+          "connect": "Connect a cluster",
+          "disconnect": "Disconnect"
+        },
+        "answer": "Paste the answer",
+        "column": {
+          "cpu": "CPU",
+          "memory": "Memory",
+          "nodes": "Nodes",
+          "server": "Address",
+          "version": "Version"
+        },
+        "component": {
+          "clusters": "{count} clusters",
+          "clusters_one": "1 cluster",
+          "clusters_zero": "no clusters",
+          "title": "Kubernetes"
+        },
+        "confirm": {
+          "disconnect": "The cluster, its workloads and its releases leave the panel, and the stored key is erased. Nothing changes in the cluster itself: if it holds an account made for Keel, the command that removes it is shown next."
+        },
+        "context": "Context",
+        "create": {
+          "submit": "Connect",
+          "title": "Connect a cluster"
+        },
+        "empty": "No clusters yet",
+        "error": {
+          "answer": "The answer of the cluster is not understood",
+          "certificate": {
+            "authority": "The certificate of the authority is not readable",
+            "client_certificate": "The client certificate in the file is not readable",
+            "client_key": "The key of the client certificate is not readable or belongs to another certificate",
+            "client_refused": "The cluster does not accept the client certificate",
+            "expired": "The certificate of the cluster has expired",
+            "not_yet_valid": "The certificate of the cluster is not valid yet",
+            "unacceptable": "The certificate of the cluster is not acceptable",
+            "unknown_issuer": "The certificate of the cluster is not signed by the given authority",
+            "wrong_name": "The certificate of the cluster is issued for another address"
+          },
+          "changed": "The cluster was changed meanwhile. Check it again",
+          "choice": "The file names several contexts: choose one",
+          "context": "The file has no such context",
+          "context.auth_provider": "The context signs in through auth-provider, which Keel does not run",
+          "context.certificate_authority": "The context names a file with the certificate of the authority instead of holding it",
+          "context.certificate_authority_data": "The certificate of the authority is missing or not readable",
+          "context.client_certificate": "The context names a file with a client certificate instead of holding it",
+          "context.client_certificate_data": "The client certificate or its key is not readable",
+          "context.client_key": "The context names a file with a key instead of holding it",
+          "context.cluster": "The cluster of the context is missing in the file",
+          "context.exec": "The context starts a program to sign in (exec), and Keel starts no programs",
+          "context.impersonation": "The context acts as another user, which is not supported",
+          "context.insecure_skip_tls_verify": "The context turns the certificate check off",
+          "context.name": "The name of the context is empty, repeated or holds foreign signs",
+          "context.no_credential": "The user of the context has neither a token nor a client certificate",
+          "context.proxy_url": "The context goes through a proxy, which is not supported",
+          "context.server": "The address of the cluster is not valid",
+          "context.tls_server_name": "The context checks the certificate for another name, which is not supported",
+          "context.token": "The token of the context is not readable",
+          "context.token_file": "The context names a file with a token instead of holding it",
+          "context.two_credentials": "The user of the context has both a token and a client certificate",
+          "context.unknown_field": "The context holds a field Keel does not know",
+          "context.user": "The user of the context is missing in the file",
+          "context.username_password": "The context signs in with a user name and a password, which clusters no longer accept",
+          "credential": "The stored key of the cluster cannot be used",
+          "detached": "The poll of the clusters has not started",
+          "exists": "There is already a cluster named {name}",
+          "field": "There is no such parameter",
+          "file": {
+            "anchors": "The anchors of the file unfold into too much",
+            "empty": "The file names no context",
+            "too_large": "The file is larger than 256 KiB",
+            "too_many": "The file names too many contexts",
+            "unreadable": "This is not a kubeconfig file"
+          },
+          "forbidden": "The key has no right to ask the cluster",
+          "key": "The address changes only together with a new key",
+          "metrics": "The cluster has no metrics.k8s.io",
+          "missing": "This is needed",
+          "name": "The name is empty or holds foreign signs",
+          "namespace": "This is not a name of a namespace: small letters, digits and hyphens, at most 63",
+          "pasted": {
+            "anchors": "The anchors of the answer unfold into too much",
+            "authority": "The answer has no readable certificate of the cluster (ca.crt)",
+            "kind": "The answer is not a Secret. Paste the whole output of the command",
+            "no_token": "The Secret holds no token yet. Run the command again in a few seconds",
+            "token": "The token in the answer is not readable",
+            "too_large": "The answer is larger than 256 KiB",
+            "type": "The Secret does not hold the token of a service account",
+            "unreadable": "The answer cannot be read. Paste the whole output of the command"
+          },
+          "right": "The key has no such right. Apply the file again",
+          "server": "The address looks like https://10.0.0.7:6443: https only, without a path, a login or parameters",
+          "server_differs": "The file holds another address: {server}",
+          "server_forbidden": "The panel never connects to this address",
+          "server_panel": "This is the address of the panel itself",
+          "server_unresolved": "The name of the cluster is not found",
+          "slow": "The cluster did not answer within {seconds} seconds. The check waits longer than saving does, so a slow cluster passes the one and not the other: try once more",
+          "timeout": "The cluster did not answer in time",
+          "unauthorized": "The cluster does not accept the key",
+          "unchecked": "The cluster was not checked before saving",
+          "unreachable": "The cluster cannot be reached",
+          "whole": "Namespaces are listed, but the whole cluster is chosen"
+        },
+        "help": {
+          "answer": "The whole output of the command. Stored encrypted",
+          "kubeconfig": "The keys must be inside the file. Stored encrypted",
+          "named": "Elsewhere Keel can only look",
+          "namespaces": "Elsewhere Keel can only look. Empty means the whole cluster",
+          "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden",
+          "server": "The panel must be able to reach it",
+          "way": "A service account has only the rights you choose here"
+        },
+        "hint": {
+          "key": "Only for a new key; leave it empty to keep the stored one"
+        },
+        "kubeconfig": "kubeconfig file",
+        "list": {
+          "title": "Clusters"
+        },
+        "name": "Name",
+        "namespaces": "In namespaces",
+        "nodes": "{ready} of {total}",
+        "note": {
+          "account": "The account of Keel is still in the cluster {server}, and its key still works. Run the command there to remove it: every other connection of that cluster through the same account stops working.",
+          "pods": "Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.",
+          "rights": "The account of Keel in the cluster {server} still holds its former rights. Run the command to take them back, then apply the manifest with the new ones: until then every connection through the same account stops working."
+        },
+        "page": {
+          "cluster": "Cluster",
+          "key": "New key",
+          "rights": "What Keel may do"
+        },
+        "scope": "Where",
+        "scope.all": "In the whole cluster",
+        "scope.named": "Only in some namespaces",
+        "secrets": "Let Keel show values of Secrets",
+        "server": "Address",
+        "state": {
+          "connected": "Connected",
+          "error": "Error",
+          "new": "New",
+          "refused": "Refused",
+          "silent": "No answer"
+        },
+        "way": "How to connect",
+        "way.account": "Service account",
+        "way.kubeconfig": "kubeconfig file"
+      },
+      "menu": {
+        "title": "Kubernetes"
+      },
+      "release": {
+        "column": {
+          "changedAt": "Changed",
+          "chart": "Chart",
+          "chartVersion": "Version",
+          "clusterId": "Cluster",
+          "namespace": "Namespace",
+          "revision": "Revision",
+          "status": "State"
+        },
+        "component": {
+          "releases": "{count} releases",
+          "releases_one": "1 release",
+          "releases_zero": "no releases",
+          "title": "Releases"
+        },
+        "empty": "No releases yet",
+        "error": {
+          "detached": "The poll of the releases has not started"
+        },
+        "list": {
+          "title": "Releases"
+        },
+        "note": {
+          "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there"
+        },
+        "status": {
+          "deployed": "Deployed",
+          "failed": "Failed",
+          "pending-install": "Installing",
+          "pending-rollback": "Rolling back",
+          "pending-upgrade": "Upgrading",
+          "superseded": "Replaced",
+          "uninstalled": "Uninstalled",
+          "uninstalling": "Uninstalling",
+          "unknown": "Unknown"
+        }
+      },
+      "workload": {
+        "column": {
+          "changedAt": "Changed",
+          "clusterId": "Cluster",
+          "image": "Image",
+          "kind": "Type",
+          "manager": "Managed by",
+          "namespace": "Namespace",
+          "status": "Ready"
+        },
+        "empty": "No workloads yet",
+        "kind": {
+          "CronJob": "CronJob",
+          "DaemonSet": "DaemonSet",
+          "Deployment": "Deployment",
+          "Job": "Job",
+          "StatefulSet": "StatefulSet"
+        },
+        "list": {
+          "title": "Workloads"
+        },
+        "manager": {
+          "argo": "Argo CD",
+          "flux": "Flux"
+        },
+        "readiness": "{ready} of {wanted}",
+        "status": {
+          "failed": "Failed",
+          "progress": "In progress",
+          "ready": "Ready",
+          "stopped": "Turned off",
+          "unknown": "Unknown"
+        }
+      }
+    },
+    "menu": {
+      "access": "Access",
+      "demo": "Demo",
+      "dns": "DNS",
+      "kube": "Kubernetes",
+      "monitor": "Monitoring",
+      "panel": "Hosting",
+      "system": "System"
+    },
     "note": {
       "account": "Account",
       "action": {
@@ -4064,6 +3744,503 @@
       "total": "Notes",
       "widget": {
         "todo": "Open to-dos"
+      }
+    },
+    "notify": {
+      "channel": {
+        "action": {
+          "create": "Add channel",
+          "delete": "Delete",
+          "edit": "Edit",
+          "test": "Send test email"
+        },
+        "column": {
+          "createdAt": "Created",
+          "enabled": "Enabled",
+          "kind": "Kind",
+          "lastError": "Last error",
+          "lastSentAt": "Last sent",
+          "name": "Name"
+        },
+        "email": "Email settings",
+        "empty": "No channel delivers notifications yet",
+        "enabled": "Enabled",
+        "id": "Channel",
+        "kind": "Kind",
+        "kind.email": "Email",
+        "kind.telegram": "Telegram",
+        "kind.webhook": "Webhook",
+        "list": {
+          "title": "Delivery channels"
+        },
+        "name": "Name",
+        "page": {
+          "email": "Email",
+          "main": "Channel"
+        },
+        "set": {
+          "title": "Channel"
+        }
+      },
+      "delivery": {
+        "column": {
+          "attempt": "Attempts",
+          "channel": "Channel",
+          "createdAt": "Created",
+          "error": "Error",
+          "messageKey": "Message",
+          "nextAt": "Next attempt",
+          "sentAt": "Sent",
+          "state": "State"
+        },
+        "empty": "No delivery has been attempted",
+        "list": {
+          "title": "Deliveries"
+        },
+        "state": {
+          "failed": "Failed",
+          "pending": "Pending",
+          "sent": "Sent"
+        }
+      },
+      "delivery_failed": "Mail delivery to the channel {channel} failed",
+      "error": {
+        "account": "The stored account {account} of the problem {id} is not an identifier",
+        "channel_config": "The stored configuration of the channel {id} cannot be read",
+        "channel_email_missing": "An email channel needs its email settings",
+        "channel_gone": "The channel {id} no longer exists",
+        "channel_kind": "The stored kind {kind} of the channel {id} is unknown",
+        "channel_kind_unavailable": "Channels of kind {kind} are not available yet",
+        "email_address": "{value} is not an email address",
+        "email_send": "The mail to {host} was not sent: {reason}",
+        "email_transport": "The mail transport to {host} could not be built: {reason}",
+        "id": "The stored id {id} is not an identifier",
+        "level": "The stored level {level} of the notification {id} is unknown",
+        "message_gone": "The notification {id} no longer exists",
+        "no_address": "The recipient has no email address to mail",
+        "no_channel": "No enabled email channel can carry the mail",
+        "not_started": "The notify module has not started",
+        "principal_unknown": "The recipient is not a known user",
+        "severity": "The stored severity {severity} of the problem {id} is unknown",
+        "template_missing": "No mail template renders {id}",
+        "template_placeholder": "The {part} of the mail template {id} in {lang} carries the placeholder {found}; placeholders are written with single braces",
+        "template_render": "The {part} of the mail template {id} in {lang} did not render: {reason}",
+        "template_syntax": "The {part} of the mail template {id} in {lang} does not parse: {reason}",
+        "template_twice": "The mail template {id} is contributed twice"
+      },
+      "message": {
+        "action": {
+          "clear": "Clear read notifications",
+          "mark_read": "Mark as read"
+        },
+        "column": {
+          "createdAt": "Received",
+          "key": "Message",
+          "level": "Level",
+          "readAt": "Read",
+          "source": "Source",
+          "unread": "State"
+        },
+        "empty": "No notifications",
+        "level": {
+          "error": "Error",
+          "info": "Info",
+          "warning": "Warning"
+        },
+        "list": {
+          "title": "Notifications"
+        },
+        "unread": {
+          "false": "Read",
+          "true": "Unread"
+        }
+      },
+      "problem": {
+        "cleared": "Problem {key} cleared for {subject}",
+        "column": {
+          "accountId": "Account",
+          "clearedAt": "Cleared",
+          "count": "Seen",
+          "key": "Code",
+          "open": "State",
+          "raisedAt": "Raised",
+          "severity": "Severity",
+          "subject": "Subject",
+          "text": "Problem"
+        },
+        "empty": "No problem is open",
+        "list": {
+          "title": "Problems"
+        },
+        "open": {
+          "false": "Cleared",
+          "true": "Open"
+        },
+        "raised": "Problem {key} raised for {subject}",
+        "resolved": "Resolved: {text}",
+        "severity": {
+          "critical": "Critical",
+          "warning": "Warning"
+        }
+      },
+      "test": "Test email from the channel {channel}"
+    },
+    "peer": {
+      "action": {
+        "create": "Pair with an installation",
+        "delete": "Unpair",
+        "pair_code": "Pairing code",
+        "rotate": "Rotate tokens"
+      },
+      "code": "Pairing code",
+      "column": {
+        "createdAt": "Paired",
+        "identity": "Identity source",
+        "keel": "Version",
+        "lastSeenAt": "Last seen",
+        "products": "Products",
+        "protocol": "Protocol",
+        "status": "Status",
+        "url": "Address"
+      },
+      "create": {
+        "title": "Pair with another installation"
+      },
+      "empty": "No other installation is paired with this one yet",
+      "error": {
+        "answer": "The installation at {url} gave an answer that cannot be read",
+        "code": "The pairing code is unknown, used or expired",
+        "customer": "No customer of the calling installation has the external id {externalId} under {origin}",
+        "entropy": "The system gave no randomness",
+        "event": "The delivery is not an event of the installation that signed it ({reason})",
+        "feed": "The event feed answers the peer token of a link alone",
+        "handshake": "{url} does not answer as an installation",
+        "header": "The on-behalf header must read origin=name:instance; external_id=id",
+        "instance_key": "The installation {instanceId} presents another instance key than the one pinned at pairing",
+        "level": "The level {level} lies outside the range from service to {ceiling}",
+        "mask": "{mask} is not a mask of names",
+        "no_url": "The installation {instanceId} gave no address, so its tokens are rotated from its side",
+        "not_started": "The peers module has not started",
+        "origin": "The origin {origin} does not name the calling installation",
+        "paired": "The installation {instanceId} is already paired with this one",
+        "principal": "The link {id} names no user that can be read",
+        "principal_linked": "{login} belongs to the link with {peer}; delete the link instead",
+        "proof": "The installation at {url} does not prove that it holds the instance key pinned for {instanceId}",
+        "protocol": "The other installation speaks protocol {protocol}, and this one supports {supported} and its neighbours",
+        "query": "The query parameter {name} is malformed",
+        "scope": "A pairing may not grant more than the token of the caller holds",
+        "self": "The address leads to this installation itself",
+        "signature": "The delivery carries no valid signature of a paired installation",
+        "stored": "The stored link {id} cannot be read",
+        "token": "The peer token is unknown, retired or malformed",
+        "unreachable": "The installation at {url} did not answer: {reason}",
+        "url": "{url} is not an http or https address without credentials, query or fragment"
+      },
+      "expiresAt": "Expires",
+      "identity": "Source of identity: apply its account and user changes to the customers it synced here",
+      "level": "Level ceiling",
+      "list": {
+        "title": "Peers"
+      },
+      "onBehalf": "May act on behalf of customers",
+      "pair_code": {
+        "title": "Issue a pairing code"
+      },
+      "problem": {
+        "instance_key": "The installation at {url} presents another instance key than the one pinned for {instanceId}",
+        "proof": "The installation at {url} does not prove that it holds the instance key pinned for {instanceId}",
+        "protocol": "The installation at {url} speaks protocol {protocol}, which this one no longer understands with {supported}"
+      },
+      "pull": "Pull its events from its feed (this installation is behind NAT)",
+      "scopes": "Functions it may call",
+      "status": {
+        "active": "Active"
+      },
+      "subscribe": "Events to receive",
+      "ttl": "Code lifetime, seconds",
+      "url": "Address"
+    },
+    "phx": {
+      "add": "Add",
+      "addToFavourites": "Add to favourites",
+      "allLevels": "All levels",
+      "apply": "Apply",
+      "apps": "Applications",
+      "ascending": "Ascending",
+      "available": "Available",
+      "back": "Back",
+      "breadcrumb": "Breadcrumb",
+      "cancel": "Cancel",
+      "chooseFile": "Choose file",
+      "chooseTime": "Choose time",
+      "chosen": "Chosen",
+      "chroma": "Saturation",
+      "clear": "Clear",
+      "close": "Close",
+      "closeAll": "Close all",
+      "closeAllTabs": "Close all tabs",
+      "closeOthers": "Close others",
+      "collapse": "Collapse",
+      "collapseAll": "Collapse all",
+      "columns": "Columns",
+      "confirm": "Confirm",
+      "copied": "Copied",
+      "copy": "Copy",
+      "dark": "Dark",
+      "decrease": "Decrease",
+      "descending": "Descending",
+      "done": "Done",
+      "dropFilesHere": "Drop files here",
+      "duplicateKey": "This key is already used",
+      "edit": "Edit",
+      "editPath": "Edit path",
+      "emptyKey": "Enter a key",
+      "expand": "Expand",
+      "expandAll": "Expand all",
+      "filter": "Filter",
+      "generatePassword": "Generate password",
+      "help": "Help",
+      "hiddenTabs": "Show hidden tabs",
+      "hideNotifications": "Hide notifications",
+      "hidePassword": "Hide password",
+      "hours": "Hours",
+      "hue": "Hue",
+      "increase": "Increase",
+      "invalidKey": "This key is not allowed",
+      "key": "Key",
+      "light": "Light",
+      "loadFailed": "Could not load the data",
+      "loadFailedText": "The request failed. Check the connection and try again.",
+      "loadMore": "Load more",
+      "loading": "Loading",
+      "markAllRead": "Mark all as read",
+      "menu": "Menu",
+      "minimumLevel": "Minimum level",
+      "minutes": "Minutes",
+      "more": "More",
+      "moveAllToAvailable": "Move all to available",
+      "moveAllToChosen": "Move all to chosen",
+      "moveToAvailable": "Move selected to available",
+      "moveToChosen": "Move selected to chosen",
+      "next": "Next",
+      "nextMonth": "Next month",
+      "nextPage": "Next page",
+      "noNotifications": "No notifications",
+      "nothingFound": "Nothing found",
+      "nothingMatches": "No records match the current search.",
+      "of": "of",
+      "ok": "Ok",
+      "openCalendar": "Open calendar",
+      "openNotificationCenter": "Open notification center",
+      "page": "Page",
+      "pagination": "Pagination",
+      "passwordFair": "Fair",
+      "passwordGood": "Good",
+      "passwordStrength": "Password strength",
+      "passwordStrong": "Strong",
+      "passwordWeak": "Weak",
+      "path": "Path",
+      "pause": "Pause",
+      "perPage": "Per page",
+      "pin": "Pin",
+      "previousMonth": "Previous month",
+      "previousPage": "Previous page",
+      "refresh": "Refresh",
+      "remove": "Remove",
+      "removeFile": "Remove file",
+      "removeFromFavourites": "Remove from favourites",
+      "required": "Required",
+      "reset": "Reset",
+      "resetFilters": "Reset filters",
+      "resizeColumn": "Resize column",
+      "resume": "Resume",
+      "retry": "Retry",
+      "save": "Save",
+      "search": "Search",
+      "selectAll": "Select all",
+      "selectRow": "Select row",
+      "selected": "Selected",
+      "showColumn": "Show column",
+      "showLess": "Show less",
+      "showMore": "Show more",
+      "showNotifications": "Show notifications",
+      "showPassword": "Show password",
+      "skip": "Skip",
+      "sort": "Sort",
+      "system": "System",
+      "time": "Time",
+      "today": "Today",
+      "total": "Total",
+      "unlimited": "Unlimited",
+      "unpin": "Unpin",
+      "up": "Up",
+      "value": "Value",
+      "yesterday": "Yesterday"
+    },
+    "product": {
+      "demo": {
+        "brand": "Keel Demo"
+      },
+      "dns": {
+        "brand": "KeelDNS"
+      },
+      "kube": {
+        "brand": "KeelKube"
+      },
+      "panel": {
+        "brand": "KeelPanel"
+      }
+    },
+    "settings": {
+      "action": {
+        "set": "Change"
+      },
+      "brand": {
+        "action": {
+          "create": "New white-label",
+          "delete": "Delete",
+          "logo": "Logo",
+          "set": "Edit"
+        },
+        "chroma": "Chroma (0 to 0.4)",
+        "chroma.empty": "From the product",
+        "column": {
+          "chroma": "Chroma",
+          "host": "Host name",
+          "hue": "Hue",
+          "logo": "Logo",
+          "name": "Name",
+          "updatedAt": "Updated"
+        },
+        "empty": "No host name carries its own white-label; the installation shows the brand of its product",
+        "host": "Host name",
+        "hue": "Hue (0 to 359)",
+        "hue.empty": "From the product",
+        "list": {
+          "title": "White-label by host name"
+        },
+        "logo": "Logo (SVG)",
+        "logo.title": "Logo of a host name",
+        "name": "Name",
+        "page": {
+          "main": "White-label"
+        },
+        "set": {
+          "title": "White-label of a host name"
+        }
+      },
+      "column": {
+        "key": "Key",
+        "level": "Level",
+        "module": "Module",
+        "scope": "Set for",
+        "value": "Value"
+      },
+      "empty": "No settings are defined",
+      "error": {
+        "brand_svg": "The logo must be an SVG document without a script element: {reason}",
+        "level": "The setting {key} is at level {level}, above your level {caller}",
+        "not_started": "The settings module has not started",
+        "pref_columns": "The columns preference is an object whose members list column keys, at most 64 keys of 64 characters each, within 4 KiB",
+        "pref_columns_many": "At most {max} columns preferences are kept per user",
+        "pref_dashboard": "The dashboard layout is an object with an order and a hidden list, each of at most 64 function names",
+        "pref_key": "The preference {key} is not one of lang, tz, theme, dashboard.layout or columns.<function>",
+        "pref_lang": "The language {lang} is not served by this installation",
+        "pref_owner": "The owner has no preferences; it acts over the socket",
+        "pref_text": "The value must be a short text",
+        "pref_tz": "The time zone {tz} is not known",
+        "schema": "The schema of the setting {key} does not compile"
+      },
+      "key": "Key",
+      "level": {
+        "admin": "Administrator",
+        "reseller": "Reseller",
+        "user": "User"
+      },
+      "list": {
+        "title": "Settings"
+      },
+      "menu": {
+        "brand": "Brand by host",
+        "general": "General"
+      },
+      "pref": {
+        "key": "Preference",
+        "set": {
+          "title": "Preference"
+        },
+        "value": "Value"
+      },
+      "set": {
+        "title": "Setting"
+      },
+      "value": "Value"
+    },
+    "stats": {
+      "error": {
+        "days": "The retention {key} holds {value}, which is not a number of days",
+        "duplicate": "The statistic {key} is contributed more than once",
+        "instant": "The instant {at} cannot be divided into periods",
+        "interval": "The statistic {key} is collected every {seconds} seconds; the interval must be a whole number of minutes",
+        "key": "No statistic {key} is available to you",
+        "not_started": "The stats module has not started yet",
+        "points": "The period holds more than {max} points; choose a coarser resolution or a shorter period",
+        "range": "The period must end after it starts",
+        "subject": "The statistic {key} has no subject {subject} available to you"
+      }
+    },
+    "svc": {
+      "error": {
+        "answer": "The function {function} answered without {member}",
+        "closed": "The service {externalId} of the kind {kind} is closed",
+        "exists": "The service {externalId} of the kind {kind} is already open",
+        "kind": "The service kind {kind} cannot be offered: {reason}",
+        "no_principal": "The account {accountId} of the service holds no user to sign in as",
+        "not_found": "There is no service {externalId} of the kind {kind}",
+        "period": "The period must end after it starts",
+        "stored": "The stored service {id} cannot be read ({member})"
+      }
+    },
+    "task": {
+      "action": {
+        "cancel": "Cancel",
+        "open": "Open"
+      },
+      "column": {
+        "accountId": "Account",
+        "createdAt": "Started",
+        "finishedAt": "Finished",
+        "function": "Task",
+        "progress": "Progress",
+        "state": "State"
+      },
+      "empty": "No tasks have run yet",
+      "error": {
+        "cancelled": "The task was cancelled",
+        "finished": "The task has already ended as {state}",
+        "interrupted": "The task was interrupted by a restart",
+        "log": "The task log at {path} could not be written",
+        "no_file": "The task {id} left no file to download",
+        "not_found": "The task does not exist",
+        "not_local": "The task runs on another node and cannot be cancelled from here",
+        "not_running": "The task worker has not started",
+        "principal": "The stored user of task {id} cannot be read",
+        "state": "The stored state {state} of task {id} is unknown"
+      },
+      "id": "Task",
+      "list": {
+        "title": "Tasks"
+      },
+      "menu": {
+        "queue": "Queue"
+      },
+      "state": {
+        "cancelled": "Cancelled",
+        "done": "Done",
+        "failed": "Failed",
+        "interrupted": "Interrupted",
+        "queued": "Queued",
+        "running": "Running"
       }
     },
     "update": {
@@ -4227,95 +4404,6 @@
           "title": "Webhook subscription"
         },
         "url": "URL"
-      }
-    },
-    "peer": {
-      "action": {
-        "create": "Pair with an installation",
-        "delete": "Unpair",
-        "pair_code": "Pairing code",
-        "rotate": "Rotate tokens"
-      },
-      "code": "Pairing code",
-      "column": {
-        "createdAt": "Paired",
-        "identity": "Identity source",
-        "keel": "Version",
-        "lastSeenAt": "Last seen",
-        "products": "Products",
-        "protocol": "Protocol",
-        "status": "Status",
-        "url": "Address"
-      },
-      "create": {
-        "title": "Pair with another installation"
-      },
-      "empty": "No other installation is paired with this one yet",
-      "error": {
-        "answer": "The installation at {url} gave an answer that cannot be read",
-        "code": "The pairing code is unknown, used or expired",
-        "customer": "No customer of the calling installation has the external id {externalId} under {origin}",
-        "entropy": "The system gave no randomness",
-        "event": "The delivery is not an event of the installation that signed it ({reason})",
-        "feed": "The event feed answers the peer token of a link alone",
-        "handshake": "{url} does not answer as an installation",
-        "header": "The on-behalf header must read origin=name:instance; external_id=id",
-        "instance_key": "The installation {instanceId} presents another instance key than the one pinned at pairing",
-        "level": "The level {level} lies outside the range from service to {ceiling}",
-        "mask": "{mask} is not a mask of names",
-        "no_url": "The installation {instanceId} gave no address, so its tokens are rotated from its side",
-        "not_started": "The peers module has not started",
-        "origin": "The origin {origin} does not name the calling installation",
-        "paired": "The installation {instanceId} is already paired with this one",
-        "principal": "The link {id} names no user that can be read",
-        "principal_linked": "{login} belongs to the link with {peer}; delete the link instead",
-        "proof": "The installation at {url} does not prove that it holds the instance key pinned for {instanceId}",
-        "protocol": "The other installation speaks protocol {protocol}, and this one supports {supported} and its neighbours",
-        "query": "The query parameter {name} is malformed",
-        "scope": "A pairing may not grant more than the token of the caller holds",
-        "self": "The address leads to this installation itself",
-        "signature": "The delivery carries no valid signature of a paired installation",
-        "stored": "The stored link {id} cannot be read",
-        "token": "The peer token is unknown, retired or malformed",
-        "unreachable": "The installation at {url} did not answer: {reason}",
-        "url": "{url} is not an http or https address without credentials, query or fragment"
-      },
-      "expiresAt": "Expires",
-      "identity": "Source of identity: apply its account and user changes to the customers it synced here",
-      "level": "Level ceiling",
-      "list": {
-        "title": "Peers"
-      },
-      "onBehalf": "May act on behalf of customers",
-      "pair_code": {
-        "title": "Issue a pairing code"
-      },
-      "problem": {
-        "instance_key": "The installation at {url} presents another instance key than the one pinned for {instanceId}",
-        "proof": "The installation at {url} does not prove that it holds the instance key pinned for {instanceId}",
-        "protocol": "The installation at {url} speaks protocol {protocol}, which this one no longer understands with {supported}"
-      },
-      "pull": "Pull its events from its feed (this installation is behind NAT)",
-      "scopes": "Functions it may call",
-      "status": {
-        "active": "Active"
-      },
-      "subscribe": "Events to receive",
-      "ttl": "Code lifetime, seconds",
-      "url": "Address"
-    },
-    "product": {
-      "demo": {
-        "brand": "Keel Demo"
-      },
-      "dns": {
-        "brand": "KeelDNS"
-      },
-      "kube": {
-        "brand": "KeelKube"
-      },
-      "panel": {
-        "brand": "KeelPanel"
       }
     }
   }

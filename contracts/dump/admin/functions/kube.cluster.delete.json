@@ -10,7 +10,7 @@
   },
   "key": "id",
   "params": {
-    "title": "ClusterDelete",
+    "title": "ClusterPicked",
     "type": "object",
     "properties": {
       "id": {
@@ -36,13 +36,29 @@
       "name": {
         "type": "string"
       },
+      "notices": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "notice": true
+        }
+      },
       "cleanupCommand": {
-        "type": "string"
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "notice": true
+        }
       }
     },
     "required": [
       "deleted",
       "name",
+      "notices",
       "cleanupCommand"
     ]
   }

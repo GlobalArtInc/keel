@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use keel::prelude::*;
-use keel::sdk::futures::future::try_join_all;
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_kube_client::ownership;
@@ -16,13 +15,14 @@ use crate::given::Place;
 
 const PROOF: Duration = Duration::from_secs(4);
 const LIMIT: Duration = Duration::from_secs(20);
-const VERSION_MAX: usize = 64;
+const SUFFIX_MAX: usize = 32;
 const CHANGE: [&str; 2] = ["patch", "update"];
 const LOOK: [&str; 2] = ["get", "list"];
 const RIGHT: &str = "kube.cluster.error.right";
 const METRICS: &str = "kube.cluster.error.metrics";
 const ANSWER: &str = "kube.cluster.error.answer";
 const UNAUTHORIZED: &str = "kube.cluster.error.unauthorized";
+const SLOW: &str = "kube.cluster.error.slow";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
@@ -189,12 +189,14 @@ fn is_version(text: &str) -> bool {
             !part.is_empty() && part.len() <= 4 && part.bytes().all(|byte| byte.is_ascii_digit())
         })
     };
-    text.len() <= VERSION_MAX
-        && whole(parts.next())
+    whole(parts.next())
         && whole(parts.next())
         && parts.next().is_none_or(|rest| {
-            rest.starts_with(|sign: char| sign.is_ascii_digit())
-                && rest
+            let end = rest.find(['-', '+']).unwrap_or(rest.len());
+            let (patch, suffix) = rest.split_at(end);
+            whole(Some(patch))
+                && suffix.len() <= SUFFIX_MAX
+                && suffix
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b".-+_".contains(&byte))
         })
@@ -217,7 +219,11 @@ pub(crate) async fn prove(
     };
     let version = tokio::time::timeout(PROOF, asked)
         .await
-        .unwrap_or_else(|_| Err(refusal(&Error::Timeout { sent: true }, key_field)))?;
+        .unwrap_or_else(|_| {
+            Err(KeelError::validation(SLOW)
+                .field("server")
+                .param("seconds", PROOF.as_secs()))
+        })?;
     Ok(Proof {
         place: print,
         version,
@@ -397,40 +403,40 @@ async fn metrics(client: &Client, until: Instant) -> CheckRow {
 
 async fn found(client: &Client, granted: &Granted, until: Instant) -> Found {
     let scope = granted.reading();
-    let kinds = WorkloadKind::ALL.map(|kind| client.workloads(kind, &scope));
-    let (nodes, workloads, applications) = tokio::join!(
-        within(until, client.nodes()),
-        within(until, try_join_all(kinds)),
-        within(until, client.applications(&scope)),
-    );
-    let workloads =
-        known("workloads", workloads).map(|kinds| kinds.into_iter().flatten().collect::<Vec<_>>());
-    let managers = match (&workloads, known("applications", applications)) {
-        (Some(workloads), Some(applications)) => {
-            let applications = applications.unwrap_or_default();
-            let mut managers: BTreeMap<&str, usize> = BTreeMap::new();
-            for owner in workloads
-                .iter()
-                .filter_map(|workload| ownership::of(workload, &applications))
-            {
-                *managers.entry(owner.tool.manager()).or_default() += 1;
-            }
-            Some(
-                managers
-                    .into_iter()
-                    .map(|(manager, workloads)| Managed {
-                        manager: manager.to_owned(),
-                        workloads,
-                    })
-                    .collect(),
-            )
+    let nodes = known("nodes", within(until, client.nodes()).await).map(|nodes| nodes.len());
+    let applications = within(until, client.applications(&scope)).await;
+    let applications = known("applications", applications).map(Option::unwrap_or_default);
+    let mut workloads = 0;
+    let mut managers: BTreeMap<&str, usize> = BTreeMap::new();
+    for kind in WorkloadKind::ALL {
+        let listed = within(until, client.workloads(kind, &scope)).await;
+        let Some(listed) = known("workloads", listed) else {
+            return Found {
+                nodes,
+                workloads: None,
+                managers: None,
+            };
+        };
+        workloads += listed.len();
+        for owner in listed
+            .iter()
+            .filter_map(|workload| ownership::of(workload, applications.as_deref()?))
+        {
+            *managers.entry(owner.tool.manager()).or_default() += 1;
         }
-        _ => None,
-    };
+    }
     Found {
-        nodes: known("nodes", nodes).map(|nodes| nodes.len()),
-        workloads: workloads.map(|workloads| workloads.len()),
-        managers,
+        nodes,
+        workloads: Some(workloads),
+        managers: applications.map(|_| {
+            managers
+                .into_iter()
+                .map(|(manager, workloads)| Managed {
+                    manager: manager.to_owned(),
+                    workloads,
+                })
+                .collect()
+        }),
     }
 }
 
@@ -465,6 +471,9 @@ mod tests {
         ] {
             assert!(!is_version(text), "{text}");
         }
-        assert!(!is_version(&format!("1.33.6-{}", "a".repeat(VERSION_MAX))));
+        for (length, taken) in [(SUFFIX_MAX, true), (SUFFIX_MAX + 1, false)] {
+            let text = format!("1.33.6-{}", "a".repeat(length - 1));
+            assert_eq!(is_version(&text), taken, "{text}");
+        }
     }
 }

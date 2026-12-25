@@ -726,7 +726,23 @@ with local archives only, so remote targets wait for a later milestone. The per-
 carries the module's two tables like every other table and none of the site archives, and its
 sources `hosting_database.dumps` and `hosting_mail.maildirs` read their configuration from
 `BackupDir` and reach the host agent through the attach hook, so `keel backup` carries them
-without starting any module. A site backup is taken by `hosting.backup.create` and by the cron job
+without starting any module.
+
+While `mariadb` is `inactive` and does not start with the server, or its component is turned off,
+`hosting_database.dumps` leaves the databases of this server out, logs a warning and writes
+`databases.json`, `{"reason":"turned_off","databases":[{"id","name"}]}`, into the directory of the
+source `hosting_database.undumped`, which is empty otherwise. The state of the service is asked of
+the agent, because `keel backup` does not load the state of the components. A MariaDB in the state
+`failed`, or one that does not answer for another reason, fails the backup even while its component is
+off. When MariaDB is turned off in the middle, the dumps already made stay in the archive and the list
+names the rest. The list is a source of its own because dumps have no
+restore hook, and `keel restore` goes on to say that they are left in the archive. The restore of the
+list marks the rows (`undumped`, a column the restore forgets first) and touches no database. When the
+component is turned on, and in the hourly job, the marked names are compared with the databases of the
+server: one that is there loses the mark, one that is not becomes `error` with
+`hosting.database.error.no_dump`. Nothing is created or dropped; Retry creates an empty database.
+
+A site backup is taken by `hosting.backup.create` and by the cron job
 `hosting.backup.scheduled` as read-mode tasks, a restore by the write-mode task
 `hosting.backup.restore`: a write-mode task commits or rolls back with its outcome, which would
 hide the pending row while the host packs, erase the error row of a failed run and leave the

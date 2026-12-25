@@ -50,6 +50,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             Ok(())
         })
         .function(connect::manifest())
+        .function(connect::get())
         .function(connect::check())
         .function(connect::create())
         .function(connect::access())

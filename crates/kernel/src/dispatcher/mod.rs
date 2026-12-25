@@ -224,7 +224,9 @@ impl Recorded {
             params = size::refused(params);
         }
         let result = match outcome {
-            Ok(executed) if def.kind() == Kind::Form && def.key().is_some() => {
+            Ok(executed)
+                if def.audits_result() || (def.kind() == Kind::Form && def.key().is_some()) =>
+            {
                 let mut result = executed.data.clone();
                 target.prepared.result.mask_once(&mut result);
                 Some(result)

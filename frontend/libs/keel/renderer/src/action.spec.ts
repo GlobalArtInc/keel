@@ -398,6 +398,71 @@ describe('the action runner', () => {
     expect(client.calls[1].params).toEqual(client.calls[0].params);
   });
 
+  const optional = {
+    ...preview,
+    banner: 'Records stop answering.',
+    banner_status: 'warning',
+    items: ['1', '2', '3', '4', '5', '6', '7'],
+    option: {
+      param: 'keep',
+      label: 'Only hide it',
+      hint: 'Records keep answering',
+      content: { items: ['Hidden'] },
+    },
+  };
+
+  async function suspending(): Promise<{
+    client: KeelMockClient;
+    run: Promise<unknown>;
+    open: HTMLElement;
+  }> {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'dns.zone.preview': ok(optional), 'dns.zone.suspend': ok({}) },
+    });
+    const run = (await runner(client)).run({
+      descriptor: LIST,
+      action: filled,
+      rows: [ZONES[0]],
+    });
+    await settle();
+    tick();
+    return { client, run, open: dialog() };
+  }
+
+  function shown(open: HTMLElement): (string | undefined)[] {
+    return [...open.querySelectorAll('.item')].map((item) => item.textContent?.trim());
+  }
+
+  it('a preview takes its banner tone, shows six items first and posts nothing extra unchecked', async () => {
+    const { client, run, open } = await suspending();
+    expect(open.querySelector('phx-banner')?.className).toContain('warning');
+    expect(shown(open)).toEqual(['1', '2', '3', '4', '5', '6']);
+    expect(open.querySelector('phx-checkbox')?.textContent).toContain('Records keep answering');
+
+    confirmButton().click();
+    await run;
+    expect(client.calls[1].params).toEqual(client.calls[0].params);
+  });
+
+  it('a ticked option shows its own content and adds its parameter to the call only', async () => {
+    const { client, run, open } = await suspending();
+    open.querySelector<HTMLInputElement>('phx-checkbox input')?.click();
+    tick();
+    expect(open.querySelector('phx-banner')).toBeNull();
+    expect(open.querySelector('.window > .text')?.textContent).toBe('');
+    expect(shown(open)).toEqual(['Hidden']);
+
+    confirmButton().click();
+    await run;
+    expect(client.calls[0].params).not.toHaveProperty('keep');
+    expect(client.calls[1].params).toEqual({
+      ...(client.calls[0].params as Record<string, unknown>),
+      keep: true,
+    });
+  });
+
   it('a preview that cannot be read shows the failure of the action and runs nothing', async () => {
     const client = new KeelMockClient({
       boot: BOOT,

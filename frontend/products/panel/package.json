@@ -1,6 +1,6 @@
 {
   "name": "@globalart/keel-panel",
-  "version": "0.8.0-rc.2",
+  "version": "0.8.0-rc.4",
   "private": true,
   "description": "The KeelPanel product package: the panel product id, its brand, its menu group icon and the file manager and configuration editor views for the shell",
   "repository": {
@@ -14,7 +14,7 @@
     "@angular/core": "^19.1.0",
     "@angular/forms": "^19.1.0",
     "@globalart/keel": "workspace:^",
-    "@globalart/phoenix-ui": "0.6.3",
+    "@globalart/phoenix-ui": "0.6.4",
     "rxjs": "^7.8.0"
   },
   "dependencies": {

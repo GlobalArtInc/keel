@@ -66,6 +66,33 @@
           "state": {
             "type": "string"
           },
+          "component": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "componentOff": {
+            "type": "boolean"
+          },
+          "stoppedByComponent": {
+            "type": "boolean"
+          },
+          "componentIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "turnsOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "installed": {
             "type": "boolean"
           },
@@ -88,6 +115,8 @@
         "required": [
           "name",
           "state",
+          "componentOff",
+          "stoppedByComponent",
           "installed"
         ]
       }
@@ -126,6 +155,21 @@
         }
       },
       {
+        "key": "component",
+        "type": "text",
+        "links": [
+          {
+            "when": {
+              "eq": [
+                "stoppedByComponent",
+                true
+              ]
+            },
+            "screen": "keel.component.list"
+          }
+        ]
+      },
+      {
         "key": "installed",
         "type": "boolean"
       },
@@ -148,6 +192,12 @@
         "icon": "play",
         "params": {
           "name": "$id"
+        },
+        "hidden_if": {
+          "eq": [
+            "componentOff",
+            true
+          ]
         }
       },
       {
@@ -161,6 +211,12 @@
         "confirm": {
           "destructive": true,
           "items": "name"
+        },
+        "hidden_if": {
+          "eq": [
+            "componentOff",
+            true
+          ]
         }
       },
       {
@@ -171,7 +227,13 @@
         "params": {
           "name": "$id"
         },
-        "confirm": true
+        "confirm": true,
+        "hidden_if": {
+          "eq": [
+            "componentOff",
+            true
+          ]
+        }
       },
       {
         "id": "reload",
@@ -180,6 +242,29 @@
         "icon": "refresh-cw",
         "params": {
           "name": "$id"
+        },
+        "hidden_if": {
+          "eq": [
+            "componentOff",
+            true
+          ]
+        }
+      },
+      {
+        "id": "turnOn",
+        "role": "button",
+        "function": "keel.component.on",
+        "params": {
+          "ids": "$componentIds"
+        },
+        "confirm": {
+          "items": "turnsOn"
+        },
+        "hidden_if": {
+          "eq": [
+            "componentOff",
+            false
+          ]
         }
       },
       {
@@ -191,13 +276,15 @@
       "start",
       "stop",
       "restart",
-      "reload"
+      "reload",
+      "turnOn"
     ],
     "empty": {
       "title": "hosting.service.empty"
     },
     "invalidate_on": [
-      "hosting.service.*"
+      "hosting.service.*",
+      "keel.component.*"
     ]
   }
 }
