@@ -90,6 +90,42 @@ fn read_until(terminal: &mut Terminal, expected: &str) -> String {
     String::from_utf8_lossy(&seen).into_owned()
 }
 
+fn a_long_line_carries_one_time(engine: &Engine, name: &str, tty: bool) {
+    let command = json!([
+        "sh",
+        "-c",
+        "head -c 40000 /dev/zero | tr '\\0' a; echo; echo next"
+    ]);
+    let body = match engine.kind() {
+        Kind::Docker => json!({ "Image": IMAGE, "Cmd": command, "Tty": tty }),
+        Kind::Podman => json!({ "image": IMAGE, "command": command, "terminal": tty }),
+    };
+    let containers = engine.containers(ORDINARY);
+    let id = containers.create(name, &body).expect("created").id;
+    containers.start(&id).expect("started");
+    containers.wait(&id).expect("ended");
+    let query = LogQuery {
+        timestamps: true,
+        ..LogQuery::default()
+    };
+    let mut logs = containers.logs(&id, &query).expect("the log");
+    let mut lines = Vec::new();
+    while let Some(line) = logs.next_line().expect("a line") {
+        lines.push(line);
+    }
+    containers.remove(&id, true).expect("removed");
+    let next = lines.pop().expect("the last line");
+    assert!(next.text.starts_with("20") && next.text.ends_with(" next") && !next.continued);
+    let whole: String = lines.iter().map(|line| line.text.as_str()).collect();
+    let (time, text) = whole.split_once(' ').expect("the time");
+    assert!(time.starts_with("20"));
+    assert_eq!(
+        (text.len(), text.trim_matches('a')),
+        (40000, ""),
+        "tty: {tty}"
+    );
+}
+
 #[test]
 #[ignore = "needs KEEL_TEST_ENGINE_SOCKET"]
 fn a_container_lives_its_whole_life() {
@@ -162,6 +198,10 @@ fn a_container_lives_its_whole_life() {
             .iter()
             .any(|n| n.id == network.id)
     );
+
+    for tty in [false, true] {
+        a_long_line_carries_one_time(&engine, &name, tty);
+    }
 
     let since = SystemTime::now();
     let containers = engine.containers(ORDINARY);

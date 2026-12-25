@@ -1,0 +1,41 @@
+services:
+  wordpress:
+    image: wordpress:6.8-apache
+    restart: always
+    ports:
+      - "8080:80"
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD}
+      WORDPRESS_DB_NAME: wordpress
+    volumes:
+      - ./html:/var/www/html
+    depends_on:
+      db:
+        condition: service_healthy
+  proxy:
+    image: nginx:1.29
+    volumes:
+      - ./html:/usr/share/nginx/html:ro
+  db:
+    image: mariadb:11.8
+    restart: always
+    command: --transaction-isolation=READ-COMMITTED --max-connections=${CONNECTIONS:-200}
+    environment:
+      - MARIADB_DATABASE=wordpress
+      - MARIADB_USER=wordpress
+      - MARIADB_PASSWORD=${DB_PASSWORD}
+      - MARIADB_RANDOM_ROOT_PASSWORD=1
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 1m30s
+    volumes:
+      - type: volume
+        source: db
+        target: /var/lib/mysql
+volumes:
+  db: {}

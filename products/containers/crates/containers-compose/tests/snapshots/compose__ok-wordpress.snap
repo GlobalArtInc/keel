@@ -1,0 +1,354 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: stack
+---
+{
+  "name": "wiki",
+  "services": [
+    {
+      "name": "wordpress",
+      "container": "wiki-wordpress",
+      "line": 2,
+      "lines": {
+        "depends_on": 14,
+        "environment": 7,
+        "image": 3,
+        "ports": 5,
+        "restart": 4,
+        "volumes": 12
+      },
+      "image": {
+        "given": "wordpress:6.8-apache",
+        "registry": "docker.io",
+        "repository": "library/wordpress",
+        "tag": "6.8-apache",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "variables": [
+        {
+          "name": "WORDPRESS_DB_HOST",
+          "value": {
+            "value": "db",
+            "secret": false
+          },
+          "file": null,
+          "line": 8
+        },
+        {
+          "name": "WORDPRESS_DB_USER",
+          "value": {
+            "value": "wordpress",
+            "secret": false
+          },
+          "file": null,
+          "line": 9
+        },
+        {
+          "name": "WORDPRESS_DB_PASSWORD",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "file": null,
+          "line": 10
+        },
+        {
+          "name": "WORDPRESS_DB_NAME",
+          "value": {
+            "value": "wordpress",
+            "secret": false
+          },
+          "file": null,
+          "line": 11
+        }
+      ],
+      "env_files": [],
+      "ports": [
+        {
+          "address": null,
+          "published": 8080,
+          "target": 80,
+          "protocol": "tcp",
+          "line": 6
+        }
+      ],
+      "expose": [],
+      "mounts": [
+        {
+          "source": {
+            "folder": {
+              "name": "html"
+            }
+          },
+          "target": "/var/www/html",
+          "read_only": false,
+          "line": 13
+        }
+      ],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "default",
+          "name": "wiki_default",
+          "aliases": [
+            "wordpress"
+          ]
+        }
+      ],
+      "depends_on": [
+        {
+          "service": "db",
+          "condition": "service_healthy",
+          "line": 15
+        }
+      ],
+      "restart": "always",
+      "health": null,
+      "memory": null,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    },
+    {
+      "name": "proxy",
+      "container": "wiki-proxy",
+      "line": 17,
+      "lines": {
+        "image": 18,
+        "volumes": 19
+      },
+      "image": {
+        "given": "nginx:1.29",
+        "registry": "docker.io",
+        "repository": "library/nginx",
+        "tag": "1.29",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "variables": [],
+      "env_files": [],
+      "ports": [],
+      "expose": [],
+      "mounts": [
+        {
+          "source": {
+            "folder": {
+              "name": "html"
+            }
+          },
+          "target": "/usr/share/nginx/html",
+          "read_only": true,
+          "line": 20
+        }
+      ],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "default",
+          "name": "wiki_default",
+          "aliases": [
+            "proxy"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "restart": "no",
+      "health": null,
+      "memory": null,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    },
+    {
+      "name": "db",
+      "container": "wiki-db",
+      "line": 21,
+      "lines": {
+        "command": 24,
+        "environment": 25,
+        "healthcheck": 30,
+        "image": 22,
+        "restart": 23,
+        "volumes": 36
+      },
+      "image": {
+        "given": "mariadb:11.8",
+        "registry": "docker.io",
+        "repository": "library/mariadb",
+        "tag": "11.8",
+        "digest": null
+      },
+      "command": [
+        {
+          "value": "--transaction-isolation=READ-COMMITTED",
+          "secret": false
+        },
+        {
+          "value": "--max-connections=200",
+          "secret": false
+        }
+      ],
+      "entrypoint": null,
+      "variables": [
+        {
+          "name": "MARIADB_DATABASE",
+          "value": {
+            "value": "wordpress",
+            "secret": false
+          },
+          "file": null,
+          "line": 26
+        },
+        {
+          "name": "MARIADB_USER",
+          "value": {
+            "value": "wordpress",
+            "secret": false
+          },
+          "file": null,
+          "line": 27
+        },
+        {
+          "name": "MARIADB_PASSWORD",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "file": null,
+          "line": 28
+        },
+        {
+          "name": "MARIADB_RANDOM_ROOT_PASSWORD",
+          "value": {
+            "value": "1",
+            "secret": false
+          },
+          "file": null,
+          "line": 29
+        }
+      ],
+      "env_files": [],
+      "ports": [],
+      "expose": [],
+      "mounts": [
+        {
+          "source": {
+            "volume": {
+              "key": "db",
+              "name": "wiki_db"
+            }
+          },
+          "target": "/var/lib/mysql",
+          "read_only": false,
+          "line": 38
+        }
+      ],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "default",
+          "name": "wiki_default",
+          "aliases": [
+            "db"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "restart": "always",
+      "health": {
+        "test": [
+          {
+            "value": "CMD",
+            "secret": false
+          },
+          {
+            "value": "healthcheck.sh",
+            "secret": false
+          },
+          {
+            "value": "--connect",
+            "secret": false
+          },
+          {
+            "value": "--innodb_initialized",
+            "secret": false
+          }
+        ],
+        "interval": 10,
+        "timeout": 5,
+        "start_period": 90,
+        "start_interval": null,
+        "retries": 5
+      },
+      "memory": null,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    }
+  ],
+  "order": [
+    "proxy",
+    "db",
+    "wordpress"
+  ],
+  "volumes": [
+    {
+      "key": "db",
+      "name": "wiki_db",
+      "external": false,
+      "line": 41
+    }
+  ],
+  "networks": [
+    {
+      "key": "default",
+      "name": "wiki_default",
+      "external": false,
+      "line": 1
+    }
+  ],
+  "contents": [],
+  "notes": []
+}

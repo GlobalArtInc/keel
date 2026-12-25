@@ -8,7 +8,7 @@ use crate::decode::{image_id, or_default, tidied, tidied_list, whole_seconds};
 use crate::engine::{Engine, Inspect, Kind};
 use crate::error::Error;
 use crate::http::{ANSWER_LIMIT, Request};
-use crate::logs::{self, LogQuery, Logs};
+use crate::logs::{self, LogQuery, Logs, Shape};
 use crate::path::{Path, printable};
 use crate::wire::Timeouts;
 
@@ -310,10 +310,21 @@ impl<'a> Containers<'a> {
     }
 
     pub fn logs(&self, id: &str, query: &LogQuery) -> Result<Logs, Error> {
-        let path = logs::path(self.of(id)?.fixed("logs"), query)?;
+        let podman = self.engine.kind() == Kind::Podman;
+        let path = if podman {
+            Path::libpod().fixed("containers").name(CONTAINER, id)?
+        } else {
+            self.of(id)?
+        };
+        let path = logs::path(path.fixed("logs"), query)?;
         let tty = self.inspect(id)?.typed.config.tty;
         let answer = self.engine.ask(&Request::get(path), self.within)?;
-        Ok(Logs::new(answer.body, tty, self.within.read))
+        let shape = Shape {
+            framed: podman || !tty,
+            tty,
+            stamped: query.timestamps,
+        };
+        Ok(Logs::new(answer.body, shape, self.within.read))
     }
 
     fn path(&self) -> Path {

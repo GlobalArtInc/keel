@@ -1,0 +1,36 @@
+name: shop
+services:
+  web:
+    image: nginx:1.29.4
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on: [api]
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+  api:
+    image: registry.example.com/shop/api:2.14.0
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 2
+    environment:
+      DB_HOST: db
+      PUBLIC_URL: ${PUBLIC_URL}
+      DB_PASSWORD: ${DB_PASSWORD}
+      PAYMENT_KEY: ${PAYMENT_KEY}
+    volumes:
+      - shop-uploads:/app/uploads
+  cache:
+    image: redis:8.4
+    restart: unless-stopped
+    mem_limit: 384m
+  db:
+    image: postgres:17.6
+    restart: unless-stopped
+    mem_limit: 2g
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - shop-db-data:/var/lib/postgresql/data
+volumes:
+  shop-uploads:
+  shop-db-data:
