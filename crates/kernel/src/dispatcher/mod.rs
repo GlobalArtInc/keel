@@ -37,6 +37,7 @@ use keel_types::{
 };
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use serde_json::{Map, Value};
+use tokio::sync::watch;
 
 use crate::clock::{Clock, SystemClock};
 use crate::registry::{Function, Registry};
@@ -83,6 +84,7 @@ struct Inner {
     settings: Option<Arc<dyn SettingsSource>>,
     clock: Arc<dyn Clock>,
     hook_timeout: Duration,
+    standing: watch::Sender<u64>,
 }
 
 struct Prepared {
@@ -366,6 +368,7 @@ impl Dispatcher {
                 settings,
                 clock,
                 hook_timeout: HOOK_TIMEOUT,
+                standing: watch::Sender::new(0),
             }),
         })
     }
@@ -404,6 +407,16 @@ impl Dispatcher {
 
     pub fn db(&self) -> &DatabaseConnection {
         &self.inner.db
+    }
+
+    pub(crate) fn standing_changed(&self) {
+        self.inner
+            .standing
+            .send_modify(|changes| *changes = changes.wrapping_add(1));
+    }
+
+    pub(crate) fn standing(&self) -> watch::Receiver<u64> {
+        self.inner.standing.subscribe()
     }
 
     pub async fn call(

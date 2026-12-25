@@ -646,6 +646,14 @@ An update runs in two halves separated by the privilege boundary:
 5. The new binary starts, runs its migrations before opening the port, marks tasks that were
    running as `interrupted` and restarts only those declared resumable.
 
+The service stops in the same order for an update, a restart and a shutdown. It begins to drain:
+`/readyz` answers `draining`, no byte stream is opened any more, and every open one, the terminals
+and the screens of machines, is closed with the code 1012, which tells the browser to connect
+again; the machines run on. Requests in flight and the streams have 5 seconds together, and only
+then the modules stop, the audit among them, and the database closes, so the end of every console
+is in the trail. A stream that has not closed by then is counted in a warning in the log
+([10-contracts.md](10-contracts.md), "Byte streams").
+
 There is one release train: the channel manifest carries one `version`, and an update moves every
 enabled product at once; rollback moves all of them back; the pre-update dump covers every loaded
 module's tables.

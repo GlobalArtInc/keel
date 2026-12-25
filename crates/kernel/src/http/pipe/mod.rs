@@ -1,6 +1,7 @@
 mod redeem;
 mod relay;
 mod tickets;
+mod warrant;
 
 use std::time::Duration;
 
@@ -28,10 +29,15 @@ pub const PIPE_PATH: &str = "/api/v1/pipe";
 const NO_STORE: &str = "no-store";
 const ERROR_UNAUTHENTICATED: &str = "keel.error.unauthenticated";
 const ERROR_DRAINING: &str = "keel.error.pipe_draining";
+const ERROR_TICKET: &str = "keel.error.pipe_ticket";
 const TICKET_LIFE: Duration = Duration::from_secs(30);
 const PER_PRINCIPAL: usize = 8;
 const TOTAL: usize = 128;
 const RESERVED: usize = 16;
+const RECHECK: Duration = Duration::from_secs(60);
+const PING: Duration = Duration::from_secs(30);
+const SILENCE: Duration = Duration::from_secs(90);
+const LIFETIME: Duration = Duration::from_secs(8 * 60 * 60);
 
 #[derive(Clone, Debug)]
 pub struct PipeOptions {
@@ -39,6 +45,10 @@ pub struct PipeOptions {
     pub per_principal: usize,
     pub total: usize,
     pub reserved: usize,
+    pub recheck: Duration,
+    pub ping: Duration,
+    pub silence: Duration,
+    pub lifetime: Duration,
 }
 
 impl Default for PipeOptions {
@@ -48,6 +58,10 @@ impl Default for PipeOptions {
             per_principal: PER_PRINCIPAL,
             total: TOTAL,
             reserved: RESERVED,
+            recheck: RECHECK,
+            ping: PING,
+            silence: SILENCE,
+            lifetime: LIFETIME,
         }
     }
 }
@@ -58,8 +72,12 @@ enum Reason {
     Refused,
     Done,
     Left,
+    Silent,
     Failed,
+    Draining,
     Misused,
+    Expired,
+    Limit,
 }
 
 impl Reason {
@@ -69,8 +87,12 @@ impl Reason {
             Reason::Refused => "refused",
             Reason::Done => "done",
             Reason::Left => "left",
+            Reason::Silent => "silent",
             Reason::Failed => "failed",
+            Reason::Draining => "draining",
             Reason::Misused => "misused",
+            Reason::Expired => "expired",
+            Reason::Limit => "limit",
         }
     }
 
@@ -79,7 +101,10 @@ impl Reason {
             Reason::Unclaimed | Reason::Refused | Reason::Left => None,
             Reason::Done => Some(1000),
             Reason::Misused => Some(1003),
-            Reason::Failed => Some(1011),
+            Reason::Silent | Reason::Failed => Some(1011),
+            Reason::Draining => Some(1012),
+            Reason::Expired => Some(4001),
+            Reason::Limit => Some(4002),
         }
     }
 }
@@ -168,8 +193,12 @@ mod tests {
             (Reason::Refused, "refused", None),
             (Reason::Done, "done", Some(1000)),
             (Reason::Left, "left", None),
+            (Reason::Silent, "silent", Some(1011)),
             (Reason::Failed, "failed", Some(1011)),
+            (Reason::Draining, "draining", Some(1012)),
             (Reason::Misused, "misused", Some(1003)),
+            (Reason::Expired, "expired", Some(4001)),
+            (Reason::Limit, "limit", Some(4002)),
         ];
         for (reason, word, code) in told {
             assert_eq!((reason.word(), reason.code()), (word, code));

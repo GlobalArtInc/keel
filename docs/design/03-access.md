@@ -659,7 +659,16 @@ suspension waits for a sign-in in flight or makes it wait. Its authenticator che
 every request, in the same statement that resolves the session or the API token, so live sessions
 and tokens of such an account stop at once; the SSE event stream and the function streams check
 their credential again at every keep-alive through the same authenticator and close, a stream whose
-credential now stands for another principal after a last `meta.invalidate`.
+credential now stands for another principal after a last `meta.invalidate`. A byte stream, the
+terminal or the screen of a machine, checks more and sooner: not the credential alone but the
+whole access, the grants, the module guards and the ownership of the object too, once a minute
+while it is open, and at once when an account is suspended or marked for deletion and when somebody
+signs in or out, so a suspended customer loses the machine in a moment. A suspension is checked as
+soon as it is written, not after the handlers of the modules, which may take their time, and once
+more when they have run. The streams that end are those opened with
+a credential that no longer stands, the delegated sessions of actors from the account's subtree
+among them; an administrator who opened a machine of the suspended account from their own session
+stays connected ([10-contracts.md](10-contracts.md), "Byte streams").
 `keel.account.suspend` also stores the moment of the suspension in `keel_account.suspended_at`, in
 the transaction that changes the state and after it locked the row, taking the later of the stored
 value and the clock; `resume` keeps it. A session counts only while it was created after the

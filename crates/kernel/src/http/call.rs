@@ -170,6 +170,9 @@ pub(super) async fn respond(
     principal: &Principal,
     reply: Reply,
 ) -> Response {
+    if reply.session.is_some() {
+        live.dispatcher.standing_changed();
+    }
     let response = reply::envelope(&reply.envelope);
     finish(state, live, principal, reply, response).await
 }

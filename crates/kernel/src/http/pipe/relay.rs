@@ -9,12 +9,15 @@ use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use keel_sdk::ByteStream;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
-use tokio::time::{sleep, timeout};
+use tokio::sync::watch;
+use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, timeout};
 use tokio_tungstenite::tungstenite;
 use tokio_tungstenite::tungstenite::error::ProtocolError;
 
-use super::Reason;
 use super::tickets::Journey;
+use super::warrant::Warrant;
+use super::{PipeOptions, Reason};
+use crate::http::events::draining;
 
 const CHUNK: usize = 32 * 1024;
 const PARTING: Duration = Duration::from_secs(2);
@@ -22,8 +25,8 @@ const PARTING: Duration = Duration::from_secs(2);
 type Outgoing = SplitSink<WebSocket, Message>;
 type Incoming = SplitStream<WebSocket>;
 
-struct End {
-    reason: Reason,
+pub(super) struct End {
+    pub(super) reason: Reason,
     cause: Option<BoxError>,
 }
 
@@ -35,7 +38,7 @@ impl End {
         }
     }
 
-    fn by(reason: Reason, cause: impl Into<BoxError>) -> Self {
+    pub(super) fn by(reason: Reason, cause: impl Into<BoxError>) -> Self {
         Self {
             reason,
             cause: Some(cause.into()),
@@ -43,17 +46,30 @@ impl End {
     }
 }
 
-pub(super) async fn run(socket: WebSocket, stream: ByteStream, journey: Journey) {
+pub(super) async fn run(
+    socket: WebSocket,
+    stream: ByteStream,
+    journey: Journey,
+    warrant: Warrant,
+    mut drained: watch::Receiver<bool>,
+    options: PipeOptions,
+) {
     let (mut outgoing, mut incoming) = socket.split();
     let (mut reader, mut writer) = tokio::io::split(stream);
-    let end = exchange(
+    let exchanged = exchange(
         &mut reader,
         &mut writer,
         &mut outgoing,
         &mut incoming,
         &journey,
-    )
-    .await;
+        &options,
+    );
+    let end = tokio::select! {
+        end = exchanged => end,
+        end = warrant.runs_out(journey.passage(), options.recheck) => end,
+        () = sleep(options.lifetime) => End::of(Reason::Limit),
+        () = draining(&mut drained) => End::of(Reason::Draining),
+    };
     journey.ends(end.reason);
     note(&journey, &end);
     let parting = part(&mut outgoing, &mut incoming, end.reason);
@@ -77,11 +93,12 @@ async fn exchange(
     outgoing: &mut Outgoing,
     incoming: &mut Incoming,
     journey: &Journey,
+    options: &PipeOptions,
 ) -> End {
-    let mut down = pin!(down(reader, outgoing, journey));
+    let mut down = pin!(down(reader, outgoing, journey, options.ping));
     let deaf = tokio::select! {
         end = &mut down => return end,
-        end = up(incoming, writer, journey) => match end {
+        end = up(incoming, writer, journey, options.silence) => match end {
             Ok(end) => return end,
             Err(error) => error,
         },
@@ -94,7 +111,7 @@ async fn exchange(
     );
     let last = tokio::select! {
         end = &mut down => Some(end),
-        end = ignore(incoming) => Some(end),
+        end = ignore(incoming, options.silence) => Some(end),
         () = sleep(PARTING) => None,
     };
     last.filter(|end| end.reason != Reason::Failed)
@@ -105,16 +122,21 @@ async fn down(
     reader: &mut ReadHalf<ByteStream>,
     outgoing: &mut Outgoing,
     journey: &Journey,
+    ping: Duration,
 ) -> End {
     let mut buffer = vec![0; CHUNK];
+    let mut beat = interval_at(Instant::now() + ping, ping);
+    beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
-        let read = match reader.read(&mut buffer).await {
-            Ok(0) => return End::of(Reason::Done),
-            Ok(read) => read,
-            Err(error) => return End::by(Reason::Failed, error),
+        let (message, read) = tokio::select! {
+            read = reader.read(&mut buffer) => match read {
+                Ok(0) => return End::of(Reason::Done),
+                Ok(read) => (Message::Binary(Bytes::copy_from_slice(&buffer[..read])), read),
+                Err(error) => return End::by(Reason::Failed, error),
+            },
+            _ = beat.tick() => (Message::Ping(Bytes::new()), 0),
         };
-        let bytes = Bytes::copy_from_slice(&buffer[..read]);
-        if let Err(error) = outgoing.send(Message::Binary(bytes)).await {
+        if let Err(error) = outgoing.send(message).await {
             return End::by(Reason::Left, error);
         }
         journey.sent(read);
@@ -125,9 +147,10 @@ async fn up(
     incoming: &mut Incoming,
     writer: &mut WriteHalf<ByteStream>,
     journey: &Journey,
+    silence: Duration,
 ) -> io::Result<End> {
     loop {
-        let bytes = match hear(incoming).await {
+        let bytes = match hear(incoming, silence).await {
             Ok(bytes) => bytes,
             Err(end) => return Ok(end),
         };
@@ -137,17 +160,20 @@ async fn up(
     }
 }
 
-async fn ignore(incoming: &mut Incoming) -> End {
+async fn ignore(incoming: &mut Incoming, silence: Duration) -> End {
     loop {
-        if let Err(end) = hear(incoming).await {
+        if let Err(end) = hear(incoming, silence).await {
             return end;
         }
     }
 }
 
-async fn hear(incoming: &mut Incoming) -> Result<Bytes, End> {
+async fn hear(incoming: &mut Incoming, silence: Duration) -> Result<Bytes, End> {
     loop {
-        return match incoming.next().await {
+        let Ok(message) = timeout(silence, incoming.next()).await else {
+            return Err(End::of(Reason::Silent));
+        };
+        return match message {
             Some(Ok(Message::Binary(bytes))) => Ok(bytes),
             Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
             Some(Ok(Message::Text(_))) => Err(End::of(Reason::Misused)),

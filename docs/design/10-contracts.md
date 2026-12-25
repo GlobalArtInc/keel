@@ -465,16 +465,17 @@ answered by the call.
 | `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping | is gone |
 | `keel.error.cross_site` | `forbidden`, 403 | the session cookie comes without the `Origin` of this installation | still works |
 | `keel.error.pipe_ticket` | `forbidden`, 403 | the protocols are not `keel.pipe.1` and one ticket, or the ticket is unknown, spent, out of time or another's | is spent if it was another's |
-| the refusal of the function | as the call | the caller may no longer open this object | is spent |
+| the refusal of the function | as the call | the caller may no longer open this object, or its session ended while the handshake was let in | is spent |
 
 - A ticket opens one connection: of two that present it at once, one gets the stream.
 - It belongs to the caller that got it: the same cookie or token, the same `X-Keel-On-Behalf-Of`,
   principal and level. Presented by anyone else it is spent, the stream is closed as `refused`, and
   the answer is that of a ticket that never was, so it tells nobody whether a ticket exists.
-- The access is checked again as at the opening, up to the parameters, for the caller and the
-  address of the handshake, within 10 seconds. A right that is gone closes the stream as `refused`,
-  one that could not be read as `failed`; so does a handshake the client breaks off or leaves
-  unfinished for another 30 seconds.
+- The access is checked again as at the opening, the credential first and then up to the
+  parameters, for the caller and the address of the handshake, within 10 seconds. A right that is
+  gone closes the stream as `refused`, one that could not be read as `failed`; so does a handshake
+  the client breaks off or leaves unfinished for another 30 seconds. A process that stops in the
+  meantime waits for neither and closes the stream as `draining`.
 - A frame of bytes is binary and holds at most 64 KiB, a message in several fragments no more than
   one frame. A text frame, a longer message or a frame that breaks the protocol of WebSocket ends
   the stream as `misused`, and nothing of it reaches the module. Frames keep no boundaries: bytes
@@ -486,6 +487,49 @@ answered by the call.
   by then ends as `failed`.
 - When the stream ends the server sends a close frame with the code and the reason of the table
   below and waits up to 2 seconds for the answer of the client.
+
+An open stream outlives neither the rights it was opened with nor the server:
+
+- The whole of the access is checked again while the bytes go on, 60 seconds after the last check
+  that succeeded, the one of the handshake being the first: the cookie or the token still stands for
+  the same principal at the same level, and that principal may still open this object, by its grants
+  of the moment, the scope of its token, the features, the module guards and the ownership. A
+  refusal, whatever its code, closes the stream as `expired`. External hooks of plugins are asked at
+  the opening alone.
+- A check that read no answer, because the database failed or 10 seconds passed, is logged as a
+  warning, leaves the stream open and is repeated after 15 seconds. A stream whose last successful
+  check is 5 minutes old is closed as `failed`, so a short fault of the database tears no console
+  and nobody works unchecked for longer than that.
+- Some changes make every open stream check at once, at most once a second for each: an account is
+  suspended, as soon as that is written and once more when the handlers of the modules have run; an
+  account is resumed, after its handlers; an account is marked for deletion; and a call over HTTP
+  opened or closed a session, that is a sign-in, which revokes the session it replaces, or a
+  sign-out. So the streams of the suspended account and of the closed session end in a moment. A
+  permission taken away, an object given to another account, a revoked token or a session closed
+  from elsewhere is noticed at the next check, within the minute.
+- A check uses the session as any request does and moves its idle deadline, so an open stream keeps
+  its session from ending for inactivity for as long as the stream itself lasts; the absolute
+  lifetime of the session holds all the same.
+- The server sends a ping every 30 seconds, also while the machine is quiet, and any browser
+  answers it without the page. A client that sends neither a frame nor an answer for 90 seconds is
+  gone, `silent`. A ping queues behind the output already sent, so a client too slow to take that
+  output within the time may be closed as `silent` under a machine that never stops writing, though
+  it is still there. The time is counted only while the server waits for the client, so a machine
+  that does not read its input costs nobody the screen. A connection that breaks meanwhile is found
+  by a ping that cannot be sent and ends as `left`: within a ping or two when the system of the
+  client answers that it is closed, and when the network is simply gone, once the operating system
+  gives up repeating what it sent, about a quarter of an hour on Linux.
+- A stream is closed as `limit` after 8 hours, whatever goes on in it.
+- A process that stops closes every stream as `draining`, and those that wait for their ticket as
+  `unclaimed`, and waits up to 5 seconds for the clients to be told and for the ends to be
+  audited ([09-operations.md](09-operations.md)).
+- To connect again is to call the function again: it answers a new ticket and checks the access
+  anew, and the machine has been running all the while. The page does it by itself where the table
+  says so and never after `expired`, `limit` or `misused`.
+
+The kernel does not know input from the frames a screen client sends by itself, so it closes no
+stream for a lack of input. A product that closes an idle console does it on its screen; the close
+is audited as `left`.
 
 The opening is audited as the call it is. The end of every stream that was opened is a second event,
 `keel.pipe.close` of the module `keel`, with the request id, the subject, the principal and the

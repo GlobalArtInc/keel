@@ -160,6 +160,21 @@ impl Pipes {
         Some(parked)
     }
 
+    pub(in crate::http) fn stopping(&self) {
+        self.readiness.draining();
+    }
+
+    pub(in crate::http) async fn emptied(&self, deadline: tokio::time::Instant) {
+        let mut open = self.open.subscribe();
+        let empty = tokio::time::timeout_at(deadline, open.wait_for(|open| *open == 0));
+        if empty.await.is_err() {
+            tracing::warn!(
+                open = *self.open.borrow(),
+                "the server stops before its byte streams have closed"
+            );
+        }
+    }
+
     fn take(&self, key: &TicketKey) -> Option<Parked> {
         self.state().parked.remove(key)
     }

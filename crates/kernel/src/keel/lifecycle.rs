@@ -40,6 +40,9 @@ pub(super) async fn after_change(
     change: AccountChange,
     state: AccountState,
 ) -> Result<()> {
+    if change == AccountChange::Suspend {
+        dispatcher.standing_changed();
+    }
     for lifecycle in contributed(&dispatcher, change) {
         let unit = Unit {
             module: lifecycle.module(),
@@ -68,6 +71,7 @@ pub(super) async fn after_change(
             }
         }
     }
+    dispatcher.standing_changed();
     Ok(())
 }
 

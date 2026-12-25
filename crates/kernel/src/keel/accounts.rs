@@ -629,6 +629,11 @@ async fn mark_deleting(call: &Call<Pick>) -> Result<Deletion> {
     }
     if current.state != state_name(AccountState::Deleting) {
         set_state(call, tx, &current, AccountState::Deleting).await?;
+        let dispatcher = lifecycle::dispatcher(call, DELETE)?;
+        call.after_commit(async move |_| {
+            dispatcher.standing_changed();
+            Ok(())
+        });
     }
     Ok(Deletion::Queued(call.spawn_self_as_task().await?))
 }

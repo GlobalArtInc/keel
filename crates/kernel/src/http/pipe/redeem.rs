@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::extract::State;
 use axum::extract::ws::WebSocketUpgrade;
@@ -9,23 +8,23 @@ use axum::http::{HeaderMap, HeaderValue};
 use axum::response::Response;
 use keel_sdk::KeelError;
 use keel_sdk::system::Credential;
-use keel_types::{ErrorCode, Level};
-use tokio::sync::oneshot;
+use keel_types::Level;
+use tokio::sync::{oneshot, watch};
+use tokio::time::timeout;
 
 use super::tickets::{Holder, Parked, is_ticket};
-use super::{ERROR_DRAINING, ERROR_UNAUTHENTICATED, Reason, relay};
+use super::warrant::{Lapse, Warrant};
+use super::{ERROR_DRAINING, ERROR_TICKET, ERROR_UNAUTHENTICATED, PipeOptions, Reason, relay};
 use crate::http::auth::{self, Caller};
+use crate::http::events::draining;
 use crate::http::live::Live;
 use crate::http::{Shared, reply};
 
 const PROTOCOL: &str = "keel.pipe.1";
 const FRAME_LIMIT: usize = 64 * 1024;
 const WRITE_LIMIT: usize = 256 * 1024;
-const READMIT_LIMIT: Duration = Duration::from_secs(10);
 const ERROR_UPGRADE: &str = "keel.error.pipe_upgrade";
 const ERROR_CROSS_SITE: &str = "keel.error.cross_site";
-const ERROR_TICKET: &str = "keel.error.pipe_ticket";
-const ERROR_TIMEOUT: &str = "keel.error.timeout";
 
 pub(in crate::http) async fn serve(
     State(state): State<Arc<Shared>>,
@@ -35,7 +34,7 @@ pub(in crate::http) async fn serve(
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     let request_id = caller.request_id.clone();
-    match redeem(&state, &live, caller, &headers, upgrade).await {
+    match redeem(&state, live, caller, &headers, upgrade).await {
         Ok(response) => response,
         Err(error) => reply::error(error, &request_id),
     }
@@ -43,7 +42,7 @@ pub(in crate::http) async fn serve(
 
 async fn redeem(
     state: &Shared,
-    live: &Live,
+    live: Live,
     caller: Caller,
     headers: &HeaderMap,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
@@ -56,9 +55,10 @@ async fn redeem(
     } = caller;
     let upgrade =
         upgrade.map_err(|rejection| KeelError::validation(ERROR_UPGRADE).source(rejection))?;
+    let unauthenticated = || KeelError::unauthenticated(ERROR_UNAUTHENTICATED);
     let holder = Holder::of(headers, &principal)
         .filter(|_| principal.level != Level::Guest)
-        .ok_or_else(|| KeelError::unauthenticated(ERROR_UNAUTHENTICATED))?;
+        .ok_or_else(unauthenticated)?;
     if state.readiness.is_draining() {
         return Err(KeelError::unavailable(ERROR_DRAINING));
     }
@@ -75,6 +75,8 @@ async fn redeem(
         KeelError::forbidden(ERROR_TICKET)
     };
     let ticket = offered(upgrade.requested_protocols()).ok_or_else(|| refused("malformed"))?;
+    let mut warrant =
+        Warrant::of(state, live, headers, principal.clone(), client).ok_or_else(unauthenticated)?;
     let parked = state
         .pipes
         .claim(ticket)
@@ -84,33 +86,44 @@ async fn redeem(
         tokio::spawn(async move { parked.close() });
         return Err(refused("another holder"));
     }
-    let passage = parked.journey.passage();
-    let readmitted = live.dispatcher.readmit(passage, &principal, &client);
-    if let Err(error) = tokio::time::timeout(READMIT_LIMIT, readmitted)
-        .await
-        .unwrap_or_else(|_| Err(KeelError::unavailable(ERROR_TIMEOUT)))
-    {
-        if refuses(&error) {
-            parked.journey.ends(Reason::Refused);
-        } else {
-            tracing::warn!(
-                request_id,
-                principal = %principal.id,
-                function = passage.function(),
-                error = %error,
-                "the access to a byte stream could not be checked again"
-            );
+    let mut drained = state.readiness.drained();
+    let checked = tokio::select! {
+        biased;
+        () = draining(&mut drained) => {
+            Err((Reason::Draining, KeelError::unavailable(ERROR_DRAINING)))
         }
+        checked = warrant.prove(parked.journey.passage()) => checked.map_err(|lapse| match lapse {
+            Lapse::Lost(error) => (Reason::Refused, error),
+            Lapse::Unread(error) => (Reason::Failed, error),
+        }),
+    };
+    if let Err((reason, error)) = checked {
+        parked.journey.ends(reason);
         parked.close();
         return Err(error);
     }
-    Ok(accept(upgrade, parked, state.options.pipes.ticket_life))
+    let options = state.options.pipes.clone();
+    Ok(accept(upgrade, parked, warrant, drained, options))
 }
 
-fn accept(mut upgrade: WebSocketUpgrade, parked: Parked, patience: Duration) -> Response {
+fn accept(
+    mut upgrade: WebSocketUpgrade,
+    parked: Parked,
+    warrant: Warrant,
+    mut drained: watch::Receiver<bool>,
+    options: PipeOptions,
+) -> Response {
     let (arrive, arrived) = oneshot::channel();
     tokio::spawn(async move {
-        let Ok(Ok(socket)) = tokio::time::timeout(patience, arrived).await else {
+        let socket = tokio::select! {
+            biased;
+            arrived = timeout(options.ticket_life, arrived) => arrived.ok().and_then(Result::ok),
+            () = draining(&mut drained) => {
+                parked.journey.ends(Reason::Draining);
+                None
+            }
+        };
+        let Some(socket) = socket else {
             tracing::debug!(
                 request_id = parked.journey.passage().request_id(),
                 function = parked.journey.passage().function(),
@@ -122,7 +135,7 @@ fn accept(mut upgrade: WebSocketUpgrade, parked: Parked, patience: Duration) -> 
         let Parked {
             stream, journey, ..
         } = parked;
-        relay::run(socket, stream, journey).await;
+        relay::run(socket, stream, journey, warrant, drained, options).await;
     });
     upgrade.set_selected_protocol(HeaderValue::from_static(PROTOCOL));
     upgrade
@@ -154,13 +167,6 @@ fn offered<'a>(protocols: impl Iterator<Item = &'a HeaderValue>) -> Option<&'a s
         }
     }
     ticket.filter(|_| named)
-}
-
-fn refuses(error: &KeelError) -> bool {
-    !matches!(
-        error.code(),
-        ErrorCode::Unavailable | ErrorCode::Peer | ErrorCode::Internal
-    )
 }
 
 #[cfg(test)]
@@ -195,24 +201,6 @@ mod tests {
             &[PROTOCOL, &ticket, ""],
         ] {
             assert_eq!(ticket_of(offers), None, "{offers:?}");
-        }
-    }
-
-    #[test]
-    fn a_right_that_is_gone_refuses_a_ticket_and_one_that_could_not_be_read_fails_it() {
-        for gone in [
-            KeelError::not_found("keel.error.not_found"),
-            KeelError::forbidden("keel.error.permission"),
-            KeelError::license("keel.error.feature"),
-            KeelError::conflict("probe.error.busy"),
-        ] {
-            assert!(refuses(&gone), "{gone:?}");
-        }
-        for unread in [
-            KeelError::internal("keel.error.db"),
-            KeelError::unavailable("keel.error.timeout"),
-        ] {
-            assert!(!refuses(&unread), "{unread:?}");
         }
     }
 }

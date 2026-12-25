@@ -19,6 +19,8 @@ mod auth_keys;
 #[cfg(feature = "auth")]
 mod auth_passwords;
 #[cfg(feature = "auth")]
+mod auth_pipes;
+#[cfg(feature = "auth")]
 mod auth_policy;
 #[cfg(feature = "auth")]
 mod auth_retire;
