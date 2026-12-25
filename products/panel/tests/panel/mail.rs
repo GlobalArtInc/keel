@@ -6,6 +6,7 @@ use keel::types::ErrorCode;
 use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 
 use crate::bridge::with_dns;
+use crate::stops::{preview, switch};
 use crate::support::{Site, composed, data, eventually, rows};
 
 const DOMAIN_CREATE: &str = "hosting.mail.domain.create";
@@ -518,4 +519,64 @@ async fn a_reseller_adds_a_mail_domain_for_its_customer_inside_the_customers_zon
         .await,
         [a1.to_string()]
     );
+}
+
+#[tokio::test]
+async fn the_mail_server_stops_receiving_first_and_starts_with_what_was_written_meanwhile() {
+    let site = Site::new();
+    let harness = mail(&site, composed(&site)).boot().await;
+    let domain = domain_of_a1(&harness, "example.org").await;
+    state_is(&harness, "hosting_mail_domain", &domain, "active").await;
+    let id = mailbox(&harness, &domain, "box").await;
+    state_is(&harness, "hosting_mailbox", &id, "active").await;
+
+    let part = "hosting.mail";
+    let own = json!(
+        "The panel sends its own mail through this server: notifications and password links do not go out"
+    );
+    let items = async || preview(&harness, part).await["items"].clone();
+    let before = items().await;
+    assert_eq!(
+        before.as_array().expect("items")[..2],
+        [
+            "1 mailbox receives no mail and cannot be opened",
+            "Mail that sites send through sendmail waits in the queue; sites that send to port 25 get an error",
+        ]
+    );
+    assert_ne!(before[2], own);
+    let channel = json!({
+        "kind": "email",
+        "name": "Administrators",
+        "email": { "host": "127.0.0.1", "port": 25, "from": "panel@example.net", "to": "admin@example.net" },
+    });
+    data(
+        &harness
+            .call(Who::Admin, "notify.channel.set", channel)
+            .await,
+    );
+    assert_eq!(items().await[2], own);
+
+    assert_eq!(
+        switch(&harness, "off", part).await,
+        json!(["postfix", "dovecot"])
+    );
+    account(&harness, "suspend").await;
+    eventually("the suspended mailbox is written", async || {
+        passwd_file(&site).ends_with("nologin=y\n")
+    })
+    .await;
+    state_is(&harness, "hosting_mailbox", &id, "active").await;
+    switch(&harness, "on", part).await;
+    let mut calls = site.calls();
+    calls.retain(|call| call.contains(" --now "));
+    assert_eq!(
+        calls,
+        [
+            "systemctl disable --now postfix",
+            "systemctl disable --now dovecot",
+            "systemctl enable --now dovecot",
+            "systemctl enable --now postfix",
+        ]
+    );
+    harness.finish().await;
 }

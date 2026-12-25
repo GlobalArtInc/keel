@@ -10,6 +10,7 @@ pub(crate) fn definition() -> ComponentDef {
         .covers(["hosting_backup"])
         .needs(["hosting.site"])
         .facts(facts)
+        .pause("hosting.backup.component.keeps")
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {

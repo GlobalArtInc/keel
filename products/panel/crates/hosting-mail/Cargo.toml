@@ -14,3 +14,5 @@ argon2 = { workspace = true }
 keel = { workspace = true }
 keel-host = { workspace = true }
 keel-hosting-web = { workspace = true }
+keel-system = { workspace = true, features = ["notify"] }
+tracing = { workspace = true }
