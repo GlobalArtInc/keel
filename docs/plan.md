@@ -8117,6 +8117,10 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   the translation projects on every pull request, builds the musl release with its size check on a
   push to `dev` or `main`, and `release.yml` publishes an annotated `keel-v*` tag to the release
   channel.
+- A push to a task branch, `containers-*`, `kube-*`, `feat/*`, `fix/*` or `ci/*`, runs the
+  workflow `Task check` over what the branch changed; CI does not run on a pull request into the
+  accumulating branches `containers` and `kube`, whose whole set runs once, on the pull request of
+  such a branch into `dev`.
 - A gap in `ru` is a red build: `keel-dev i18n missing` runs in the job `binary` after
   `hack/descriptors.sh`, and the dictionaries are the per-language source between pulls.
 - English everywhere in the repository: code, documentation, tests, CI, commit messages.
