@@ -13,8 +13,8 @@ use keel::types::ErrorCode;
 use keel_kube_client::ownership::{self, Owner};
 use keel_kube_client::status::{self, Trouble};
 use keel_kube_client::{
-    Access as Question, Client, Container, ContainerState, Error, Event, Kind as WorkloadKind,
-    Name, Namespace, Pod, PodUsage, Revision, Scope, Source, Subject, Workload,
+    Client, Container, ContainerState, Error, Event, Kind as WorkloadKind, Name, Namespace, Pod,
+    PodUsage, Revision, Scope, Source, Subject, Workload,
 };
 
 use crate::access::{Granted, Refused, Rights};
@@ -32,8 +32,6 @@ const ERROR_VIEW_ONLY: &str = "kube.workload.error.view_only";
 const ERROR_TIMEOUT: &str = "kube.cluster.error.timeout";
 const ERROR_METRICS: &str = "kube.cluster.error.metrics";
 const SOURCE_PARTIAL: &str = "kube.workload.source.partial";
-const ARGO_GROUP: &str = "argoproj.io";
-const ARGO_APPLICATIONS: &str = "applications";
 const NAME_CAP: usize = 253;
 const TEXT_CAP: usize = 1000;
 const PODS_CAP: usize = 500;
@@ -682,25 +680,16 @@ pub(crate) async fn owned(
 ) -> Result<Option<Owner>, Doubt> {
     let marked = ownership::of(live, &[]);
     let applications = match within(until, client.applications(reading)).await {
-        Ok(applications) => applications,
+        Ok(Some(applications)) => applications,
+        Ok(None) => return Ok(marked),
         Err(_) if marked.is_some() => return Ok(marked),
+        Err(Error::Forbidden { .. }) => return Err(Doubt::Partial),
         Err(error) => return Err(Doubt::Unread(error)),
     };
-    let read = applications.is_some();
-    if let Some(owner) = ownership::of(live, &applications.unwrap_or_default()) {
-        return Ok(Some(owner));
-    }
-    if matches!(reading, Scope::Named(_)) {
-        return Err(Doubt::Partial);
-    }
-    if read {
-        return Ok(None);
-    }
-    let question = [Question::new("list", ARGO_GROUP, ARGO_APPLICATIONS)];
-    match within(until, client.can_i(&question)).await {
-        Ok(allowed) if allowed.first() == Some(&true) => Ok(None),
-        Ok(_) => Err(Doubt::Partial),
-        Err(error) => Err(Doubt::Unread(error)),
+    match (ownership::of(live, &applications), reading) {
+        (Some(owner), _) => Ok(Some(owner)),
+        (None, Scope::All) => Ok(None),
+        (None, Scope::Named(_)) => Err(Doubt::Partial),
     }
 }
 

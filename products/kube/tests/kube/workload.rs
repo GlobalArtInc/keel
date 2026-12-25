@@ -1,4 +1,5 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -15,10 +16,12 @@ const RESTART: &str = "kube.workload.restart";
 const DELETE_POD: &str = "kube.workload.pod.delete";
 const ROLLBACK: &str = "kube.workload.rollback";
 const CHECKOUT: &str = "00000000000000000000000011";
+const JOB: &str = "00000000000000000000000014";
 const PROXY: &str = "00000000000000000000000013";
 const DEPLOYMENT: &str = "/apis/apps/v1/namespaces/shop/deployments/checkout";
 const POD: &str = "/api/v1/namespaces/shop/pods/checkout-1";
 const HERE: &str = "[\"shop\", \"kube-system\"]";
+const PAUSE: Duration = Duration::from_millis(20);
 const SOON: Duration = Duration::from_secs(10);
 
 struct Shop {
@@ -43,15 +46,14 @@ impl Shop {
         };
         match (seen.method.as_str(), seen.path.as_str()) {
             ("GET", DEPLOYMENT) => Answer::Json(200, self.deployment()),
-            ("GET", "/api/v1/namespaces/shop/pods") => list(json!([pod()])),
+            ("GET", "/api/v1/namespaces/shop/pods") => {
+                list(json!([pod("checkout-1", "r3"), pod("stranger-1", "r9")]))
+            }
             ("GET", "/apis/apps/v1/namespaces/shop/replicasets") => {
                 list(json!([version(3, "3.8.1"), version(2, "3.8.0")]))
             }
             ("GET", "/api/v1/namespaces/shop/events") => {
                 Answer::Json(403, json!({ "message": "events are not for you" }))
-            }
-            ("POST", "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews") => {
-                Answer::Json(201, json!({ "status": { "allowed": true } }))
             }
             ("PATCH", path) if path.ends_with("/checkout/scale") => {
                 let asked = seen.body["spec"]["replicas"].as_u64().expect("a number");
@@ -101,6 +103,7 @@ fn template(version: &str) -> Value {
     json!({ "spec": { "containers": [{
         "name": "app",
         "image": format!("registry.example.com/shop/checkout:{version}"),
+        "env": [{ "name": "PASSWORD", "value": "words-of-the-owner" }],
         "resources": { "limits": { "memory": "256Mi" } },
     }] } })
 }
@@ -116,9 +119,10 @@ fn version(number: i64, tag: &str) -> Value {
     })
 }
 
-fn pod() -> Value {
+fn pod(name: &str, owner: &str) -> Value {
     json!({
-        "metadata": { "name": "checkout-1", "namespace": "shop", "uid": "p1" },
+        "metadata": { "name": name, "namespace": "shop", "uid": "p1",
+                      "ownerReferences": [{ "uid": owner, "controller": true }] },
         "spec": { "nodeName": "one\u{202e}" },
         "status": {
             "phase": "Running",
@@ -139,7 +143,7 @@ fn shop(flux: bool) -> Fake {
 fn changes(fake: &Fake) -> Vec<Seen> {
     fake.seen()
         .into_iter()
-        .filter(|seen| !matches!(seen.method.as_str(), "GET" | "POST"))
+        .filter(|seen| seen.method != "GET")
         .collect()
 }
 
@@ -181,6 +185,8 @@ async fn the_page_shows_what_answered_and_says_what_did_not() {
     assert_eq!(page["replicas"], json!(3));
     assert_eq!(page["troubles"][0]["key"], json!("out_of_memory"), "{page}");
     assert_eq!(page["troubles"][0]["container"], json!("app"));
+    assert_eq!(page["podsTotal"], json!(1), "{page}");
+    assert!(!page.to_string().contains("words-of-the-owner"), "{page}");
     assert_eq!(page["pods"][0]["node"], json!("one"));
     assert_eq!(page["pods"][0]["restarts"], json!(6));
     assert_eq!(page["events"], json!([]));
@@ -297,9 +303,6 @@ async fn a_source_that_may_not_be_read_is_said_and_stops_what_it_would_undo() {
         "/apis/argoproj.io/v1alpha1/applications" => {
             Answer::Json(403, json!({ "message": "not for you" }))
         }
-        "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews" => {
-            Answer::Json(201, json!({ "status": { "allowed": false } }))
-        }
         _ => shop.answer(seen),
     });
     let harness = working(&fake).await;
@@ -336,6 +339,18 @@ async fn a_read_only_key_does_none_of_the_actions_and_the_cluster_is_not_asked()
         let reply = harness.call_as_principal(&reader, function, params).await;
         let error = reply.error().expect("a refusal");
         assert_eq!(error.key, "keel.error.token_read_only", "{function}");
+        let told = audited(
+            function,
+            |event| matches!(&event.outcome, AuditOutcome::Failed { error } if error.key == "keel.error.token_read_only"),
+        );
+        assert_eq!(told.params["name"], json!("checkout"));
+        let asked = match function {
+            SCALE => told.params["to"] == json!(1),
+            ROLLBACK => told.params["to"] == json!(2),
+            DELETE_POD => told.params["pod"] == json!("checkout-1"),
+            _ => true,
+        };
+        assert!(asked, "{function}: {}", told.params);
     }
     assert!(fake.seen().is_empty(), "{:?}", fake.seen());
     harness.finish().await;
@@ -345,7 +360,19 @@ async fn a_read_only_key_does_none_of_the_actions_and_the_cluster_is_not_asked()
 async fn a_kind_without_a_number_of_pods_and_a_number_out_of_bounds_are_not_sent() {
     let fake = shop(false);
     let harness = working(&fake).await;
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_workload (id, cluster_id, namespace, kind, name, uid, ready, wanted, status,
+                                        image, system, seen_at)
+             VALUES ('{JOB}', '{PRODUCTION}', 'shop', 'Job', 'import', 'u4', 0, 1, 'progress', 'import:1',
+                     false, now())"
+        ),
+    )
+    .await;
     let key = refused(&harness, SCALE, json!({ "id": PROXY, "replicas": 2 })).await;
+    assert_eq!(key, "kube.workload.error.kind");
+    let key = refused(&harness, RESTART, json!({ "id": JOB })).await;
     assert_eq!(key, "kube.workload.error.kind");
     let key = refused(&harness, SCALE, json!({ "id": CHECKOUT, "replicas": 1001 })).await;
     assert_eq!(key, "keel.schema.maximum");
@@ -364,6 +391,61 @@ async fn a_lost_answer_is_told_and_the_request_is_not_sent_again() {
     let key = refused(&harness, SCALE, json!({ "id": CHECKOUT, "replicas": 5 })).await;
     assert_eq!(key, "kube.workload.error.lost");
     assert_eq!(changes(&fake).len(), 1);
+    let told = audited(
+        SCALE,
+        |event| matches!(&event.outcome, AuditOutcome::Failed { error } if error.key == "kube.workload.error.lost"),
+    );
+    assert_eq!(
+        (&told.params["from"], &told.params["to"]),
+        (&json!(3), &json!(5))
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_second_action_on_a_workload_waits_for_no_one_and_is_refused_until_the_first_ends() {
+    let shop = Shop::new(false);
+    let gate = Arc::new(AtomicBool::new(false));
+    let opened = Arc::clone(&gate);
+    let fake = Fake::start(move |seen| {
+        while seen.method == "PATCH" && !opened.load(Ordering::SeqCst) {
+            thread::sleep(PAUSE);
+        }
+        shop.answer(seen)
+    });
+    let harness = working(&fake).await;
+    let asked = json!({ "id": CHECKOUT });
+    let (first, second) = tokio::join!(harness.call(Who::Admin, RESTART, asked.clone()), async {
+        while changes(&fake).is_empty() {
+            tokio::time::sleep(PAUSE).await;
+        }
+        let key = refused(&harness, RESTART, asked.clone()).await;
+        gate.store(true, Ordering::SeqCst);
+        key
+    });
+    assert_eq!(second, "kube.workload.error.busy");
+    data(&first);
+    data(&harness.call(Who::Admin, RESTART, asked).await);
+    let marks: Vec<Value> = changes(&fake)
+        .iter()
+        .map(|seen| seen.body["spec"]["template"]["metadata"]["annotations"].clone())
+        .collect();
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    assert_ne!(marks[0], marks[1], "each restart changes the workload");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_pod_that_is_gone_when_it_is_deleted_is_named_and_not_the_workload() {
+    let shop = Shop::new(false);
+    let fake = Fake::start(move |seen| match seen.method.as_str() {
+        "DELETE" => Answer::Json(404, json!({ "message": "not found" })),
+        _ => shop.answer(seen),
+    });
+    let harness = working(&fake).await;
+    let asked = json!({ "id": CHECKOUT, "pod": "checkout-1", "uid": "p1" });
+    let key = refused(&harness, DELETE_POD, asked).await;
+    assert_eq!(key, "kube.workload.error.pod");
     harness.finish().await;
 }
 
@@ -416,22 +498,23 @@ async fn served(harness: &Harness) -> TestHttp {
         .await
 }
 
-fn log_of(pod: &str) -> String {
-    format!("/api/v1/x/kube/workload.log?id={CHECKOUT}&pod={pod}&container=app&tail=50")
+fn log_of(pod: &str, container: &str) -> String {
+    format!("/api/v1/x/kube/workload.log?id={CHECKOUT}&pod={pod}&container={container}&tail=50")
 }
 
 #[tokio::test]
-async fn the_log_of_a_pod_of_another_workload_is_not_asked_for() {
+async fn the_log_of_a_foreign_pod_and_of_a_foreign_container_is_not_asked_for() {
     let fake = shop(false);
     let harness = working(&fake).await;
     let http = served(&harness).await;
-    let answer = http.get(Who::Admin, &log_of("orders-1")).await;
-    assert_eq!(answer.status, 400, "{}", answer.body);
-    assert!(
-        answer.body.contains("kube.workload.error.pod"),
-        "{}",
-        answer.body
-    );
+    for (pod, container, key) in [
+        ("stranger-1", "app", "kube.workload.error.pod"),
+        ("checkout-1", "other", "kube.workload.error.container"),
+    ] {
+        let answer = http.get(Who::Admin, &log_of(pod, container)).await;
+        assert_eq!(answer.status, 422, "{}", answer.body);
+        assert!(answer.body.contains(key), "{}", answer.body);
+    }
     assert!(!fake.seen().iter().any(|seen| seen.path.ends_with("/log")));
     http.stop().await.expect("the server stops");
     harness.finish().await;
@@ -444,7 +527,7 @@ async fn an_open_log_ends_with_the_right_of_its_reader_and_with_the_access_of_th
     let http = served(&harness).await;
     let admin = [(PRINCIPAL_HEADER, Who::Admin.login())];
 
-    let mut log = http.stream(&log_of("checkout-1"), &admin).await;
+    let mut log = http.stream(&log_of("checkout-1", "app"), &admin).await;
     assert_eq!(log.status(), 200);
     let first = log.next_event().await.json();
     assert_eq!(first["text"], json!("ready\u{1b}[2J"));
@@ -472,10 +555,28 @@ async fn an_open_log_ends_with_the_right_of_its_reader_and_with_the_access_of_th
         &format!("UPDATE kube_cluster SET access = 'view' WHERE id = '{PRODUCTION}'"),
     )
     .await;
-    assert_eq!(log.next_event().await.json()["level"], json!("error"));
+    let end = log.next_event().await.json();
+    assert_eq!(end["level"], json!("error"));
+    assert_eq!(
+        end["text"],
+        json!("The access to the cluster changed, the log is closed")
+    );
     assert!(log.closes_within(SOON).await, "the access has changed");
 
-    let mut log = http.stream(&log_of("checkout-1"), &admin).await;
+    let mut log = http.stream(&log_of("checkout-1", "app"), &admin).await;
+    for _ in 0..3 {
+        log.next_event().await;
+    }
+    execute(&harness, "ALTER TABLE kube_cluster RENAME TO kube_away").await;
+    let end = log.next_event().await.json();
+    execute(&harness, "ALTER TABLE kube_away RENAME TO kube_cluster").await;
+    assert_eq!(
+        end["text"],
+        json!("The access to the cluster could not be checked again, the log is closed")
+    );
+    assert!(log.closes_within(SOON).await, "the access is not known");
+
+    let mut log = http.stream(&log_of("checkout-1", "app"), &admin).await;
     assert_eq!(log.status(), 200);
     log.next_event().await;
     execute(

@@ -1,0 +1,74 @@
+{
+  "keel": 1,
+  "name": "kube.workload.pod.delete",
+  "module": "kube",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.workload.operate"
+  },
+  "key": "id",
+  "params": {
+    "title": "WorkloadPodDelete",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "pod": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253
+      },
+      "uid": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "id",
+      "pod",
+      "uid"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "WorkloadDone",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "ready": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "wanted": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "seen": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "status",
+      "ready",
+      "wanted",
+      "seen"
+    ]
+  }
+}

@@ -9,7 +9,7 @@ use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, Texts};
 use keel::sdk::tokio;
 use keel::sdk::tokio::sync::mpsc;
 use keel::sdk::tokio::time::{Instant, MissedTickBehavior, interval_at};
-use keel_kube_client::{Client, LogQuery, Name};
+use keel_kube_client::{Client, Error, LogQuery, Name};
 
 use crate::api::Clusters;
 use crate::workload_page::{LIMIT, Place, fault, opened, within};
@@ -29,6 +29,8 @@ const ERROR_CONTAINER: &str = "kube.workload.error.container";
 const ERROR_UNREAD: &str = "kube.workload.error.unread";
 const NOTE_CUT: &str = "kube.workload.log.cut";
 const NOTE_CHANGED: &str = "kube.workload.log.changed";
+const NOTE_UNCHECKED: &str = "kube.workload.log.unchecked";
+const NOTE_QUIET: &str = "kube.workload.log.quiet";
 const NOTE_BROKEN: &str = "kube.workload.log.broken";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -182,14 +184,16 @@ impl Tail {
                 biased;
                 () = tx.closed() => return,
                 _ = check.tick() => {
-                    let stands = self.place.stands(&self.db).await.unwrap_or_else(|error| {
-                        tracing::warn!(workload = self.place.row.id, error = %error, "the access of an open log was not checked again");
-                        false
-                    });
-                    if !stands {
-                        self.say(tx, LogLevel::Error, NOTE_CHANGED, json!({})).await;
-                        return;
-                    }
+                    let note = match self.place.stands(&self.db).await {
+                        Ok(true) => continue,
+                        Ok(false) => NOTE_CHANGED,
+                        Err(error) => {
+                            tracing::warn!(workload = self.place.row.id, error = %error, "the access of an open log was not checked again");
+                            NOTE_UNCHECKED
+                        }
+                    };
+                    self.say(tx, LogLevel::Error, note, json!({})).await;
+                    return;
                 }
                 line = lines.next() => match line {
                     None => return,
@@ -205,7 +209,8 @@ impl Tail {
                     Some(Err(error)) => {
                         let reason = words(self.texts.as_ref(), &self.lang, &fault(&error));
                         let told = json!({ "reason": reason });
-                        self.say(tx, LogLevel::Error, NOTE_BROKEN, told).await;
+                        let (level, note) = ending(self.query.follow, &error);
+                        self.say(tx, level, note, told).await;
                         return;
                     }
                 },
@@ -228,6 +233,13 @@ impl Tail {
     }
 }
 
+fn ending(follow: bool, error: &Error) -> (LogLevel, &'static str) {
+    match error {
+        Error::Timeout { sent: true } if follow => (LogLevel::Debug, NOTE_QUIET),
+        _ => (LogLevel::Error, NOTE_BROKEN),
+    }
+}
+
 async fn sent(tx: &mpsc::Sender<LogLine>, line: LogLine) -> bool {
     tx.send_timeout(line, STALLED).await.is_ok()
 }
@@ -236,4 +248,22 @@ fn words(texts: &dyn Texts, lang: &str, key: &str) -> String {
     texts
         .text(lang, key, &json!({}))
         .unwrap_or_else(|| key.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_followed_log_that_stays_quiet_ends_without_an_error() {
+        let quiet = Error::Timeout { sent: true };
+        assert_eq!(ending(true, &quiet), (LogLevel::Debug, NOTE_QUIET));
+        for (follow, error) in [
+            (false, quiet),
+            (true, Error::Timeout { sent: false }),
+            (true, Error::TooLarge),
+        ] {
+            assert_eq!(ending(follow, &error), (LogLevel::Error, NOTE_BROKEN));
+        }
+    }
 }
