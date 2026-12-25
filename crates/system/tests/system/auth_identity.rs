@@ -43,10 +43,10 @@ const TOKENS: &str = "SELECT method FROM auth_token WHERE revoked_at IS NULL ORD
 type Credential<'a> = Option<(&'a str, &'a str)>;
 
 #[derive(Default)]
-struct Notices(Mutex<Vec<Value>>);
+struct Notices(Mutex<Vec<bool>>);
 
 impl Notices {
-    fn seen(&self) -> Vec<Value> {
+    fn seen(&self) -> Vec<bool> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -60,7 +60,7 @@ impl AuditSink for Notices {
             self.0
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .push(event.params["template"].clone());
+                .push(event.outcome.is_committed());
         }
     }
 }
@@ -132,6 +132,22 @@ impl Stand {
     async fn password(&self, who: Who) {
         let params = json!({ "principal": self.id(who), "password": PASSWORD });
         self.by(Who::Owner, PASSWORD_SET, params).await;
+    }
+
+    async fn mail(&self) {
+        let channel = json!({
+            "kind": "email",
+            "name": "mail",
+            "enabled": true,
+            "email": {
+                "host": "127.0.0.1",
+                "port": 9,
+                "security": "none",
+                "from": "keel@example.org",
+                "to": "ops@example.org"
+            }
+        });
+        self.by(Who::Admin, CHANNEL_SET, channel).await;
     }
 
     async fn gitlab(&self) -> String {
@@ -651,19 +667,7 @@ async fn a_link_racing_the_login_being_taken_back_is_removed_or_refused() {
 async fn a_link_is_told_to_the_last_confirmed_address() {
     let stand = Stand::new().await;
     let gitlab = stand.gitlab().await;
-    let channel = json!({
-        "kind": "email",
-        "name": "mail",
-        "enabled": true,
-        "email": {
-            "host": "127.0.0.1",
-            "port": 9,
-            "security": "none",
-            "from": "keel@example.org",
-            "to": "ops@example.org"
-        }
-    });
-    stand.by(Who::Admin, CHANNEL_SET, channel).await;
+    stand.mail().await;
     let params = json!({ "principal": stand.id(Who::A1), "value": "a1@example.org" });
     stand.by(Who::Admin, ADDRESS_SET, params).await;
     let params = json!({ "value": "stolen@example.org", "current": PASSWORD });
@@ -699,6 +703,7 @@ async fn a_link_is_told_to_the_last_confirmed_address() {
 #[tokio::test]
 async fn a_link_of_a_login_without_a_confirmed_address_asks_for_no_letter() {
     let stand = Stand::beside(&[&WATCH]).await;
+    stand.mail().await;
     let (gitlab, staff) = (stand.gitlab().await, stand.staff(json!({})).await);
     let own = stand.login(Who::A1).await;
     let answer = stand.left(&own, &gitlab).await;
@@ -707,11 +712,14 @@ async fn a_link_of_a_login_without_a_confirmed_address_asks_for_no_letter() {
     stand.by(Who::Admin, ADDRESS_SET, params).await;
     let answer = stand.left(&own, &staff).await;
     data(&stand.confirm(&own, &answer).await);
-    wait_until("the second link asks for a letter", || async {
-        !NOTICES.seen().is_empty()
+    wait_until("the letter of the second link is queued", || async {
+        NOTICES.seen().contains(&true)
     })
     .await;
-    assert_eq!(NOTICES.seen(), ["auth.identity.linked"]);
+    assert_eq!(NOTICES.seen(), [true]);
+    let letters = "SELECT template || ' ' || address FROM notify_direct";
+    let told = stand.rows(letters).await;
+    assert_eq!(told, ["auth.identity.linked a1@example.org"]);
     assert_eq!(stand.rows(LINKS).await.len(), 2);
     stand.stop().await;
 }

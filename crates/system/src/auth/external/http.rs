@@ -1,14 +1,19 @@
+use std::net::SocketAddr;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use keel_sdk::Secret;
 use keel_sdk::serde_json::{self, Map, Value};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use reqwest::redirect::Policy;
 use reqwest::{Client, ClientBuilder, RequestBuilder, Response, StatusCode, Url};
+use tokio::net::lookup_host;
 
 const QUICK_CONNECT: Duration = Duration::from_millis(800);
 const QUICK_ATTEMPTS: u32 = 2;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+const FAMILY_ADDRESSES: usize = 2;
 const TIMEOUT: Duration = Duration::from_secs(3);
 const BODY_CAP: usize = 256 << 10;
 const CODE_CAP: usize = 64;
@@ -25,6 +30,18 @@ pub enum Failure {
 
 pub struct Outbound {
     quick: Client,
+    patient: OnceLock<Client>,
+}
+
+struct FewAddresses;
+
+impl Resolve for FewAddresses {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let addresses = few(lookup_host((name.as_str(), 0)).await?);
+            Ok(Box::new(addresses.into_iter()) as Addrs)
+        })
+    }
 }
 
 enum Unread {
@@ -36,6 +53,7 @@ impl Outbound {
     pub fn new() -> Result<Self, Failure> {
         Ok(Self {
             quick: client(QUICK_CONNECT)?,
+            patient: OnceLock::new(),
         })
     }
 
@@ -77,6 +95,14 @@ impl Outbound {
         self.answer("form", request).await
     }
 
+    fn patient(&self) -> Result<&Client, Failure> {
+        if let Some(made) = self.patient.get() {
+            return Ok(made);
+        }
+        let made = client(CONNECT_TIMEOUT)?;
+        Ok(self.patient.get_or_init(|| made))
+    }
+
     async fn sent(
         &self,
         operation: &'static str,
@@ -88,7 +114,7 @@ impl Outbound {
             let request = if quick {
                 request(&self.quick)
             } else {
-                request(&client(CONNECT_TIMEOUT)?)
+                request(self.patient()?)
             };
             match request.header(ACCEPT, JSON).send().await {
                 Ok(response) => {
@@ -157,6 +183,18 @@ fn builder(connect: Duration) -> ClientBuilder {
         .connect_timeout(connect)
         .timeout(TIMEOUT)
         .redirect(Policy::none())
+        .dns_resolver(FewAddresses)
+}
+
+fn few(addresses: impl Iterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    let mut seen = [0; 2];
+    addresses
+        .filter(|address| {
+            let family = &mut seen[usize::from(address.is_ipv6())];
+            *family += 1;
+            *family <= FAMILY_ADDRESSES
+        })
+        .collect()
 }
 
 pub fn allowed(value: &str) -> Option<Url> {
@@ -246,7 +284,7 @@ mod tests {
     use std::fmt::{self, Write};
     use std::future::pending;
     use std::iter::once;
-    use std::net::SocketAddr;
+    use std::net::IpAddr;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
 
@@ -259,7 +297,6 @@ mod tests {
     use keel_testkit::tokio::sync::mpsc;
     use keel_testkit::tokio::time::timeout;
     use keel_testkit::{Harness, TestHttp};
-    use reqwest::dns::{Addrs, Name, Resolve, Resolving};
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
     use tracing::field::{Field, Visit};
@@ -487,6 +524,25 @@ mod tests {
         harness.finish().await;
     }
 
+    #[test]
+    fn a_name_gives_its_first_two_addresses_of_each_family_in_the_order_of_the_system() {
+        let family = |prefix: &str| -> Vec<SocketAddr> {
+            (1..=8)
+                .map(|last| format!("{prefix}{last}").parse().expect("an address"))
+                .map(|ip: IpAddr| SocketAddr::new(ip, 0))
+                .collect()
+        };
+        let (six, four) = (family("2001:db8::"), family("192.0.2."));
+        let chosen = |all: &[SocketAddr]| few(all.iter().copied());
+        let mixed = [&six[..], &four[..]].concat();
+        assert_eq!(chosen(&mixed), [six[0], six[1], four[0], four[1]]);
+        let turned = [four[0], six[0], four[1], six[1], four[2], six[2]];
+        assert_eq!(chosen(&turned), turned[..4]);
+        assert_eq!(chosen(&four), four[..2]);
+        assert_eq!(chosen(&six[..1]), six[..1]);
+        assert!(chosen(&[]).is_empty());
+    }
+
     #[keel_testkit::tokio::test]
     async fn a_connection_that_never_comes_up_is_replaced_and_the_form_arrives_once() {
         let (received, mut forms) = mpsc::unbounded_channel();
@@ -503,6 +559,7 @@ mod tests {
         let quick = builder(QUICK_CONNECT).dns_resolver(Arc::new(resolver));
         let outbound = Outbound {
             quick: quick.build().expect("a client"),
+            patient: OnceLock::new(),
         };
         let service = Url::parse(&format!("http://id.example:{port}/token")).expect("an address");
         let lines = Lines::default();

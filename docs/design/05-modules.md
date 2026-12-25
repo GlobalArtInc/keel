@@ -766,12 +766,14 @@ function attribute ([06-host.md](06-host.md)).
   never pick a login. The ID token is checked for its signature (`RS256`, `ES256`, `EdDSA`),
   issuer, audience, `exp`, `iat` and `nonce`; GitHub has no ID token and is read by the numeric id
   of the account; Apple gets no PKCE, GitHub no `nonce`. Outbound requests are `https` alone
-  (`http` on a loopback address in a debug build), follow no redirect, take 3 s and read at most
+  (`http` on a loopback address in a debug build), follow no redirect and read at most
   256 KiB. A connection that does not come up, so that nothing has been sent, is tried anew at once:
   twice after 0.8 s, and the third and last one waits 2 s; a request that may have arrived is never
-  repeated. Every sign-in, the password's too, ends in `admission::admit`: the lockout, the account
-  in service, the second factor, the name in the audit trail and a session that keeps its
-  `method`. The second factor is asked after an outside service unless the method trusts the one of
+  repeated. An attempt takes at most 3 s with its connection and answer, so one request takes at
+  most 4.6 s with the two quick attempts before it. Of the addresses of a name the first two of each
+  family are tried, so that each gets a fair part of that wait. Every sign-in, the password's too,
+  ends in `admission::admit`: the lockout, the account in service, the second factor, the name in
+  the audit trail and a session that keeps its `method`. The second factor is asked after an outside service unless the method trusts the one of
   the provider, an administrator's statement that no claim is read for. A failed outside sign-in
   counts against no lockout, since no login is known yet.
 - An `oidc` method may admit the members of a group, the value of the claim `groups` from the ID
