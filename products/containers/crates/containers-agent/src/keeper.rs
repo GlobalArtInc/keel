@@ -287,7 +287,10 @@ impl Keeper {
             return Err(Error::from(broken).into());
         }
         self.settle(&look)?;
-        let (due, mut next) = self.due(&look);
+        let (due, ended, mut next) = self.due(&look);
+        for number in ended {
+            self.lay_down(number);
+        }
         if due.is_empty() {
             return Ok(next);
         }
@@ -324,10 +327,10 @@ impl Keeper {
         Ok(())
     }
 
-    fn due(&mut self, look: &Look) -> (Vec<Number>, Duration) {
+    fn due(&mut self, look: &Look) -> (Vec<Number>, Vec<Number>, Duration) {
         let now = self.passed();
         let mut next = PASS;
-        let mut due = Vec::new();
+        let (mut due, mut ended) = (Vec::new(), Vec::new());
         let mut kept = BTreeSet::new();
         for Numbered { number, container } in &look.records {
             if container.want != Want::Running {
@@ -350,14 +353,20 @@ impl Keeper {
                 self.watch.waiting.remove(number);
                 continue;
             }
-            if life.is_up {
+            let restart = container.current.spec.restart;
+            let is_waited_for = self.watch.waiting.contains(number);
+            if restart == Restart::No && is_waited_for {
+                ended.push(*number);
+                continue;
+            }
+            let has_stopped = std::mem::take(&mut life.is_up);
+            if !is_waited_for && !is_brought_back(restart, state.exit_code) {
+                continue;
+            }
+            if has_stopped {
                 tracing::warn!(container = %number, code = state.exit_code, "a container has stopped by itself");
                 let failure = Refused::new("containers.failed.falls").with("code", state.exit_code);
                 life.fell(now, failure.failure());
-            }
-            let restart = container.current.spec.restart;
-            if !self.watch.waiting.contains(number) && !is_brought_back(restart, state.exit_code) {
-                continue;
             }
             match life.after.checked_sub(now) {
                 Some(left) if !left.is_zero() => next = next.min(left),
@@ -366,7 +375,7 @@ impl Keeper {
         }
         self.lives.retain(|number, _| kept.contains(number));
         self.watch.waiting.retain(|number| kept.contains(number));
-        (due, next)
+        (due, ended, next)
     }
 
     fn raise(&mut self, number: Number) -> (Duration, bool) {
@@ -389,6 +398,18 @@ impl Keeper {
                 tracing::error!(container = %number, %refused, "a container is not started");
                 life.fell(now, refused.failure());
                 (life.after.saturating_sub(now), false)
+            }
+        }
+    }
+
+    fn lay_down(&mut self, number: Number) {
+        match self.server.lay_down(number) {
+            Ok(()) => {
+                tracing::info!(container = %number, "a container that is never restarted stays down after the reboot");
+                self.watch.waiting.remove(&number);
+            }
+            Err(refused) => {
+                tracing::error!(container = %number, %refused, "a container is not recorded as stopped");
             }
         }
     }
@@ -456,6 +477,25 @@ impl Server {
                 Entry::Broken(_) => None,
             })
             .collect())
+    }
+
+    fn lay_down(&self, number: Number) -> Result<(), Refused> {
+        let held = self.hold()?;
+        let mut records = held.look.records.iter();
+        let Some(entry) = records.find(|entry| entry.number == number) else {
+            return Ok(());
+        };
+        let is_down = |container: &ContainerRecord| {
+            container.pending.is_none()
+                && current_of(&held.look, container).is_some_and(|found| !found.is_running())
+        };
+        if entry.container.want == Want::Running && is_down(&entry.container) {
+            let mut record = entry.container.clone();
+            record.want = Want::Stopped;
+            let containers = self.store.containers();
+            containers.save(&held.guard, number, &record)?;
+        }
+        Ok(())
     }
 
     fn raise(&self, number: Number) -> Result<bool, Refused> {

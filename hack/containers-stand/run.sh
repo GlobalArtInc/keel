@@ -29,8 +29,8 @@ copies this directory in, installs the named engine, runs every file under
 checks/ as root, and collects their logs and inspect snapshots.
 
 setup-podman and setup-docker run no check of checks/. They need \$STAND_KEEL, a
-directory with the binaries keel and reboot and with agent.yaml, prepare the
-machine with keel containers setup, make containers, reboot the machine and look
+directory with the binaries keel and reboot, agent.yaml and uninstall.sh, prepare
+the machine with keel containers setup, make containers, reboot the machine and look
 at what came up: see reboot.sh.
 
 Each check prints result lines
@@ -56,7 +56,7 @@ case "$engine" in
   --fetch) ;;
   podman|docker-deb|docker-29|both) ;;
   setup-podman|setup-docker)
-    for file in keel reboot agent.yaml; do
+    for file in keel reboot agent.yaml uninstall.sh; do
       [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
     done
     ;;
@@ -173,7 +173,7 @@ run_setup() {
   local failed=0
   tar -C "$PWD" -cf - . | inside \
     'rm -rf /root/stand && mkdir -p /root/stand/bin && tar -C /root/stand -xf -'
-  tar -C "$STAND_KEEL" -cf - keel reboot agent.yaml | inside 'tar -C /root/stand/bin -xf -'
+  tar -C "$STAND_KEEL" -cf - keel reboot agent.yaml uninstall.sh | inside 'tar -C /root/stand/bin -xf -'
   phase_inside before || failed=1
   if [ "$failed" -eq 0 ]; then
     reboot_inside

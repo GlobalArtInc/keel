@@ -373,8 +373,8 @@ catches it there.
 It, and not the restart policy of the engine, decides what starts after a reboot.
 
 - It is ordered before the engine by systemd (`Type=notify`): it sets the rules of section 9,
-  reports ready, then waits for the engine and starts everything with `want: running` through
-  section 7. What a person stopped it does not start.
+  reports ready, then waits for the engine and starts what has to run through section 7. What
+  a person stopped it does not start.
 - Every 30 seconds it starts what failed with `want: running`, with a growing pause and a problem
   after five failures in 10 minutes, puts the rules back and completes unfinished updates.
 - The engine restart policy of own containers is `no`: with any other the engine would bring a
@@ -383,9 +383,10 @@ It, and not the restart policy of the engine, decides what starts after a reboot
   1, 2, 5, 10 and 30 seconds; the pass every 30 seconds remains as a backstop. The service carries
   out the `restart` field of the description (`no`, `on-failure`, `always`). Foreign policies are
   not changed.
-- After a reboot of the server every container with `want: running` is started once, whatever its
-  `restart` says; from then on `restart` decides. A reboot is recognised by the `boot_id` of the
-  kernel, so a restart of the service alone starts nothing a second time.
+- After a reboot of the server the containers with `want: running` are started, except those with
+  `restart: no`: they stay down, their record becomes `want: stopped`, and that is no problem. A
+  restart of the engine does not bring them back either. A reboot is recognised by the `boot_id` of
+  the kernel.
 - The service continues an update from its check onwards at once. The steps before the check belong
   to the agent that began them: the service takes them over when nothing has moved for 60 seconds,
   or at once after a reboot.
@@ -394,6 +395,9 @@ It, and not the restart policy of the engine, decides what starts after a reboot
 - While the server shuts down or the engine is being stopped, nothing is started.
 - The service is part of `keel-privileged.service`: a Keel update restarts both, and the containers
   run on.
+- `uninstall.sh` stops the service, then the own containers, then Podman and the slice, and removes
+  the table last. When a container still runs, the table stays. Containers, images, volumes and this
+  directory are left, with the commands that remove them.
 - The agent and the service share an `flock` on the state directory. A Keel update stops no
   container.
 - It is a `.service` and not a timer: a Keel update carries over only `.service` and `.path` units.
@@ -552,7 +556,8 @@ previous file, a check by loading the policy, then the replacement), asks about 
 finds Docker, and sets up the services. The installation of a remote server runs the same. Nothing
 is added to `packages.allow`: the panel does not install engines. `--check` shows what would be
 changed. Without a terminal the answers are the keys `--engine=docker|podman`, asked when both are
-installed, and `--shared-ids=refuse|accept`. A repeat changes only what is missing. The section is
+installed, and `--shared-ids=refuse|accept`. A repeat changes only what is missing; every setup ends
+with a restart of a running `keel-privileged.service`, so one cut short is made good. The section is
 put in as text, so every other byte of the file stays; a file laid out in another way is refused with
 the lines to add by hand.
 

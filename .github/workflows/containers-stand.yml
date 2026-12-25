@@ -7,6 +7,7 @@ on:
       - '.github/workflows/containers-stand.yml'
       - 'deploy/systemd/keel-containers.service'
       - 'deploy/systemd/keel-podman.service'
+      - 'deploy/uninstall.sh'
       - 'products/containers/src/**'
       - 'products/containers/crates/containers-agent/**'
   workflow_dispatch:
@@ -108,7 +109,7 @@ jobs:
           echo '<!doctype html>' >frontend/dist/shell/index.html
           cargo build -p keel-bin --no-default-features --features containers
           target="${CARGO_TARGET_DIR:-target}"
-          cp "$target/debug/keel" deploy/agent.yaml "$STAND_KEEL/"
+          cp "$target/debug/keel" deploy/agent.yaml deploy/uninstall.sh "$STAND_KEEL/"
           reboot=$(cargo test -p keel-containers-agent --test reboot --no-run --message-format json \
             | jq -r 'select(.target.name == "reboot" and .executable != null) | .executable')
           cp "$reboot" "$STAND_KEEL/reboot"

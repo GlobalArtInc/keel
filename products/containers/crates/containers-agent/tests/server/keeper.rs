@@ -4,7 +4,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use keel_containers_agent::{Clock, Keeper, Moment, Outcome, Refused, Store, UpdateStart};
+use keel_containers_agent::Want::{self, Running, Stopped};
+use keel_containers_agent::{Clock, Entry, Keeper, Moment, Outcome, Refused, Store, UpdateStart};
 use nix::unistd::geteuid;
 use serde_json::json;
 
@@ -58,6 +59,16 @@ fn one_more(room: &Room, number: usize, name: &str, restart: &str) -> String {
     format!("{name}-01jfz3qk5v8n2m4r6t7w9xy{number:03}")
 }
 
+fn wants(room: &Room) -> Vec<Want> {
+    let store = Store::open(&room.state(), geteuid().as_raw()).unwrap();
+    let entries = store.containers().list().unwrap().into_iter();
+    let wants = entries.map(|entry| match entry {
+        Entry::Whole(one) => one.container.want,
+        Entry::Broken(broken) => panic!("{broken:?}"),
+    });
+    wants.collect()
+}
+
 #[test]
 fn after_a_reboot_the_ports_are_closed_and_then_the_wanted_start_in_their_order() {
     let room = shop();
@@ -67,7 +78,8 @@ fn after_a_reboot_the_ports_are_closed_and_then_the_wanted_start_in_their_order(
     let id = room.fake.world().id_of(&stopped);
     let stop = json!({ "op": op(4), "id": id, "grace": null });
     room.server().stop(&asked(stop)).unwrap();
-    for name in [FIRST, &once] {
+    let failing = one_more(&room, 5, "failing", "on-failure");
+    for name in [FIRST, &once, &failing] {
         fall(&room, name, 137);
     }
     room.fake.calls();
@@ -87,17 +99,36 @@ fn after_a_reboot_the_ports_are_closed_and_then_the_wanted_start_in_their_order(
     assert_eq!(ports, [18080]);
     assert!(room.fake.calls().is_empty());
     keeper.pass();
-    let started: Vec<String> = [FIRST, &once]
-        .iter()
-        .map(|name| format!("POST containers/{}/start", room.fake.world().id_of(name)))
-        .collect();
-    assert_eq!(room.fake.calls(), started);
+    let start = |name: &str| format!("POST containers/{}/start", room.fake.world().id_of(name));
+    assert_eq!(room.fake.calls(), [start(FIRST), start(&failing)]);
+    assert_eq!(wants(&room), [Running, Stopped, Stopped, Running]);
+    assert_eq!(room.server().problems().unwrap(), []);
 
-    fall(&room, &once, 1);
     fall(&room, FIRST, 0);
+    fall(&room, &failing, 0);
     let mut again = begin(&room, &time).unwrap();
     again.pass();
     assert_eq!(room.fake.world().running(), [FIRST]);
+}
+
+#[test]
+fn a_container_that_is_never_restarted_ends_without_a_problem() {
+    let room = shop();
+    let once = one_more(&room, 1, "once", "no");
+    boot(&room, "one");
+    let time = Time::default();
+    let mut keeper = begin(&room, &time).unwrap();
+    room.fake.calls();
+    for _ in 0..6 {
+        keeper.pass();
+        fall(&room, &once, 1);
+        keeper.pass();
+        let mut world = room.fake.world();
+        let id = world.id_of(&once);
+        set_running(world.containers.get_mut(&id).unwrap(), true, 0);
+    }
+    assert!(room.fake.calls().is_empty());
+    assert_eq!(room.server().problems().unwrap(), []);
 }
 
 #[test]

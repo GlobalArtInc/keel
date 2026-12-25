@@ -7,8 +7,8 @@ usage: reboot.sh <before|after> <podman|docker>
 
 Runs inside the throwaway Debian 13 machine as root, once before a reboot of the
 machine and once after it. bin/ beside it holds the keel binary, the test binary
-reboot of keel-containers-agent and the agent.yaml a release ships; run.sh puts
-them there.
+reboot of keel-containers-agent, the agent.yaml and the uninstall.sh a release
+ships; run.sh puts them there.
 
 before: with podman on an empty server and with docker beside Docker of Debian,
 keel containers setup prepares the server, its second run changes nothing, and
@@ -16,7 +16,8 @@ the test binary makes four containers: a wanted one with a port, one a person
 stopped, one that falls at once and one that ends.
 after: the rules stood before the engine started, the wanted container came up,
 the stopped one did not, the falling one became a problem, the port is closed to
-the server itself and the rules come back after they are deleted.
+the server itself, the rules come back after they are deleted, and uninstall.sh
+stops the containers, keeps them and removes the services and the rules.
 EOF
 }
 
@@ -55,6 +56,22 @@ eventually() {
 }
 
 runs() { grep -q "^$1-" <<<"$("$engine" ps --format '{{.Names}}')"; }
+once() { "$engine" ps --all --format '{{.Names}}' | grep '^once-'; }
+started_at() { "$engine" inspect --format '{{.State.StartedAt}}' "$(once)"; }
+wants_nothing() {
+  local want
+  want=$(jq -r 'select(.content.current.engine_name | startswith("once-")) | .content.want' \
+    /var/lib/keel-containers/containers/*.json)
+  [ "$want" = stopped ]
+}
+is_kept() { [ -n "$(once)" ] && "$engine" ps --all --format '{{.Names}}' | grep -q '^wanted-'; }
+units_are_gone() {
+  local unit
+  for unit in keel-containers.service keel-podman.service keel-containers.slice; do
+    [ ! -e "/etc/systemd/system/$unit" ] || return 1
+  done
+}
+table_is_gone() { ! has_table; }
 does_not_run() { ! runs "$1"; }
 answers() {
   local said
@@ -103,6 +120,7 @@ before() {
     bin/reboot --ignored --nocapture
   verdict C5 "before the reboot" "the wanted container runs" "it does not run" \
     eventually 30 runs wanted
+  started_at >out/once
 }
 
 after() {
@@ -118,6 +136,9 @@ after() {
   verdict C5 "a container that keeps falling" "it is a problem" "there is no problem" \
     eventually 90 falls
   verdict C5 "the container a person stopped" "it stays down" "it runs" does_not_run stopped
+  verdict C5 "a container that is never restarted" "it is not started again" "it is started again" \
+    test "$(started_at)" = "$(cat out/once)"
+  verdict C5 "its record" "it is stopped" "it still wants to run" eventually 30 wants_nothing
   verdict C6 "a port on the site address" "closed to the server itself" "open" is_closed
   nft delete table inet keel_containers
   verdict C6 "the same port without the rules" "open, so the rules close it" \
@@ -128,6 +149,13 @@ after() {
   systemctl stop keel-containers.service
   verdict C5 "the service is stopped" "the container runs on" "the container is down" runs wanted
   verdict C6 "the service is stopped" "the rules stay" "the rules are gone" has_table
+
+  run_fact systemctl start keel-containers.service
+  run_fact bash bin/uninstall.sh --yes
+  verdict S2 "uninstall" "the containers are stopped" "one runs on" does_not_run wanted
+  verdict S2 "uninstall" "the containers are kept" "they are gone" is_kept
+  verdict S2 "uninstall" "the units are gone" "a unit is left" units_are_gone
+  verdict S2 "uninstall" "the rules are gone" "the rules are left" table_is_gone
 }
 
 keep_journal() {

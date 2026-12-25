@@ -829,7 +829,10 @@ describes, or install on a fresh machine with `--product panel`.
 ```
 
 Both ask for confirmation unless `--yes` is passed. Without `--purge` nothing in Postgres is
-touched. The Postgres server itself is never removed. The daemons the panel installed with
+touched. On a server prepared by `keel containers setup` both also stop the containers of keel and
+remove `keel-containers.service`, `keel-podman.service`, `keel-containers.slice` and, last, the
+nftables table `keel_containers`; the containers, their images, volumes and `/var/lib/keel-containers`
+stay, and the script prints what removes them. The Postgres server itself is never removed. The daemons the panel installed with
 `--product panel`, their packages and their configuration are left in place as well.
 
 ## Trying the installer in a container

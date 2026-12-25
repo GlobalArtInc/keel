@@ -370,13 +370,15 @@ impl<'a> Setup<'a> {
                 self.done(Program::Systemctl, &["restart", name])?;
             }
         }
-        if wanted.text.is_some()
-            && self.is(AGENT, "is-active", "active")?
-            && self.plan(&format!(
-                "restart {AGENT}, which reads the policy when it starts"
-            ))
-        {
-            self.done(Program::Systemctl, &["restart", AGENT])?;
+        if self.is(AGENT, "is-active", "active")? {
+            if self.asked.check {
+                (self.say)(&format!("every setup ends with a restart of {AGENT}"));
+            } else {
+                (self.say)(&format!(
+                    "==> restart {AGENT}, which reads the policy when it starts"
+                ));
+                self.done(Program::Systemctl, &["restart", AGENT])?;
+            }
         }
         Ok(())
     }
@@ -639,11 +641,11 @@ esac
              restart keel-privileged.service\n"
         );
 
-        let after = room.files();
-        assert_eq!(
-            room.run(Asked::default(), None).unwrap(),
-            ["nothing to change"]
-        );
+        let mut after = room.files();
+        let log = after.get_mut(&room.path("log")).unwrap();
+        log.extend_from_slice(b"restart keel-privileged.service\n");
+        let again = room.run(Asked::default(), None).unwrap();
+        assert_eq!(again.last().unwrap(), "nothing to change");
         assert_eq!(room.files(), after);
     }
 
@@ -665,7 +667,7 @@ esac
             assert!(!room.path(&format!("{UNITS}/keel-podman.service")).exists());
             let again = room.run(accept(), None);
             match shared_ids {
-                "accept" => assert_eq!(again.unwrap(), ["nothing to change"]),
+                "accept" => assert_eq!(again.unwrap().last().unwrap(), "nothing to change"),
                 _ => assert!(
                     matches!(again, Err(Fault::SaysOtherwise { .. })),
                     "{again:?}"
