@@ -2658,7 +2658,7 @@ dependencies = [
 
 [[package]]
 name = "keel-kube"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.5"
 dependencies = [
  "base64 0.22.1",
  "keel",
@@ -2672,7 +2672,7 @@ dependencies = [
 
 [[package]]
 name = "keel-kube-client"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.5"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2694,7 +2694,7 @@ dependencies = [
 
 [[package]]
 name = "keel-kube-clusters"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.5"
 dependencies = [
  "keel",
  "keel-kube-client",
@@ -2704,7 +2704,7 @@ dependencies = [
 
 [[package]]
 name = "keel-kube-releases"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.5"
 dependencies = [
  "keel",
  "keel-kube-client",
