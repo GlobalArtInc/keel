@@ -2335,7 +2335,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 dependencies = [
  "keel",
  "keel-containers-core",
@@ -2346,7 +2346,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-compose"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 dependencies = [
  "insta",
  "proptest",
@@ -2358,14 +2358,14 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-core"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 dependencies = [
  "keel",
 ]
 
 [[package]]
 name = "keel-containers-engine"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 dependencies = [
  "base64 0.22.1",
  "httparse",
@@ -2378,7 +2378,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-rules"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 dependencies = [
  "insta",
  "ipnet",
@@ -2392,14 +2392,14 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-servers"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 dependencies = [
  "keel",
 ]
 
 [[package]]
 name = "keel-containers-stacks"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 dependencies = [
  "keel",
  "keel-containers-core",
