@@ -2345,9 +2345,14 @@ version = "0.8.0-rc.2"
 name = "keel-containers-rules"
 version = "0.8.0-rc.2"
 dependencies = [
+ "insta",
+ "ipnet",
  "proptest",
  "serde",
  "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.11.0",
+ "thiserror",
 ]
 
 [[package]]
