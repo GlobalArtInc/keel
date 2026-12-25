@@ -1,0 +1,142 @@
+{
+  "keel": 1,
+  "name": "containers.registry.update",
+  "module": "containers",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.registry.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "RegistryUpdate",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "host": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255,
+        "x-ui": {
+          "help": "containers.registry.help.host"
+        }
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 255,
+        "x-ui": {
+          "help": "containers.registry.help.login"
+        }
+      },
+      "password": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password",
+          "help": "containers.registry.help.kept"
+        },
+        "maxLength": 16384
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "name",
+      "host"
+    ],
+    "$defs": {
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "result": {
+    "title": "ContainersRegistryRow",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "host": {
+        "type": "string"
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "checkedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "host",
+      "createdAt",
+      "updatedAt"
+    ]
+  },
+  "ui": {
+    "title": "containers.registry.update.title",
+    "read": "containers.registry.get",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "name",
+          "host",
+          "login",
+          "password"
+        ]
+      }
+    ],
+    "submit": "containers.registry.submit",
+    "submit_icon": "plug"
+  }
+}

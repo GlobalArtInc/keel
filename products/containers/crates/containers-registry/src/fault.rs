@@ -1,4 +1,6 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+use crate::reference::Host;
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Fault {
     #[error("the address of the registry is not allowed")]
     Forbidden,
@@ -14,14 +16,16 @@ pub enum Fault {
     LoginRefused(Refused),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Refused {
     #[error("the registry does not accept the login and the password")]
     Wrong,
     #[error("the registry asks for a login")]
     Missing,
-    #[error("the registry sends logins to a foreign address")]
-    Elsewhere,
+    #[error("the registry sends logins to a foreign address: {0}")]
+    Elsewhere(Host),
+    #[error("the registry sends logins to an address that is not usable")]
+    Realm,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

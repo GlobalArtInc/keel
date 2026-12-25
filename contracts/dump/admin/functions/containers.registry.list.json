@@ -129,10 +129,54 @@
         "key": "login",
         "type": "text",
         "sortable": true
+      },
+      {
+        "key": "error",
+        "type": "text",
+        "message": true
       }
     ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "containers.registry.create",
+        "icon": "plus"
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "containers.registry.update",
+        "default": true
+      },
+      {
+        "id": "check",
+        "role": "button",
+        "function": "containers.registry.check",
+        "icon": "plug",
+        "params": {
+          "id": "$id"
+        }
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "containers.registry.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "name",
+          "input": "count"
+        }
+      }
+    ],
+    "row_actions": [
+      "edit",
+      "check",
+      "delete"
+    ],
     "empty": {
-      "title": "containers.registry.empty"
+      "title": "containers.registry.empty",
+      "action": "create"
     },
     "invalidate_on": [
       "containers.registry.*"

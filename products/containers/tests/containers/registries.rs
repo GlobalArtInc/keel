@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::system::{AuditEvent, AuditSink};
-use keel::types::ErrorCode;
+use keel::types::{ErrorCode, Scope};
 use keel_containers::MANIFEST;
-use keel_containers_core::api::{Fault, Login, Refused, Registries, RegistryProbe};
+use keel_containers_core::api::{Fault, Host, Login, Refused, Registries, RegistryProbe};
 use keel_testkit::{CallOptions, Harness, Who, tokio};
 use tokio::sync::Semaphore;
 
@@ -18,6 +18,7 @@ const UPDATE: &str = "containers.registry.update";
 const DELETE: &str = "containers.registry.delete";
 const CHECK: &str = "containers.registry.check";
 const EXPORT: &str = "/api/v1/x/keel/export";
+const LOGIN_HOST: &str = "auth.example.net";
 const PASSWORD: &str = "hunter2-of-the-registry";
 const PAUSE: Duration = Duration::from_millis(20);
 
@@ -56,7 +57,13 @@ impl AuditSink for Watch {
 
 #[async_trait]
 impl RegistryProbe for Watch {
-    async fn check(&self, host: &str, login: Option<&Login>) -> Result<(), Fault> {
+    async fn check(
+        &self,
+        host: &Host,
+        login_host: Option<&Host>,
+        login: Option<&Login>,
+    ) -> Result<(), Fault> {
+        let host = host.as_str();
         let told = login.map(|login| (login.user().to_owned(), login.password().to_owned()));
         self.asked
             .lock()
@@ -70,7 +77,10 @@ impl RegistryProbe for Watch {
             Some("untrusted") => Err(Fault::Certificate),
             Some("page") => Err(Fault::NotRegistry),
             Some("closed") if login.is_none() => Err(Fault::LoginRefused(Refused::Missing)),
-            Some("foreign") => Err(Fault::LoginRefused(Refused::Elsewhere)),
+            Some("foreign") if login_host.map(Host::as_str) != Some(LOGIN_HOST) => {
+                let place = Host::parse(LOGIN_HOST).expect("a host");
+                Err(Fault::LoginRefused(Refused::Elsewhere(place)))
+            }
             _ if login.is_some_and(|login| login.password() != PASSWORD) => {
                 Err(Fault::LoginRefused(Refused::Wrong))
             }
@@ -228,8 +238,10 @@ async fn a_password_is_checked_sealed_and_told_only_to_the_agent() {
         .await
         .expect("the registry")
         .expect("a login");
-    assert_eq!((login.user(), login.password()), ("ci", PASSWORD));
     assert!(!format!("{login:?}").contains(PASSWORD));
+    assert_eq!(login.login_host, None);
+    let login = login.login;
+    assert_eq!((login.user(), login.password()), ("ci", PASSWORD));
     let absent = registries.login_for(&db, "absent.example.com").await;
     assert!(absent.expect("an answer").is_none());
     harness.finish().await;
@@ -240,7 +252,7 @@ async fn the_names_of_docker_hub_are_one_registry() {
     let harness = boot().await;
     let created = data(&harness, CREATE, given("index.docker.io")).await;
     assert_eq!(created["host"], json!("docker.io"));
-    for host in ["docker.io", "registry-1.docker.io"] {
+    for host in ["docker.io", "registry-1.docker.io", "docker.io:443"] {
         assert_eq!(
             refused(&harness, CREATE, given(host)).await,
             at("host", "exists")
@@ -274,7 +286,14 @@ async fn a_silent_registry_is_kept_and_a_refused_one_is_not() {
             at("password", "login_refused"),
         ),
         (open("closed.example.com"), at("login", "login_required")),
-        (given("foreign.example.com"), at("host", "login_elsewhere")),
+        (given("foreign.example.com"), at("loginHost", "login_host")),
+        (
+            with(
+                given("a.example.com"),
+                json!({ "loginHost": "https://a.example.com" }),
+            ),
+            at("loginHost", "host"),
+        ),
         (given("page.example.com"), at("host", "not_registry")),
         (given("https://a.example.com"), at("host", "host")),
         (given("registry"), at("host", "host")),
@@ -345,6 +364,11 @@ async fn a_password_never_follows_the_registry_to_a_new_address() {
     assert!(asked(new).is_empty());
     assert_eq!(stored(&harness).await, ["Renamed|old.example.com|ci"]);
 
+    assert_eq!(
+        refused(&harness, UPDATE, change(old, json!("c:i"))).await,
+        at("login", "login")
+    );
+
     data(&harness, UPDATE, change(old, json!("robot"))).await;
     assert_eq!(asked(old).last(), Some(&told("robot")));
     assert_eq!(sealed(&harness, old).await, kept);
@@ -362,7 +386,72 @@ async fn a_password_never_follows_the_registry_to_a_new_address() {
 }
 
 #[tokio::test]
-async fn a_check_records_its_outcome_unless_the_registry_changed_meanwhile() {
+async fn a_password_goes_to_another_login_host_only_when_both_are_typed() {
+    let harness = boot().await;
+    let host = "foreign.login.example.com";
+    let reply = harness.call(Who::Admin, CREATE, given(host)).await;
+    let error = reply.error().expect("a refusal");
+    assert_eq!(error.fields[0].params["host"], json!(LOGIN_HOST));
+
+    let named = |place: &str| json!({ "loginHost": place });
+    let typed = with(given(host), named("Auth.Example.net:443"));
+    let created = data(&harness, CREATE, typed).await;
+    assert_eq!(created["loginHost"], json!(LOGIN_HOST));
+    let listed = data(&harness, LIST, json!({})).await;
+    assert_eq!(listed["data"][0]["loginHost"], json!(LOGIN_HOST));
+
+    let registries = harness
+        .registry()
+        .services()
+        .get::<dyn Registries>()
+        .expect("the module provides the registries");
+    let db = Db::from_connection(harness.db().clone());
+    let login = registries
+        .login_for(&db, "foreign.login.example.com:443")
+        .await;
+    let login = login.expect("the registry").expect("a login");
+    assert_eq!(login.login.password(), PASSWORD);
+    let place = login.login_host.expect("a login host");
+    assert_eq!(place.as_str(), LOGIN_HOST);
+
+    let before = asked(host).len();
+    let kept = json!({ "id": id(&created), "name": "Own", "host": host, "login": "ci" });
+    let moved = with(kept.clone(), named("evil.example.net"));
+    assert_eq!(
+        refused(&harness, UPDATE, moved.clone()).await,
+        at("password", "retype")
+    );
+    assert_eq!(asked(host).len(), before);
+    let typed = with(moved, json!({ "password": PASSWORD }));
+    assert_eq!(
+        refused(&harness, UPDATE, typed).await,
+        at("loginHost", "login_host")
+    );
+
+    run(
+        harness.db(),
+        "UPDATE containers_registry SET host = 'plain.example.com', login_host = NULL",
+    )
+    .await;
+    let added = with(
+        kept,
+        json!({ "host": "plain.example.com", "loginHost": LOGIN_HOST }),
+    );
+    assert_eq!(
+        refused(&harness, UPDATE, added.clone()).await,
+        at("password", "retype")
+    );
+    assert!(asked("plain.example.com").is_empty());
+    let typed = with(added.clone(), json!({ "password": PASSWORD }));
+    let updated = data(&harness, UPDATE, typed).await;
+    assert_eq!(updated["loginHost"], json!(LOGIN_HOST));
+    let removed = data(&harness, UPDATE, with(added, named(""))).await;
+    assert_eq!(removed["loginHost"], Value::Null);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_outcome_is_dropped_when_the_registry_changed_meanwhile() {
     let harness = boot().await;
     let created = data(&harness, CREATE, given("later.example.com")).await;
     let pick = json!({ "id": id(&created) });
@@ -394,6 +483,22 @@ async fn a_check_records_its_outcome_unless_the_registry_changed_meanwhile() {
     let checked = data(&harness, CHECK, pick).await;
     assert_eq!(checked["error"], Value::Null);
 
+    let late = "held.late.example.com";
+    let change = json!({ "id": id(&created), "name": "Late", "host": late });
+    let (key, ()) = tokio::join!(refused(&harness, UPDATE, change), async {
+        while asked(late).is_empty() {
+            tokio::time::sleep(PAUSE).await;
+        }
+        run(
+            harness.db(),
+            "UPDATE containers_registry SET updated_at = updated_at + interval '1 second'",
+        )
+        .await;
+        GATE.add_permits(1);
+    });
+    assert_eq!(key, at("", "changed"));
+    assert_eq!(stored(&harness).await, ["Own|moved.example.com"]);
+
     let deleted = data(&harness, DELETE, json!({ "ids": [id(&created)] })).await;
     assert_eq!(deleted, json!({ "deleted": 1 }));
     assert!(stored(&harness).await.is_empty());
@@ -409,5 +514,34 @@ async fn only_an_administrator_touches_the_registries() {
             assert_eq!(error.code, ErrorCode::Forbidden, "{func}: {error:?}");
         }
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_key_that_only_reads_changes_nothing_and_asks_no_registry() {
+    let harness = boot().await;
+    let host = "read.example.com";
+    let created = data(&harness, CREATE, given(host)).await;
+    let before = asked(host).len();
+    let mut reader = harness.principal(Who::Admin).clone();
+    reader.scope = Scope::ReadOnly;
+    let pick = json!({ "id": id(&created) });
+    let seen = harness.call_as_principal(&reader, GET, pick.clone()).await;
+    assert!(seen.error().is_none(), "{:?}", seen.error());
+    for (func, params) in [
+        (CREATE, given("unread.example.com")),
+        (
+            UPDATE,
+            with(given(host), json!({ "id": id(&created), "name": "Other" })),
+        ),
+        (CHECK, pick),
+    ] {
+        let reply = harness.call_as_principal(&reader, func, params).await;
+        let error = reply.error().expect("a refusal");
+        assert_eq!(error.key, "keel.error.token_read_only", "{func}");
+    }
+    assert_eq!(asked(host).len(), before);
+    assert!(asked("unread.example.com").is_empty());
+    assert_eq!(stored(&harness).await, ["Own|read.example.com|ci"]);
     harness.finish().await;
 }

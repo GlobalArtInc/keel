@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
-use super::server::{Fake, NAME, Reply, Seen, challenge, json};
+use super::server::{AUTH, Fake, NAME, Reply, Seen, challenge, json};
 use crate::fault::{Fault, Invalid, Refused};
 use crate::login::Login;
 use crate::reference::{Host, Reference};
@@ -75,16 +75,16 @@ fn reference(fake: &Fake) -> Reference {
 async fn a_login_is_proved_by_the_password_itself() {
     let fake = Fake::start(behind_basic);
     let (client, host) = (fake.client(), fake.host());
-    assert_eq!(client.check(&host, Some(&login())).await, Ok(()));
+    assert_eq!(client.check(&host, None, Some(&login())).await, Ok(()));
     let seen = fake.seen();
     assert_eq!(seen.len(), 2);
     assert!(seen.iter().all(|seen| seen.target == "/v2/"));
     assert_eq!(seen[0].pass(), None);
 
     let other = Login::new("ci", "other").unwrap();
-    assert_eq!(client.check(&host, Some(&other)).await, Err(wrong()));
+    assert_eq!(client.check(&host, None, Some(&other)).await, Err(wrong()));
     assert_eq!(
-        client.check(&host, None).await,
+        client.check(&host, None, None).await,
         Err(Fault::LoginRefused(Refused::Missing))
     );
 }
@@ -93,7 +93,7 @@ async fn a_login_is_proved_by_the_password_itself() {
 async fn a_login_is_proved_by_a_token_that_only_the_registry_gets() {
     let fake = Fake::start(behind_tokens);
     let (client, host) = (fake.client(), fake.host());
-    assert_eq!(client.check(&host, Some(&login())).await, Ok(()));
+    assert_eq!(client.check(&host, None, Some(&login())).await, Ok(()));
     let seen = fake.seen();
     let passes: Vec<Option<&str>> = seen.iter().map(Seen::pass).collect();
     assert_eq!(passes, [None, Some(basic().as_str()), Some(BEARER)]);
@@ -102,50 +102,118 @@ async fn a_login_is_proved_by_a_token_that_only_the_registry_gets() {
         "/token?kept=1&service=the+registry&account=ci"
     );
     let other = Login::new("ci", "other").unwrap();
-    assert_eq!(client.check(&host, Some(&other)).await, Err(wrong()));
-    assert_eq!(client.check(&host, None).await, Ok(()));
+    assert_eq!(client.check(&host, None, Some(&other)).await, Err(wrong()));
+    assert_eq!(client.check(&host, None, None).await, Ok(()));
 }
 
 #[tokio::test]
 async fn a_registry_open_to_everyone_still_judges_the_login() {
     let fake = Fake::start(|seen| match seen.pass() {
-        None => json(200, "{}"),
-        Some(pass) if pass == basic() => json(200, "{}"),
-        Some(_) => json(401, "{}"),
+        Some(pass) if pass != basic() => json(401, "{}"),
+        _ => {
+            let version = ("Docker-Distribution-Api-Version", "registry/2.0".to_owned());
+            Reply::Answer(200, vec![version], b"{}".to_vec())
+        }
     });
     let (client, host) = (fake.client(), fake.host());
-    assert_eq!(client.check(&host, None).await, Ok(()));
-    assert_eq!(client.check(&host, Some(&login())).await, Ok(()));
+    assert_eq!(client.check(&host, None, None).await, Ok(()));
+    assert_eq!(client.check(&host, None, Some(&login())).await, Ok(()));
     let other = Login::new("ci", "other").unwrap();
-    assert_eq!(client.check(&host, Some(&other)).await, Err(wrong()));
+    assert_eq!(client.check(&host, None, Some(&other)).await, Err(wrong()));
+}
+
+fn issuer() -> Fake {
+    Fake::start(|_| json(200, &format!("{{\"token\":\"{TOKEN}\"}}")))
+}
+
+fn sending_to(port: u16) -> Fake {
+    Fake::start(move |seen| {
+        if seen.pass() == Some(BEARER) {
+            json(200, "{}")
+        } else {
+            challenge(format!("Bearer realm=\"https://{AUTH}:{port}/token\""))
+        }
+    })
 }
 
 #[tokio::test]
 async fn neither_a_foreign_realm_nor_a_redirect_gets_the_password() {
-    let elsewhere = Fake::start(|_| json(200, &format!("{{\"token\":\"{TOKEN}\"}}")));
+    let elsewhere = issuer();
     let port = elsewhere.port;
-    let foreign = Fake::start(move |_| {
-        challenge(format!(
-            "Bearer realm=\"https://auth.example.com:{port}/token\""
-        ))
-    });
-    for login in [Some(&login()), None] {
+    let foreign = sending_to(port);
+    let client = foreign.client_trusting(&elsewhere);
+    let place = elsewhere.host_named(AUTH);
+    let portless = Host::parse(AUTH).unwrap();
+    for (login_host, login) in [
+        (None, Some(&login())),
+        (None, None),
+        (Some(&portless), Some(&login())),
+        (Some(&elsewhere.host()), Some(&login())),
+    ] {
         assert_eq!(
-            foreign.client().check(&foreign.host(), login).await,
-            Err(Fault::LoginRefused(Refused::Elsewhere))
+            client.check(&foreign.host(), login_host, login).await,
+            Err(Fault::LoginRefused(Refused::Elsewhere(place.clone())))
         );
     }
     let moved = Fake::start(move |_| {
         let place = format!("https://{NAME}:{port}/v2/");
         Reply::Answer(307, vec![("Location", place)], Vec::new())
     });
+    let client = moved.client_trusting(&elsewhere);
     assert_eq!(
-        moved.client().check(&moved.host(), Some(&login())).await,
+        client.check(&moved.host(), None, Some(&login())).await,
         Err(Fault::NotRegistry)
     );
     assert!(elsewhere.seen().is_empty());
     let seen = [foreign.seen(), moved.seen()].concat();
+    assert_eq!(seen.len(), 5);
     assert!(seen.iter().all(|seen| seen.pass().is_none()), "{seen:?}");
+}
+
+#[tokio::test]
+async fn a_named_login_host_gets_the_password_and_the_registry_only_the_token() {
+    let elsewhere = issuer();
+    let foreign = sending_to(elsewhere.port);
+    let client = foreign.client_trusting(&elsewhere);
+    let named = elsewhere.host_named(AUTH);
+    assert_eq!(
+        client
+            .check(&foreign.host(), Some(&named), Some(&login()))
+            .await,
+        Ok(())
+    );
+    let (asked, told) = (foreign.seen(), elsewhere.seen());
+    let passes: Vec<Option<&str>> = asked.iter().map(Seen::pass).collect();
+    assert_eq!(passes, [None, Some(BEARER)]);
+    let passes: Vec<Option<&str>> = told.iter().map(Seen::pass).collect();
+    assert_eq!(passes, [Some(basic().as_str())]);
+}
+
+#[tokio::test]
+async fn a_registry_that_gives_no_token_without_a_scope_is_open_without_a_login() {
+    for status in [401, 403] {
+        let fake = Fake::start(move |seen| {
+            if seen.target.starts_with("/token") {
+                json(status, "{}")
+            } else {
+                challenge(format!(
+                    "Bearer realm=\"https://{NAME}:{}/token\"",
+                    port_of(seen)
+                ))
+            }
+        });
+        let (client, host) = (fake.client(), fake.host());
+        assert_eq!(client.check(&host, None, None).await, Ok(()));
+        assert_eq!(fake.seen().len(), 2);
+        assert_eq!(
+            client.check(&host, None, Some(&login())).await,
+            Err(wrong())
+        );
+        assert_eq!(
+            client.digest(&reference(&fake), None, None).await,
+            Err(Fault::LoginRefused(Refused::Missing))
+        );
+    }
 }
 
 #[tokio::test]
@@ -159,25 +227,39 @@ async fn a_site_that_is_no_registry_never_sees_the_password() {
     });
     let absent = Fake::start(|_| json(404, "{}"));
     for fake in [page, large, endless, absent] {
-        assert_eq!(
-            fake.client().check(&fake.host(), Some(&login())).await,
-            Err(Fault::NotRegistry)
-        );
+        for login in [Some(&login()), None] {
+            assert_eq!(
+                fake.client().check(&fake.host(), None, login).await,
+                Err(Fault::NotRegistry)
+            );
+        }
         assert!(fake.seen().iter().all(|seen| seen.pass().is_none()));
     }
+    let unnamed = Fake::start(|_| json(200, "{}"));
+    let (client, host) = (unnamed.client(), unnamed.host());
+    assert_eq!(
+        client.check(&host, None, Some(&login())).await,
+        Err(Fault::NotRegistry)
+    );
+    assert_eq!(client.check(&host, None, None).await, Ok(()));
+    let seen = unnamed.seen();
+    assert_eq!(seen.len(), 2);
+    assert!(seen.iter().all(|seen| seen.pass().is_none()), "{seen:?}");
 }
 
 #[tokio::test]
 async fn a_registry_that_is_down_or_slow_is_unreachable_within_the_limit() {
     let down = Fake::start(|_| json(503, "{}"));
     assert_eq!(
-        down.client().check(&down.host(), None).await,
+        down.client().check(&down.host(), None, None).await,
         Err(Fault::Unreachable)
     );
     let slow = Fake::start(|_| Reply::Silence);
     let started = Instant::now();
     assert_eq!(
-        slow.client_within(HASTY).check(&slow.host(), None).await,
+        slow.client_within(HASTY)
+            .check(&slow.host(), None, None)
+            .await,
         Err(Fault::Unreachable)
     );
     assert!(started.elapsed() < HASTY * 3);
@@ -192,7 +274,7 @@ async fn a_certificate_of_another_name_or_authority_is_not_trusted() {
         (stranger.client(), fake.host()),
     ] {
         assert_eq!(
-            client.check(&host, Some(&login())).await,
+            client.check(&host, None, Some(&login())).await,
             Err(Fault::Certificate)
         );
     }
@@ -214,11 +296,17 @@ async fn an_address_of_the_server_itself_is_never_connected_to() {
         vec!["::ffff:169.254.169.254"],
         vec!["64:ff9b::7f00:1"],
         vec!["::127.0.0.1"],
+        vec!["2002:7f00:1::1"],
+        vec!["2002:a9fe:a9fe::"],
+        vec!["64:ff9b:1::7f00:1"],
+        vec!["64:ff9b:1:7f00:0:100::"],
+        vec!["64:ff9b:1:a9:fe:a9fe::"],
+        vec!["64:ff9b:1::"],
     ] {
         let places: Vec<IpAddr> = places.iter().map(|ip| ip.parse().unwrap()).collect();
         assert_eq!(
             fake.strict_client(places.clone())
-                .check(&fake.host(), Some(&login()))
+                .check(&fake.host(), None, Some(&login()))
                 .await,
             Err(Fault::Forbidden),
             "{places:?}"
@@ -227,13 +315,20 @@ async fn an_address_of_the_server_itself_is_never_connected_to() {
     let strict = fake.strict_client(Vec::new());
     for name in ["127.0.0.1", "169.254.169.254", "localhost", "a.localhost"] {
         assert_eq!(
-            strict.check(&fake.host_named(name), None).await,
+            strict.check(&fake.host_named(name), None, None).await,
             Err(Fault::Forbidden),
             "{name}"
         );
     }
     assert!(fake.seen().is_empty());
-    for open in ["10.0.0.7", "192.168.1.5", "fd00::7", "198.51.100.7"] {
+    for open in [
+        "10.0.0.7",
+        "192.168.1.5",
+        "fd00::7",
+        "198.51.100.7",
+        "2002:a00:7::1",
+        "64:ff9b:1::a00:7",
+    ] {
         assert!(!crate::address::is_closed(open.parse().unwrap()), "{open}");
     }
 }
@@ -243,7 +338,7 @@ async fn the_digest_of_a_tag_is_asked_for_and_checked() {
     let fake = Fake::start(behind_tokens);
     let digest = fake
         .client()
-        .digest(&reference(&fake), Some(&login()))
+        .digest(&reference(&fake), None, Some(&login()))
         .await;
     assert_eq!(digest.as_deref(), Ok(DIGEST));
     let seen = fake.seen();
@@ -273,7 +368,7 @@ async fn the_digest_of_a_tag_is_asked_for_and_checked() {
         (absent, Err(Fault::NotFound)),
     ] {
         assert_eq!(
-            fake.client().digest(&reference(&fake), None).await,
+            fake.client().digest(&reference(&fake), None, None).await,
             expected
         );
     }
@@ -307,6 +402,9 @@ fn hosts_and_references_are_read_strictly() {
         ("registry-1.docker.io", "docker.io"),
         ("registry.example.com:5000", "registry.example.com:5000"),
         ("10.0.0.7:5000", "10.0.0.7:5000"),
+        ("registry.example.com:443", "registry.example.com"),
+        ("registry.example.com:05000", "registry.example.com:5000"),
+        ("docker.io:443", "docker.io"),
     ] {
         assert_eq!(Host::parse(text).unwrap().as_str(), kept);
     }

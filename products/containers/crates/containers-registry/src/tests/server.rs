@@ -16,6 +16,7 @@ use crate::reference::Host;
 use crate::tls;
 
 pub(super) const NAME: &str = "registry.example.com";
+pub(super) const AUTH: &str = "auth.example.com";
 const HOLD: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug)]
@@ -71,7 +72,7 @@ impl Fake {
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let issuer = CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap();
         let key = KeyPair::generate().unwrap();
-        let certificate = CertificateParams::new(vec![NAME.to_owned()])
+        let certificate = CertificateParams::new(vec![NAME.to_owned(), AUTH.to_owned()])
             .unwrap()
             .signed_by(&key, &issuer)
             .unwrap();
@@ -117,21 +118,28 @@ impl Fake {
     }
 
     pub(super) fn client_within(&self, limit: Duration) -> Client {
-        self.client_at(vec![Ipv4Addr::LOCALHOST.into()], limit, |_| false)
+        Self::client_at(&[self], vec![Ipv4Addr::LOCALHOST.into()], limit, |_| false)
+    }
+
+    pub(super) fn client_trusting(&self, other: &Self) -> Client {
+        let places = vec![Ipv4Addr::LOCALHOST.into()];
+        Self::client_at(&[self, other], places, LIMIT, |_| false)
     }
 
     pub(super) fn strict_client(&self, places: Vec<IpAddr>) -> Client {
-        self.client_at(places, LIMIT, address::is_closed)
+        Self::client_at(&[self], places, LIMIT, address::is_closed)
     }
 
     fn client_at(
-        &self,
+        trusted: &[&Self],
         places: Vec<IpAddr>,
         limit: Duration,
         closed: fn(IpAddr) -> bool,
     ) -> Client {
         let mut roots = RootCertStore::empty();
-        roots.add(self.issuer.der().clone()).unwrap();
+        for fake in trusted {
+            roots.add(fake.issuer.der().clone()).unwrap();
+        }
         let verifier = WebPkiServerVerifier::builder_with_provider(
             Arc::new(roots),
             Arc::new(default_provider()),

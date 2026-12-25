@@ -1359,16 +1359,57 @@
         }
       },
       "registry": {
+        "action": {
+          "check": "Check",
+          "create": "Add a registry"
+        },
         "column": {
+          "error": "Error",
           "host": "Address",
           "login": "Login"
         },
         "component": {
           "title": "Registries"
         },
+        "confirm": {
+          "delete": "The panel forgets the registry together with its login. The containers that are already running keep running, but a private image is no longer downloaded from it."
+        },
+        "create": {
+          "title": "Add a registry"
+        },
         "empty": "No registries yet",
+        "error": {
+          "certificate": "The panel does not trust the certificate of the registry",
+          "changed": "The registry was changed meanwhile. Open it again",
+          "exists": "The registry {host} is already here",
+          "forbidden": "The panel never connects to this address",
+          "host": "The address looks like docker.io or registry.example.com:5000, without https:// and without a path",
+          "login": "Enter the login, without a colon",
+          "login_elsewhere": "The registry sends logins to another address, and the panel does not hand the password over to it",
+          "login_refused": "The registry does not accept this login and password",
+          "login_required": "The registry asks for a login and a password",
+          "name": "The name is empty or holds foreign signs",
+          "not_registry": "There is no image registry at this address",
+          "password": "Enter the password",
+          "retype": "Type the password again: the address has changed, and the old password is not sent to a new address",
+          "sealed": "The stored password of the registry cannot be opened. Type it again",
+          "unchecked": "The registry was not checked before it was saved",
+          "unreachable": "The registry does not answer"
+        },
+        "help": {
+          "host": "docker.io or registry.example.com:5000",
+          "kept": "Leave empty to keep the stored password; type it again when the address changes",
+          "login": "Leave empty when the registry is open to everyone",
+          "password": "Stored encrypted, never shown again"
+        },
+        "host": "Address",
         "list": {
           "title": "Registries"
+        },
+        "password": "Password",
+        "submit": "Check and save",
+        "update": {
+          "title": "Image registry"
         }
       },
       "volume": {

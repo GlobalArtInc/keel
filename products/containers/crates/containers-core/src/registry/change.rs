@@ -11,7 +11,7 @@ use keel::sdk::system::SecretCipher;
 use keel_containers_registry::{Client, Fault, Host, Invalid, Login, Refused};
 use keel_containers_rules::names::Registry;
 
-use super::keep::{opened, opened_as};
+use super::keep::{ERROR_HOST, login_host_of, opened, unsealed};
 use crate::api::RegistryProbe;
 use crate::entity::registry;
 
@@ -22,8 +22,8 @@ pub(crate) const CHECK: &str = "containers.registry.check";
 const MANAGE: &str = "containers.registry.manage";
 const SUBMIT: &str = "containers.registry.submit";
 const ERROR_NAME: &str = "containers.registry.error.name";
-const ERROR_HOST: &str = "containers.registry.error.host";
 const ERROR_LOGIN: &str = "containers.registry.error.login";
+const ERROR_LOGIN_HOST: &str = "containers.registry.error.login_host";
 const ERROR_PASSWORD: &str = "containers.registry.error.password";
 const ERROR_RETYPE: &str = "containers.registry.error.retype";
 const ERROR_EXISTS: &str = "containers.registry.error.exists";
@@ -38,8 +38,12 @@ const MAX_BATCH: usize = 100;
 pub(super) const ID_MAX: usize = 64;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
-#[schemars(crate = "keel::sdk::schemars")]
+#[serde(
+    crate = "keel::sdk::serde",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct RegistryCreate {
     #[schemars(length(min = 1, max = NAME_MAX))]
     name: String,
@@ -49,6 +53,9 @@ struct RegistryCreate {
     #[schemars(length(max = LOGIN_MAX), extend("x-ui" = json!({ "help": "containers.registry.help.login" })))]
     login: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = HOST_MAX), extend("x-ui" = json!({ "help": "containers.registry.help.login_host" })))]
+    login_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "help": "containers.registry.help.password" }), "maxLength" = PASSWORD_MAX))]
     password: Option<Secret>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -57,8 +64,12 @@ struct RegistryCreate {
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
-#[schemars(crate = "keel::sdk::schemars")]
+#[serde(
+    crate = "keel::sdk::serde",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct RegistryUpdate {
     #[schemars(length(min = 1, max = ID_MAX))]
     id: String,
@@ -69,6 +80,9 @@ struct RegistryUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = LOGIN_MAX), extend("x-ui" = json!({ "help": "containers.registry.help.login" })))]
     login: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = HOST_MAX), extend("x-ui" = json!({ "help": "containers.registry.help.login_host" })))]
+    login_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "help": "containers.registry.help.kept" }), "maxLength" = PASSWORD_MAX))]
     password: Option<Secret>,
@@ -108,6 +122,7 @@ struct Deleted {
 struct Proof {
     host: String,
     login: Option<String>,
+    login_host: Option<String>,
     seen: Option<DateTime<Utc>>,
     error: Option<String>,
 }
@@ -116,6 +131,7 @@ struct Wanted<'a> {
     name: &'a str,
     host: Host,
     login: Option<&'a str>,
+    login_host: Option<Host>,
     password: Option<&'a str>,
 }
 
@@ -124,19 +140,21 @@ impl<'a> Wanted<'a> {
         name: &'a str,
         host: &str,
         login: Option<&'a String>,
+        login_host: Option<&str>,
         password: Option<&'a Secret>,
     ) -> Result<Self> {
         let name = name.trim();
         if name.is_empty() || name.chars().any(char::is_control) {
             return Err(KeelError::validation(ERROR_NAME).field("name"));
         }
-        let host = Registry::new(host.trim().to_ascii_lowercase())
-            .ok()
-            .and_then(|registry| Host::parse(registry.as_str()).ok())
-            .ok_or_else(|| KeelError::validation(ERROR_HOST).field("host"))?;
+        let host = host_in("host", host)?;
         let login = login
             .map(|login| login.trim())
             .filter(|login| !login.is_empty());
+        let login_host = login_host
+            .filter(|host| !host.trim().is_empty())
+            .map(|host| host_in("loginHost", host))
+            .transpose()?;
         let password = password
             .map(Secret::expose)
             .filter(|password| !password.is_empty());
@@ -147,13 +165,19 @@ impl<'a> Wanted<'a> {
             name,
             host,
             login,
+            login_host,
             password,
         })
+    }
+
+    fn login_host(&self) -> Option<&str> {
+        self.login_host.as_ref().map(Host::as_str)
     }
 
     fn is_at(&self, row: &registry::Model) -> bool {
         row.host == self.host.as_str()
             && row.login.as_deref() == self.login
+            && row.login_host.as_deref() == self.login_host()
             && self.password.is_none()
     }
 
@@ -170,9 +194,13 @@ impl<'a> Wanted<'a> {
         row: &registry::Model,
         cipher: &dyn SecretCipher,
     ) -> Result<Option<Login>> {
+        let nowhere_new = row.host == self.host.as_str()
+            && (self.login_host.is_none() || row.login_host.as_deref() == self.login_host());
         match (self.login, self.password, row.password_sealed.as_deref()) {
-            (Some(user), None, Some(sealed)) if row.host == self.host.as_str() => {
-                opened_as(cipher, user, sealed).map(Some)
+            (Some(user), None, Some(sealed)) if nowhere_new => {
+                Login::new(user, unsealed(cipher, sealed)?.expose())
+                    .map(Some)
+                    .map_err(unfit)
             }
             (Some(_), None, Some(_)) => Err(KeelError::validation(ERROR_RETYPE).field("password")),
             _ => self.typed(),
@@ -183,6 +211,7 @@ impl<'a> Wanted<'a> {
         Proof {
             host: self.host.as_str().to_owned(),
             login: self.login.map(str::to_owned),
+            login_host: self.login_host().map(str::to_owned),
             seen,
             error: error.map(str::to_owned),
         }
@@ -196,6 +225,7 @@ impl<'a> Wanted<'a> {
         let proof = proof.ok_or_else(changed)?;
         if proof.host == self.host.as_str()
             && proof.login.as_deref() == self.login
+            && proof.login_host.as_deref() == self.login_host()
             && proof.seen == seen
         {
             Ok(proof)
@@ -217,6 +247,7 @@ pub(crate) fn create() -> FunctionDef {
                 &params.name,
                 &params.host,
                 params.login.as_ref(),
+                params.login_host.as_deref(),
                 params.password.as_ref(),
             )?;
             let proof = params
@@ -231,6 +262,7 @@ pub(crate) fn create() -> FunctionDef {
                 name: Set(wanted.name.to_owned()),
                 host: Set(wanted.host.as_str().to_owned()),
                 login: Set(wanted.login.map(str::to_owned)),
+                login_host: Set(wanted.login_host().map(str::to_owned)),
                 password_sealed: Set(sealed),
                 checked_at: Set(Some(now)),
                 error: Set(proof.error.clone()),
@@ -256,6 +288,7 @@ pub(crate) fn update() -> FunctionDef {
                 &params.name,
                 &params.host,
                 params.login.as_ref(),
+                params.login_host.as_deref(),
                 params.password.as_ref(),
             )?;
             let tx = call.tx()?;
@@ -274,6 +307,7 @@ pub(crate) fn update() -> FunctionDef {
                 let proof = wanted.proven(params.checked.as_ref(), Some(current.updated_at))?;
                 row.host = Set(wanted.host.as_str().to_owned());
                 row.login = Set(wanted.login.map(str::to_owned));
+                row.login_host = Set(wanted.login_host().map(str::to_owned));
                 if login.is_none() || wanted.password.is_some() {
                     row.password_sealed = Set(sealed(&call, login.as_ref())?);
                 }
@@ -337,11 +371,20 @@ pub(crate) async fn probe_create(call: Call<Value>) -> Result<Before> {
         &given.name,
         &given.host,
         given.login.as_ref(),
+        given.login_host.as_deref(),
         given.password.as_ref(),
     )?;
     let login = wanted.typed()?;
     refuse_taken(call.db(), &wanted.host, None).await?;
-    let error = accepted(probe(&call, &wanted.host, login.as_ref()).await)?;
+    let error = accepted(
+        probe(
+            &call,
+            &wanted.host,
+            wanted.login_host.as_ref(),
+            login.as_ref(),
+        )
+        .await,
+    )?;
     proceed(&wanted.proof(None, error))
 }
 
@@ -352,6 +395,7 @@ pub(crate) async fn probe_update(call: Call<Value>) -> Result<Before> {
         &given.name,
         &given.host,
         given.login.as_ref(),
+        given.login_host.as_deref(),
         given.password.as_ref(),
     )?;
     let current = found(call.db(), &given.id).await?;
@@ -361,7 +405,15 @@ pub(crate) async fn probe_update(call: Call<Value>) -> Result<Before> {
     let cipher = call.require::<dyn SecretCipher>()?;
     let login = wanted.typed_or_kept(&current, cipher.as_ref())?;
     refuse_taken(call.db(), &wanted.host, Some(&current.id)).await?;
-    let error = accepted(probe(&call, &wanted.host, login.as_ref()).await)?;
+    let error = accepted(
+        probe(
+            &call,
+            &wanted.host,
+            wanted.login_host.as_ref(),
+            login.as_ref(),
+        )
+        .await,
+    )?;
     proceed(&wanted.proof(Some(current.updated_at), error))
 }
 
@@ -370,20 +422,29 @@ pub(crate) async fn probe_check(call: Call<Value>) -> Result<Before> {
     refuse_forged(given.checked.as_ref())?;
     let current = found(call.db(), &given.id).await?;
     let host = Host::parse(&current.host).map_err(|_| KeelError::unavailable(ERROR_HOST))?;
+    let login_host = login_host_of(&current)?;
     let login = opened(call.require::<dyn SecretCipher>()?.as_ref(), &current)?;
-    let error = probe(&call, &host, login.as_ref()).await.err().map(key_of);
+    let error = probe(&call, &host, login_host.as_ref(), login.as_ref())
+        .await
+        .err();
     proceed(&Proof {
         host: current.host,
         login: current.login,
+        login_host: current.login_host,
         seen: Some(current.updated_at),
-        error: error.map(str::to_owned),
+        error: error.map(|fault| key_of(&fault).to_owned()),
     })
 }
 
-async fn probe(call: &Call<Value>, host: &Host, login: Option<&Login>) -> Result<(), Fault> {
+async fn probe(
+    call: &Call<Value>,
+    host: &Host,
+    login_host: Option<&Host>,
+    login: Option<&Login>,
+) -> Result<(), Fault> {
     match call.require::<dyn RegistryProbe>() {
-        Ok(other) => other.check(host.as_str(), login).await,
-        Err(_) => Client::new(PROBE)?.check(host, login).await,
+        Ok(other) => other.check(host, login_host, login).await,
+        Err(_) => Client::new(PROBE)?.check(host, login_host, login).await,
     }
 }
 
@@ -391,19 +452,24 @@ fn accepted(answer: Result<(), Fault>) -> Result<Option<&'static str>> {
     let Err(fault) = answer else {
         return Ok(None);
     };
-    let field = match fault {
-        Fault::Unreachable | Fault::Certificate => return Ok(Some(key_of(fault))),
+    let field = match &fault {
+        Fault::Unreachable | Fault::Certificate => return Ok(Some(key_of(&fault))),
+        Fault::LoginRefused(Refused::Elsewhere(place)) => {
+            return Err(KeelError::validation(ERROR_LOGIN_HOST)
+                .field("loginHost")
+                .param("host", place.as_str()));
+        }
         Fault::Forbidden
         | Fault::NotRegistry
         | Fault::NotFound
-        | Fault::LoginRefused(Refused::Elsewhere) => "host",
+        | Fault::LoginRefused(Refused::Realm) => "host",
         Fault::LoginRefused(Refused::Wrong) => "password",
         Fault::LoginRefused(Refused::Missing) => "login",
     };
-    Err(KeelError::validation(key_of(fault)).field(field))
+    Err(KeelError::validation(key_of(&fault)).field(field))
 }
 
-fn key_of(fault: Fault) -> &'static str {
+fn key_of(fault: &Fault) -> &'static str {
     match fault {
         Fault::Forbidden => "containers.registry.error.forbidden",
         Fault::Unreachable => "containers.registry.error.unreachable",
@@ -411,8 +477,16 @@ fn key_of(fault: Fault) -> &'static str {
         Fault::NotRegistry | Fault::NotFound => "containers.registry.error.not_registry",
         Fault::LoginRefused(Refused::Wrong) => "containers.registry.error.login_refused",
         Fault::LoginRefused(Refused::Missing) => "containers.registry.error.login_required",
-        Fault::LoginRefused(Refused::Elsewhere) => "containers.registry.error.login_elsewhere",
+        Fault::LoginRefused(Refused::Elsewhere(_)) => "containers.registry.error.login_elsewhere",
+        Fault::LoginRefused(Refused::Realm) => "containers.registry.error.login_realm",
     }
+}
+
+fn host_in(field: &str, text: &str) -> Result<Host> {
+    Registry::new(text.trim().to_ascii_lowercase())
+        .ok()
+        .and_then(|registry| Host::parse(registry.as_str()).ok())
+        .ok_or_else(|| KeelError::validation(ERROR_HOST).field(field))
 }
 
 fn unfit(invalid: Invalid) -> KeelError {
@@ -489,7 +563,7 @@ fn form(title: &str) -> Form {
     Form::new(title)
         .submit(SUBMIT)
         .submit_icon("plug")
-        .page("main", ["name", "host", "login", "password"])
+        .page("main", ["name", "host", "login", "loginHost", "password"])
 }
 
 #[cfg(test)]
@@ -506,13 +580,16 @@ mod tests {
             Fault::NotFound,
             Fault::LoginRefused(Refused::Wrong),
             Fault::LoginRefused(Refused::Missing),
-            Fault::LoginRefused(Refused::Elsewhere),
-        ]
-        .map(key_of);
+            Fault::LoginRefused(Refused::Elsewhere(
+                Host::parse("a.example.com").expect("a host"),
+            )),
+            Fault::LoginRefused(Refused::Realm),
+        ];
         let own = [
             ERROR_NAME,
             ERROR_HOST,
             ERROR_LOGIN,
+            ERROR_LOGIN_HOST,
             ERROR_PASSWORD,
             ERROR_RETYPE,
             ERROR_EXISTS,
@@ -525,7 +602,7 @@ mod tests {
             include_str!("../../i18n/ru.json"),
         ] {
             let words: Value = serde_json::from_str(text).expect("a dictionary");
-            for key in faults.iter().chain(&own) {
+            for key in faults.iter().map(key_of).chain(own) {
                 let place = format!("/{}", key.replace('.', "/"));
                 assert!(words.pointer(&place).is_some_and(Value::is_string), "{key}");
             }

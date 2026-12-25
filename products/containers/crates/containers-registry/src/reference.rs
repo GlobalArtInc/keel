@@ -33,7 +33,7 @@ impl Host {
                 if port == 0 {
                     return Err(Invalid::Host);
                 }
-                Some(port)
+                Some(port).filter(|port| *port != HTTPS)
             }
             Some(_) => return Err(Invalid::Host),
             None => None,
@@ -59,7 +59,10 @@ impl Host {
             });
         }
         Ok(Self {
-            text: text.to_owned(),
+            text: match port {
+                Some(port) => format!("{name}:{port}"),
+                None => name.to_owned(),
+            },
             name: name.to_owned(),
             port,
         })

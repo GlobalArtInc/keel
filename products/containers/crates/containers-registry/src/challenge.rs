@@ -23,7 +23,11 @@ pub(crate) enum Way {
     Token { realm: Url, service: Option<String> },
 }
 
-pub(crate) fn way(host: &Host, headers: &HeaderMap) -> Result<Way, Fault> {
+pub(crate) fn way(
+    host: &Host,
+    login_host: Option<&Host>,
+    headers: &HeaderMap,
+) -> Result<Way, Fault> {
     let mut fallback = Err(Fault::NotRegistry);
     let offered = headers
         .get_all(WWW_AUTHENTICATE)
@@ -38,33 +42,45 @@ pub(crate) fn way(host: &Host, headers: &HeaderMap) -> Result<Way, Fault> {
             let Some(realm) = challenge.param("realm") else {
                 continue;
             };
-            match entrusted(host, realm) {
-                Some(realm) => {
+            match entrusted(host, login_host, realm) {
+                Ok(realm) => {
                     return Ok(Way::Token {
                         realm,
                         service: challenge.param("service").map(str::to_owned),
                     });
                 }
-                None if fallback.is_err() => {
-                    fallback = Err(Fault::LoginRefused(Refused::Elsewhere));
+                Err(refused) if fallback.is_err() => {
+                    fallback = Err(Fault::LoginRefused(refused));
                 }
-                None => {}
+                Err(_) => {}
             }
         }
     }
     fallback
 }
 
-fn entrusted(host: &Host, realm: &str) -> Option<Url> {
-    let mut url = Url::parse(realm).ok()?;
+fn entrusted(host: &Host, login_host: Option<&Host>, realm: &str) -> Result<Url, Refused> {
+    let mut url = Url::parse(realm).map_err(|_| Refused::Realm)?;
     if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
-        return None;
+        return Err(Refused::Realm);
     }
     url.set_fragment(None);
-    let name = url.host_str()?;
+    let name = url.host_str().ok_or(Refused::Realm)?;
     let known =
         host.own_port().is_none() && url.port().is_none() && FOREIGN.contains(&(host.name(), name));
-    (name == host.door() || known).then_some(url)
+    if name == host.door() || known {
+        return Ok(url);
+    }
+    let place = match url.port() {
+        Some(port) => Host::parse(&format!("{name}:{port}")),
+        None => Host::parse(name),
+    }
+    .map_err(|_| Refused::Realm)?;
+    if login_host == Some(&place) {
+        Ok(url)
+    } else {
+        Err(Refused::Elsewhere(place))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -147,7 +163,7 @@ mod tests {
         for value in offered {
             headers.append(WWW_AUTHENTICATE, HeaderValue::from_static(value));
         }
-        way(&Host::parse(host).unwrap(), &headers)
+        way(&Host::parse(host).unwrap(), None, &headers)
     }
 
     fn token(realm: &str, service: Option<&str>) -> Result<Way, Fault> {
@@ -216,7 +232,50 @@ mod tests {
             ("a.example.com", "/token", false),
         ] {
             let host = Host::parse(host).unwrap();
-            assert_eq!(entrusted(&host, realm).is_some(), kept, "{host} {realm}");
+            assert_eq!(
+                entrusted(&host, None, realm).is_ok(),
+                kept,
+                "{host} {realm}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_login_follows_to_another_address_only_when_it_is_named_exactly() {
+        let host = Host::parse("registry.example.com").unwrap();
+        let elsewhere = |place: &str| Err(Refused::Elsewhere(Host::parse(place).unwrap()));
+        for (named, realm, expected) in [
+            ("gitlab.example.com", "https://gitlab.example.com/a", Ok(())),
+            (
+                "gitlab.example.com",
+                "https://gitlab.example.com:443/a",
+                Ok(()),
+            ),
+            (
+                "gitlab.example.com",
+                "https://gitlab.example.com:8443/a",
+                elsewhere("gitlab.example.com:8443"),
+            ),
+            (
+                "example.com",
+                "https://gitlab.example.com/a",
+                elsewhere("gitlab.example.com"),
+            ),
+            (
+                "gitlab.example.com",
+                "https://a.gitlab.example.com/a",
+                elsewhere("a.gitlab.example.com"),
+            ),
+            (
+                "gitlab.example.com",
+                "http://gitlab.example.com/a",
+                Err(Refused::Realm),
+            ),
+            ("gitlab.example.com", "https://[::1]/a", Err(Refused::Realm)),
+        ] {
+            let named = Host::parse(named).unwrap();
+            let followed = entrusted(&host, Some(&named), realm).map(|_| ());
+            assert_eq!(followed, expected, "{named} {realm}");
         }
     }
 }

@@ -79,16 +79,23 @@ impl Client {
         }
     }
 
-    pub async fn check(&self, host: &Host, login: Option<&Login>) -> Result<(), Fault> {
-        self.in_time(self.checked(host, login)).await
+    pub async fn check(
+        &self,
+        host: &Host,
+        login_host: Option<&Host>,
+        login: Option<&Login>,
+    ) -> Result<(), Fault> {
+        self.in_time(self.checked(host, login_host, login)).await
     }
 
     pub async fn digest(
         &self,
         reference: &Reference,
+        login_host: Option<&Host>,
         login: Option<&Login>,
     ) -> Result<String, Fault> {
-        self.in_time(self.digested(reference, login)).await
+        self.in_time(self.digested(reference, login_host, login))
+            .await
     }
 
     async fn in_time<T>(&self, asked: impl Future<Output = Result<T, Fault>>) -> Result<T, Fault> {
@@ -97,9 +104,15 @@ impl Client {
             .unwrap_or(Err(Fault::Unreachable))
     }
 
-    async fn checked(&self, host: &Host, login: Option<&Login>) -> Result<(), Fault> {
+    async fn checked(
+        &self,
+        host: &Host,
+        login_host: Option<&Host>,
+        login: Option<&Login>,
+    ) -> Result<(), Fault> {
         let asked = Asked {
             host,
+            login_host,
             url: host.url("").map_err(|_| Fault::NotRegistry)?,
             accept: ANY,
             scope: None,
@@ -111,17 +124,26 @@ impl Client {
             .await?;
         let mut told = false;
         if answer.status().is_success() {
-            is_registry(answer).await?;
             let Some(login) = login else {
-                return Ok(());
+                return is_registry(answer).await;
             };
+            if !is_version_two(&answer) {
+                return Err(Fault::NotRegistry);
+            }
             answer = line
                 .send(Method::GET, &asked.url, asked.accept, Some(login.basic()))
                 .await?;
             told = true;
         }
+        let open_by_token = login.is_none()
+            && answer.status() == StatusCode::UNAUTHORIZED
+            && matches!(
+                challenge::way(host, login_host, answer.headers()),
+                Ok(Way::Token { .. })
+            );
         match self.settled(&line, Method::GET, &asked, answer, told).await {
             Ok(answer) => is_registry(answer).await,
+            Err(Fault::LoginRefused(Refused::Missing)) if open_by_token => Ok(()),
             Err(Fault::NotFound) => Err(Fault::NotRegistry),
             Err(fault) => Err(fault),
         }
@@ -130,11 +152,13 @@ impl Client {
     async fn digested(
         &self,
         reference: &Reference,
+        login_host: Option<&Host>,
         login: Option<&Login>,
     ) -> Result<String, Fault> {
         let host = reference.host();
         let asked = Asked {
             host,
+            login_host,
             url: reference.url().map_err(|_| Fault::NotRegistry)?,
             accept: MANIFESTS,
             scope: Some(reference.scope()),
@@ -183,7 +207,7 @@ impl Client {
         mut told: bool,
     ) -> Result<Response, Fault> {
         if answer.status() == StatusCode::UNAUTHORIZED {
-            let way = challenge::way(asked.host, answer.headers());
+            let way = challenge::way(asked.host, asked.login_host, answer.headers());
             if told && matches!(way, Ok(Way::Basic) | Err(Fault::NotRegistry)) {
                 return Err(Fault::LoginRefused(Refused::Wrong));
             }
@@ -291,6 +315,7 @@ impl Client {
 
 struct Asked<'a> {
     host: &'a Host,
+    login_host: Option<&'a Host>,
     url: Url,
     accept: &'static str,
     scope: Option<String>,
@@ -356,13 +381,16 @@ fn odd(status: StatusCode) -> Fault {
     }
 }
 
-async fn is_registry(answer: Response) -> Result<(), Fault> {
-    let named = answer
+fn is_version_two(answer: &Response) -> bool {
+    answer
         .headers()
         .get(VERSION)
         .and_then(|version| version.to_str().ok())
-        .is_some_and(|version| version.trim().starts_with(VERSION_TWO));
-    if named {
+        .is_some_and(|version| version.trim().starts_with(VERSION_TWO))
+}
+
+async fn is_registry(answer: Response) -> Result<(), Fault> {
+    if is_version_two(&answer) {
         return Ok(());
     }
     let body = read(answer).await?;
