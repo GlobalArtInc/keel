@@ -131,6 +131,7 @@ async fn the_platform_menu_is_three_groups_of_sections_cut_by_level_and_a_sectio
                     (
                         "system/install",
                         &[
+                            "system/install/components",
                             "system/install/products",
                             "system/install/updates",
                             "system/install/plugins",
