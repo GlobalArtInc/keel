@@ -3,8 +3,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use keel_sdk::runtime::{
-    Contributions, Guard, HookDef, Invoker, PermissionDef, ServiceKey, Services, StartHook,
-    StopHook, UiError, ViewDef,
+    Contributions, Guard, HookDef, Invoker, Ownership, PermissionDef, ServiceKey, Services,
+    StartHook, StopHook, UiError, ViewDef,
 };
 use keel_sdk::system::{
     AccountSource, AdvisoryLock, Backups, Caller, EventRelay, Extension, Extensions, ExternalHook,
@@ -337,6 +337,11 @@ pub enum FreezeProblem {
     PostOnlyNotDownload {
         function: String,
         kind: &'static str,
+    },
+    #[error("function {function}: a byte stream {problem}")]
+    Pipe {
+        function: String,
+        problem: &'static str,
     },
     #[error(
         "function {function}: field {field} names the upload function {upload} without {X_KEEL}.options"
@@ -862,6 +867,53 @@ fn kind(kind: Kind) -> &'static str {
         Kind::Download => "download",
         Kind::Upload => "upload",
     }
+}
+
+fn pipe_faults(function: &Function) -> impl Iterator<Item = &'static str> {
+    let def = &function.def;
+    [
+        (
+            def.kind() != Kind::Action || def.mode() != Mode::Write,
+            "is a write action",
+        ),
+        (
+            function.descriptor.access.level == Level::Guest,
+            "needs a signed-in caller",
+        ),
+        (
+            *def.ownership() == Ownership::Undeclared,
+            "declares neither owned nor unowned",
+        ),
+        (
+            !function.within().is_empty() || !function.patched().is_empty(),
+            "runs outside a transaction and takes no within hook or stored field",
+        ),
+        (
+            def.idempotency() == Idempotency::Required,
+            "is opened anew by every call and requires no idempotency key",
+        ),
+        (
+            def.owned().is_some() && !names_one_object(&function.descriptor),
+            "opens one object, so its key is a required string",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(broken, problem)| broken.then_some(problem))
+}
+
+fn names_one_object(descriptor: &Descriptor) -> bool {
+    let (Some(key), params) = (descriptor.key.as_deref(), &descriptor.params) else {
+        return false;
+    };
+    let required = params
+        .get("required")
+        .and_then(Value::as_array)
+        .is_some_and(|required| required.iter().any(|name| name == key));
+    required
+        && params
+            .get("properties")
+            .and_then(|properties| properties.get(key))
+            .is_some_and(|property| has_plain_type(property, params.get("$defs"), "string"))
 }
 
 struct Freezer {
@@ -1635,6 +1687,14 @@ impl Freezer {
                     function: function.name().to_owned(),
                     kind: kind(function.descriptor.kind),
                 });
+            }
+            if function.def.is_pipe() {
+                for problem in pipe_faults(function) {
+                    problems.push(FreezeProblem::Pipe {
+                        function: function.name().to_owned(),
+                        problem,
+                    });
+                }
             }
         }
         let mut placed = BTreeSet::new();
@@ -4225,6 +4285,108 @@ mod tests {
         ["base"],
         outside_on_edit_init
     );
+
+    mod piped {
+        use keel_sdk::Owned;
+        use keel_sdk::sea_orm::entity::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "piping_key")]
+        pub struct Model {
+            #[sea_orm(primary_key, auto_increment = false)]
+            pub id: String,
+            pub account_id: String,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub enum Relation {}
+
+        impl ActiveModelBehavior for ActiveModel {}
+
+        impl Owned for Entity {
+            fn account_column() -> Self::Column {
+                Column::AccountId
+            }
+        }
+    }
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Loose {
+        #[serde(default, rename = "id")]
+        _id: String,
+    }
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Nullable {
+        #[serde(rename = "id")]
+        #[schemars(required, extend("type" = ["string", "null"]))]
+        _id: Option<String>,
+    }
+
+    fn piping_init(r: &mut Registrar) -> Result<()> {
+        let pipe = |name: &str| function::<Item, PipeTicket>(name).level(Level::User);
+        let open = |_: Call<Item>| async { Ok(ByteStream::new(keel_sdk::tokio::io::empty())) };
+        r.pipe(pipe("piping.item.open").unowned(), open)
+            .pipe(pipe("piping.item.read").unowned().mode(Mode::Read), open)
+            .pipe(
+                pipe("piping.item.guest").unowned().level(Level::Guest),
+                open,
+            )
+            .pipe(pipe("piping.item.nobody"), open)
+            .pipe(pipe("piping.item.hooked").unowned(), open)
+            .within("piping.item.hooked", |_: Call<Value>| async { Ok(()) })
+            .pipe(pipe("piping.item.stored").unowned(), open)
+            .patch(
+                DescriptorPatch::new("piping.item.stored")
+                    .field("late", json_schema!({ "type": "string" }))
+                    .store(|_, _| async { Ok(()) }),
+            )
+            .pipe(
+                pipe("piping.item.keyed")
+                    .unowned()
+                    .idempotent(Idempotency::Required),
+                open,
+            )
+            .pipe(
+                function::<Loose, PipeTicket>("piping.key.loose")
+                    .level(Level::User)
+                    .owned::<piped::Entity>(),
+                |_: Call<Loose>| async { Ok(ByteStream::new(keel_sdk::tokio::io::empty())) },
+            )
+            .pipe(
+                function::<Nullable, PipeTicket>("piping.key.nullable")
+                    .level(Level::User)
+                    .owned::<piped::Entity>(),
+                |_: Call<Nullable>| async { Ok(ByteStream::new(keel_sdk::tokio::io::empty())) },
+            )
+            .pipe(
+                function::<Nothing, PipeTicket>("piping.key.undeclared")
+                    .level(Level::User)
+                    .owned::<piped::Entity>(),
+                |_: Call<Nothing>| async { Ok(ByteStream::new(keel_sdk::tokio::io::empty())) },
+            );
+        Ok(())
+    }
+
+    module!(PIPING, "piping", [], piping_init);
+
+    #[test]
+    fn a_byte_stream_is_an_owned_or_unowned_write_action_of_a_signed_in_caller_and_no_more() {
+        assert_eq!(
+            problems(&[&PIPING], &[]),
+            [
+                "function piping.item.guest: a byte stream needs a signed-in caller",
+                "function piping.item.hooked: a byte stream runs outside a transaction and takes no within hook or stored field",
+                "function piping.item.keyed: a byte stream is opened anew by every call and requires no idempotency key",
+                "function piping.item.nobody: a byte stream declares neither owned nor unowned",
+                "function piping.item.read: a byte stream is a write action",
+                "function piping.item.stored: a byte stream runs outside a transaction and takes no within hook or stored field",
+                "function piping.key.loose: a byte stream opens one object, so its key is a required string",
+                "function piping.key.nullable: a byte stream opens one object, so its key is a required string",
+                "function piping.key.undeclared: a byte stream opens one object, so its key is a required string",
+            ]
+        );
+    }
 
     fn dangling_init(r: &mut Registrar) -> Result<()> {
         r.function(form(

@@ -5,7 +5,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use keel_types::{Access, Descriptor, Level, LogLine};
+use keel_types::{Access, Descriptor, Level, LogLine, PipeTicket};
 use schemars::{JsonSchema, Schema};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -19,7 +19,7 @@ use crate::host::{AgentOp, ConfigTemplate};
 use crate::lifecycle::AccountLifecycle;
 use crate::limit::{LimitDef, LimitUsage};
 use crate::services::{ServiceKey, Services};
-use crate::stream::Lines;
+use crate::stream::{ByteStream, Lines};
 use crate::system::Endpoint;
 use crate::ui::ViewSpec;
 
@@ -509,6 +509,15 @@ impl Registrar {
         Fut: Future<Output = Result<Lines>> + Send + 'static,
     {
         self.function(builder.lines(handler))
+    }
+
+    pub fn pipe<P, F, Fut>(&mut self, builder: FunctionBuilder<P, PipeTicket>, open: F) -> &mut Self
+    where
+        P: DeserializeOwned + JsonSchema + Send + 'static,
+        F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<ByteStream>> + Send + 'static,
+    {
+        self.function(builder.pipe(open))
     }
 
     pub fn view(&mut self, name: &str, spec: ViewSpec) -> &mut Self {

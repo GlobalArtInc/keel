@@ -26,12 +26,12 @@ The frontend, the CLI (`ctl` over the local socket), the external HTTP API, plug
 products are all clients of the same dispatcher and receive the same envelope. There is no second
 code path for any of them: a plugin's `call` frame, a peer's `POST /api/v1/call/{func}` with a
 `kpt_` token and a browser's cookie request enter the same pipeline. The only routes that bypass
-descriptors are the raw routes `/api/v1/x/<module>/…` for upload, download, a WebSocket terminal
-or VNC; they are allowed only behind authentication and with an audit event. The ones built so
-far are the kernel's projection of the `download` and `upload` kinds, served through the whole
-pipeline, and since M5 the `GET` of a `stream` function answering server-sent events; a free-form
-raw route a module registers itself waits for the terminal and VNC of `panel`, which M5 left out
-([05-modules.md](05-modules.md)).
+descriptors are the raw routes `/api/v1/x/<module>/…` for upload, download and a stream of lines;
+they are allowed only behind authentication and with an audit event. They are the kernel's
+projection of the `download` and `upload` kinds, served through the whole pipeline, and since M5
+the `GET` of a `stream` function answering server-sent events. There is no free-form raw route a
+module registers itself: a channel of bytes, a terminal or the screen of a machine, is opened by
+a function registered with `r.pipe` ([05-modules.md](05-modules.md)).
 
 A module registers its functions in `init` through the registrar (`r.function(zone::edit())`);
 the registries are frozen during boot, after every module's `init` and before `start`, and
@@ -148,6 +148,30 @@ What each kind means for the pipeline and the renderer:
 | `stream`    | `LogLine` frames over server-sent events on the raw route, for example a log tail; registered with `r.stream`.     |
 | `download`  | Returns `{ filename, content_type }` and streams a body; always behind a guard and an audit event.                  |
 | `upload`    | Multipart parameters; always behind a guard and an audit event.                                                    |
+
+A function registered with `r.pipe` opens a **byte stream**: a terminal, the screen of a machine.
+It is an `action` in the mode `write` whose result is a `PipeTicket { ticket, path, expiresAt }`,
+so a read-only token may not call it and its opening is audited as any other write. It passes the
+whole pipeline (level, permission, ownership, module guards, `before` hooks and the hooks of
+plugins, whose veto closes the way) before its handler opens the stream, and no stream outlives a
+call that failed. Four things set it apart from other writes:
+
+- it runs outside a transaction and the handler sees a read call: `call.tx()` and `call.emit()`
+  answer an error, and `within` hooks and patched fields with a store hook are refused at
+  start-up;
+- it knows no idempotency: every call opens a stream anew, an `Idempotency-Key` has no effect, and
+  a function that requires one is refused at start-up;
+- it does not start without `.owned()` or `.unowned()`, whether it has a `key` or not, and a guest
+  may not be its level; an owned one opens one object, so its key is a required parameter of the
+  type string, neither nullable nor an array;
+- it is called over HTTP alone, by the caller that can hand out a ticket: a nested `invoke`, the
+  local socket, a plugin and a job answer `keel.error.pipe_route`.
+
+The `before` hooks and the hooks of plugins speak at the opening alone; an open stream is not put
+to them again. They may change any parameter but the key: a hook that names another object fails
+the call with `keel.error.pipe_moved` before the handler runs. What a `before` hook adds is not
+validated at the opening, so a field above the caller's level or outside the schema is refused only
+when the access to the stream is checked again.
 
 The request and response shapes for `options`, `recompute`, group editing, wizard steps and
 download / upload / stream are tabulated in [10-contracts.md](10-contracts.md); how each kind is
@@ -452,11 +476,11 @@ The guard stage runs the checks a function's `access` and its registrations impl
   `keel.error.token_on_behalf`. The guard runs for the entered call only: a nested
   `invoke` belongs to a call the guard already admitted, the same rule as module guards.
 - **Module guards.** Guards contributed by modules, such as the `auth` module's IP rules and
-  rate limit, and the guard a module attaches to a raw route. A module registers one with
-  `r.guard(Arc<dyn Guard>)`; the guard receives the function name and the call, runs on a
-  pooled connection for every call that enters through a transport, and refuses with any error
-  code (`rate_limited`, `forbidden`). A nested `invoke` does not run module guards: it belongs
-  to a request the guards already admitted.
+  rate limit; they stand before a raw route and a byte stream as before any call. A module
+  registers one with `r.guard(Arc<dyn Guard>)`; the guard receives the function name and the
+  call, runs on a pooled connection for every call that enters through a transport, and refuses
+  with any error code (`rate_limited`, `forbidden`). A nested `invoke` does not run module
+  guards: it belongs to a request the guards already admitted.
 - **OwnedGuard.** Mandatory for every function that declares a `key`. Before the handler runs,
   the kernel loads the `account_id` of the row named by the key — or of every id in a batch,
   when the key parameter is an array such as `ids`, checked element by element — and checks it

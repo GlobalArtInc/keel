@@ -11,7 +11,7 @@ use keel_types::descriptor::{
     Access, DESCRIPTOR_VERSION, Descriptor, Idempotency, Kind, Mode, POST_ONLY, X_KEEL,
     is_post_only,
 };
-use keel_types::{DownloadFile, Level, ListQuery, LogLine, Page, Sort, SortDir};
+use keel_types::{DownloadFile, Level, ListQuery, LogLine, Page, PipeTicket, Sort, SortDir};
 use schemars::{JsonSchema, Schema, json_schema, schema_for};
 use sea_orm::{IdenStatic, Iterable, PrimaryKeyToColumn};
 use serde::Serialize;
@@ -23,7 +23,7 @@ use crate::call::Call;
 use crate::download::DownloadOutcome;
 use crate::error::{KeelError, Result};
 use crate::list::{ListSource, ListSpec};
-use crate::stream::Lines;
+use crate::stream::{ByteStream, Lines};
 use crate::ui::{UiDef, UiError};
 
 pub type ErasedHandler =
@@ -124,6 +124,7 @@ struct Definition {
     internal: bool,
     exempt_from_read_only: bool,
     post_only: bool,
+    pipe: bool,
     idempotency: Idempotency,
 }
 
@@ -153,6 +154,7 @@ pub fn function<P, R>(name: &str) -> FunctionBuilder<P, R> {
             internal: false,
             exempt_from_read_only: false,
             post_only: false,
+            pipe: false,
             idempotency: Idempotency::Optional,
         },
         types: PhantomData,
@@ -333,6 +335,7 @@ where
             internal: def.internal,
             exempt_from_read_only: def.exempt_from_read_only,
             post_only: def.post_only,
+            pipe: def.pipe,
             idempotency: def.idempotency,
             list,
             handler,
@@ -419,6 +422,35 @@ where
     }
 }
 
+impl<P> FunctionBuilder<P, PipeTicket>
+where
+    P: DeserializeOwned + JsonSchema + Send + 'static,
+{
+    pub(crate) fn pipe<F, Fut>(mut self, open: F) -> FunctionDef
+    where
+        F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<ByteStream>> + Send + 'static,
+    {
+        self.def.kind = Kind::Action;
+        self.def.pipe = true;
+        let open = Arc::new(open);
+        let erased: ErasedHandler = Arc::new(move |call: Call<Value>| {
+            let open = open.clone();
+            Box::pin(async move {
+                let (state, raw) = call.into_parts();
+                let params: P = serde_json::from_value(raw).map_err(|error| {
+                    KeelError::validation("keel.error.validation").source(error)
+                })?;
+                let call = Call::from_parts(state, params);
+                let slot = Call::from_parts(call.state_clone(), ());
+                slot.attach_pipe(open(call).await?);
+                Ok(Value::Null)
+            })
+        });
+        self.finish(erased, None)
+    }
+}
+
 impl<Row> FunctionBuilder<ListQuery, Page<Row>>
 where
     Row: Serialize + JsonSchema + Send + 'static,
@@ -465,6 +497,7 @@ pub struct FunctionDef {
     internal: bool,
     exempt_from_read_only: bool,
     post_only: bool,
+    pipe: bool,
     idempotency: Idempotency,
     list: Option<Arc<ListSpec>>,
     handler: ErasedHandler,
@@ -491,6 +524,7 @@ impl FunctionDef {
             internal: false,
             exempt_from_read_only: false,
             post_only,
+            pipe: false,
             idempotency: descriptor.idempotency,
             list: None,
             handler,
@@ -587,6 +621,10 @@ impl FunctionDef {
 
     pub fn is_post_only(&self) -> bool {
         self.post_only
+    }
+
+    pub fn is_pipe(&self) -> bool {
+        self.pipe
     }
 
     pub fn idempotency(&self) -> Idempotency {
@@ -707,6 +745,7 @@ impl fmt::Debug for FunctionDef {
             .field("internal", &self.internal)
             .field("exempt_from_read_only", &self.exempt_from_read_only)
             .field("post_only", &self.post_only)
+            .field("pipe", &self.pipe)
             .field("idempotency", &self.idempotency)
             .finish()
     }
@@ -1155,6 +1194,40 @@ mod tests {
         assert!(format!("{def:?}").contains("post_only: true"));
         let again = FunctionDef::described(descriptor, def.handler().clone());
         assert!(again.is_post_only());
+    }
+
+    #[tokio::test]
+    async fn a_pipe_builder_is_a_write_action_that_hands_its_stream_to_the_call_and_answers_null() {
+        let def = function::<Ping, PipeTicket>("m.e.open")
+            .level(Level::User)
+            .unowned()
+            .pipe(|call: Call<Ping>| async move {
+                match call.params().text.as_str() {
+                    "off" => Err(KeelError::conflict("m.e.error.off")),
+                    _ => Ok(ByteStream::new(tokio::io::duplex(16).0)),
+                }
+            });
+        assert!(def.is_pipe());
+        assert_eq!(def.kind(), Kind::Action);
+        assert_eq!(def.mode(), Mode::Write);
+        assert!(format!("{def:?}").contains("pipe: true"));
+        let descriptor = def.descriptor().unwrap();
+        assert_eq!(descriptor.result.get("title"), Some(&json!("PipeTicket")));
+        assert!(!FunctionDef::described(descriptor, def.handler().clone()).is_pipe());
+
+        let handle = crate::tests::read_handle();
+        let answer = (def.handler())(handle.call(json!({ "text": "on" })))
+            .await
+            .unwrap();
+        assert_eq!(answer, Value::Null);
+        assert!(handle.take_pipe().is_some());
+        assert!(handle.take_pipe().is_none());
+
+        let error = (def.handler())(handle.call(json!({ "text": "off" })))
+            .await
+            .unwrap_err();
+        assert_eq!(error.key(), "m.e.error.off");
+        assert!(handle.take_pipe().is_none());
     }
 
     #[tokio::test]

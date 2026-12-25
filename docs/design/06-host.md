@@ -178,9 +178,10 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   none either, and a failed call fails the collector. The module does not require `stats`: without
   it the series are not sampled and the snapshot is taken by `host.system.get` alone. The rest of the `host.*` functions
   and streams it exposes for host-level screens (services, files, logs) is not fixed by this
-  revision. File manager and terminal screens are product views built on raw routes, as described in
-  [02-functions.md](02-functions.md) and [08-frontend.md](08-frontend.md). Long operations run as
-  tasks through the `tasks` module.
+  revision. The file manager is a product view over `upload` and `download` functions and their raw
+  routes; a terminal and the screen of a machine are byte streams, opened by a function registered
+  with `r.pipe`, as described in [02-functions.md](02-functions.md) and
+  [08-frontend.md](08-frontend.md). Long operations run as tasks through the `tasks` module.
 
 The socket the `Local` executor connects to is fixed by the directory layout:
 `/run/keel/agent.sock` ([09-operations.md](09-operations.md)).

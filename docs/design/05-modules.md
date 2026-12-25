@@ -170,16 +170,23 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   whatever the mode; the lines are served as server-sent events on the raw route
   `GET /api/v1/x/<module>/<name>` ([10-contracts.md](10-contracts.md)), and a call of a stream
   over the call route, the socket or a nested `invoke` answers `keel.error.stream_route`.
-- Raw routes under `/api/v1/x/<module>/…`, only with a mandatory `Guard` and an audit event.
-  They exist for upload, download, the WebSocket terminal and VNC, not as a second way to expose
-  functions. The raw routes built so far are the kernel's own projection: a function of kind
-  `download` or `upload` registered with `r.function` is served at `/api/v1/x/<module>/<name>`,
-  `<name>` being the function name without its module prefix, behind authentication and through
-  the full pipeline with its audit event; a free-form raw route a module registers itself,
-  `r.raw`, waits for the terminal and VNC of `panel`, which M5 left out: the two custom views of
-  `panel`, the file manager and the configuration editor, are served by the `upload` and
-  `download` kinds and ordinary functions. The one exception to the guard and the audit event is
-  the hidden `Endpoint` of `keel_sdk::system`, contributed with `r.contribute(Endpoint::get(name,
+- Byte streams, `r.pipe(function::<P, PipeTicket>("vm.machine.console.open")…, open)`: the
+  builder carries the access, ownership and screen of any function, and `open` answers a
+  `ByteStream`, for example the one `Host::stream` gives ([06-host.md](06-host.md)). `open` runs
+  after the whole pipeline, outside a transaction, and opens the stream at once, so a machine that
+  is off is an ordinary error of the call. The function is always a write action; what it may not
+  declare is in [02-functions.md](02-functions.md), and a stream that breaks the rule fails the
+  start. A call over the socket, from a plugin, in a job or by a nested `invoke` answers
+  `keel.error.pipe_route`.
+- Raw routes under `/api/v1/x/<module>/…`, behind authentication and the guards of the pipeline
+  and with an audit event. They exist for upload, download and streams of lines, not as a second
+  way to expose functions, and are the kernel's own projection: a function of kind `download` or
+  `upload` registered with `r.function` is served at `/api/v1/x/<module>/<name>`, `<name>` being
+  the function name without its module prefix, through the full pipeline. A module registers no
+  free-form raw route of its own: a terminal and the screen of a machine are byte streams, and the
+  two custom views of `panel`, the file manager and the configuration editor, are served by the
+  `upload` and `download` kinds and ordinary functions. The one exception to the guards and the
+  audit event is the hidden `Endpoint` of `keel_sdk::system`, contributed with `r.contribute(Endpoint::get(name,
   handler))` or `Endpoint::post` and served at `/api/v1/x/<module>/<name>`: the kernel resolves the
   credential as on any route and hands the handler an `EndpointRequest` with the principal, the raw
   body, the query and the headers without the credential, and runs neither the guards nor the

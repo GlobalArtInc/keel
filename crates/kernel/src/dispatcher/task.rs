@@ -131,6 +131,7 @@ impl Inner {
             session: pool.take_session_change(),
             download: None,
             lines: None,
+            pipe: None,
         }))
     }
 
@@ -172,6 +173,7 @@ impl Inner {
                     tz: pool.tz(),
                     task: Some(task.clone()),
                     handled: handled.clone(),
+                    pipe: false,
                 },
             ))
             .await?;
@@ -204,6 +206,7 @@ impl Inner {
             session: None,
             download: None,
             lines: None,
+            pipe: None,
         })
     }
 }

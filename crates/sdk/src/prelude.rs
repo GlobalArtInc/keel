@@ -5,8 +5,8 @@ pub use keel_types::{
     Access, ActionRole, AgentJob, Choice, Choices, ColumnType, ConfirmDetails, ConfirmInput,
     DownloadFile, DownloadRef, EventSubject, ExportFormat, FileAttrs, GroupResult, Id, Idempotency,
     JobCredential, JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser, Kind,
-    Level, ListQuery, LogLevel, LogLine, Mode, OptionsQuery, Page, Principal, ScreenResult,
-    SortDir, TaskRef, Tone, Total, WidgetKind,
+    Level, ListQuery, LogLevel, LogLine, Mode, OptionsQuery, Page, PipeTicket, Principal,
+    ScreenResult, SortDir, TaskRef, Tone, Total, WidgetKind,
 };
 pub use schemars::JsonSchema;
 pub use serde::{Deserialize, Serialize};

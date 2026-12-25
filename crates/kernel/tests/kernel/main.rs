@@ -20,6 +20,7 @@ mod lifecycle;
 mod limits;
 mod modules;
 mod outbox;
+mod pipes;
 mod preferences;
 mod settings;
 mod setup;

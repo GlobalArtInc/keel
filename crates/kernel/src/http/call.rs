@@ -117,6 +117,7 @@ pub(super) fn options(
         client: Some(client),
         tz: zone.0,
         task: None,
+        pipe: false,
     }
 }
 

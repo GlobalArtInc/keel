@@ -6,6 +6,7 @@ mod list;
 mod live;
 mod masks;
 mod outbox;
+mod pipe;
 mod raw;
 mod schema;
 mod size;
@@ -49,10 +50,11 @@ pub use idempotency::{
 pub use live::{LIVE_CAPACITY, LiveBus};
 pub(crate) use masks::MaskHandle;
 pub use outbox::{MAX_BATCH as OUTBOX_BATCH, OutboxFeed, RELAY_LOCAL_KEY, RELAY_TAKEN_KEY};
+pub use pipe::{OpenedPipe, PIPE_CLOSE, Passage, PipeClosed};
 pub(crate) use raw::stream_route_error;
 pub use raw::{
-    DOWNLOAD_ROUTE_KEY, RAW_PREFIX, STREAM_ROUTE_KEY, UPLOAD_ROUTE_KEY, download_route_error,
-    raw_route, upload_route_error,
+    DOWNLOAD_ROUTE_KEY, PIPE_ROUTE_KEY, RAW_PREFIX, STREAM_ROUTE_KEY, UPLOAD_ROUTE_KEY,
+    download_route_error, pipe_route_error, raw_route, upload_route_error,
 };
 pub use strip::MASK;
 pub use task::BATCH_LOG_PREFIX;
@@ -130,6 +132,7 @@ pub struct CallOptions {
     pub client: Option<Client>,
     pub tz: Option<Tz>,
     pub task: Option<TaskHandle>,
+    pub pipe: bool,
 }
 
 #[derive(Debug)]
@@ -139,6 +142,7 @@ pub struct Reply {
     pub session: Option<SessionChange>,
     pub download: Option<Download>,
     pub lines: Option<Lines>,
+    pub pipe: Option<OpenedPipe>,
 }
 
 impl Reply {
@@ -169,6 +173,7 @@ struct Executed {
     session: Option<SessionChange>,
     download: Option<Download>,
     lines: Option<Lines>,
+    pipe: Option<OpenedPipe>,
 }
 
 struct Performed {
@@ -186,6 +191,7 @@ struct Origin {
     tz: Tz,
     task: Option<TaskHandle>,
     handled: Arc<AtomicBool>,
+    pipe: bool,
 }
 
 struct Recorded {
@@ -212,9 +218,7 @@ impl Recorded {
         } = self;
         let refused = outcome.is_err() && !handled.load(Ordering::SeqCst);
         target.prepared.drop_undeclared(def.key(), &mut params);
-        let subject = def
-            .key()
-            .and_then(|key| subject_of(&params, key).or_else(|| subject_of(&params, group::IDS)));
+        let subject = subject(def, &params);
         target.prepared.mask.apply(&mut params);
         if refused && principal.level != Level::Guest {
             params = size::refused(params);
@@ -247,6 +251,11 @@ impl Recorded {
             elapsed,
         }
     }
+}
+
+fn subject(def: &FunctionDef, params: &Value) -> Option<String> {
+    let key = def.key()?;
+    subject_of(params, key).or_else(|| subject_of(params, group::IDS))
 }
 
 fn subject_of(params: &Value, key: &str) -> Option<String> {
@@ -436,6 +445,7 @@ impl Dispatcher {
                     tz: options.tz.unwrap_or(Tz::UTC),
                     task: options.task,
                     handled,
+                    pipe: options.pipe,
                 },
             )
             .await;
@@ -468,6 +478,7 @@ impl Dispatcher {
                     session: executed.session,
                     download: executed.download,
                     lines: executed.lines,
+                    pipe: executed.pipe,
                 }
             }
             Err(error) => error_reply(error, &request_id),
@@ -508,6 +519,7 @@ fn error_reply(error: KeelError, request_id: &str) -> Reply {
         session: None,
         download: None,
         lines: None,
+        pipe: None,
     }
 }
 
@@ -553,6 +565,11 @@ impl Inner {
     ) -> Result<Executed, KeelError> {
         let def = target.function.def();
         let after = Arc::new(CallShared::of(def.name(), origin.handled.clone()));
+        if def.is_pipe() {
+            return self
+                .open_pipe(target, principal, request_id, params, origin, &after)
+                .await;
+        }
         let pool = CallBuilder::new(principal.clone(), request_id)
             .services(self.registry.services().clone())
             .invoker(self.invoker(after.clone()))
@@ -651,6 +668,7 @@ impl Inner {
                         session: pool.take_session_change(),
                         download: performed.download,
                         lines: performed.lines,
+                        pipe: None,
                     })
                 }
                 Mode::Write => {
@@ -683,12 +701,7 @@ impl Inner {
                 }
             }
         };
-        match def.limits().timeout {
-            Some(limit) => tokio::time::timeout(limit, body)
-                .await
-                .map_err(|_| KeelError::unavailable("keel.error.timeout"))?,
-            None => body.await,
-        }
+        timed(def, body).await
     }
 
     async fn idempotency_ttl(&self) -> Result<chrono::Duration, KeelError> {
@@ -781,6 +794,7 @@ impl Inner {
                     session,
                     download,
                     lines,
+                    pipe: None,
                 })
             }
             Err(error) => {
@@ -1003,16 +1017,10 @@ impl Inner {
         &self,
         target: &Target<'_>,
         handle: &CallHandle,
-        mut params: Value,
+        params: Value,
         extra: &Map<String, Value>,
     ) -> Result<Value, KeelError> {
-        let function = target.function;
-        let mut changed = false;
-        for hook in &function.external {
-            let verdict = (hook.hook)(handle.call(params.clone())).await?;
-            changed |= matches!(verdict, Before::Enrich(_));
-            params = enriched(params, verdict, &hook.module, function.name())?;
-        }
+        let (params, changed) = self.consult(target.function, handle, params).await?;
         if !changed {
             return Ok(params);
         }
@@ -1023,6 +1031,21 @@ impl Inner {
         }
         self.admit(target, handle, &checked, true).await?;
         Ok(params)
+    }
+
+    async fn consult(
+        &self,
+        function: &Function,
+        handle: &CallHandle,
+        mut params: Value,
+    ) -> Result<(Value, bool), KeelError> {
+        let mut changed = false;
+        for hook in &function.external {
+            let verdict = (hook.hook)(handle.call(params.clone())).await?;
+            changed |= matches!(verdict, Before::Enrich(_));
+            params = enriched(params, verdict, &hook.module, function.name())?;
+        }
+        Ok((params, changed))
     }
 
     async fn perform(
@@ -1139,6 +1162,9 @@ impl Inner {
                 KeelError::not_found("keel.error.function_not_found").param("function", func)
             );
         };
+        if target.function.def().is_pipe() {
+            return Err(pipe_route_error(target.function));
+        }
         let mode = target.function.def().mode();
         if mode == Mode::Write && !outer.db().is_transaction() {
             return Err(
@@ -1170,6 +1196,18 @@ impl Inner {
     }
 }
 
+async fn timed<T>(
+    def: &FunctionDef,
+    body: impl Future<Output = Result<T, KeelError>>,
+) -> Result<T, KeelError> {
+    match def.limits().timeout {
+        Some(limit) => tokio::time::timeout(limit, body)
+            .await
+            .map_err(|_| KeelError::unavailable("keel.error.timeout"))?,
+        None => body.await,
+    }
+}
+
 fn take(after: &Shared) -> Vec<AfterCommitHook> {
     std::mem::take(&mut *after.after.lock().unwrap_or_else(PoisonError::into_inner))
 }
@@ -1184,6 +1222,7 @@ fn replay(record: idempotency::Record, func: &str, hash: &str) -> Result<Execute
             session: None,
             download: None,
             lines: None,
+            pipe: None,
         })
     } else {
         Err(KeelError::idempotency_mismatch(idempotency::MISMATCH_KEY))
