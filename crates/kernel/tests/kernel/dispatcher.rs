@@ -4,6 +4,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use keel_kernel::dispatcher::{self, CallOptions, Dispatcher, LiveBus, Reply};
+use keel_kernel::secret::Key;
 use keel_kernel::{Composition, Kernel, Storage};
 use keel_sdk::prelude::*;
 use keel_sdk::system::{
@@ -556,6 +557,7 @@ async fn bench_with(composition: Composition) -> Bench {
 async fn booted(composition: Composition) -> (TestDatabase, Storage, Kernel) {
     let database = TestDatabase::create().await;
     let storage = database.storage().await;
+    let composition = composition.key(Key::generate().expect("entropy"));
     let kernel = Kernel::boot(composition.module(&SHELF), &storage)
         .await
         .expect("the kernel boots");

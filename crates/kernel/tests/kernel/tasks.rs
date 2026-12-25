@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use keel_kernel::dispatcher::{BATCH_LOG_PREFIX, CallOptions, Dispatcher, Reply};
+use keel_kernel::secret::Key;
 use keel_kernel::{Composition, Kernel, Storage};
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Caller, CallerOptions, TaskRunner, TaskSink, TaskSpec};
@@ -457,7 +458,8 @@ async fn seeded(composition: Composition) -> (TestDatabase, Storage, Kernel) {
 }
 
 async fn bench() -> Bench {
-    let (database, storage, kernel) = seeded(Composition::new().module(&RACK)).await;
+    let composition = Composition::new().key(Key::generate().expect("entropy"));
+    let (database, storage, kernel) = seeded(composition.module(&RACK)).await;
     let dispatcher = Dispatcher::new(kernel.registry().clone(), storage.db().clone())
         .expect("every schema compiles");
     assert!(dispatcher.fill_caller());

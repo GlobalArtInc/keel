@@ -2,18 +2,24 @@ use std::fmt;
 
 use aes_gcm::aead::{Aead, Nonce};
 use aes_gcm::{Aes256Gcm, KeyInit};
+use hmac::{Hmac, Mac};
 use keel_sdk::KeelError;
 use keel_sdk::system::SecretCipher;
 use rand::TryRng;
 use rand::rngs::SysRng;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use zeroize::Zeroizing;
 
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
+const MAC_BLOCK_LEN: usize = 64;
 const ALGORITHM: &str = "A256GCM";
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Key([u8; KEY_LEN]);
+
+pub(crate) struct Subkey(Zeroizing<[u8; KEY_LEN]>);
 
 #[derive(Debug, thiserror::Error)]
 pub enum KeyError {
@@ -93,6 +99,10 @@ impl Key {
             .map_err(|_| KeyError::Open)
     }
 
+    pub(crate) fn derive(&self, purpose: &str) -> Subkey {
+        Subkey(Zeroizing::new(mac(&self.0, purpose.as_bytes())))
+    }
+
     fn cipher(&self) -> Aes256Gcm {
         Aes256Gcm::new(&aes_gcm::Key::<Aes256Gcm>::from(self.0))
     }
@@ -101,6 +111,18 @@ impl Key {
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Key(***)")
+    }
+}
+
+impl Subkey {
+    pub(crate) fn mac(&self, message: &[u8]) -> [u8; KEY_LEN] {
+        mac(&self.0, message)
+    }
+}
+
+impl fmt::Debug for Subkey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Subkey(***)")
     }
 }
 
@@ -139,7 +161,17 @@ impl SecretCipher for DataKeyCipher {
     }
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
+// https://www.rfc-editor.org/rfc/rfc2104#section-2
+fn mac(key: &[u8; KEY_LEN], message: &[u8]) -> [u8; KEY_LEN] {
+    let mut block = Zeroizing::new([0u8; MAC_BLOCK_LEN]);
+    block[..KEY_LEN].copy_from_slice(key);
+    let block = <&hmac::digest::Key<Hmac<Sha256>>>::from(&*block);
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new(block);
+    mac.update(message);
+    mac.finalize().into_bytes().into()
+}
+
+pub(crate) fn encode_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -176,6 +208,22 @@ mod tests {
             Err(KeyError::Format)
         ));
         assert!(matches!(Key::from_slice(&[0; 31]), Err(KeyError::Format)));
+    }
+
+    // https://www.rfc-editor.org/rfc/rfc4231#section-4.2
+    #[test]
+    fn a_derived_key_is_hmac_sha256_of_its_purpose_and_is_never_printed() {
+        let mut bytes = [0u8; KEY_LEN];
+        bytes[..20].fill(0x0b);
+        let key = Key::from_slice(&bytes).unwrap();
+        let derived = key.derive("Hi There");
+        assert_eq!(
+            encode_hex(&*derived.0),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+        assert_ne!(derived.mac(b"x"), key.derive("another purpose").mac(b"x"));
+        assert_ne!(derived.mac(b"x"), mac(&key.0, b"x"));
+        assert_eq!(format!("{derived:?}"), "Subkey(***)");
     }
 
     #[test]

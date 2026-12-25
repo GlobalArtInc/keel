@@ -778,7 +778,9 @@ of the index; one that bind refuses after that leaves the index as before. Witho
 `--with-secret-key` the wrapped data key of the dump is kept when this host's `secret.key` opens it
 and dropped otherwise, so a restore on another host boots with a new data key while the sealed
 values of the dump do not open: a sign-in method reads `broken` until its secret is entered again,
-while linked identities and passkeys hold nothing sealed and work at the same address. The instance
+while linked identities and passkeys hold nothing sealed and work at the same address, and a repeat
+of a call recorded before the restore gets `409 idempotency_mismatch` until its record expires
+([04-storage.md](04-storage.md)). The instance
 key, sealed under that data key, is dropped with it, so a copy restored on another host comes up
 under the instance id of the dump with a new instance key and with the dump's links, whose sealed
 tokens do not open: before it pairs again with a neighbour, an administrator on each side deletes

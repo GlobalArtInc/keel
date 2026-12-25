@@ -620,7 +620,8 @@ of `keel_limit` the service kinds make, refused for an undeclared key and for `n
 definition admits no unlimited; `InstanceInfo`, the handshake the kernel folds at freeze;
 `SecretCipher { seal, open }` over the data key the kernel opens from `keel_kv.secret_key`, whose
 sealed form is the same JSON text as the wrapped key, so a `TEXT` column holds nothing the key does
-not unlock and a composition without a key provides no cipher; `LanguageSource`, the languages the
+not unlock and a composition without a key provides no cipher and refuses a write that carries
+an `Idempotency-Key`; `LanguageSource`, the languages the
 frozen catalogue serves; `Texts { text }`, the message of a key in a language filled with the
 parameters by the rules of the frontend (`{name}` placeholders, a placeholder without a parameter
 stays as written, a `keel.` shared key as the fallback), the requested language over `en`, `None`

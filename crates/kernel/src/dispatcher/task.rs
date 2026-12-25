@@ -90,7 +90,7 @@ impl Inner {
                         .await?
                 {
                     transaction.rollback().await?;
-                    return replay(record, def.name(), &keyed.hash).map(Some);
+                    return replay(record, def.name(), &keyed.fingerprint).map(Some);
                 }
                 let db = Db::from_transaction(transaction);
                 let id = runner.enqueue(&db, spec).await?;
