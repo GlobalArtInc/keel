@@ -2664,6 +2664,7 @@ dependencies = [
  "keel",
  "keel-kube-clusters",
  "keel-kube-releases",
+ "keel-system",
  "keel-testkit",
  "rcgen",
  "rustls",
@@ -2697,6 +2698,7 @@ version = "0.8.0-rc.4"
 dependencies = [
  "keel",
  "keel-kube-client",
+ "keel-system",
  "tracing",
 ]
 
@@ -2705,6 +2707,10 @@ name = "keel-kube-releases"
 version = "0.8.0-rc.4"
 dependencies = [
  "keel",
+ "keel-kube-client",
+ "keel-kube-clusters",
+ "keel-system",
+ "tracing",
 ]
 
 [[package]]

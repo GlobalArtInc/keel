@@ -1561,7 +1561,8 @@
           "unauthorized": "The cluster does not accept the key",
           "unchecked": "The cluster was not checked before saving",
           "unreachable": "The cluster cannot be reached",
-          "whole": "Namespaces are listed, but the whole cluster is chosen"
+          "whole": "Namespaces are listed, but the whole cluster is chosen",
+          "detached": "The poll of the clusters has not started"
         },
         "help": {
           "answer": "The whole output of the command. Stored encrypted",
@@ -1675,6 +1676,13 @@
           "uninstalled": "Uninstalled",
           "uninstalling": "Uninstalling",
           "unknown": "Unknown"
+        },
+        "error": {
+          "detached": "The poll of the releases has not started"
+        },
+        "note": {
+          "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
+          "unread": "The releases on {clusters} could not be read, so their state is unknown"
         }
       }
     },

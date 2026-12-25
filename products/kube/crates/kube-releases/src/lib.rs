@@ -1,8 +1,11 @@
 mod component;
+mod poll;
 mod release;
 mod releases;
 
 use keel::prelude::*;
+use keel::sdk::system::Texts;
+use keel_kube_clusters::api::Clusters;
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_kube_release");
@@ -11,13 +14,26 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "kube_release",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["kube"],
+    requires: &["kube", "cron"],
     migrations: Some(&MIGRATIONS),
     init,
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
-    r.function(releases::list())
+    let poller = Arc::new(poll::Poller::default());
+    let (polling, stopping) = (Arc::clone(&poller), Arc::clone(&poller));
+    r.require::<dyn Clusters>()
+        .require::<dyn Components>()
+        .require::<dyn Texts>()
+        .provide::<poll::Poller>(Arc::clone(&poller))
+        .function(poll::polled())
+        .contribute(poller.job())
+        .attach(move |ctx| async move { polling.attach(&ctx) })
+        .stop(move || async move {
+            stopping.stop().await;
+            Ok(())
+        })
+        .function(releases::list())
         .function(releases::namespaces())
         .permission("kube.release.read", &[])
         .menu(
