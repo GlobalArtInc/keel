@@ -386,6 +386,43 @@ export const Login: Story = {
   },
 };
 
+export const SignInWays: Story = {
+  name: 'Ways to sign in',
+  args: { screen: 'login' },
+  decorators: [
+    withKeel({
+      level: 'guest',
+      boot: demoOnly(keelDump('guest').boot),
+      calls: {
+        'auth.method.offered': okEnvelope({
+          address: location.origin,
+          methods: [
+            { id: '01J8A0000000000000000000S1', kind: 'oidc', name: 'Example SSO' },
+            { id: '01J8A0000000000000000000S2', kind: 'google', name: 'Google' },
+            { id: '01J8A0000000000000000000S3', kind: 'microsoft', name: 'Microsoft' },
+            { id: '01J8A0000000000000000000S4', kind: 'apple', name: 'Apple' },
+            { id: '01J8A0000000000000000000S5', kind: 'facebook', name: 'Facebook' },
+            { id: '01J8A0000000000000000000S6', kind: 'github', name: 'GitHub' },
+          ],
+          passkey: true,
+        }),
+        'auth.provider.start': errorEnvelope({ code: 'forbidden', key: 'auth.error.locked' }),
+      },
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findByRole('button', { name: 'Continue with Example SSO' }),
+    ).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: 'Continue with GitHub' })).toBeInTheDocument();
+    await expect(canvasElement.querySelectorAll('button[type="submit"]')).toHaveLength(1);
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+    await userEvent.click(canvas.getByRole('button', { name: 'Continue with Google' }));
+    await expect(await canvas.findByRole('alert')).toBeInTheDocument();
+  },
+};
+
 export const Setup: Story = {
   args: { screen: 'setup' },
   decorators: [

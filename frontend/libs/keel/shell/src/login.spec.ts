@@ -6,14 +6,26 @@ import { Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import {
   AUTH_LOGOUT,
+  AUTH_METHOD_OFFERED,
+  AUTH_PASSKEY_VERIFY,
+  AUTH_PROVIDER_START,
   KEEL_EVENT_SOURCE,
   KeelBoot,
   KeelClient,
   type Fetched,
+  type SignInMethod,
 } from '@globalart/keel/client';
 import type { Boot, Envelope, ErrorCode, MetaPrincipal } from '@globalart/keel/meta';
-import { provideKeelViews } from '@globalart/keel/renderer';
-import { KeelShellComponent, keelProviders, type KeelProduct } from '@globalart/keel/shell';
+import { KEEL_OPEN_EXTERNAL, provideKeelViews } from '@globalart/keel/renderer';
+import {
+  ATTEMPT_PREFIX,
+  KEEL_PAGE_ADDRESS,
+  KeelShellComponent,
+  keelProviders,
+  type KeelProduct,
+  type PageAddress,
+  type SignInAttempt,
+} from '@globalart/keel/shell';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { map, type Observable } from 'rxjs';
 
@@ -47,6 +59,10 @@ const MESSAGES = {
         key: 'Signing in with the login key',
         key_failed: 'The login key was not accepted',
         failed: 'Sign-in failed',
+        forgot: 'Forgot the password?',
+        or: 'or',
+        continue: 'Continue with {name}',
+        passkey: 'Use a passkey',
       },
     },
   },
@@ -196,7 +212,7 @@ describe('the login page', () => {
 
     submit(element, 'password');
     await settle(harness.fixture);
-    expect(client.calls).toHaveLength(0);
+    expect(client.callsOf('auth.login')).toHaveLength(0);
 
     type(element, 'form[data-step="password"] phx-input input', 'alice');
     type(element, 'form[data-step="password"] phx-password input', 'wrong');
@@ -286,8 +302,8 @@ describe('the login page', () => {
     });
     const harness = await RouterTestingHarness.create('/login?key=kok_01J9');
     await settle(harness.fixture);
-    expect(client.calls.map((call) => [call.func, call.params])).toEqual([
-      ['auth.key.redeem', { key: 'kok_01J9' }],
+    expect(client.callsOf('auth.key.redeem').map((call) => call.params)).toEqual([
+      { key: 'kok_01J9' },
     ]);
     expect(TestBed.inject(Router).url).toBe(SCREEN);
     expect(harness.fixture.nativeElement.querySelector('keel-test-tag-cloud')).not.toBeNull();
@@ -298,7 +314,7 @@ describe('the login page', () => {
     const harness = await RouterTestingHarness.create('/login?key=kok_used&returnTo=%2Fx');
     await settle(harness.fixture);
     const element: HTMLElement = harness.fixture.nativeElement;
-    expect(client.calls).toHaveLength(1);
+    expect(client.callsOf('auth.key.redeem')).toHaveLength(1);
     expect(TestBed.inject(Router).url).toBe('/login?returnTo=%2Fx');
     expect(element.querySelector('keel-login')?.getAttribute('data-step')).toBe('password');
     expect(banner(element)).toEqual({
@@ -354,5 +370,272 @@ describe('the login page', () => {
     expect(client.callsOf(AUTH_LOGOUT)).toHaveLength(1);
     expect(router.url).toBe('/login');
     expect(fixture.nativeElement.querySelector('keel-login')).not.toBeNull();
+  });
+});
+
+const PANEL: PageAddress = {
+  origin: 'https://panel.example.com:8443',
+  hostname: 'panel.example.com',
+};
+const SERVICE_URL = 'https://accounts.example.com/authorize?state=st_1';
+const GOOGLE: SignInMethod = { id: 'm-google', kind: 'google', name: 'Google' };
+const EVERY_KIND: SignInMethod[] = [
+  { id: 'm-github', kind: 'github', name: 'GitHub' },
+  { id: 'm-sso', kind: 'oidc', name: 'Example SSO' },
+  { id: 'm-microsoft', kind: 'microsoft', name: 'Microsoft' },
+  { id: 'm-staff', kind: 'oidc', name: 'Staff <b>' },
+  GOOGLE,
+];
+
+function offered(methods: SignInMethod[], address = PANEL.origin, passkey = false): Envelope {
+  return ok({ address, methods, passkey });
+}
+
+function started(url = SERVICE_URL): Envelope {
+  const expiresAt = new Date(Date.now() + 600_000).toISOString();
+  return ok({ url, state: 'st_1', binder: 'bi_1', expiresAt });
+}
+
+function bytes(...values: number[]): ArrayBuffer {
+  return Uint8Array.from(values).buffer;
+}
+
+describe('the ways to sign in', () => {
+  const leave = jest.fn();
+  const ask = jest.fn();
+
+  function open(
+    answers: Record<string, Envelope | Envelope[]>,
+    page: PageAddress = PANEL,
+    url = `/login?returnTo=${ENCODED_SCREEN}`,
+  ): Promise<RouterTestingHarness> {
+    configure(answers);
+    TestBed.overrideProvider(KEEL_OPEN_EXTERNAL, { useValue: leave });
+    TestBed.overrideProvider(KEEL_PAGE_ADDRESS, { useValue: page });
+    return RouterTestingHarness.create(url);
+  }
+
+  async function press(harness: RouterTestingHarness, way: string): Promise<void> {
+    const element: HTMLElement = harness.fixture.nativeElement;
+    element.querySelector<HTMLButtonElement>(`button[data-way="${way}"]`)?.click();
+    await settle(harness.fixture);
+  }
+
+  function client(): KeelMockClient {
+    return TestBed.inject(KeelClient) as KeelMockClient;
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    leave.mockReset();
+    ask.mockReset();
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: jest.fn() });
+    Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get: ask } });
+  });
+
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    Reflect.deleteProperty(window, 'PublicKeyCredential');
+    Reflect.deleteProperty(navigator, 'credentials');
+  });
+
+  it('own services come first, then one wide well-known service, a row of the others and the passkey, with one submit button on the page', async () => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered(EVERY_KIND, PANEL.origin, true),
+    });
+    await settle(harness.fixture);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    const ways = [...element.querySelectorAll<HTMLButtonElement>('button[data-way]')];
+    expect(
+      ways.map((way) => [
+        way.dataset['way'],
+        way.querySelector('.label')?.textContent ?? null,
+        way.getAttribute('aria-label'),
+        way.type,
+      ]),
+    ).toEqual([
+      ['oidc', 'Continue with Example SSO', null, 'button'],
+      ['oidc', 'Continue with Staff <b>', null, 'button'],
+      ['google', 'Continue with Google', null, 'button'],
+      ['microsoft', null, 'Continue with Microsoft', 'button'],
+      ['github', null, 'Continue with GitHub', 'button'],
+      ['passkey', 'Use a passkey', null, 'button'],
+    ]);
+    expect(element.querySelectorAll('button[type="submit"]')).toHaveLength(1);
+    expect(element.querySelectorAll('form button[data-way]')).toHaveLength(0);
+    const forgot = element.querySelectorAll('.forgot');
+    expect(forgot).toHaveLength(1);
+    const line = element.querySelector('.or');
+    expect(
+      line && forgot[0].compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it.each([
+    ['a refusal', refused('keel.error.not_found', 'not_found')],
+    ['no methods', offered([])],
+    ['a script address', offered([GOOGLE], 'javascript:alert(1)')],
+    ['a plain http address', offered([GOOGLE], 'http://panel.example.com')],
+  ])('%s leaves the password form alone', async (_case, answer) => {
+    const harness = await open({ [AUTH_METHOD_OFFERED]: answer });
+    await settle(harness.fixture);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    expect(element.querySelector('form[data-step="password"]')).not.toBeNull();
+    expect(element.querySelector('[data-way]')).toBeNull();
+    expect(element.querySelector('.or')).toBeNull();
+    expect(element.querySelectorAll('.forgot')).toHaveLength(1);
+    expect(element.querySelector('phx-banner')).toBeNull();
+  });
+
+  it('a page opened under another address links to the one where the sign-in works', async () => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([GOOGLE], 'https://keel.example.com'),
+    });
+    await settle(harness.fixture);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    expect(element.querySelector('button[data-way]')).toBeNull();
+    expect(element.querySelector('a[data-way="google"]')?.getAttribute('href')).toBe(
+      `https://keel.example.com/login?returnTo=${ENCODED_SCREEN}`,
+    );
+  });
+
+  it('a pressed service is remembered with its binder before the page leaves', async () => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([GOOGLE]),
+      [AUTH_PROVIDER_START]: started(),
+    });
+    await settle(harness.fixture);
+    let kept: string | null = null;
+    leave.mockImplementation(() => (kept = localStorage.getItem(`${ATTEMPT_PREFIX}st_1`)));
+    await press(harness, 'google');
+    expect(client().callsOf(AUTH_PROVIDER_START)[0].params).toEqual({ method: 'm-google' });
+    expect(leave).toHaveBeenCalledWith(SERVICE_URL);
+    expect(JSON.parse(kept ?? '') as SignInAttempt).toEqual({
+      binder: 'bi_1',
+      purpose: 'sign-in',
+      method: 'm-google',
+      returnTo: SCREEN,
+      until: expect.any(Number),
+    });
+    const element: HTMLElement = harness.fixture.nativeElement;
+    expect(element.querySelector('[data-way="google"]')?.getAttribute('aria-busy')).toBe('true');
+    expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+  });
+
+  it.each([
+    ['a script url', 'javascript:alert(1)'],
+    ['a plain http url', 'http://accounts.example.com/authorize'],
+  ])('%s from the start of a sign-in is not followed', async (_case, url) => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([GOOGLE]),
+      [AUTH_PROVIDER_START]: started(url),
+    });
+    await settle(harness.fixture);
+    await press(harness, 'google');
+    expect(leave).not.toHaveBeenCalled();
+    expect(localStorage).toHaveLength(0);
+    expect(banner(harness.fixture.nativeElement).text).toBe('Sign-in failed');
+  });
+
+  it('plain http is followed when the page itself is open on this machine', async () => {
+    const local: PageAddress = { origin: 'http://127.0.0.1:8080', hostname: '127.0.0.1' };
+    const harness = await open(
+      {
+        [AUTH_METHOD_OFFERED]: offered([GOOGLE], local.origin),
+        [AUTH_PROVIDER_START]: started('http://127.0.0.1:9090/authorize'),
+      },
+      local,
+    );
+    await settle(harness.fixture);
+    await press(harness, 'google');
+    expect(leave).toHaveBeenCalledWith('http://127.0.0.1:9090/authorize');
+  });
+
+  it('a browser that keeps nothing does not start a sign-in', async () => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([GOOGLE]),
+      [AUTH_PROVIDER_START]: started(),
+    });
+    await settle(harness.fixture);
+    const full = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    await press(harness, 'google');
+    full.mockRestore();
+    expect(leave).not.toHaveBeenCalled();
+    expect(banner(harness.fixture.nativeElement).text).toBe('Sign-in failed');
+  });
+
+  it('opening the login page removes expired attempts and keeps the live ones', async () => {
+    const attempt: SignInAttempt = {
+      binder: 'bi',
+      purpose: 'sign-in',
+      method: 'm-google',
+      returnTo: '/',
+      until: Date.now() + 60_000,
+    };
+    localStorage.setItem(`${ATTEMPT_PREFIX}live`, JSON.stringify(attempt));
+    localStorage.setItem(`${ATTEMPT_PREFIX}old`, JSON.stringify({ ...attempt, until: 1 }));
+    localStorage.setItem('keel.workspace.x', 'kept');
+    await open({ [AUTH_METHOD_OFFERED]: offered([]) });
+    expect(Object.keys(localStorage).sort()).toEqual([`${ATTEMPT_PREFIX}live`, 'keel.workspace.x']);
+  });
+
+  it('a passkey answer is sent as base64url and opens returnTo', async () => {
+    ask.mockResolvedValue({
+      rawId: bytes(251, 255),
+      response: {
+        clientDataJSON: bytes(123, 125),
+        authenticatorData: bytes(255, 254, 253),
+        signature: bytes(1),
+        userHandle: bytes(48, 49),
+      },
+    });
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([], PANEL.origin, true),
+      'auth.passkey.challenge': ok({
+        challenge: '-_8',
+        rpId: PANEL.hostname,
+        timeout: 300_000,
+      }),
+      [AUTH_PASSKEY_VERIFY]: ok({ state: 'authenticated', principal: PRINCIPAL }),
+    });
+    await settle(harness.fixture);
+    await press(harness, 'passkey');
+    await settle(harness.fixture);
+    expect(ask).toHaveBeenCalledWith({
+      publicKey: {
+        challenge: Uint8Array.of(251, 255),
+        rpId: PANEL.hostname,
+        timeout: 300_000,
+        allowCredentials: [],
+        userVerification: 'required',
+      },
+    });
+    expect(client().callsOf(AUTH_PASSKEY_VERIFY)[0].params).toEqual({
+      id: '-_8',
+      clientData: 'e30',
+      authenticatorData: '__79',
+      signature: 'AQ',
+      userHandle: 'MDE',
+    });
+    expect(TestBed.inject(Router).url).toBe(SCREEN);
+  });
+
+  it.each([
+    ['closing the passkey window says nothing', 'NotAllowedError', null],
+    ['any other passkey failure is shown', 'SecurityError', 'Sign-in failed'],
+  ])('%s', async (_case, name, text) => {
+    ask.mockRejectedValue(new DOMException('refused', name));
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([], PANEL.origin, true),
+      'auth.passkey.challenge': ok({ challenge: 'AQ', rpId: PANEL.hostname, timeout: 1000 }),
+    });
+    await settle(harness.fixture);
+    await press(harness, 'passkey');
+    const element: HTMLElement = harness.fixture.nativeElement;
+    expect(banner(element).text).toBe(text);
+    expect(client().callsOf(AUTH_PASSKEY_VERIFY)).toHaveLength(0);
+    expect(element.querySelector<HTMLButtonElement>('[data-way="passkey"]')?.disabled).toBe(false);
   });
 });

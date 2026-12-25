@@ -22,9 +22,15 @@ export { KeelDescriptors } from './descriptors';
 export { KeelI18n } from './i18n';
 export {
   AUTH_ADDRESS_VERIFY,
+  AUTH_IDENTITY_CONFIRM,
   AUTH_KEY_REDEEM,
   AUTH_LOGIN,
   AUTH_LOGOUT,
+  AUTH_METHOD_OFFERED,
+  AUTH_PASSKEY_CHALLENGE,
+  AUTH_PASSKEY_VERIFY,
+  AUTH_PROVIDER_FINISH,
+  AUTH_PROVIDER_START,
   AUTH_RESET_CONFIRM,
   AUTH_RESET_REQUEST,
   AUTH_SU,
@@ -36,9 +42,14 @@ export {
 export type {
   AddressVerified,
   Delegation,
+  FinishProviderParams,
+  IdentityConfirmed,
   LoggedIn,
   LoggedOut,
   LoginParams,
+  OfferedMethods,
+  PasskeyChallenge,
+  ProviderStarted,
   Redeemed,
   RedeemKeyParams,
   ResetConfirmParams,
@@ -46,8 +57,11 @@ export type {
   ResetRequestParams,
   SetupAdminParams,
   SetupCreated,
+  SignInMethod,
+  StartProviderParams,
   SuParams,
   VerifyAddressParams,
+  VerifyPasskeyParams,
   VerifyTotpParams,
 } from './auth';
 export { listFetch, toListQuery } from './list';

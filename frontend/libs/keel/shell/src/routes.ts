@@ -3,18 +3,21 @@ import { ROUTES, provideRouter, withComponentInputBinding, type Routes } from '@
 import { injectKeelWidgets, provideKeelWidgets } from '@globalart/keel/forms';
 import { KeelScreenComponent, SCREEN_PATH } from '@globalart/keel/renderer';
 import {
+  CALLBACK_PATH,
   KeelStartup,
   LOGIN_PATH,
   LOGOUT_PATH,
   RESET_PATH,
   SETUP_PATH,
   VERIFY_PATH,
+  keelArrival,
   keelGuard,
   keelHome,
   keelLogout,
   keelReady,
 } from './guard';
 import { KeelHomeComponent } from './home/home.component';
+import { KeelCallbackComponent } from './login/callback.component';
 import { KeelLoginComponent } from './login/login.component';
 import { KeelResetComponent } from './login/reset.component';
 import { KeelSetupComponent } from './login/setup.component';
@@ -40,6 +43,11 @@ export function keelRoutes(): Routes {
     { path: SETUP_PATH, component: KeelSetupComponent, canActivate: [keelReady] },
     { path: RESET_PATH, component: KeelResetComponent, canActivate: [keelReady] },
     { path: VERIFY_PATH, component: KeelVerifyComponent, canActivate: [keelReady] },
+    {
+      path: CALLBACK_PATH,
+      component: KeelCallbackComponent,
+      canActivate: [keelArrival, keelReady],
+    },
     { path: LOGOUT_PATH, canActivate: [keelLogout], children: [] },
     {
       path: '',

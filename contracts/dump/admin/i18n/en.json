@@ -470,6 +470,13 @@
           "exit": "Return to your own session"
         },
         "boot_failed": "The installation did not answer; reload the page",
+        "callback": {
+          "back": "Back to sign in",
+          "cancelled": "The sign-in was cancelled",
+          "lost": "This sign-in was started in another browser; start again",
+          "pending": "Finishing the sign-in",
+          "title": "Sign in"
+        },
         "home": {
           "cards": "Cards",
           "chart_empty": "No data for this period",
@@ -514,11 +521,14 @@
         "login": {
           "code": "Code",
           "code_hint": "Enter the code from your authenticator app, or a recovery code",
+          "continue": "Continue with {name}",
           "failed": "Sign-in failed",
           "forgot": "Forgot the password?",
           "key": "Signing in with the login key",
           "key_failed": "The login key was not accepted",
           "login": "Login",
+          "or": "or",
+          "passkey": "Use a passkey",
           "password": "Password",
           "submit": "Sign in",
           "title": "Sign in",

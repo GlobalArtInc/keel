@@ -4,6 +4,9 @@ export { KEEL_PRODUCTS, KeelProducts, provideKeelProducts } from './products';
 export type { KeelProduct } from './products';
 export { FUNC_PARAM, keelRoutes, provideKeelRouter, screenRoutes } from './routes';
 export {
+  CALLBACK_METHOD,
+  CALLBACK_PATH,
+  CALLBACK_ROOT,
   GUEST_LANG,
   HOME_URL,
   KeelStartup,
@@ -16,6 +19,7 @@ export {
   authRoute,
   firstSegment,
   hasDashboard,
+  keelArrival,
   keelGuard,
   keelHome,
   keelLogout,
@@ -43,6 +47,32 @@ export {
   LOGIN_VERIFY_KEY,
 } from './login/login.component';
 export type { LoginNotice, LoginStep } from './login/login.component';
+export {
+  KeelSignInWaysComponent,
+  LOGIN_CONTINUE_KEY,
+  LOGIN_OR_KEY,
+  LOGIN_PASSKEY_KEY,
+  offerOf,
+} from './login/ways.component';
+export type { SignInFailure, SignInOffer, SignInWay } from './login/ways.component';
+export { KEEL_PAGE_ADDRESS, trustedAddress } from './login/address';
+export type { PageAddress } from './login/address';
+export { ATTEMPT_PREFIX, KeelSignInAttempts } from './login/attempts';
+export type { AttemptPurpose, SignInAttempt, TakenAttempt } from './login/attempts';
+export { KeelSignInState } from './login/sign-in-state';
+export type { LinkedIdentity, ProviderArrival } from './login/sign-in-state';
+export {
+  AUTH_BUSY_KEY,
+  BUSY_DELAY_MS,
+  BUSY_REPEATS,
+  CALLBACK_BACK_KEY,
+  CALLBACK_CANCELLED_KEY,
+  CALLBACK_LOST_KEY,
+  CALLBACK_PENDING_KEY,
+  CALLBACK_TITLE_KEY,
+  KeelCallbackComponent,
+} from './login/callback.component';
+export type { CallbackExit, CallbackState } from './login/callback.component';
 export {
   KeelSetupComponent,
   SETUP_DONE_KEY,
