@@ -32,6 +32,8 @@ keel-hosting-users = { path = "products/panel/crates/hosting-users" }
 keel-hosting-web = { path = "products/panel/crates/hosting-web" }
 keel-import = { path = "products/import" }
 keel-kernel = { path = "crates/kernel" }
+keel-kube = { path = "products/kube" }
+keel-kube-client = { path = "products/kube/crates/kube-client" }
 keel-panel = { path = "products/panel" }
 keel-release = { path = "crates/release" }
 keel-sdk = { path = "crates/sdk" }
@@ -165,6 +167,12 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-import]
+opt-level = "s"
+
+[profile.release.package.keel-kube]
+opt-level = "s"
+
+[profile.release.package.keel-kube-client]
 opt-level = "s"
 
 [profile.release.package.keel-panel]

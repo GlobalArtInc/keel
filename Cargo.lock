@@ -2652,6 +2652,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "keel-kube"
+version = "0.8.0-rc.2"
+dependencies = [
+ "keel",
+]
+
+[[package]]
+name = "keel-kube-client"
+version = "0.8.0-rc.2"
+
+[[package]]
 name = "keel-panel"
 version = "0.8.0-rc.2"
 dependencies = [
