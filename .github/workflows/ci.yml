@@ -123,17 +123,17 @@ jobs:
       matrix:
         include:
           - part: panel
-            mariadb: public.ecr.aws/docker/library/mariadb:11
+            mariadb: mirror.gcr.io/library/mariadb:11
             pebble: ghcr.io/letsencrypt/pebble:2.10.1
           - part: system
             mailpit: ghcr.io/axllent/mailpit:v1.31.1
           - part: dns-import
           - part: rest
-            mariadb: public.ecr.aws/docker/library/mariadb:11
+            mariadb: mirror.gcr.io/library/mariadb:11
 
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: keel
           POSTGRES_PASSWORD: keel
@@ -287,7 +287,7 @@ jobs:
 
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: keel
           POSTGRES_PASSWORD: keel
@@ -359,7 +359,7 @@ jobs:
 
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: keel
           POSTGRES_PASSWORD: keel
@@ -505,7 +505,7 @@ jobs:
 
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: keel
           POSTGRES_PASSWORD: keel
@@ -568,13 +568,13 @@ jobs:
       - name: The import reader on Python 3.6
         run: >-
           docker run --rm --network none --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src
-          python:3.6-slim hack/check-import-reader.sh
+          mirror.gcr.io/library/python:3.6-slim hack/check-import-reader.sh
 
       - name: The import reader on Python 3.13
         if: success() || failure()
         run: >-
           docker run --rm --network none --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src
-          python:3.13-slim hack/check-import-reader.sh
+          mirror.gcr.io/library/python:3.13-slim hack/check-import-reader.sh
 
   frontend:
     name: frontend lint, format, test, build, storybook
@@ -658,7 +658,7 @@ jobs:
 
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: keel
           POSTGRES_PASSWORD: keel
