@@ -6,7 +6,115 @@ about the node itself: how it joins, how the panel reaches it and what it does o
 
 ## Names and certificates
 
-Written with its step.
+Everything the trust between a panel and its nodes stands on is one crate, `keel-link`
+(`crates/link`), which knows neither Keel nor a database: its caller hands it an installation, a key
+and a clock. The panel and the node use the same crate, so both ends of a rule are one piece of
+code.
+
+**Names.** An installation and a node are named by their ULIDs, which stay in capitals wherever they
+are data and are lowercase inside a name:
+
+| Who | Name in the certificate |
+|-----|-------------------------|
+| the panel | `panel.<instance>.keel.internal` |
+| a node | `<node>.node.<instance>.keel.internal` |
+
+The names exist only in certificates. They are never resolved, do not depend on the address of the
+panel, and do not travel in the clear: the ClientHello carries no server name. A certificate names
+exactly one party; a name of any other form belongs to nobody.
+
+**The authority.** An installation has its own certificate authority: an ECDSA P-256 key and a
+certificate for 20 years with the subject `Keel <instance>`. The key is the authority. Opening it
+again takes the key and the installation, and the stored certificate is only compared with them: a
+certificate of another key or another installation is an error at once rather than a handshake that
+fails on every node. A certificate is read only from a text that holds that one certificate and
+nothing else, so a key stored next to it by mistake is an error and never travels to a node.
+Restoring the database together with its secret key therefore brings the link back without touching a
+node.
+
+| Certificate | Lives | Usage | Key |
+|-------------|-------|-------|-----|
+| panel | a year, in memory, issued at every start | server | made at the same moment, never stored |
+| node | a year | client and server; the second is for a connection between two nodes | made on the node, never leaves it |
+
+Every certificate starts a day before it is issued. The panel issues a node's certificate from the 65
+bytes of the public key alone. There is no signing request: its signature would prove what the first
+handshake proves anyway.
+
+A **fingerprint** is the SHA-256 of the `SubjectPublicKeyInfo`, 64 hex digits, so it belongs to the
+key and survives a renewed certificate of the same key. People compare its first 32 digits in eight
+groups of four.
+
+**TLS.** Only 1.3, and no session is ever resumed: a resumed one would skip the check of the
+certificate. A side that is shown a certificate checks its chain and its name, and the protocol
+agreed in ALPN decides what the connection is for. A connection that agrees on no protocol is closed.
+
+| Protocol | The side that calls checks | The side that answers checks |
+|----------|----------------------------|------------------------------|
+| `keel-node/1`, a node and its panel | the chain up to the root it keeps, and the name of the panel of its own installation | the chain, the dates, and the name of a node of this installation; without a certificate the connection ends right after the handshake |
+| `keel-enrol/1`, a server that is not a node yet | the last certificate of the chain has the fingerprint the administrator gave, the rest of the chain leads to it, and the name is that of a panel; the installation is read from that name | nothing: the caller has no certificate yet |
+| `keel-peer/1`, two nodes | the chain, the dates, and the name of exactly the node it called | the chain, the dates, and the name of a node of this installation, which it reports |
+
+The name matters as much as the chain, because the certificates of the nodes come from the same
+authority: without it any node could answer as the panel. A failed check ends the handshake, so
+nothing a new server has to say, its key included, leaves it before the panel is proven.
+
+**The clock of a node does not decide whether it reaches its panel.** The dates of the panel's
+certificate are not checked, neither by a node nor by a server that enrols: a machine with a dead
+clock battery has to come back by itself, and the panel is the one that tells it the time. What this
+gives up is small, since the key of the panel exists only in the memory of one process. The panel
+does check the dates of a node, by its own clock, and two nodes check each other by theirs.
+
+A passed handshake proves who the other side is, not that it is welcome. Whether a certificate has
+been revoked or replaced is a row of the panel's database, looked up by fingerprint after the
+handshake; there are no revocation lists, because only one party ever has to know.
+
+**The proof of a session number.** The panel numbers the sessions of every node, and a node that
+comes back names the last number it was given. A number the panel does not remember giving may mean
+that its database was restored from an older copy, and that puts every node in doubt. A node must not
+be able to say so on its own word: one that was broken into still holds a valid certificate, and a
+large number would be enough to stop the whole cluster. So the panel gives each number together with
+a proof. To the node it is an opaque text: the node keeps it next to the number and shows both.
+
+The proof also says at which *term* the number was given. The term is a number of the panel that
+grows with every restored database. Without it a proof would announce the same restore over and over:
+each node that was switched off at the time would put the whole cluster in doubt again on its return.
+The panel reads a number above zero like this:
+
+| What the node shows | What it means | Doubt |
+|---------------------|---------------|-------|
+| no proof, or one that is not of this node and this number | nothing about the database | this node |
+| a term above the present one, or the present term and a number above the last one given | the database was restored from an older copy | every node, and the panel moves to a term above both |
+| a term below the present one and a number above the last one given | that restore is already accounted for | this node, and its numbers go on from the one it showed |
+
+Any other proven number says nothing about the database.
+
+The numbers of a node only grow while the authority stays the same, across a new enrolment under its
+own number too. A proof does not expire, so if they started over, one from before the new enrolment
+would name the present term and a number above every one given since, and that node alone could put
+the whole cluster in doubt. A new authority proves none of the old numbers, so under it they may start
+over.
+
+The text is `<term>.<base64>`, and the code in base64 is an HMAC-SHA256 over five lines: a label of
+the purpose, the installation, the node, the term and the number. None of them can hold a line break,
+so no two records read the same. The key is not the key of the authority, which signs certificates
+and nothing else, but one derived from it: the HMAC-SHA256 of another label under the PKCS#8 bytes of
+that key. Nothing more has to be stored, and since a database is restored together with the key of
+its authority, the numbers given after the copy was made are still proven, which is exactly when they
+matter.
+
+The proof of another node, number, installation or authority is refused, and so is one whose term was
+changed; the comparison takes the same time wherever the two differ. The term is written in one way,
+digits without a sign, a space or a leading zero. A term or a number outside 1 to 2^53 - 1 is an error
+when a proof is made and proves nothing when one is checked. The nodes keep their proofs across every
+update of the panel, so the labels, the five lines and the text stay as they are, and a test holds
+them to a known key.
+
+**Messages.** Both ends write one JSON object per line, at most 64 KiB, with the kind in `type`. An
+unknown field and an unknown kind are skipped; an unknown reason of a refusal is read as unfamiliar
+and never as one of the known ones. A longer line, a number outside 0 to 2^53 - 1 and a connection
+that ends in the middle of a line are errors, and an error of reading names the place, not the text.
+Keys, certificates and proofs do not appear in the debug form of any of these types.
 
 ## Enrolling a node
 
