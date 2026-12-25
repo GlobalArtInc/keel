@@ -277,6 +277,8 @@ of the kernel under `contracts/fixtures/descriptors/` are refreshed with
 - `docs/design/09-operations.md` — delivery, systemd, updates, backups, support
 - `docs/design/10-contracts.md` — wire contracts with examples
 - `docs/design/11-decisions.md` — decisions, alternatives, risks, open questions
+- `docs/design/15-containers.md` — KeelContainers: Docker and Podman, the rules of the agent
+- `docs/design/16-kubernetes.md` — KeelKube: Kubernetes clusters
 - `docs/plan.md` — milestones, the M0 to M6 work breakdowns and their exit checklists
 
 ## License
