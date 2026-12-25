@@ -10,14 +10,12 @@ use keel::sdk::sea_orm::{
     QueryOrder, Set, SqlErr, Statement,
 };
 use keel::sdk::serde::Deserializer;
-use keel::sdk::system::{
-    Caller, CallerOptions, Degradation, Features, PeerLinks, SecretCipher, Texts,
-};
+use keel::sdk::system::{Caller, CallerOptions, PeerLinks, SecretCipher, Texts};
 use keel::sdk::{serde_json, tokio};
 use keel::types::ErrorCode;
 
 use crate::bind::BindProvider;
-use crate::secondary::{self, FEATURE, MODULE};
+use crate::secondary::{self, FEATURE};
 use crate::sync::{self, Answer, Applier};
 use crate::transfer::KeyName;
 use crate::tsig::{Algorithm, LINKED, MANUAL, TsigSecret};
@@ -35,8 +33,6 @@ const ERROR_PARTLY: &str = "dns.primary.error.partly";
 const ERROR_PENDING: &str = "dns.primary.error.pending";
 const ERROR_REQUIRED: &str = "keel.schema.required";
 const ERROR_ALONE: &str = "keel.schema.additionalProperties";
-const ERROR_LICENSE: &str = "keel.error.license";
-const READ_ONLY: &str = "read_only";
 const MAX_URL: usize = 2048;
 const REASON_CAP: usize = 256;
 const GET: &str = "dns.primary.get";
@@ -586,23 +582,6 @@ async fn added(call: &Call<PrimaryAdd>) -> Result<Primary> {
     let principal = call.principal();
     if !principal.scope.admits_write() {
         return Err(KeelError::forbidden(ERROR_READ_ONLY).param("function", ADD));
-    }
-    let degraded = call
-        .require::<dyn Features>()
-        .ok()
-        .and_then(|features| features.degradation(MODULE));
-    match degraded {
-        None => {}
-        Some(Degradation::ReadOnly) => {
-            return Err(KeelError::license(ERROR_LICENSE)
-                .param("function", ADD)
-                .param("state", READ_ONLY));
-        }
-        Some(Degradation::Unlisted { product }) => {
-            return Err(KeelError::license(ERROR_LICENSE)
-                .param("function", ADD)
-                .param("product", product));
-        }
     }
     let url = params
         .url

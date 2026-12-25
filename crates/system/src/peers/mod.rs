@@ -19,8 +19,8 @@ use std::sync::Arc;
 use keel_sdk::InstanceInfoSource;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{
-    AccountSource, Authenticator, Caller, ContextExt, Degradation, EventRelay, Features,
-    Installation, OnBehalf, OutboxSubscriber, PeerLinks, PeerReach, PrincipalSource, SecretCipher,
+    AccountSource, Authenticator, Caller, ContextExt, EventRelay, Installation, OnBehalf,
+    OutboxSubscriber, PeerLinks, PeerReach, PrincipalSource, SecretCipher,
 };
 use keel_sdk::types::Scope;
 
@@ -66,8 +66,6 @@ pub const MENU_ICON: &str = "network";
 pub const FUNCTIONS: [&str; 10] = [
     LIST, GET, PAIR_CODE, PAIR, CREATE, LINK, ROTATE, RENEW, REKEY, DELETE,
 ];
-const LICENSE: &str = "keel.error.license";
-const READ_ONLY: &str = "read_only";
 const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
 
 static MIGRATIONS: migrator::Migrations =
@@ -82,26 +80,9 @@ pub static MODULE: ModuleDef = ModuleDef {
     init,
 };
 
-fn continuation(
-    principal: &Principal,
-    features: Option<&dyn Features>,
-    function: &str,
-) -> Result<Principal> {
+fn continuation(principal: &Principal, function: &str) -> Result<Principal> {
     if !principal.scope.admits_write() {
         return Err(KeelError::forbidden(TOKEN_READ_ONLY).param("function", function));
-    }
-    match features.and_then(|features| features.degradation(MODULE.id)) {
-        None => {}
-        Some(Degradation::ReadOnly) => {
-            return Err(KeelError::license(LICENSE)
-                .param("function", function)
-                .param("state", READ_ONLY));
-        }
-        Some(Degradation::Unlisted { product }) => {
-            return Err(KeelError::license(LICENSE)
-                .param("function", function)
-                .param("product", product));
-        }
     }
     let mut principal = principal.clone();
     principal.scope = Scope::Full;
@@ -299,23 +280,6 @@ mod tests {
         );
     }
 
-    struct Degraded(Option<Degradation>);
-
-    impl Features for Degraded {
-        fn enabled(&self) -> Vec<String> {
-            Vec::new()
-        }
-
-        fn allows(&self, _: &str) -> bool {
-            true
-        }
-
-        fn degradation(&self, module: &str) -> Option<Degradation> {
-            assert_eq!(module, MODULE.id);
-            self.0.clone()
-        }
-    }
-
     fn admin(scope: Scope) -> Principal {
         Principal {
             id: Id::generate(),
@@ -334,10 +298,9 @@ mod tests {
     }
 
     #[test]
-    fn a_continuation_writes_as_the_caller_with_a_full_scope_unless_the_token_or_the_lease_is_read_only()
-     {
+    fn a_continuation_writes_as_the_caller_with_a_full_scope_unless_the_token_is_read_only() {
         let scoped = admin(Scope::Functions(vec![CREATE.into()]));
-        let continued = continuation(&scoped, None, CREATE).unwrap();
+        let continued = continuation(&scoped, CREATE).unwrap();
         assert_eq!(continued.scope, Scope::Full);
         assert_eq!(continued.id, scoped.id);
         assert_eq!(continued.level, Level::Admin);
@@ -346,34 +309,10 @@ mod tests {
             level: Level::Admin,
             on_behalf: false,
         }));
-        assert_eq!(
-            continuation(&peer, Some(&Degraded(None)), CREATE)
-                .unwrap()
-                .scope,
-            Scope::Full
-        );
-        let read_only = continuation(&admin(Scope::ReadOnly), None, CREATE).unwrap_err();
+        assert_eq!(continuation(&peer, CREATE).unwrap().scope, Scope::Full);
+        let read_only = continuation(&admin(Scope::ReadOnly), CREATE).unwrap_err();
         assert_eq!(read_only.code(), ErrorCode::Forbidden);
         assert_eq!(read_only.key(), TOKEN_READ_ONLY);
         assert_eq!(read_only.params()["function"], CREATE);
-        let lease = continuation(
-            &admin(Scope::Full),
-            Some(&Degraded(Some(Degradation::ReadOnly))),
-            ROTATE,
-        )
-        .unwrap_err();
-        assert_eq!(lease.code(), ErrorCode::License);
-        assert_eq!(lease.params()["state"], READ_ONLY);
-        assert_eq!(lease.params()["function"], ROTATE);
-        let unlisted = continuation(
-            &admin(Scope::Full),
-            Some(&Degraded(Some(Degradation::Unlisted {
-                product: "dns".into(),
-            }))),
-            ROTATE,
-        )
-        .unwrap_err();
-        assert_eq!(unlisted.code(), ErrorCode::License);
-        assert_eq!(unlisted.params()["product"], "dns");
     }
 }

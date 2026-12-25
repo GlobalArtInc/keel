@@ -8,8 +8,8 @@ use keel_sdk::runtime::{
 };
 use keel_sdk::system::{
     AccountSource, AdvisoryLock, Backups, Caller, EventRelay, Extension, Extensions, ExternalHook,
-    Features, Installation, LanguageSource, LicenseKey, LimitSource, LiveEvents, OutboxSubscriber,
-    ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher, TaskRunner, Texts,
+    Features, Installation, LanguageSource, LimitSource, LiveEvents, OutboxSubscriber, ParamMasker,
+    PermissionCatalogue, PrincipalSource, SecretCipher, TaskRunner, Texts,
 };
 use keel_sdk::ui::SELECTED_TOKEN;
 use keel_sdk::{
@@ -1058,9 +1058,6 @@ impl Freezer {
                 &self.contributions,
             )));
             services.provide(Arc::new(key.clone()));
-        }
-        if let Some(key) = graph.license_key() {
-            services.provide::<dyn LicenseKey>(key.clone());
         }
         services.provide::<dyn PrincipalSource>(Arc::new(StoredPrincipals));
         services.provide::<dyn AccountSource>(Arc::new(StoredAccounts));
@@ -4872,50 +4869,6 @@ mod tests {
 
     module!(VALID, "valid", ["base"], valid_upload_init);
 
-    struct Lapsed;
-
-    impl keel_sdk::system::Features for Lapsed {
-        fn enabled(&self) -> Vec<String> {
-            Vec::new()
-        }
-
-        fn allows(&self, _: &str) -> bool {
-            true
-        }
-
-        fn degradation(&self, _: &str) -> Option<keel_sdk::system::Degradation> {
-            Some(keel_sdk::system::Degradation::ReadOnly)
-        }
-    }
-
-    fn lapsed_upload_init(r: &mut Registrar) -> Result<()> {
-        #[derive(Deserialize, Serialize, JsonSchema)]
-        struct Picking {
-            #[schemars(extend("x-keel" = json!({ "options": "base.item.options", "upload": "lapsed.file.put" })))]
-            pick: String,
-        }
-        r.function(
-            function::<Picking, Nothing>("lapsed.item.edit")
-                .kind(Kind::Form)
-                .level(Level::User)
-                .unowned()
-                .handler(|_: Call<Picking>| async { Ok(Nothing {}) }),
-        )
-        .function(uploader::<Named, Stored>(
-            "lapsed.file.put",
-            "lapsed.file.title",
-            &["name", "file"],
-        ))
-        .i18n(
-            "en",
-            r#"{ "lapsed": { "file": { "title": "Put", "file": "File" } } }"#,
-        )
-        .provide::<dyn keel_sdk::system::Features>(Arc::new(Lapsed));
-        Ok(())
-    }
-
-    module!(LAPSED, "lapsed", ["base"], lapsed_upload_init);
-
     #[derive(Deserialize, Serialize, JsonSchema)]
     struct RowGrant {
         #[schemars(extend("x-ui" = json!({ "key": true })))]
@@ -5654,19 +5607,6 @@ mod tests {
                 "function tally.item.listed: action open counts from tally.item.fine, which is not a get function",
                 "function tally.item.private: action open counts from tally.item.hidden, which is internal",
             ]
-        );
-    }
-
-    #[test]
-    fn the_upload_attribute_is_dropped_while_the_licence_is_degraded() {
-        let frozen = freeze(&[&BASE, &LAPSED], &[&BASE_BUNDLE]).unwrap();
-        let registry = frozen.registry();
-        let function = registry.function("lapsed.item.edit").unwrap();
-        let principal = someone(Level::Admin);
-        let descriptor = Projection::new(registry, &principal).project(function);
-        assert_eq!(
-            descriptor.params.as_value()["properties"]["pick"]["x-keel"],
-            json!({ "options": "base.item.options" })
         );
     }
 

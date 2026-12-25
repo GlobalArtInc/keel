@@ -69,11 +69,7 @@ impl<'a> Projection<'a> {
         let mut descriptor = function.descriptor().clone();
         if let Some(params) = descriptor.params.as_object_mut() {
             strip_schema(params, level, 0);
-            drop_uploads(
-                params,
-                &|name| self.callable(name) && !self.degraded(name),
-                0,
-            );
+            drop_uploads(params, &|name| self.callable(name), 0);
         }
         if let Some(result) = descriptor.result.as_object_mut() {
             strip_schema(result, level, 0);
@@ -104,13 +100,6 @@ impl<'a> Projection<'a> {
                 {
                     action.count_from = None;
                 }
-                let degraded = [action.function.as_deref(), action.screen.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .any(|name| self.degraded(name));
-                if degraded {
-                    action.disabled = Some(guards::LICENSE.to_owned());
-                }
             }
             let kept: BTreeSet<&str> = ui.actions.iter().map(|action| action.id.as_str()).collect();
             ui.row_actions.retain(|id| kept.contains(id.as_str()));
@@ -137,7 +126,7 @@ impl<'a> Projection<'a> {
             if column
                 .edit
                 .as_ref()
-                .is_some_and(|edit| !self.callable(&edit.function) || self.degraded(&edit.function))
+                .is_some_and(|edit| !self.callable(&edit.function))
             {
                 column.edit = None;
             }
@@ -152,12 +141,6 @@ impl<'a> Projection<'a> {
                 }
             }
         }
-    }
-
-    fn degraded(&self, name: &str) -> bool {
-        self.registry.function(name).is_some_and(|function| {
-            guards::degraded(self.registry, function.def(), self.principal).is_err()
-        })
     }
 
     fn member_visible(&self, access: Option<&MemberAccess>) -> bool {

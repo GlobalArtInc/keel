@@ -166,15 +166,10 @@ whose feature is not in the feature set, and the projection asks the same questi
 and the permission, so such a function leaves the descriptor listing, answers 402 for its own
 descriptor and disappears as an action, a row action, a column's inline edit, a dashboard widget
 and a menu item wherever it is referenced; a custom view that needs such a feature is cut too.
-Since M5 the feature set is the one the `license` module provides as `dyn Features`: the
-features of the editions the lease lists, or of the default edition of each enabled product
-while no lease is installed ([05-modules.md](05-modules.md)); `/boot.features` carries it, so the
-list and the menu agree. A composition without the `license` module keeps the set of M4, every
-feature of every edition the enabled products declare. The metadata version hashes the features,
-the editions and the license state only when the feature service reports a license, so the
-versions of a composition without one did not change. Beside the feature guard the `license`
-module adds the read-only guard of an expired or unlisted lease, which refuses an entered call
-of a function that writes with the same `license` code and `keel.error.license`.
+The feature set is every feature of every edition the enabled products declare, as in M4;
+`/boot.features` carries it, so the list and the menu agree. Nothing leases a feature or an edition
+any more (decision 13 of [11-decisions.md](11-decisions.md)), and no guard makes an installation
+read-only. The feature guard itself leaves in 0.8.0.
 
 ## Delegation
 

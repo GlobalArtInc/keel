@@ -10,7 +10,7 @@ use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, Set, Statement,
 };
-use keel::sdk::system::{Features, ListedLink, PeerLinks, SecretCipher, Texts};
+use keel::sdk::system::{ListedLink, PeerLinks, SecretCipher, Texts};
 use keel::sdk::tokio::sync::watch;
 use keel::sdk::tokio::time::Instant;
 use keel::sdk::{serde_json, tokio};
@@ -26,7 +26,6 @@ use crate::tsig::{ALGORITHM, TsigSecret, hex};
 use crate::{PRODUCT, replica, zone};
 
 pub(crate) const FEATURE: &str = "dns.secondary";
-pub(crate) const MODULE: &str = "dns";
 pub(crate) const LIST: &str = "dns.secondary.list";
 pub(crate) const CREATE: &str = "dns.secondary.create";
 pub(crate) const EDIT: &str = "dns.secondary.edit";
@@ -749,13 +748,6 @@ pub(crate) fn adopt(bind: Arc<BindProvider>) -> FunctionDef {
 
 async fn adopted(call: &Call<SecondaryAdopt>) -> Result<Adopted> {
     let nothing = || Adopted { server: None };
-    let degraded = call
-        .require::<dyn Features>()
-        .ok()
-        .and_then(|features| features.degradation(MODULE));
-    if degraded.is_some() {
-        return Ok(nothing());
-    }
     let params = call.params();
     let tx = call.tx()?;
     serialise(tx).await?;

@@ -4,7 +4,7 @@ use keel_sdk::sea_orm::sea_query::OnConflict;
 use keel_sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use keel_sdk::serde_json;
 use keel_sdk::system::{
-    Caller, CallerOptions, Features, NewPrincipal, OutboxSubscriber, PrincipalSource, SecretCipher,
+    Caller, CallerOptions, NewPrincipal, OutboxSubscriber, PrincipalSource, SecretCipher,
 };
 use keel_sdk::types::{InstanceInfo, PROTOCOL, PeerScope, Scope, is_mask};
 use rand::TryRng;
@@ -489,11 +489,7 @@ pub(super) fn create() -> FunctionDef {
         .handler(|call: Call<PairCreate>| async move {
             let params = call.params();
             let caller = call.principal();
-            let principal = continuation(
-                caller,
-                call.require::<dyn Features>().ok().as_deref(),
-                CREATE,
-            )?;
+            let principal = continuation(caller, CREATE)?;
             let scopes = grant(
                 params.scopes.clone(),
                 params.level.unwrap_or(Level::Service),

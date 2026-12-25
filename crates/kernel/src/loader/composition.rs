@@ -3,7 +3,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use keel_sdk::system::LicenseKey;
 use keel_sdk::{ModuleDef, ProductManifest};
 use keel_types::Id;
 use serde_json::Value;
@@ -26,7 +25,6 @@ pub struct Composition {
     key: Option<Key>,
     instance: Option<Id>,
     instance_key: Option<InstanceKey>,
-    license_key: Option<Arc<dyn LicenseKey>>,
     sections: Sections,
     data_dir: PathBuf,
 }
@@ -41,7 +39,6 @@ pub struct Graph {
     key: Option<Key>,
     instance: Option<Id>,
     instance_key: Option<InstanceKey>,
-    license_key: Option<Arc<dyn LicenseKey>>,
     sections: Sections,
     data_dir: PathBuf,
 }
@@ -149,7 +146,6 @@ impl Default for Composition {
             key: None,
             instance: None,
             instance_key: None,
-            license_key: None,
             sections: Sections::default(),
             data_dir: PathBuf::from(crate::config::DATA_DIR),
         }
@@ -202,11 +198,6 @@ impl Composition {
 
     pub fn instance_key(mut self, key: InstanceKey) -> Self {
         self.instance_key = Some(key);
-        self
-    }
-
-    pub fn license_key(mut self, key: Arc<dyn LicenseKey>) -> Self {
-        self.license_key = Some(key);
         self
     }
 
@@ -356,7 +347,6 @@ impl Composition {
                 key: self.key,
                 instance: self.instance,
                 instance_key: self.instance_key,
-                license_key: self.license_key,
                 sections: self.sections,
                 data_dir: self.data_dir,
             })
@@ -534,10 +524,6 @@ impl Graph {
 
     pub(crate) fn instance_key(&self) -> Option<&InstanceKey> {
         self.instance_key.as_ref()
-    }
-
-    pub(crate) fn license_key(&self) -> Option<&Arc<dyn LicenseKey>> {
-        self.license_key.as_ref()
     }
 
     pub fn sections(&self) -> &Sections {

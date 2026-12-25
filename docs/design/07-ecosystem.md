@@ -197,9 +197,9 @@ setting. Without a secret the initiator reads the pull feed instead. Masks follo
 the network: they do the exchange first and then write through the hidden `Caller` into the
 internal functions `peer.link` and `peer.rekey`, which run as the caller with the scope widened to
 full, as a nested invoke would, in one transaction, and are audited. Before any network call they
-refuse a read-only token and a read-only or unlisted lease, as the dispatcher would for a write. If
-the initiator's write fails after the receiver committed, the receiver keeps a link the initiator
-lacks, which its administrator deletes before pairing again. Pairing refuses the installation
+refuse a read-only token, as the dispatcher would for a write. If the initiator's write fails after
+the receiver committed, the receiver keeps a link the initiator lacks, which its administrator
+deletes before pairing again. Pairing refuses the installation
 itself (`peer.error.self`), an instance already paired (`409 peer.error.paired` for the same key,
 `403 peer.error.instance_key` for another), a protocol out of reach (`409 peer.error.protocol`) and
 an address that is not an `http` or `https` base with a host and without credentials, query or
@@ -1018,10 +1018,7 @@ full scope, the CLI: before it loads the site, and whichever side the bridge pic
 answers a read-only token `403 keel.error.token_read_only`, and a token scoped to functions, a mask
 such as `hosting.site.*` included, or the principal of a link, on behalf of a customer or not, `403
 keel.error.token_scope`, both with the function in `params`, and nothing is written on the
-neighbour. A lease degraded to read-only does not refuse it: the lease bounds the writes of this
-installation, the lease of the neighbour bounds the key and the session there, and a login keeps
-working on a degraded installation. How the shell follows the answer is in
-[08-frontend.md](08-frontend.md).
+neighbour. How the shell follows the answer is in [08-frontend.md](08-frontend.md).
 
 Inside dns the same abstraction fronts the name server: the `dns-zones` module provides a
 provider of its own that applies zones to bind ([10-contracts.md](10-contracts.md)), and
@@ -1043,11 +1040,10 @@ bind and nothing of `panel` takes part: a panel without `dns` reaches DNS throug
 The two installations are paired; the link carries the list of zones and the transfer key, and bind
 carries the zones by zone transfer signed with TSIG ([RFC 8945](https://www.rfc-editor.org/rfc/rfc8945)).
 A secondary that is a node of the same installation stays the cluster's of M8
-([../plan.md](../plan.md)). Every function, job, menu node and problem below sits behind the license
-feature `dns.secondary` of both editions of `dns`, `lite` and `pro`, and the whole ships as a beta
-with `peers`. Without the feature the servers already registered keep transferring, since the job
-`dns.secondary.tick` below still renders their keys, and a server whose link is gone still loses its
-key.
+([../plan.md](../plan.md)). Every function and menu node below names the feature `dns.secondary`,
+which every installation with `dns` has, and the whole ships as a beta with `peers`; the jobs, the
+worker and the problems ask for no feature. A server whose link is gone loses its key at the next run
+of the job `dns.secondary.tick` below.
 
 **The link, not catalog zones.** A catalog zone ([RFC 9432](https://www.rfc-editor.org/rfc/rfc9432))
 would let bind add member zones by itself, and nothing on the secondary could refuse a name, tell
@@ -1112,13 +1108,11 @@ tick prunes an invite unused a day after the code expired, one whose `used_by` l
 whose link has a server, which also covers an invite a restore brought back.
 
 The tick `dns.secondary.tick` adopts after the settle and the reapply of the zones, so a lookup
-never holds back a key or a zone, while the feature `dns.secondary` is licensed and the module is
-not degraded: a read-only or unlisted license adopts nothing and keeps the invites, and the
-adoption itself checks the same, since an internal call passes the guard of a degraded module.
-Outside any transaction it lists the links whose code matches an invite and offer `dns`, takes at
-most sixteen of them a run, those without `error` first and then by the age of the invite, and
-resolves the host of each link's address, the secondary's `auth.shell_url` sent at pairing, all
-sixteen at once: an IP literal stands for itself, a name is looked up with a 5 s timeout, and the
+never holds back a key or a zone. Outside any transaction it lists the links whose code matches an
+invite and offer `dns`, takes at most sixteen of them a run, those without `error` first and then by
+the age of the invite, and resolves the host of each link's address, the secondary's
+`auth.shell_url` sent at pairing, all sixteen at once: an IP literal stands for itself, a name is
+looked up with a 5 s timeout, and the
 addresses kept are those the address rule of a server admits, also without link-local addresses
 (`169.254.0.0/16`, `fe80::/10`), `0.0.0.0/8` and `240.0.0.0/4`, without repeats and at most eight;
 private networks and `100.64.0.0/10` are kept. Addresses an administrator types follow the rule of
@@ -1379,7 +1373,7 @@ has no records, no template and no edit, and the `dns.zones` limit does not coun
 | Function | Access | Does |
 |---|---|---|
 | `dns.primary.list`, `dns.primary.get` | admin | the servers with their replica counts, `syncedAt` and `error`; never the secret. A linked primary that never synced and has no error shows `dns.primary.error.pending` |
-| `dns.primary.add { url?, code?, peer?, addresses }` | admin | the main button of the list, a read like `peer.create` that refuses a read-only token and a degraded module itself before it calls. With `url` and `code`, a `secret` field, it calls `peer.create` and then `dns.primary.create` for the new link through `Caller` as the caller; an already linked panel is refused on `code` (`dns.primary.error.paired`), and a pairing that passed with a creation that did not answers `409 dns.primary.error.partly` with the link's `url` and the reason, the link committed and offered under `peer`. With `peer`, a select over `dns.primary.peers` that hides `url` and `code`, it is `dns.primary.create`; `url` or `code` beside it are refused (`keel.schema.additionalProperties`), and without `peer` both are required (`keel.schema.required`) |
+| `dns.primary.add { url?, code?, peer?, addresses }` | admin | the main button of the list, a read like `peer.create` that refuses a read-only token itself before it calls. With `url` and `code`, a `secret` field, it calls `peer.create` and then `dns.primary.create` for the new link through `Caller` as the caller; an already linked panel is refused on `code` (`dns.primary.error.paired`), and a pairing that passed with a creation that did not answers `409 dns.primary.error.partly` with the link's `url` and the reason, the link committed and offered under `peer`. With `peer`, a select over `dns.primary.peers` that hides `url` and `code`, it is `dns.primary.create`; `url` or `code` beside it are refused (`keel.schema.additionalProperties`), and without `peer` both are required (`keel.schema.required`) |
 | `dns.primary.create { peer, label, addresses, key }` | admin | the API, the import and the CLI, with no button in the list, since the zones of a manual primary are not added on its screens: a linked primary from an active link offering `dns` (`dns.primary.error.peer`), one per link (`dns.primary.error.exists`); or a manual one from `addresses` and `label`, with an optional `key { name, algorithm, secret }`: a name of one label or more of lower-case letters, digits, `-` and `_` with dots between them, at most 63 characters a label and 253 in all, unused by another primary (`dns.primary.error.key_name`), `hmac-sha256` or `hmac-sha512`, a `secret` field of base64 for 16 to 64 bytes |
 | `dns.primary.edit { id, label, addresses, key }` | admin | the same checks under the lock of the row alone; `key` for a manual primary alone |
 | `dns.primary.delete { ids }` | admin | remove with the replicas |
@@ -1436,8 +1430,8 @@ stays what it was, the safety net that measures the copies, retries and records 
 the worker stamps `synced_at` and never a failure. The two at once are harmless, the write carrying
 the digest its answer was asked with. Between two questions passes at least a second; after a failure
 5 seconds, doubling to a minute, with up to a fifth more at random. Every five seconds the worker
-compares its questions with the linked primaries, so a primary linked or deleted, a link gone and a
-license that lapses start and end a question without a restart; the stop of the module ends them all.
+compares its questions with the linked primaries, so a primary linked or deleted and a link gone
+start and end a question without a restart; the stop of the module ends them all.
 
 A primary that stops releases the questions it holds when its modules stop, which is after its
 listener has drained. Until then a waiting question counts as an open request, so the stop of a

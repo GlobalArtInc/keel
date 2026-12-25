@@ -424,15 +424,8 @@ connection from the pool without a transaction.
 | Audit          | off by default                                 | event after commit or rollback                        |
 | HTTP verb      | `GET` allowed for `kind: list` and `kind: get` | `POST`                                               |
 
-The license module adds one more distinction: in the read-only degradation of an expired lease,
-an entered call of a function whose mode is not read answers `402` while reads and login keep
-working, together with the functions whose builder says `exempt_from_read_only()` (the steps of a
-login, logout, `su` and its exit, and `license.install`); internal principals are not refused, so
-housekeeping keeps running. A task spawned in read mode is therefore the way a module keeps a
-host operation running in read-only, as the site backups of `panel` do. The lease is one
-document per installation listing the enabled products and an edition for each; a product the
-lease no longer lists degrades the same way on its own, product by product, whatever the marks
-of its functions (see [05-modules.md](05-modules.md)).
+There is no read-only mode of an installation. The builder method `exempt_from_read_only()`, which
+marked the functions such a mode kept, has no effect and leaves in 0.8.0.
 
 ### Guards
 
@@ -445,10 +438,11 @@ The guard stage runs the checks a function's `access` and its registrations impl
   level supplied by the module that registers it and stored by the `auth` module through
   `PermissionSource` (see [03-access.md](03-access.md)).
 - **Feature.** `access.feature` must be enabled for the installation. The enabled set is the
-  union, over the enabled products, of the features of the edition the lease grants that product,
-  or of the edition the bundle names as its default while no lease is installed. A function whose feature is off is
-  absent from the menu and answers `402`. A function of a disabled product is never registered,
-  so its name is unknown to the resolve stage and answers `not_found`, not `402`.
+  union, over the enabled products, of the features of every edition the bundle declares, so every
+  installation has every feature of what it enables; the guard leaves in 0.8.0. A function whose
+  feature is not in the set is absent from the menu and answers `402`. A function of a disabled
+  product is never registered, so its name is unknown to the resolve stage and answers `not_found`,
+  not `402`.
 - **Token scope.** An API token or a peer token may be limited to a mask of functions, a level
   ceiling and on-behalf rights; a token scoped to one function receives `403` on another,
   `keel.error.token_scope` with the function in `params`, and a read-only token receives

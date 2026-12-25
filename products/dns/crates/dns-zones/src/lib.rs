@@ -32,9 +32,7 @@ mod zone;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
-use keel::sdk::system::{
-    AccountSource, Caller, ContextExt, Features, PeerLinks, SecretCipher, Texts,
-};
+use keel::sdk::system::{AccountSource, Caller, ContextExt, PeerLinks, SecretCipher, Texts};
 use keel_host::api::HostExecutor;
 
 use api::{Following, ZoneHeads, ZoneRecords, Zones};
@@ -212,7 +210,6 @@ fn init(r: &mut Registrar) -> Result<()> {
                 records: ctx.require::<dyn ZoneRecords>().ok(),
                 cipher: ctx.require::<dyn SecretCipher>()?,
                 links: ctx.require::<dyn PeerLinks>().ok(),
-                features: ctx.require::<dyn Features>().ok(),
                 clock: ctx.require::<dyn Clock>()?,
                 settings: ctx.require::<dyn SettingsSource>()?,
             });

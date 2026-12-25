@@ -15,7 +15,7 @@ use crate::bind::{
 };
 use crate::changes::first_serial;
 use crate::config::DnsConfig;
-use crate::secondary::{self, ADOPT, FEATURE, MODULE, Server};
+use crate::secondary::{self, ADOPT, Server};
 use crate::settings::NsSettings;
 use crate::tsig::hex;
 
@@ -212,11 +212,7 @@ async fn reapply(bind: &BindProvider, run: &JobRun) -> Result<()> {
             Reapplied::Held(error) => return Err(error),
         }
     }
-    let adopted = if bind.allows(FEATURE)? && !bind.degraded(MODULE)? {
-        adopt(bind, run, &db, now).await
-    } else {
-        Ok(())
-    };
+    let adopted = adopt(bind, run, &db, now).await;
     dropped?;
     adopted?;
     failed.map_or(Ok(()), Err)

@@ -12,7 +12,6 @@ use rand::RngExt;
 use crate::api::Following;
 use crate::bind::BindProvider;
 use crate::primary;
-use crate::secondary::FEATURE;
 use crate::sync::{self, Applier, Fetched, NO_ADDRESS, Waited};
 
 const WAIT: u32 = 20;
@@ -123,7 +122,7 @@ async fn linked(bind: &BindProvider, following: &Following, db: &Db) -> Result<H
     let Some(links) = bind.links()? else {
         return Ok(HashSet::new());
     };
-    if following.is_paused() || !bind.allows(FEATURE)? {
+    if following.is_paused() {
         return Ok(HashSet::new());
     }
     let rows = primary::linked(db).await?;
@@ -170,9 +169,6 @@ async fn ask(bind: &BindProvider, db: &Db, caller: &Arc<dyn Caller>, id: &str) -
     let Some(links) = bind.links()? else {
         return Ok(Asked::Gone);
     };
-    if !bind.allows(FEATURE)? {
-        return Ok(Asked::Gone);
-    }
     let Some(row) = primary::row::Entity::find_by_id(id).one(db).await? else {
         return Ok(Asked::Gone);
     };

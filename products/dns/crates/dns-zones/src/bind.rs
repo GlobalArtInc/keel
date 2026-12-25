@@ -11,7 +11,7 @@ use keel::sdk::sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Statement,
 };
-use keel::sdk::system::{Features, PeerLinks, SecretCipher};
+use keel::sdk::system::{PeerLinks, SecretCipher};
 use keel::sdk::tokio;
 use keel::sdk::tokio::sync::Mutex;
 use keel_host::api::{Dest, Host, HostExecutor, Origin};
@@ -74,7 +74,6 @@ struct Attached {
     records: Option<Arc<dyn ZoneRecords>>,
     cipher: Arc<dyn SecretCipher>,
     links: Option<Arc<dyn PeerLinks>>,
-    features: Option<Arc<dyn Features>>,
     clock: Arc<dyn Clock>,
     settings: Arc<dyn SettingsSource>,
 }
@@ -85,7 +84,6 @@ pub(crate) struct Seams {
     pub(crate) records: Option<Arc<dyn ZoneRecords>>,
     pub(crate) cipher: Arc<dyn SecretCipher>,
     pub(crate) links: Option<Arc<dyn PeerLinks>>,
-    pub(crate) features: Option<Arc<dyn Features>>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) settings: Arc<dyn SettingsSource>,
 }
@@ -137,7 +135,6 @@ impl BindProvider {
             records: seams.records,
             cipher: seams.cipher,
             links: seams.links,
-            features: seams.features,
             clock: seams.clock,
             settings: seams.settings,
         });
@@ -166,22 +163,6 @@ impl BindProvider {
         address
             .parse()
             .map_err(|_| soa::failed(&format!("dns.query_address {address} is not an address")))
-    }
-
-    pub(crate) fn allows(&self, feature: &str) -> Result<bool> {
-        Ok(self
-            .attached()?
-            .features
-            .as_ref()
-            .is_some_and(|features| features.allows(feature)))
-    }
-
-    pub(crate) fn degraded(&self, module: &str) -> Result<bool> {
-        Ok(self
-            .attached()?
-            .features
-            .as_ref()
-            .is_some_and(|features| features.degradation(module).is_some()))
     }
 
     pub(crate) async fn settle_replicas(

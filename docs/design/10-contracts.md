@@ -243,9 +243,8 @@ the principal's rights change:
   `m-<16 hex>` and quoted as an entity tag; a request whose `If-None-Match` names it is answered
   `304`;
 - `build` is the platform version, the one version of the binary and of every product on it;
-  `modules` is the loaded module set with versions and `products` the enabled product ids, with
-  their editions once a lease exists, so enabling a product or changing its edition changes the
-  key;
+  `modules` is the loaded module set with versions and `products` the enabled product ids, so
+  enabling a product changes the key;
 - `acl_gen` is a column of `keel_principal`, incremented in the same transaction that changes the
   principal's permissions, role, level or account, and on any change of an ancestor account;
   for a reseller's subtree the increment is applied by `path`;
@@ -338,7 +337,7 @@ The request side follows these rules:
 | `conflict` | 409 | a uniqueness or state conflict raised by the handler |
 | `idempotency_mismatch` | 409 | the same `Idempotency-Key` with a different body |
 | `limit_exceeded` | 409 | `call.check_limit(key, current)` found the account's limit reached ([03-access.md](03-access.md)) |
-| `license` | 402 | the required `feature` is not licensed, or the licence is in read-only degradation and the function mutates |
+| `license` | 402 | the required `feature` is not in the feature set, which holds every feature the enabled bundles declare, so no function of a product answers it any more; in practice it comes only from a neighbour older than 0.7.0-rc.5, for a feature its lease leaves out or a write under an expired lease |
 | `rate_limited` | 429 | a rate limit was hit (the `auth` module's login limits or request limits, the refused signatures of an address at the peers hook, the full inbox of a link) |
 | `unavailable` | 503 | the call cannot be executed now — for example, the cluster node that owns the function is unreachable |
 | `peer` | 502 | a call to a neighbour product failed: a refusal of the neighbour carrying its key, params and field errors, or the transport and answer errors of the calling module (`peer.error.unreachable`, `dns_peer.error.unreachable`) |
@@ -586,9 +585,7 @@ there. The freeze refuses the attribute beside no `options`, on a field that is 
 a function that is not registered or not an upload, or naming an upload that does not have exactly
 one file field and exactly one other required field, a string, whose name is also a string property of
 the result; that property becomes the value of the select. The projection drops the attribute for a
-caller who may not call the upload function (level, permission or feature) and while the licence is
-degraded for the module of that function, as `degraded()` decides it for any write, since an upload
-is a write.
+caller who may not call the upload function (level, permission or feature).
 
 `ui.result = task` opens the progress modal driven by `task.progress` events
 ([08-frontend.md](08-frontend.md)). `recompute` returns a patch, not the whole value set, so the
@@ -827,18 +824,17 @@ descriptors are cached under.
 ```json
 { "keel": { "version": "1.2.0", "api": 1 },
   "products": [
-    { "id": "dns", "name": "product.dns.brand", "edition": "pro",
+    { "id": "dns", "name": "product.dns.brand", "edition": null,
       "brand": { "name": "product.dns.brand", "logo": "/brand/dns/logo.svg",
                  "hue": 264, "chroma": 0.12 } },
-    { "id": "panel", "name": "product.panel.brand", "edition": "lite",
+    { "id": "panel", "name": "product.panel.brand", "edition": null,
       "brand": { "name": "product.panel.brand", "logo": "/brand/panel/logo.svg",
                  "hue": 200, "chroma": 0.10 } } ],
   "brand": { "name": "keel.brand", "hue": 264, "chroma": 0.18 },
   "principal": { "id": "01J8…", "login": "res1", "level": "reseller", "account": "01J8A…",
                  "lang": "ru", "tz": "Europe/Belgrade", "actor": null, "totp": true },
   "features": ["dns.zones", "dns.dnssec", "panel.users", "panel.web"],
-  "license": { "state": "valid", "expiresAt": "2026-10-12T00:00:00Z",
-               "graceEndsAt": "2026-10-26T00:00:00Z" },
+  "license": null,
   "menu": [
     { "id": "dns", "product": "dns", "label": "menu.dns", "icon": "globe",
       "items": [ { "path": "dns/zones", "label": "dns.zone.list.title", "func": "dns.zone.list",
@@ -866,11 +862,11 @@ descriptors are cached under.
 | Field | Meaning |
 |-------|---------|
 | `keel` | version of the installation, which is the version of every product on it, and the API version |
-| `products` | the enabled products in composition order: `id`, `name` (the brand name key), `edition` and the product's own `brand`, with its logo at `/brand/<id>/logo.svg`; `edition` is the licensed edition once a lease exists and the bundle's default edition, or `null` for a bundle without editions, while none does |
+| `products` | the enabled products in composition order: `id`, `name` (the brand name key), `edition` and the product's own `brand`, with its logo at `/brand/<id>/logo.svg`; `edition` is always `null` since 0.7.0-rc.5 and leaves in 0.8.0 |
 | `brand` | the effective brand: the single enabled product's brand with its logo at `/brand/logo.svg`, otherwise the platform brand `keel.brand` with hue 264, chroma 0.18 and no `logo` member; brand name key, logo path and the theme hue and chroma the shell feeds to `PhxThemeService`; patched per hostname for white-label with the `ManifestPatch` the `ManifestSource` answers for the request's `Host` (`settings_brand`, [05-modules.md](05-modules.md)), every member optional, a patched `name` being literal text rather than a key; the socket boot carries no host and is never patched |
 | `principal` | the effective principal with language and time zone from `settings_pref`, the `actor` when delegated (`su`, on-behalf) and whether TOTP is enrolled; `null` for a guest. `tz` is `null` while the principal has no `tz` preference and on the socket; `totp` is `false` for the owner and while no module provides a `SecondFactorSource`; a non-guest principal whose `actor` arrived without delegation is answered with `500 internal` and `keel.error.actor_not_delegated`, as a call would be |
-| `features` | licence features of the enabled products' editions, as one list — the union of the default editions while no lease exists; a function whose `access.feature` is absent is hidden from the menu and answers `402` |
-| `license` | `BootLicense { state, expiresAt, graceEndsAt }`: `state` is `none`, `valid`, `grace` or `read_only`, the two instants are `null` without a lease; a product the lease does not list is reported as the problem `license.product_unlisted` ([05-modules.md](05-modules.md), `license`); `null` in a composition without the `license` module |
+| `features` | features of every edition of the enabled products, as one list; a function whose `access.feature` is absent is hidden from the menu and answers `402` |
+| `license` | always `null` since 0.7.0-rc.5, as no installation has a licence; the field and its type `BootLicense` leave in 0.8.0 |
 | `menu` | groups of the enabled bundles and the platform groups `access`, `monitor` and `system` in that order, each with `product` (`null` for the platform), `label` and `icon`, and items projected under the principal's level and permissions as `{ path, label, func, kind?, icon?, badge?, order?, children? }`: `path` is the shell route, `label` the node's own key or the screen title of `func`, `func` the function it opens, `kind` its screen kind, absent on the item of a view registered through `r.view`, which has no descriptor, `badge.problem` a problem key whose open count is shown on the item; `order` the `order` of the node or section, which the browser sorts the main block of the sidebar by, absent while 0 and read as 0 when absent; `children` is present on the item of a menu section only, the section's admitted tabs in the same shape, while `func` and `kind` of the section item are those of its first admitted tab, the section carries no badge, and a section without an admitted tab is omitted; the field is absent while empty, so a client that does not know it opens the first tab; a group without a visible item is omitted |
 | `dashboard` | widgets, `BootWidget { kind, func, title?, limit?, query?, screen?, headerless?, aside?, stacked?, columns?, row_action?, hidden?, collapsed? }`, `kind` being `stat`, `list`, `props` or `chart`, `title` an i18n key that replaces the screen title of `func` as the card title, `query` a `WidgetQuery { filters, series }` (equality `filters` fixed on a `list` widget, whose keys must be columns of the list, and `series { key, label }` of a `chart`) `screen` the function or view the card's link opens when it is not `func` (kept only for a principal who may open it), `headerless` a `list` card whose table shows no column header (`DashboardWidget::headerless()`, absent means the header shows), `aside` a card of the right column, `stacked` a `props` card with the label above each value, `columns` the columns of a `list` card by name in the order shown and `row_action` its one row action shown as a button (each only when set), and `collapsed` the card the layout folds; one per `DashboardWidget` contribution whose level the principal meets and whose function it may call: in the stable order of the contributions' `order` (default 0) and then of registration, except that the ones the principal's preference `dashboard.layout { order, hidden, collapsed, shortcuts_hidden, refresh, aside }` names come first in its order, `aside`, when the layout has it, naming the cards of the right column in place of the `aside` flags of the modules, `hidden` set on those the layout hides so the shell can offer them back; names the layout carries that no longer exist are ignored. A `stat` widget's function is a `get` answering `StatValue` (below); empty without a contribution, so `/` redirects to the first menu item. The layout is not part of the metadata version |
 | `shortcuts` | tiles of the home screen, `BootShortcut { screen, label, icon, badge?, hidden? }`, one per `DashboardShortcut` contribution whose `screen` function or view the principal may open, in the stable order of its `order` and then of registration, `hidden` set on those `dashboard.layout.shortcuts_hidden` names so the shell can offer them back, and `badge` the `get` function without required parameters that a `DashboardShortcut::badge` names (kept only for a principal who may call it), answering `{ text: string | null }`: the shell shows the text as a pill on the tile, and an error or `null` leaves the tile without one; absent while empty |

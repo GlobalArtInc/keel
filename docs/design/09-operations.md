@@ -691,9 +691,8 @@ without starting any module. A site backup is taken by `hosting.backup.create` a
 `hosting.backup.restore`: a write-mode task commits or rolls back with its outcome, which would
 hide the pending row while the host packs, erase the error row of a failed run and leave the
 archive of a rolled-back run without its row. A site backup is therefore not recorded in
-`audit_call`, while the task row and the agent's journal record it, and it keeps running under
-the read-only degradation of an expired lease, so a site owner can still secure a site; a
-restore is audited, answers `402` in read-only and takes an idempotency key. API tokens and sessions are stored as
+`audit_call`, though the task row and the agent's journal record it; a restore is audited and takes
+an idempotency key. API tokens and sessions are stored as
 SHA-256 hashes, so an archive contains no usable keys. `secret.key` is included only with
 `--with-secret-key`, protected by a passphrase; values of type `Secret` in the dump are readable on
 another host only with that key. The M4 acceptance test is a backup taken on one VM and restored on

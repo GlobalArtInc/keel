@@ -7,7 +7,7 @@ use keel::sdk::serde_json::Map;
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
 use crate::bind::BindProvider;
-use crate::secondary::{self, FEATURE, MAX_BEHIND};
+use crate::secondary::{self, MAX_BEHIND};
 use crate::{FAILED, zone};
 
 pub(crate) const BEHIND_FOR: Duration = Duration::minutes(15);
@@ -112,12 +112,7 @@ where
     ProblemSource::new(id, move |db| {
         let bind = Arc::clone(&bind);
         let poll = poll.clone();
-        async move {
-            if !bind.allows(FEATURE)? {
-                return Ok(Vec::new());
-            }
-            poll(db, bind.now()?).await
-        }
+        async move { poll(db, bind.now()?).await }
     })
 }
 

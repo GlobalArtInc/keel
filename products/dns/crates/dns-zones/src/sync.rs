@@ -18,7 +18,7 @@ use crate::bind::BindProvider;
 use crate::primary::{self, APPLY, ApplyKey, ApplyZone, Change, PrimaryApply};
 use crate::problems::BEHIND_FOR;
 use crate::replica;
-use crate::secondary::{self, FEATURE, MAX_BEHIND};
+use crate::secondary::{self, MAX_BEHIND};
 use crate::soa::{self, Question, Reply};
 use crate::transfer::{EVERY_MINUTE, KeyName};
 use crate::tsig::{ALGORITHM, LINKED, TsigSecret};
@@ -158,42 +158,36 @@ async fn run_sync(bind: &BindProvider, run: &JobRun) -> Result<()> {
                 failed.get_or_insert(error);
             }
         }
-        if bind.allows(FEATURE)? {
-            let mut fetched: Vec<(usize, primary::row::Model, Fetched)> =
-                stream::iter(kept.into_iter().enumerate())
-                    .map(|(order, row)| {
-                        let db = &db;
-                        async move {
-                            let fetched = match (linked_of(&row), behind(db, &row.id, now).await) {
-                                (Ok(peer), Ok(behind)) => match links.link(peer, db).await {
-                                    Ok(Some(link)) => {
-                                        fetch(&link, row.digest.as_deref(), &behind).await
-                                    }
-                                    Ok(None) => Fetched::Failed(unreachable("", NO_ADDRESS)),
-                                    Err(error) => Fetched::Failed(error),
-                                },
-                                (Err(error), _) | (_, Err(error)) => Fetched::Failed(error),
-                            };
-                            (order, row, fetched)
-                        }
-                    })
-                    .buffer_unordered(PARALLEL)
-                    .collect()
-                    .await;
-            fetched.sort_by_key(|(order, _, _)| *order);
-            for (_, row, fetched) in fetched {
-                if let Err(error) = settle(&db, &applier, &row, fetched, now).await {
-                    failed.get_or_insert(error);
-                }
+        let mut fetched: Vec<(usize, primary::row::Model, Fetched)> =
+            stream::iter(kept.into_iter().enumerate())
+                .map(|(order, row)| {
+                    let db = &db;
+                    async move {
+                        let fetched = match (linked_of(&row), behind(db, &row.id, now).await) {
+                            (Ok(peer), Ok(behind)) => match links.link(peer, db).await {
+                                Ok(Some(link)) => {
+                                    fetch(&link, row.digest.as_deref(), &behind).await
+                                }
+                                Ok(None) => Fetched::Failed(unreachable("", NO_ADDRESS)),
+                                Err(error) => Fetched::Failed(error),
+                            },
+                            (Err(error), _) | (_, Err(error)) => Fetched::Failed(error),
+                        };
+                        (order, row, fetched)
+                    }
+                })
+                .buffer_unordered(PARALLEL)
+                .collect()
+                .await;
+        fetched.sort_by_key(|(order, _, _)| *order);
+        for (_, row, fetched) in fetched {
+            if let Err(error) = settle(&db, &applier, &row, fetched, now).await {
+                failed.get_or_insert(error);
             }
         }
     }
     let settled = bind.settle_replicas(&db, &request, now, &[]).await;
-    let measured = if bind.allows(FEATURE)? {
-        measure(bind, &db, now).await
-    } else {
-        Ok(())
-    };
+    let measured = measure(bind, &db, now).await;
     settled?;
     if let Some(error) = failed {
         return Err(error);

@@ -2,7 +2,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel_sdk::serde_json;
-use keel_sdk::system::{Caller, CallerOptions, Features, SecretCipher};
+use keel_sdk::system::{Caller, CallerOptions, SecretCipher};
 use keel_sdk::types::InstanceInfo;
 
 use super::check::{Verdict, verdict};
@@ -80,11 +80,7 @@ pub(super) fn rotate() -> FunctionDef {
         .key("id")
         .unowned()
         .handler(|call: Call<Pick>| async move {
-            let principal = continuation(
-                call.principal(),
-                call.require::<dyn Features>().ok().as_deref(),
-                ROTATE,
-            )?;
+            let principal = continuation(call.principal(), ROTATE)?;
             let id = call.params().id;
             let row = product::Entity::find_by_id(id.to_string())
                 .one(call.db())
