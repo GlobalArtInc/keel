@@ -179,7 +179,8 @@
         "unauthorized": "The cluster does not accept the key",
         "unchecked": "The cluster was not checked before saving",
         "unreachable": "The cluster cannot be reached",
-        "whole": "Namespaces are listed, but the whole cluster is chosen"
+        "whole": "Namespaces are listed, but the whole cluster is chosen",
+        "detached": "The poll of the clusters has not started"
       },
       "help": {
         "answer": "The whole output of the command. Stored encrypted",
