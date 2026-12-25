@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use keel_containers_engine::{Engine, Kind, Timeouts};
+use keel_containers_rules::names::OperationId;
 use keel_containers_rules::policy::{EngineChoice, Policy, Span};
 
 use crate::error::Error;
@@ -92,7 +93,9 @@ impl Server {
     pub fn recover(&self, now: SystemTime) -> Result<(), Refused> {
         let guard = self.lock()?;
         let operations = self.store.operations();
-        operations.interrupt(&guard, now, goes_on)?;
+        operations.interrupt(&guard, now, |operation| {
+            goes_on(operation) || self.is_led(&operation.id)
+        })?;
         self.store.clean(&guard, now)?;
         let touched = self.store.touched();
         match touched.forget_gone_folders(&guard, &self.folders()) {
@@ -101,6 +104,16 @@ impl Server {
                 Ok(())
             }
             other => Ok(other.map(drop)?),
+        }
+    }
+
+    fn is_led(&self, op: &OperationId) -> bool {
+        match self.store.lead(op) {
+            Ok(lead) => lead.is_none(),
+            Err(error) => {
+                tracing::warn!(%op, %error, "an operation is taken for one that goes on");
+                true
+            }
         }
     }
 

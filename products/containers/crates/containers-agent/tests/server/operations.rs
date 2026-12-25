@@ -11,12 +11,13 @@ use serde_json::json;
 
 use super::fake::{DIGESTS, REPOSITORY, mounted, set_running};
 use super::{
-    Room, SECRET, STACKS, alone, asked, create, hold_the_socket, id, key, op, own, plain, shop,
+    Room, SECRET, STACKS, alone, asked, create, hold_the_socket, hold_the_socket_and_the_volume,
+    id, key, op, own, plain, shop,
 };
 
 type Call = fn(&Server, usize, &ContainerId) -> String;
 
-const CALLS: [(&str, Call); 11] = [
+const CALLS: [(&str, Call); 13] = [
     ("get", |server, _, id| {
         key(server.get(&asked(json!({ "id": id }))))
     }),
@@ -25,6 +26,14 @@ const CALLS: [(&str, Call); 11] = [
     }),
     ("samples", |server, _, id| {
         key(server.samples(&asked(json!({ "ids": [id] }))))
+    }),
+    ("logs", |server, _, id| {
+        key(server.logs(&asked(json!({ "id": id }))))
+    }),
+    ("terminal", |server, _, id| {
+        let size = json!({ "columns": 80, "rows": 24 });
+        let request = json!({ "id": id, "shell": "sh", "size": size });
+        key(server.terminal(&asked(request)))
     }),
     ("stop", |server, number, id| {
         key(server.stop(&asked(json!({ "op": op(number), "id": id }))))
@@ -87,6 +96,7 @@ fn every_kind_of_container_gets_the_operations_of_its_row() {
     assert_eq!(
         refused(&row(own)),
         [
+            ("terminal", "failed.not_found"),
             ("update.revert", "failed.no_previous"),
             ("adopt", "denied.already_keel"),
         ]
@@ -94,6 +104,7 @@ fn every_kind_of_container_gets_the_operations_of_its_row() {
     assert_eq!(
         refused(&row(running(|_| {}))),
         [
+            ("terminal", "failed.not_found"),
             ("update.revert", "denied.not_keel"),
             ("remove", "denied.running"),
             ("update.start", "denied.adopt_first"),
@@ -104,6 +115,7 @@ fn every_kind_of_container_gets_the_operations_of_its_row() {
         refused(&row(running(hold_the_socket))),
         [
             ("env.read", "denied.violator"),
+            ("terminal", "denied.violator"),
             ("update.revert", "denied.violator"),
             ("remove", "denied.violator"),
             ("update.start", "denied.violator"),
@@ -147,12 +159,10 @@ fn nothing_starts_beside_a_violator_that_shares_its_volume() {
     let server = room.server();
     let stop = json!({ "op": op(2), "id": own });
     assert_eq!(key(server.stop(&asked(stop))), "yes");
-    let runner = room.fake.world().put("runner", |inspect| {
-        hold_the_socket(inspect);
-        let shared = json!({ "Type": "volume", "Source": "content", "Target": "/x" });
-        let mounts = inspect["Mounts"].as_array_mut().unwrap();
-        mounts.push(mounted(&shared));
-    });
+    let runner = room
+        .fake
+        .world()
+        .put("runner", hold_the_socket_and_the_volume);
     let start = json!({ "op": op(3), "id": own });
     let refused = server.start(&asked(start)).unwrap_err();
     assert_eq!(refused.key(), "containers.denied.neighbour_volume");
@@ -162,6 +172,108 @@ fn nothing_starts_beside_a_violator_that_shares_its_volume() {
     assert_eq!(key(server.start(&asked(start))), "denied.reached_volume");
     assert_eq!(key(server.create(&create(5))), "denied.neighbour_volume");
     assert!(room.fake.world().running().is_empty());
+}
+
+#[test]
+fn a_violator_does_not_start_over_a_volume_an_own_container_wrote_to() {
+    let room = shop();
+    let own = own(&room);
+    let server = room.server();
+    let remove = json!({ "op": op(2), "container": { "id": own } });
+    assert_eq!(key(server.remove(&asked(remove))), "yes");
+    let runner = {
+        let mut world = room.fake.world();
+        world.put("runner", hold_the_socket_and_the_volume)
+    };
+    let change = |number| json!({ "op": op(number), "id": runner });
+    let start = server.start(&asked(change(3)));
+    assert_eq!(key(start), "denied.reached_volume");
+    set_running(
+        room.fake.world().containers.get_mut(&runner).unwrap(),
+        true,
+        0,
+    );
+    let restart = server.restart(&asked(change(4)));
+    assert_eq!(key(restart), "denied.reached_volume");
+    assert_eq!(room.fake.world().running(), ["runner"]);
+    assert_eq!(key(server.stop(&asked(change(5)))), "yes");
+    assert!(room.fake.world().running().is_empty());
+}
+
+#[test]
+fn a_folder_with_a_folder_of_a_violator_inside_is_refused() {
+    let room = shop();
+    for (path, mode) in [("a", 0o700), ("a/data", 0o755), ("a/data/x", 0o755)] {
+        room.make(&format!("{STACKS}/{path}"), mode);
+    }
+    room.fake.world().put("runner", |inspect| {
+        alone(inspect);
+        let inside = format!("{STACKS}/a/data/x");
+        let folder = json!({ "Type": "bind", "Source": inside, "Target": "/x" });
+        inspect["Mounts"] = json!([mounted(&folder)]);
+    });
+    let mut spec = plain("magazine");
+    let source = json!({ "stack": "a", "folder": "data" });
+    spec["folders"] = json!([{ "source": source, "target": "/data" }]);
+    let request = json!({ "op": op(1), "spec": spec });
+    let refused = key(room.server().create(&asked(request)));
+    assert_eq!(refused, "denied.neighbour_folder");
+}
+
+#[test]
+fn a_settings_file_belongs_only_to_a_container_that_is_still_ours() {
+    let room = shop();
+    let own = own(&room);
+    let server = room.server();
+    let put = |number, owner: u64| {
+        let request = json!({
+            "op": op(number), "owner": { "container": owner }, "name": "a.conf", "content": "a",
+        });
+        key(server.file_put(&asked(request)))
+    };
+    assert_eq!(put(2, 1), "yes");
+    assert_eq!(put(3, 9), "failed.not_found");
+    {
+        let mut world = room.fake.world();
+        let inspect = world.containers.get_mut(own.as_str()).unwrap();
+        inspect["HostConfig"]["Privileged"] = json!(true);
+    }
+    assert_eq!(put(4, 1), "denied.violator");
+}
+
+#[test]
+fn a_stop_does_not_wait_for_the_restart_of_another_container() {
+    let room = shop();
+    let own = own(&room);
+    let other = id(&room.fake.world().put("other", |inspect| {
+        alone(inspect);
+        set_running(inspect, true, 0);
+    }));
+    let (say, heard) = channel();
+    let beside = room.server();
+    let stop = json!({ "op": op(2), "id": other });
+    let act = move || say.send(key(beside.stop(&asked(stop)))).unwrap();
+    room.fake.world().on_call = Some(("/stop", Box::new(act)));
+    let restart = json!({ "op": op(3), "id": own });
+    assert_eq!(key(room.server().restart(&asked(restart))), "yes");
+    assert_eq!(heard.recv().unwrap(), "yes");
+    assert_eq!(room.fake.world().running().len(), 1);
+}
+
+#[test]
+fn a_size_of_a_terminal_and_a_number_of_an_image_are_checked() {
+    let room = shop();
+    let own = own(&room);
+    let server = room.server();
+    for (columns, rows) in [(0, 24), (80, 501)] {
+        let size = json!({ "columns": columns, "rows": rows });
+        let request = json!({ "id": own, "shell": "sh", "size": size });
+        let refused = key(server.terminal(&asked(request)));
+        assert_eq!(refused, "failed.terminal_size");
+    }
+    let request = json!({ "op": op(2), "id": "../volumes/content" });
+    let refused = key(server.image_remove(&asked(request)));
+    assert_eq!(refused, "failed.image_id");
 }
 
 #[test]
@@ -257,11 +369,12 @@ fn the_lock_is_held_until_the_engine_has_started_the_container() {
     assert_eq!(key(server.stop(&asked(stop))), "yes");
     let (say, heard) = channel();
     let state = room.state();
-    room.fake.world().on_start = Some(Box::new(move || {
+    let act = move || {
         let store = Store::open(&state, geteuid().as_raw()).unwrap();
         let is_busy = matches!(store.lock(Instant::now()), Err(Error::Busy));
         say.send(is_busy).unwrap();
-    }));
+    };
+    room.fake.world().on_call = Some(("/start", Box::new(act)));
     let start = json!({ "op": op(3), "id": own });
     assert_eq!(key(server.start(&asked(start))), "yes");
     assert!(heard.recv().unwrap());

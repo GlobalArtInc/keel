@@ -82,6 +82,10 @@ impl Failure {
         self.params.insert(name.to_owned(), value);
     }
 
+    pub(crate) fn forget(&mut self, name: &str) {
+        self.params.remove(name);
+    }
+
     pub(crate) fn hide(&mut self, secrets: &Secrets) {
         for value in self.params.values_mut() {
             *value = secrets.hide(value);

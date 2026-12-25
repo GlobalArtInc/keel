@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::thread;
 use std::time::Duration;
 
@@ -15,6 +16,8 @@ use crate::server::{CHANGING, READING, Server};
 const PATIENCE: Duration = Duration::from_secs(5);
 const LOOKS: u32 = 50;
 const PAUSE: Duration = Duration::from_millis(100);
+const MOST_CELLS: u16 = 500;
+const LEAVE: &[u8] = b"exit\n";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,11 +47,14 @@ pub struct Session {
     shell: Process,
 }
 
-impl From<Size> for TerminalSize {
-    fn from(size: Size) -> Self {
-        Self {
-            columns: size.columns,
-            rows: size.rows,
+impl Size {
+    fn checked(self) -> Result<TerminalSize, Refused> {
+        let Self { columns, rows } = self;
+        let may_be = 1..=MOST_CELLS;
+        if may_be.contains(&columns) && may_be.contains(&rows) {
+            Ok(TerminalSize { columns, rows })
+        } else {
+            Err(Refused::new("containers.failed.terminal_size").with("most", MOST_CELLS))
         }
     }
 }
@@ -59,8 +65,17 @@ impl Session {
     }
 }
 
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Err(refused) = self.close() {
+            tracing::warn!(container = self.container, %refused, "a shell is left in a container");
+        }
+    }
+}
+
 impl Server {
     pub fn terminal(&self, request: &TerminalOpen) -> Result<OpenTerminal, Refused> {
+        let size = request.size.checked()?;
         let held = self.hold()?;
         let look = &held.look;
         let container = look.expect(request.id.as_str())?;
@@ -82,9 +97,13 @@ impl Server {
             .add(&held.guard, &container.seen.uses)?;
         let id = container.seen.id.clone();
         let sessions = look.client.exec(CHANGING);
-        let exec = sessions.create(&id, request.shell.path(), request.size.into())?;
-        let (reader, writer) = sessions.start(&exec, request.size.into())?.split();
-        let shell = self.shell(look, &exec, &id)?;
+        let exec = sessions.create(&id, request.shell.path(), size)?;
+        let (reader, mut writer) = sessions.start(&exec, size)?.split();
+        let shell = self.shell(look, &exec, &id).inspect_err(|_| {
+            if let Err(error) = writer.write_all(LEAVE) {
+                tracing::warn!(container = id, %error, "a shell is left in a container");
+            }
+        })?;
         Ok(OpenTerminal {
             reader,
             writer,
@@ -97,6 +116,7 @@ impl Server {
     }
 
     pub fn terminal_resize(&self, session: &Session, size: Size) -> Result<(), Refused> {
+        let size = size.checked()?;
         let look = self.look()?;
         let container = look.expect(&session.container)?;
         gate::allowed(
@@ -108,7 +128,7 @@ impl Server {
             &look.facts.bounds,
         )?;
         let sessions = look.client.exec(READING);
-        Ok(sessions.resize(&session.exec, size.into())?)
+        Ok(sessions.resize(&session.exec, size)?)
     }
 
     fn shell(&self, look: &Look, exec: &str, container: &str) -> Result<Process, Refused> {

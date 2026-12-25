@@ -57,6 +57,18 @@ impl Refused {
         self.is_passing
     }
 
+    pub(crate) fn passing(self) -> Self {
+        Self {
+            is_passing: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn without_message(mut self) -> Self {
+        self.failure.forget("message");
+        self
+    }
+
     pub(crate) fn failure(&self) -> Failure {
         self.failure.clone()
     }

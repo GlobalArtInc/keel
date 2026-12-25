@@ -2,6 +2,7 @@ mod creation;
 mod fake;
 mod keeper;
 mod operations;
+mod podman;
 mod steps;
 
 use std::fs::{self, Permissions};
@@ -80,6 +81,7 @@ impl Room {
             ports: Ports::default(),
             temporary,
         };
+        room.fake.world().base = room.base();
         room.make(STACKS, 0o700);
         room.make("/etc", 0o755);
         room.make(&format!("/var/lib/docker/{REMAP}.{REMAP}"), 0o700);
@@ -93,6 +95,12 @@ impl Room {
             fs::write(room.base().join("etc").join(file), text).unwrap();
         }
         room
+    }
+
+    fn furnish(&self) {
+        let mut world = self.fake.world();
+        world.put_volume("content");
+        world.networks.insert("shop".to_owned(), "a".repeat(64));
     }
 
     fn top(&self) -> PathBuf {
@@ -120,7 +128,11 @@ impl Room {
     }
 
     fn server(&self) -> Server {
-        self.server_with(json!({ "engine": "docker" }))
+        let engine = match self.fake.world().is_podman {
+            true => "podman",
+            false => "docker",
+        };
+        self.server_with(json!({ "engine": engine }))
     }
 
     fn server_with(&self, policy: Value) -> Server {
@@ -207,11 +219,15 @@ fn create(number: usize) -> Create {
 
 fn shop() -> Room {
     let room = Room::new();
-    {
-        let mut world = room.fake.world();
-        world.put_volume("content");
-        world.networks.insert("shop".to_owned(), "a".repeat(64));
-    }
+    room.furnish();
+    room
+}
+
+fn shop_on_podman() -> Room {
+    let room = Room::new();
+    room.make(podman::STORAGE, 0o700);
+    room.fake.world().is_podman = true;
+    room.furnish();
     room
 }
 
@@ -234,6 +250,13 @@ fn hold_the_socket(inspect: &mut Value) {
         "Type": "bind", "Source": "/run/docker.sock", "Target": "/run/docker.sock",
     });
     inspect["Mounts"] = json!([fake::mounted(&socket)]);
+}
+
+fn hold_the_socket_and_the_volume(inspect: &mut Value) {
+    hold_the_socket(inspect);
+    let volume = json!({ "Type": "volume", "Source": "content", "Target": "/x" });
+    let mounts = inspect["Mounts"].as_array_mut().unwrap();
+    mounts.push(fake::mounted(&volume));
 }
 
 #[test]
