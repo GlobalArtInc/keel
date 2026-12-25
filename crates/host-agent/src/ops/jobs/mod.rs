@@ -16,6 +16,7 @@ use self::handed::Handed;
 use self::record::{Credentials, Record, Started};
 use self::unit::{Placement, Shown};
 use super::Call;
+use crate::node;
 use crate::policy::{Policy, tool};
 use crate::process;
 use crate::protocol::{
@@ -36,6 +37,7 @@ type Key = (String, String);
 
 pub(super) struct Table {
     booted: PathBuf,
+    opt: PathBuf,
     admission: Mutex<()>,
     locks: Mutex<BTreeMap<Key, Weak<Mutex<()>>>>,
     handed: Mutex<BTreeMap<String, Handed>>,
@@ -43,6 +45,7 @@ pub(super) struct Table {
 
 pub struct Jobs<'a> {
     call: &'a Call<'a>,
+    open: bool,
 }
 
 struct Slot<'a> {
@@ -58,6 +61,7 @@ impl Default for Table {
     fn default() -> Self {
         Self {
             booted: PathBuf::from(BOOTED),
+            opt: PathBuf::from(node::DEFAULT_OPT),
             admission: Mutex::default(),
             locks: Mutex::default(),
             handed: Mutex::default(),
@@ -66,6 +70,10 @@ impl Default for Table {
 }
 
 impl Table {
+    pub(super) fn tools_from(&mut self, opt: &Path) {
+        self.opt = opt.to_owned();
+    }
+
     fn lock(&self, product: &str, id: &str) -> Arc<Mutex<()>> {
         let key = (product.to_owned(), id.to_owned());
         let mut locks = held(&self.locks);
@@ -85,7 +93,11 @@ pub(super) fn empty_credentials(policy: &Policy) -> Result<(), Failure> {
 
 impl<'a> Jobs<'a> {
     pub(super) fn of(call: &'a Call<'a>) -> Self {
-        Self { call }
+        Self { call, open: true }
+    }
+
+    pub(super) fn closed(call: &'a Call<'a>) -> Self {
+        Self { call, open: false }
     }
 
     pub fn start(&self, job: &AgentJob) -> Result<JobState, Failure> {
@@ -102,6 +114,7 @@ impl<'a> Jobs<'a> {
             }
             return slot.state(&started);
         }
+        let program = self.program(job)?;
         let handed = Handed::open(&job.files)?;
         if slot.ask()? != Shown::Absent {
             return Err(Failure::new(
@@ -117,7 +130,19 @@ impl<'a> Jobs<'a> {
         }
         self.sweep();
         self.admit(&slot)?;
-        slot.launch(job, digest, handed)
+        slot.launch(job, digest, &program, handed)
+    }
+
+    fn program(&self, job: &AgentJob) -> Result<PathBuf, Failure> {
+        if job.tool.is_none() {
+            return Ok(job.program.clone());
+        }
+        node::current(&self.call.jobs.opt).map_err(|detail| {
+            Failure::new(
+                ERROR_UNAVAILABLE,
+                format!("the binary the tools of the products come from is not known: {detail}"),
+            )
+        })
     }
 
     pub fn state(&self, id: &str) -> Result<JobState, Failure> {
@@ -180,6 +205,12 @@ impl<'a> Jobs<'a> {
     }
 
     fn slot(&self, id: &str) -> Result<Slot<'a>, Failure> {
+        if !self.open {
+            return Err(Failure::new(
+                ERROR_UNAVAILABLE,
+                "a job is reached by an operation of its product alone; a duty calls the operation",
+            ));
+        }
         let product = self.call.product_id;
         if !unit::valid_product(product) {
             return Err(Failure::policy(format!(
@@ -390,7 +421,13 @@ impl Slot<'_> {
         self.record.remove()
     }
 
-    fn launch(&self, job: &AgentJob, digest: String, handed: Handed) -> Result<JobState, Failure> {
+    fn launch(
+        &self,
+        job: &AgentJob,
+        digest: String,
+        program: &Path,
+        handed: Handed,
+    ) -> Result<JobState, Failure> {
         let tools = self.call.policy.tools();
         let started = Started::now(digest, self.unit.clone());
         let prepared = self.record.begin(&started).and_then(|()| {
@@ -398,6 +435,7 @@ impl Slot<'_> {
                 job,
                 &Placement {
                     label: &self.label,
+                    program,
                     credentials: &Credentials::dir(&tools.credentials, &self.label),
                     files: &handed.paths(),
                 },
@@ -854,6 +892,38 @@ esac
             argument.starts_with(&handed) && argument.ends_with(":disk:read-only")
         }));
         assert_eq!(site.handed(), 0);
+    }
+
+    #[test]
+    fn a_tool_runs_from_the_version_current_at_its_start_and_an_update_does_not_make_it_another_job()
+     {
+        let mut site = Site::new();
+        let opt = site.root().join("opt");
+        site.context.jobs.tools_from(&opt);
+        let tool = |id: &str| AgentJob::tool(id, "vm.carry", job(id).limits).args(["send"]);
+        let failure = site.start(&tool("a")).unwrap_err();
+        assert_eq!(failure.key, ERROR_UNAVAILABLE);
+        assert!(!site.record("a").exists());
+        fs::create_dir_all(opt.join("bin")).unwrap();
+        let link = opt.join("bin/current");
+        let current = |version: &str| {
+            let _ = fs::remove_file(&link);
+            let binary = opt.join("versions").join(version).join("keel");
+            symlink(&binary, &link).unwrap();
+            format!("--\n{}\nagent-tool\nvm.carry\nsend\n", binary.display())
+        };
+        let first = current("0.9.0");
+        site.start(&tool("a")).unwrap();
+        assert!(site.read("argv").ends_with(&first), "{}", site.read("argv"));
+        let second = current("0.9.1");
+        assert_eq!(site.start(&tool("a")).unwrap().phase, JobPhase::Running);
+        assert_eq!(site.calls("systemd-run"), 1);
+        site.start(&tool("b")).unwrap();
+        assert!(
+            site.read("argv").ends_with(&second),
+            "{}",
+            site.read("argv")
+        );
     }
 
     #[derive(Clone, Default)]

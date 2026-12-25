@@ -1,5 +1,6 @@
 mod console;
 mod status;
+mod tool;
 
 use std::process::ExitCode;
 
@@ -8,6 +9,7 @@ use keel_sdk::AgentCommand;
 use nix::unistd::{Uid, geteuid};
 
 use self::console::{Console, Site, Tty, plain};
+pub(crate) use self::tool::{ToolError, Tools};
 use crate::cli::{AgentAction, AgentArgs};
 use crate::error::{Error, describe};
 use crate::runtime::Runtime;

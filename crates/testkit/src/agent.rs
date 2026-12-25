@@ -1,7 +1,8 @@
 use std::fs;
+use std::io;
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::path::{Path, PathBuf};
 
 use keel_host_agent::{Access, Agent, Caller, Failure, Operation, OperationCall, Policy, Template};
 use keel_sdk::registrar::Contributions;
@@ -22,6 +23,7 @@ const SOCKET_FILE: &str = "agent.sock";
 const TEMPLATES_DIR: &str = "templates";
 const STATE_DIR: &str = "state";
 const OPT_DIR: &str = "opt";
+const CURRENT_BINARY: &str = concat!("versions/", env!("CARGO_PKG_VERSION"), "/keel");
 
 pub(crate) struct Prepared {
     dir: TempDir,
@@ -63,8 +65,10 @@ impl Prepared {
             .collect();
         let templates = contributions.of::<ConfigTemplate>().map(template).collect();
         let root = self.dir.path();
+        let opt = root.join(OPT_DIR);
+        name_current(&opt).map_err(Error::AgentDirectory)?;
         let bound = Agent::new(self.policy, self.uid, root.join(TEMPLATES_DIR))
-            .kept_in(root.join(OPT_DIR), &root.join(STATE_DIR))
+            .kept_in(opt, &root.join(STATE_DIR))
             .extend(operations, templates)?
             .bind(&socket)
             .await?;
@@ -97,6 +101,12 @@ impl InProcessAgent {
     }
 }
 
+fn name_current(opt: &Path) -> io::Result<()> {
+    let bin = opt.join("bin");
+    fs::create_dir_all(&bin)?;
+    symlink(opt.join(CURRENT_BINARY), bin.join("current"))
+}
+
 struct Scope<'a, 'b>(&'a OperationCall<'b>);
 
 impl AgentScope for Scope<'_, '_> {
@@ -121,6 +131,7 @@ impl AgentScope for Scope<'_, '_> {
             Caller::Kernel => AgentCaller::Kernel,
             Caller::Link => AgentCaller::Link,
             Caller::Console => AgentCaller::Console,
+            Caller::Agent => AgentCaller::Agent,
         }
     }
 
@@ -207,11 +218,32 @@ fn template(template: &ConfigTemplate) -> Template {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use keel_sdk::JobLimits;
     use serde_json::json;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
 
     use super::*;
+
+    async fn asked(stream: &mut BufReader<UnixStream>, op: &str, args: Value) -> Value {
+        let request = json!({
+            "id": 1,
+            "op": op,
+            "actor": { "login": "alice", "level": "user" },
+            "request_id": "r",
+            "product": "demo",
+            "args": args,
+        });
+        stream
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        stream.read_line(&mut answer).await.unwrap();
+        serde_json::from_str(&answer).unwrap()
+    }
 
     #[tokio::test]
     async fn an_operation_kept_for_the_console_is_closed_to_the_harness_as_to_a_panel() {
@@ -228,23 +260,36 @@ mod tests {
             ("probe.tune", Value::Null),
             ("probe.purge", json!("host.error.policy")),
         ] {
-            let request = json!({
-                "id": 1,
-                "op": op,
-                "actor": { "login": "alice", "level": "user" },
-                "request_id": "r",
-                "product": "demo",
-            });
-            let mut stream = UnixStream::connect(agent.socket()).await.unwrap();
-            stream
-                .write_all(format!("{request}\n").as_bytes())
-                .await
-                .unwrap();
-            let mut answer = String::new();
-            BufReader::new(stream).read_line(&mut answer).await.unwrap();
-            let answer: Value = serde_json::from_str(&answer).unwrap();
+            let mut stream = BufReader::new(UnixStream::connect(agent.socket()).await.unwrap());
+            let answer = asked(&mut stream, op, json!({})).await;
             assert_eq!(answer["error"]["key"], key, "{op}: {answer}");
         }
+        agent.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_job_of_a_tool_goes_as_far_in_the_harness_as_a_job_of_a_program() {
+        let mut contributions = Contributions::default();
+        contributions.add(AgentOp::new::<Value, Value>("probe.start", |scope, _| {
+            let limits = JobLimits::new(16 << 20, Duration::from_secs(60));
+            let [program, tool] = [
+                AgentJob::new("a", "/bin/true", limits),
+                AgentJob::tool("a", "probe.carry", limits),
+            ]
+            .map(|job| scope.jobs().start(&job).unwrap_err().to_string());
+            Ok(json!([program, tool]))
+        }));
+        let agent = Prepared::new(
+            "policy:\n  tools: { systemctl: /nonexistent/systemctl }\n  products:\n    demo: { classes: { probe: {} } }\n",
+        )
+        .unwrap()
+        .start(&contributions)
+        .await
+        .unwrap();
+        let mut stream = BufReader::new(UnixStream::connect(agent.socket()).await.unwrap());
+        let answer = asked(&mut stream, "probe.start", json!({})).await;
+        let [program, tool] = [0, 1].map(|job| answer["data"][job].as_str().unwrap());
+        assert_eq!(tool, program);
         agent.stop().await;
     }
 
@@ -270,21 +315,7 @@ mod tests {
             ),
             ("probe.contact", json!({}), json!(cfg!(target_os = "linux"))),
         ] {
-            let request = json!({
-                "id": 1,
-                "op": op,
-                "actor": { "login": "alice", "level": "user" },
-                "request_id": "r",
-                "product": "demo",
-                "args": args,
-            });
-            stream
-                .write_all(format!("{request}\n").as_bytes())
-                .await
-                .unwrap();
-            let mut answer = String::new();
-            stream.read_line(&mut answer).await.unwrap();
-            let answer: Value = serde_json::from_str(&answer).unwrap();
+            let answer = asked(&mut stream, op, args).await;
             assert_eq!(answer["data"], data, "{op}: {answer}");
         }
         assert!(agent.dir.path().join("state/contact.json").exists());

@@ -139,6 +139,7 @@ request says. The uid comes from the operating system (`SO_PEERCRED`) and is com
 | the same account on a node, a host where `/etc/keel/node.yaml` exists | `link`, the service that carries the calls of the panel | the same |
 | root | `console` | reads and the operations kept for the console |
 | any other uid | nobody | nothing: the connection is closed and the refusal written to the journal |
+| no peer: a duty of a product, inside the agent | `agent` | the operations of that product but streams and those kept for the console, and the built-in reads ([Duties and tools](#duties-and-tools)) |
 
 The admitted account is compared first, so an agent whose admitted account is root itself, as in a
 test, has a kernel and no console. `keel privileged` looks for the file once, when it starts
@@ -149,8 +150,9 @@ the kernel: the agent sees one uid and cannot tell the service from the panel wh
 A call outside the table is refused with `host.error.policy` before the policy of the product is
 read, before any lock and before the handler. The records of operations, the late ones included, and
 of frames the agent cannot read carry the caller beside `peer_uid`, the uid that connected, as
-`caller=kernel`, `link` or `console`; the records of a refused uid and of the processes ended with an
-account have no such field. The `actor` is still what the request claims.
+`caller=kernel`, `link`, `console` or `agent`, the last with the uid of the agent itself; the records
+of a refused uid and of the processes ended with an account have no such field. The `actor` is still
+what the request claims.
 
 A handler reads who connected from `AgentScope::caller()`. `caller_uid()` does not tell that: it is
 always the uid of the admitted account, at the console too, so a file handed to it can be read by the
@@ -261,7 +263,9 @@ node's own, from the file; a foreign one appears only in the `detail` of the ref
 Two built-in operations need no section of a product and no readable policy, because they are how a
 node in trouble is seen at all. An argument they do not know is ignored, unlike in every other
 operation, so a newer panel can tell an older node more. Neither is ever removed and no field changes
-its meaning. They take no lock of the host.
+its meaning. They take no lock of the host. `host.panel.seen` comes every ten seconds or so, so an
+answered one is not written to the audit journal unless it revokes the node; a refused or a failed
+one always is.
 
 | Operation | Callers | Arguments and answer |
 |-----------|---------|----------------------|
@@ -301,7 +305,9 @@ A handler asks `AgentScope::contact()`. Its `age` is counted by the uptime from 
 `host.panel.seen` while the server has not been restarted since, so a clock that jumps does not change
 it. After a restart the clock is all there is: the `age` is what it says since `recordedAt`, too
 little when the clock is behind, and nothing when it has gone back behind `recordedAt`. `connected()`
-is true for a contact of this boot not older than a minute and not revoked. On a node there is always
+is true for a contact of this boot not older than a minute and not revoked. `is_of_this_boot()` tells
+the two ages apart: a product that acts on the `age` alone, and stops or frees something for it, asks
+that first, since after a restart the `age` is only what the clock of the node says. On a node there is always
 an answer, an empty one before the first contact. On a server that is not a node the answer is `None`
 until something there calls `host.panel.seen`.
 
@@ -334,7 +340,111 @@ that is not `bin/current`, which means the service was not restarted.
 
 ## Duties and tools
 
-Written with its step.
+An `AgentOp` runs when somebody calls it. Three more contributions of a product live in the agent and
+need no caller, which is how a node goes on looking after itself while the panel is out of reach.
+
+### AgentDuty: work by the clock
+
+```rust
+r.contribute(AgentDuty::every("vm", "vm.machine.tend", Duration::from_secs(30), tend));
+
+fn tend(agent: &dyn AgentSelf) {
+    let connected = agent.scope().contact().is_some_and(|contact| contact.connected());
+    if !connected && !agent.stopping() {
+        let _ = agent.call("vm.machine.look", json!({}));
+    }
+}
+```
+
+The agent has one thread for the duties of all products. A duty is called first when the agent
+starts, then every period counted from the beginning of its last call; it is never called beside
+itself or another duty, and a call that took longer than the period is followed by the next at once,
+not by the ones that were missed. The period is more than nothing and at most a year, and two duties
+of a product under one name stop the agent at its start. So a slow duty delays the rest: long work
+belongs in a job, which an operation starts and the duty calls.
+
+| `AgentSelf` | What a duty gets |
+|-------------|------------------|
+| `scope()` | what a handler gets, `caller()` being `Agent`, except `jobs()`, which answers `host.error.unavailable`: a job belongs to the operation that holds the lock of its object |
+| `call(op, args)` | the operation, exactly as if it came through the socket: what the caller may do, the policy, the lock, the time limit and the audit journal are the same |
+| `uptime()` | how long the server is up; it does not jump with the clock |
+| `stopping()` | true when the agent is about to end |
+
+`call` reaches the operations of the product of the duty, those whose policy class its section in
+`agent.yaml` has, and the built-in reads. An operation kept for the console, a stream, a built-in
+change and `host.panel.seen` are refused with `host.error.policy`. A number of an operation that the product keeps in its own journal
+therefore works here as it does for the panel: the same number is done once, whoever sends it. The
+audit journal has `caller=agent`, the name of the duty as `actor`, `level=service`, and one
+`request_id` for everything one call of the duty did.
+
+`scope().policy()` is the class of `agent.yaml` named like the product, `vm` for `vm`; `.policy(class)`
+names another, as for an operation. A duty whose product has no section or no such class on this
+host is not called, and neither is any while the policy of a node cannot be read; the journal says so
+once, at the start.
+
+A duty that panics leaves `outcome=panicked` with the message in the audit journal and is called again
+after its period.
+
+When the agent stops, `stopping()` turns true, a call that waits for its lock is given up with
+`host.error.unavailable`, and no other begins; one that has begun goes on to its end. The agent waits
+five seconds for the duty in progress and then ends without it, so a duty looks at `stopping()`
+between its steps and leaves nothing that a sudden end would break. The callers of the socket gain
+nothing from that wait: their calls that wait for a lock are given up as if the caller had left, and
+a connection ends when no operation is running for it.
+
+### AgentTool: a program of the product
+
+A product that has something to run as a temporary user (see "Jobs" in `06-host.md`) does not carry a
+second binary. It names a program inside `keel`:
+
+```rust
+r.contribute(AgentTool::new("vm.carry", carry));
+
+agent.jobs().start(
+    &AgentJob::tool("copy-17", "vm.carry", limits)
+        .args(["send"])
+        .file("disk", disk, JobFileMode::ReadOnly)
+        .socket("peer", "/run/vm-carry/peer.sock"),
+)?;
+```
+
+The job runs `keel agent-tool vm.carry send`, a hidden command that starts nothing of the platform: no
+configuration is read and no database is opened. The program reads its arguments after its name, its
+files and sockets from descriptor 3 on, in the order the job names them, and its secrets from
+`CREDENTIALS_DIRECTORY`. Its exit code is the exit code of the job. A name the binary does not carry
+ends with 64. A name is a lowercase letter, then lowercase letters, digits, `.`, `_` and `-`, at most
+63 together; a name that is not, or one contributed twice, stops the agent at its start.
+
+The agent takes the binary from `bin/current` when the job starts and gives systemd the path of that
+version, so an update does not change a job in progress. `start` with the same id after the update is
+still the same job, because what is compared is the name of the program and not its version. Without
+`bin/current` the start answers `host.error.unavailable`.
+
+`.socket(name, path)` connects the job to a listening socket it could not open itself: systemd connects
+as root, and the listener sees uid 0. The agent hands over the path itself, not a descriptor of it, so
+it first makes sure that nobody else can change what the path means: every step from `/` down is a
+directory and no link, belongs to root and is writable by root alone, and the last one is a socket of
+root. A directory above the one of the socket may be open to others when it carries the sticky bit, as
+`/tmp` does; the one that holds the socket may not, since the name is free for anybody there while the
+listener starts again. Anything else is `host.error.args`, a socket in the `RuntimeDirectory=` of a
+service that runs under another account included.
+
+### AgentHold: why a node is busy
+
+```rust
+r.contribute(AgentHold::new("vm", |scope| machines_of(scope)));
+```
+
+A hold answers with the reasons its product has for keeping the node as it is, one line each, or with
+nothing. The agent gathers them where a node is about to be enrolled, emptied or let go. A product that
+fails or panics counts as a reason, and so do a policy that cannot be read and a section in
+`agent.yaml` without the class of the hold: nobody knows then that the node is empty. A product without
+a section is not asked. A hold has no `jobs()` either, and `caller()` is `Agent`.
+
+Whoever asks says how long it waits. The products are asked at once, each on a thread of its own, and
+one that has not answered by then counts as a reason too; its thread ends when the product returns. An
+operation that asks waits for less than its own limit of time, so that the caller hears the reason and
+not a timeout. A hold is asked without a lock, and its answer is about the moment it was given.
 
 ## A call on a node
 

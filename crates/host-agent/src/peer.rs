@@ -1,5 +1,6 @@
 use std::{fmt, io};
 
+use nix::unistd::geteuid;
 use tokio::net::UnixStream;
 
 const ROOT: u32 = 0;
@@ -9,6 +10,7 @@ pub enum Caller {
     Kernel,
     Link,
     Console,
+    Agent,
 }
 
 impl fmt::Display for Caller {
@@ -17,6 +19,7 @@ impl fmt::Display for Caller {
             Self::Kernel => "kernel",
             Self::Link => "link",
             Self::Console => "console",
+            Self::Agent => "agent",
         })
     }
 }
@@ -37,6 +40,13 @@ impl Peer {
             return None;
         };
         Some(Self { uid, caller })
+    }
+
+    pub(crate) fn itself() -> Self {
+        Self {
+            uid: geteuid().as_raw(),
+            caller: Caller::Agent,
+        }
     }
 }
 

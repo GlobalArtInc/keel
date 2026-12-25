@@ -7,7 +7,8 @@ use serde_json::Value;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::Directive;
 
-use crate::peer::Peer;
+use crate::ops::OP_PANEL_SEEN;
+use crate::peer::{Caller, Peer};
 use crate::protocol::{Failure, Request};
 
 const AUDIT: &str = "keel_host_agent::audit";
@@ -45,6 +46,7 @@ pub(crate) fn operation(
 ) {
     let elapsed_ms = elapsed.as_millis();
     match outcome {
+        Ok(_) if request.op == OP_PANEL_SEEN && request.args["revoked"] != true => {}
         Ok(_) => tracing::info!(
             target: AUDIT,
             op = %request.op,
@@ -144,6 +146,18 @@ pub(crate) fn abandoned(
         outcome = %"abandoned",
         awaited = ?awaited,
         elapsed_ms,
+    );
+}
+
+pub(crate) fn duty_panicked(product: &str, duty: &str, request_id: &str, message: &str) {
+    tracing::error!(
+        target: AUDIT,
+        duty = %duty,
+        request_id = %request_id,
+        product = %product,
+        caller = %Caller::Agent,
+        outcome = %"panicked",
+        detail = ?clip(message),
     );
 }
 

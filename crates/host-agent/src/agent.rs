@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::fs;
 use std::future::{Future, ready};
 use std::io::{self, IoSlice};
@@ -16,17 +17,19 @@ use nix::sys::stat::Mode;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, Interest};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::coop::consume_budget;
 
 use crate::accounts::Accounts;
+use crate::duty::{self, Clock, Duty, Hold};
 use crate::journal;
 use crate::node::Node;
 use crate::ops::{self, Claim, Context, Held, Operation, Returned, Template, plugin};
 use crate::peer::{self, Peer};
 use crate::policy::{Policy, PolicyError};
 use crate::protocol::{
-    Answer, ERROR_FRAME, ERROR_IO, ERROR_TIMEOUT, Failure, LINE_LIMIT, Request, parse_request,
+    Answer, ERROR_FRAME, ERROR_IO, ERROR_TIMEOUT, ERROR_UNAVAILABLE, Failure, LINE_LIMIT, Request,
+    parse_request,
 };
 
 pub const DEFAULT_TEMPLATES: &str = "/etc/keel/templates";
@@ -203,14 +206,26 @@ pub enum AgentError {
     TemplateTwice(String),
     #[error("the operation {0} opens a stream, so it cannot be kept for the console of the host")]
     StreamAtConsole(String),
+    #[error("the duty {name} of the product {product} is contributed twice")]
+    DutyTwice { product: String, name: String },
+    #[error(
+        "the duty {name} of the product {product} is called every {period:?}, and a period is more than nothing and at most a year"
+    )]
+    DutyPeriod {
+        product: String,
+        name: String,
+        period: Duration,
+    },
 }
 
 pub struct Agent {
     context: Context,
+    duties: Vec<Duty>,
 }
 
 pub struct Bound {
     context: Arc<Context>,
+    duties: Vec<Duty>,
     listener: UnixListener,
     socket: PathBuf,
 }
@@ -219,6 +234,7 @@ impl Agent {
     pub fn new(policy: Policy, admitted: u32, templates: PathBuf) -> Self {
         Self {
             context: Context::new(policy, admitted, templates),
+            duties: Vec::new(),
         }
     }
 
@@ -229,6 +245,21 @@ impl Agent {
     ) -> Result<Self, AgentError> {
         self.context.extend(operations, templates)?;
         Ok(self)
+    }
+
+    pub fn duties(mut self, duties: Vec<Duty>) -> Result<Self, AgentError> {
+        self.duties.extend(duties);
+        duty::checked(&self.duties)?;
+        Ok(self)
+    }
+
+    pub fn held_by(mut self, holds: Vec<Hold>) -> Self {
+        self.context.hold(holds);
+        self
+    }
+
+    pub fn holds(self, within: Duration) -> Vec<String> {
+        duty::holds(&Arc::new(self.context), within)
     }
 
     pub fn on_node(mut self, node: Node) -> Self {
@@ -296,6 +327,7 @@ impl Agent {
         );
         Ok(Bound {
             context: Arc::new(self.context),
+            duties: self.duties,
             listener,
             socket: socket.to_owned(),
         })
@@ -304,6 +336,8 @@ impl Agent {
 
 impl Bound {
     pub async fn serve(mut self, shutdown: impl Future<Output = ()>) {
+        let (stop, stopped) = watch::channel(false);
+        let clock = Clock::start(&self.context, std::mem::take(&mut self.duties), &stop);
         let mut shutdown = std::pin::pin!(shutdown);
         let mut watch = tokio::time::interval(SOCKET_WATCH);
         watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -313,19 +347,23 @@ impl Bound {
                 accepted = self.listener.accept() => match accepted {
                     Ok((stream, _)) => {
                         let context = Arc::clone(&self.context);
-                        tokio::spawn(connection(stream, context));
+                        tokio::spawn(connection(stream, context, stopped.clone()));
                     }
                     Err(error) => tracing::warn!(error = %error, "accept failed"),
                 },
                 _ = watch.tick() => self.rebind_if_gone().await,
             }
         }
+        stop.send_replace(true);
         drop(self.listener);
         self.context.processes().stop_all();
         if let Err(error) = fs::remove_file(&self.socket)
             && error.kind() != io::ErrorKind::NotFound
         {
             tracing::warn!(socket = %self.socket.display(), error = %error, "could not remove the socket");
+        }
+        if let Some(clock) = clock {
+            clock.ended(duty::ENDS_WITHIN).await;
         }
         tracing::info!(socket = %self.socket.display(), "the agent stopped");
     }
@@ -402,7 +440,7 @@ fn listen(path: &Path) -> io::Result<StdUnixListener> {
     Ok(listener)
 }
 
-async fn connection(stream: UnixStream, context: Arc<Context>) {
+async fn connection(stream: UnixStream, context: Arc<Context>, mut stopped: Stopped) {
     let admitted = context.admitted();
     let uid = match peer::uid(&stream) {
         Ok(uid) => uid,
@@ -419,7 +457,11 @@ async fn connection(stream: UnixStream, context: Arc<Context>) {
     let mut incoming = Incoming::new(read);
     let mut held: Option<OwnedFd> = None;
     loop {
-        let line = incoming.line().await;
+        let line = tokio::select! {
+            biased;
+            () = told(&mut stopped) => break,
+            line = incoming.line() => line,
+        };
         let payload = match line {
             Line::Whole(payload) => payload,
             Line::TooLong => {
@@ -436,7 +478,11 @@ async fn connection(stream: UnixStream, context: Arc<Context>) {
             consume_budget().await;
             continue;
         }
-        let Some((answer, handed)) = answer(peer, &payload, &context, &mut incoming).await else {
+        let mut asker = Asker {
+            stopped: &mut stopped,
+            incoming: Some(&mut incoming),
+        };
+        let Some((answer, handed)) = answer(peer, &payload, &context, &mut asker).await else {
             break;
         };
         if send(&mut write, &answer, handed.descriptor())
@@ -456,7 +502,7 @@ async fn answer(
     peer: Peer,
     line: &[u8],
     context: &Arc<Context>,
-    incoming: &mut Incoming,
+    asker: &mut Asker<'_>,
 ) -> Option<(Answer, Handed)> {
     let request = match parse_request(line) {
         Ok(request) => request,
@@ -465,19 +511,7 @@ async fn answer(
             return Some((Answer::failed(id, failure), Handed::Nothing));
         }
     };
-    let started = Instant::now();
-    let (outcome, handed) = match context.admit(peer.caller, &request) {
-        Ok(()) => performed(context, peer, &request, started, incoming).await?,
-        Err(failure) => (Err(failure), Handed::Nothing),
-    };
-    journal::operation(
-        peer,
-        context.node(),
-        &request,
-        context.class_of(&request.op),
-        &outcome,
-        started.elapsed(),
-    );
+    let (outcome, handed) = carried_out(context, peer, &request, asker).await?;
     let answer = match outcome {
         Ok(data) => Answer::ok(request.id, data),
         Err(failure) => Answer::failed(request.id, failure),
@@ -485,12 +519,63 @@ async fn answer(
     Some((answer, handed))
 }
 
+pub(crate) type Stopped = watch::Receiver<bool>;
+
+async fn told(stopped: &mut Stopped) {
+    let _ = stopped.wait_for(|stopped| *stopped).await;
+}
+
+struct Asker<'a> {
+    stopped: &'a mut Stopped,
+    incoming: Option<&'a mut Incoming>,
+}
+
+pub(crate) async fn called(
+    context: &Arc<Context>,
+    request: &Request,
+    mut stopped: Stopped,
+) -> Result<serde_json::Value, Failure> {
+    let mut asker = Asker {
+        stopped: &mut stopped,
+        incoming: None,
+    };
+    match carried_out(context, Peer::itself(), request, &mut asker).await {
+        Some((outcome, _)) => outcome,
+        None => Err(Failure::new(
+            ERROR_UNAVAILABLE,
+            format!("the agent stops, and {} was not begun", request.op),
+        )),
+    }
+}
+
+async fn carried_out(
+    context: &Arc<Context>,
+    peer: Peer,
+    request: &Request,
+    asker: &mut Asker<'_>,
+) -> Option<(Result<serde_json::Value, Failure>, Handed)> {
+    let started = Instant::now();
+    let (outcome, handed) = match context.admit(peer.caller, request) {
+        Ok(()) => performed(context, peer, request, started, asker).await?,
+        Err(failure) => (Err(failure), Handed::Nothing),
+    };
+    journal::operation(
+        peer,
+        context.node(),
+        request,
+        context.class_of(&request.op),
+        &outcome,
+        started.elapsed(),
+    );
+    Some((outcome, handed))
+}
+
 async fn performed(
     context: &Arc<Context>,
     peer: Peer,
     request: &Request,
     started: Instant,
-    incoming: &mut Incoming,
+    asker: &mut Asker<'_>,
 ) -> Option<(Result<serde_json::Value, Failure>, Handed)> {
     Some(match request.op.as_str() {
         plugin::OP_SPAWN => match spawn(context, request).await {
@@ -501,7 +586,7 @@ async fn performed(
             Err(failure) => (Err(failure), Handed::Nothing),
         },
         plugin::OP_STOP => (stop(context, request).await, Handed::Nothing),
-        _ => match execute(context, peer, request, started, incoming).await? {
+        _ => match execute(context, peer, request, started, asker).await? {
             Ok(Returned { data, stream }) => {
                 (Ok(data), stream.map_or(Handed::Nothing, Handed::Stream))
             }
@@ -511,6 +596,26 @@ async fn performed(
 }
 
 async fn held_or_abandoned(
+    claim: &Claim,
+    limit: Duration,
+    expired: Pin<&mut impl Future<Output = ()>>,
+    asker: &mut Asker<'_>,
+) -> Option<Result<Vec<Held>, Failure>> {
+    let Asker { stopped, incoming } = asker;
+    let held = async {
+        match incoming {
+            Some(incoming) => held_or_left(claim, limit, expired, incoming).await,
+            None => Some(claim.hold(limit, expired).await),
+        }
+    };
+    tokio::select! {
+        biased;
+        () = told(stopped) => None,
+        held = held => held,
+    }
+}
+
+async fn held_or_left(
     claim: &Claim,
     limit: Duration,
     expired: Pin<&mut impl Future<Output = ()>>,
@@ -535,7 +640,7 @@ async fn execute(
     peer: Peer,
     request: &Request,
     started: Instant,
-    incoming: &mut Incoming,
+    asker: &mut Asker<'_>,
 ) -> Option<Outcome> {
     let claim = match context.claim(request) {
         Ok(claim) => claim,
@@ -543,7 +648,7 @@ async fn execute(
     };
     let limit = context.answer_limit(&request.op);
     let mut expired = pin!(tokio::time::sleep(limit));
-    let held = match held_or_abandoned(&claim, limit, expired.as_mut(), incoming).await {
+    let held = match held_or_abandoned(&claim, limit, expired.as_mut(), asker).await {
         Some(Ok(held)) => held,
         Some(Err(failure)) => return Some(Err(failure)),
         None => {
@@ -607,10 +712,7 @@ async fn execute(
 
 fn unwound(operation: impl FnOnce() -> Outcome) -> Outcome {
     catch_unwind(AssertUnwindSafe(operation)).unwrap_or_else(|payload| {
-        let message = payload
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| payload.downcast_ref::<&str>().copied());
+        let message = message(&*payload);
         let task = tokio::task::id();
         Err(Failure::new(
             ERROR_IO,
@@ -622,6 +724,13 @@ fn unwound(operation: impl FnOnce() -> Outcome) -> Outcome {
             },
         ))
     })
+}
+
+pub(crate) fn message(panic: &(dyn Any + Send)) -> Option<&str> {
+    panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
 }
 
 async fn stop(context: &Arc<Context>, request: &Request) -> Result<serde_json::Value, Failure> {
@@ -868,9 +977,13 @@ mod tests {
             }
             let peer = self.context.peer(uid).unwrap();
             let (ours, _theirs) = UnixStream::pair().unwrap();
-            let mut incoming = Incoming::new(ours.into_split().0);
+            let (_stop, mut stopped) = watch::channel(false);
+            let mut asker = Asker {
+                stopped: &mut stopped,
+                incoming: Some(&mut Incoming::new(ours.into_split().0)),
+            };
             let line = request.to_string();
-            let (answer, _) = answer(peer, line.as_bytes(), &self.context, &mut incoming)
+            let (answer, _) = answer(peer, line.as_bytes(), &self.context, &mut asker)
                 .await
                 .unwrap();
             match answer.error {
@@ -1038,6 +1151,33 @@ mod tests {
             let expected = without_policy.map(|_| "services[0]: invalid type at line 3");
             assert_eq!(facts["policyError"].as_str(), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn the_word_of_the_panel_is_recorded_when_it_revokes_or_is_refused_and_not_every_time() {
+        let host = Host::new(true, "word");
+        let told = |term: i64| json!({ "recordedAt": 1_800_000_000_000_i64, "term": term });
+        let revoked = json!({ "revoked": true });
+        for (args, answered) in [
+            (told(1), true),
+            (revoked, true),
+            (told(1), true),
+            (told(-1), false),
+        ] {
+            let answer = host.ask(KEEL, "host.panel.seen", args).await;
+            assert_eq!(answer.is_ok(), answered);
+        }
+        let journal = journal();
+        let lines: Vec<&str> = journal
+            .lines()
+            .filter(|line| line.contains("request_id=word "))
+            .collect();
+        let outcomes: Vec<bool> = ["ok", ERROR_ARGS]
+            .iter()
+            .zip(&lines)
+            .map(|(outcome, line)| line.contains(&format!("outcome={outcome} ")))
+            .collect();
+        assert_eq!((outcomes, lines.len()), (vec![true, true], 2), "{lines:?}");
     }
 
     #[tokio::test]

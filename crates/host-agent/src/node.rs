@@ -16,6 +16,7 @@ const UPDATE: &str = "update";
 const BIN: &str = "bin";
 const VERSIONS: &str = "versions";
 const BINARY: &str = "keel";
+const CURRENT: &str = "current";
 const PREVIOUS: &str = "previous";
 const HOSTNAME: &str = "/proc/sys/kernel/hostname";
 const OS_RELEASE: &str = "/etc/os-release";
@@ -157,6 +158,12 @@ pub fn installed(opt: &Path, link: &str) -> Result<Option<String>, String> {
         .and_then(Path::file_name)
         .map(|version| Some(version.display().to_string()))
         .ok_or_else(|| format!("{} points at {}", path.display(), target.display()))
+}
+
+pub(crate) fn current(opt: &Path) -> Result<PathBuf, String> {
+    let version = installed(opt, CURRENT)?
+        .ok_or_else(|| format!("{} is not there", opt.join(BIN).join(CURRENT).display()))?;
+    Ok(opt.join(VERSIONS).join(version).join(BINARY))
 }
 
 pub(crate) fn previous(opt: &Path) -> Option<String> {

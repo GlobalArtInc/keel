@@ -33,13 +33,14 @@ use serde_json::{Map, Value, json};
 use crate::accounts::{Accounts, User};
 use crate::agent::AgentError;
 use crate::contact::{Contact, Contacts, Moment, Seen};
+use crate::duty::Hold;
 use crate::node::{self, Node, Updates};
 use crate::peer::{Caller, Peer};
 use crate::policy::{Naming, Policy, Product, UidRange};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
 
-pub(crate) use extension::Returned;
 pub use extension::{Access, Operation, OperationCall, Template};
+pub(crate) use extension::{Returned, of_the_agent};
 pub use jobs::Jobs;
 pub(crate) use locks::{Claim, Held};
 
@@ -86,7 +87,7 @@ const OP_EXEC: &str = "host.exec";
 const OP_MARIADB_EXEC: &str = "mariadb.exec";
 const OP_SYSTEM_INFO: &str = "host.system.info";
 const OP_NODE_FACTS: &str = "host.node.facts";
-const OP_PANEL_SEEN: &str = "host.panel.seen";
+pub(crate) const OP_PANEL_SEEN: &str = "host.panel.seen";
 const CATALOGUE_PREFIX: &str = "host.";
 
 const READS: [&str; 16] = [
@@ -154,6 +155,7 @@ pub(crate) struct Context {
     templates: PathBuf,
     compiled: BTreeMap<String, Template>,
     operations: BTreeMap<String, Operation>,
+    holds: Vec<Hold>,
     locks: locks::Locks,
     jobs: jobs::Table,
     processes: Arc<plugin::Processes>,
@@ -219,6 +221,7 @@ impl Context {
             templates,
             compiled: BTreeMap::new(),
             operations: BTreeMap::new(),
+            holds: Vec::new(),
             locks: locks::Locks::default(),
             jobs: jobs::Table::default(),
             processes: Arc::default(),
@@ -242,6 +245,7 @@ impl Context {
     }
 
     pub(crate) fn kept_in(mut self, opt: PathBuf, state: &Path) -> Self {
+        self.jobs.tools_from(&opt);
         self.opt = opt;
         self.contacts = Contacts::of(state);
         self
@@ -297,6 +301,22 @@ impl Context {
         Ok(())
     }
 
+    pub(crate) fn hold(&mut self, holds: Vec<Hold>) {
+        self.holds.extend(holds);
+    }
+
+    pub(crate) fn holds(&self) -> &[Hold] {
+        &self.holds
+    }
+
+    pub(crate) fn knows(&self, product: &str) -> bool {
+        self.policy.product(product).is_some()
+    }
+
+    pub(crate) fn unread(&self) -> Option<&str> {
+        self.unread.as_deref()
+    }
+
     pub(crate) fn empty_credentials(&self) -> Result<(), Failure> {
         jobs::empty_credentials(&self.policy)
     }
@@ -325,9 +345,9 @@ impl Context {
                     "{op} is an operation of a node, and this host is not a node of a cluster"
                 )));
             }
-            (OP_PANEL_SEEN, Caller::Console) => {
+            (OP_PANEL_SEEN, Caller::Console | Caller::Agent) => {
                 return Err(Failure::policy(format!(
-                    "{op} tells what the panel recorded, and the console of the host is not the panel"
+                    "{op} tells what the panel recorded, and the {caller} of the host is not the panel"
                 )));
             }
             (OP_NODE_FACTS | OP_PANEL_SEEN, _) => return Ok(()),
@@ -341,27 +361,35 @@ impl Context {
         let operation = self.operations.get(op);
         let at_console = operation.is_some_and(Operation::is_at_console);
         match caller {
-            Caller::Kernel | Caller::Link if at_console => Err(Failure::policy(format!(
-                "{op} is called at the console of the host alone, not by its {caller}"
-            ))),
+            Caller::Kernel | Caller::Link | Caller::Agent if at_console => Err(Failure::policy(
+                format!("{op} is called at the console of the host alone, not by its {caller}"),
+            )),
             Caller::Kernel | Caller::Link => Ok(()),
             Caller::Console if at_console => Ok(()),
+            Caller::Console | Caller::Agent if operation.is_some_and(Operation::is_stream) => {
+                Err(Failure::policy(format!(
+                    "{op} opens a stream, which the {caller} of the host is not handed"
+                )))
+            }
             Caller::Console => {
-                let reads = match operation {
-                    Some(operation) if operation.is_stream() => {
-                        return Err(Failure::policy(format!(
-                            "{op} opens a stream, which the console of the host is not handed"
-                        )));
-                    }
+                let allowed = match operation {
                     Some(operation) => operation.access_of(&request.args) == Ok(Access::Read),
-                    None if PROCESSES.contains(&op) => false,
-                    None => built_in(op).ok_or_else(|| unknown(op))? == Access::Read,
+                    None => reads(op)?,
                 };
-                if reads {
+                if allowed {
                     Ok(())
                 } else {
                     Err(Failure::policy(format!(
                         "{op} changes the host, and the console of the host calls reads and the operations kept for it"
+                    )))
+                }
+            }
+            Caller::Agent => {
+                if operation.is_some() || reads(op)? {
+                    Ok(())
+                } else {
+                    Err(Failure::policy(format!(
+                        "{op} changes the host, and a duty of a product calls the operations of that product and the reads of the catalogue"
                     )))
                 }
             }
@@ -485,6 +513,15 @@ fn built_in(op: &str) -> Option<Access> {
     } else {
         None
     }
+}
+
+fn reads(op: &str) -> Result<bool, Failure> {
+    if PROCESSES.contains(&op) {
+        return Ok(false);
+    }
+    built_in(op)
+        .map(|access| access == Access::Read)
+        .ok_or_else(|| unknown(op))
 }
 
 fn is_service(op: &str) -> bool {

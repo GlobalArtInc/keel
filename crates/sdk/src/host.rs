@@ -2,6 +2,7 @@ use std::fmt;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -56,6 +57,10 @@ impl AgentContact {
     pub fn of_this_boot(mut self) -> Self {
         self.this_boot = true;
         self
+    }
+
+    pub fn is_of_this_boot(&self) -> bool {
+        self.this_boot
     }
 
     pub fn connected(&self) -> bool {
@@ -455,6 +460,149 @@ impl fmt::Debug for AgentCommand {
     }
 }
 
+pub trait AgentSelf {
+    fn scope(&self) -> &dyn AgentScope;
+
+    fn call(&self, op: &str, args: Value) -> Result<Value, AgentOpError>;
+
+    fn uptime(&self) -> Duration;
+
+    fn stopping(&self) -> bool;
+}
+
+type Work = dyn Fn(&dyn AgentSelf) + Send + Sync;
+
+#[derive(Clone)]
+pub struct AgentDuty {
+    product: String,
+    name: String,
+    class: Option<String>,
+    period: Duration,
+    run: Arc<Work>,
+}
+
+impl AgentDuty {
+    pub fn every(
+        product: &str,
+        name: &str,
+        period: Duration,
+        run: impl Fn(&dyn AgentSelf) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            product: product.to_owned(),
+            name: name.to_owned(),
+            class: None,
+            period,
+            run: Arc::new(run),
+        }
+    }
+
+    pub fn policy(mut self, class: &str) -> Self {
+        self.class = Some(class.to_owned());
+        self
+    }
+
+    pub fn product(&self) -> &str {
+        &self.product
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn class(&self) -> &str {
+        self.class.as_deref().unwrap_or(&self.product)
+    }
+
+    pub fn period(&self) -> Duration {
+        self.period
+    }
+
+    pub fn run(&self, agent: &dyn AgentSelf) {
+        (self.run)(agent);
+    }
+}
+
+impl fmt::Debug for AgentDuty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentDuty")
+            .field("product", &self.product)
+            .field("name", &self.name)
+            .field("period", &self.period)
+            .finish_non_exhaustive()
+    }
+}
+
+type Keeper = dyn Fn(&dyn AgentScope) -> Result<Vec<String>, AgentOpError> + Send + Sync;
+
+#[derive(Clone)]
+pub struct AgentHold {
+    product: String,
+    class: Option<String>,
+    held: Arc<Keeper>,
+}
+
+impl AgentHold {
+    pub fn new(
+        product: &str,
+        held: impl Fn(&dyn AgentScope) -> Result<Vec<String>, AgentOpError> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            product: product.to_owned(),
+            class: None,
+            held: Arc::new(held),
+        }
+    }
+
+    pub fn policy(mut self, class: &str) -> Self {
+        self.class = Some(class.to_owned());
+        self
+    }
+
+    pub fn product(&self) -> &str {
+        &self.product
+    }
+
+    pub fn class(&self) -> &str {
+        self.class.as_deref().unwrap_or(&self.product)
+    }
+
+    pub fn held(&self, scope: &dyn AgentScope) -> Result<Vec<String>, AgentOpError> {
+        (self.held)(scope)
+    }
+}
+
+impl fmt::Debug for AgentHold {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentHold")
+            .field("product", &self.product)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AgentTool {
+    name: String,
+    run: fn() -> ExitCode,
+}
+
+impl AgentTool {
+    pub fn new(name: &str, run: fn() -> ExitCode) -> Self {
+        Self {
+            name: name.to_owned(),
+            run,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn run(&self) -> ExitCode {
+        (self.run)()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Strict<'a>(&'a Value);
 
@@ -792,6 +940,12 @@ mod tests {
         ] {
             assert_eq!(contact.connected(), connected, "{contact:?}");
         }
+        assert!(!AgentContact::new(at, seconds(1), None).is_of_this_boot());
+        assert!(
+            AgentContact::new(at, seconds(61), at)
+                .of_this_boot()
+                .is_of_this_boot()
+        );
     }
 
     struct Terminal(Mutex<Vec<String>>);
@@ -833,6 +987,51 @@ mod tests {
             [r#""vm.trash.purge" ["purge"]"#]
         );
         assert!(format!("{purge:?}").contains("trash"), "{purge:?}");
+    }
+
+    struct Itself(Scope);
+
+    impl AgentSelf for Itself {
+        fn scope(&self) -> &dyn AgentScope {
+            &self.0
+        }
+
+        fn call(&self, op: &str, args: Value) -> Result<Value, AgentOpError> {
+            Err(AgentOpError::new(op, args.to_string()))
+        }
+
+        fn uptime(&self) -> Duration {
+            Duration::from_secs(1)
+        }
+
+        fn stopping(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_duty_a_hold_and_a_tool_take_the_class_of_their_product_unless_another_is_named() {
+        let (told, heard) = mpsc::channel();
+        let hour = Duration::from_secs(3600);
+        let duty = AgentDuty::every("vm", "vm.tend", hour, move |agent| {
+            let failure = agent.call("vm.machine.start", json!(7)).unwrap_err();
+            let _ = told.send((failure, agent.scope().policy().clone(), agent.stopping()));
+        });
+        assert_eq!(
+            (duty.product(), duty.name(), duty.class(), duty.period()),
+            ("vm", "vm.tend", "vm", hour)
+        );
+        duty.run(&Itself(Scope(json!({ "root": "a" }))));
+        let failure = AgentOpError::new("vm.machine.start", "7");
+        assert_eq!(heard.recv(), Ok((failure, json!({ "root": "a" }), true)));
+        assert_eq!(duty.policy("host").class(), "host");
+        let hold = AgentHold::new("vm", |scope| Ok(vec![scope.policy()["root"].to_string()]));
+        assert_eq!((hold.product(), hold.class()), ("vm", "vm"));
+        let held = hold.held(&Scope(json!({ "root": "a" })));
+        assert_eq!(held, Ok(vec![r#""a""#.to_owned()]));
+        assert_eq!(hold.policy("host").class(), "host");
+        let tool = AgentTool::new("vm.carry", || ExitCode::from(7));
+        assert_eq!((tool.name(), tool.run()), ("vm.carry", ExitCode::from(7)));
     }
 
     #[derive(Deserialize, JsonSchema)]

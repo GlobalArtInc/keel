@@ -93,6 +93,11 @@ pub(crate) enum Command {
         about = "Run one file operation inside a home as the account agent-exec became; the agent's operations on a home re-execute the binary through this subcommand"
     )]
     AgentHome(AgentHomeArgs),
+    #[command(
+        hide = true,
+        about = "Run a program a product carries in this binary; a job of the agent starts it, with its files, sockets and credentials handed over by systemd"
+    )]
+    AgentTool(AgentToolArgs),
 }
 
 #[derive(Debug, Args)]
@@ -123,6 +128,18 @@ pub(crate) struct AgentHomeArgs {
         allow_hyphen_values = true
     )]
     pub(crate) args: Vec<OsString>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct AgentToolArgs {
+    #[arg(
+        value_name = "NAME",
+        required = true,
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        help = "The name of the tool, then its arguments, which it reads itself"
+    )]
+    pub(crate) words: Vec<OsString>,
 }
 
 #[derive(Debug, Args)]
@@ -500,6 +517,7 @@ impl Runtime {
             Command::Agent(args) => return self.agent(args),
             Command::AgentExec(args) => return Ok(agent_exec(args)),
             Command::AgentHome(args) => return Ok(ExitCode::from(home::serve(&args.args))),
+            Command::AgentTool(args) => return self.agent_tool(&args),
             command => command,
         };
         let executor = tokio::runtime::Builder::new_multi_thread()
@@ -587,6 +605,7 @@ impl Runtime {
                 Command::Agent(args) => self.agent(args),
                 Command::AgentExec(args) => Ok(agent_exec(args)),
                 Command::AgentHome(args) => Ok(ExitCode::from(home::serve(&args.args))),
+                Command::AgentTool(args) => self.agent_tool(&args),
                 Command::Ctl(args) => {
                     let socket = match args.socket {
                         Some(socket) => socket,
@@ -1383,6 +1402,16 @@ mod tests {
                 "/var/www/keel-panel-a/y"
             ]
         );
+    }
+
+    #[test]
+    fn agent_tool_takes_a_name_and_leaves_every_argument_after_it_to_the_tool() {
+        let cli = Cli::try_parse_from(["keel", "agent-tool", "vm.carry", "send", "--help"]);
+        let Command::AgentTool(args) = cli.unwrap().command else {
+            panic!("expected agent-tool");
+        };
+        assert_eq!(args.words, ["vm.carry", "send", "--help"]);
+        assert!(Cli::try_parse_from(["keel", "agent-tool"]).is_err());
     }
 
     #[test]
