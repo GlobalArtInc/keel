@@ -92,11 +92,19 @@ export const BOOT_NONE: Boot = {
         {
           path: 'system/install',
           label: 'keel.menu.install',
-          func: 'keel.product.list',
+          func: 'keel.component.list',
           kind: 'list',
           icon: 'package',
           order: 30,
           children: [
+            {
+              path: 'system/install/components',
+              label: 'keel.component.list.title',
+              func: 'keel.component.list',
+              kind: 'list',
+              icon: 'component',
+              order: 5,
+            },
             {
               path: 'system/install/products',
               label: 'keel.product.list.title',
@@ -408,11 +416,19 @@ export const BOOT_ONE: Boot = {
         {
           path: 'system/install',
           label: 'keel.menu.install',
-          func: 'keel.product.list',
+          func: 'keel.component.list',
           kind: 'list',
           icon: 'package',
           order: 30,
           children: [
+            {
+              path: 'system/install/components',
+              label: 'keel.component.list.title',
+              func: 'keel.component.list',
+              kind: 'list',
+              icon: 'component',
+              order: 5,
+            },
             {
               path: 'system/install/products',
               label: 'keel.product.list.title',

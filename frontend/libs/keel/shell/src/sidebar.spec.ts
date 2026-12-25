@@ -221,7 +221,7 @@ const SYSTEM: ShownGroup = { id: 'system', label: 'System', items: [USERS, SETTI
 const INSTALL: ShownGroup = {
   id: 'system',
   label: 'System',
-  items: ['Access /f/keel.principal.list', 'Installation /f/keel.product.list'],
+  items: ['Access /f/keel.principal.list', 'Installation /f/keel.component.list'],
 };
 
 function entry(path: string, func: string, order?: number): BootMenuItem {
@@ -380,7 +380,7 @@ describe('the sidebar rule', () => {
     const items = sidebarOf(boot, (key) => key).find((group) => group.id === 'system')?.items;
     expect(items?.map((item) => item.func)).toEqual([
       'keel.principal.list',
-      'keel.product.list',
+      'keel.component.list',
       'extra.one',
     ]);
   });

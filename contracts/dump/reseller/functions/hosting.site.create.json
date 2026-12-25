@@ -67,7 +67,10 @@
       },
       "dnsZone": {
         "type": "boolean",
-        "default": false
+        "default": false,
+        "x-keel": {
+          "component": "dns"
+        }
       },
       "letsEncrypt": {
         "type": "boolean",

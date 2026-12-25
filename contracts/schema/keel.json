@@ -872,6 +872,21 @@
             "string",
             "null"
           ]
+        },
+        "component": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "beside": {
+          "type": "boolean"
+        },
+        "text_from": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -976,6 +991,12 @@
               "type": "null"
             }
           ]
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -984,6 +1005,38 @@
       "enum": [
         "count",
         "name"
+      ]
+    },
+    "ConfirmPreview": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "banner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "items"
       ]
     },
     "Context": {
@@ -2156,6 +2209,12 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "component": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       }

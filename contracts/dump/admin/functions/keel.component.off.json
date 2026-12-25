@@ -1,0 +1,46 @@
+{
+  "keel": 1,
+  "name": "keel.component.off",
+  "module": "keel",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "key": "ids",
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1
+      }
+    },
+    "required": [
+      "ids"
+    ]
+  },
+  "result": {
+    "title": "Switched",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "changed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "ids",
+      "changed"
+    ]
+  }
+}

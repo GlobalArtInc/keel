@@ -97,6 +97,9 @@
         "format": "uint64",
         "minimum": 0,
         "default": null,
+        "x-keel": {
+          "component": "hosting.site"
+        },
         "x-ui": {
           "helpFrom": "sitesHint"
         }
@@ -109,6 +112,9 @@
         "format": "uint64",
         "minimum": 0,
         "default": null,
+        "x-keel": {
+          "component": "hosting.database"
+        },
         "x-ui": {
           "helpFrom": "databasesHint"
         }
@@ -121,6 +127,9 @@
         "format": "uint64",
         "minimum": 0,
         "default": null,
+        "x-keel": {
+          "component": "hosting.database"
+        },
         "x-ui": {
           "helpFrom": "databaseUsersHint"
         }
@@ -133,6 +142,9 @@
         "format": "uint64",
         "minimum": 0,
         "default": null,
+        "x-keel": {
+          "component": "hosting.ftp"
+        },
         "x-ui": {
           "helpFrom": "ftpAccountsHint"
         }
@@ -145,6 +157,9 @@
         "format": "uint64",
         "minimum": 0,
         "default": null,
+        "x-keel": {
+          "component": "hosting.mail"
+        },
         "x-ui": {
           "helpFrom": "mailDomainsHint"
         }
@@ -157,6 +172,9 @@
         "format": "uint64",
         "minimum": 0,
         "default": null,
+        "x-keel": {
+          "component": "hosting.mail"
+        },
         "x-ui": {
           "helpFrom": "mailboxesHint"
         }
@@ -169,6 +187,9 @@
         "format": "uint64",
         "minimum": 0,
         "default": null,
+        "x-keel": {
+          "component": "dns"
+        },
         "x-ui": {
           "helpFrom": "dnsZonesHint"
         }
@@ -185,6 +206,9 @@
       "certificates": {
         "type": "boolean",
         "default": null,
+        "x-keel": {
+          "component": "hosting.certificate"
+        },
         "x-ui": {
           "control": "checkbox",
           "caption": "hosting.user.caption.certificates"

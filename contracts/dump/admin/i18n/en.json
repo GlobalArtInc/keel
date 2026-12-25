@@ -108,6 +108,50 @@
         "title": "Title",
         "updatedAt": "Updated"
       },
+      "component": {
+        "action": {
+          "off": "Turn off",
+          "on": "Turn on"
+        },
+        "column": {
+          "facts": "On this server",
+          "name": "Component",
+          "needs": "Needs",
+          "sections": "Sections",
+          "state": "State"
+        },
+        "empty": "No module of this installation declares a component",
+        "error": {
+          "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
+          "stored": "The state of the components cannot be written: {reason}",
+          "unknown": "No component {id} in this installation"
+        },
+        "facts": {
+          "missing": "{name} is not installed",
+          "unknown": "Unknown"
+        },
+        "list": {
+          "title": "Components"
+        },
+        "note": {
+          "missing": "{package} is not installed on this server, so {sections} cannot work. Turn {name} off to take it out of the menu."
+        },
+        "preview": {
+          "again": "Turn it on again here at any time.",
+          "again_many": "Turn them on again here at any time.",
+          "and": "{first} and {last}",
+          "goes": "{sections}, they need {needs}",
+          "safe": "Nothing is stopped or deleted.",
+          "text": "Hidden from everyone in the menu, on the home page and in forms. Problems about them are no longer reported.",
+          "title": "Turn off {name}",
+          "title_many": "Turn off {count} components"
+        },
+        "state": {
+          "off": "Off",
+          "offWith": "Off with {name}",
+          "on": "On"
+        }
+      },
       "confirm": {
         "count": "Type {count} to confirm",
         "many": "Continue with {action} for {count} items?",
@@ -152,6 +196,7 @@
         "call_still_shared": "The call is still referenced when it should commit",
         "caller_unavailable": "The function {function} cannot be called yet: the dispatcher is not ready",
         "challenge": "The challenge must be {min} to {max} letters, digits, - or _",
+        "component_off": "{name} is turned off on this server. Ask the administrator.",
         "config_missing": "The configuration section {section} is not contributed",
         "conflict": "The change conflicts with the current state",
         "cross_site": "The request comes from another site",
@@ -390,7 +435,7 @@
           "version": "Version"
         },
         "confirm": {
-          "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again.",
+          "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again. To hide single sections, use Components.",
           "enable": "Enable the product {id}? The service restarts to load its modules; the restart takes a few seconds and every open session stays valid."
         },
         "empty": "No products are compiled into this installation",
@@ -440,6 +485,9 @@
         "uniqueItems": "The items must be unique"
       },
       "screen": {
+        "component_off": "{name} is turned off",
+        "component_off_open": "Open Components",
+        "component_off_text": "Its sections are hidden. What is already on this server keeps working.",
         "forbidden": "No access",
         "nothingSelected": "Nothing is selected. This screen works on rows selected in a list: select them there and open it from that list.",
         "unsupported": "Screens of kind {kind} are not rendered yet"
@@ -1958,6 +2006,18 @@
         },
         "template": "Template"
       },
+      "component": {
+        "title": "DNS",
+        "zones": "{count} zones",
+        "zones_one": "1 zone",
+        "zones_zero": "no zones",
+        "zones_kept": "{count} zones are still served",
+        "zones_kept_one": "1 zone is still served",
+        "replicas": "{count} zones of other servers",
+        "replicas_one": "1 zone of another server",
+        "replicas_kept": "{count} zones of other servers are still served",
+        "replicas_kept_one": "1 zone of another server is still served"
+      },
       "record": {
         "action": {
           "create": "New record",
@@ -2177,7 +2237,15 @@
         "upload": {
           "title": "Upload a file"
         },
-        "user": "Hosting user"
+        "user": "Hosting user",
+        "component": {
+          "title": "Files",
+          "homes": "{count} home directories",
+          "homes_one": "1 home directory",
+          "homes_zero": "no home directories",
+          "homes_kept": "{count} home directories stay as they are",
+          "homes_kept_one": "1 home directory stays as it is"
+        }
       },
       "user": {
         "account": "Account",
@@ -2267,7 +2335,8 @@
           "reserved": "The name {name} is reserved by the system or by Keel",
           "shared": "The transaction that settles a new user is still held in {holders} places",
           "text": "The text {key} is missing from the dictionaries",
-          "unchecked": "{name} changed while it was being retried; try again"
+          "unchecked": "{name} changed while it was being retried; try again",
+          "turned_off": "{name} is turned off, turn it on in Installation → Components to see them."
         },
         "ftpAccounts": "FTP accounts",
         "fullName": "Name",
@@ -2471,7 +2540,7 @@
           "unready": "Only databases created on the server can be granted; {name} is not",
           "unready_rights": "{name} is not ready, so its rights may only stay as they are or be taken away altogether",
           "user_adopted": "The database user {name} was taken over from its server; release it instead of deleting it",
-          "user_busy": "The user still owns {databases} database(s) and {users} database user(s); delete them first",
+          "user_busy": "The user still owns {databases} database(s) and {users} database user(s); delete them first{note}",
           "user_exists": "The database user already exists: {name}",
           "user_made": "The database user {name} was created by the panel; delete it instead, only a user taken over is released",
           "user_pending": "The database user {name} is still being created; change its password and databases once it is ready",
@@ -2720,6 +2789,21 @@
         },
         "widget": {
           "title": "Databases"
+        },
+        "component": {
+          "title": "Databases",
+          "servers": "{count} servers",
+          "servers_one": "1 server",
+          "servers_zero": "no servers",
+          "databases": "{count} databases",
+          "databases_one": "1 database",
+          "databases_zero": "no databases",
+          "databases_kept": "{count} databases keep working",
+          "databases_kept_one": "1 database keeps working",
+          "logins": "{count} database users",
+          "logins_one": "1 database user",
+          "logins_kept": "{count} database users keep working",
+          "logins_kept_one": "1 database user keeps working"
         }
       },
       "site": {
@@ -2796,7 +2880,7 @@
           "tls_path": "The certificate path {path} is not a plain absolute path",
           "unprepared": "The document root of the site could not be made; save the site again to retry",
           "user": "No such hosting user",
-          "user_busy": "The user still serves {sites} site(s); delete them first",
+          "user_busy": "The user still serves {sites} site(s); delete them first{note}",
           "user_gone": "The hosting user {user} of the site does not exist on the host",
           "user_pending": "The hosting user {user} is not ready yet"
         },
@@ -2834,6 +2918,14 @@
         "user": "Hosting user",
         "widget": {
           "title": "Sites"
+        },
+        "component": {
+          "title": "Web server",
+          "sites": "{count} sites",
+          "sites_one": "1 site",
+          "sites_zero": "no sites",
+          "sites_kept": "{count} sites keep working, their certificates are renewed",
+          "sites_kept_one": "1 site keeps working, its certificate is renewed"
         }
       },
       "certificate": {
@@ -2951,6 +3043,14 @@
           "active": "Active",
           "error": "Error",
           "pending": "Pending"
+        },
+        "component": {
+          "title": "FTP server",
+          "accounts": "{count} accounts",
+          "accounts_one": "1 account",
+          "accounts_zero": "no accounts",
+          "accounts_kept": "{count} FTP accounts keep working",
+          "accounts_kept_one": "1 FTP account keeps working"
         }
       },
       "mail": {
@@ -3047,6 +3147,18 @@
         },
         "menu": {
           "mail": "Mail"
+        },
+        "component": {
+          "title": "Mail server",
+          "mailboxes": "{count} mailboxes",
+          "mailboxes_one": "1 mailbox",
+          "mailboxes_zero": "no mailboxes",
+          "mailboxes_kept": "{count} mailboxes keep working",
+          "mailboxes_kept_one": "1 mailbox keeps working",
+          "domains": "{count} mail domains",
+          "domains_one": "1 mail domain",
+          "domains_kept": "{count} mail domains keep working",
+          "domains_kept_one": "1 mail domain keeps working"
         }
       },
       "backup": {
@@ -3135,6 +3247,19 @@
           "active": "Ready",
           "error": "Error",
           "pending": "In progress"
+        },
+        "component": {
+          "title": "Site backups",
+          "backups": "{count} backups",
+          "backups_one": "1 backup",
+          "backups_zero": "no backups",
+          "schedules": "{count} schedules",
+          "schedules_one": "1 schedule",
+          "schedules_zero": "no schedules",
+          "schedules_kept": "scheduled backups are made",
+          "backups_kept": "{count} backups are kept",
+          "backups_kept_one": "1 backup is kept",
+          "schedules_kept_one": "scheduled backups are made"
         }
       }
     },
@@ -3370,6 +3495,7 @@
           "taken": "The name {name} is taken; the login becomes {login}"
         },
         "no_dns": "This installation has no DNS",
+        "dns_off": "DNS is turned off on this server",
         "no_secondary": "This installation has no secondary zones",
         "parent_refused": "The owner {parent} is skipped or blocked. Include the owner or skip this user",
         "part_off": "The part {part} is not chosen",

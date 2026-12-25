@@ -23,7 +23,10 @@
         "type": "boolean"
       },
       "certificates": {
-        "type": "boolean"
+        "type": "boolean",
+        "x-keel": {
+          "component": "hosting.certificate"
+        }
       },
       "apiTokens": {
         "type": "boolean"
@@ -48,7 +51,8 @@
         "format": "uint64",
         "minimum": 0,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.site"
         }
       },
       "databases": {
@@ -59,7 +63,8 @@
         "format": "uint64",
         "minimum": 0,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.database"
         }
       },
       "databaseUsers": {
@@ -70,7 +75,8 @@
         "format": "uint64",
         "minimum": 0,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.database"
         }
       },
       "ftpAccounts": {
@@ -81,7 +87,8 @@
         "format": "uint64",
         "minimum": 0,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.ftp"
         }
       },
       "mailDomains": {
@@ -92,7 +99,8 @@
         "format": "uint64",
         "minimum": 0,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.mail"
         }
       },
       "mailboxes": {
@@ -103,7 +111,8 @@
         "format": "uint64",
         "minimum": 0,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.mail"
         }
       },
       "dnsZones": {
@@ -114,7 +123,8 @@
         "format": "uint64",
         "minimum": 0,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "dns"
         }
       },
       "sitesHint": {
@@ -123,7 +133,8 @@
           "null"
         ],
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.site"
         }
       },
       "databasesHint": {
@@ -132,7 +143,8 @@
           "null"
         ],
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.database"
         }
       },
       "databaseUsersHint": {
@@ -141,7 +153,8 @@
           "null"
         ],
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.database"
         }
       },
       "ftpAccountsHint": {
@@ -150,7 +163,8 @@
           "null"
         ],
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.ftp"
         }
       },
       "mailDomainsHint": {
@@ -159,7 +173,8 @@
           "null"
         ],
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.mail"
         }
       },
       "mailboxesHint": {
@@ -168,7 +183,8 @@
           "null"
         ],
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.mail"
         }
       },
       "dnsZonesHint": {
@@ -177,7 +193,8 @@
           "null"
         ],
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "dns"
         }
       }
     },

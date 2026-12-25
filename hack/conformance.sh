@@ -242,6 +242,13 @@ EOF
   fi
   KEEL_CONFORMANCE_ADMIN_PASSWORD="$admin_password" "$conformance" "${args[@]}"
 
+  case ",$products," in *,dns,*)
+    keel_ok "$site/off.json" ctl keel.component.off 'ids=["dns"]'
+    run_keel ctl dns.zone.list --out json >"$site/refused.json" 2>&1 || true
+    grep -q '"forbidden"' "$site/refused.json" && grep -q '"keel.error.component_off"' "$site/refused.json" || fail "a function of a turned-off component was not refused"
+    echo "ok: a function of a turned-off component answers forbidden with keel.error.component_off" ;;
+  esac
+
   stop_serve || fail "keel serve did not stop cleanly"
   teardown || fail "the composition $products was not torn down cleanly"
   echo "=== the composition $products is green"

@@ -240,12 +240,6 @@ export interface ConfirmDetails {
   input?: ConfirmInput | null;
   from?: string | null;
 }
-export interface ConfirmPreview {
-  title?: string | null;
-  banner?: string | null;
-  text?: string | null;
-  items?: string[];
-}
 export interface Badge {
   problem: string;
 }
@@ -274,10 +268,10 @@ export interface Column {
   relative?: boolean;
   message?: boolean;
   icon_from?: string | null;
-  text_from?: string | null;
   empty_text?: string | null;
   component?: string | null;
   beside?: boolean;
+  text_from?: string | null;
 }
 export interface Link {
   screen: string;
@@ -433,6 +427,12 @@ export interface Choice {
 export interface Choices {
   data: Choice[];
   more: boolean;
+}
+export interface ConfirmPreview {
+  title?: string | null;
+  banner?: string | null;
+  text?: string | null;
+  items: string[];
 }
 export interface Context {
   fields?: Record<string, unknown>;
@@ -632,6 +632,7 @@ export interface KeelAttrs {
   options?: string | null;
   upload?: string | null;
   file?: FileAttrs | null;
+  component?: string | null;
 }
 export interface ListQuery {
   page?: number;

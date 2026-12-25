@@ -1,0 +1,201 @@
+{
+  "keel": 1,
+  "name": "keel.component.list",
+  "module": "keel",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ComponentRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ComponentRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ComponentRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/$defs/Switch"
+          },
+          "stateText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sections": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "facts": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "needs": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blocked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "blocked"
+        ]
+      },
+      "Switch": {
+        "type": "string",
+        "enum": [
+          "on",
+          "off"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "keel.component.list.title",
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "primary": true,
+        "icon_from": "icon"
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "off": "neutral",
+          "on": "success"
+        },
+        "beside": true,
+        "text_from": "stateText"
+      },
+      {
+        "key": "sections",
+        "type": "text"
+      },
+      {
+        "key": "facts",
+        "type": "text"
+      },
+      {
+        "key": "needs",
+        "type": "text"
+      }
+    ],
+    "actions": [
+      {
+        "id": "on",
+        "role": "group",
+        "function": "keel.component.on",
+        "hidden_if": {
+          "or": [
+            {
+              "eq": [
+                "state",
+                "on"
+              ]
+            },
+            {
+              "eq": [
+                "blocked",
+                true
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "off",
+        "role": "group",
+        "function": "keel.component.off",
+        "confirm": {
+          "from": "keel.component.preview"
+        },
+        "hidden_if": {
+          "eq": [
+            "state",
+            "off"
+          ]
+        }
+      }
+    ],
+    "row_actions": [
+      "on",
+      "off"
+    ],
+    "empty": {
+      "title": "keel.component.empty"
+    },
+    "invalidate_on": [
+      "keel.component.*"
+    ]
+  }
+}

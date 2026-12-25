@@ -228,7 +228,7 @@ describe('KeelShellComponent', () => {
       '/f/keel.logs.stream',
       '/f/keel.doctor.run',
       '/f/keel.principal.list',
-      '/f/keel.product.list',
+      '/f/keel.component.list',
     ]);
     expect(items.map((item) => item.querySelector('a')?.classList.contains('item_active'))).toEqual(
       [false, false, true, false],

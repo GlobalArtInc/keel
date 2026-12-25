@@ -141,7 +141,8 @@
         "minimum": 0,
         "default": null,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.site"
         },
         "x-ui": {
           "helpFrom": "sitesHint"
@@ -156,7 +157,8 @@
         "minimum": 0,
         "default": null,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.database"
         },
         "x-ui": {
           "helpFrom": "databasesHint"
@@ -171,7 +173,8 @@
         "minimum": 0,
         "default": null,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.database"
         },
         "x-ui": {
           "helpFrom": "databaseUsersHint"
@@ -186,7 +189,8 @@
         "minimum": 0,
         "default": null,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.ftp"
         },
         "x-ui": {
           "helpFrom": "ftpAccountsHint"
@@ -201,7 +205,8 @@
         "minimum": 0,
         "default": null,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.mail"
         },
         "x-ui": {
           "helpFrom": "mailDomainsHint"
@@ -216,7 +221,8 @@
         "minimum": 0,
         "default": null,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.mail"
         },
         "x-ui": {
           "helpFrom": "mailboxesHint"
@@ -231,7 +237,8 @@
         "minimum": 0,
         "default": null,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "dns"
         },
         "x-ui": {
           "helpFrom": "dnsZonesHint"
@@ -241,7 +248,8 @@
         "type": "boolean",
         "default": null,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.certificate"
         },
         "x-ui": {
           "control": "checkbox",
