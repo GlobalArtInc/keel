@@ -4,7 +4,7 @@ use keel_containers_engine::{Stats, Usage};
 use keel_containers_rules::gate::{self, EngineOperation, Operation as Wanted};
 use keel_containers_rules::images::label_is_open;
 use keel_containers_rules::kind::{Kind, Reason};
-use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, OperationId};
+use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, ImageRef, OperationId};
 use keel_containers_rules::spec::RecordedSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -74,6 +74,7 @@ pub struct RecordView {
     pub service: Option<AdoptedName>,
     pub name: String,
     pub want: Want,
+    pub reference: ImageRef,
     pub image: Digest,
     pub has_previous: bool,
     pub operation: Option<OperationId>,
@@ -542,6 +543,7 @@ fn record_view(number: Number, record: &ContainerRecord) -> RecordView {
         service: record.service.clone(),
         name: record.current.spec.name.to_string(),
         want: record.want,
+        reference: record.current.spec.image.reference.clone(),
         image: record.current.image.clone(),
         has_previous: record.previous.is_some(),
         operation: record

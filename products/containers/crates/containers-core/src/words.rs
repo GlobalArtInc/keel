@@ -3,6 +3,7 @@ use keel::sdk::serde_json::Map;
 use keel::sdk::system::Texts;
 use keel::types::ErrorCode;
 
+use crate::text::say;
 use crate::wire::Told;
 
 const SEVERAL: &str = "containers.failed.refused";
@@ -44,8 +45,8 @@ impl Reason {
                 params: told.params,
             },
         };
-        let known = Value::Object(reason.params.clone());
         for name in KEYS_INSIDE {
+            let known = Value::Object(reason.params.clone());
             let words = reason
                 .params
                 .get(name)
@@ -55,6 +56,7 @@ impl Reason {
                 reason.params.insert(name.to_owned(), json!(words));
             }
         }
+        let known = Value::Object(reason.params.clone());
         if texts.text(lang, &reason.key, &known).is_some() {
             return reason;
         }
@@ -66,6 +68,16 @@ impl Reason {
             params: Map::from_iter([("key".to_owned(), json!(reason.key))]),
             key: NO_WORDS.to_owned(),
         }
+    }
+
+    pub(crate) fn spoken(&self, texts: &dyn Texts, lang: &str) -> String {
+        let told = Told {
+            key: self.key.clone(),
+            params: self.params.clone(),
+            refusals: Vec::new(),
+        };
+        let reason = Self::of(told, texts, lang);
+        say(texts, lang, &reason.key, Value::Object(reason.params))
     }
 
     pub(crate) fn error(&self) -> KeelError {

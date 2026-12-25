@@ -4,7 +4,7 @@ mod component;
 mod container;
 mod entity;
 mod image;
-mod machine;
+mod jobs;
 mod network;
 mod offers;
 mod operation;
@@ -41,6 +41,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let poller = Arc::new(Poller::default());
     let started = Arc::clone(&poller);
+    let stopped = Arc::clone(&poller);
     for op in ops::all() {
         r.contribute(op);
     }
@@ -110,6 +111,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(poller.job())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
-        .start(move |ctx| async move { started.attach(&ctx) });
+        .start(move |ctx| async move { started.attach(&ctx) })
+        .stop(move || async move {
+            stopped.stop();
+            Ok(())
+        });
     Ok(())
 }

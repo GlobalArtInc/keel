@@ -4,7 +4,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use keel::sdk::system::Texts;
 
-use crate::actions::{REMOVE, RESTART, START, STOP};
+use crate::actions::{REMOVE, RESTART, REVERT, START, STOP, UPDATE};
 use crate::api::Projects;
 use crate::entity::container;
 use crate::offers;
@@ -13,6 +13,7 @@ use crate::text::{notes, on_row, removing, say};
 const LIST: &str = "containers.container.list";
 const READ: &str = "containers.container.read";
 const SERVERS: &str = "containers.server.options";
+const FOREIGN_NOTE: &str = "containers.container.foreign";
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -32,10 +33,13 @@ struct Listed {
     memory_used: Option<i64>,
     address: Option<String>,
     update_tag: Option<String>,
+    note: Option<String>,
     can_start: bool,
     can_stop: bool,
     can_restart: bool,
     can_remove: bool,
+    can_update: bool,
+    can_revert: bool,
 }
 
 struct Containers;
@@ -57,6 +61,9 @@ impl ListSource for Containers {
                 can_stop: may.stop,
                 can_restart: may.restart,
                 can_remove: may.remove,
+                can_update: may.update,
+                can_revert: may.revert,
+                note: note(&row, texts.as_ref(), lang),
                 cpu: row.cpu.map(|cpu| {
                     say(
                         texts.as_ref(),
@@ -85,6 +92,17 @@ impl ListSource for Containers {
             footer: page.footer,
         })
     }
+}
+
+fn note(row: &container::Model, texts: &dyn Texts, lang: &str) -> Option<String> {
+    let problems = row.problems.0.iter();
+    let told: Vec<String> = problems
+        .map(|problem| problem.spoken(texts, lang))
+        .collect();
+    if !told.is_empty() {
+        return Some(told.join("; "));
+    }
+    (row.kind == offers::FOREIGN).then(|| say(texts, lang, FOREIGN_NOTE, json!({})))
 }
 
 pub(crate) fn list() -> FunctionDef {
@@ -135,14 +153,17 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable(),
             )
             .column(Column::new("updateTag", ColumnType::Tag).sortable())
+            .column(Column::new("note", ColumnType::Text).message())
             .action(on_row("start", START, "play", "!canStart"))
             .action(on_row("stop", STOP, "power", "!canStop").confirm())
             .action(on_row("restart", RESTART, "rotate-cw", "!canRestart").confirm())
+            .action(on_row("update", UPDATE, "download", "!canUpdate").confirm())
+            .action(on_row("revert", REVERT, "undo-2", "!canRevert").confirm())
             .action(
                 on_row("remove", REMOVE, "trash", "!canRemove")
                     .confirm_with(removing("name", false)),
             )
-            .row_actions(["restart", "start", "stop", "remove"])
+            .row_actions(["restart", "start", "stop", "update", "revert", "remove"])
             .empty("containers.container.empty", None)
             .invalidate_on(["containers.container.*"]))
         .default_sort("name", SortDir::Asc)

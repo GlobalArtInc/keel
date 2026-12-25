@@ -105,6 +105,18 @@
               "string",
               "null"
             ]
+          },
+          "canStart": {
+            "type": "boolean"
+          },
+          "canStop": {
+            "type": "boolean"
+          },
+          "canRestart": {
+            "type": "boolean"
+          },
+          "canRemove": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -112,7 +124,11 @@
           "name",
           "status",
           "serverId",
-          "image"
+          "image",
+          "canStart",
+          "canStop",
+          "canRestart",
+          "canRemove"
         ]
       }
     }
@@ -198,6 +214,76 @@
         "type": "tag",
         "sortable": true
       }
+    ],
+    "actions": [
+      {
+        "id": "start",
+        "role": "button",
+        "function": "containers.container.start",
+        "icon": "play",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canStart"
+          }
+        }
+      },
+      {
+        "id": "stop",
+        "role": "button",
+        "function": "containers.container.stop",
+        "icon": "power",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "not": {
+            "truthy": "canStop"
+          }
+        }
+      },
+      {
+        "id": "restart",
+        "role": "button",
+        "function": "containers.container.restart",
+        "icon": "rotate-cw",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "not": {
+            "truthy": "canRestart"
+          }
+        }
+      },
+      {
+        "id": "remove",
+        "role": "button",
+        "function": "containers.container.remove",
+        "icon": "trash",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "name"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canRemove"
+          }
+        }
+      }
+    ],
+    "row_actions": [
+      "restart",
+      "start",
+      "stop",
+      "remove"
     ],
     "empty": {
       "title": "containers.container.empty"

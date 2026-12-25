@@ -1,10 +1,11 @@
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use keel::prelude::*;
 use keel::sdk::TaskHandle;
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions};
-use keel::sdk::tokio::sync::{Mutex, MutexGuard};
+use keel::sdk::tokio::sync::Mutex;
 use keel_containers_servers::api::{Server, Servers};
 use keel_host::api::{HostExecutor, Origin};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
@@ -16,12 +17,13 @@ pub(crate) const PRODUCT: &str = "containers";
 const JOB: &str = "containers.container.poll";
 pub(crate) const POLLED: &str = "containers.container.polled";
 const EVERY_MINUTE: &str = "* * * * *";
-const NOT_STARTED: &str = "containers.container.error.not_started";
+pub(crate) const NOT_STARTED: &str = "containers.container.error.not_started";
 
 #[derive(Default)]
 pub(crate) struct Poller {
     attached: OnceLock<Attached>,
     former: Mutex<Former>,
+    is_stopping: AtomicBool,
 }
 
 struct Attached {
@@ -90,8 +92,12 @@ impl Poller {
         Ok(())
     }
 
-    pub(crate) async fn hold(&self) -> MutexGuard<'_, Former> {
-        self.former.lock().await
+    pub(crate) fn stop(&self) {
+        self.is_stopping.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.is_stopping.load(Ordering::SeqCst)
     }
 
     fn attached(&self) -> Result<&Attached> {

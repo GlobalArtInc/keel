@@ -33,6 +33,14 @@ struct Detail {
 }
 
 impl Told {
+    pub(crate) fn plain(key: &str) -> Self {
+        Self {
+            key: key.to_owned(),
+            params: Map::new(),
+            refusals: Vec::new(),
+        }
+    }
+
     pub(crate) fn by_the_agent(error: &KeelError) -> Option<Self> {
         if !error.key().starts_with(OURS) {
             return None;
@@ -126,7 +134,16 @@ pub(crate) struct Record {
     pub(crate) service: Option<String>,
     pub(crate) name: String,
     pub(crate) want: String,
+    pub(crate) reference: String,
     pub(crate) image: String,
+    pub(crate) has_previous: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Problem {
+    pub(crate) container: Option<i64>,
+    pub(crate) failure: Told,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -177,14 +194,31 @@ pub(crate) struct Network {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(crate = "keel::sdk::serde", tag = "state", rename_all = "lowercase")]
+pub(crate) enum Work {
+    Running {
+        step: Option<String>,
+        percent: Option<u64>,
+    },
+    Done {
+        answer: Value,
+    },
+    Refused {
+        failure: Told,
+    },
+    Lost,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct Underway {
+    pub(crate) step: Option<String>,
     pub(crate) outcome: Option<Outcome>,
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
-pub(crate) enum Outcome {
-    Done(Value),
-    Failed(Told),
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Outcome {
+    pub(crate) done: Option<Value>,
+    pub(crate) failed: Option<Told>,
 }

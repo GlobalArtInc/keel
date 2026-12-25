@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel_testkit::{Harness, tokio};
 
 use crate::composed;
-use crate::support::{Agent, Answer, hex, listed, listing, own, polled, rows};
+use crate::support::{Agent, Answer, id_of, listed, listing, own, polled, rows};
 
 const CONTAINERS: &str = "SELECT concat_ws('|', name, status, kind, image, coalesce(address, '-'), coalesce(project, '-'), coalesce(number::text, '-'), coalesce(memory_used::text, '-')) FROM containers_container ORDER BY name";
 const STATUSES: &str =
@@ -36,12 +36,11 @@ async fn a_poll_fills_the_lists_and_announces_only_what_changed() {
         rows(&harness, SERVER).await,
         ["connected|docker|29.1.3|4|400|5000|4|3"]
     );
-    let gone = format!("gone|failed|own|sha256:{}|-|-|3|-", hex('e'));
     assert_eq!(
         rows(&harness, CONTAINERS).await,
         [
             "db|failed|own|nginx:1.29|-|-|2|-",
-            gone.as_str(),
+            "gone|failed|own|nginx:1.29|-|-|3|-",
             "proxy|running|foreign|nginx:1.29|-|-|-|-",
             "root|violates|violator|nginx:1.29|-|-|-|-",
             "web|running|own|nginx:1.29|0.0.0.0:8080|site|1|2097152",
@@ -99,6 +98,74 @@ async fn a_vanished_container_is_forgotten_and_what_was_not_read_stays() {
     polled(&harness).await;
     assert_eq!(rows(&harness, STATUSES).await, ["web|running"]);
     assert_eq!(rows(&harness, IMAGES).await, images);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_own_container_keeps_its_row_while_the_engine_calls_it_otherwise() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    let called = |name: &str| {
+        let mut one = own("web", 'a', true, 1);
+        one["name"] = json!(name);
+        Answer::Gives(listing(vec![one], Vec::new()))
+    };
+    agent.answers("containers.list", called("web-01a"));
+    polled(&harness).await;
+    let before = id_of(&harness, "container", "web").await;
+    agent.answers("containers.list", called("web-previous-01b"));
+    polled(&harness).await;
+    assert_eq!(rows(&harness, STATUSES).await, ["web|running"]);
+    assert_eq!(id_of(&harness, "container", "web").await, before);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_problem_of_the_service_is_told_in_the_row_of_its_container_or_server() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    agent.answers(
+        "containers.problems",
+        Answer::Gives(json!([
+            { "container": 2, "failure": { "key": "containers.failed.falls", "params": { "code": "1" } } },
+            { "container": null, "failure": { "key": "containers.failed.port_rules", "params": {} } },
+        ])),
+    );
+    polled(&harness).await;
+
+    let page = listed(&harness, "containers.container.list").await;
+    let mut told: Vec<(&str, &str)> = page["data"]
+        .as_array()
+        .expect("the rows")
+        .iter()
+        .filter_map(|row| Some((row["name"].as_str()?, row["note"].as_str()?)))
+        .collect();
+    told.sort_unstable();
+    assert_eq!(
+        told,
+        [
+            (
+                "db",
+                "The container stops by itself again and again, the last time with the code 1"
+            ),
+            (
+                "proxy",
+                "It was not created by Keel, so it cannot be updated from here"
+            ),
+        ]
+    );
+    let reason = "The ports of the container could not be guarded, so it was not started";
+    let servers = listed(&harness, "containers.server.list").await;
+    assert_eq!(servers["data"][0]["problem"], json!(reason));
+    assert_eq!(
+        notes(&harness, "containers.container.list").await,
+        [format!("This server: {reason}")]
+    );
+
+    agent.answers("containers.problems", Answer::Gives(json!([])));
+    polled(&harness).await;
+    let servers = listed(&harness, "containers.server.list").await;
+    assert_eq!(servers["data"][0]["problem"], Value::Null);
     harness.finish().await;
 }
 

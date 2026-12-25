@@ -152,6 +152,7 @@ pub(crate) fn container(name: &str, digit: char, kind: &str, running: bool) -> V
 pub(crate) fn record(number: u32, name: &str, want: &str) -> Value {
     json!({
         "number": number, "stack": null, "service": null, "name": name, "want": want,
+        "reference": "docker.io/library/nginx:1.29",
         "image": format!("sha256:{}", hex('e')), "has_previous": false, "operation": null,
     })
 }
@@ -166,7 +167,20 @@ pub(crate) fn listing(containers: Vec<Value>, missing: Vec<Value>) -> Value {
     json!({ "containers": containers, "missing": missing, "broken": [] })
 }
 
-fn world() -> [(&'static str, Value); 8] {
+pub(crate) fn running() -> Answer {
+    Answer::Gives(json!({ "state": "running" }))
+}
+
+pub(crate) fn done(answer: Value) -> Answer {
+    Answer::Gives(json!({ "state": "done", "answer": answer }))
+}
+
+pub(crate) fn failed(key: &str, params: Value) -> Answer {
+    let failure = json!({ "key": key, "params": params, "refusals": [] });
+    Answer::Gives(json!({ "state": "refused", "failure": failure }))
+}
+
+fn world() -> [(&'static str, Value); 10] {
     let mut web = own("web", 'a', true, 1);
     web["ports"] = json!([{ "address": "", "server_port": 8080, "container_port": "80/tcp" }]);
     web["labels"] = json!({ "com.docker.compose.project": "site" });
@@ -224,6 +238,11 @@ fn world() -> [(&'static str, Value); 8] {
         (
             "containers.usage",
             json!({ "layers": 5000, "volumes": { "data": 2048 } }),
+        ),
+        ("containers.problems", json!([])),
+        (
+            "containers.op.wait",
+            json!({ "state": "done", "answer": { "container": 1 } }),
         ),
         (
             "host.system.info",

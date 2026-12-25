@@ -4,11 +4,13 @@ use keel::prelude::*;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::Map;
 use keel::types::ErrorCode;
-use keel_containers_servers::api::{Fault, FaultKind, Seen};
+use keel_containers_servers::api::{Cause, Fault, FaultKind, Seen};
 use keel_host::api::{Host, SystemInfo, Ticks};
 
 use crate::ops;
-use crate::wire::{Container, EngineInfo, Image, Listing, Network, Sample, Told, Usage, Volume};
+use crate::wire::{
+    Container, EngineInfo, Image, Listing, Network, Problem, Sample, Told, Usage, Volume,
+};
 
 const ENGINES: [&str; 2] = ["docker", "podman"];
 const SAMPLES_AT_ONCE: usize = 256;
@@ -23,6 +25,7 @@ pub(crate) struct Reading {
     pub(crate) volumes: Option<Vec<Volume>>,
     pub(crate) networks: Option<Vec<Network>>,
     pub(crate) usage: Option<Usage>,
+    pub(crate) problems: Option<Vec<Problem>>,
     pub(crate) load: HashMap<String, Load>,
     pub(crate) seen: Seen,
 }
@@ -70,6 +73,7 @@ pub(crate) async fn read(
     let volumes = rest.ask(ops::VOLUME_LIST, json!({})).await;
     let networks = rest.ask(ops::NETWORK_LIST, json!({})).await;
     let usage: Option<Usage> = rest.ask(ops::USAGE, json!({})).await;
+    let problems: Option<Vec<Problem>> = rest.ask(ops::PROBLEMS, json!({})).await;
     let samples = rest.samples(&listing.containers).await;
     let load = samples
         .iter()
@@ -81,6 +85,7 @@ pub(crate) async fn read(
         usage.as_ref(),
         machine.as_ref(),
         former.ticks.as_ref(),
+        problems.as_deref(),
     );
     former.samples = samples;
     former.ticks = machine.and_then(|machine| machine.ticks);
@@ -91,6 +96,7 @@ pub(crate) async fn read(
         volumes,
         networks,
         usage,
+        problems,
         load,
         seen,
     })
@@ -202,6 +208,7 @@ fn seen(
     usage: Option<&Usage>,
     machine: Option<&SystemInfo>,
     former: Option<&Ticks>,
+    problems: Option<&[Problem]>,
 ) -> Seen {
     let counted = |running: bool| {
         let found = listing
@@ -241,6 +248,16 @@ fn seen(
         images_size: usage.map(|usage| usage.layers),
         containers_total: counted(false),
         containers_running: counted(true),
+        problems: problems.map(|problems| {
+            problems
+                .iter()
+                .filter(|problem| problem.container.is_none())
+                .map(|problem| Cause {
+                    key: problem.failure.key.clone(),
+                    params: problem.failure.params.clone(),
+                })
+                .collect()
+        }),
     }
 }
 

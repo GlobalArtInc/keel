@@ -1,11 +1,20 @@
 {
   "containers": {
     "container": {
+      "action": {
+        "remove": "Delete",
+        "restart": "Restart",
+        "revert": "Return the previous version",
+        "start": "Start",
+        "stop": "Stop",
+        "update": "Update"
+      },
       "column": {
         "address": "Address",
         "cpu": "CPU",
         "image": "Image",
         "memoryUsed": "Memory",
+        "note": "Note",
         "project": "Stack",
         "serverId": "Server",
         "status": "State",
@@ -14,12 +23,43 @@
       "component": {
         "title": "Containers"
       },
+      "confirm": {
+        "remove": "The container is deleted, a running one is stopped first. Everything written inside it outside volumes and folders is lost. Volumes, folders and images are kept.",
+        "restart": "The container stops and starts again. It does not answer for a short time.",
+        "revert": "The previous version starts instead of the present one. It does not answer while it is being replaced. Volumes and folders stay as they are now: a rollback does not bring their data back.",
+        "stop": "The container stops and stays stopped until it is started again.",
+        "update": "The newest image with the same tag is downloaded and the container is made again with the same settings. It does not answer while it is being replaced. If the new version does not come up, the previous one returns by itself. What the new version changes in volumes and folders is not undone."
+      },
       "empty": "No containers yet",
+      "error": {
+        "cancelled": "Cancelled before the server was asked",
+        "expired": "The action waited too long and was not performed. Start it again if it is still needed.",
+        "id": "There is no such container",
+        "lost": "{name}: the server did not say how it ended. Look at the list before trying again.",
+        "no_image_name": "The name of the image of {name} is not known, so there is nothing to look for a new version by",
+        "not_offered": "This cannot be done with {name} in its present state",
+        "not_started": "The containers module has not started yet",
+        "operation": "There is no operation {id}",
+        "other": "The server refused for a reason without a description: {key}",
+        "rolled_back": "The new version was not kept, the former one is put back. The reason: {cause}",
+        "server": "The server is no longer in the list",
+        "stopped": "Stopped at your request"
+      },
+      "foreign": "It was not created by Keel, so it cannot be updated from here",
       "list": {
         "title": "Containers"
       },
       "not_published": "Not published",
       "percent": "{value} %",
+      "progress": {
+        "check": "Checking that the new container works",
+        "create": "Creating the new container",
+        "pull": "Downloading the image",
+        "same": "There is no newer image, the container is left as it is",
+        "start": "Starting the new container",
+        "stop": "Stopping the present version",
+        "undo": "Putting the former version back"
+      },
       "status": {
         "created": "Created",
         "failed": "Failed",
@@ -29,153 +69,6 @@
         "stopped": "Stopped",
         "unknown": "Outcome unknown",
         "violates": "Breaks the policy"
-      },
-      "action": {
-        "start": "Start",
-        "stop": "Stop",
-        "restart": "Restart",
-        "remove": "Delete"
-      },
-      "confirm": {
-        "stop": "The container stops and stays stopped until it is started again.",
-        "restart": "The container stops and starts again. It does not answer for a short time.",
-        "remove": "The container is deleted, a running one is stopped first. Everything written inside it outside volumes and folders is lost. Volumes, folders and images are kept."
-      },
-      "error": {
-        "cancelled": "Cancelled before the server was asked",
-        "expired": "The action waited too long and was not performed. Start it again if it is still needed.",
-        "id": "There is no such container",
-        "lost": "{name}: the server did not say how it ended. Look at the list before trying again.",
-        "not_offered": "This cannot be done with {name} in its present state",
-        "not_started": "The containers module has not started yet",
-        "operation": "There is no operation {id}",
-        "other": "The server refused for a reason without a description: {key}",
-        "server": "The server is no longer in the list"
-      }
-    },
-    "image": {
-      "column": {
-        "containers": "Container",
-        "repository": "Image",
-        "serverId": "Server",
-        "size": "Size",
-        "updateTag": "Update"
-      },
-      "empty": "No images yet",
-      "list": {
-        "title": "Images"
-      },
-      "state": {
-        "kept": "Kept for rollback",
-        "ready": "Ready for an update",
-        "unused": "Not used",
-        "used": "In use"
-      },
-      "unnamed": "Image without a name",
-      "action": {
-        "pull": "Pull an image",
-        "remove": "Delete"
-      },
-      "confirm": {
-        "remove": "The image is deleted from the server with all its tags. It can be pulled again from its registry."
-      },
-      "error": {
-        "id": "There is no such image",
-        "reference": "This is not the name of an image, such as nginx:1.29 or registry.example.com/shop/web:3",
-        "used": "{name} is in use or kept for a rollback"
-      },
-      "hint": {
-        "reference": "A name with a tag, such as nginx:1.29. Without a registry the image comes from Docker Hub."
-      },
-      "page": {
-        "main": "Image"
-      },
-      "pull": {
-        "submit": "Pull",
-        "title": "Pull an image"
-      },
-      "reference": "Image"
-    },
-    "network": {
-      "column": {
-        "containers": "Used by",
-        "driver": "Driver",
-        "serverId": "Server",
-        "subnet": "Subnet"
-      },
-      "empty": "No networks yet",
-      "list": {
-        "title": "Networks"
-      },
-      "action": {
-        "create": "Create a network",
-        "remove": "Delete"
-      },
-      "confirm": {
-        "remove": "The network is deleted. No container uses it."
-      },
-      "create": {
-        "title": "New network"
-      },
-      "error": {
-        "id": "There is no such network",
-        "kept": "{name} is in use or was not created by Keel",
-        "name": "A name of up to 63 lowercase letters, digits, dots, dashes and underscores"
-      },
-      "hint": {
-        "internal": "Containers in it reach each other and nothing outside",
-        "name": "Lowercase letters, digits, dots, dashes and underscores"
-      },
-      "internal": "Without access outside",
-      "name": "Name",
-      "page": {
-        "main": "Network"
-      }
-    },
-    "registry": {
-      "column": {
-        "host": "Address",
-        "login": "Login"
-      },
-      "component": {
-        "title": "Registries"
-      },
-      "empty": "No registries yet",
-      "list": {
-        "title": "Registries"
-      }
-    },
-    "volume": {
-      "column": {
-        "containers": "Used by",
-        "serverId": "Server",
-        "size": "Size"
-      },
-      "empty": "No volumes yet",
-      "list": {
-        "title": "Volumes"
-      },
-      "action": {
-        "create": "Create a volume",
-        "remove": "Delete"
-      },
-      "confirm": {
-        "remove": "The volume is deleted with all its data. This cannot be undone."
-      },
-      "create": {
-        "title": "New volume"
-      },
-      "error": {
-        "id": "There is no such volume",
-        "kept": "{name} is in use or was not created by Keel",
-        "name": "A name of up to 63 lowercase letters, digits, dots, dashes and underscores"
-      },
-      "hint": {
-        "name": "Lowercase letters, digits, dots, dashes and underscores"
-      },
-      "name": "Name",
-      "page": {
-        "main": "Volume"
       }
     },
     "denied": {
@@ -205,6 +98,7 @@
       "violator": "The container breaks the policy of the server: {why}"
     },
     "failed": {
+      "broken_off": "The action broke off on the server. Look at the list to see how it ended.",
       "broken_record": "The record of the container on the server is damaged",
       "busy": "The server is busy with another action on containers. Try again in a minute.",
       "busy_ports": "The busy ports of the server could not be found out",
@@ -217,6 +111,7 @@
       "engine_silent": "The engine did not answer in time. Look at the list to see how it ended.",
       "exists": "{name} already exists",
       "exited": "The container stopped right after the start with the code {code}",
+      "falls": "The container stops by itself again and again, the last time with the code {code}",
       "folder": "The folder is not available on the server",
       "grace": "The time to stop is {most} seconds at most",
       "image_volume": "The image declares the volume {path}, and it is not described",
@@ -240,6 +135,7 @@
       "not_healthy": "The container did not become healthy in time",
       "not_returned": "The previous version could not be started again: {why}",
       "not_running": "The container is not running",
+      "not_stoppable": "This action cannot be stopped halfway",
       "open_folder": "A folder of the containers can be changed by other users of the server",
       "other_arguments": "The number of the action was already used for another one",
       "other_engine": "The policy expects {expected}, and the server runs {found}",
@@ -258,6 +154,85 @@
       "two_engines": "The server runs both Docker and Podman. Name one of them in the policy.",
       "unhealthy": "The container reports that it is unhealthy",
       "user_numbers": "There are no free user numbers for the container"
+    },
+    "image": {
+      "action": {
+        "pull": "Pull an image",
+        "remove": "Delete"
+      },
+      "column": {
+        "containers": "Container",
+        "repository": "Image",
+        "serverId": "Server",
+        "size": "Size",
+        "updateTag": "Update"
+      },
+      "confirm": {
+        "remove": "The image is deleted from the server with all its tags. It can be pulled again from its registry."
+      },
+      "empty": "No images yet",
+      "error": {
+        "id": "There is no such image",
+        "reference": "This is not the name of an image, such as nginx:1.29 or registry.example.com/shop/web:3",
+        "used": "{name} is in use or kept for a rollback"
+      },
+      "hint": {
+        "reference": "A name with a tag, such as nginx:1.29. Without a registry the image comes from Docker Hub."
+      },
+      "list": {
+        "title": "Images"
+      },
+      "page": {
+        "main": "Image"
+      },
+      "pull": {
+        "submit": "Pull",
+        "title": "Pull an image"
+      },
+      "reference": "Image",
+      "state": {
+        "kept": "Kept for rollback",
+        "ready": "Ready for an update",
+        "unused": "Not used",
+        "used": "In use"
+      },
+      "unnamed": "Image without a name"
+    },
+    "network": {
+      "action": {
+        "create": "Create a network",
+        "remove": "Delete"
+      },
+      "column": {
+        "containers": "Used by",
+        "driver": "Driver",
+        "serverId": "Server",
+        "subnet": "Subnet"
+      },
+      "confirm": {
+        "remove": "The network is deleted. No container uses it."
+      },
+      "create": {
+        "title": "New network"
+      },
+      "empty": "No networks yet",
+      "error": {
+        "id": "There is no such network",
+        "kept": "{name} is in use or was not created by Keel",
+        "name": "A name of up to 63 lowercase letters, digits, dots, dashes and underscores"
+      },
+      "hint": {
+        "internal": "Containers in it reach each other and nothing outside",
+        "name": "Lowercase letters, digits, dots, dashes and underscores"
+      },
+      "internal": "Without access outside",
+      "list": {
+        "title": "Networks"
+      },
+      "name": "Name",
+      "page": {
+        "main": "Network"
+      }
     },
     "refusal": {
       "capability_both": "The capability {capability} is both given and taken away",
@@ -284,6 +259,19 @@
       "repeated": "A value is given twice",
       "target_twice": "The path {target} is mounted twice",
       "too_many": "There are too many values, {max} at most"
+    },
+    "registry": {
+      "column": {
+        "host": "Address",
+        "login": "Login"
+      },
+      "component": {
+        "title": "Registries"
+      },
+      "empty": "No registries yet",
+      "list": {
+        "title": "Registries"
+      }
     },
     "violation": {
       "annotation": "the annotation {name} is not known",
@@ -342,6 +330,39 @@
       "volume_driver": "the driver of a volume is not allowed",
       "volume_options": "a volume has options that are not allowed",
       "volume_unknown": "the volume {volume} is not known to the engine"
+    },
+    "volume": {
+      "action": {
+        "create": "Create a volume",
+        "remove": "Delete"
+      },
+      "column": {
+        "containers": "Used by",
+        "serverId": "Server",
+        "size": "Size"
+      },
+      "confirm": {
+        "remove": "The volume is deleted with all its data. This cannot be undone."
+      },
+      "create": {
+        "title": "New volume"
+      },
+      "empty": "No volumes yet",
+      "error": {
+        "id": "There is no such volume",
+        "kept": "{name} is in use or was not created by Keel",
+        "name": "A name of up to 63 lowercase letters, digits, dots, dashes and underscores"
+      },
+      "hint": {
+        "name": "Lowercase letters, digits, dots, dashes and underscores"
+      },
+      "list": {
+        "title": "Volumes"
+      },
+      "name": "Name",
+      "page": {
+        "main": "Volume"
+      }
     }
   }
 }

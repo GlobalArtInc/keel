@@ -8,9 +8,10 @@ use keel::sdk::sea_orm::{
 };
 use keel_containers_servers::api::{Fault, Servers};
 
-use crate::entity::{Names, container, image, network, volume};
+use crate::entity::{Names, Reasons, container, image, network, volume};
 use crate::read::{Load, Reading};
-use crate::wire::{self, Port, Record};
+use crate::wire::{self, Port, Problem, Record};
+use crate::words::Reason;
 
 pub(crate) const UNKNOWN: &str = "unknown";
 pub(crate) const RUNNING: &str = "running";
@@ -46,6 +47,9 @@ impl Changed {
         self != Self::default()
     }
 }
+
+type Called<'a> = BTreeMap<&'a str, &'a str>;
+type Users<'a> = (&'a BTreeSet<&'a str>, &'a Called<'a>);
 
 pub(crate) async fn begin(db: &Db) -> Result<Db> {
     let transaction = db
@@ -106,18 +110,20 @@ async fn filled(
         .filter(|one| one.is_previous)
         .map(|one| one.name.as_str())
         .collect();
+    let called = called(&reading.listing.containers);
+    let nobody = BTreeSet::new();
     Ok(Changed {
-        container: containers(tx, server, &reading, now).await?,
+        container: containers(tx, server, &reading, &called, now).await?,
         image: match &reading.images {
-            Some(found) => images(tx, server, found, &previous, now).await?,
+            Some(found) => images(tx, server, found, &(&previous, &called), now).await?,
             None => false,
         },
         volume: match &reading.volumes {
-            Some(found) => volumes(tx, server, found, sizes, now).await?,
+            Some(found) => volumes(tx, server, found, sizes, &(&nobody, &called), now).await?,
             None => false,
         },
         network: match &reading.networks {
-            Some(found) => networks(tx, server, found, now).await?,
+            Some(found) => networks(tx, server, found, &(&nobody, &called), now).await?,
             None => false,
         },
         server: servers.answered(tx, server, reading.seen, now).await?,
@@ -140,7 +146,13 @@ async fn forget(tx: &Db, server: &str, now: DateTime<Utc>) -> Result<bool> {
     Ok(updated.rows_affected > 0)
 }
 
-async fn containers(tx: &Db, server: &str, reading: &Reading, now: DateTime<Utc>) -> Result<bool> {
+async fn containers(
+    tx: &Db,
+    server: &str,
+    reading: &Reading,
+    called: &Called<'_>,
+    now: DateTime<Utc>,
+) -> Result<bool> {
     let mut stored: BTreeMap<String, container::Model> = container::Entity::find()
         .filter(container::Column::ServerId.eq(server))
         .all(tx)
@@ -152,10 +164,14 @@ async fn containers(tx: &Db, server: &str, reading: &Reading, now: DateTime<Utc>
     let mut names = BTreeSet::new();
     let mut found = Vec::new();
     for one in &reading.listing.containers {
-        if !one.is_previous && names.insert(one.name.as_str()) {
-            let old = stored.remove(&one.name);
+        let Some(name) = called.get(one.name.as_str()).copied() else {
+            continue;
+        };
+        if names.insert(name) {
+            let old = stored.remove(name);
             let load = reading.load.get(&one.id).copied();
-            let row = running_row(server, one, refuses_shared, load, old.as_ref(), now);
+            let mut row = running_row(server, one, refuses_shared, load, old.as_ref(), now);
+            name.clone_into(&mut row.name);
             found.push((old, row));
         }
     }
@@ -169,6 +185,7 @@ async fn containers(tx: &Db, server: &str, reading: &Reading, now: DateTime<Utc>
     let mut changed = !stored.is_empty();
     let mut rows = Vec::with_capacity(found.len());
     for (old, mut row) in found {
+        row.problems = problems_of(reading.problems.as_deref(), row.number, old.as_ref());
         let same = old.as_ref().is_some_and(|old| shown(old) == shown(&row));
         row.updated_at = old.filter(|_| same).map_or(now, |old| old.updated_at);
         changed |= !same;
@@ -208,10 +225,53 @@ async fn containers(tx: &Db, server: &str, reading: &Reading, now: DateTime<Utc>
             container::Column::UpdatedAt,
             container::Column::Running,
             container::Column::Number,
+            container::Column::HasPrevious,
+            container::Column::Problems,
         ],
     )
     .await?;
     Ok(changed)
+}
+
+fn called(containers: &[wire::Container]) -> Called<'_> {
+    let current = || containers.iter().filter(|one| !one.is_previous);
+    let own_name = |one: &wire::Container| match &one.record {
+        Some(record) => record.name.clone(),
+        None => one.name.clone(),
+    };
+    let mut wanted: BTreeMap<String, usize> = BTreeMap::new();
+    for one in current() {
+        *wanted.entry(own_name(one)).or_default() += 1;
+    }
+    current()
+        .map(|one| {
+            let name = match &one.record {
+                Some(record) if wanted.get(&record.name) == Some(&1) => &record.name,
+                _ => &one.name,
+            };
+            (one.name.as_str(), name.as_str())
+        })
+        .collect()
+}
+
+fn problems_of(
+    found: Option<&[Problem]>,
+    number: Option<i64>,
+    old: Option<&container::Model>,
+) -> Reasons {
+    let Some(found) = found else {
+        return old.map_or_else(|| Reasons(Vec::new()), |old| old.problems.clone());
+    };
+    let own = found
+        .iter()
+        .filter(|problem| number.is_some() && problem.container == number);
+    Reasons(
+        own.map(|problem| Reason {
+            key: problem.failure.key.clone(),
+            params: problem.failure.params.clone(),
+        })
+        .collect(),
+    )
 }
 
 fn shown(row: &container::Model) -> container::Model {
@@ -252,7 +312,8 @@ fn running_row(
         service: record
             .and_then(|record| record.service.clone())
             .or_else(|| label(SERVICE)),
-        image: short(&one.image).to_owned(),
+        image: short(record.map_or(one.image.as_str(), |record| record.reference.as_str()))
+            .to_owned(),
         digest: record.map(|record| record.image.clone()),
         kind: one.kind.clone(),
         shared_ids: one.shares_ids && refuses_shared,
@@ -290,6 +351,8 @@ fn running_row(
         updated_at: now,
         running: one.running,
         number: record.map(|record| record.number),
+        has_previous: record.is_some_and(|record| record.has_previous),
+        problems: Reasons(Vec::new()),
     }
 }
 
@@ -306,7 +369,7 @@ fn missing_row(
         name: record.name.clone(),
         project: record.stack.clone(),
         service: record.service.clone(),
-        image: old.map_or_else(|| record.image.clone(), |old| old.image.clone()),
+        image: short(&record.reference).to_owned(),
         digest: Some(record.image.clone()),
         kind: OWN.to_owned(),
         shared_ids: false,
@@ -328,6 +391,8 @@ fn missing_row(
         updated_at: now,
         running: false,
         number: Some(record.number),
+        has_previous: record.has_previous,
+        problems: Reasons(Vec::new()),
     }
 }
 
@@ -389,19 +454,21 @@ fn id_of(old: Option<&String>) -> String {
     old.map_or_else(|| Id::generate().to_string(), Clone::clone)
 }
 
-fn users(used_by: &[String], previous: &BTreeSet<&str>) -> Names {
-    let named: BTreeSet<&String> = used_by
+fn users(used_by: &[String], (left_out, called): &Users<'_>) -> Names {
+    let named: BTreeSet<&str> = used_by
         .iter()
-        .filter(|name| !previous.contains(name.as_str()))
+        .map(String::as_str)
+        .filter(|name| !left_out.contains(name))
+        .map(|name| called.get(name).copied().unwrap_or(name))
         .collect();
-    Names(named.into_iter().cloned().collect())
+    Names(named.into_iter().map(str::to_owned).collect())
 }
 
 async fn images(
     tx: &Db,
     server: &str,
     found: &[wire::Image],
-    previous: &BTreeSet<&str>,
+    known: &Users<'_>,
     now: DateTime<Utc>,
 ) -> Result<bool> {
     type Key = (String, String, Option<String>);
@@ -431,7 +498,7 @@ async fn images(
     let mut rows = Vec::with_capacity(named.len());
     for (key, one) in named {
         let old = stored.remove(&key);
-        let used_by = users(&one.used_by, previous);
+        let used_by = users(&one.used_by, known);
         let state = match (one.used_by.is_empty(), used_by.0.is_empty()) {
             (true, _) => "unused",
             (false, true) => "kept",
@@ -515,6 +582,7 @@ async fn volumes(
     server: &str,
     found: &[wire::Volume],
     sizes: Option<&BTreeMap<String, i64>>,
+    known: &Users<'_>,
     now: DateTime<Utc>,
 ) -> Result<bool> {
     let mut stored: BTreeMap<String, volume::Model> = volume::Entity::find()
@@ -540,7 +608,7 @@ async fn volumes(
                 None => old.as_ref().and_then(|old| old.size),
             },
             own: one.is_ours,
-            used_by: users(&one.used_by, &BTreeSet::new()),
+            used_by: users(&one.used_by, known),
             seen_at: now,
         };
         changed |= old.is_none_or(|old| {
@@ -579,6 +647,7 @@ async fn networks(
     tx: &Db,
     server: &str,
     found: &[wire::Network],
+    known: &Users<'_>,
     now: DateTime<Utc>,
 ) -> Result<bool> {
     let mut stored: BTreeMap<String, network::Model> = network::Entity::find()
@@ -602,7 +671,7 @@ async fn networks(
             driver: one.driver.clone(),
             subnet: old.as_ref().and_then(|old| old.subnet.clone()),
             own: one.is_ours,
-            used_by: users(&one.used_by, &BTreeSet::new()),
+            used_by: users(&one.used_by, known),
             seen_at: now,
         };
         changed |= old.is_none_or(|old| {
@@ -666,6 +735,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use keel::sdk::serde_json;
+
     use super::*;
 
     #[test]
@@ -690,6 +761,34 @@ mod tests {
         assert_eq!(
             address_of(&[port("::1", 81), port("", 80), port("", 80)]).as_deref(),
             Some("0.0.0.0:80, [::1]:81")
+        );
+    }
+    #[test]
+    fn an_own_container_is_called_as_in_its_record_unless_the_name_is_not_its_alone() {
+        let one = |name: &str, record: Option<&str>, is_previous| {
+            let record = record.map(|name| {
+                json!({
+                    "number": 1, "stack": null, "service": null, "name": name, "want": "running",
+                    "reference": "docker.io/library/nginx:1", "image": "", "has_previous": false,
+                })
+            });
+            serde_json::from_value::<wire::Container>(json!({
+                "id": name, "name": name, "kind": "own", "reasons": [], "shares_ids": false,
+                "is_previous": is_previous, "status": "running", "running": true, "health": null,
+                "exit_code": 0, "started_at": "", "image": "", "labels": {}, "ports": [],
+                "record": record,
+            }))
+            .expect("a container")
+        };
+        let containers = [
+            one("web-01a", Some("web"), false),
+            one("web-01b", Some("web"), true),
+            one("db-01a", Some("db"), false),
+            one("db", None, false),
+        ];
+        assert_eq!(
+            called(&containers),
+            BTreeMap::from([("web-01a", "web"), ("db-01a", "db-01a"), ("db", "db")])
         );
     }
 }

@@ -4,19 +4,26 @@ use keel_system::audit::api::Flush;
 use keel_testkit::{CallOptions, Harness, Who, tokio};
 
 use crate::support::{
-    Agent, Answer, container, eventually, hex, id_of, listed, listing, own, polled, record,
-    refused, rows,
+    Agent, Answer, container, done, eventually, failed, hex, id_of, listed, listing, own, polled,
+    record, refused, rows, running,
 };
 
 const OPERATIONS: &str = "SELECT concat_ws('|', function, name, state) FROM containers_operation ORDER BY created_at, id";
 const REASONS: &str = "SELECT error FROM containers_operation";
 const TASKS: &str = "SELECT state FROM task_job";
+const PROGRESS: &str =
+    "SELECT concat_ws('|', progress_done, progress_total, message) FROM task_job";
+const WAIT: &str = "containers.op.wait";
+const PULL: &str = "containers.image.pull";
+const NGINX: &str = "docker.io/library/nginx:1.29";
 const CLOSED: &str = "SELECT concat_ws('|', principal_login, after->>'function', after->>'name', after->>'server', after->>'outcome') FROM audit_call WHERE function = 'containers.container.operation.close'";
-const ACTIONS: [&str; 11] = [
+const ACTIONS: [&str; 13] = [
     "containers.container.start",
     "containers.container.stop",
     "containers.container.restart",
     "containers.container.remove",
+    "containers.container.update",
+    "containers.container.revert",
     "containers.image.pull",
     "containers.image.remove",
     "containers.volume.create",
@@ -40,15 +47,20 @@ async fn settled(harness: &Harness, expected: &str) {
         !tasks.is_empty()
             && tasks
                 .iter()
-                .all(|state| state == "done" || state == "failed")
+                .all(|state| ["done", "failed", "cancelled"].contains(&state.as_str()))
     })
     .await;
     assert_eq!(rows(harness, OPERATIONS).await, [expected]);
 }
 
-async fn started(harness: &Harness, name: &str) -> Value {
+async fn acted(harness: &Harness, action: &str, name: &str) -> Value {
     let id = id_of(harness, "container", name).await;
-    crate::data(harness, "containers.container.start", json!({ "id": id })).await
+    let function = format!("containers.container.{action}");
+    crate::data(harness, &function, json!({ "id": id })).await
+}
+
+async fn started(harness: &Harness, name: &str) -> Value {
+    acted(harness, "start", name).await
 }
 
 fn stopped() -> Answer {
@@ -59,6 +71,8 @@ fn stopped() -> Answer {
 async fn a_container_offers_only_what_its_kind_and_state_allow() {
     let agent = Agent::start();
     let harness = agent.boot().await;
+    let mut replaced = own("own-on", '1', true, 1);
+    replaced["record"]["has_previous"] = json!(true);
     let mut shared = own("shared", '7', true, 7);
     shared["shares_ids"] = json!(true);
     agent.answers(
@@ -72,7 +86,7 @@ async fn a_container_offers_only_what_its_kind_and_state_allow() {
         "containers.list",
         Answer::Gives(listing(
             vec![
-                own("own-on", '1', true, 1),
+                replaced,
                 own("own-off", '2', false, 2),
                 container("foreign-on", '3', "foreign", true),
                 container("foreign-off", '4', "foreign", false),
@@ -93,6 +107,8 @@ async fn a_container_offers_only_what_its_kind_and_state_allow() {
             ("canStart", "start"),
             ("canStop", "stop"),
             ("canRestart", "restart"),
+            ("canUpdate", "update"),
+            ("canRevert", "revert"),
             ("canRemove", "remove"),
         ] {
             if row[flag] == json!(true) {
@@ -115,8 +131,8 @@ async fn a_container_offers_only_what_its_kind_and_state_allow() {
             "foreign-off start remove",
             "foreign-on stop restart",
             "missing remove",
-            "own-off start remove",
-            "own-on stop restart remove",
+            "own-off start update remove",
+            "own-on stop restart update revert remove",
             "shared stop remove",
             "violator-off start",
             "violator-on stop restart",
@@ -130,7 +146,7 @@ async fn an_action_reaches_the_agent_once_is_audited_and_is_followed_by_a_poll()
     let agent = Agent::start();
     let harness = agent.boot().await;
     agent.answers("containers.list", stopped());
-    agent.answers("containers.start", Answer::Gives(json!({ "container": 1 })));
+    agent.answers("containers.start", running());
     polled(&harness).await;
     agent.answers(
         "containers.list",
@@ -168,7 +184,7 @@ async fn the_same_key_gives_the_former_operation() {
     let agent = Agent::start();
     let harness = agent.boot().await;
     agent.answers("containers.list", stopped());
-    agent.answers("containers.start", Answer::Gives(json!({ "container": 1 })));
+    agent.answers("containers.start", running());
     polled(&harness).await;
     let params = json!({ "id": id_of(&harness, "container", "web").await });
     let mut operations = Vec::new();
@@ -199,19 +215,12 @@ async fn after_a_lost_answer_the_outcome_is_asked_and_the_action_is_not_repeated
     let harness = agent.boot().await;
     agent.answers("containers.list", stopped());
     agent.answers("containers.start", Answer::Silent);
-    agent.answers(
-        "containers.op.state",
-        Answer::Gives(json!({ "outcome": { "done": { "container": 1 } } })),
-    );
     polled(&harness).await;
 
     let accepted = started(&harness, "web").await;
     settled(&harness, "containers.container.start|web|done").await;
     assert_eq!(agent.asked("containers.start").len(), 1);
-    assert_eq!(
-        agent.asked("containers.op.state"),
-        [json!({ "op": accepted["operation"] })]
-    );
+    assert_eq!(agent.asked(WAIT), [json!({ "op": accepted["operation"] })]);
     harness.finish().await;
 }
 
@@ -221,9 +230,9 @@ async fn an_action_the_agent_never_got_is_sent_again_under_the_same_number() {
     let harness = agent.boot().await;
     agent.answers("containers.list", stopped());
     agent.answers_next("containers.start", Answer::Silent);
-    agent.answers("containers.start", Answer::Gives(json!({ "container": 1 })));
-    agent.answers(
-        "containers.op.state",
+    agent.answers("containers.start", running());
+    agent.answers_next(
+        WAIT,
         Answer::Refuses("containers.failed.not_found", json!({})),
     );
     polled(&harness).await;
@@ -241,9 +250,10 @@ async fn a_refusal_of_the_agent_is_kept_in_words() {
     let agent = Agent::start();
     let harness = agent.boot().await;
     agent.answers("containers.list", stopped());
+    agent.answers("containers.start", running());
     agent.answers(
-        "containers.start",
-        Answer::Refuses(
+        WAIT,
+        failed(
             "containers.denied.policy",
             json!({ "why": "containers.violation.engine_socket", "path": "/run/docker.sock" }),
         ),
@@ -261,25 +271,191 @@ async fn a_refusal_of_the_agent_is_kept_in_words() {
 }
 
 #[tokio::test]
+async fn a_work_lost_with_the_agent_is_told_as_lost_and_not_begun_again() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    agent.answers("containers.list", stopped());
+    agent.answers("containers.start", running());
+    agent.answers(WAIT, Answer::Gives(json!({ "state": "lost" })));
+    polled(&harness).await;
+
+    started(&harness, "web").await;
+    settled(&harness, "containers.container.start|web|lost").await;
+    assert_eq!(agent.asked("containers.start").len(), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_work_the_busy_agent_did_not_take_is_sent_until_it_is_taken() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    agent.answers("containers.list", stopped());
+    agent.answers_next(
+        "containers.start",
+        Answer::Refuses("containers.failed.busy", json!({})),
+    );
+    agent.answers("containers.start", running());
+    polled(&harness).await;
+
+    started(&harness, "web").await;
+    settled(&harness, "containers.container.start|web|done").await;
+    let asked = agent.asked("containers.start");
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0], asked[1]);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_short_name_of_an_image_is_pulled_whole_and_a_wrong_one_is_refused() {
     let agent = Agent::start();
     let harness = agent.boot().await;
-    agent.answers("containers.image.pull", Answer::Gives(json!({})));
+    agent.answers(PULL, running());
     polled(&harness).await;
 
-    let pull = "containers.image.pull";
+    let wrong = json!({ "reference": "No such image" });
+    let reply = harness.call(Who::Admin, PULL, wrong).await;
+    let error = reply.error().expect("a refusal");
+    let told: Vec<(&str, Option<&str>)> = error
+        .fields
+        .iter()
+        .map(|field| (field.path.as_str(), field.key.as_deref()))
+        .collect();
     assert_eq!(
-        refused(&harness, pull, json!({ "reference": "No such image" })).await,
-        "containers.image.error.reference"
+        told,
+        [("reference", Some("containers.image.error.reference"))]
     );
-    let accepted = crate::data(&harness, pull, json!({ "reference": "nginx:1.29" })).await;
-    let name = "docker.io/library/nginx:1.29";
-    settled(&harness, &format!("{pull}|{name}|done")).await;
+    let accepted = crate::data(&harness, PULL, json!({ "reference": "nginx:1.29" })).await;
+    settled(&harness, &format!("{PULL}|{NGINX}|done")).await;
     assert_eq!(
-        agent.asked(pull),
-        [json!({ "reference": name, "credentials": null, "op": accepted["operation"] })]
+        agent.asked(PULL),
+        [json!({ "reference": NGINX, "credentials": null, "op": accepted["operation"] })]
     );
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn while_an_image_is_pulled_its_percent_is_shown_and_the_poll_goes_on() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    agent.answers(PULL, running());
+    agent.answers(
+        WAIT,
+        Answer::Gives(json!({ "state": "running", "percent": 40 })),
+    );
+    polled(&harness).await;
+    crate::data(&harness, PULL, json!({ "reference": "nginx:1.29" })).await;
+    let forty = "40|100|containers.container.progress.pull";
+    eventually("the percent is shown", async || {
+        rows(&harness, PROGRESS).await == [forty]
+    })
+    .await;
+
+    let polls = agent.asked("containers.engine.info").len();
+    agent.answers("containers.list", stopped());
+    polled(&harness).await;
+    assert!(agent.asked("containers.engine.info").len() > polls);
+    assert_eq!(
+        rows(&harness, "SELECT name FROM containers_container").await,
+        ["web"]
+    );
+    assert_eq!(rows(&harness, TASKS).await, ["running"]);
+
+    agent.answers(WAIT, done(json!({ "image": "sha256:1" })));
+    settled(&harness, &format!("{PULL}|{NGINX}|done")).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cancelled_pull_is_stopped_on_the_server() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    agent.answers(PULL, running());
+    agent.answers(WAIT, running());
+    agent.answers("containers.op.cancel", running());
+    polled(&harness).await;
+    let accepted = crate::data(&harness, PULL, json!({ "reference": "nginx:1.29" })).await;
+    eventually("the pull is asked about", async || {
+        !agent.asked(WAIT).is_empty()
+    })
+    .await;
+
+    crate::data(
+        &harness,
+        "task.cancel",
+        json!({ "id": accepted["task"]["id"] }),
+    )
+    .await;
+    eventually("the agent is told to stop", async || {
+        !agent.asked("containers.op.cancel").is_empty()
+    })
+    .await;
+    agent.answers(WAIT, failed("containers.failed.interrupted", json!({})));
+    settled(&harness, &format!("{PULL}|{NGINX}|cancelled")).await;
+    assert_eq!(rows(&harness, TASKS).await, ["cancelled"]);
+    assert_eq!(
+        agent.asked("containers.op.cancel"),
+        [json!({ "op": accepted["operation"] })]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_update_pulls_the_image_and_goes_on_only_with_another_digest() {
+    let new = format!("sha256:{}", hex('9'));
+    let same = format!("sha256:{}", hex('e'));
+    let healthy = json!({ "step": "commit", "outcome": { "done": { "container": 1 } } });
+    let sick = json!({ "step": "undo-start", "outcome": { "failed": {
+        "key": "containers.failed.not_healthy", "params": {},
+    } } });
+    for (digest, state, ended, is_changed) in [
+        (&new, healthy.clone(), "done", true),
+        (&same, healthy, "done", false),
+        (&new, sick, "failed", true),
+    ] {
+        let agent = Agent::start();
+        let harness = agent.boot().await;
+        let update = "containers.update.start";
+        agent.answers(PULL, running());
+        agent.answers(update, running());
+        agent.answers(WAIT, done(json!({ "image": digest })));
+        agent.answers("containers.update.state", Answer::Gives(state));
+        agent.answers_next(
+            "containers.update.state",
+            Answer::Gives(json!({ "step": "check", "outcome": null })),
+        );
+        polled(&harness).await;
+
+        let accepted = acted(&harness, "update", "web").await;
+        settled(
+            &harness,
+            &format!("containers.container.update|web|{ended}"),
+        )
+        .await;
+        let pulled = agent.asked(PULL);
+        assert_eq!(pulled.len(), 1);
+        assert_eq!(pulled[0]["reference"], json!(NGINX));
+        assert_ne!(pulled[0]["op"], accepted["operation"]);
+        let expected = is_changed.then(|| {
+            json!({
+                "op": accepted["operation"], "id": hex('a'), "reference": NGINX, "digest": digest,
+            })
+        });
+        assert_eq!(agent.asked(update), Vec::from_iter(expected));
+        let shown = if is_changed {
+            "4|6|containers.container.progress.check"
+        } else {
+            "100|100|containers.container.progress.same"
+        };
+        assert_eq!(rows(&harness, PROGRESS).await, [shown]);
+        if ended == "failed" {
+            let reasons = rows(&harness, REASONS).await;
+            assert!(
+                reasons[0].contains("The container did not become healthy in time"),
+                "{reasons:?}"
+            );
+        }
+        harness.finish().await;
+    }
 }
 
 #[tokio::test]

@@ -17,6 +17,13 @@ pub struct Server {
     pub state: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub struct Cause {
+    pub key: String,
+    pub params: Map<String, Value>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seen {
     pub engine: String,
@@ -31,6 +38,7 @@ pub struct Seen {
     pub images_size: Option<i64>,
     pub containers_total: i32,
     pub containers_running: i32,
+    pub problems: Option<Vec<Cause>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -12,6 +12,8 @@ pub(crate) const START: &str = "containers.container.start";
 pub(crate) const STOP: &str = "containers.container.stop";
 pub(crate) const RESTART: &str = "containers.container.restart";
 pub(crate) const REMOVE: &str = "containers.container.remove";
+pub(crate) const UPDATE: &str = "containers.container.update";
+pub(crate) const REVERT: &str = "containers.container.revert";
 pub(crate) const IMAGE_PULL: &str = "containers.image.pull";
 pub(crate) const IMAGE_REMOVE: &str = "containers.image.remove";
 pub(crate) const VOLUME_CREATE: &str = "containers.volume.create";
@@ -29,6 +31,7 @@ const SERVER_MANAGE: &str = "containers.server.manage";
 
 const ERROR_ID: &str = "containers.container.error.id";
 const ERROR_OFFER: &str = "containers.container.error.not_offered";
+const ERROR_NO_NAME: &str = "containers.container.error.no_image_name";
 const ERROR_SERVER: &str = "containers.container.error.server";
 const ERROR_IMAGE_ID: &str = "containers.image.error.id";
 const ERROR_IMAGE_USED: &str = "containers.image.error.used";
@@ -85,6 +88,8 @@ pub(crate) fn all() -> Vec<FunctionDef> {
         on_container(START, ops::START, OPERATE, |may| may.start),
         on_container(STOP, ops::STOP, OPERATE, |may| may.stop),
         on_container(RESTART, ops::RESTART, OPERATE, |may| may.restart),
+        on_container(REVERT, ops::UPDATE_REVERT, MANAGE, |may| may.revert),
+        update(),
         remove(),
         image_pull(),
         image_remove(),
@@ -122,6 +127,40 @@ fn on_container(
                     name: row.name,
                     op,
                     args: json!({ "id": engine_id }),
+                },
+            )
+            .await
+        })
+}
+
+fn update() -> FunctionDef {
+    function::<One, Accepted>(UPDATE)
+        .kind(Kind::Action)
+        .access(Level::Admin, MANAGE)
+        .key("id")
+        .unowned()
+        .audit_result()
+        .handler(|call: Call<One>| async move {
+            let row = container_of(&call, |may| may.update).await?;
+            let engine_id = row
+                .engine_id
+                .ok_or_else(|| KeelError::conflict(ERROR_OFFER).param("name", row.name.as_str()))?;
+            let reference = ImageRef::new(whole(&row.image))
+                .map_err(|_| KeelError::conflict(ERROR_NO_NAME).param("name", row.name.as_str()))?;
+            let server = server_of(&call, &row.server_id).await?;
+            operation::start(
+                &call,
+                Order {
+                    server,
+                    function: UPDATE,
+                    name: row.name,
+                    op: ops::UPDATE_START,
+                    args: json!({
+                        "id": engine_id,
+                        "reference": reference.as_str(),
+                        "former": row.digest,
+                        "pull": Id::generate().to_string(),
+                    }),
                 },
             )
             .await

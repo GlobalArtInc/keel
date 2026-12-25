@@ -4,16 +4,22 @@ use keel::sdk::sea_orm::FromJsonQueryResult;
 use keel::sdk::serde::{Deserialize, Serialize};
 use keel::sdk::serde_json;
 
+use crate::words::Reason;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, FromJsonQueryResult)]
 #[serde(crate = "keel::sdk::serde", transparent)]
 #[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct Names(pub(crate) Vec<String>);
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, FromJsonQueryResult)]
+#[serde(crate = "keel::sdk::serde", transparent)]
+pub(crate) struct Reasons(pub(crate) Vec<Reason>);
+
 pub(crate) mod container {
     use keel::sdk::sea_orm;
     use keel::sdk::sea_orm::entity::prelude::*;
 
-    use super::Names;
+    use super::{Names, Reasons};
 
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
     #[sea_orm(table_name = "containers_container")]
@@ -50,6 +56,9 @@ pub(crate) mod container {
         pub updated_at: DateTimeUtc,
         pub running: bool,
         pub number: Option<i64>,
+        pub has_previous: bool,
+        #[sea_orm(column_type = "JsonBinary")]
+        pub problems: Reasons,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -84,12 +84,16 @@
               "null"
             ],
             "format": "int64"
+          },
+          "canRemove": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "name",
-          "serverId"
+          "serverId",
+          "canRemove"
         ]
       }
     }
@@ -123,8 +127,39 @@
         "sortable": true
       }
     ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "containers.volume.create",
+        "icon": "plus"
+      },
+      {
+        "id": "remove",
+        "role": "button",
+        "function": "containers.volume.remove",
+        "icon": "trash",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "name",
+          "input": "name"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canRemove"
+          }
+        }
+      }
+    ],
+    "row_actions": [
+      "remove"
+    ],
     "empty": {
-      "title": "containers.volume.empty"
+      "title": "containers.volume.empty",
+      "action": "create"
     },
     "invalidate_on": [
       "containers.volume.*"

@@ -2,7 +2,7 @@ use crate::entity::{container, image, network, volume};
 use crate::store::UNKNOWN;
 
 const OWN: &str = "own";
-const FOREIGN: &str = "foreign";
+pub(crate) const FOREIGN: &str = "foreign";
 const VIOLATOR: &str = "violator";
 const UNUSED: &str = "unused";
 
@@ -12,6 +12,8 @@ pub(crate) struct Offers {
     pub(crate) stop: bool,
     pub(crate) restart: bool,
     pub(crate) remove: bool,
+    pub(crate) update: bool,
+    pub(crate) revert: bool,
 }
 
 pub(crate) fn container(row: &container::Model) -> Offers {
@@ -25,7 +27,10 @@ pub(crate) fn container(row: &container::Model) -> Offers {
             FOREIGN | VIOLATOR => true,
             _ => false,
         };
+    let may_change = is_there && row.kind == OWN && !row.shared_ids;
     Offers {
+        update: may_change,
+        revert: may_change && row.has_previous,
         start: may_run && !row.running,
         stop: is_there && row.running,
         restart: may_run && row.running,

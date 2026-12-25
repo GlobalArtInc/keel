@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::TaskHandle;
 use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use keel::sdk::serde_json::{self, Map};
@@ -11,10 +12,11 @@ use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers};
 use keel_host::api::{Host, HostExecutor, Origin};
 
 use crate::entity::operation;
+use crate::jobs::BUSY;
 use crate::ops;
-use crate::poll::{POLLED, PRODUCT, Poller, Voice};
+use crate::poll::{NOT_STARTED, POLLED, PRODUCT, Poller, Voice};
 use crate::read::ask;
-use crate::wire::{Outcome, Told, Underway};
+use crate::wire::{Outcome, Told, Underway, Work};
 use crate::words::Reason;
 
 pub(crate) const RUN: &str = "containers.container.operation.run";
@@ -26,18 +28,39 @@ const ERROR_NOT_CONNECTED: &str = "containers.server.error.not_connected";
 const LOST: &str = "containers.container.error.lost";
 const EXPIRED: &str = "containers.container.error.expired";
 const CANCELLED: &str = "containers.container.error.cancelled";
+const STOPPED: &str = "containers.container.error.stopped";
+const ROLLED_BACK: &str = "containers.container.error.rolled_back";
+const PULLING: &str = "containers.container.progress.pull";
+const SAME: &str = "containers.container.progress.same";
+const UNDOING: &str = "containers.container.progress.undo";
 const NOT_FOUND: &str = "containers.failed.not_found";
+const NOT_A_CHANGE: &str = "containers.failed.not_a_change";
+const NOT_RETURNED: &str = "containers.failed.not_returned";
+const INTERRUPTED: &str = "containers.failed.interrupted";
 const UNREACHABLE: &str = "host.error.unreachable";
 const BROKEN_FRAME: &str = "host.error.frame";
 const PASSING: [&str; 4] = [
-    "containers.failed.busy",
+    BUSY,
     "containers.failed.engine_broken",
     "containers.failed.engine_off",
     "containers.failed.engine_silent",
 ];
+const STEPS: [(&str, u64, &str); 6] = [
+    ("stop", 0, "containers.container.progress.stop"),
+    ("rename", 1, "containers.container.progress.stop"),
+    ("create", 2, "containers.container.progress.create"),
+    ("start", 3, "containers.container.progress.start"),
+    ("check", 4, "containers.container.progress.check"),
+    ("commit", 5, "containers.container.progress.check"),
+];
+const EVERY_STEP: u64 = 6;
+const UNDO: &str = "undo-";
+const WHOLE: u64 = 100;
+const TICK: Duration = Duration::from_secs(1);
 const PAUSE: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(5 * 60);
 const PULL_PATIENCE: Duration = Duration::from_secs(35 * 60);
+const CHANGE_PATIENCE: Duration = Duration::from_secs(30 * 60);
 const TRIES: u32 = 3;
 const TRIES_TO_REACH: u32 = 6;
 const FRESH: TimeDelta = TimeDelta::hours(1);
@@ -126,11 +149,41 @@ struct Closed {
     reason: Option<Reason>,
 }
 
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Update {
+    id: String,
+    reference: String,
+    former: Option<String>,
+    pull: String,
+}
+
 enum Ending {
     Done,
+    Same,
     Refused(Told),
     Lost,
+    Stopped,
+    Left,
 }
+
+struct Errand<'a> {
+    op: &'a str,
+    number: &'a str,
+    args: Value,
+    patience: Duration,
+}
+
+struct Courier<'a> {
+    host: Host<'a>,
+    task: Option<&'a TaskHandle>,
+    poller: &'a Poller,
+    is_sent: bool,
+    is_fresh: bool,
+}
+
+#[derive(Default)]
+struct Shown(Option<(Option<String>, Option<u64>)>);
 
 pub(crate) fn connected(server: &Server) -> Result<()> {
     if server.state == STATE_CONNECTED {
@@ -175,7 +228,7 @@ pub(crate) async fn start<P>(call: &Call<P>, order: Order) -> Result<Accepted> {
                 function: RUN.to_owned(),
                 params: serde_json::to_value(Chosen { id: id.clone() })?,
                 principal,
-                class: CLASS.to_owned(),
+                class: format!("{CLASS}:{}:{}", order.server.id, order.name),
                 resumable: true,
                 request_id: Some(call.request_id().to_owned()),
             },
@@ -234,6 +287,9 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
     let is_fresh = clock.now() - row.created_at < FRESH;
     if !is_sent {
         if let Some(task) = call.task().filter(|task| task.is_cancelled()) {
+            if poller.is_stopping() {
+                return Err(task.cancelled());
+            }
             close(
                 &voice,
                 &row,
@@ -251,15 +307,22 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
         sent(db, &row, clock.now()).await?;
     }
     let executor = call.require::<dyn HostExecutor>()?;
-    let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
-    let ending = if row.op == ops::IMAGE_PULL {
-        let _held = poller.hold().await;
-        deliver(&host, &row, is_sent, is_fresh, PULL_PATIENCE).await
-    } else {
-        deliver(&host, &row, is_sent, is_fresh, PATIENCE).await
+    let courier = Courier {
+        host: executor.on(Origin::new(PRODUCT, call.principal(), call.request_id())),
+        task: call.task(),
+        poller,
+        is_sent,
+        is_fresh,
     };
+    let ending = courier.fulfil(&row).await;
     let (state, reason) = match ending {
         Ending::Done => (State::Done, None),
+        Ending::Same => {
+            courier.report(WHOLE, Some(WHOLE), SAME).await;
+            (State::Done, None)
+        }
+        Ending::Left => return Err(cut_short(call)),
+        Ending::Stopped => (State::Cancelled, Some(Reason::plain(STOPPED))),
         Ending::Refused(told) => {
             let texts = call.require::<dyn Texts>()?;
             let reason = Reason::of(told, texts.as_ref(), &call.principal().lang);
@@ -274,6 +337,9 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
         ),
     };
     close(&voice, &row, state, reason.clone()).await?;
+    if state == State::Cancelled {
+        return Err(cut_short(call));
+    }
     if let Err(error) = poller.refresh(db, &server, &voice).await {
         tracing::warn!(
             server = server.name,
@@ -290,76 +356,295 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
     }
 }
 
-async fn deliver(
-    host: &Host<'_>,
-    row: &operation::Model,
-    is_sent: bool,
-    is_fresh: bool,
-    patience: Duration,
-) -> Ending {
-    let until = Instant::now() + patience;
-    let mut is_lost = is_sent;
-    let mut refused = 0;
-    let mut unreached = 0;
-    loop {
-        if is_lost {
-            match ask::<Underway>(host, ops::OP_STATE, json!({ "op": row.id })).await {
+fn cut_short(call: &Call<Chosen>) -> KeelError {
+    call.task().map_or_else(
+        || KeelError::unavailable(NOT_STARTED),
+        TaskHandle::cancelled,
+    )
+}
+
+impl Courier<'_> {
+    async fn fulfil(&self, row: &operation::Model) -> Ending {
+        if row.op == ops::UPDATE_START {
+            return self.update(row).await;
+        }
+        let errand = Errand {
+            op: &row.op,
+            number: &row.id,
+            args: row.args.clone(),
+            patience: if row.op == ops::IMAGE_PULL {
+                PULL_PATIENCE
+            } else {
+                PATIENCE
+            },
+        };
+        if row.op == ops::UPDATE_REVERT {
+            return self.change(&errand).await;
+        }
+        match self.carry(&errand).await {
+            Ok(_) => Ending::Done,
+            Err(ending) => ending,
+        }
+    }
+
+    async fn update(&self, row: &operation::Model) -> Ending {
+        let asked: Update = match serde_json::from_value(row.args.clone()) {
+            Ok(asked) => asked,
+            Err(error) => {
+                tracing::error!(operation = row.id, %error, "an update is not written as it should be");
+                return Ending::Refused(Told::plain(ops::BAD_ANSWER));
+            }
+        };
+        let pull = Errand {
+            op: ops::IMAGE_PULL,
+            number: &asked.pull,
+            args: json!({ "op": asked.pull, "reference": asked.reference, "credentials": null }),
+            patience: PULL_PATIENCE,
+        };
+        let pulled = match self.carry(&pull).await {
+            Ok(pulled) => pulled,
+            Err(ending) => return ending,
+        };
+        let Some(digest) = pulled.get("image").and_then(Value::as_str) else {
+            tracing::error!(operation = row.id, "an image is pulled without a digest");
+            return Ending::Refused(Told::plain(ops::BAD_ANSWER));
+        };
+        if asked.former.as_deref() == Some(digest) {
+            return Ending::Same;
+        }
+        self.change(&Errand {
+            op: ops::UPDATE_START,
+            number: &row.id,
+            args: json!({
+                "op": row.id,
+                "id": asked.id,
+                "reference": asked.reference,
+                "digest": digest,
+            }),
+            patience: PATIENCE,
+        })
+        .await
+    }
+
+    async fn change(&self, errand: &Errand<'_>) -> Ending {
+        match self.carry(errand).await {
+            Ok(_) | Err(Ending::Lost) => self.settle(errand.number).await,
+            Err(Ending::Refused(told)) => match self.settle(errand.number).await {
+                Ending::Lost => Ending::Refused(told),
+                ending => ending,
+            },
+            Err(ending) => ending,
+        }
+    }
+
+    async fn settle(&self, number: &str) -> Ending {
+        let until = Instant::now() + CHANGE_PATIENCE;
+        let mut shown = Shown::default();
+        let mut unreached = 0;
+        loop {
+            if self.is_left() {
+                return Ending::Left;
+            }
+            let asked = json!({ "op": number });
+            let pause = match ask::<Underway>(&self.host, ops::UPDATE_STATE, asked).await {
                 Ok(Underway {
-                    outcome: Some(Outcome::Done(_)),
-                }) => return Ending::Done,
-                Ok(Underway {
-                    outcome: Some(Outcome::Failed(told)),
-                }) => return Ending::Refused(told),
-                Ok(Underway { outcome: None }) if !is_fresh => return Ending::Lost,
-                Ok(Underway { outcome: None }) => {}
+                    outcome: Some(outcome),
+                    ..
+                }) => return settled(outcome),
+                Ok(Underway { step, .. }) => {
+                    unreached = 0;
+                    self.show(ops::UPDATE_STATE, step, None, &mut shown).await;
+                    TICK
+                }
                 Err(error) => {
                     let told = Told::by_the_agent(&error);
-                    let is_new = told.is_some_and(|told| told.key == NOT_FOUND);
-                    if is_new && !is_fresh {
+                    if told.is_some_and(|told| told.key == NOT_A_CHANGE) {
                         return Ending::Lost;
                     }
-                    if !is_new {
-                        tracing::warn!(operation = row.id, error = %error, "the state of an operation is not known yet");
-                        unreached = counted(&error, unreached);
-                        if unreached >= TRIES_TO_REACH || Instant::now() >= until {
-                            return Ending::Lost;
+                    tracing::warn!(operation = number, %error, "the state of an update is not known yet");
+                    unreached = counted(&error, unreached);
+                    PAUSE
+                }
+            };
+            if unreached >= TRIES_TO_REACH || Instant::now() >= until {
+                return Ending::Lost;
+            }
+            sleep(pause).await;
+        }
+    }
+
+    async fn carry(&self, errand: &Errand<'_>) -> Result<Value, Ending> {
+        let until = Instant::now() + errand.patience;
+        let in_the_background = ops::is_in_the_background(errand.op);
+        let mut is_sent = self.is_sent;
+        let mut is_told_to_stop = false;
+        let mut shown = Shown::default();
+        let mut refused = 0;
+        let mut unreached = 0;
+        loop {
+            if self.is_left() {
+                return Err(Ending::Left);
+            }
+            let is_cancelled = self.is_cancelled();
+            if is_cancelled && !is_sent {
+                return Err(Ending::Stopped);
+            }
+            if is_cancelled && !is_told_to_stop && errand.op == ops::IMAGE_PULL {
+                is_told_to_stop = self.tell_to_stop(errand.number).await;
+            }
+            let answer = if is_sent {
+                ask::<Work>(&self.host, ops::OP_WAIT, json!({ "op": errand.number })).await
+            } else {
+                self.send(errand).await
+            };
+            let is_over = Instant::now() >= until;
+            match answer {
+                Ok(Work::Done { answer }) => return Ok(answer),
+                Ok(Work::Lost) => return Err(Ending::Lost),
+                Ok(Work::Running { step, percent }) => {
+                    self.show(errand.op, step, percent, &mut shown).await;
+                    if is_over {
+                        return Err(Ending::Lost);
+                    }
+                    is_sent = true;
+                    unreached = 0;
+                    sleep(TICK).await;
+                }
+                Ok(Work::Refused { failure }) => {
+                    if is_told_to_stop && failure.key == INTERRUPTED {
+                        return Err(Ending::Stopped);
+                    }
+                    refused += 1;
+                    if !is_passing(&failure) || refused >= TRIES || is_over {
+                        return Err(Ending::Refused(failure));
+                    }
+                    is_sent = false;
+                    sleep(PAUSE).await;
+                }
+                Err(error) => match Told::by_the_agent(&error) {
+                    Some(told) if is_sent && told.key == NOT_FOUND => {
+                        if !self.is_fresh || is_over {
+                            return Err(Ending::Lost);
+                        }
+                        is_sent = false;
+                        sleep(TICK).await;
+                    }
+                    Some(told) if !is_sent => {
+                        let may_wait = in_the_background && told.key == BUSY;
+                        if !may_wait {
+                            refused += 1;
+                        }
+                        if !is_passing(&told) || refused >= TRIES || is_over {
+                            return Err(Ending::Refused(told));
                         }
                         sleep(PAUSE).await;
-                        continue;
                     }
-                }
+                    None if !is_sent && !is_answer_lost(&error) => {
+                        return Err(Ending::Refused(Told {
+                            key: error.key().to_owned(),
+                            params: error.params().clone(),
+                            refusals: Vec::new(),
+                        }));
+                    }
+                    _ => {
+                        tracing::warn!(operation = errand.number, %error, "how an operation goes is not known yet");
+                        unreached = counted(&error, unreached);
+                        if unreached >= TRIES_TO_REACH || is_over {
+                            return Err(Ending::Lost);
+                        }
+                        if is_sent {
+                            sleep(PAUSE).await;
+                        }
+                        is_sent = true;
+                    }
+                },
             }
         }
-        if Instant::now() >= until {
-            return Ending::Lost;
-        }
-        let error = match ask::<Value>(host, &row.op, row.args.clone()).await {
-            Ok(_) => return Ending::Done,
-            Err(error) => error,
-        };
-        match Told::by_the_agent(&error) {
-            Some(told) if PASSING.contains(&told.key.as_str()) => {
-                refused += 1;
-                if refused >= TRIES {
-                    return Ending::Refused(told);
-                }
-                sleep(PAUSE).await;
-            }
-            Some(told) => return Ending::Refused(told),
-            None if is_answer_lost(&error) => {
-                tracing::warn!(operation = row.id, error = %error, "the answer to an operation is lost");
-                unreached = counted(&error, unreached);
-            }
-            None => {
-                return Ending::Refused(Told {
-                    key: error.key().to_owned(),
-                    params: error.params().clone(),
-                    refusals: Vec::new(),
-                });
-            }
-        }
-        is_lost = true;
     }
+
+    async fn send(&self, errand: &Errand<'_>) -> Result<Work> {
+        let args = errand.args.clone();
+        if ops::is_in_the_background(errand.op) {
+            ask::<Work>(&self.host, errand.op, args).await
+        } else {
+            let answer = ask::<Value>(&self.host, errand.op, args).await?;
+            Ok(Work::Done { answer })
+        }
+    }
+
+    async fn tell_to_stop(&self, number: &str) -> bool {
+        match ask::<Work>(&self.host, ops::OP_CANCEL, json!({ "op": number })).await {
+            Ok(_) => true,
+            Err(error) => {
+                tracing::warn!(operation = number, %error, "an operation is not told to stop");
+                false
+            }
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.task.is_some_and(TaskHandle::is_cancelled)
+    }
+
+    fn is_left(&self) -> bool {
+        self.poller.is_stopping() && self.is_cancelled()
+    }
+
+    async fn show(&self, op: &str, step: Option<String>, percent: Option<u64>, shown: &mut Shown) {
+        let now = Some((step, percent));
+        if shown.0 == now {
+            return;
+        }
+        shown.0 = now;
+        let step = shown.0.as_ref().and_then(|(step, _)| step.as_deref());
+        if op == ops::IMAGE_PULL {
+            let done = percent.unwrap_or_default().min(WHOLE);
+            self.report(done, Some(WHOLE), PULLING).await;
+        } else if let Some((_, done, words)) =
+            STEPS.into_iter().find(|(name, ..)| Some(*name) == step)
+        {
+            self.report(done, Some(EVERY_STEP), words).await;
+        } else if step.is_some_and(|step| step.starts_with(UNDO)) {
+            self.report(0, None, UNDOING).await;
+        }
+    }
+
+    async fn report(&self, done: u64, total: Option<u64>, words: &str) {
+        let Some(task) = self.task else {
+            return;
+        };
+        if let Err(error) = task.progress(done, total, Some(words)).await {
+            tracing::warn!(%error, "the progress of an operation is not shown");
+        }
+    }
+}
+
+fn settled(outcome: Outcome) -> Ending {
+    match outcome {
+        Outcome {
+            failed: Some(told), ..
+        } if told.key == NOT_RETURNED => Ending::Refused(told),
+        Outcome {
+            failed: Some(told), ..
+        } => {
+            let mut params = told.params;
+            params.insert("cause".to_owned(), json!(told.key));
+            Ending::Refused(Told {
+                key: ROLLED_BACK.to_owned(),
+                params,
+                refusals: Vec::new(),
+            })
+        }
+        Outcome { done: Some(_), .. } => Ending::Done,
+        Outcome {
+            done: None,
+            failed: None,
+        } => Ending::Refused(Told::plain(ops::BAD_ANSWER)),
+    }
+}
+
+fn is_passing(told: &Told) -> bool {
+    PASSING.contains(&told.key.as_str())
 }
 
 fn is_answer_lost(error: &KeelError) -> bool {
@@ -367,7 +652,7 @@ fn is_answer_lost(error: &KeelError) -> bool {
 }
 
 fn counted(error: &KeelError, unreached: u32) -> u32 {
-    if error.key() == UNREACHABLE {
+    if error.key() == UNREACHABLE || !is_answer_lost(error) {
         unreached + 1
     } else {
         0

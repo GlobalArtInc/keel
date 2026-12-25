@@ -2,8 +2,8 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::system::Texts;
 
-use crate::api::{Reader, STATE_CONNECTED};
-use crate::server::{Cause, Model, STATE_ERROR, STATE_NO_ENGINE, STATE_NO_POLICY, STATE_SILENT};
+use crate::api::{Cause, Reader, STATE_CONNECTED};
+use crate::server::{Model, STATE_ERROR, STATE_NO_ENGINE, STATE_NO_POLICY, STATE_SILENT};
 
 const SETUP: &str = "keel containers setup";
 
@@ -64,18 +64,47 @@ pub(crate) fn note(row: &Model, reader: Reader<'_>) -> Result<Option<String>> {
     })
 }
 
+pub(crate) fn whole_note(row: &Model, reader: Reader<'_>) -> Result<Option<String>> {
+    if let Some(reason) = problem(row, reader) {
+        let name = shown_name(reader.texts, reader.lang, row);
+        return Ok(Some(say(
+            reader.texts,
+            reader.lang,
+            "containers.server.note.error",
+            json!({ "name": name, "reason": reason }),
+        )));
+    }
+    note(row, reader)
+}
+
+pub(crate) fn problem(row: &Model, reader: Reader<'_>) -> Option<String> {
+    if row.state != STATE_CONNECTED || row.problems.0.is_empty() {
+        return None;
+    }
+    let told: Vec<String> = row
+        .problems
+        .0
+        .iter()
+        .map(|cause| spoken(Some(cause), reader))
+        .collect();
+    Some(told.join("; "))
+}
+
 fn reason(row: &Model, reader: Reader<'_>) -> Result<String> {
-    let told = Cause::of(row)?.and_then(|cause| {
-        reader
-            .texts
-            .text(reader.lang, &cause.key, &Value::Object(cause.params))
+    Ok(spoken(Cause::of(row)?.as_ref(), reader))
+}
+
+fn spoken(cause: Option<&Cause>, reader: Reader<'_>) -> String {
+    let told = cause.and_then(|cause| {
+        let params = Value::Object(cause.params.clone());
+        reader.texts.text(reader.lang, &cause.key, &params)
     });
-    Ok(told.unwrap_or_else(|| {
+    told.unwrap_or_else(|| {
         say(
             reader.texts,
             reader.lang,
             "containers.server.error.other",
             json!({}),
         )
-    }))
+    })
 }

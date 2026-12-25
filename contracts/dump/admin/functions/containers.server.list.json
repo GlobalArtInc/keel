@@ -108,6 +108,9 @@
               "string",
               "null"
             ]
+          },
+          "canRestart": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -116,7 +119,8 @@
           "icon",
           "state",
           "address",
-          "containersTotal"
+          "containersTotal",
+          "canRestart"
         ]
       }
     }
@@ -144,6 +148,7 @@
           "error": "danger",
           "new": "neutral",
           "no_engine": "warning",
+          "no_policy": "warning",
           "silent": "danger"
         },
         "filter": {
@@ -152,6 +157,7 @@
             "connected",
             "silent",
             "no_engine",
+            "no_policy",
             "error"
           ]
         },
@@ -189,6 +195,29 @@
         "type": "text",
         "sortable": true
       }
+    ],
+    "actions": [
+      {
+        "id": "engine_restart",
+        "role": "button",
+        "function": "containers.server.engine_restart",
+        "icon": "rotate-cw",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "name"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canRestart"
+          }
+        }
+      }
+    ],
+    "row_actions": [
+      "engine_restart"
     ],
     "empty": {
       "title": "containers.server.empty"

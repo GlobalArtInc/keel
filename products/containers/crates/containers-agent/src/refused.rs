@@ -53,7 +53,7 @@ impl Refused {
         &self.refusals
     }
 
-    pub(crate) fn is_passing(&self) -> bool {
+    pub fn is_passing(&self) -> bool {
         self.is_passing
     }
 

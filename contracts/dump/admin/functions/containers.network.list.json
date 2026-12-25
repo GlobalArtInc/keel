@@ -86,13 +86,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "canRemove": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "name",
           "serverId",
-          "driver"
+          "driver",
+          "canRemove"
         ]
       }
     }
@@ -132,8 +136,38 @@
         "type": "text"
       }
     ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "containers.network.create",
+        "icon": "plus"
+      },
+      {
+        "id": "remove",
+        "role": "button",
+        "function": "containers.network.remove",
+        "icon": "trash",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "name"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canRemove"
+          }
+        }
+      }
+    ],
+    "row_actions": [
+      "remove"
+    ],
     "empty": {
-      "title": "containers.network.empty"
+      "title": "containers.network.empty",
+      "action": "create"
     },
     "invalidate_on": [
       "containers.network.*"

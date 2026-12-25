@@ -90,6 +90,9 @@
               "string",
               "null"
             ]
+          },
+          "canRemove": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -97,7 +100,8 @@
           "repository",
           "serverId",
           "state",
-          "size"
+          "size",
+          "canRemove"
         ]
       }
     }
@@ -158,8 +162,38 @@
         "sortable": true
       }
     ],
+    "actions": [
+      {
+        "id": "pull",
+        "role": "button",
+        "screen": "containers.image.pull",
+        "icon": "download"
+      },
+      {
+        "id": "remove",
+        "role": "button",
+        "function": "containers.image.remove",
+        "icon": "trash",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "repository"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canRemove"
+          }
+        }
+      }
+    ],
+    "row_actions": [
+      "remove"
+    ],
     "empty": {
-      "title": "containers.image.empty"
+      "title": "containers.image.empty",
+      "action": "pull"
     },
     "invalidate_on": [
       "containers.image.*"

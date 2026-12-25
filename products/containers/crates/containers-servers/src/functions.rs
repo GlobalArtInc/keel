@@ -4,7 +4,7 @@ use keel::sdk::system::Texts;
 
 use crate::api::{Reader, STATE_CONNECTED};
 use crate::server::{self, STATE_SILENT, STATES};
-use crate::words::{moment, note, say, shown_name};
+use crate::words::{moment, note, problem, say, shown_name};
 
 const LIST: &str = "containers.server.list";
 const OPTIONS: &str = "containers.server.options";
@@ -36,6 +36,7 @@ struct Listed {
     cpu: Option<String>,
     memory_used: Option<String>,
     disk_used: Option<String>,
+    problem: Option<String>,
     can_restart: bool,
 }
 
@@ -115,6 +116,7 @@ impl ListSource for Servers {
                 let memory_used = usage(row.memory_used, row.memory_total);
                 let disk_used = usage(row.disk_used, row.disk_total);
                 Listed {
+                    problem: problem(&row, reader),
                     name: shown_name(texts.as_ref(), lang, &row),
                     icon: "server".to_owned(),
                     state_text,
@@ -179,6 +181,7 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("cpu", ColumnType::Text).sortable())
             .column(Column::new("memoryUsed", ColumnType::Text).sortable())
             .column(Column::new("diskUsed", ColumnType::Text).sortable())
+            .column(Column::new("problem", ColumnType::Text).message())
             .action(
                 Action::new("engine_restart", ActionRole::Button)
                     .function(ENGINE_RESTART)

@@ -2,10 +2,10 @@ use keel::prelude::*;
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::entity::prelude::*;
 use keel::sdk::sea_orm::sea_query::OnConflict;
-use keel::sdk::sea_orm::{IntoActiveModel, QueryOrder, QuerySelect, Set};
-use keel::sdk::serde_json::{self, Map, Value};
+use keel::sdk::sea_orm::{FromJsonQueryResult, IntoActiveModel, QueryOrder, QuerySelect, Set};
+use keel::sdk::serde_json;
 
-use crate::api::{Failed, Fault, Reader, STATE_CONNECTED, Seen, Server, Servers};
+use crate::api::{Cause, Failed, Fault, Reader, STATE_CONNECTED, Seen, Server, Servers};
 use crate::words;
 
 const LOCAL_NAME: &str = "local";
@@ -24,12 +24,9 @@ pub(crate) const STATES: [&str; 6] = [
     STATE_ERROR,
 ];
 
-#[derive(Serialize, Deserialize)]
-#[serde(crate = "keel::sdk::serde")]
-pub(crate) struct Cause {
-    pub(crate) key: String,
-    pub(crate) params: Map<String, Value>,
-}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, FromJsonQueryResult)]
+#[serde(crate = "keel::sdk::serde", transparent)]
+pub(crate) struct Causes(pub(crate) Vec<Cause>);
 
 impl Cause {
     pub(crate) fn of(row: &Model) -> Result<Option<Self>> {
@@ -62,6 +59,8 @@ pub struct Model {
     pub seen_at: Option<DateTimeUtc>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub problems: Causes,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -141,6 +140,9 @@ impl Servers for Lookup {
             containers_total: seen.containers_total,
             containers_running: seen.containers_running,
             seen_at: Some(now),
+            problems: seen
+                .problems
+                .map_or_else(|| before.problems.clone(), Causes),
             ..before.clone()
         };
         store(tx, before, after, now).await
@@ -177,7 +179,7 @@ impl Servers for Lookup {
     async fn notes(&self, db: &Db, reader: Reader<'_>) -> Result<Vec<String>> {
         let rows = Entity::find().order_by_asc(Column::Id).all(db).await?;
         rows.iter()
-            .filter_map(|row| words::note(row, reader).transpose())
+            .filter_map(|row| words::whole_note(row, reader).transpose())
             .collect()
     }
 }
