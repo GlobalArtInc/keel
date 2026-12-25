@@ -2463,6 +2463,8 @@ dependencies = [
 name = "keel-host-agent"
 version = "0.8.0-rc.3"
 dependencies = [
+ "base64 0.22.1",
+ "hmac 0.13.0",
  "keel-kernel",
  "keel-sdk",
  "keel-types",

@@ -1670,6 +1670,8 @@ fn every_catalogue_operation_refuses_an_argument_it_does_not_know() {
         "host.home.chmod",
         "host.home.read",
         "host.home.write",
+        "host.postgres.cluster",
+        "host.postgres.login",
     ] {
         let answer = site.call(op, "panel", json!({ "argv": ["/bin/sh", "-c", "id"] }));
         let detail = refused(&answer, "host.error.args");

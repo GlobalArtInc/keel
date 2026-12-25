@@ -1,3 +1,5 @@
+mod cluster;
+
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Write};
@@ -164,8 +166,12 @@ impl<'p> Run<'p> {
             &Change {
                 program: self.job.program.clone(),
                 modules: self.job.modules.clone(),
+                port: self.job.port,
             },
         )?;
+        if order.program.kind == Kind::Cluster {
+            self.check_cluster()?;
+        }
         self.remember_services(&order, &before)?;
         self.refuse_a_broken_configuration(&order, &before)?;
         self.state.services = Some(self.services.clone());
@@ -174,7 +180,8 @@ impl<'p> Run<'p> {
         self.finish_interrupted()?;
         let found = inventory(self.policy)?;
         let packages = asked(self.job.action, &order, &found);
-        let needed = !packages.is_empty() || !found.broken(order.program).is_empty();
+        let kept = order.program.kind == Kind::Cluster && self.job.action == Action::Remove;
+        let needed = !kept && (!packages.is_empty() || !found.broken(order.program).is_empty());
         if needed && self.job.action == Action::Install {
             self.update()?;
         }
@@ -188,11 +195,18 @@ impl<'p> Run<'p> {
         self.enter(Step::Packages)?;
         if needed {
             self.change(&order, &packages)?;
+        } else if kept {
+            self.log.say(&format!(
+                "the packages of {} are never removed",
+                order.program.title
+            ));
         } else {
             self.log.say("the packages are already as asked");
         }
         let after = inventory(self.policy)?;
-        verified(self.job.action, &order, &after)?;
+        if !kept {
+            verified(self.job.action, &order, &after)?;
+        }
 
         self.enter(Step::Configure)?;
         self.configure(&order, &after)?;
@@ -293,29 +307,28 @@ impl<'p> Run<'p> {
 
     fn configure(&mut self, order: &Order, after: &Inventory) -> Result<(), Failure> {
         match order.program.kind {
-            Kind::Packages | Kind::Cluster => Ok(()),
-            Kind::Php => {
-                let watched = self.watched(order, after);
-                let mut failures = Vec::new();
-                for version in after.php_versions() {
-                    let (Checked::Refused(detail) | Checked::NotRun(detail)) =
-                        self.check_php(&version)
-                    else {
-                        continue;
-                    };
-                    let text = format!(
-                        "the configuration of {} does not pass its check: {detail}",
-                        fpm(&version)
-                    );
-                    if watched.contains(&version) {
-                        failures.push(Failure::new(ERROR_CONFIG_BROKEN, text));
-                    } else {
-                        self.log.say(&text);
-                    }
-                }
-                joined(failures).map_or(Ok(()), Err)
+            Kind::Packages => return Ok(()),
+            Kind::Cluster => return self.configure_cluster(),
+            Kind::Php => {}
+        }
+        let watched = self.watched(order, after);
+        let mut failures = Vec::new();
+        for version in after.php_versions() {
+            let (Checked::Refused(detail) | Checked::NotRun(detail)) = self.check_php(&version)
+            else {
+                continue;
+            };
+            let text = format!(
+                "the configuration of {} does not pass its check: {detail}",
+                fpm(&version)
+            );
+            if watched.contains(&version) {
+                failures.push(Failure::new(ERROR_CONFIG_BROKEN, text));
+            } else {
+                self.log.say(&text);
             }
         }
+        joined(failures).map_or(Ok(()), Err)
     }
 
     fn refuse_a_broken_configuration(
@@ -417,8 +430,11 @@ impl<'p> Run<'p> {
     }
 
     fn start(&mut self, order: &Order, after: &Inventory) -> Result<(), Failure> {
-        if order.program.kind != Kind::Php {
-            return Ok(());
+        match order.program.kind {
+            Kind::Packages => return Ok(()),
+            Kind::Cluster if self.job.action == Action::Install => return self.start_cluster(),
+            Kind::Cluster => return Ok(()),
+            Kind::Php => {}
         }
         let mut failures = Vec::new();
         for service in order.program.services(after) {
@@ -672,6 +688,14 @@ fn asked(action: Action, order: &Order, inventory: &Inventory) -> Vec<String> {
     let whole = |name: &str| inventory.state(name) == Some(Held::Whole);
     let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
     match action {
+        Action::Install if order.program.kind == Kind::Cluster => order
+            .program
+            .packages
+            .iter()
+            .filter(|name| !whole(name))
+            .map(|name| (*name).to_owned())
+            .collect(),
+        Action::Remove if order.program.kind == Kind::Cluster => Vec::new(),
         Action::Install if order.modules.is_empty() => owned(order.program.packages),
         Action::Install => order
             .modules
@@ -942,6 +966,7 @@ mod tests {
             action: Action::Install,
             program: program.to_owned(),
             modules: vec!["gd".to_owned()],
+            port: None,
             created: number,
             actor: "alice".to_owned(),
             level: "admin".to_owned(),

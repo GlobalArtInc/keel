@@ -15,16 +15,18 @@ use serde_json::{Value, json};
 use crate::journal::{self, SoftwareEnd};
 use crate::ops::parse;
 use crate::policy::{DEFAULT_KEEL, Policy, tool};
+use crate::postgres::{self, Cluster};
 use crate::process;
 use crate::protocol::{
     ERROR_BUSY, ERROR_EXEC_FAILED, ERROR_INTERRUPTED, ERROR_IO, ERROR_NOT_FOUND, ERROR_UNAVAILABLE,
     ERROR_UNSUPPORTED, Failure, Request,
 };
 use apt::Action;
-use catalogue::{Inventory, Module, PROGRAMS, Presence, Program};
+use catalogue::{Inventory, Kind, Module, PROGRAMS, Presence, Program};
 use grant::Grant;
-use store::{Job, Phase, State, Store, now};
+use store::{Job, Phase, State, now};
 
+pub(crate) use store::Store;
 pub use worker::serve;
 
 const OP_LIST: &str = "host.software.list";
@@ -64,6 +66,8 @@ struct Change {
     program: String,
     #[serde(default)]
     modules: Vec<String>,
+    #[serde(default)]
+    port: Option<u16>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -119,8 +123,25 @@ pub(crate) fn subject(request: &Request) -> Option<Subject> {
     })
 }
 
+pub(crate) fn permitted(policy: &Policy, id: &str) -> Result<(), Failure> {
+    let program = catalogue::program(id)
+        .ok_or_else(|| Failure::args("program is not an id of the software catalogue"))?;
+    granted(policy, program, &[], program.release)
+}
+
+pub(crate) fn planned_removals(text: &str) -> Result<Vec<String>, Failure> {
+    apt::plan(text)
+        .map(|plan| plan.removed)
+        .map_err(|detail| Failure::new(ERROR_EXEC_FAILED, detail))
+}
+
 fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
-    let inventory = inventory(policy)?;
+    let cluster = match Cluster::new(policy).state()? {
+        postgres::State::Ours => Presence::Installed,
+        postgres::State::Unfinished => Presence::Partial,
+        postgres::State::Absent | postgres::State::Foreign(_) => Presence::Absent,
+    };
+    let inventory = inventory(policy)?.with_cluster(cluster);
     let grant = Grant::of(policy);
     let programs: Vec<Value> = PROGRAMS
         .iter()
@@ -276,6 +297,13 @@ fn ordered(
     args: &Change,
 ) -> Result<Order, Failure> {
     let (program, modules) = chosen(args)?;
+    if args.port.is_some() && (action != Action::Install || program.kind != Kind::Cluster) {
+        return Err(Failure::args(format!(
+            "a port is not an argument of the {} of {}",
+            action.as_str(),
+            program.title
+        )));
+    }
     supported(action, program, &modules)?;
     let version = inventory
         .php_version()
@@ -310,11 +338,16 @@ fn change(
     }
     left(policy)?;
     store.prune()?;
+    let port = match (action, order.program.kind) {
+        (Action::Install, Kind::Cluster) => Some(Cluster::new(policy).port_for(args.port)?),
+        _ => None,
+    };
     let job = Job {
         id: store.new_id()?,
         action,
         program: order.program.id.to_owned(),
         modules: ids(&order.modules).into_iter().map(str::to_owned).collect(),
+        port,
         created: now(),
         actor: request.actor.login.clone(),
         level: request.actor.level.clone(),
@@ -561,8 +594,8 @@ fn unit_active(policy: &Policy) -> Result<bool, Failure> {
     Ok(![INACTIVE, FAILED].contains(&standing(policy, UNIT_FILE)?.state.as_str()))
 }
 
-struct Standing {
-    state: String,
+pub(crate) struct Standing {
+    pub(crate) state: String,
     starts: Option<bool>,
 }
 
@@ -572,7 +605,7 @@ impl Standing {
     }
 }
 
-fn standing(policy: &Policy, unit: &str) -> Result<Standing, Failure> {
+pub(crate) fn standing(policy: &Policy, unit: &str) -> Result<Standing, Failure> {
     let systemctl = &policy.tools().systemctl;
     let output = process::checked(
         systemctl,
