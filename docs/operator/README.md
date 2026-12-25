@@ -301,6 +301,29 @@ runuser -u keel -- keel ctl keel.component.on ids='["hosting.site"]'
 The ids are `hosting.site`, `hosting.file`, `hosting.ftp`, `hosting.database`, `dns`,
 `hosting.mail` and `hosting.backup`; `keel ctl keel.component.list` shows the state of each.
 
+## Site backups
+
+A backup of a site holds its files, the databases of its hosting user and its mailboxes. Databases
+are taken from this server: from MariaDB and, when PostgreSQL was installed from the panel, from its
+cluster `17/clients`. Databases on other servers are not in the archive, and the log of the task
+names them; back them up where they are.
+
+A database server that does not answer fails the backup: it is listed as failed, and the older
+archives stay. Archives made before PostgreSQL was supported restore as before.
+
+Restoring replaces a PostgreSQL database as a whole: tables made after the backup are gone, and open
+connections to it are ended once, at the end. The site keeps using the present database until the
+restored one is complete, so an error leaves it as it was. This needs free space for a second copy
+of the database. An object only a superuser of PostgreSQL can make, such as an extension that is not
+trusted, stops the restore with its name in the log.
+
+The panel waits `host.timeout_seconds` of `config.yaml` for a database, 60 by default and at most
+3600. Raise it when databases take longer: the task fails when the time passes, though the server
+finishes the database it works on.
+
+The backup of the installation, `keel backup`, does not hold the PostgreSQL databases of the
+accounts.
+
 ## Run it
 
 | Task | How |

@@ -24,6 +24,9 @@ const DEFAULT_APT_CACHE: &str = "apt-cache";
 const DEFAULT_DPKG: &str = "dpkg";
 const DEFAULT_SYSTEMD_RUN: &str = "systemd-run";
 const DEFAULT_SOFTWARE_DIR: &str = "/var/lib/keel-software";
+const DEFAULT_SETPRIV: &str = "setpriv";
+const DEFAULT_POSTGRESQL_BIN: &str = "/usr/lib/postgresql/17/bin";
+const DEFAULT_POSTGRESQL_SOCKET: &str = "/run/keel-panel-pg";
 const DEFAULT_SETQUOTA: &str = "setquota";
 const DEFAULT_REPQUOTA: &str = "repquota";
 const DEFAULT_CRON_DIR: &str = "/etc/cron.d";
@@ -441,6 +444,12 @@ pub(crate) struct Tools {
     pub(crate) systemd_run: PathBuf,
     #[serde(default = "default_software_dir")]
     pub(crate) software_dir: PathBuf,
+    #[serde(default = "default_setpriv")]
+    pub(crate) setpriv: PathBuf,
+    #[serde(default = "default_postgresql_bin")]
+    pub(crate) postgresql_bin: PathBuf,
+    #[serde(default = "default_postgresql_socket")]
+    pub(crate) postgresql_socket: PathBuf,
 }
 
 fn default_systemctl() -> PathBuf {
@@ -523,6 +532,18 @@ fn default_software_dir() -> PathBuf {
     PathBuf::from(DEFAULT_SOFTWARE_DIR)
 }
 
+fn default_setpriv() -> PathBuf {
+    PathBuf::from(DEFAULT_SETPRIV)
+}
+
+fn default_postgresql_bin() -> PathBuf {
+    PathBuf::from(DEFAULT_POSTGRESQL_BIN)
+}
+
+fn default_postgresql_socket() -> PathBuf {
+    PathBuf::from(DEFAULT_POSTGRESQL_SOCKET)
+}
+
 impl Default for Tools {
     fn default() -> Self {
         Self {
@@ -546,6 +567,9 @@ impl Default for Tools {
             dpkg: default_dpkg(),
             systemd_run: default_systemd_run(),
             software_dir: default_software_dir(),
+            setpriv: default_setpriv(),
+            postgresql_bin: default_postgresql_bin(),
+            postgresql_socket: default_postgresql_socket(),
         }
     }
 }
@@ -782,6 +806,9 @@ impl Policy {
             ("dpkg", &policy.tools.dpkg),
             ("systemd_run", &policy.tools.systemd_run),
             ("software_dir", &policy.tools.software_dir),
+            ("setpriv", &policy.tools.setpriv),
+            ("postgresql_bin", &policy.tools.postgresql_bin),
+            ("postgresql_socket", &policy.tools.postgresql_socket),
         ] {
             if path.as_os_str().is_empty() {
                 return Err(PolicyError::EmptyTool { tool });
@@ -1237,6 +1264,15 @@ policy:
         assert_eq!(policy.tools().repquota, Path::new("repquota"));
         assert_eq!(policy.tools().cron_dir, Path::new("/etc/cron.d"));
         assert_eq!(policy.tools().kill, Path::new("kill"));
+        assert_eq!(policy.tools().setpriv, Path::new("setpriv"));
+        assert_eq!(
+            policy.tools().postgresql_bin,
+            Path::new("/usr/lib/postgresql/17/bin")
+        );
+        assert_eq!(
+            policy.tools().postgresql_socket,
+            Path::new("/run/keel-panel-pg")
+        );
         assert_eq!(policy.tools().keel, Path::new("/proc/self/exe"));
         assert_eq!(policy.source(), None);
         assert!(matches!(

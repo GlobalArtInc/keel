@@ -260,6 +260,13 @@ fn granted(
     }
 }
 
+pub(crate) fn permitted(policy: &Policy, id: &str) -> Result<(), Failure> {
+    let program = catalogue::program(id).ok_or_else(|| {
+        Failure::policy(format!("{id} is not a program of the software catalogue"))
+    })?;
+    granted(policy, program, &[], program.release)
+}
+
 struct Order {
     program: &'static Program,
     modules: Vec<&'static Module>,

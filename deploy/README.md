@@ -273,7 +273,7 @@ ships:
 | `certbot` | 600 | `host.exec` of the entry `certbot` |
 | `keel` | 600 | `host.home.*`, the helper that lists, reads and writes a hosting user's files for the file manager |
 | `mariadb` | 3600 | the statements and the `import` of `mariadb.exec` |
-| `mariadb-dump` | 3600 | the `dump` statement of `mariadb.exec` |
+| `mariadb-dump` | 3600 | the `dump` statement of `mariadb.exec`; every process of `host.postgres.dump` and `host.postgres.import` |
 | `mail.archive` | 3600 | `host.exec` of the entry `mail.archive`, the archive of the maildirs |
 | every other tool, check and entry | 120 | `default_seconds` |
 

@@ -17,6 +17,10 @@ pub(crate) fn dump_of(run: &str, index: usize) -> String {
     format!("{PREFIX}{run}-{index}.sql")
 }
 
+pub(crate) fn postgres_dump_of(run: &str, index: usize) -> String {
+    format!("{PREFIX}{run}-pg{index}.dump")
+}
+
 pub(crate) fn download_of(domain: &str, at: DateTime<Utc>) -> String {
     format!("{domain}-{}{ARCHIVE_SUFFIX}", at.format("%Y%m%dT%H%M%SZ"))
 }
@@ -72,6 +76,7 @@ mod tests {
     fn archives_and_dumps_are_keyed_by_the_row_under_the_drop_in_prefix() {
         assert_eq!(archive_of("01J9"), "keel-panel-01J9.tar.zst");
         assert_eq!(dump_of("01J9", 2), "keel-panel-01J9-2.sql");
+        assert_eq!(postgres_dump_of("01J9", 2), "keel-panel-01J9-pg2.dump");
         assert_eq!(
             download_of("a.org", at("2026-09-26T03:30:05Z")),
             "a.org-20260926T033005Z.tar.zst"

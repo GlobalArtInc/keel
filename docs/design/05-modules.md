@@ -1539,7 +1539,7 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 | `hosting-db` | `hosting_database` | databases, users and grants per account on the local MariaDB and on the database servers, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the database servers of `hosting_database_server`, the local one reached through the agent and the remote ones through `DbClient`, which makes it require `dbclient` and `notify`; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps`; the problem `hosting.database.server.down`; taking over databases already on a server and releasing them; the hourly job `hosting_database.sizes`, which makes it require `cron` |
 | `hosting-mail` | `hosting_mail` | mail domains and mailboxes of one system user `vmail`, rendered into the postfix maps and the dovecot passwd-file; MX and SPF through `DnsProvider::add_records`; the backup source `hosting_mail.maildirs` |
 | `hosting-ftp` | `hosting_ftp` | FTP accounts per site, chrooted under the site's document root through vsftpd and PAM, the login as typed under bare names and `hp_<name>` on a strict host; the limit `hosting.ftp.max` |
-| `hosting-backup` | `hosting_backup` | per-site archives of the document root, the databases of the site's user and the mailboxes of the site's mail domain, with a schedule per site and retention |
+| `hosting-backup` | `hosting_backup` | per-site archives of the document root, the databases of the site's user on the local MariaDB and on the PostgreSQL cluster the panel installed, and the mailboxes of the site's mail domain, with a schedule per site and retention |
 | `hosting-services` | `hosting_service` | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down`; the home cards "Server software" (`hosting.service.software`: kernel and package versions through `host.pkg.get`, kept for an hour, the last answer kept while the agent is silent) and "Server resources" (the chart over `host.cpu.busy`, `host.memory.used`, `host.disk.used`), both admin only |
 | `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
 
@@ -1836,9 +1836,17 @@ place of the hooks; when the pauses of a login are spent the server turns `error
 there. When the database of the panel
 refuses that mark, the repeats log it and go on, and a server whose repeats end in any way, a panic
 included, is free for the next lock. A lock refuses new sessions,
-while those already open stay. Dumps, imports and the
-backups of sites cover the local server only; a backup names the databases of other servers it
-left out and why in its task. The `detail` of a client error is kept in a column apart and shown
+while those already open stay. The backups of sites
+cover the databases of this host: the local MariaDB and the PostgreSQL cluster the panel installed,
+which `local_postgres` of the `api` names. A backup names the databases of other servers it left out
+and why in its task, and so it does with a database of that cluster that does not belong to
+`<name>_owner`, taken over from another role. A server that does not answer fails the backup, whose
+row turns `error`; the older archives of the site are removed only after a backup that succeeded. The
+databases of that cluster are kept apart from those of MariaDB in the row (`postgres`), in
+`manifest.json` and in the archive (`postgresql/`), which a version without them skips. A restore puts
+a PostgreSQL database back as a whole, what was made in it after the backup included, and gives its
+logins the rights they have in the panel at that moment. The backup source `hosting_database.dumps`
+covers the local MariaDB only. The `detail` of a client error is kept in a column apart and shown
 to administrators only; no password reaches an answer, an error, a task, the audit or a log line.
 
 `hosting.user.provision` is a reseller-level form under `keel.account.manage` that also requires
