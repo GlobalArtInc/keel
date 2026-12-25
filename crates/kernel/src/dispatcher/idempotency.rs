@@ -7,6 +7,9 @@ use schemars::{Schema, json_schema};
 use sea_orm::{ConnectionTrait, DbBackend, Statement, Value as DbValue};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+use crate::secret::{Key, Subkey, encode_hex};
 
 pub const HOURS_SETTING: &str = "keel.idempotency.hours";
 pub const DEFAULT_HOURS: u32 = 24;
@@ -16,9 +19,12 @@ pub const MALFORMED_KEY: &str = "keel.error.idempotency_key";
 pub const REQUIRED_KEY: &str = "keel.error.idempotency_required";
 pub const MISMATCH_KEY: &str = "keel.error.idempotency_mismatch";
 pub const RACE_KEY: &str = "keel.error.idempotency_race";
+pub const UNKEYED_KEY: &str = "keel.error.secret_seal";
 
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 const LOCK_PREFIX: &str = "keel_idempotency";
+const FINGERPRINT_PURPOSE: &str = "keel idempotency fingerprint v1";
+const FINGERPRINT_VERSION: &str = "v1:";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
@@ -27,11 +33,19 @@ pub struct Record {
     pub response: Value,
 }
 
-#[derive(Clone, Debug, PartialEq)]
 pub struct Keyed {
     pub key: String,
-    pub hash: String,
+    pub fingerprint: Fingerprint,
     pub ttl: Duration,
+}
+
+pub struct Fingerprints {
+    key: Subkey,
+}
+
+pub struct Fingerprint {
+    keyed: String,
+    unkeyed: String,
 }
 
 pub enum Recorded {
@@ -67,11 +81,48 @@ pub fn ttl(setting: Option<Value>) -> Duration {
     Duration::hours(i64::from(hours.clamp(1, MAX_HOURS)))
 }
 
-pub fn hash(level: Level, params: &Value) -> String {
-    let shaped = serde_json::json!({ "level": level, "params": canonical(params) });
-    let canonical = serde_json::to_string(&shaped).unwrap_or_default();
-    let digest = Sha256::digest(canonical.as_bytes());
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+impl Fingerprints {
+    pub fn new(key: &Key) -> Self {
+        Self {
+            key: key.derive(FINGERPRINT_PURPOSE),
+        }
+    }
+
+    pub fn of(&self, level: Level, params: &Value) -> Fingerprint {
+        let shaped = serde_json::json!({ "level": level, "params": canonical(params) }).to_string();
+        Fingerprint {
+            keyed: format!(
+                "{FINGERPRINT_VERSION}{}",
+                encode_hex(&self.key.mac(shaped.as_bytes()))
+            ),
+            unkeyed: encode_hex(&Sha256::digest(shaped.as_bytes())),
+        }
+    }
+}
+
+impl Fingerprint {
+    pub fn recorded(&self) -> &str {
+        &self.keyed
+    }
+
+    pub fn matches(&self, recorded: &str) -> bool {
+        let own = if recorded.starts_with(FINGERPRINT_VERSION) {
+            &self.keyed
+        } else {
+            &self.unkeyed
+        };
+        own.as_bytes().ct_eq(recorded.as_bytes()).into()
+    }
+}
+
+pub fn fingerprint(
+    fingerprints: Option<&Fingerprints>,
+    level: Level,
+    params: &Value,
+) -> Result<Fingerprint, KeelError> {
+    fingerprints
+        .map(|fingerprints| fingerprints.of(level, params))
+        .ok_or_else(|| KeelError::internal(UNKEYED_KEY))
 }
 
 fn canonical(value: &Value) -> Value {
@@ -157,7 +208,7 @@ pub async fn record<C: ConnectionTrait>(
                 DbValue::from(principal.to_string()),
                 DbValue::from(keyed.key.as_str()),
                 DbValue::from(func),
-                DbValue::from(keyed.hash.as_str()),
+                DbValue::from(keyed.fingerprint.recorded()),
                 DbValue::from("200"),
                 DbValue::Json(Some(Box::new(response.clone()))),
                 DbValue::from(now),
@@ -203,31 +254,74 @@ mod tests {
 
     use super::*;
 
+    fn fingerprints(byte: u8) -> Fingerprints {
+        Fingerprints::new(&Key::from_slice(&[byte; 32]).unwrap())
+    }
+
     #[test]
-    fn the_request_hash_ignores_key_order_and_sees_every_value_and_the_level() {
+    fn the_fingerprint_ignores_key_order_and_sees_every_value_and_the_level() {
         let user = Level::User;
+        let fingerprints = fingerprints(1);
+        let hash = |level, params: Value| fingerprints.of(level, &params).keyed;
         let a = hash(
             user,
-            &json!({ "title": "x", "nested": { "b": 1, "a": [1, { "z": 0, "y": 1 }] } }),
+            json!({ "title": "x", "nested": { "b": 1, "a": [1, { "z": 0, "y": 1 }] } }),
         );
         let b = hash(
             user,
-            &json!({ "nested": { "a": [1, { "y": 1, "z": 0 }], "b": 1 }, "title": "x" }),
+            json!({ "nested": { "a": [1, { "y": 1, "z": 0 }], "b": 1 }, "title": "x" }),
         );
         assert_eq!(a, b);
-        assert_eq!(a.len(), 64);
         assert_ne!(
             a,
             hash(
                 user,
-                &json!({ "title": "y", "nested": { "b": 1, "a": [1, { "z": 0, "y": 1 }] } })
+                json!({ "title": "y", "nested": { "b": 1, "a": [1, { "z": 0, "y": 1 }] } })
             )
         );
-        assert_ne!(hash(user, &json!([1, 2])), hash(user, &json!([2, 1])));
+        assert_ne!(hash(user, json!([1, 2])), hash(user, json!([2, 1])));
         assert_ne!(
-            hash(Level::Reseller, &json!({ "title": "x" })),
-            hash(user, &json!({ "title": "x" }))
+            hash(Level::Reseller, json!({ "title": "x" })),
+            hash(user, json!({ "title": "x" }))
         );
+    }
+
+    #[test]
+    fn the_recorded_fingerprint_depends_on_the_key_and_is_not_the_plain_digest() {
+        let body = json!({ "password": "hunter2" });
+        let own = fingerprints(1).of(Level::User, &body);
+        let foreign = fingerprints(2).of(Level::User, &body);
+        let plain = encode_hex(&Sha256::digest(
+            br#"{"level":"user","params":{"password":"hunter2"}}"#,
+        ));
+        assert_eq!(own.keyed.len(), FINGERPRINT_VERSION.len() + 64);
+        assert!(own.keyed.starts_with(FINGERPRINT_VERSION));
+        assert!(!own.keyed.contains(&plain));
+        assert_ne!(own.keyed, foreign.keyed);
+        assert!(own.matches(&own.keyed));
+        assert!(!foreign.matches(&own.keyed));
+
+        assert!(own.matches(&plain), "a record of an earlier release");
+        let changed = fingerprints(1).of(Level::User, &json!({ "password": "hunter3" }));
+        for recorded in [own.keyed.as_str(), &plain] {
+            assert!(!changed.matches(recorded), "{recorded}");
+        }
+        for recorded in [
+            "",
+            FINGERPRINT_VERSION,
+            &format!("{FINGERPRINT_VERSION}{plain}"),
+        ] {
+            assert!(!own.matches(recorded), "{recorded}");
+        }
+    }
+
+    #[test]
+    fn without_a_key_nothing_is_fingerprinted() {
+        let Err(error) = fingerprint(None, Level::User, &json!({})) else {
+            panic!("a composition without a key must not record a fingerprint");
+        };
+        assert_eq!(error.code(), keel_types::ErrorCode::Internal);
+        assert_eq!(error.key(), UNKEYED_KEY);
     }
 
     #[test]

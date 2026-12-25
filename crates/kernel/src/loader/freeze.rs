@@ -36,6 +36,7 @@ use crate::backup;
 use crate::clock::Clock;
 use crate::components::{self, Switches};
 use crate::dispatcher::guards::RegisteredPermissions;
+use crate::dispatcher::idempotency::Fingerprints;
 use crate::dispatcher::strip::{Plan, describes_band_row, describes_row};
 use crate::dispatcher::{CallerHandle, LiveBus, MaskHandle, OutboxFeed};
 use crate::doctor;
@@ -1111,6 +1112,7 @@ impl Freezer {
         )));
         if let Some(key) = graph.key() {
             services.provide::<dyn SecretCipher>(Arc::new(DataKeyCipher::new(key.clone())));
+            services.provide(Arc::new(Fingerprints::new(key)));
         }
         let caller = Arc::new(CallerHandle::new());
         services.provide::<dyn Caller>(caller.clone());

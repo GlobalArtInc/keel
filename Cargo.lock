@@ -2625,6 +2625,7 @@ dependencies = [
  "chrono-tz",
  "ed25519-dalek",
  "futures",
+ "hmac 0.13.0",
  "hostname",
  "ipnet",
  "jsonschema",
@@ -2653,6 +2654,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ulid",
+ "zeroize",
  "zstd",
 ]
 

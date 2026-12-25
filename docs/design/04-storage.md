@@ -225,6 +225,11 @@ regenerated key, or a database restored next to the wrong data directory) fails 
 instead of silently starting an installation that cannot read its own secrets. A `secret.key`
 readable by group or others is refused the same way.
 
+The data key also yields the key of the request fingerprints in `keel_idempotency`: HMAC-SHA-256 of
+the fixed label `keel idempotency fingerprint v1` under the data key. The derived key lives only in
+memory, is wiped when the dispatcher goes and is never printed; the data key itself signs no
+fingerprint, and another use derives its own key under its own label.
+
 A module seals a value under the data key through the hidden service `SecretCipher` of
 `keel_sdk::system`, whose sealed form is the same JSON text as the wrapped key above, so a `TEXT`
 column holds it; the `auth` module keeps TOTP secrets that way, and sealing `Secret` columns by
@@ -368,11 +373,19 @@ the principal and the key, so concurrent repeats wait for the first and the hand
 ([02-functions.md](02-functions.md)). A repeat with the same body is answered from `response_json`,
 which holds the response masked like every stored copy, with the header `X-Keel-Idempotent-Replay`;
 a repeat with a different body or from the same principal at another level, detected through
-`request_hash`, the hash of the caller's level and the canonical parameters, is rejected with `409
-idempotency_mismatch`. `expires_at` is the time of the write plus the hours of the kernel's setting
-`keel.idempotency.hours` (1 to 720, 24 by default); the internal function `keel.idempotency.prune`
-deletes the expired records, run hourly by the job `cron.idempotency.prune` of the `cron` module,
-and an expired record is never replayed and is taken over by the next call with its key.
+`request_hash`, the fingerprint of the caller's level and the canonical parameters, is rejected with
+`409 idempotency_mismatch`. The column holds `v1:` and 64 hex characters, HMAC-SHA-256 under the key
+derived from the data key (see "Secrets"), so a copy of the database without `secret.key` is no
+oracle for a password among the parameters; a value without the mark is the plain SHA-256 of an
+earlier release, still compared as such until its record expires. When the data key changes, as
+after a restore on another host without `--with-secret-key`, a repeat of a call recorded before gets
+`409 idempotency_mismatch` until the record expires: the call is not run again, and the caller checks
+the outcome and sends a new key. An earlier release does not know the mark, so after a rollback a
+repeat of a marked call gets the same answer. `expires_at` is the time of the write plus the hours of the
+kernel's setting `keel.idempotency.hours` (1 to 720, 24 by default); the internal function
+`keel.idempotency.prune` deletes the expired records, run hourly by the job
+`cron.idempotency.prune` of the `cron` module, and an expired record is never replayed and is taken
+over by the next call with its key.
 
 ## Testing against Postgres
 

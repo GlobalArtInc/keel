@@ -80,6 +80,7 @@ struct Inner {
     runner: Option<Arc<dyn TaskRunner>>,
     outbox: Option<Arc<OutboxFeed>>,
     settings: Option<Arc<dyn SettingsSource>>,
+    fingerprints: Option<Arc<idempotency::Fingerprints>>,
     clock: Arc<dyn Clock>,
     hook_timeout: Duration,
 }
@@ -380,6 +381,7 @@ impl Dispatcher {
         let runner = registry.services().get::<dyn TaskRunner>();
         let outbox = registry.services().get::<OutboxFeed>();
         let settings = registry.services().get::<dyn SettingsSource>();
+        let fingerprints = registry.services().get::<idempotency::Fingerprints>();
         let clock = registry
             .services()
             .get::<dyn Clock>()
@@ -393,6 +395,7 @@ impl Dispatcher {
                 runner,
                 outbox,
                 settings,
+                fingerprints,
                 clock,
                 hook_timeout: HOOK_TIMEOUT,
             }),
@@ -624,15 +627,19 @@ impl Inner {
             match key {
                 Some(key) => {
                     idempotency::admit(key)?;
-                    let hash = idempotency::hash(principal.level, &params);
+                    let fingerprint = idempotency::fingerprint(
+                        self.fingerprints.as_deref(),
+                        principal.level,
+                        &params,
+                    )?;
                     if let Some(record) =
                         idempotency::lookup(&self.db, principal.id, key, self.clock.now()).await?
                     {
-                        return replay(record, def.name(), &hash);
+                        return replay(record, def.name(), &fingerprint);
                     }
                     idempotency = Some(idempotency::Keyed {
                         key: key.to_owned(),
-                        hash,
+                        fingerprint,
                         ttl: self.idempotency_ttl().await?,
                     });
                 }
@@ -715,7 +722,7 @@ impl Inner {
                         .await?
                     {
                         transaction.rollback().await?;
-                        return replay(record, def.name(), &keyed.hash);
+                        return replay(record, def.name(), &keyed.fingerprint);
                     }
                     let handle = CallBuilder::new(principal.clone(), request_id)
                         .services(self.registry.services().clone())
@@ -1249,8 +1256,12 @@ fn take(after: &Shared) -> Vec<AfterCommitHook> {
     std::mem::take(&mut *after.after.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-fn replay(record: idempotency::Record, func: &str, hash: &str) -> Result<Executed, KeelError> {
-    if record.func == func && record.request_hash == hash {
+fn replay(
+    record: idempotency::Record,
+    func: &str,
+    fingerprint: &idempotency::Fingerprint,
+) -> Result<Executed, KeelError> {
+    if record.func == func && fingerprint.matches(&record.request_hash) {
         Ok(Executed {
             data: record.response,
             replay: true,
@@ -1392,17 +1403,21 @@ mod tests {
 
     #[test]
     fn a_replay_needs_the_same_function_and_the_same_body() {
+        let key = crate::secret::Key::from_slice(&[1; 32]).unwrap();
+        let fingerprints = idempotency::Fingerprints::new(&key);
+        let body = fingerprints.of(Level::User, &json!({ "title": "x" }));
+        let other = fingerprints.of(Level::User, &json!({ "title": "y" }));
         let record = || idempotency::Record {
             func: "t.item.edit".into(),
-            request_hash: "abc".into(),
+            request_hash: body.recorded().to_owned(),
             response: json!({ "id": 1 }),
         };
-        let executed = replay(record(), "t.item.edit", "abc").unwrap();
+        let executed = replay(record(), "t.item.edit", &body).unwrap();
         assert!(executed.replay);
         assert_eq!(executed.data, json!({ "id": 1 }));
-        for (func, hash) in [("t.item.edit", "xyz"), ("t.item.delete", "abc")] {
-            let Err(error) = replay(record(), func, hash) else {
-                panic!("{func} with body {hash} must not replay");
+        for (func, fingerprint) in [("t.item.edit", &other), ("t.item.delete", &body)] {
+            let Err(error) = replay(record(), func, fingerprint) else {
+                panic!("{func} must not replay");
             };
             assert_eq!(error.code(), ErrorCode::IdempotencyMismatch);
         }

@@ -696,6 +696,53 @@ async fn the_same_key_with_another_body_answers_mismatch() {
 }
 
 #[tokio::test]
+async fn a_record_of_an_earlier_release_replays_and_a_new_one_carries_the_keyed_fingerprint() {
+    let harness = boot().await;
+    let http = harness.http().await;
+    let body = json!({ "label": "elder", "amount": 5 });
+    let first = post(&http, Who::A1, ADD, Some("elder-1"), &body).await;
+    let answered = ok(&first);
+    let recorded = "SELECT request_hash FROM keel_idempotency WHERE key = 'elder-1'";
+    let keyed = count(&harness, recorded).await;
+    assert_eq!(keyed.len(), 1);
+    assert!(keyed[0].starts_with("v1:"), "{}", keyed[0]);
+
+    harness
+        .db()
+        .execute_unprepared(
+            r#"UPDATE keel_idempotency SET request_hash =
+               encode(sha256('{"level":"user","params":{"amount":5,"label":"elder"}}'), 'hex')
+               WHERE key = 'elder-1'"#,
+        )
+        .await
+        .expect("the record takes the fingerprint of an earlier release");
+    let plain = count(&harness, recorded).await;
+    assert_eq!(plain[0].len(), 64);
+    assert!(!keyed[0].contains(&plain[0]));
+
+    let repeat = post(&http, Who::A1, ADD, Some("elder-1"), &body).await;
+    assert_eq!(ok(&repeat), answered);
+    assert_eq!(repeat.header(IDEMPOTENT_REPLAY.as_str()), Some("true"));
+    let changed = post(
+        &http,
+        Who::A1,
+        ADD,
+        Some("elder-1"),
+        &json!({ "label": "elder", "amount": 6 }),
+    )
+    .await;
+    refused(
+        &changed,
+        409,
+        ErrorCode::IdempotencyMismatch,
+        "keel.error.idempotency_mismatch",
+    );
+    assert_eq!(entered("elder"), 1);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_required_key_missing_answers_validation() {
     let harness = boot().await;
     let http = harness.http().await;
