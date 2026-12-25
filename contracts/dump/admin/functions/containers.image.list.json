@@ -1,0 +1,168 @@
+{
+  "keel": 1,
+  "name": "containers.image.list",
+  "module": "containers",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.image.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ContainersImageRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersImageRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ContainersImageRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "containers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updateTag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "repository",
+          "serverId",
+          "state",
+          "size"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "containers.image.list.title",
+    "search": [
+      "repository",
+      "tag"
+    ],
+    "columns": [
+      {
+        "key": "repository",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "serverId",
+        "type": "text",
+        "filter": {
+          "remote": "containers.server.options"
+        }
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "kept": "info",
+          "ready": "info",
+          "unused": "neutral",
+          "used": "success"
+        },
+        "filter": {
+          "options": [
+            "used",
+            "unused",
+            "ready",
+            "kept"
+          ]
+        },
+        "beside": true
+      },
+      {
+        "key": "containers",
+        "type": "text"
+      },
+      {
+        "key": "size",
+        "type": "bytes",
+        "sortable": true,
+        "total": "sum"
+      },
+      {
+        "key": "updateTag",
+        "type": "tag",
+        "sortable": true
+      }
+    ],
+    "empty": {
+      "title": "containers.image.empty"
+    },
+    "invalidate_on": [
+      "containers.image.*"
+    ]
+  }
+}

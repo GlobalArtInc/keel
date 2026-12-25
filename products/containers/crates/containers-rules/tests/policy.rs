@@ -174,6 +174,30 @@ fn a_folder_of_a_stack_is_not_given_out_by_name() {
 }
 
 #[test]
+fn a_folder_is_not_given_out_inside_another() {
+    for (outer, inner) in [
+        ("/opt/app/x", "/opt/app/x/data"),
+        ("/opt/app/x", "/opt/app/x/a/b"),
+        ("/opt/app/x", "/opt/app/x"),
+    ] {
+        for (first, second) in [(outer, inner), (inner, outer)] {
+            let folders = json!({ "folders": { "a": first, "b": second } });
+            let error = Policy::parse(&folders).unwrap_err();
+            assert!(
+                matches!(error, PolicyError::NestedFolders { .. }),
+                "{error}"
+            );
+            let error = error.to_string();
+            for told in ["folders.a", "folders.b", outer, inner] {
+                assert!(error.contains(told), "{error}");
+            }
+        }
+    }
+    let beside = json!({ "folders": { "a": "/opt/app/x", "b": "/opt/app/x-data" } });
+    assert!(Policy::parse(&beside).is_ok());
+}
+
+#[test]
 fn only_private_addresses_carry_what_the_panel_forwards() {
     let public = [
         "0.0.0.0",
@@ -345,6 +369,13 @@ fn only_the_five_capabilities_are_allowed() {
     );
     refused("engine", &[json!("containerd"), json!(true)]);
     refused("shared_ids", &[json!("yes"), json!(true), json!(null)]);
+}
+
+#[test]
+fn root_may_trust_the_default_networks_of_the_engines() {
+    let policy = policy(json!({ "trusted_networks": ["bridge", "podman"] }));
+    let trusted = policy.trusted_networks().iter().map(|name| name.as_str());
+    assert_eq!(trusted.collect::<Vec<_>>(), ["bridge", "podman"]);
 }
 
 fn json_value() -> impl Strategy<Value = Value> {

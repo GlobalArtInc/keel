@@ -289,7 +289,14 @@ const SHARED: &[Row] = &[
     row(
         "HostConfig",
         Rule::Is(
-            &["/docker", "docker", "machine.slice", "system.slice", SLICE],
+            &[
+                "",
+                "/docker",
+                "docker",
+                "machine.slice",
+                "system.slice",
+                SLICE,
+            ],
             "containers.violation.cgroup_parent",
         ),
         Kept::Set,

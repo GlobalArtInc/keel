@@ -154,7 +154,7 @@ fn everything_wrong_is_said_at_once() {
 
 #[test]
 fn a_network_of_the_server_cannot_be_named() {
-    for name in ["host", "none", "default"] {
+    for name in ["bridge", "default", "host", "none", "podman"] {
         refused(
             "networks",
             json!([{ "name": name }]),

@@ -15,8 +15,11 @@ keel-client = { path = "crates/client" }
 keel-containers = { path = "products/containers" }
 keel-containers-agent = { path = "products/containers/crates/containers-agent" }
 keel-containers-compose = { path = "products/containers/crates/containers-compose" }
+keel-containers-core = { path = "products/containers/crates/containers-core" }
 keel-containers-engine = { path = "products/containers/crates/containers-engine" }
 keel-containers-rules = { path = "products/containers/crates/containers-rules" }
+keel-containers-servers = { path = "products/containers/crates/containers-servers" }
+keel-containers-stacks = { path = "products/containers/crates/containers-stacks" }
 keel-dbclient = { path = "crates/dbclient" }
 keel-demo = { path = "products/demo" }
 keel-dns = { path = "products/dns" }
@@ -135,10 +138,19 @@ opt-level = "s"
 [profile.release.package.keel-containers-compose]
 opt-level = "s"
 
+[profile.release.package.keel-containers-core]
+opt-level = "s"
+
 [profile.release.package.keel-containers-engine]
 opt-level = "s"
 
 [profile.release.package.keel-containers-rules]
+opt-level = "s"
+
+[profile.release.package.keel-containers-servers]
+opt-level = "s"
+
+[profile.release.package.keel-containers-stacks]
 opt-level = "s"
 
 [profile.release.package.keel-dbclient]
