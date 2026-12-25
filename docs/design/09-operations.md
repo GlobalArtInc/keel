@@ -398,7 +398,7 @@ generated one; pinning the certificate of a neighbour in its link is left to a l
 `keel-client` already offers `Trust::Pinned` for it. A link's webhook subscription and the hook
 address pairing accepts obey the setting `webhook.private_targets`, so two installations on one
 private network turn it on for the side that delivers. `hack/peers-e2e.sh target/debug/keel`, a
-step of the job `check` after the browser suite, proves the "Done when" of M6 on two binaries,
+step of the job `browser` after the browser suite, proves the "Done when" of M6 on two binaries,
 `dns` alone and `panel` alone, each on a database, a `data_dir`, a port and a host agent of its own,
 paired by code over the CLI; they reach each other through two relays on plain HTTP, one in each
 direction, since neither trusts the other's self-signed certificate, the public address of the

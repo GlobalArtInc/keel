@@ -1,0 +1,40 @@
+name: Set up the frontend toolchain
+description: Install node and pnpm, restore the pnpm store and authenticate to the Astrum npm registry
+
+inputs:
+  username:
+    description: The Astrum user that reads the npm registry
+    required: true
+  password:
+    description: The password of that user
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install node
+      uses: actions/setup-node@v4
+      with:
+        node-version: 24
+
+    - name: Enable pnpm through corepack
+      shell: bash -e {0}
+      working-directory: frontend
+      env:
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      run: |
+        corepack enable
+        pnpm --version
+
+    - name: Cache the pnpm store
+      uses: actions/cache@v4
+      with:
+        path: ~/.local/share/pnpm/store
+        key: pnpm-store-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+        restore-keys: pnpm-store-${{ runner.os }}-
+
+    - name: Authenticate to the Astrum npm registry
+      uses: ./.github/actions/astrum-npm-auth
+      with:
+        username: ${{ inputs.username }}
+        password: ${{ inputs.password }}
