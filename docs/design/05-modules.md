@@ -317,7 +317,11 @@ r.contribute(
 - The guard of a component is described in [02-functions.md](02-functions.md): people and their
   tokens no longer see or call its functions, while its data, its cron jobs, its tasks and the calls
   of other modules go on. A module asks `call.require::<dyn Components>()?.shown(key)` to leave
-  something out of its own answer.
+  something out of its own answer. `owner_of(service)` answers the component that declares a
+  service under exactly that name, with its title key and whether its services are meant to be
+  stopped: off in the mode `stopped`, by itself or through a need. A hidden component stops
+  nothing. It also answers what has to be turned on for the component to run: itself and every
+  component it needs, at any depth, that is not on, hidden ones included, the needed first.
 - `switch(keeps, services)` names the services that stop when the component is turned off and the
   sentence of the dialog that says what is kept. A component without it only hides its sections.
   `services` is a `ComponentServices`: `names` lists the declared services in the order they stop
@@ -1927,6 +1931,15 @@ caught by the create hook, which, after it marked the row `active`, reads the ac
 it is `active`, moves the row to `suspended` and locks the account on the host, as a suspension
 does, so that a resume finds it. Of an account of unknown origin nothing proves that its files are
 the customer's, so the panel adopts none.
+
+The list of services names in its column "Component" the part a service belongs to, as
+`Components::owner_of` answers it. While that part is off with its services stopped, the row offers
+"Turn on the component", which calls `keel.component.on` for the part and for what it needs that
+is not on, after a confirmation that names them, in place of start, stop, restart and
+reload, and once the service rests the column reads "FTP server is turned off" and leads to the page
+of components. `hosting.service.start`, `.restart` and `.reload` of such a service answer
+`hosting.service.error.component_off` with the name of the part; `.stop` goes through. A hidden part
+changes nothing here but the column, which still names it.
 
 The tiles "New user", "New site" and "New database" and the counters "Sites" and "Databases" come from `hosting`, `hosting_site` and `hosting_database`: a counter names its own series for an account and the installation total for an administrator, and none for a reseller.
 
