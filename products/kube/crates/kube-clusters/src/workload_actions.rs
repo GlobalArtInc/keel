@@ -109,6 +109,16 @@ impl Act {
         }
     }
 
+    fn told(&self) -> Map<String, Value> {
+        let (key, value) = match self {
+            Self::Restart => return Map::new(),
+            Self::Scale(replicas) => ("to", json!(replicas)),
+            Self::DeletePod { pod, .. } => (POD, json!(pod.as_str())),
+            Self::Rollback(number) => ("to", json!(number)),
+        };
+        Map::from_iter([(key.to_owned(), value)])
+    }
+
     fn rewrites_the_source(&self) -> bool {
         matches!(self, Self::Scale(_) | Self::Rollback(_))
     }
@@ -315,10 +325,6 @@ async fn perform<P>(
     managed: bool,
     act: Act,
 ) -> Result<Done> {
-    let principal = call.principal();
-    if !principal.scope.admits_write() {
-        return Err(KeelError::forbidden(READ_ONLY).param("function", act.function()));
-    }
     let desk = Desk {
         place: Place::read(call.db(), id).await?,
         db: call.db().clone(),
@@ -327,7 +333,7 @@ async fn perform<P>(
         caller: call.require::<dyn Caller>()?,
         texts: call.require::<dyn Texts>()?,
         sink: call.require::<dyn AuditSink>().ok(),
-        principal: principal.clone(),
+        principal: call.principal().clone(),
         visitor: call.client().cloned(),
         request_id: call.request_id().to_owned(),
         lanes,
@@ -359,7 +365,13 @@ struct Desk {
 impl Desk {
     async fn run(self, id: Id) -> Result<Done> {
         let started = Instant::now();
-        let mut told = Map::new();
+        let mut told = self.act.told();
+        if !self.principal.scope.admits_write() {
+            let refused =
+                KeelError::forbidden(READ_ONLY).param("function", self.act.function());
+            self.tell(told, Some(&refused), started);
+            return Err(refused);
+        }
         let Some(_lane) = Lane::take(&self.lanes, &self.place.row.id) else {
             let busy = KeelError::conflict(ERROR_BUSY);
             self.tell(told, Some(&busy), started);
@@ -456,13 +468,11 @@ impl Desk {
         let place = &self.place;
         match &self.act {
             Act::Restart => Ok(()),
-            Act::Scale(replicas) => {
+            Act::Scale(_) => {
                 told.insert("from".to_owned(), json!(live.wanted));
-                told.insert("to".to_owned(), json!(replicas));
                 Ok(())
             }
             Act::DeletePod { pod, uid } => {
-                told.insert(POD.to_owned(), json!(pod.as_str()));
                 let pods = within(
                     until,
                     client.pods(place.kind, &place.namespace, &place.name),
@@ -482,7 +492,6 @@ impl Desk {
                 }
             }
             Act::Rollback(number) => {
-                told.insert("to".to_owned(), json!(number));
                 let versions = within(
                     until,
                     client.history(place.kind, &place.namespace, &place.name),
@@ -522,7 +531,12 @@ impl Desk {
         match (error.outcome(), error.cause()) {
             (Outcome::Lost, _) => KeelError::conflict(ERROR_LOST),
             (Outcome::NotSent, _) => self.unread(error),
-            (Outcome::Refused, Error::NotFound { .. }) => KeelError::not_found(ERROR_GONE),
+            (Outcome::Refused, Error::NotFound { .. }) => {
+                KeelError::not_found(match self.act.offer() {
+                    Offer::DeletePod => ERROR_POD,
+                    Offer::Restart | Offer::Scale | Offer::Rollback => ERROR_GONE,
+                })
+            }
             (Outcome::Refused, Error::Conflict { text } | Error::Invalid { text, .. }) => {
                 KeelError::conflict(ERROR_REFUSED).param("reason", clean(text))
             }

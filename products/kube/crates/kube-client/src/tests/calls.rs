@@ -112,10 +112,23 @@ async fn pods_are_found_by_the_selector_and_never_by_guessing() {
     let message = format!("secret \"db\" not found\n{TOKEN}");
     let state =
         json!({ "waiting": { "reason": "CreateContainerConfigError", "message": message } });
-    let found = json!([{
-        "metadata": { "name": "found" },
-        "status": { "containerStatuses": [{ "name": "checkout", "state": state }] },
-    }]);
+    let made = |name: &str, owner: &str| {
+        json!({
+            "metadata": { "name": name, "ownerReferences": [{ "uid": owner, "controller": true }] },
+            "status": { "containerStatuses": [{ "name": "checkout", "state": state }] },
+        })
+    };
+    let found = json!([
+        made("found", "r-1"),
+        made("run", "j-1"),
+        made("stranger", "r-9")
+    ]);
+    let set = |uid: &str, owner: &str| {
+        json!({ "metadata": { "name": uid, "uid": uid,
+                              "ownerReferences": [{ "uid": owner, "controller": true }] } })
+    };
+    let sets = json!({ "kind": "PartialObjectMetadataList",
+                       "items": [set("r-1", "u-1"), set("r-9", "u-9")] });
     let cluster = Cluster::start(move |seen| match path(seen) {
         "/apis/apps/v1/namespaces/shop/deployments/checkout" => Reply::Json(200, deployment()),
         "/apis/apps/v1/namespaces/shop/deployments/blank" => Reply::Json(
@@ -127,20 +140,18 @@ async fn pods_are_found_by_the_selector_and_never_by_guessing() {
             json!({ "metadata": { "name": "backup", "uid": "c-1" } }),
         ),
         "/apis/batch/v1/namespaces/shop/jobs" => list(&json!([
-            { "metadata": { "name": "backup-1", "ownerReferences": [{ "uid": "c-1", "controller": true }] } },
+            { "metadata": { "name": "backup-1", "uid": "j-1", "ownerReferences": [{ "uid": "c-1", "controller": true }] } },
             { "metadata": { "name": "other-1", "ownerReferences": [{ "uid": "c-2", "controller": true }] } },
         ])),
         "/api/v1/namespaces/shop/pods" => list(&found),
-        "/apis/apps/v1/namespaces/shop/replicasets" => Reply::Json(
-            200,
-            json!({ "kind": "PartialObjectMetadataList", "items": [] }),
-        ),
+        "/apis/apps/v1/namespaces/shop/replicasets" => Reply::Json(200, sets.clone()),
         _ => missing(),
     });
     let client = cluster.client();
     let pods = async |kind, workload| client.pods(kind, &shop(), &name(workload)).await;
     let checkout = pods(Kind::Deployment, "checkout").await.unwrap();
     assert_eq!(checkout.len(), 1);
+    assert_eq!(checkout[0].name, "found");
     match trouble(&checkout[0], chrono::Utc::now()) {
         Some(Trouble::ContainerConfig { container, text }) => {
             assert_eq!(container, "checkout");
@@ -198,7 +209,9 @@ async fn a_pod_tells_whether_it_is_of_the_newest_version() {
     };
     let pods = json!([
         pod("new", "r-2", "checkout-2", "7"),
-        pod("old", "r-1", "checkout-1", "6")
+        pod("old", "r-1", "checkout-1", "6"),
+        pod("new-0", "u-1", "checkout-2", "7"),
+        pod("old-0", "u-1", "checkout-1", "6")
     ]);
     let hidden = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let hide = hidden.clone();
@@ -225,7 +238,12 @@ async fn a_pod_tells_whether_it_is_of_the_newest_version() {
         assert_eq!(current(kind).await, [true, false], "{kind:?}");
     }
     hide.store(true, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(current(Kind::Deployment).await, [false, false]);
+    assert!(matches!(
+        client
+            .pods(Kind::Deployment, &shop(), &name("checkout"))
+            .await,
+        Err(Error::Forbidden { .. })
+    ));
 }
 
 #[tokio::test]
@@ -519,13 +537,19 @@ async fn the_applications_of_argo_cd_are_read_or_absent() {
             list(&json!([{ "metadata": { "name": "web", "namespace": "argocd" } }]))
         }
         "/apis/argoproj.io/v1alpha1/applications" => Reply::Json(403, json!({})),
+        "/apis/argoproj.io/v1alpha1/namespaces/down/applications" => Reply::Json(503, json!({})),
         _ => missing(),
     });
     let client = cluster.client();
     let argocd = Namespace::parse("argocd").unwrap();
     let found = client.applications(&Scope::Named([argocd].into())).await;
     assert_eq!(found.unwrap().unwrap()[0].name, "web");
-    assert_eq!(client.applications(&Scope::All).await, Ok(None));
+    assert!(matches!(
+        client.applications(&Scope::All).await,
+        Err(Error::Forbidden { .. })
+    ));
+    let down = Scope::Named([Namespace::parse("down").unwrap()].into());
+    assert!(client.applications(&down).await.is_err());
     let elsewhere = client.applications(&Scope::Named([shop()].into())).await;
     assert_eq!(elsewhere, Ok(None));
 }

@@ -202,7 +202,9 @@
       "log": {
         "broken": "The log ended: {reason}",
         "changed": "The access to the cluster changed, the log is closed",
-        "cut": "The line above is longer than 16 KiB and is cut"
+        "cut": "The line above is longer than 16 KiB and is cut",
+        "quiet": "The log has been quiet for a while and was closed. Open it again to go on",
+        "unchecked": "The access to the cluster could not be checked again, the log is closed"
       },
       "managed": "Change it even if Flux or Argo CD will put it back",
       "manager": {
