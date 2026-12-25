@@ -25,6 +25,7 @@ mod menu;
 mod names;
 mod open_neighbour;
 mod provision;
+mod publish;
 mod reach;
 mod remote;
 mod screens;

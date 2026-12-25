@@ -669,7 +669,7 @@ typed:
 | Module | Roots | Templates, checks and services |
 |--------|-------|--------------------------------|
 | `hosting-users` | homes under `www` | `host.user.create` and `modify`; the file manager through `host.home.*` and `transfer`; `HostingHomes`, which makes the document root of a new site through `host.home.mkdir`, `list` and `write` |
-| `hosting-web` | `vhosts`, `pools-8.2`, `pools-8.3`, `pools-8.4` | `panel/nginx-site.conf.j2` checked by `nginx.test`, `panel/php-fpm-pool.conf.j2` by `php<version>-fpm.test`, reloading `nginx` and `php<version>-fpm`; the pool's socket is named after the site id, since a unix socket path holds 107 bytes and php-fpm cuts a longer one; the server block carries `disable_symlinks if_not_owner from=<home>`, so a tenant never serves another tenant's files through a link, the document root and the directories above it included (see below), and a suspended site answers `403` inside `location /`, after the challenge location; the document root and its first page are made as the hosting user before the server block; the row keeps `php_applied`, so the pool of the previous version is removed only after the server block points at the new one |
+| `hosting-web` | `vhosts`, `pools-8.2`, `pools-8.3`, `pools-8.4` | `panel/nginx-site.conf.j2` checked by `nginx.test`, `panel/php-fpm-pool.conf.j2` by `php<version>-fpm.test`, reloading `nginx` and `php<version>-fpm`; the pool's socket is named after the site id, since a unix socket path holds 107 bytes and php-fpm cuts a longer one; the server block carries `disable_symlinks if_not_owner from=<home>`, so a tenant never serves another tenant's files through a link, the document root and the directories above it included (see below), and a suspended site answers `403` inside `location /`, after the challenge location; a site with a `target` forwards `location /` to an application of a near address, which the template checks itself (see below); the document root and its first page are made as the hosting user before the server block; the row keeps `php_applied`, so the pool of the previous version is removed only after the server block points at the new one |
 | `hosting-ssl` | `certs` (`keel-panel-<id>.crt` `0644` and `.key` `0600`, a fresh id per installation so the previous pair stays valid until `nginx -t` accepts the new block), `acme` (`keel-panel-<token>`, served by a regex location through `alias` and removed when the order ends) | the server block again with `listen 443 ssl` |
 | `hosting-db` | `dumps` | `mariadb.exec`; the `exec_allow` entries `mariadb` and `mariadb-dump` |
 | `hosting-mail` | `mail` (the maps `keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases`), `dovecot` (`keel-panel-passwd`, owned by `dovecot`, `0640`), `maildirs` (`keel-panel-<mailbox id>`, owned by `vmail`) | `panel/postfix-map.j2` checked by `postfix.check`, then the `exec_allow` entry `postmap` and a reload of `postfix` while a rebuild is pending; `panel/dovecot-passwd.j2` checked by `dovecot.check`; passwords as `{ARGON2ID}` hashes with `m=19456,t=2,p=1`, which the libsodium build of dovecot verifies; the backup of the maildirs through the `exec_allow` entry `mail.archive` with a `dest` |
@@ -762,6 +762,30 @@ accepted, by a retry or by an edit, or after the site was deleted. While the age
 all, nothing is known of the blocks: the log says that, and the open problems stand. A
 `panel/nginx-site.conf.j2` an operator placed under `/etc/keel/templates` wins over the new text and
 has to be brought up to date by hand.
+
+A site that forwards to an application ([05-modules.md](05-modules.md)) gets a `location /` with
+`proxy_pass` to `http://<address>:<port>`. The address is an IP address and never a name:
+`127.0.0.1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` or `fc00::/7`. The
+port is one from 1024 to 65535 except 1500, 1501, 1502, 2375, 2376, 3306 and 5432, where the panel,
+a container engine and the databases listen. Two sides hold the rule. `hosting-web` checks it when
+the address is written and again at every render, and sends the template `target: { address, port }`
+rather than a text. The template, which the agent has in its own binary, checks the address and the
+port once more before its first line and fails the render with `host.error.render_failed` on any
+other, so a panel that was taken over does not reach another address through this variable. It is no
+wall against such a panel: the lines of `custom` and `host.fs.write` into `vhosts` are not checked
+by the agent (see
+[Threat model and review notes](#threat-model-and-review-notes)). The panel's own
+port is known to neither side when an operator has chosen another than 1500; the panel speaks TLS
+alone there, so a forwarded request gets no answer from it.
+
+The application learns the client from `X-Real-IP` and `X-Forwarded-For`, which are replaced by the
+address of the connection and never appended to, from `X-Forwarded-Proto` and `X-Forwarded-Host`;
+`Forwarded` is removed, since the client could write a false address there. `Upgrade` is passed on
+only for `websocket`, decided by two variables of the server block: any other protocol, `h2c` above
+all, would open a tunnel in which nginx no longer replaces these headers. The answer may take 300
+seconds. The challenge location and the `403` of a suspended site work as for any other site, and a
+suspended one names no address at all. A template an operator placed under `/etc/keel/templates`
+before serves the folder of such a site until it is brought up to date.
 
 ## Configuration templates
 
@@ -896,8 +920,9 @@ customer, since zone creation proves nothing about ownership, so the mail-domain
 capture of names already on the installation by another customer but does not prove ownership of the
 registered domain, and a proof of control by a DNS lookup waits for a resolver; the agent renders a
 template with the variables the kernel sends, so a compromised kernel reaches the override lines
-unchecked, a variable schema in the agent belonging to the M7 review; and an offline lease cannot
-tell a clock set back before the first start.
+unchecked, a variable schema in the agent belonging to the M7 review (the address of a forwarding
+site is the one variable a template checks itself); and an offline lease cannot tell a clock set back
+before the first start.
 
 Self-update under root has its own risk: a compromise of the release signing key is a compromise
 of every installation. The measures are the offline key, `previous_keys` in the binary, and a

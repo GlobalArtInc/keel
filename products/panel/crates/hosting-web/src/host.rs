@@ -14,6 +14,7 @@ use keel_hosting_users::api::{HostingHomes, HostingUsers, NOT_A_DIRECTORY};
 
 use crate::api::{DocumentRoot, SiteCertificates, SiteTls, Sites, ZoneFailure};
 use crate::problems::Outdated;
+use crate::target::Target;
 use crate::{PRODUCT, functions, names, overrides, page, site};
 
 pub(crate) const SERVER_TEMPLATE: &str = "panel/nginx-site.conf.j2";
@@ -380,6 +381,12 @@ impl Effects {
         let applied = names::php(row.php_applied.as_deref())?;
         let file = file_of(&domain);
         let socket = php.as_deref().map(|version| socket_of(&row.id, version));
+        let target = row
+            .target
+            .as_deref()
+            .filter(|_| !row.suspended)
+            .map(Target::parse)
+            .transpose()?;
         let tls = self.tls(db, &row.id).await?;
         if let (Some(version), Some(socket)) = (php.as_deref(), socket.as_deref()) {
             host.template(POOL_TEMPLATE)
@@ -407,6 +414,7 @@ impl Effects {
                 "root": root,
                 "socket": socket,
                 "suspended": row.suspended,
+                "target": target.map(Target::vars),
                 "acme": tls.as_ref().map(|tls| tls.challenges.as_str()),
                 "tls": tls.as_ref().and_then(|tls| tls.pair.as_ref()).map(|pair| json!({
                     "certificate": pair.certificate,

@@ -2823,6 +2823,7 @@
           "root": "Document root",
           "state": "State",
           "suspended": "Suspended",
+          "target": "Address of the application",
           "zoneError": "DNS zone error"
         },
         "component": {
@@ -2883,9 +2884,13 @@
           "name": "{name} is not a host name",
           "page": "The first page of the site could not be rendered",
           "php": "{php} is not a PHP version",
+          "publisher": "The account has no hosting user or has several of them; name the one the site belongs to",
           "root": "{root} cannot be the document root: it has to be a directory inside the home directory, and no name in it may start with a dot",
           "root_deep": "The document root is {levels} directories deep; at most {max} are allowed",
           "site_id": "The site id {site} is not an id",
+          "target": "{target} cannot be the address of an application: it has to be http://<address>:<port> with 127.0.0.1 or an address of a private network and a port from 1024 on that no service of the server uses",
+          "target_fixed": "The application sets this address and it is not changed here; if the application has moved, open the site again",
+          "target_php": "A site that passes requests to an application runs no PHP",
           "tls_path": "The certificate path {path} is not a plain absolute path",
           "unprepared": "The document root of the site could not be made; save the site again to retry",
           "user": "No such hosting user",
@@ -2924,6 +2929,7 @@
           "error": "Error",
           "pending": "Pending"
         },
+        "target": "Address of the application",
         "user": "Hosting user",
         "widget": {
           "title": "Sites"

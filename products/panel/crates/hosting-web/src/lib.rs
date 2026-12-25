@@ -10,10 +10,12 @@ mod names;
 mod overrides;
 mod page;
 mod problems;
+mod publish;
 mod service;
 mod site;
 mod stats;
 mod svc;
+mod target;
 mod widget;
 
 use keel::prelude::*;
@@ -59,6 +61,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::create(Arc::clone(&turn)))
         .function(functions::edit(Arc::clone(&turn)))
         .function(functions::delete(Arc::clone(&turn)))
+        .function(publish::publish(Arc::clone(&turn)))
+        .function(publish::retarget(Arc::clone(&turn)))
+        .function(publish::unpublish())
         .function(functions::open_zone())
         .function(functions::php())
         .function(config::get(Arc::clone(&turn)))

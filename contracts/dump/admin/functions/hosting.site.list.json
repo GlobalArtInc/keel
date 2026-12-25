@@ -88,6 +88,12 @@
               "null"
             ]
           },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "suspended": {
             "type": "boolean"
           },
@@ -174,6 +180,10 @@
       },
       {
         "key": "root",
+        "type": "text"
+      },
+      {
+        "key": "target",
         "type": "text"
       },
       {

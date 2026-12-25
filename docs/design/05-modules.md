@@ -1483,7 +1483,7 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 | Crate | Module | What it keeps |
 |-------|--------|---------------|
 | `hosting-users` | `hosting` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which, and `HostingHomes` makes a directory in a home for them (see below); `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` (see below); `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the row action "Sign in as the user" (`auth.su`, first in the row, shown by the row flag `canEnter`); the file manager's `hosting.file.*` |
-| `hosting-web` | `hosting_site` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the document root and the first page of a new site (see below); the limit `hosting.site.max`; the problem `hosting.site.outdated`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats` |
+| `hosting-web` | `hosting_site` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the document root and the first page of a new site (see below); the limit `hosting.site.max`; the problem `hosting.site.outdated`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; a site that forwards to an application, by the internal `hosting.site.publish`, `.retarget` and `.unpublish` (see below); the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats` |
 | `hosting-ssl` | `hosting_certificate` | one certificate per site, issued over ACME HTTP-01 or uploaded, renewed thirty days before expiry, the problem `hosting.certificate.expiring` fourteen days before |
 | `hosting-db` | `hosting_database` | databases, users and grants per account on the local MariaDB and on the database servers, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the database servers of `hosting_database_server`, the local one reached through the agent and the remote ones through `DbClient`, which makes it require `dbclient` and `notify`; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps`; the problem `hosting.database.server.down`; taking over databases already on a server and releasing them; the hourly job `hosting_database.sizes`, which makes it require `cron` |
 | `hosting-mail` | `hosting_mail` | mail domains and mailboxes of one system user `vmail`, rendered into the postfix maps and the dovecot passwd-file; MX and SPF through `DnsProvider::add_records`; the backup source `hosting_mail.maildirs` |
@@ -1514,6 +1514,29 @@ the site `active` even if its root is still missing.
 
 A site restored from a backup gets the files of the archive over the page: an `index.html` of the
 archive replaces it, and the page stays when the archive has none.
+
+**A site that forwards.** A row of `hosting_site` with `target`, `http://<address>:<port>`, passes the
+requests of its domain to an application instead of serving its root and running PHP; `origin`, such
+as `containers:<id>`, names the application and is never sent to a client. There is no column for the
+kind of a site: `target` is the kind, and such a row has no `php`. The site keeps its hosting user, its
+folder, its certificate, its overrides and its place in `hosting.site.max`. Three functions write the
+pair, all `internal`, so only a module reaches them, through the hidden `Caller`, and a person, a
+token, the control socket, a plugin and a peer get `keel.error.internal_only`; the level, the
+permission and the account of the principal passed are checked on top.
+
+| Function | What it does |
+|----------|--------------|
+| `hosting.site.publish` | makes the site for `account`, `domain`, `aliases`, `target` and `origin`, with `dnsZone` and `letsEncrypt` as in the wizard; `user` names the hosting user and may be left out where the account has exactly one. A repeat with the same `origin`, domain, aliases and address answers the site that is there, at the limit too; the domain with anything else is refused as taken |
+| `hosting.site.retarget` | moves the site `id` of `origin` to another address |
+| `hosting.site.unpublish` | deletes the site `id` of `origin` through `hosting.site.delete`, so its certificate, its FTP accounts and its backups go with it |
+
+The last two answer `not_found` for a site without `target` or of another `origin`, so an ordinary
+site never becomes a forwarding one. The edit form shows the address of such a site read-only, without
+the root and PHP, and the function refuses another address and a PHP version. A person may delete the
+site. Which addresses are admitted is a rule of [06-host.md](06-host.md), and it is checked again at
+every render, so an address that came into the table past the panel puts the site into `error` and
+leaves its server block as it was. A backup of the site holds its files and not its address, and a
+restore leaves the address the site has now: the port of an older one may serve another customer.
 
 **Database servers.** Every database and database user of `hosting-db` belongs to a row of
 `hosting_database_server` by `server_id`. The migration that brought the table inserts the row

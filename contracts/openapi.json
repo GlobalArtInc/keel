@@ -21475,6 +21475,12 @@
                             "null"
                           ]
                         },
+                        "target": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "suspended": {
                           "type": "boolean"
                         },
@@ -21640,6 +21646,14 @@
                   "id": {
                     "$ref": "#/components/schemas/Id"
                   },
+                  "target": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 64,
+                    "default": null
+                  },
                   "aliases": {
                     "type": "array",
                     "items": {
@@ -21655,10 +21669,14 @@
                     }
                   },
                   "root": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "minLength": 1,
                     "maxLength": 200,
                     "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$",
+                    "default": null,
                     "x-ui": {
                       "help": "hosting.site.hint.root"
                     }
@@ -21676,8 +21694,7 @@
                   }
                 },
                 "required": [
-                  "id",
-                  "root"
+                  "id"
                 ]
               }
             }
@@ -21720,6 +21737,12 @@
                           "type": "string"
                         },
                         "php": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "target": {
                           "type": [
                             "string",
                             "null"
@@ -21854,6 +21877,12 @@
                           "type": "string"
                         },
                         "php": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "target": {
                           "type": [
                             "string",
                             "null"
@@ -39480,6 +39509,12 @@
             "type": "string"
           },
           "php": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
             "type": [
               "string",
               "null"

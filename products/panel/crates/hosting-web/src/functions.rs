@@ -11,22 +11,25 @@ use keel_hosting_users::api::{HostingUser, HostingUsers};
 use crate::api::{Deferred, DnsProvider, SiteCertificates, SiteZone};
 use crate::host::{Effects, Files, Gone, Turn};
 use crate::names::{self, ALIASES_MAX, PHP_PATTERN, ROOT_MAX, ROOT_PATTERN};
+use crate::target::{self, TARGET_MAX};
 use crate::{lifecycle, site};
 
 const READ: &str = "hosting.site.read";
-const MANAGE: &str = "hosting.site.manage";
+pub(crate) const MANAGE: &str = "hosting.site.manage";
 const LIST: &str = "hosting.site.list";
 const GET: &str = "hosting.site.get";
 const CREATE: &str = "hosting.site.create";
 const EDIT: &str = "hosting.site.edit";
-const DELETE: &str = "hosting.site.delete";
+pub(crate) const DELETE: &str = "hosting.site.delete";
 const OPEN_ZONE: &str = "hosting.site.open_zone";
 const PHP: &str = "hosting.site.php";
 const EXISTS: &str = "hosting.site.error.exists";
-const USER: &str = "hosting.site.error.user";
+pub(crate) const USER: &str = "hosting.site.error.user";
 const USER_PENDING: &str = "hosting.site.error.user_pending";
 const SITE_ID: &str = "hosting.site.error.site_id";
 const FOREIGN_ZONE: &str = "hosting.site.error.foreign_zone";
+const TARGET_FIXED: &str = "hosting.site.error.target_fixed";
+const TARGET_PHP: &str = "hosting.site.error.target_php";
 const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
 const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const VERSIONS: [&str; 3] = ["8.2", "8.3", "8.4"];
@@ -70,10 +73,14 @@ struct SiteCreate {
 struct SiteEdit {
     id: Id,
     #[serde(default)]
+    #[schemars(length(max = TARGET_MAX))]
+    target: Option<String>,
+    #[serde(default)]
     #[schemars(length(max = ALIASES_MAX), extend("x-keel" = json!({ "check": "domain" }), "x-ui" = json!({ "control": "tags" })))]
     aliases: Vec<String>,
+    #[serde(default)]
     #[schemars(length(min = 1, max = ROOT_MAX), pattern(ROOT_PATTERN), extend("x-ui" = json!({ "help": "hosting.site.hint.root" })))]
-    root: String,
+    root: Option<String>,
     #[serde(default)]
     #[schemars(pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP })))]
     php: Option<String>,
@@ -90,7 +97,7 @@ struct Batch {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Deleted {
+pub(crate) struct Deleted {
     deleted: u64,
 }
 
@@ -127,6 +134,7 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("suspended", ColumnType::Boolean))
             .column(Column::new("php", ColumnType::Text))
             .column(Column::new("root", ColumnType::Text))
+            .column(Column::new("target", ColumnType::Text))
             .column(Column::new("error", ColumnType::Text).message())
             .column(Column::new("zoneError", ColumnType::Text).message())
             .column(
@@ -217,64 +225,104 @@ pub(crate) fn create(turn: Turn) -> FunctionDef {
             let turn = Arc::clone(&turn);
             async move {
                 let params = call.params();
-                let tx = call.tx()?;
                 let owner = owner_of(&call, &params.user).await?;
                 let account = call.resolve_account(Some(owner.account)).await?;
                 let domain = names::host_name(&params.domain, "domain")?;
                 let aliases = names::aliases(&domain, &params.aliases)?;
                 let root = names::chosen_root(params.root.as_deref().unwrap_or(&domain), None)?;
                 let php = names::php(params.php.as_deref())?;
-                refuse_taken(tx, None, &domain, &aliases).await?;
-                refuse_foreign(&call, account, Some(&domain), &aliases).await?;
-                let accounts = call.require::<dyn AccountSource>()?;
-                let suspended = lifecycle::off(tx, accounts.as_ref(), tx, account).await?;
-                let now = call.require::<dyn Clock>()?.now();
-                let id = Id::generate();
-                let row = site::ActiveModel {
-                    id: Set(id.to_string()),
-                    account_id: Set(account.to_string()),
-                    user_id: Set(owner.id.to_string()),
-                    domain: Set(domain.clone()),
-                    aliases: Set(site::Aliases(aliases)),
-                    root: Set(root),
-                    php: Set(php),
-                    php_applied: Set(None),
-                    suspended: Set(suspended),
-                    server_config: Set(String::new()),
-                    pool_config: Set(String::new()),
-                    state: Set(site::STATE_PENDING.to_owned()),
-                    error: Set(None),
-                    zone_error: Set(None),
-                    created_at: Set(now),
-                    updated_at: Set(now),
-                }
-                .insert(tx)
-                .await?;
-                let invoke = |func: &str, params: Value| call.invoke(func, params);
-                if params.dns_zone && call.require::<dyn Components>()?.shown("dns") {
-                    let dns = call.require::<dyn DnsProvider>()?;
-                    let after = |hook: Deferred| call.after_commit(hook);
-                    dns.add_zone(
-                        &invoke,
-                        &after,
-                        &id,
-                        &SiteZone {
-                            name: domain,
-                            account,
-                            own_account: account == call.principal().account_id,
-                        },
-                    )
-                    .await?;
-                }
-                if params.lets_encrypt {
-                    call.require::<dyn SiteCertificates>()?
-                        .request(&invoke, &id)
-                        .await?;
-                }
-                apply_after_commit(&call, &turn, vec![row.id.clone()], Files::Prepare)?;
-                Ok(row)
+                place(
+                    &call,
+                    &turn,
+                    NewSite {
+                        account,
+                        user: owner.id,
+                        domain,
+                        aliases,
+                        root,
+                        php,
+                        target: None,
+                        origin: None,
+                        dns_zone: params.dns_zone,
+                        lets_encrypt: params.lets_encrypt,
+                    },
+                )
+                .await
             }
         })
+}
+
+pub(crate) struct NewSite {
+    pub(crate) account: Id,
+    pub(crate) user: Id,
+    pub(crate) domain: String,
+    pub(crate) aliases: Vec<String>,
+    pub(crate) root: String,
+    pub(crate) php: Option<String>,
+    pub(crate) target: Option<String>,
+    pub(crate) origin: Option<String>,
+    pub(crate) dns_zone: bool,
+    pub(crate) lets_encrypt: bool,
+}
+
+pub(crate) async fn place<P: Send + Sync>(
+    call: &Call<P>,
+    turn: &Turn,
+    new: NewSite,
+) -> Result<site::Model> {
+    let tx = call.tx()?;
+    let account = new.account;
+    refuse_taken(tx, None, &new.domain, &new.aliases).await?;
+    refuse_foreign(call, account, Some(&new.domain), &new.aliases).await?;
+    let accounts = call.require::<dyn AccountSource>()?;
+    let suspended = lifecycle::off(tx, accounts.as_ref(), tx, account).await?;
+    let now = call.require::<dyn Clock>()?.now();
+    let id = Id::generate();
+    let row = site::ActiveModel {
+        id: Set(id.to_string()),
+        account_id: Set(account.to_string()),
+        user_id: Set(new.user.to_string()),
+        domain: Set(new.domain.clone()),
+        aliases: Set(site::Aliases(new.aliases)),
+        root: Set(new.root),
+        php: Set(new.php),
+        php_applied: Set(None),
+        target: Set(new.target),
+        origin: Set(new.origin),
+        suspended: Set(suspended),
+        server_config: Set(String::new()),
+        pool_config: Set(String::new()),
+        state: Set(site::STATE_PENDING.to_owned()),
+        error: Set(None),
+        zone_error: Set(None),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(tx)
+    .await?;
+    let invoke = |func: &str, params: Value| call.invoke(func, params);
+    if new.dns_zone && call.require::<dyn Components>()?.shown("dns") {
+        let dns = call.require::<dyn DnsProvider>()?;
+        let after = |hook: Deferred| call.after_commit(hook);
+        dns.add_zone(
+            &invoke,
+            &after,
+            &id,
+            &SiteZone {
+                name: new.domain,
+                account,
+                own_account: account == call.principal().account_id,
+            },
+        )
+        .await?;
+    }
+    if new.lets_encrypt {
+        call.require::<dyn SiteCertificates>()?
+            .request(&invoke, &id)
+            .await?;
+    }
+    apply_after_commit(call, turn, vec![row.id.clone()], Files::Prepare)?;
+    Ok(row)
 }
 
 pub(crate) fn edit(turn: Turn) -> FunctionDef {
@@ -284,15 +332,27 @@ pub(crate) fn edit(turn: Turn) -> FunctionDef {
         .owned::<site::Entity>()
         .ui(Form::new("hosting.site.edit.title")
             .read(GET)
-            .page("main", ["aliases", "root", "php"]))
+            .page("main", ["target", "aliases", "root", "php"])
+            .field("target")
+            .readonly_if("$mode == 'edit'")
+            .show_if("!empty(target)")
+            .field("root")
+            .required_if("empty(target)")
+            .show_if("empty(target)")
+            .field("php")
+            .show_if("empty(target)"))
         .handler(move |call: Call<SiteEdit>| {
             let turn = Arc::clone(&turn);
             async move {
                 let params = call.params();
                 let tx = call.tx()?;
                 let current = load(tx, &params.id).await?;
+                refuse_target(&current, params)?;
                 let aliases = names::aliases(&current.domain, &params.aliases)?;
-                let root = names::chosen_root(&params.root, Some(&current.root))?;
+                let root = names::chosen_root(
+                    params.root.as_deref().unwrap_or(&current.root),
+                    Some(&current.root),
+                )?;
                 let php = names::php(params.php.as_deref())?;
                 refuse_taken(tx, Some(&current.id), &current.domain, &aliases).await?;
                 let account: Id = current
@@ -318,6 +378,16 @@ pub(crate) fn edit(turn: Turn) -> FunctionDef {
                 Ok(row)
             }
         })
+}
+
+fn refuse_target(current: &site::Model, params: &SiteEdit) -> Result<()> {
+    if params.target.is_some() && params.target != current.target {
+        return Err(KeelError::validation(TARGET_FIXED).field(target::FIELD));
+    }
+    if current.target.is_some() && params.php.is_some() {
+        return Err(KeelError::validation(TARGET_PHP).field("php"));
+    }
+    Ok(())
 }
 
 fn files_of(before: &site::Model, root: &str) -> Files {
@@ -439,6 +509,10 @@ async fn owner_of<P>(call: &Call<P>, user: &Id) -> Result<HostingUser> {
     if !call.account_scope().includes(tx, owner.account).await? {
         return Err(missing());
     }
+    ready(owner)
+}
+
+pub(crate) fn ready(owner: HostingUser) -> Result<HostingUser> {
     if owner.home.is_none() {
         return Err(KeelError::conflict(USER_PENDING)
             .field("user")

@@ -37,6 +37,9 @@ pub struct Model {
     pub php: Option<String>,
     #[serde(skip)]
     pub php_applied: Option<String>,
+    pub target: Option<String>,
+    #[serde(skip)]
+    pub origin: Option<String>,
     pub suspended: bool,
     #[serde(skip)]
     pub server_config: String,
