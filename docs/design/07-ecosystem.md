@@ -1396,6 +1396,32 @@ over `dns_zone` and answer `404` to the id of a replica, and `dns.zone.list` ans
 as before. The zones widget and the series `dns.zones.total` count zones and replicas for an
 administrator; the series per account count zones.
 
+**A zone changes its account.** `dns.zone.move { ids, account }` hands up to 500 zones to another
+account and answers `{ moved }`, in one transaction that moves all of them or none. It takes the
+level reseller and `dns.zone.manage`; the zones and the new account both lie in the scope of the
+caller, and an account under deletion is refused. The button "Change account" of the zone list opens
+its form with the selected zones in `ids`, and a parameter that takes `$selected` is not the key of
+its form, so the function is declared `unowned` and checks the owners itself, before it takes a lock
+and again under the locks: one zone outside the scope refuses the batch with the `not_found` of a
+zone that does not exist. It takes the lock per account of the old accounts and the new one in the
+order of their ids, then the rows of the zones in the order of theirs, and answers `409
+dns.zone.error.changed` when a zone changed hands before it held them; the deletion of an account
+takes the same lock before it drops the zones. Since a zone can change hands, `dns.zone.edit` and
+`dns.zone.delete` hold the rows the same way and check the owners under the lock, a delete taking
+the whole batch or nothing, and the stream `dns.zone.log` asks for the owner with every read of new
+lines and ends once the zone is outside the scope of its reader. A zone already on the account is
+passed over and not counted. The limit `dns.zones` of the new account must hold the whole batch, and
+below administrator level a zone inside another zone, or inside a replica, is refused as on creation
+unless that zone belongs to the new account or to a non-root ancestor of it, a parent left on the
+old account being refused like one of a third; the zones moved with it count as the new account's.
+Both refusals stand on `account`. The records go with their zone, through the trait `ZoneHandover`
+that `dns-records` implements. A zone takes the switch of the new account: it leaves the name server
+under one whose zones are off, and is marked `pending` and applied again under one whose zones are
+on; a zone whose switch stays the same is not applied again, its files naming no account. A template
+the new account does not see is forgotten, and the serial stays. `dns.zone.moved` is emitted once
+about the old account and once about the new one, naming neither in its data, and an open problem of
+the zone passes to the new account at the next poll ([05-modules.md](05-modules.md)).
+
 **The sync.** The job `dns.primary.sync`, every minute, calls the pull of every linked primary with
 its digest and the names behind, outside any transaction, through `PeerLinks::link` and
 `keel-client`, and writes what changed through the internal write `dns.primary.apply`, so the change

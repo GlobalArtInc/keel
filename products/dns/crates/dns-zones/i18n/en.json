@@ -263,6 +263,7 @@
         "dnssec": "DNSSEC",
         "edit": "Edit",
         "log": "History",
+        "move": "Change account",
         "primaries": "Primary servers",
         "records": "Records",
         "secondaries": "Secondary servers",
@@ -303,6 +304,7 @@
       "error": {
         "account": "The stored account {account} of a zone is not an identifier",
         "backup": "The zone file {file} could not be copied into the backup",
+        "changed": "The zones changed while they were being moved. Try again.",
         "exists": "The zone {name} already exists",
         "id": "The stored id {id} of a zone is not an identifier",
         "inside_foreign_zone": "The zone {name} lies inside a zone that belongs to another account",
@@ -312,6 +314,7 @@
       },
       "expire": "Expire, seconds",
       "failed": "The zone {name} could not be published: {error}",
+      "ids": "Zones",
       "ip": "IPv4 address the template points to",
       "ip6": "IPv6 address the template points to",
       "list": {
@@ -325,6 +328,10 @@
         "zones": "Zones"
       },
       "minimum": "Negative caching TTL, seconds",
+      "move": {
+        "submit": "Change",
+        "title": "Change the account of zones"
+      },
       "name": "Name",
       "page": {
         "main": "Zone",

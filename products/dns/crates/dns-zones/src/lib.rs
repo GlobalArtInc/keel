@@ -7,6 +7,7 @@ mod follow;
 mod functions;
 #[cfg(all(test, feature = "fuzz"))]
 mod fuzz;
+mod handover;
 mod history;
 mod hooks;
 mod lifecycle;
@@ -112,6 +113,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::hold())
         .function(functions::edit())
         .function(functions::delete())
+        .function(handover::hand_over())
         .function(report::zones())
         .function(widget::zones(LIMIT, TOTAL))
         .function(secondary::list())

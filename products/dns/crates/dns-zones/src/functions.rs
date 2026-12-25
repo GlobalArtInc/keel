@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use keel::prelude::*;
 use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
@@ -16,7 +18,7 @@ use crate::provider::DnsProvider;
 use crate::{EXISTS, LIMIT, account, listing, replica, switch, zone};
 
 const READ: &str = "dns.zone.read";
-const MANAGE: &str = "dns.zone.manage";
+pub(crate) const MANAGE: &str = "dns.zone.manage";
 const DNSSEC_GET: &str = "dns.zone.dnssec.get";
 const SUBJECT: &str = "dns.zone";
 const RECORD_CREATE: &str = "dns.record.create";
@@ -309,18 +311,27 @@ pub(crate) fn options() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
-            let limit = query.limit.clamp(1, MAX_OPTIONS);
+            let by_values = !query.values.is_empty();
+            let limit = if by_values {
+                MAX_OPTIONS
+            } else {
+                query.limit.clamp(1, MAX_OPTIONS)
+            };
             let mut select = call.account_scope().apply(zone::Entity::find());
-            if !query.search.is_empty() {
-                let pattern = format!("%{}%", escape_like(&query.search));
-                select = select.filter(
-                    Condition::any()
-                        .add(Expr::col(zone::Column::Name).ilike(pattern.as_str()))
-                        .add(zone::Column::Id.eq(query.search.as_str())),
-                );
-            }
-            if let Some(cursor) = &query.cursor {
-                select = select.filter(zone::Column::Id.gt(cursor.as_str()));
+            if by_values {
+                select = select.filter(zone::Column::Id.is_in(query.values.iter().cloned()));
+            } else {
+                if !query.search.is_empty() {
+                    let pattern = format!("%{}%", escape_like(&query.search));
+                    select = select.filter(
+                        Condition::any()
+                            .add(Expr::col(zone::Column::Name).ilike(pattern.as_str()))
+                            .add(zone::Column::Id.eq(query.search.as_str())),
+                    );
+                }
+                if let Some(cursor) = &query.cursor {
+                    select = select.filter(zone::Column::Id.gt(cursor.as_str()));
+                }
             }
             let mut rows = select
                 .order_by_asc(zone::Column::Id)
@@ -607,6 +618,7 @@ pub(crate) fn edit() -> FunctionDef {
             let tx = call.tx()?;
             let now = call.require::<dyn Clock>()?.now();
             let id = params.id.to_string();
+            held(&call, tx, &BTreeSet::from([id.clone()])).await?;
             bump(tx, &id, now).await?.ok_or_else(not_found)?;
             let row = zone::ActiveModel {
                 id: Set(id),
@@ -631,12 +643,9 @@ pub(crate) fn delete() -> FunctionDef {
         .key("ids")
         .owned::<zone::Entity>()
         .handler(|call: Call<Batch>| async move {
-            let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
+            let ids: BTreeSet<String> = call.params().ids.iter().map(ToString::to_string).collect();
             let tx = call.tx()?;
-            let rows = zone::Entity::find()
-                .filter(zone::Column::Id.is_in(ids.clone()))
-                .all(tx)
-                .await?;
+            let rows = held(&call, tx, &ids).await?;
             let deleted = zone::Entity::delete_many()
                 .filter(zone::Column::Id.is_in(ids))
                 .exec(tx)
@@ -648,6 +657,43 @@ pub(crate) fn delete() -> FunctionDef {
             remove_after_commit(&call, rows)?;
             Ok(Deleted { deleted })
         })
+}
+
+async fn held<P>(call: &Call<P>, tx: &Db, ids: &BTreeSet<String>) -> Result<Vec<zone::Model>> {
+    let rows = locked(tx, ids).await?;
+    if rows.len() != ids.len() {
+        return Err(not_found());
+    }
+    refuse_outside(call, tx, rows.iter().map(|row| row.account_id.as_str())).await?;
+    Ok(rows)
+}
+
+pub(crate) async fn locked<C: ConnectionTrait>(
+    tx: &C,
+    ids: &BTreeSet<String>,
+) -> Result<Vec<zone::Model>> {
+    Ok(zone::Entity::find()
+        .filter(zone::Column::Id.is_in(ids.iter().cloned()))
+        .order_by_asc(zone::Column::Id)
+        .lock_exclusive()
+        .all(tx)
+        .await?)
+}
+
+pub(crate) async fn refuse_outside<'a, P>(
+    call: &Call<P>,
+    tx: &Db,
+    holders: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    for holder in holders.into_iter().collect::<BTreeSet<_>>() {
+        let account: Id = holder
+            .parse()
+            .map_err(|_| KeelError::internal("dns.zone.error.account").param("account", holder))?;
+        if !call.account_scope().includes(tx, account).await? {
+            return Err(not_found());
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn remove_after_commit<P>(call: &Call<P>, rows: Vec<zone::Model>) -> Result<()> {
@@ -666,7 +712,7 @@ fn apply_after_commit<P>(call: &Call<P>, row: &zone::Model) -> Result<()> {
     Ok(())
 }
 
-fn announce<P>(call: &Call<P>, kind: &str, row: &zone::Model) -> Result<()> {
+pub(crate) fn announce<P>(call: &Call<P>, kind: &str, row: &zone::Model) -> Result<()> {
     let id: Id = row
         .id
         .parse()
@@ -702,7 +748,7 @@ async fn refuse_taken<C: ConnectionTrait>(db: &C, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn parents(name: &str) -> Vec<String> {
+pub(crate) fn parents(name: &str) -> Vec<String> {
     name.match_indices('.')
         .map(|(at, _)| name[at + 1..].to_owned())
         .collect()
@@ -714,6 +760,16 @@ async fn refuse_inside_foreign<P, C: ConnectionTrait>(
     name: &str,
     account: Id,
 ) -> Result<()> {
+    refuse_enclosed(call, db, name, parents(name), account).await
+}
+
+pub(crate) async fn refuse_enclosed<P, C: ConnectionTrait>(
+    call: &Call<P>,
+    db: &C,
+    name: &str,
+    enclosing: Vec<String>,
+    account: Id,
+) -> Result<()> {
     if call.principal().level >= Level::Admin {
         return Ok(());
     }
@@ -721,11 +777,7 @@ async fn refuse_inside_foreign<P, C: ConnectionTrait>(
         .query_one(Statement::from_sql_and_values(
             DbBackend::Postgres,
             NOT_HANDED_OUT,
-            [
-                parents(name).into(),
-                account.to_string().into(),
-                root().into(),
-            ],
+            [enclosing.into(), account.to_string().into(), root().into()],
         ))
         .await?;
     match foreign {
@@ -747,6 +799,6 @@ fn root() -> String {
     Id::ROOT_ACCOUNT.to_string()
 }
 
-fn not_found() -> KeelError {
+pub(crate) fn not_found() -> KeelError {
     KeelError::not_found("keel.error.not_found")
 }

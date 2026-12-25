@@ -65,3 +65,50 @@ async fn the_zone_log_streams_the_apply_history_and_follows_the_next_apply() {
     );
     assert!(refused.lines.is_none());
 }
+
+#[tokio::test]
+async fn an_open_log_ends_for_the_old_owner_of_a_moved_zone_and_goes_on_for_the_new_one() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let a2 = harness.fixtures().accounts.a2;
+    let zone = create(&harness, Who::A1, "log.example").await;
+    state_becomes(&harness, &zone, "active").await;
+    let open = async |who: Who| {
+        let mut opened = harness
+            .call(who, "dns.zone.log", json!({ "id": zone }))
+            .await;
+        let mut lines = opened.lines.take().expect("the stream");
+        lines.next().await.expect("the backlog");
+        lines
+    };
+
+    let mut old = open(Who::A1).await;
+    let moved = harness
+        .call(
+            Who::Reseller,
+            "dns.zone.move",
+            json!({ "ids": [zone], "account": a2 }),
+        )
+        .await;
+    assert!(moved.error().is_none(), "{:?}", moved.error());
+    let mut new = open(Who::A2).await;
+    let edited = harness
+        .call(
+            Who::A2,
+            "dns.zone.edit",
+            json!({ "id": zone, "refresh": 7200, "retry": 3600, "expire": 604800, "minimum": 3600 }),
+        )
+        .await;
+    let serial = &edited.data().expect("the edited zone")["serial"];
+
+    let next = tokio::time::timeout(FOLLOW, new.next())
+        .await
+        .expect("the apply arrives")
+        .expect("a line");
+    assert_eq!(next.text, format!("serial {serial} applied"));
+    let ended = tokio::time::timeout(FOLLOW, old.next())
+        .await
+        .expect("the stream of the old owner ends");
+    assert!(ended.is_none(), "{ended:?}");
+    harness.finish().await;
+}
