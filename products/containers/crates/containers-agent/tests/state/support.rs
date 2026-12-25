@@ -108,7 +108,9 @@ pub fn id(digit: char) -> ContainerId {
 
 pub fn bound(digit: char) -> Option<Bound> {
     let id = id(digit);
-    let record: Value = json!({ "id": id, "files": [], "expected": {} });
+    let record: Value = json!({
+        "id": id, "version": "5.4.2", "files": [], "described": {}, "networks": [], "expected": {}
+    });
     Some(Bound {
         record: serde_json::from_value(record).unwrap(),
         id,
