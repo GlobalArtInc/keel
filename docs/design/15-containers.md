@@ -614,8 +614,8 @@ and the certificate are optional, as for any site.
   another module, not by a person or a token. A repeat with the same `origin` and data answers the
   earlier site.
 - `X-Real-IP` and `X-Forwarded-For` are replaced with the real address, not appended to what the
-  client sent. The site's own nginx lines still cannot hold `proxy_pass`. A restore brings `target`
-  back only if it passes the check.
+  client sent. The site's own nginx lines still cannot hold `proxy_pass`. A restore
+  leaves the address the site has now: the port of an older one may serve another app.
 - A person may delete such a site; the app stays without a domain.
 
 For an app on another server the path is visitor, nginx of the panel with the certificate, private
