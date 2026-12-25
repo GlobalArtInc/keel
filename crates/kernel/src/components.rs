@@ -1,22 +1,37 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, MutexGuard, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use keel_sdk::system::Components;
-use keel_sdk::{Call, Clock, ComponentDef, KeelError};
+use keel_sdk::{Call, Clock, ComponentDef, KeelError, ServiceTarget};
 use sea_orm::{ConnectionTrait, DbErr};
 use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
 
 use crate::kv;
 use crate::storage::lock;
 
 pub(crate) const KEY: &str = "components";
+const PATIENCE: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OffMode {
+    Stopped,
+    #[default]
+    Hidden,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnedOff {
     pub at: DateTime<Utc>,
     pub by: String,
+    #[serde(default)]
+    pub mode: OffMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopped: Vec<String>,
 }
 
 type Record = BTreeMap<String, TurnedOff>;
@@ -25,7 +40,26 @@ type Record = BTreeMap<String, TurnedOff>;
 pub enum ComponentState {
     On,
     Off,
+    Hidden,
     OffWith(String),
+    HiddenWith(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Turned {
+    pub changed: Vec<String>,
+    pub settling: Vec<String>,
+    pub services: Vec<String>,
+    turn: u64,
+}
+
+enum Press {
+    On,
+    Off {
+        at: DateTime<Utc>,
+        by: String,
+        hide: bool,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -36,6 +70,8 @@ pub enum ComponentsError {
     Needs { id: String, needs: String },
     #[error("the {KEY} value of keel_kv cannot be written: {reason}")]
     Stored { reason: String },
+    #[error("the {KEY} value of keel_kv cannot be read: {reason}")]
+    Unreadable { reason: String },
     #[error("the database refused a query: {0}")]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -48,12 +84,35 @@ struct Snapshot {
     off: BTreeSet<String>,
 }
 
+#[derive(Debug)]
+struct Moving {
+    turn: u64,
+    ticket: String,
+    target: ServiceTarget,
+    waits: Option<Instant>,
+}
+
+pub(crate) struct Underway {
+    switches: Arc<Switches>,
+    ticket: String,
+}
+
+impl Drop for Underway {
+    fn drop(&mut self) {
+        self.switches
+            .moving()
+            .retain(|_, moving| moving.ticket != self.ticket);
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Switches {
     defs: Vec<ComponentDef>,
     prefixes: BTreeMap<String, String>,
     turns: AtomicU64,
     snapshot: RwLock<Arc<Snapshot>>,
+    settling: Mutex<()>,
+    moving: std::sync::Mutex<BTreeMap<String, Moving>>,
 }
 
 impl Switches {
@@ -121,28 +180,30 @@ impl Switches {
         self: &Arc<Self>,
         call: &Call<P>,
         ids: &[String],
-    ) -> Result<Vec<String>, ComponentsError> {
-        let off = TurnedOff {
+        hide: bool,
+    ) -> Result<Turned, ComponentsError> {
+        let press = Press::Off {
             at: call.require::<dyn Clock>()?.now(),
             by: call.principal().login.clone(),
+            hide,
         };
-        self.turn(call, ids, Some(off)).await
+        self.turn(call, ids, &press).await
     }
 
     pub async fn turn_on<P>(
         self: &Arc<Self>,
         call: &Call<P>,
         ids: &[String],
-    ) -> Result<Vec<String>, ComponentsError> {
-        self.turn(call, ids, None).await
+    ) -> Result<Turned, ComponentsError> {
+        self.turn(call, ids, &Press::On).await
     }
 
     async fn turn<P>(
         self: &Arc<Self>,
         call: &Call<P>,
         ids: &[String],
-        off: Option<TurnedOff>,
-    ) -> Result<Vec<String>, ComponentsError> {
+        press: &Press,
+    ) -> Result<Turned, ComponentsError> {
         if let Some(id) = ids.iter().find(|id| self.definition(id).is_none()) {
             return Err(ComponentsError::Unknown { id: id.clone() });
         }
@@ -150,9 +211,11 @@ impl Switches {
         tx.execute_unprepared(&format!("SELECT pg_advisory_xact_lock({})", lock::INSTANCE))
             .await?;
         let mut record = read(tx).await?;
+        let before = record.clone();
         let turn = self.turns.fetch_add(1, Ordering::SeqCst) + 1;
-        let changed = self.apply(&mut record, ids, off)?;
-        if !changed.is_empty() {
+        let mut turned = self.apply(&mut record, ids, press)?;
+        turned.turn = turn;
+        if record != before {
             let value = serde_json::to_value(&record).map_err(|error| ComponentsError::Stored {
                 reason: error.to_string(),
             })?;
@@ -161,7 +224,116 @@ impl Switches {
         let next = self.snapshot(turn, &record);
         let switches = self.clone();
         call.on_commit(move || switches.replace(next));
-        Ok(changed)
+        Ok(turned)
+    }
+
+    pub(crate) async fn stopping<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        ids: &[String],
+    ) -> Result<Vec<String>, ComponentsError> {
+        let press = Press::Off {
+            at: DateTime::UNIX_EPOCH,
+            by: String::new(),
+            hide: false,
+        };
+        Ok(self.apply(&mut read(db).await?, ids, &press)?.settling)
+    }
+
+    pub(crate) fn settling(&self) -> &Mutex<()> {
+        &self.settling
+    }
+
+    pub(crate) fn queued(
+        &self,
+        turned: &Turned,
+        ticket: &str,
+        target: ServiceTarget,
+        now: Instant,
+    ) {
+        let mut moving = self.moving();
+        for id in &turned.settling {
+            if moving
+                .get(id)
+                .is_none_or(|earlier| earlier.turn <= turned.turn)
+            {
+                let next = Moving {
+                    turn: turned.turn,
+                    ticket: ticket.to_owned(),
+                    target,
+                    waits: Some(now),
+                };
+                moving.insert(id.clone(), next);
+            }
+        }
+    }
+
+    pub(crate) fn underway(self: &Arc<Self>, ticket: String) -> Underway {
+        for moving in self.moving().values_mut() {
+            if moving.ticket == ticket {
+                moving.waits = None;
+            }
+        }
+        Underway {
+            switches: self.clone(),
+            ticket,
+        }
+    }
+
+    pub(crate) fn heading(&self, id: &str, now: Instant) -> Option<ServiceTarget> {
+        self.moving()
+            .get(id)
+            .filter(|moving| {
+                moving
+                    .waits
+                    .is_none_or(|since| now.duration_since(since) < PATIENCE)
+            })
+            .map(|moving| moving.target)
+    }
+
+    fn moving(&self) -> MutexGuard<'_, BTreeMap<String, Moving>> {
+        self.moving.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) async fn targets<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        ids: &[String],
+        raise: bool,
+    ) -> Result<Vec<(&ComponentDef, ServiceTarget)>, ComponentsError> {
+        let record = stored(db)
+            .await?
+            .map_err(|error| ComponentsError::Unreadable {
+                reason: error.to_string(),
+            })?;
+        let mut falling = Vec::new();
+        let mut rising = Vec::new();
+        for def in self.falling() {
+            if !ids.iter().any(|id| id == def.id()) {
+                continue;
+            }
+            match self.target(&record, def, raise) {
+                Some(ServiceTarget::Stopped) => falling.push((def, ServiceTarget::Stopped)),
+                Some(ServiceTarget::Running) => rising.push((def, ServiceTarget::Running)),
+                None => {}
+            }
+        }
+        falling.extend(rising.into_iter().rev());
+        Ok(falling)
+    }
+
+    fn target(&self, record: &Record, def: &ComponentDef, raise: bool) -> Option<ServiceTarget> {
+        let Some((mode, by)) = self.resting(record, def.id()) else {
+            return Some(ServiceTarget::Running);
+        };
+        if mode == OffMode::Stopped {
+            return Some(ServiceTarget::Stopped);
+        }
+        let names = def.services()?.names();
+        let stopped = record
+            .get(by)
+            .is_some_and(|entry| names.iter().any(|name| entry.stopped.contains(name)));
+        (raise && !stopped).then_some(ServiceTarget::Running)
     }
 
     pub(crate) async fn load<C: ConnectionTrait>(&self, db: &C) -> Result<(), ComponentsError> {
@@ -177,53 +349,151 @@ impl Switches {
         &self,
         record: &mut Record,
         ids: &[String],
-        off: Option<TurnedOff>,
-    ) -> Result<Vec<String>, ComponentsError> {
-        let mut changed = Vec::new();
+        press: &Press,
+    ) -> Result<Turned, ComponentsError> {
+        let mut turned = Turned::default();
+        let mut restored = BTreeSet::new();
         for id in ids {
-            let moved = match &off {
-                Some(off) if !record.contains_key(id) => {
-                    record.insert(id.clone(), off.clone());
-                    true
+            let moved = match press {
+                Press::On => match record.remove(id) {
+                    Some(entry) => {
+                        restored.extend(entry.stopped);
+                        true
+                    }
+                    None => false,
+                },
+                Press::Off { at, by, hide } => {
+                    let switched = self
+                        .definition(id)
+                        .is_some_and(|def| def.services().is_some());
+                    let mode = if switched && !hide {
+                        OffMode::Stopped
+                    } else {
+                        OffMode::Hidden
+                    };
+                    let known = record.get(id);
+                    let moved = known.is_none_or(|entry| entry.mode != mode);
+                    if moved {
+                        let entry = TurnedOff {
+                            at: *at,
+                            by: by.clone(),
+                            mode,
+                            stopped: known.map(|entry| entry.stopped.clone()).unwrap_or_default(),
+                        };
+                        record.insert(id.clone(), entry);
+                    }
+                    moved
                 }
-                Some(_) => false,
-                None => record.remove(id).is_some(),
             };
             if moved {
-                changed.push(id.clone());
+                turned.changed.push(id.clone());
             }
         }
-        if off.is_none() {
-            for id in ids {
-                if let Some(needs) = self.missing(record, id) {
-                    return Err(ComponentsError::Needs {
-                        id: id.clone(),
-                        needs: needs.to_owned(),
-                    });
+        for def in self.falling() {
+            let Some(services) = def.services() else {
+                continue;
+            };
+            let names = services.names();
+            let mode = self.resting(record, def.id()).map(|(mode, _)| mode);
+            let due = match press {
+                Press::On => {
+                    mode.is_none()
+                        && (ids.iter().any(|id| id == def.id())
+                            || names.iter().any(|name| restored.contains(name)))
+                }
+                Press::Off { .. } => {
+                    mode == Some(OffMode::Stopped) && ids.iter().any(|id| self.leans(def.id(), id))
+                }
+            };
+            if due {
+                turned.settling.push(def.id().to_owned());
+                turned.services.extend(names);
+            }
+        }
+        for id in ids {
+            match press {
+                Press::On => {
+                    if let Some((_, needs)) = self.resting(record, id) {
+                        return Err(ComponentsError::Needs {
+                            id: id.clone(),
+                            needs: needs.to_owned(),
+                        });
+                    }
+                }
+                Press::Off { .. } => {
+                    let stopped = self.stopped_with(&turned.settling, id);
+                    if let Some(entry) = record.get_mut(id)
+                        && entry.mode == OffMode::Stopped
+                    {
+                        entry.stopped = stopped;
+                    }
                 }
             }
         }
-        Ok(changed)
+        Ok(turned)
+    }
+
+    fn stopped_with(&self, settling: &[String], id: &str) -> Vec<String> {
+        settling
+            .iter()
+            .filter(|part| self.leans(part, id))
+            .filter_map(|part| self.definition(part)?.services())
+            .flat_map(|services| services.names())
+            .collect()
     }
 
     fn state(&self, record: &Record, id: &str) -> ComponentState {
-        if record.contains_key(id) {
-            return ComponentState::Off;
-        }
-        match self.missing(record, id) {
-            Some(needs) => ComponentState::OffWith(needs.to_owned()),
+        match self.resting(record, id) {
             None => ComponentState::On,
+            Some((OffMode::Stopped, by)) if by == id => ComponentState::Off,
+            Some((OffMode::Hidden, by)) if by == id => ComponentState::Hidden,
+            Some((OffMode::Stopped, by)) => ComponentState::OffWith(by.to_owned()),
+            Some((OffMode::Hidden, by)) => ComponentState::HiddenWith(by.to_owned()),
         }
     }
 
-    fn missing(&self, record: &Record, id: &str) -> Option<&str> {
-        self.definition(id)?.needed().iter().find_map(|need| {
-            if record.contains_key(need) {
-                Some(need.as_str())
-            } else {
-                self.missing(record, need)
+    fn resting<'a>(&'a self, record: &Record, id: &'a str) -> Option<(OffMode, &'a str)> {
+        if let Some(entry) = record.get(id) {
+            return Some((entry.mode, id));
+        }
+        let found = self
+            .definition(id)?
+            .needed()
+            .iter()
+            .filter_map(|need| self.resting(record, need))
+            .collect::<Vec<_>>();
+        found
+            .iter()
+            .find(|(mode, _)| *mode == OffMode::Stopped)
+            .or(found.first())
+            .copied()
+    }
+
+    fn leans(&self, id: &str, on: &str) -> bool {
+        id == on
+            || self
+                .definition(id)
+                .is_some_and(|def| def.needed().iter().any(|need| self.leans(need, on)))
+    }
+
+    fn falling(&self) -> Vec<&ComponentDef> {
+        let mut placed = Vec::with_capacity(self.defs.len());
+        for def in &self.defs {
+            self.place(def, &mut placed);
+        }
+        placed
+    }
+
+    fn place<'a>(&'a self, def: &'a ComponentDef, placed: &mut Vec<&'a ComponentDef>) {
+        if placed.iter().any(|other| other.id() == def.id()) {
+            return;
+        }
+        for other in &self.defs {
+            if other.needed().iter().any(|need| need == def.id()) {
+                self.place(other, placed);
             }
-        })
+        }
+        placed.push(def);
     }
 
     fn snapshot(&self, turn: u64, record: &Record) -> Snapshot {
@@ -263,11 +533,15 @@ impl Components for Switches {
     }
 }
 
+async fn stored<C: ConnectionTrait>(db: &C) -> Result<serde_json::Result<Record>, DbErr> {
+    Ok(match kv::get(db, KEY).await? {
+        Some(value) => serde_json::from_value(value),
+        None => Ok(Record::new()),
+    })
+}
+
 async fn read<C: ConnectionTrait>(db: &C) -> Result<Record, ComponentsError> {
-    let Some(value) = kv::get(db, KEY).await? else {
-        return Ok(Record::new());
-    };
-    Ok(serde_json::from_value(value).unwrap_or_else(|error| {
+    Ok(stored(db).await?.unwrap_or_else(|error| {
         tracing::error!(
             key = KEY,
             error = %error,
@@ -351,7 +625,28 @@ fn reaches<'a>(
 
 #[cfg(test)]
 mod tests {
+    use keel_sdk::async_trait::async_trait;
+    use keel_sdk::{ComponentServices, Result as Answer, ServiceNow, ServiceOutcome};
+    use serde_json::json;
+
     use super::*;
+
+    struct Unit(&'static str);
+
+    #[async_trait]
+    impl ComponentServices for Unit {
+        fn names(&self) -> Vec<String> {
+            vec![self.0.to_owned()]
+        }
+
+        async fn look(&self, _: Call<()>) -> Answer<Vec<ServiceNow>> {
+            Ok(Vec::new())
+        }
+
+        async fn bring(&self, _: Call<()>, _: ServiceTarget) -> Answer<Vec<ServiceOutcome>> {
+            Ok(Vec::new())
+        }
+    }
 
     fn part(id: &str) -> ComponentDef {
         ComponentDef::new(id, "part.title")
@@ -370,18 +665,174 @@ mod tests {
         ])
     }
 
+    fn served() -> Switches {
+        let runs = |id, service| part(id).switch("part.keeps", Unit(service));
+        switches(&[
+            part("site"),
+            runs("ftp", "vsftpd").needs(["site"]),
+            runs("mail", "postfix"),
+            runs("list", "listd").needs(["mail"]),
+        ])
+    }
+
+    fn off(hide: bool) -> Press {
+        Press::Off {
+            at: DateTime::UNIX_EPOCH,
+            by: "alice".to_owned(),
+            hide,
+        }
+    }
+
+    fn press(
+        switches: &Switches,
+        record: &mut Record,
+        ids: &[&str],
+        press: &Press,
+    ) -> Result<Turned, ComponentsError> {
+        let ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+        switches.apply(record, &ids, press)
+    }
+
     fn turn(
         switches: &Switches,
         record: &mut Record,
         ids: &[&str],
-        off: bool,
+        down: bool,
     ) -> Result<Vec<String>, ComponentsError> {
-        let ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
-        let off = off.then(|| TurnedOff {
-            at: DateTime::UNIX_EPOCH,
-            by: "alice".to_owned(),
-        });
-        switches.apply(record, &ids, off)
+        let how = if down { off(false) } else { Press::On };
+        press(switches, record, ids, &how).map(|turned| turned.changed)
+    }
+
+    fn turned(changed: &[&str], settling: &[&str], services: &[&str]) -> Turned {
+        let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        Turned {
+            changed: owned(changed),
+            settling: owned(settling),
+            services: owned(services),
+            turn: 0,
+        }
+    }
+
+    #[test]
+    fn a_record_without_a_mode_is_hidden_and_its_next_turn_off_stops_the_services() {
+        #[derive(Deserialize)]
+        struct Earlier {
+            by: String,
+        }
+
+        let served = served();
+        let mut record: Record =
+            serde_json::from_value(json!({ "ftp": { "at": "2026-12-25T10:00:00Z", "by": "bob" } }))
+                .unwrap();
+        assert_eq!(served.state(&record, "ftp"), ComponentState::Hidden);
+        assert_eq!(
+            press(&served, &mut record, &["ftp"], &off(true)).unwrap(),
+            Turned::default()
+        );
+        assert_eq!(record["ftp"].by, "bob");
+        let stop = turned(&["ftp"], &["ftp"], &["vsftpd"]);
+        assert_eq!(
+            press(&served, &mut record, &["ftp"], &off(false)).unwrap(),
+            stop
+        );
+        assert_eq!(served.state(&record, "ftp"), ComponentState::Off);
+        let written = serde_json::to_value(&record).unwrap();
+        assert_eq!(
+            written,
+            json!({ "ftp": {
+                "at": "1970-01-01T00:00:00Z", "by": "alice", "mode": "stopped", "stopped": ["vsftpd"]
+            } })
+        );
+        let earlier: BTreeMap<String, Earlier> = serde_json::from_value(written).unwrap();
+        assert_eq!(earlier["ftp"].by, "alice");
+        assert_eq!(
+            press(&served, &mut record, &["ftp"], &off(false)).unwrap(),
+            turned(&[], &["ftp"], &["vsftpd"])
+        );
+        assert_eq!(
+            press(&served, &mut record, &["ftp"], &off(true)).unwrap(),
+            turned(&["ftp"], &[], &[])
+        );
+        assert_eq!(served.state(&record, "ftp"), ComponentState::Hidden);
+        assert_eq!(
+            press(&served, &mut record, &["ftp"], &Press::On).unwrap(),
+            stop
+        );
+        assert!(record.is_empty());
+    }
+
+    #[test]
+    fn a_part_without_services_only_hides_what_leans_on_it_and_a_stopped_one_stops_it_first() {
+        let served = served();
+        let mut record = Record::new();
+        assert_eq!(
+            press(&served, &mut record, &["site"], &off(false)).unwrap(),
+            turned(&["site"], &[], &[])
+        );
+        assert_eq!(served.state(&record, "site"), ComponentState::Hidden);
+        assert_eq!(
+            served.state(&record, "ftp"),
+            ComponentState::HiddenWith("site".to_owned())
+        );
+        let both = turned(&["mail"], &["list", "mail"], &["listd", "postfix"]);
+        assert_eq!(
+            press(&served, &mut record, &["mail"], &off(false)).unwrap(),
+            both
+        );
+        assert_eq!(record["mail"].stopped, ["listd", "postfix"]);
+        assert_eq!(
+            served.state(&record, "list"),
+            ComponentState::OffWith("mail".to_owned())
+        );
+        assert_eq!(
+            press(&served, &mut record, &["site", "mail"], &Press::On).unwrap(),
+            turned(&["site", "mail"], &["list", "mail"], &["listd", "postfix"])
+        );
+    }
+
+    #[test]
+    fn a_press_that_starts_services_does_so_under_a_hidden_part_unless_a_later_one_stopped_them() {
+        let served = served();
+        let ftp = served.definition("ftp").unwrap();
+        let (stop, start) = (Some(ServiceTarget::Stopped), Some(ServiceTarget::Running));
+        let mut record = Record::new();
+        for (ids, how, plain, raising) in [
+            ("ftp", off(false), stop, stop),
+            ("ftp", Press::On, start, start),
+            ("ftp", off(true), None, start),
+            ("ftp", Press::On, start, start),
+            ("site", off(false), None, start),
+            ("site", Press::On, start, start),
+            ("ftp", off(false), stop, stop),
+            ("ftp", off(true), None, None),
+        ] {
+            press(&served, &mut record, &[ids], &how).unwrap();
+            assert_eq!(served.target(&record, ftp, false), plain, "{record:?}");
+            assert_eq!(served.target(&record, ftp, true), raising, "{record:?}");
+        }
+    }
+
+    #[test]
+    fn a_part_is_on_its_way_until_its_own_task_ends_and_for_15_s_when_the_task_never_starts() {
+        let served = Arc::new(served());
+        let now = Instant::now();
+        let press = |turn, ticket: &str, target| {
+            let turned = Turned {
+                turn,
+                ..turned(&[], &["ftp"], &[])
+            };
+            served.queued(&turned, ticket, target, now);
+        };
+        let after = |seconds| served.heading("ftp", now + Duration::from_secs(seconds));
+        press(2, "second", ServiceTarget::Running);
+        press(1, "first", ServiceTarget::Stopped);
+        assert_eq!(after(14), Some(ServiceTarget::Running));
+        assert_eq!(after(15), None);
+        drop(served.underway("first".to_owned()));
+        let underway = served.underway("second".to_owned());
+        assert_eq!(after(600), Some(ServiceTarget::Running));
+        drop(underway);
+        assert_eq!(after(0), None);
     }
 
     #[test]
@@ -421,10 +872,10 @@ mod tests {
         assert_eq!(shown(&record), [true; 4]);
         assert_eq!(turn(&yard, &mut record, &["site"], true).unwrap(), ["site"]);
         assert_eq!(shown(&record), [false, false, false, true]);
-        assert_eq!(yard.state(&record, "site"), ComponentState::Off);
+        assert_eq!(yard.state(&record, "site"), ComponentState::Hidden);
         assert_eq!(
             yard.state(&record, "quota"),
-            ComponentState::OffWith("site".to_owned())
+            ComponentState::HiddenWith("site".to_owned())
         );
         assert_eq!(yard.state(&record, "dns"), ComponentState::On);
         assert!(

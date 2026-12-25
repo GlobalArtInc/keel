@@ -27524,7 +27524,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "title": "Pick",
+                "title": "TurnOff",
                 "type": "object",
                 "properties": {
                   "ids": {
@@ -27533,6 +27533,10 @@
                       "type": "string"
                     },
                     "minItems": 1
+                  },
+                  "hide": {
+                    "type": "boolean",
+                    "default": false
                   }
                 },
                 "required": [
@@ -27565,6 +27569,12 @@
                         },
                         "changed": {
                           "type": "boolean"
+                        },
+                        "services": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -27650,6 +27660,12 @@
                         },
                         "changed": {
                           "type": "boolean"
+                        },
+                        "services": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
@@ -38372,13 +38388,21 @@
           },
           "blocked": {
             "type": "boolean"
+          },
+          "startable": {
+            "type": "boolean"
+          },
+          "stoppable": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "name",
           "state",
-          "blocked"
+          "blocked",
+          "startable",
+          "stoppable"
         ]
       },
       "Cpu": {
@@ -41986,7 +42010,8 @@
         "type": "string",
         "enum": [
           "on",
-          "off"
+          "off",
+          "hidden"
         ]
       },
       "SystemInfo": {
