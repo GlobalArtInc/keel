@@ -77,6 +77,9 @@
         "logins_kept_one": "1 database user keeps working",
         "logins_one": "1 database user",
         "outside_lost": "Databases on this server that are not in the panel stop too",
+        "program": {
+          "mariadb": "Databases of the clients"
+        },
         "servers": "{count} servers",
         "servers_one": "1 server",
         "servers_zero": "no servers",

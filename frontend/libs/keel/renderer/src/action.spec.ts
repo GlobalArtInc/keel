@@ -434,7 +434,7 @@ describe('the action runner', () => {
     },
   };
 
-  async function suspending(): Promise<{
+  async function suspending(answer: Record<string, unknown> = optional): Promise<{
     client: KeelMockClient;
     run: Promise<unknown>;
     open: HTMLElement;
@@ -442,7 +442,7 @@ describe('the action runner', () => {
     const client = new KeelMockClient({
       boot: BOOT,
       catalogue: { lang: 'en', messages: MESSAGES },
-      answers: { 'dns.zone.preview': ok(optional), 'dns.zone.suspend': ok({}) },
+      answers: { 'dns.zone.preview': ok(answer), 'dns.zone.suspend': ok({}) },
     });
     const run = (await runner(client)).run({
       descriptor: LIST,
@@ -480,6 +480,22 @@ describe('the action runner', () => {
     confirmButton().click();
     await run;
     expect(client.calls[0].params).not.toHaveProperty('keep');
+    expect(client.calls[1].params).toEqual({
+      ...(client.calls[0].params as Record<string, unknown>),
+      keep: true,
+    });
+  });
+
+  it('an option that always holds has no checkbox and its parameter goes with the call', async () => {
+    const { client, run, open } = await suspending({
+      ...optional,
+      option: { ...optional.option, always: true },
+    });
+    expect(open.querySelector('phx-checkbox')).toBeNull();
+    expect(open.querySelector('phx-banner')?.textContent).toContain('Records stop answering.');
+
+    confirmButton().click();
+    await run;
     expect(client.calls[1].params).toEqual({
       ...(client.calls[0].params as Record<string, unknown>),
       keep: true,

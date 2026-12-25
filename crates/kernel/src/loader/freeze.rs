@@ -14,7 +14,8 @@ use keel_sdk::system::{
 use keel_sdk::ui::SELECTED_TOKEN;
 use keel_sdk::{
     BackupSource, ComponentDef, ConfigSection, ConfigTemplate, DashboardShortcut, DashboardWidget,
-    FunctionDef, MenuNode, MenuSection, ProductManifest, SettingsSource, StatCollector,
+    FunctionDef, MenuNode, MenuSection, ProductManifest, ProgramState, SettingsSource,
+    StatCollector,
 };
 use keel_types::descriptor::{Control, KeelAttrs, UiAttrs, X_KEEL, X_UI};
 use keel_types::ui::{
@@ -39,7 +40,10 @@ use crate::dispatcher::strip::{Plan, describes_band_row, describes_row};
 use crate::dispatcher::{CallerHandle, LiveBus, MaskHandle, OutboxFeed};
 use crate::doctor;
 use crate::instance;
-use crate::keel::{SetupHandle, StoredAccounts, StoredLimits, StoredPrincipals};
+use crate::keel::{
+    COMPONENT_LIST, ProgramLinks, SetupHandle, StoredAccounts, StoredLimits, StoredPrincipals,
+    link_programs,
+};
 use crate::menu::{
     PLATFORM_GROUPS, SECTION_DEPTH, TAB_DEPTH, depth_of, group_of, has_empty_segment, label_of,
     section_of,
@@ -53,6 +57,13 @@ use crate::texts::Dictionaries;
 
 const PLATFORM: &str = "the platform";
 const READ_BY_ITS_VIEW: &str = "settings.set";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinkPlace {
+    Install,
+    Modules,
+    Remove,
+}
 
 pub struct Frozen {
     pub(super) graph: Graph,
@@ -1855,11 +1866,55 @@ impl Freezer {
                 ));
             }
         }
+        let mut links = ProgramLinks::default();
+        for def in &defs {
+            let Some(programs) = def.program_source() else {
+                continue;
+            };
+            let opens = programs.opens().into_iter().map(|open| {
+                let place = match open.when {
+                    ProgramState::Absent => LinkPlace::Install,
+                    _ => LinkPlace::Modules,
+                };
+                (place, open.screen)
+            });
+            let removals = programs.removals().into_iter();
+            let removals = removals.map(|removal| (LinkPlace::Remove, removal.function));
+            for (place, target) in opens.chain(removals) {
+                let screen = place != LinkPlace::Remove && self.views.contains_key(&target);
+                if !screen && !self.known.contains_key(&target) {
+                    tracing::warn!(
+                        component = def.id(),
+                        missing = %target,
+                        "a program names a screen or a function that is not registered, so its row does not offer it"
+                    );
+                    continue;
+                }
+                let (taken, action) = match place {
+                    LinkPlace::Install => (&mut links.install, "Install"),
+                    LinkPlace::Modules => (&mut links.modules, "Modules"),
+                    LinkPlace::Remove => (&mut links.remove, "Remove"),
+                };
+                match taken {
+                    Some(other) if *other != target => faults.push((
+                        def.id().to_owned(),
+                        format!(
+                            "names {target} for {action} of a program, while the list of components already has {other} there"
+                        ),
+                    )),
+                    _ => *taken = Some(target),
+                }
+            }
+        }
         self.problems.extend(
             faults
                 .into_iter()
                 .map(|(component, problem)| FreezeProblem::Component { component, problem }),
         );
+        let list = self.functions.get_mut(COMPONENT_LIST);
+        if let Some(ui) = list.and_then(|list| list.descriptor.ui.as_mut()) {
+            link_programs(ui, &links);
+        }
     }
 
     fn tasks(&mut self) {
@@ -1958,6 +2013,28 @@ impl Freezer {
                 required.push((
                     format!("component {} when it stops", def.id()),
                     keeps.to_owned(),
+                    None,
+                ));
+            }
+            for open in def
+                .program_source()
+                .iter()
+                .flat_map(|source| source.opens())
+            {
+                required.push((
+                    format!("component {} program link", def.id()),
+                    open.label_key,
+                    None,
+                ));
+            }
+            for removal in def
+                .program_source()
+                .iter()
+                .flat_map(|source| source.removals())
+            {
+                required.push((
+                    format!("component {} program removal", def.id()),
+                    removal.confirm_key,
                     None,
                 ));
             }
@@ -4655,6 +4732,48 @@ mod tests {
                 "the component torn.log names the icon no-such-icon, which is outside the phoenix icon set",
                 "component torn.ring: the en dictionary has no entry for torn.component.title",
                 "component torn.ring when it stops: the en dictionary has no entry for torn.component.keeps",
+            ]
+        );
+    }
+
+    struct Installer(&'static str);
+
+    #[async_trait]
+    impl ComponentPrograms for Installer {
+        fn opens(&self) -> Vec<ProgramOpen> {
+            vec![ProgramOpen {
+                when: ProgramState::Absent,
+                label_key: "yard.component.title".to_owned(),
+                screen: self.0.to_owned(),
+            }]
+        }
+
+        async fn list(&self, _: &Call<()>) -> Result<Vec<ProgramNow>> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn twin_init(r: &mut Registrar) -> Result<()> {
+        let part = |id: &str, screen| {
+            ComponentDef::new(id, "yard.component.title").programs(Installer(screen))
+        };
+        r.function(get("twin.one.get"))
+            .function(get("twin.two.get"))
+            .contribute(part("twin.one", "twin.one.get"))
+            .contribute(part("twin.two", "twin.two.get"));
+        Ok(())
+    }
+
+    module!(TWIN, "twin", [], twin_init);
+
+    static TWIN_YARD: &[&keel_sdk::ModuleDef] = &[&YARD, &TWIN];
+
+    #[test]
+    fn the_list_of_components_has_one_install_so_a_second_screen_for_it_fails_freeze() {
+        assert_eq!(
+            problems(&[&HALL_WAY], &[yard_bundle(TWIN_YARD)]),
+            [
+                "the component twin.two names twin.two.get for Install of a program, while the list of components already has twin.one.get there"
             ]
         );
     }

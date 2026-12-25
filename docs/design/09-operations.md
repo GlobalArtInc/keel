@@ -728,10 +728,10 @@ sources `hosting_database.dumps` and `hosting_mail.maildirs` read their configur
 `BackupDir` and reach the host agent through the attach hook, so `keel backup` carries them
 without starting any module.
 
-While `mariadb` is `inactive` and does not start with the server, or its component is turned off,
-`hosting_database.dumps` leaves the databases of this server out, logs a warning and writes
-`databases.json`, `{"reason":"turned_off","databases":[{"id","name"}]}`, into the directory of the
-source `hosting_database.undumped`, which is empty otherwise. The state of the service is asked of
+While `mariadb` is `inactive` or still stopping (`deactivating`), and it does not start with the
+server or its component is turned off, `hosting_database.dumps` leaves the databases of this server
+out, logs a warning and writes `databases.json`,
+`{"reason":"turned_off","databases":[{"id","name"}]}`, into the directory of the source `hosting_database.undumped`, which is empty otherwise. The state of the service is asked of
 the agent, because `keel backup` does not load the state of the components. A MariaDB in the state
 `failed`, or one that does not answer for another reason, fails the backup even while its component is
 off. When MariaDB is turned off in the middle, the dumps already made stay in the archive and the list
@@ -748,7 +748,9 @@ A site backup is taken by `hosting.backup.create` and by the cron job
 hide the pending row while the host packs, erase the error row of a failed run and leave the
 archive of a rolled-back run without its row. A site backup is therefore not recorded in
 `audit_call`, though the task row and the agent's journal record it; a restore is audited and takes
-an idempotency key. API tokens and sessions are stored as
+an idempotency key. The dispatcher refuses a read-only token only on a write, so
+`hosting.backup.create` refuses one itself (`403 keel.error.token_read_only`) before a task is
+made. API tokens and sessions are stored as
 SHA-256 hashes, so an archive contains no usable keys. `secret.key` is included only with
 `--with-secret-key`, protected by a passphrase; values of type `Secret` in the dump are readable on
 another host only with that key. The M4 acceptance test is a backup taken on one VM and restored on

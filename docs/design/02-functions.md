@@ -188,7 +188,7 @@ list that does not use them has the descriptor it had before:
 |---------|------|--------------|
 | `Column::new(key, ColumnType::Tag).hues([(value, 1..=10)])` | `type: "tag"`, `hues` | a coloured pill with the value as its text; a hue outside 1 to 10, or `hues` on a column of another type, fails the registration |
 | `Column::to_if(condition, screen, params)` and `Column::plain_if(condition)` | `links: [{ when, screen?, params? }]` | ordered alternatives to `to`: the first whose condition holds for the row wins, `plain_if` shows the cell as text, none holding falls back to `to`; the screen names are checked when the registries are frozen like `to`, and `params` admit the same `$id` token as `to` |
-| `List::fixed_if(condition)` | `ui.fixed_if` | a row for which it holds has no checkbox, no row actions and no default action, and the group actions never receive it; a click on it opens the link of the primary column, if it has one |
+| `List::fixed_if(condition)` | `ui.fixed_if` | a row for which it holds has no checkbox, no default action and no row actions but the `row_only` ones, and the group actions never receive it; a click on it opens the link of the primary column, if it has one |
 | `Action::params([(name, "$selected")])` | `params.<name>: "$selected"` | a button of the toolbar with the role `button` and a `screen` hands the form it opens the array of the keys of the selected rows; it is off with nothing selected and carries their number in its label; the freeze refuses it anywhere else (see [10-contracts.md](10-contracts.md)) |
 | `Action::count_from(func)` | `count_from` | the button shows the number `{ count }` that the `get` function answers, drawn like a count of the menu; the function takes no parameters and the button is one of the toolbar of a list (role `new` or `button`), else the freeze fails |
 | `Page::new(rows, total).heading(text).notes(lines)` | `heading`, `notes` of the page | `heading` replaces the title of the screen, `notes` are plain text lines shown above the table, or under the empty title when there is no row; both are absent from the answer when empty |
@@ -692,6 +692,16 @@ keeps a slow or failed external step from leaving the database undecided. A task
 when the work must survive a restart, report progress or be cancelled (see
 [05-modules.md](05-modules.md)); the design does not define retry semantics for a failed
 `after_commit` callback beyond that.
+
+A change of the software of the host runs for minutes in a unit of its own, and a task follows it
+with `keel_host::api::follow_software(task, host, job)`. It asks the agent for the progress of the
+job once a second, writes its log into the log of the task, reports the steps as progress under
+`host.software.step.*`, says in the log which program holds the package system while the job waits
+for it, and returns when the job is done, or fails with the key and the text of the agent when the
+job failed or was interrupted. An agent that cannot be reached is asked again for 60 s. The job
+lives in the agent: a task that runs again after a restart of the panel follows the same job when
+its caller keeps the job id in the checkpoint, and it writes the log from the start again.
+Cancelling the task stops the following only, and the log says that the change goes on.
 
 ### Limits
 

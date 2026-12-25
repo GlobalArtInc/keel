@@ -419,14 +419,15 @@ export class KeelActionRunner {
       }
     }
     const option = preview?.option ?? null;
-    if (option !== null) {
+    const always = option?.always === true;
+    if (option !== null && !always) {
       options.checkbox = checkboxOf(option);
     }
     const result = await this.confirms.open(options).afterClosed;
     if (!result.confirmed) {
       return null;
     }
-    return option !== null && result.checked ? { [option.param]: true } : {};
+    return option !== null && (always || result.checked) ? { [option.param]: true } : {};
   }
 
   private confirmText(request: ActionRequest, label: string, count: number): string {

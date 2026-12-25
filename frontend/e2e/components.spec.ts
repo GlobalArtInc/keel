@@ -50,6 +50,9 @@ keelTest.describe('components', { tag: TAG }, () => {
         sectionTabs(page).getByRole('tab', { name: 'Components', exact: true }),
       ).toHaveAttribute('aria-selected', 'true');
       await expect(state(page, WEB_NAME)).toHaveText('On');
+      await expect(row(page, 'nginx')).toHaveAttribute('data-bare', '');
+      await expect(row(page, 'nginx')).toHaveAttribute('data-fixed', '');
+      await expect(row(page, 'nginx').locator('.cell_check > *')).toHaveAttribute('inert', '');
       await expect(menu(page, 'Sites')).toBeVisible();
       await page.locator('body').evaluate((body) => body.setAttribute('data-kept', 'yes'));
 

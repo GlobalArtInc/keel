@@ -1,0 +1,86 @@
+{
+  "keel": 1,
+  "name": "hosting.site.php.modules",
+  "module": "hosting_site",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Unasked",
+    "type": "object"
+  },
+  "result": {
+    "title": "PageView",
+    "type": "object",
+    "properties": {
+      "versions": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ReleaseTick"
+        }
+      },
+      "modules": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ModuleTick"
+        }
+      },
+      "used": {
+        "type": "string"
+      },
+      "only": {
+        "type": "string"
+      },
+      "restart": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "versions",
+      "modules",
+      "used",
+      "only",
+      "restart"
+    ],
+    "$defs": {
+      "ReleaseTick": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "x-ui": {
+              "key": true
+            }
+          },
+          "installed": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "ModuleTick": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "x-ui": {
+              "key": true
+            }
+          },
+          "installed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "installed"
+        ]
+      }
+    }
+  }
+}

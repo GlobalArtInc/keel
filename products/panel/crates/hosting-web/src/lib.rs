@@ -6,6 +6,7 @@ mod functions;
 mod host;
 mod lifecycle;
 mod limit;
+mod modules;
 mod names;
 mod overrides;
 mod page;
@@ -20,7 +21,7 @@ mod widget;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
-use keel::sdk::system::{AccountSource, Caller};
+use keel::sdk::system::{AccountSource, Caller, TaskRunner};
 use keel_host::api::HostExecutor;
 use keel_hosting_users::api::{HostingHomes, HostingUsers};
 
@@ -39,7 +40,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "hosting_site",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["host", "hosting", "cron", "notify", "stats"],
+    requires: &["host", "hosting", "cron", "notify", "stats", "task"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -55,6 +56,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn HostingHomes>()
         .require::<dyn AccountSource>()
         .require::<dyn Caller>()
+        .require::<dyn TaskRunner>()
         .require::<dyn api::DnsProvider>()
         .provide::<dyn api::Sites>(renderer)
         .function(functions::list())
@@ -68,6 +70,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(publish::unpublish())
         .function(functions::open_zone())
         .function(functions::php())
+        .function(modules::page())
+        .function(modules::releases())
+        .function(modules::options())
+        .function(modules::save())
+        .function(modules::follow())
         .function(config::get(Arc::clone(&turn)))
         .function(config::set(Arc::clone(&turn)))
         .before(config::SET, {

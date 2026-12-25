@@ -16,6 +16,11 @@ const ERROR_NOT_FOUND: &str = "host.error.not_found";
 const ERROR_RENDER_FAILED: &str = "host.error.render_failed";
 const ERROR_VALIDATE_FAILED: &str = "host.error.validate_failed";
 const ERROR_UNAVAILABLE: &str = "host.error.unavailable";
+const ERROR_BUSY: &str = "host.error.busy";
+const ERROR_CONFLICT: &str = "host.error.conflict";
+const ERROR_NO_SPACE: &str = "host.error.no_space";
+const ERROR_UNSUPPORTED: &str = "host.error.unsupported";
+const ERROR_CONFIG_BROKEN: &str = "host.error.config_broken";
 
 #[derive(Serialize)]
 #[serde(crate = "keel_sdk::serde")]
@@ -100,9 +105,16 @@ pub(crate) fn failure(key: &str, detail: impl ToString) -> KeelError {
 fn code(key: &str) -> ErrorCode {
     match key {
         ERROR_POLICY => ErrorCode::Forbidden,
-        ERROR_ARGS | ERROR_RENDER_FAILED | ERROR_VALIDATE_FAILED => ErrorCode::Validation,
+        ERROR_ARGS
+        | ERROR_RENDER_FAILED
+        | ERROR_VALIDATE_FAILED
+        | ERROR_CONFIG_BROKEN
+        | ERROR_UNSUPPORTED => ErrorCode::Validation,
         ERROR_NOT_FOUND => ErrorCode::NotFound,
-        ERROR_UNAVAILABLE | ERROR_UNREACHABLE | ERROR_TIMEOUT => ErrorCode::Unavailable,
+        ERROR_BUSY | ERROR_CONFLICT => ErrorCode::Conflict,
+        ERROR_UNAVAILABLE | ERROR_UNREACHABLE | ERROR_TIMEOUT | ERROR_NO_SPACE => {
+            ErrorCode::Unavailable
+        }
         _ => ErrorCode::Internal,
     }
 }
@@ -179,10 +191,16 @@ mod tests {
             ("host.error.args", ErrorCode::Validation),
             ("host.error.render_failed", ErrorCode::Validation),
             ("host.error.validate_failed", ErrorCode::Validation),
+            ("host.error.config_broken", ErrorCode::Validation),
             ("host.error.not_found", ErrorCode::NotFound),
             ("host.error.unavailable", ErrorCode::Unavailable),
             ("host.error.unreachable", ErrorCode::Unavailable),
             ("host.error.timeout", ErrorCode::Unavailable),
+            ("host.error.unsupported", ErrorCode::Validation),
+            ("host.error.busy", ErrorCode::Conflict),
+            ("host.error.conflict", ErrorCode::Conflict),
+            ("host.error.no_space", ErrorCode::Unavailable),
+            ("host.error.interrupted", ErrorCode::Internal),
             (ERROR_RELOAD_FAILED, ErrorCode::Internal),
             ("host.error.exec_failed", ErrorCode::Internal),
             ("host.error.io", ErrorCode::Internal),

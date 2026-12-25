@@ -110,14 +110,16 @@
       },
       "component": {
         "action": {
+          "install": "Install",
+          "modules": "Modules",
           "off": "Turn off",
-          "on": "Turn on"
+          "on": "Turn on",
+          "remove": "Remove"
         },
         "column": {
           "facts": "On this server",
           "name": "Component",
-          "needs": "Needs",
-          "sections": "Sections",
+          "sections": "Covers",
           "state": "State"
         },
         "empty": "No module of this installation declares a component",
@@ -147,12 +149,17 @@
           "again": "Turn it on again here at any time.",
           "again_many": "Turn them on again here at any time.",
           "and": "{first} and {last}",
+          "carries_panel": "{name} cannot be stopped: the panel itself opens through it, since trusted_proxies in its configuration names {proxy}, and that is this server. The panel would close with it.",
           "changes": "What this changes",
           "goes": "{sections}, they need {needs}",
+          "hide": "Only hide it, keep {services} running",
+          "hide_many": "Only hide them, keep {services} running",
           "leaves": "The {sections} section leaves the menu for everyone",
           "leaves_many": "{sections} leave the menu for everyone",
           "lost": "{text}, they need {needs}",
           "lost_one": "{text}, it needs {needs}",
+          "only_hidden": "{name} will only be hidden.",
+          "only_hidden_many": "The chosen components will only be hidden.",
           "safe": "Nothing is stopped or deleted.",
           "silent": "Problems about it are no longer reported",
           "silent_many": "Problems about them are no longer reported",
@@ -167,8 +174,10 @@
           "title": "Stop or start the services of components"
         },
         "state": {
+          "absent": "Not installed",
           "hidden": "Hidden",
           "hiddenWith": "Hidden with {name}",
+          "installed": "Installed",
           "off": "Off",
           "offBoot": "Off, {services} starts again with the server",
           "offBoot_many": "Off, {services} start again with the server",
@@ -182,7 +191,10 @@
           "onStopped": "On, {services} is stopped",
           "onStopped_many": "On, {services} are stopped",
           "onUnknown": "On, the state of {services} is unknown",
+          "partial": "Partly installed",
+          "running": "Running",
           "starting": "Starting {services}",
+          "stopped": "Stopped",
           "stopping": "Stopping {services}"
         }
       },
@@ -195,6 +207,25 @@
       "createdAt": "Created",
       "detail": {
         "empty": "Select a row to see what it holds"
+      },
+      "diff": {
+        "added": "Added line",
+        "beyond": "Changed lines past the first {limit}: {count}, so only the changes are shown",
+        "endings": "Only the line endings changed",
+        "first": "Showing the first {shown} lines of {total}",
+        "hidden": "Changed lines not shown: {count}",
+        "label": "File with its changes",
+        "mode": {
+          "changes": "Only changes",
+          "label": "What to show",
+          "whole": "Whole file"
+        },
+        "removed": "Removed line",
+        "same": "No changes",
+        "skipped": "Unchanged lines hidden: {count}",
+        "tooDifferent": "The two versions differ too much to compare, so the new one is shown whole",
+        "tooLarge": "The file is larger than 256 KiB, so it is shown whole, without the differences",
+        "window": "Showing lines {from}–{to} of {total}"
       },
       "doctor": {
         "action": {
@@ -371,6 +402,56 @@
         "copyLink": "Copy link",
         "linkCopied": "Link copied",
         "linkFailed": "The link could not be copied"
+      },
+      "log": {
+        "copied": "Copied",
+        "copy": "Copy",
+        "copyFailed": "Could not copy",
+        "cut": "the line is cut at {limit} characters",
+        "download": "Download",
+        "end": "To the end",
+        "found": "Found: {count} lines",
+        "found_one": "Found: 1 line",
+        "label": "Log",
+        "level": {
+          "all": "All levels",
+          "error": "Errors",
+          "label": "Level",
+          "warn": "Warnings"
+        },
+        "limit": "Only the last {limit} lines are kept here. Older lines dropped: {count}",
+        "newLines": "New lines appear here",
+        "next": "Next match",
+        "none": "No lines",
+        "only": "Only matching lines",
+        "pause": "Pause",
+        "period": {
+          "custom": "Custom period",
+          "day": "Last 24 hours",
+          "from": "From",
+          "hour": "Last hour",
+          "label": "Period",
+          "order": "The end must be later than the start",
+          "quarter": "Last 15 minutes",
+          "show": "Show",
+          "start": "Choose the start of the period",
+          "tail": "Last lines",
+          "to": "To"
+        },
+        "previous": "Previous match",
+        "resume": "Resume",
+        "search": "Search the log",
+        "state": {
+          "broken": "Connection lost",
+          "ended": "Ended",
+          "live": "Live",
+          "paused": "Paused",
+          "waiting": "Reconnecting"
+        },
+        "time": "Show time",
+        "unmatched": "No line matches",
+        "waiting": "New lines: {count}",
+        "wrap": "Wrap lines"
       },
       "login": "Login",
       "logs": {
@@ -774,6 +855,45 @@
         "failed": "The stream could not be opened or was interrupted.",
         "live": "Live",
         "reconnect": "Reconnect"
+      },
+      "terminal": {
+        "close": "Close the session",
+        "closeShort": "Close",
+        "confirm": {
+          "list": "Text to paste",
+          "text": "Lines in the text: {count}. A line with ↵ runs as a command. Characters that cannot be seen are shown by their codes.",
+          "title": "Paste text that runs at once?"
+        },
+        "copy": "Copy",
+        "down": "Arrow down",
+        "ended": "The session has ended",
+        "input": "Terminal input",
+        "keys": "Extra keys",
+        "label": "Terminal",
+        "leave": "Ctrl+Shift+Enter moves the keyboard out of the terminal",
+        "maximize": "Fill the window",
+        "next": "Next match",
+        "notFound": "Nothing found",
+        "paste": "Paste",
+        "previous": "Previous match",
+        "problem": {
+          "copy": "Could not copy",
+          "large": "Not pasted. Lines in the text: {lines}, size: {size} KiB. One paste takes up to {maxLines} lines and {maxSize} KiB",
+          "load": "The terminal could not be loaded",
+          "lost": "Output came faster than it could be shown, part of it is missing",
+          "paste": "The browser did not give the clipboard. Press Ctrl+Shift+V or Cmd+V in the terminal"
+        },
+        "restore": "Back to the normal size",
+        "search": "Search the terminal",
+        "searchClose": "Close the search",
+        "state": {
+          "closed": "Session ended",
+          "connecting": "Connecting",
+          "open": "Connected",
+          "waiting": "Waiting for the connection"
+        },
+        "status": "Terminal status",
+        "up": "Arrow up"
       },
       "title": "Title",
       "type": "Type",
@@ -1390,9 +1510,14 @@
     "host": {
       "error": {
         "args": "The host operation does not accept these arguments: {detail}",
+        "busy": "The host is still busy with another change of its software: {detail}",
+        "config_broken": "The configuration of a service does not pass its check: {detail}",
+        "conflict": "The change would touch packages of other programs: {detail}",
         "exec_failed": "The program allowed on the host failed: {detail}",
         "frame": "The host agent and the kernel did not understand each other: {detail}",
+        "interrupted": "The change of the software was interrupted, repeat it to finish: {detail}",
         "io": "The host could not read or write a file: {detail}",
+        "no_space": "The host has too little free disk space: {detail}",
         "not_found": "The host has no such resource: {detail}",
         "not_started": "The host module has not started yet",
         "policy": "The host policy does not allow this operation: {detail}",
@@ -1402,7 +1527,17 @@
         "unavailable": "The host lacks the tool this operation needs: {detail}",
         "unknown_op": "The host agent does not know this operation: {detail}",
         "unreachable": "The host agent cannot be reached: {detail}",
+        "unsupported": "The host agent does not support this yet: {detail}",
         "validate_failed": "The configuration check failed and the previous file was restored: {detail}"
+      },
+      "software": {
+        "step": {
+          "check": "Checking the server",
+          "configure": "Configuring",
+          "packages": "Installing the packages",
+          "remove": "Removing the packages",
+          "start": "Starting the services"
+        }
       },
       "system": {
         "cpu": "CPU",
@@ -1697,6 +1832,9 @@
       "component": {
         "keeps": "Zones and records are kept, and other servers can still take the list of zones.",
         "outside_lost": "Other zones in the same BIND that are not listed here stop answering too",
+        "program": {
+          "bind": "Answers for the zones"
+        },
         "replicas": "{count} zones of other servers",
         "replicas_kept": "{count} zones of other servers are still served",
         "replicas_kept_one": "1 zone of another server is still served",
@@ -2559,6 +2697,9 @@
           "logins_kept_one": "1 database user keeps working",
           "logins_one": "1 database user",
           "outside_lost": "Databases on this server that are not in the panel stop too",
+          "program": {
+            "mariadb": "Databases of the clients"
+          },
           "servers": "{count} servers",
           "servers_one": "1 server",
           "servers_zero": "no servers",
@@ -2889,6 +3030,13 @@
         "component": {
           "certificates_lost": "Certificates are not renewed until it is on again",
           "keeps": "Sites, files and settings are kept.",
+          "modules": "{count} modules",
+          "modules_one": "1 module",
+          "modules_zero": "no modules",
+          "program": {
+            "nginx": "Serves the sites",
+            "php": "Runs the scripts of the sites"
+          },
           "sites": "{count} sites",
           "sites_kept": "{count} sites keep working, their certificates are renewed",
           "sites_kept_one": "1 site keeps working, its certificate is renewed",
@@ -2948,6 +3096,13 @@
           "name": "{name} is not a host name",
           "page": "The first page of the site could not be rendered",
           "php": "{php} is not a PHP version",
+          "php_busy": "The installer is busy with another job. Try again when it ends.",
+          "php_catalogue": "The host agent does not list PHP among its programs",
+          "php_changed": "The modules have changed since this page was opened. Reload it and save again.",
+          "php_denied": "The host agent does not allow this: root has to add {add} to {key} in /etc/keel/agent.yaml",
+          "php_module": "The catalogue has no such PHP module",
+          "php_nothing": "Nothing to change",
+          "php_task": "This step runs only as a task",
           "publisher": "The account has no hosting user or has several of them; name the one the site belongs to",
           "removing": "The site {name} is being deleted; wait until it is gone",
           "root": "{root} cannot be the document root: it has to be a directory inside the home directory, and no name in it may start with a dot",
@@ -2982,6 +3137,40 @@
           "tls": "Certificate"
         },
         "php": "PHP version",
+        "php.absent": "PHP is not installed on this server",
+        "php.busy": "The installer is busy with another job. Modules can be changed when it ends.",
+        "php.module.follow.title": "Changing PHP modules",
+        "php.module.modules": "Modules",
+        "php.module.modules.installed": "Installed",
+        "php.module.modules.title": "Module",
+        "php.module.note.removal": "Unticking a module removes it. Sites that need it will stop working. Sites may not answer for a moment while PHP restarts.",
+        "php.module.page.modules": "Modules of PHP",
+        "php.module.page.versions": "Versions",
+        "php.module.unfinished": "Not installed so far: {modules}. If this task has ended, tick what is missing on the PHP page and save again.",
+        "php.module.versions": "Version",
+        "php.module.versions.installed": "Installed",
+        "php.module.versions.title": "Version",
+        "php.only": "This server carries PHP {version} only. Other versions need one more package source, and only root of this server can allow it.",
+        "php.only_named": "{system} carries PHP {version} only. Other versions need one more package source, and only root of this server can allow it.",
+        "php.purpose.bcmath": "exact arithmetic for shops",
+        "php.purpose.curl": "requests to other services",
+        "php.purpose.gd": "pictures",
+        "php.purpose.imagick": "pictures, more formats",
+        "php.purpose.intl": "languages and dates",
+        "php.purpose.mbstring": "text in any language",
+        "php.purpose.mysql": "MariaDB and MySQL",
+        "php.purpose.opcache": "faster pages: compiled scripts stay in memory",
+        "php.purpose.pgsql": "PostgreSQL",
+        "php.purpose.redis": "Redis cache",
+        "php.purpose.soap": "SOAP services",
+        "php.purpose.xml": "XML and feeds",
+        "php.purpose.zip": "archives, plugin updates",
+        "php.reason.denied": "root has to add {add} to {key} in /etc/keel/agent.yaml",
+        "php.reason.part": "A part of PHP, it cannot be removed",
+        "php.restart": "Version {version}. PHP restarts after saving",
+        "php.title": "PHP",
+        "php.used": "{count} sites use PHP {version}",
+        "php.used_one": "1 site uses PHP {version}",
         "root": "Document root",
         "service": {
           "title": "Sites"
@@ -3083,6 +3272,7 @@
         },
         "component": {
           "accounts": "{count} accounts",
+          "accounts_hidden": "FTP accounts keep signing in",
           "accounts_kept": "{count} FTP accounts keep working",
           "accounts_kept_one": "1 FTP account keeps working",
           "accounts_lost": "{count} FTP accounts can no longer sign in",
@@ -3090,6 +3280,9 @@
           "accounts_one": "1 account",
           "accounts_zero": "no accounts",
           "keeps": "Accounts, passwords and files are kept.",
+          "program": {
+            "vsftpd": "Serves the FTP accounts"
+          },
           "title": "FTP server"
         },
         "create": {
@@ -3148,6 +3341,10 @@
           "mailboxes_one": "1 mailbox",
           "mailboxes_zero": "no mailboxes",
           "panel_lost": "The panel sends its own mail through this server: notifications and password links do not go out",
+          "program": {
+            "dovecot": "Keeps the mailboxes, IMAP",
+            "postfix": "Receives and sends mail"
+          },
           "queue_lost": "Mail that sites send through sendmail waits in the queue; sites that send to port 25 get an error",
           "title": "Mail server"
         },
