@@ -3,6 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ipnet::IpNet;
 use keel_sdk::{ModuleDef, ProductManifest};
 use keel_types::Id;
 use serde_json::Value;
@@ -27,6 +28,7 @@ pub struct Composition {
     instance_key: Option<InstanceKey>,
     sections: Sections,
     data_dir: PathBuf,
+    trusted_proxies: Vec<IpNet>,
 }
 
 #[derive(Clone)]
@@ -41,6 +43,7 @@ pub struct Graph {
     instance_key: Option<InstanceKey>,
     sections: Sections,
     data_dir: PathBuf,
+    trusted_proxies: Vec<IpNet>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,6 +151,7 @@ impl Default for Composition {
             instance_key: None,
             sections: Sections::default(),
             data_dir: PathBuf::from(crate::config::DATA_DIR),
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -213,6 +217,11 @@ impl Composition {
 
     pub fn data_dir(mut self, path: impl Into<PathBuf>) -> Self {
         self.data_dir = path.into();
+        self
+    }
+
+    pub fn trusted_proxies(mut self, proxies: Vec<IpNet>) -> Self {
+        self.trusted_proxies = proxies;
         self
     }
 
@@ -349,6 +358,7 @@ impl Composition {
                 instance_key: self.instance_key,
                 sections: self.sections,
                 data_dir: self.data_dir,
+                trusted_proxies: self.trusted_proxies,
             })
         } else {
             Err(CompositionError { problems })
@@ -532,6 +542,10 @@ impl Graph {
 
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    pub fn trusted_proxies(&self) -> &[IpNet] {
+        &self.trusted_proxies
     }
 }
 

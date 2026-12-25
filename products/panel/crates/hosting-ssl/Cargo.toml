@@ -17,6 +17,7 @@ keel-host = { workspace = true }
 keel-hosting-web = { workspace = true }
 keel-system = { workspace = true, features = ["cron", "notify"] }
 rustls = { workspace = true }
+tracing = { workspace = true }
 x509-parser = { workspace = true }
 
 [dev-dependencies]
