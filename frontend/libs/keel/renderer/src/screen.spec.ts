@@ -298,6 +298,31 @@ describe('keel-screen', () => {
     ]);
   });
 
+  it('a card without a title hands the tab the name of its list, or the function name', async () => {
+    const titles: unknown[] = [];
+    for (const func of ['dns.zone.get', 'dns.host.get']) {
+      TestBed.resetTestingModule();
+      const host: Partial<KeelWorkspaceHost> = {
+        activeId: () => 'tab',
+        retitle: (...call) => void titles.push(call),
+      };
+      TestBed.configureTestingModule({
+        providers: [{ provide: KEEL_WORKSPACE, useValue: host }],
+      });
+      const client = new KeelMockClient({
+        boot: BOOT,
+        descriptors: [{ ...GET, name: func, ui: undefined }],
+        catalogue: { lang: 'en', messages: MESSAGES },
+        answers: { [func]: ok({ id: ID }) },
+      });
+      await render(func, client, { id: ID });
+    }
+    expect(titles).toEqual([
+      ['dns.zone.get', 'Zones', false],
+      ['dns.host.get', 'dns.host.get', false],
+    ]);
+  });
+
   it('a query member named params stays a query member instead of replacing the screen parameters', async () => {
     const client = new KeelMockClient({
       boot: BOOT,

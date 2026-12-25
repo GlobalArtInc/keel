@@ -111,6 +111,11 @@ async function answer(func: string, title: string): Promise<void> {
   await settle();
 }
 
+async function answerUntitled(func: string): Promise<void> {
+  question(func).answer({ name: func } as Descriptor);
+  await settle();
+}
+
 async function refuse(func: string): Promise<void> {
   question(func).refuse(new Error('forbidden'));
   await settle();
@@ -395,10 +400,61 @@ describe('the open pages workspace', () => {
     await refuse('dns.zone.create');
     expect(tab('/f/dns.zone.create').label).toBe('No access');
 
+    await go('/f/dns.host.create');
+    await go('/f/dns.zone.list');
+    await refuse('dns.host.create');
+    expect(tab('/f/dns.host.create').label).toBe('dns.host.create');
+
     await go('/f/dns.record.create');
     await go('/f/dns.zone.list');
     await refuse('dns.record.create');
-    expect(tab('/f/dns.record.create').label).toBe('dns.record.create');
+    expect(tab('/f/dns.record.create').label).toBe('Records');
+    await go('/f/dns.record.create');
+    keel.retitle('dns.record.create', 'No access', true);
+    expect(tab('/f/dns.record.create').label).toBe('No access');
+  });
+
+  it('a function without a title is named by its list, and by itself without one', async () => {
+    workspace();
+    await settle();
+    await go('/f/dns.zone.get');
+    await answerUntitled('dns.zone.get');
+    expect(tab('/f/dns.zone.get').label).toBe('Zones');
+
+    await go('/f/dns.host.get');
+    await answerUntitled('dns.host.get');
+    expect(tab('/f/dns.host.get').label).toBe('dns.host.get');
+  });
+
+  it('a list that heads a section gives the name of the section, one that is only a tab its own', async () => {
+    payload.set(bootAs(ADMIN, [], SECTIONED));
+    workspace();
+    await settle();
+    await go('/f/dns.zone.get');
+    await answerUntitled('dns.zone.get');
+    expect(tab('/f/dns.zone.get').label).toBe('Zone section');
+
+    await go('/f/dns.record.get');
+    await answerUntitled('dns.record.get');
+    expect(tab('/f/dns.record.get').label).toBe('Records');
+  });
+
+  it('a restored tab named by a function without a title, a view included, takes the name of its list', async () => {
+    payload.set({ ...bootAs(ADMIN), views: ['dns.record.files'] });
+    store(ADMIN, [
+      { ...v1Tab('/f/dns.zone.get?id=z1'), label: 'dns.zone.get' },
+      { ...v1Tab('/f/dns.record.files'), label: 'dns.record.files' },
+    ]);
+    workspace();
+    await settle();
+    expect(asked).toEqual(['dns.zone.get']);
+
+    await answerUntitled('dns.zone.get');
+    expect(
+      tabs()
+        .tabs()
+        .map((item) => item.label),
+    ).toEqual(['Zones', 'Records']);
   });
 
   it('restored tabs named by a function are repaired with one request for each function', async () => {
