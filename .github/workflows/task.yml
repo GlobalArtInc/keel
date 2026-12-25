@@ -31,6 +31,7 @@ jobs:
       services: ${{ steps.scope.outputs.services }}
       shell: ${{ steps.scope.outputs.shell }}
       frontend: ${{ steps.scope.outputs.frontend }}
+      contracts: ${{ steps.scope.outputs.contracts }}
 
     steps:
       - name: Checkout
@@ -71,6 +72,10 @@ jobs:
           if grep -q '^frontend/' <<<"$changed"; then frontend=true; fi
           docs=false
           if grep -q '^docs/' <<<"$changed"; then docs=true; fi
+          contracts=false
+          if grep -qE '^(products|contracts|crates/(dbclient|host|kernel|system|types))/|(^|/)i18n/[^/]+\.json$' <<<"$changed"; then
+            contracts=true
+          fi
 
           {
             echo "base=$base"
@@ -79,6 +84,7 @@ jobs:
             echo "shell=$shell"
             echo "frontend=$frontend"
             echo "docs=$docs"
+            echo "contracts=$contracts"
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: Vocabulary
@@ -204,6 +210,93 @@ jobs:
             esac
           done
           cargo test --no-fail-fast "${crates[@]/#/--package=}" ${features:+--features "$features"}
+
+  contracts:
+    name: contracts
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.contracts == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel
+          POSTGRES_DB: postgres
+        ports: ['5432']
+        options: >-
+          --health-cmd "pg_isready -U keel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: task-contracts
+          save-if: 'true'
+
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
+        with:
+          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
+          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
+
+      - name: Install the frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the shell the binary embeds
+        working-directory: frontend
+        run: pnpm build
+
+      - name: Wait for the test services
+        uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+
+      - name: Build the binary with the demo bundle
+        run: cargo build -p keel-bin
+
+      - name: Regenerate the descriptor dump and the OpenAPI document
+        id: generate
+        env:
+          KEEL_UPDATE_DUMP: '1'
+        run: hack/descriptors.sh target/debug/keel
+
+      - name: Contracts are up to date
+        id: drift
+        if: ${{ !cancelled() && steps.generate.outcome == 'success' }}
+        run: |
+          changes=$(git status --porcelain -- contracts)
+          if [ -n "$changes" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            head -n 50 <<<"$changes"
+            echo "::error::contracts are out of date"
+            exit 1
+          fi
+
+      - name: Hand out the regenerated contracts
+        if: ${{ !cancelled() && steps.drift.outputs.changed == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: contracts
+          path: |
+            contracts/dump
+            contracts/openapi.json
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Every key the registry emits is translated in en and ru
+        if: ${{ !cancelled() && steps.generate.outcome == 'success' }}
+        run: cargo run -p keel-dev -- i18n missing --dump contracts/dump
 
   frontend:
     name: frontend lint, test, build, storybook
