@@ -76,9 +76,14 @@ server {
         proxy_set_header X-Forwarded-Server "";
         proxy_set_header X-Forwarded-Ssl "";
         proxy_set_header X-Forwarded-Scheme "";
+        proxy_set_header X-Forwarded-Protocol "";
+        proxy_set_header X-Url-Scheme "";
+        proxy_set_header Front-End-Https "";
         proxy_set_header X-Client-IP "";
         proxy_set_header True-Client-IP "";
         proxy_set_header CF-Connecting-IP "";
+        proxy_set_header X-Cluster-Client-IP "";
+        proxy_set_header Fastly-Client-IP "";
         proxy_set_header X-Original-URL "";
         proxy_set_header X-Rewrite-URL "";
         proxy_set_header Proxy "";

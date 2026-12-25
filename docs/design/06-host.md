@@ -746,13 +746,14 @@ that is a link of another owner than its target, as `ln -s` run by root makes it
 from the first start with this template on, though it was served before; `chown -h <user> <link>`,
 with the owner of the target, brings the site back.
 
-At every start `hosting-web` renders the files of the sites that are there once more in the background,
-so a site made by an older version gets the template of the new one without an edit. A file that is
-already current costs neither a check nor a reload. The state of an active site does not change,
-whatever the outcome, and its files are not touched. A `pending` site, one whose write was cut short,
-gets its document root prepared and then its files, and becomes `active` or `error`; a site in `error`
-gets its files, its root only when the root was the error, and becomes `active` when they are accepted.
-A suspended site is rendered as suspended and keeps answering 403.
+At every start `hosting-web` renders the files of the sites that are there once more in the
+background, so a site made by an older version gets the template of the new one without an edit. A
+file that is already current costs neither a check nor a reload, except that nginx is reloaded once
+for all the sites that forward, for the reason given below. The state of an active site does not
+change, whatever the outcome, and its files are not touched. A `pending` site, one whose write was
+cut short, gets its document root prepared and then its files, and becomes `active` or `error`; a
+site in `error` gets its files, its root only when the root was the error, and becomes `active` when
+they are accepted. A suspended site is rendered as suspended and keeps answering 403.
 
 A block that was refused stays as it was and is tried again after 30 seconds and then at growing
 intervals, up to an hour. Where the block in force does not check the document root, the log says so at
@@ -782,7 +783,8 @@ The application learns the client from `X-Real-IP` and `X-Forwarded-For`, which 
 address of the connection and never appended to, from `X-Forwarded-Proto`, `X-Forwarded-Host` and
 `X-Forwarded-Port`. Headers in which the client could write a false address, name or path are
 removed: `Forwarded`, `X-Forwarded-Prefix`, `X-Forwarded-Server`, `X-Forwarded-Ssl`,
-`X-Forwarded-Scheme`, `X-Client-IP`, `True-Client-IP`, `CF-Connecting-IP`, `X-Original-URL`,
+`X-Forwarded-Scheme`, `X-Forwarded-Protocol`, `X-Url-Scheme`, `Front-End-Https`, `X-Client-IP`,
+`True-Client-IP`, `CF-Connecting-IP`, `X-Cluster-Client-IP`, `Fastly-Client-IP`, `X-Original-URL`,
 `X-Rewrite-URL` and `Proxy`. `Upgrade` is passed on only for `websocket`, decided by two variables
 of the server block: any other protocol, `h2c` above all, would open a tunnel in which nginx no
 longer replaces these headers. The answer may take 300 seconds. The body of a request may be 100 MB,
@@ -791,6 +793,11 @@ unless the own lines of the site set `client_max_body_size` outside a `location`
 directory itself. The challenge location and the `403` of a suspended site work as for any other
 site, and a suspended one names no address at all. One that is being deleted answers `503` and names
 no address either.
+
+An agent that is killed between writing a block and reloading nginx leaves a current file that nginx
+has not read, and the next render of the same block changes nothing and reloads nothing. For a site
+that forwards, `hosting-web` therefore asks for a reload whenever the file was already current, and
+the site counts as moved or emptied only after it.
 
 The template takes `target` and `removing` as variables that may be absent, so an agent of this
 release renders the sites of a panel of the previous one while the two are updated in turn. The way

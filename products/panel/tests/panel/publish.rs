@@ -11,7 +11,7 @@ use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 
 use crate::bridge::with_dns;
 use crate::support::{
-    PATIENCE, Site, composed, create, data, eventually, panel, rows, state_becomes,
+    PATIENCE, Site, composed, create, data, eventually, panel, rows, run_job, state_becomes,
 };
 
 const PUBLISH: &str = "hosting.site.publish";
@@ -26,6 +26,21 @@ const TARGET: &str = "http://127.0.0.1:3000";
 const TARGET_REFUSED: &str = "hosting.site.error.target";
 const REMOVING: &str = "hosting.site.error.removing";
 const NOWHERE: &str = "https://127.0.0.1:1/directory";
+const POLL_JOB: &str = "notify.problems.poll";
+const STUCK: &str = "SELECT params_json->>'domain' FROM notify_problem WHERE cleared_at IS NULL AND key = 'hosting.site.stuck'";
+const REFUSE_ONCE: &str = "
+CREATE SEQUENCE attempts;
+CREATE FUNCTION refuse_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.domain = 'app.example.net' AND NEW.state = 'active' THEN
+        IF nextval('attempts') = 1 THEN
+            RAISE EXCEPTION 'the first write is lost';
+        END IF;
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER refuse_once BEFORE UPDATE ON hosting_site FOR EACH ROW EXECUTE FUNCTION refuse_once();
+";
 
 async fn module(harness: &Harness, func: &str, params: Value) -> Reply {
     module_for(harness, Who::A1, func, params).await
@@ -82,10 +97,11 @@ fn files(root: &Path) -> usize {
 }
 
 fn checks(site: &Site) -> usize {
-    site.calls()
-        .iter()
-        .filter(|call| *call == "nginx -t")
-        .count()
+    called(site, "nginx -t")
+}
+
+fn called(site: &Site, command: &str) -> usize {
+    site.calls().iter().filter(|call| *call == command).count()
 }
 
 async fn count(harness: &Harness, table: &str) -> String {
@@ -158,6 +174,21 @@ fn with(mut params: Value, field: &str, value: Value) -> Value {
     params
 }
 
+fn plain(harness: &Harness, domain: &str) -> Value {
+    with(
+        with(application(harness), "domain", json!(domain)),
+        "aliases",
+        json!([]),
+    )
+}
+
+async fn another(harness: &Harness, domain: &str) -> String {
+    let reply = module(harness, PUBLISH, plain(harness, domain)).await;
+    let id = data(&reply)["id"].as_str().expect("an id").to_owned();
+    stands(harness, &id, "active").await;
+    id
+}
+
 async fn stands(harness: &Harness, id: &str, state: &str) {
     let sql = format!("SELECT state FROM hosting_site WHERE id = '{id}'");
     eventually(&format!("the site {id} in state {state}"), async || {
@@ -220,9 +251,14 @@ fn block(site: &Site, tls: &str, acme: &str, port: u16) -> String {
         proxy_set_header X-Forwarded-Server "";
         proxy_set_header X-Forwarded-Ssl "";
         proxy_set_header X-Forwarded-Scheme "";
+        proxy_set_header X-Forwarded-Protocol "";
+        proxy_set_header X-Url-Scheme "";
+        proxy_set_header Front-End-Https "";
         proxy_set_header X-Client-IP "";
         proxy_set_header True-Client-IP "";
         proxy_set_header CF-Connecting-IP "";
+        proxy_set_header X-Cluster-Client-IP "";
+        proxy_set_header Fastly-Client-IP "";
         proxy_set_header X-Original-URL "";
         proxy_set_header X-Rewrite-URL "";
         proxy_set_header Proxy "";
@@ -670,6 +706,8 @@ async fn a_withdrawn_site_goes_only_after_its_block_forwards_nowhere_and_takes_a
         .call(Who::A1, EDIT, json!({ "id": id, "aliases": [] }))
         .await;
     assert_eq!(edited.error().expect("the site is going").key, REMOVING);
+    run_job(&harness, POLL_JOB).await;
+    assert_eq!(rows(&harness, STUCK).await, [DOMAIN]);
 
     site.break_check("nginx", false);
     let again = module(&harness, UNPUBLISH, withdraw).await;
@@ -681,6 +719,8 @@ async fn a_withdrawn_site_goes_only_after_its_block_forwards_nowhere_and_takes_a
         again.error()
     );
     gone(&harness, &site).await;
+    run_job(&harness, POLL_JOB).await;
+    assert!(rows(&harness, STUCK).await.is_empty());
     for table in ["hosting_certificate", "hosting_ftp_user", "hosting_backup"] {
         assert_eq!(count(&harness, table).await, "0", "{table}");
     }
@@ -872,5 +912,87 @@ async fn a_suspended_site_is_moved_without_forwarding_until_it_is_resumed() {
         served(&site).contains("proxy_pass http://127.0.0.1:4000;")
     })
     .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_block_that_is_already_there_is_loaded_before_the_site_counts_as_moved() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let id = published(&harness).await;
+    let acme = "/var/lib/keel-panel-acme";
+    fs::write(site.vhost(DOMAIN), block(&site, "", acme, 4000))
+        .expect("the block an agent wrote before it was killed");
+    let reload = "systemctl reload nginx";
+    let before = called(&site, reload);
+    let moved = module(
+        &harness,
+        RETARGET,
+        json!({ "id": id, "origin": ORIGIN, "target": "http://127.0.0.1:4000" }),
+    )
+    .await;
+    data(&moved);
+    stands(&harness, &id, "active").await;
+    assert_eq!(served(&site), block(&site, "", acme, 4000));
+    assert_eq!(called(&site, reload), before + 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_site_whose_write_is_lost_is_tried_again_and_keeps_no_other_waiting() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let first = published(&harness).await;
+    let second = another(&harness, "two.example").await;
+    harness
+        .db()
+        .execute_unprepared(REFUSE_ONCE)
+        .await
+        .expect("a write that is refused once");
+    let suspended = harness
+        .call(
+            Who::Reseller,
+            "keel.account.suspend",
+            json!({ "id": harness.fixtures().accounts.a1 }),
+        )
+        .await;
+    data(&suspended);
+    for (id, domain) in [(&second, "two.example"), (&first, DOMAIN)] {
+        eventually(&format!("{domain} is refused"), async || {
+            fs::read_to_string(site.vhost(domain)).is_ok_and(|text| text.contains("return 403;"))
+        })
+        .await;
+        stands(&harness, id, "active").await;
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_repeat_takes_the_zone_the_account_has_and_refuses_one_of_another_account() {
+    let site = Site::new();
+    let harness = with_dns(&site).boot().await;
+    hosted(&harness, Who::A1, "alice").await;
+    for (who, domain) in [(Who::A1, "own.example"), (Who::A2, "foreign.example")] {
+        let id = another(&harness, domain).await;
+        let zone = harness
+            .call(who, "dns.zone.create", json!({ "name": domain }))
+            .await;
+        data(&zone);
+        let again = module(
+            &harness,
+            PUBLISH,
+            with(plain(&harness, domain), "dnsZone", json!(true)),
+        )
+        .await;
+        if who == Who::A1 {
+            assert_eq!(data(&again)["id"], json!(id));
+        } else {
+            assert_eq!(
+                only_field(&again).key.as_deref(),
+                Some("dns.zone.error.exists")
+            );
+        }
+    }
+    assert_eq!(count(&harness, "dns_zone").await, "2");
     harness.finish().await;
 }

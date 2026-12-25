@@ -1061,7 +1061,9 @@ functions cannot see:
 - an address that was given up is not handed to another application while a server block may still
   name it. After `hosting.site.unpublish`, which answers `{ state: "removing" }` before the block is
   replaced, the port is free when the row of the site is gone, and not before; after
-  `hosting.site.retarget` the old port is free when the site is `active` with the new address.
+  `hosting.site.retarget` the old port is free when the site is `active` with the new address. The
+  processes nginx had before the reload still finish the requests they have begun, so the port goes to
+  another application no sooner than 60 seconds after the answer that showed it free.
 
 `origin` ties the site to the application: a call with another `origin` does not find it. One
 application may have several domains, each a site of its own.

@@ -124,6 +124,7 @@
         "pending": "Pending",
         "removing": "Being deleted"
       },
+      "stuck": "The site {domain} could not be deleted: {error}. Until it is, nginx may go on forwarding the domain to the application, and the port of the application stays taken",
       "target": "Address of the application",
       "user": "Hosting user",
       "widget": {

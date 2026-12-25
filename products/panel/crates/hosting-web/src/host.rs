@@ -161,7 +161,7 @@ impl Effects {
     }
 
     async fn apply_on(&self, db: &Db, origin: Origin, ids: &[String], files: Files) -> Result<()> {
-        let (emptied, mut first) = self.settle_all(db, &origin, ids, files).await?;
+        let (emptied, mut first) = self.settle_all(db, &origin, ids, files).await;
         for id in emptied {
             if let Err(error) = self.finish(db, &id).await {
                 self.turn.leave(&id);
@@ -177,24 +177,24 @@ impl Effects {
         origin: &Origin,
         ids: &[String],
         files: Files,
-    ) -> Result<(Vec<String>, Option<KeelError>)> {
+    ) -> (Vec<String>, Option<KeelError>) {
         let _turn = self.turn.lock().await;
         let mut emptied = Vec::new();
         let mut first = None;
         for id in ids {
-            match self.settle(db, origin, id, files).await? {
-                Settled::Served => {}
-                Settled::Refused(error) => {
+            match self.settle(db, origin, id, files).await {
+                Ok(Settled::Served) => {}
+                Ok(Settled::Refused(error)) => {
                     first.get_or_insert(error);
                 }
-                Settled::Emptied => emptied.push(id.clone()),
-                Settled::Stuck(error) => {
+                Ok(Settled::Emptied) => emptied.push(id.clone()),
+                Ok(Settled::Stuck(error)) | Err(error) => {
                     self.turn.leave(id);
                     first.get_or_insert(error);
                 }
             }
         }
-        Ok((emptied, first))
+        (emptied, first)
     }
 
     async fn finish(&self, db: &Db, id: &str) -> Result<()> {
@@ -210,18 +210,22 @@ impl Effects {
         let Err(error) = deleted else {
             return Ok(());
         };
-        let left = site::Entity::update_many()
-            .col_expr(site::Column::Error, Expr::value(detail(&error)))
-            .col_expr(site::Column::UpdatedAt, Expr::value(self.clock.now()))
-            .filter(site::Column::Id.eq(id))
-            .filter(site::Column::State.eq(site::STATE_REMOVING))
-            .exec(db)
-            .await?;
-        if left.rows_affected == 0 {
+        if self.note(db, &[id.to_owned()], &error).await? == 0 {
             Ok(())
         } else {
             Err(error)
         }
+    }
+
+    async fn note(&self, db: &Db, ids: &[String], error: &KeelError) -> Result<u64> {
+        Ok(site::Entity::update_many()
+            .col_expr(site::Column::Error, Expr::value(detail(error)))
+            .col_expr(site::Column::UpdatedAt, Expr::value(self.clock.now()))
+            .filter(site::Column::Id.is_in(ids))
+            .filter(site::Column::State.eq(site::STATE_REMOVING))
+            .exec(db)
+            .await?
+            .rows_affected)
     }
 
     async fn refresh(&self, db: &Db, ids: Vec<String>) -> Vec<String> {
@@ -234,9 +238,17 @@ impl Effects {
                 error = error.key(),
                 "the host agent did not answer, so the server blocks of the sites wait to be brought up to date"
             );
+            if let Err(unsaved) = self.note(db, &ids, &error).await {
+                tracing::error!(
+                    error = unsaved.key(),
+                    detail = detail(&unsaved),
+                    "the sites being deleted do not show why they wait"
+                );
+            }
             return ids;
         }
         let mut waiting = Vec::new();
+        let mut unloaded = Vec::new();
         for id in ids {
             let turn = self.turn.lock().await;
             let row = match site::Entity::find_by_id(&id).one(db).await {
@@ -255,7 +267,10 @@ impl Effects {
                     continue;
                 }
             };
-            match self.refresh_one(&host, db, &origin, &row).await {
+            match self
+                .refresh_one(&host, db, &origin, &row, &mut unloaded)
+                .await
+            {
                 Ok(Settled::Served) => {}
                 Ok(Settled::Emptied) => {
                     drop(turn);
@@ -276,6 +291,18 @@ impl Effects {
                 }
             }
         }
+        if !unloaded.is_empty() {
+            let _turn = self.turn.lock().await;
+            if let Err(error) = load(&host).await {
+                tracing::error!(
+                    sites = unloaded.len(),
+                    error = error.key(),
+                    detail = detail(&error),
+                    "nginx was not reloaded, so it may still forward some sites to an earlier address"
+                );
+                waiting.extend(unloaded);
+            }
+        }
         self.turn.outdated.tried();
         waiting
     }
@@ -286,10 +313,13 @@ impl Effects {
         db: &Db,
         origin: &Origin,
         row: &site::Model,
+        unloaded: &mut Vec<String>,
     ) -> Result<Settled> {
         let files = match row.state.as_str() {
             site::STATE_ACTIVE => {
-                self.render(host, db, row, Blame::Row).await?;
+                if !self.write(host, db, row, Blame::Row).await? && forwards(row) {
+                    unloaded.push(row.id.clone());
+                }
                 return Ok(Settled::Served);
             }
             site::STATE_PENDING => Files::Prepare,
@@ -502,6 +532,19 @@ impl Effects {
         row: &site::Model,
         blame: Blame,
     ) -> Result<()> {
+        if !self.write(host, db, row, blame).await? && forwards(row) {
+            load(host).await?;
+        }
+        Ok(())
+    }
+
+    async fn write(
+        &self,
+        host: &Host<'_>,
+        db: &Db,
+        row: &site::Model,
+        blame: Blame,
+    ) -> Result<bool> {
         let (user, home) = self.owner(db, row).await?;
         let domain = names::host_name(&row.domain, "domain")?;
         let aliases = names::aliases(&domain, &row.aliases.0)?;
@@ -574,8 +617,7 @@ impl Effects {
         if let Some(version) = dropped.filter(|version| kept != Some(*version)) {
             remove_pool(host, &file, version).await?;
         }
-        served?;
-        Ok(())
+        served
     }
 
     async fn tls(&self, db: &Db, site: &str) -> Result<Option<SiteTls>> {
@@ -641,7 +683,7 @@ impl Effects {
             }
         }
         if removed {
-            host.services().reload(NGINX, Some(NGINX_CHECK)).await?;
+            load(&host).await?;
         }
         for version in emptied {
             host.services()
@@ -773,7 +815,7 @@ impl Sites for Renderer {
             functions::leave(db, effects.clock.now(), site::Column::AccountId.eq(account)).await?;
         let (_, refused) = effects
             .settle_all(db, &origin, &forwarding, Files::Keep)
-            .await?;
+            .await;
         refused.map_or(Ok(()), Err)
     }
 
@@ -828,6 +870,14 @@ async fn installed_file(host: &Host<'_>, dest: &Dest) -> Result<Option<String>> 
 
 fn link_check(home: &str) -> String {
     format!("disable_symlinks if_not_owner from={home};")
+}
+
+fn forwards(row: &site::Model) -> bool {
+    row.target.is_some() || row.is_removing()
+}
+
+async fn load(host: &Host<'_>) -> Result<()> {
+    host.services().reload(NGINX, Some(NGINX_CHECK)).await
 }
 
 fn document_path(home: &str, root: &str) -> Result<String> {

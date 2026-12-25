@@ -107,6 +107,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(widget::shortcut())
         .contribute(svc::kind(Arc::clone(&turn)))
         .contribute(problems::source(Arc::clone(&turn)))
+        .contribute(problems::stuck())
         .contribute(lifecycle::contribution(turn, emptying))
         .contribute(
             ConfigTemplate::new(

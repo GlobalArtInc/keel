@@ -321,6 +321,25 @@ pub(crate) fn zones<P>(call: &Call<P>) -> Result<bool> {
     Ok(call.require::<dyn Components>()?.shown("dns"))
 }
 
+pub(crate) async fn has_zone<P: Send + Sync>(
+    call: &Call<P>,
+    account: Id,
+    domain: &str,
+) -> Result<bool> {
+    let invoke = |func: &str, params: Value| call.invoke(func, params);
+    call.require::<dyn DnsProvider>()?
+        .add_records(&invoke, &zone_of(call, account, domain), &[])
+        .await
+}
+
+fn zone_of<P>(call: &Call<P>, account: Id, domain: &str) -> SiteZone {
+    SiteZone {
+        name: domain.to_owned(),
+        account,
+        own_account: account == call.principal().account_id,
+    }
+}
+
 pub(crate) async fn ask<P: Send + Sync>(
     call: &Call<P>,
     id: &Id,
@@ -333,17 +352,8 @@ pub(crate) async fn ask<P: Send + Sync>(
     if zone {
         let dns = call.require::<dyn DnsProvider>()?;
         let after = |hook: Deferred| call.after_commit(hook);
-        dns.add_zone(
-            &invoke,
-            &after,
-            id,
-            &SiteZone {
-                name: domain.to_owned(),
-                account,
-                own_account: account == call.principal().account_id,
-            },
-        )
-        .await?;
+        dns.add_zone(&invoke, &after, id, &zone_of(call, account, domain))
+            .await?;
     }
     if certificate {
         call.require::<dyn SiteCertificates>()?

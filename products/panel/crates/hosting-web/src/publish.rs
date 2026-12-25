@@ -5,7 +5,8 @@ use keel::sdk::sea_orm::{
 use keel_hosting_users::api::{HostingUser, HostingUsers};
 
 use crate::functions::{
-    DELETE, MANAGE, NewSite, SITE_ID, USER, apply_after_commit, ask, place, ready, staying, zones,
+    DELETE, MANAGE, NewSite, SITE_ID, USER, apply_after_commit, ask, has_zone, place, ready,
+    staying, zones,
 };
 use crate::host::{Files, Turn, lacks_root};
 use crate::names::{self, ALIASES_MAX};
@@ -136,7 +137,8 @@ async fn repeat(
         .id
         .parse()
         .map_err(|_| KeelError::internal(SITE_ID).param("site", row.id.as_str()))?;
-    ask(call, &id, account, &row.domain, zone, certificate).await?;
+    let missing = zone && !has_zone(call, account, &row.domain).await?;
+    ask(call, &id, account, &row.domain, missing, certificate).await?;
     let lacking = lacks_root(&row);
     let mut change = site::ActiveModel {
         id: Set(row.id),
