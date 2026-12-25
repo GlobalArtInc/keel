@@ -188,7 +188,7 @@ fn postgres_key(state: &str) -> &'static str {
 
 fn mysql_key(number: u16) -> &'static str {
     match number {
-        1045 | 1698 | 2059 => AUTH,
+        1045 | 1130 | 1698 | 2059 => AUTH,
         1251 => UNSUPPORTED,
         1044 | 1142 | 1143 | 1227 | 1370 | 1410 => DENIED,
         1007 | 1396 => EXISTS,
@@ -241,6 +241,8 @@ mod tests {
         assert_eq!(postgres_key("08006"), CONNECT);
         assert_eq!(postgres_key("XX000"), SERVER);
         assert_eq!(mysql_key(1045), AUTH);
+        assert_eq!(mysql_key(1130), AUTH);
+        assert_eq!(mysql_key(1129), SERVER);
         assert_eq!(mysql_key(1396), EXISTS);
         assert_eq!(mysql_key(1969), TIMEOUT);
         assert_eq!(mysql_key(1064), SERVER);

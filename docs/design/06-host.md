@@ -511,7 +511,7 @@ and after them the names of the logins, each group in ascending order, then `FOR
 the databases its logins own, and the row of a login under its name. `hosting.database.release` and
 `hosting.database.user.release` take the names of their rows, server by server and in ascending
 order, before the rows themselves and wait for no account. The order is that of the bytes, sorted by
-the panel and never by the collation of its database. `hosting.database.server.delete` holds the row
+the panel and never by the collation of its database. `hosting.database.server.forget` holds the row
 of the server `FOR UPDATE`, then the names of the databases and after them of the logins on it, and
 then the rows of databases before those of database users; no hook that holds a name waits for the
 row of a server. No cycle closes: two adoptions meet their names in the same order, a hook that

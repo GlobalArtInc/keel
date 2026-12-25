@@ -1371,30 +1371,31 @@ missing rights, a superuser login, an open `public` schema, TLS off and the pane
 whose database and role are never offered or changed. A check that finds the server silent sets
 `state = error`, which the problem source reports to administrators until a check finds it again. A
 server is deleted only while no database or database user of the panel is on it, a row being
-inserted at that moment included, and `local` never. One case goes further, so that a server that is
-gone for good can leave the panel: when all the rows on it are taken over, the deletion asks the
-server itself in its `before` hook, and if none answers (no address, no connection, no reply in
-time, or another identity than the stored one) the databases, the logins, `suspended` and `behind`
-ones included, and their rights go with the server. The transaction holds the server row, refuses
-with `.changed` when it changed since the question, and sends nothing. The audit gets one event more
-for each such server, under the same request, whose `params.forgotten` names the databases, the
-logins and the rights; the confirmation says beforehand that they are forgotten. A server that lets
-the panel in keeps `.in_use`. A refused sign-in keeps it as well when all the rows are taken over,
-and any lost server with rows the panel made answers `.error.gone`, which names their number and the
-way on: `forget: true`. With it the deletion also takes what the panel created there, under the same
-locks and named in the same audit event, when the same question finds the server lost, or when the
-server refuses the sign-in or no TLS connection comes about; on a server that lets the panel in
-`forget` changes nothing. The deletion takes the locks of the names of all the rows first and so
-waits for a hook that is on its way to the server; a row that is `pending`, being made or being
-dropped, refuses it with `.error.unfinished`. The list has the action "Forget a lost server", which
-asks for the name of the server to be typed. A confirmation carries no field and an action of the
-role `delete` sends the ids alone, so the action calls `hosting.database.server.forget { id }`, the
-same code with `forget: true`; its audit events carry its own name. A MariaDB that holds the journal
-of a host agent is refused at create, edit and check: its databases are kept by the agent of that
-host. An edit that finds another identity than the stored one is refused while databases or users of
-the panel are on the server, naming them: the new server is added, its databases taken over there
-and released here; with no rows the edit goes through and stores the new identity. On the panel's
-own PostgreSQL (the same identity) the role of the panel itself is refused as the login.
+inserted at that moment included, and `local` never. With such rows the deletion is refused and
+never forgets one. Its `before` hook asks the server only to choose the text: `.error.in_use` when
+it lets the panel in, `.error.gone`, which names the way on, when it is lost. Lost means that within
+the four seconds of the hook there is no connection or no answer, the panel never connects to the
+address, the sign-in is refused (MariaDB's refusal of the panel's address, 1130, is one), no TLS
+connection comes about, or another identity than the stored one answers. None of these proves that
+the server is gone: it may be slow, and the `server_uid` of MariaDB depends on the MAC address and
+the port, so the same server on a new network card looks like another one. So the way out of the
+panel for every lost server with rows is the action "Forget a lost server",
+`hosting.database.server.forget { id }`, which asks for the name of the server to be typed and says
+that a server may be alive. It asks the same question, refuses with `.error.in_use` a server that
+lets the panel in, one that broke off or timed out afterwards included, and otherwise takes the
+databases, the logins, `suspended` and `behind` ones included, and their rights together with the
+server, whether taken over or created by the panel. The transaction holds the server row, refuses
+with `.error.changed` when it changed since the question, and sends nothing. It takes the locks of
+the names of all the rows first and so waits for a hook that is on its way to the server; a row that
+is `pending`, being made or being dropped, refuses it with `.error.unfinished`. The audit gets one
+event more under the same request, whose `params.forgotten` names the databases, the logins and the
+rights. A `lost` in the parameters of a caller of the deletion, whatever its form, is refused with
+`.error.forged`. A MariaDB that holds the journal of a host agent is refused at create, edit and
+check: its databases are kept by the agent of that host. An edit that finds another identity than
+the stored one is refused while databases or users of the panel are on the server, naming them: the
+new server is added, its databases taken over there and released here; with no rows the edit goes
+through and stores the new identity. On the panel's own PostgreSQL (the same identity) the role of
+the panel itself is refused as the login.
 
 **Databases already on a server.** `hosting.database.unassigned.list`, for administrators, asks
 every server, the network ones through `DbClient` and `local` through the agent's `database.list`,

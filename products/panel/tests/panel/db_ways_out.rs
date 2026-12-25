@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use keel::types::ErrorCode;
@@ -5,7 +7,7 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::db_adopt::{RELEASE, USER_EDIT, USER_RELEASE, adopt, base, refusal, trusted, user};
 use crate::db_drops::{opens, turn};
-use crate::db_live::{Scene, postgres, reasons, server_of};
+use crate::db_live::{Recorder, Scene, postgres, reasons, server_of};
 use crate::db_network::{grant_states, login_named, made, refused, state_of};
 use crate::remote::{PASSWORD, count, execute};
 use crate::support::{Site, composed, data, eventually, panel, rows, run_job};
@@ -246,7 +248,7 @@ async fn a_refused_unlock_stays_due_until_the_server_takes_it() {
 }
 
 #[tokio::test]
-async fn a_server_that_is_gone_is_deleted_with_what_was_taken_over_there() {
+async fn a_server_that_is_gone_keeps_its_rows_until_it_is_forgotten_by_name() {
     let site = Site::new();
     let harness = composed(&site)
         .module(&keel_system::audit::MODULE)
@@ -258,6 +260,11 @@ async fn a_server_that_is_gone_is_deleted_with_what_was_taken_over_there() {
     let owner = scene.name("own");
     let alice = user(&harness, Who::A1, "alice").await;
     let delete = async |params: Value| harness.call(Who::Admin, SERVER_DELETE, params).await;
+    let forget = async |id: &str| {
+        harness
+            .call(Who::Admin, SERVER_FORGET, json!({ "id": id }))
+            .await
+    };
     let server = server_of(&harness, scene.server("gone", postgres().port)).await;
     let taken = adopt(&harness, &server, &alice, &[&a], true).await;
     assert_eq!(taken["logins"], json!([owner]));
@@ -277,23 +284,24 @@ async fn a_server_that_is_gone_is_deleted_with_what_was_taken_over_there() {
         count(&harness, STATE).await == "suspended true"
     })
     .await;
-    let made = Id::generate();
-    execute(&harness, &format!("INSERT INTO hosting_database (id, account_id, user_id, server_id, name, state, created_at, updated_at) VALUES ('{made}', '{}', '{alice}', '{server}', 'made', 'error', now(), now())", harness.fixtures().accounts.a1)).await;
-    assert_eq!(refused(&delete(ids.clone()).await), conflict("gone"));
-    execute(
-        &harness,
-        &format!("DELETE FROM hosting_database WHERE id = '{made}'"),
-    )
-    .await;
-    let forged = delete(json!({ "ids": [server], "lost": [] })).await;
-    assert_eq!(
-        refused(&forged).1,
-        "hosting.database.server.error.forged".to_owned()
-    );
-    assert_eq!(data(&delete(ids).await)["deleted"], 1);
+    for lost in [json!([]), json!([{ "id": server, "seen": "" }])] {
+        let forged = delete(json!({ "ids": [server], "lost": lost })).await;
+        assert_eq!(
+            refused(&forged),
+            (
+                ErrorCode::Forbidden,
+                "hosting.database.server.error.forged".to_owned(),
+                None
+            ),
+            "{lost}"
+        );
+    }
+    assert_eq!(refused(&delete(ids).await), conflict("gone"));
+    assert_eq!(rows(&harness, HELD).await, [a.as_str(), &owner]);
+    assert_eq!(data(&forget(&server).await)["deleted"], 1);
     assert!(rows(&harness, HELD).await.is_empty());
     let named = format!(
-        "SELECT (params_redacted->'forgotten')::text FROM audit_call WHERE function = '{SERVER_DELETE}' AND subject = '{server}' AND status = 'committed'"
+        "SELECT (params_redacted->'forgotten')::text FROM audit_call WHERE function = '{SERVER_FORGET}' AND subject = '{server}' AND status = 'committed' AND params_redacted->'forgotten' IS NOT NULL"
     );
     eventually("the audit names what was forgotten", async || {
         !rows(&harness, &named).await.is_empty()
@@ -321,16 +329,28 @@ async fn a_server_that_is_gone_is_deleted_with_what_was_taken_over_there() {
     )
     .await;
     assert_eq!(
-        data(&delete(json!({ "ids": [server] })).await)["deleted"],
-        1
+        refused(&delete(json!({ "ids": [server] })).await),
+        conflict("gone"),
+        "another identity"
     );
+    assert_eq!(data(&forget(&server).await)["deleted"], 1);
     assert!(rows(&harness, HELD).await.is_empty());
+    for port in ["port", "1"] {
+        let server = server_of(&harness, scene.server("empty", postgres().port)).await;
+        execute(
+            &harness,
+            &format!("UPDATE hosting_database_server SET port = {port} WHERE id = '{server}'"),
+        )
+        .await;
+        let deleted = delete(json!({ "ids": [server] })).await;
+        assert_eq!(data(&deleted)["deleted"], 1, "{port}");
+    }
     scene.clean(&harness).await;
     harness.finish().await;
 }
 
 #[tokio::test]
-async fn a_lost_server_leaves_with_what_the_panel_created_only_when_that_is_asked_for() {
+async fn a_lost_server_is_forgotten_with_what_the_panel_created_once_no_hook_is_on_its_way() {
     let site = Site::new();
     let harness = composed(&site)
         .module(&keel_system::audit::MODULE)
@@ -359,32 +379,37 @@ async fn a_lost_server_leaves_with_what_the_panel_created_only_when_that_is_aske
     )
     .await;
     state_of(&harness, "hosting_database_user", &login, "active").await;
-    let delete = async |forget: bool| {
-        let params = json!({ "ids": [server], "forget": forget });
-        harness.call(Who::Admin, SERVER_DELETE, params).await
+    let delete = async || {
+        harness
+            .call(Who::Admin, SERVER_DELETE, json!({ "ids": [server] }))
+            .await
     };
-    for forget in [false, true] {
-        assert_eq!(refused(&delete(forget).await), conflict("in_use"));
-    }
+    let forget = async || {
+        harness
+            .call(Who::Admin, SERVER_FORGET, json!({ "id": server }))
+            .await
+    };
+    assert_eq!(refused(&delete().await), conflict("in_use"));
+    assert_eq!(refused(&forget().await), conflict("in_use"));
 
     execute(
         &harness,
         &format!("UPDATE hosting_database_server SET port = 1 WHERE id = '{server}'"),
     )
     .await;
-    let told = delete(false).await;
+    let told = delete().await;
     assert_eq!(refused(&told), conflict("gone"));
     let params = &told.error().expect("a refusal").params;
     assert_eq!(
         (&params["databases"], &params["logins"]),
-        (&json!(1), &json!(1))
+        (&json!(2), &json!(1))
     );
     let turned = async |state: &str| {
         let sql = format!("UPDATE hosting_database SET state = '{state}' WHERE id = '{database}'");
         execute(&harness, &sql).await;
     };
     turned("pending").await;
-    assert_eq!(refused(&delete(true).await), conflict("unfinished"));
+    assert_eq!(refused(&forget().await), conflict("unfinished"));
     turned("active").await;
     let hook = harness.db().begin().await.expect("a transaction");
     hook.execute(Statement::from_string(
@@ -395,8 +420,8 @@ async fn a_lost_server_leaves_with_what_the_panel_created_only_when_that_is_aske
     ))
     .await
     .expect("the hook holds the name");
-    let (forgotten, ()) = tokio::join!(delete(true), async {
-        eventually("the deletion waits for the hook of the name", async || {
+    let (forgotten, ()) = tokio::join!(forget(), async {
+        eventually("the action waits for the hook of the name", async || {
             count(&harness, WAITING_NAMES).await == "1"
         })
         .await;
@@ -406,7 +431,7 @@ async fn a_lost_server_leaves_with_what_the_panel_created_only_when_that_is_aske
     assert_eq!(data(&forgotten)["deleted"], 1);
     assert!(rows(&harness, HELD).await.is_empty());
     let named = format!(
-        "SELECT (params_redacted->'forgotten')::text FROM audit_call WHERE function = '{SERVER_DELETE}' AND subject = '{server}' AND status = 'committed'"
+        "SELECT (params_redacted->'forgotten')::text FROM audit_call WHERE function = '{SERVER_FORGET}' AND subject = '{server}' AND status = 'committed' AND params_redacted->'forgotten' IS NOT NULL"
     );
     eventually("the audit names what was forgotten", async || {
         !rows(&harness, &named).await.is_empty()
@@ -454,8 +479,33 @@ async fn a_server_that_refuses_the_panel_leaves_by_the_action_that_forgets_it() 
     scene.run(&harness, &password).await;
     let params = json!({ "ids": [server] });
     let kept = harness.call(Who::Admin, SERVER_DELETE, params).await;
-    assert_eq!(refused(&kept), conflict("in_use"));
+    assert_eq!(refused(&kept), conflict("gone"));
     assert_eq!(data(&forget(Who::Admin).await)["deleted"], 1);
+    assert!(rows(&harness, HELD).await.is_empty());
+    scene.clean(&harness).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_server_that_accepts_and_says_nothing_leaves_only_by_the_action_that_forgets_it() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let scene = Scene::new(&harness).await;
+    let taken = scene.database(&harness, "a", "").await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let recorder = Recorder::new(postgres().port).await;
+    let server = server_of(&harness, scene.server("mute", recorder.port)).await;
+    adopt(&harness, &server, &alice, &[&taken], false).await;
+    recorder.stalled.store(true, Ordering::SeqCst);
+    let kept = harness
+        .call(Who::Admin, SERVER_DELETE, json!({ "ids": [server] }))
+        .await;
+    assert_eq!(refused(&kept), conflict("gone"));
+    assert_eq!(rows(&harness, HELD).await, [taken]);
+    let forgotten = harness
+        .call(Who::Admin, SERVER_FORGET, json!({ "id": server }))
+        .await;
+    assert_eq!(data(&forgotten)["deleted"], 1);
     assert!(rows(&harness, HELD).await.is_empty());
     scene.clean(&harness).await;
     harness.finish().await;

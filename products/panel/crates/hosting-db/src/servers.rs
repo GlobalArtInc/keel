@@ -80,15 +80,14 @@ const NOTICE_UNIDENTIFIED: &str = "unidentified";
 const ENCRYPTION_AGENT: &str = "agent";
 const ENCRYPTION_CA: &str = "ca";
 const DETAIL: &str = "detail";
-const SILENCE: [&str; 6] = [
+const LOST: [&str; 6] = [
+    "dbclient.error.auth",
     "dbclient.error.connect",
     "dbclient.error.host",
-    "dbclient.error.lost",
     "dbclient.error.public_address",
-    "dbclient.error.timeout",
+    "dbclient.error.tls",
     ERROR_SLOW,
 ];
-const REFUSED: [&str; 2] = ["dbclient.error.auth", "dbclient.error.tls"];
 const PROBE_WAIT: Duration = Duration::from_secs(4);
 const NAME_MAX: usize = 64;
 const LOGIN_MAX: usize = 80;
@@ -293,8 +292,6 @@ struct Pick {
 struct ServerBatch {
     #[schemars(length(min = 1, max = MAX_BATCH))]
     ids: Vec<String>,
-    #[serde(default)]
-    forget: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     lost: Option<Vec<Lost>>,
@@ -316,14 +313,6 @@ struct ServerForget {
 struct Lost {
     id: String,
     seen: DateTime<Utc>,
-    loss: Loss,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
-enum Loss {
-    Silent,
-    Refused,
 }
 
 #[derive(Serialize)]
@@ -910,8 +899,20 @@ pub(crate) fn delete() -> FunctionDef {
         .key("ids")
         .unowned()
         .handler(|call: Call<ServerBatch>| async move {
-            let ServerBatch { ids, forget, lost } = call.params();
-            remove(&call, DELETE, ids, *forget, lost.as_deref()).await
+            let ServerBatch { ids, lost } = call.params();
+            let tx = call.tx()?;
+            let rows = locked(tx, ids).await?;
+            for row in &rows {
+                let held = Held::on(tx, &row.id).await?;
+                if !held.is_empty() {
+                    let key = match found_lost(lost.as_deref(), row) {
+                        Some(_) => ERROR_GONE,
+                        None => ERROR_IN_USE,
+                    };
+                    return Err(held.refusal(key, row));
+                }
+            }
+            erase(tx, &rows).await
         })
 }
 
@@ -924,26 +925,30 @@ pub(crate) fn forget() -> FunctionDef {
         .unowned()
         .handler(|call: Call<ServerForget>| async move {
             let ServerForget { id, lost } = call.params();
-            remove(
-                &call,
-                FORGET,
-                std::slice::from_ref(id),
-                true,
-                lost.as_deref(),
-            )
-            .await
+            let tx = call.tx()?;
+            let rows = locked(tx, std::slice::from_ref(id)).await?;
+            let mut leaving = Vec::new();
+            for row in &rows {
+                let held = Held::on(tx, &row.id).await?;
+                if held.is_empty() {
+                    continue;
+                }
+                let Some(found) = found_lost(lost.as_deref(), row) else {
+                    return Err(held.refusal(ERROR_IN_USE, row));
+                };
+                if found.seen != row.updated_at {
+                    return Err(KeelError::conflict(ERROR_CHANGED).param("name", row.name.as_str()));
+                }
+                leaving.push(row);
+            }
+            let forgotten = forget_rows(tx, &leaving).await?;
+            let deleted = erase(tx, &rows).await?;
+            tell(&call, forgotten)?;
+            Ok(deleted)
         })
 }
 
-async fn remove<P>(
-    call: &Call<P>,
-    function: &str,
-    ids: &[String],
-    forget: bool,
-    lost: Option<&[Lost]>,
-) -> Result<Deleted> {
-    let lost = lost.unwrap_or_default();
-    let tx = call.tx()?;
+async fn locked(tx: &Db, ids: &[String]) -> Result<Vec<server::Model>> {
     serialise(tx).await?;
     let rows = server::Entity::find()
         .filter(server::Column::Id.is_in(ids.iter().cloned()))
@@ -951,60 +956,37 @@ async fn remove<P>(
         .lock_exclusive()
         .all(tx)
         .await?;
-    let mut leaving = Vec::new();
-    for row in &rows {
-        fixed(row)?;
-        let held = Held::on(tx, &row.id).await?;
-        if held.is_empty() {
-            continue;
-        }
-        let Some(found) = lost.iter().find(|lost| lost.id == row.id) else {
-            return Err(held.in_use(row));
-        };
-        if !forget && held.made() {
-            return Err(KeelError::conflict(ERROR_GONE)
-                .param("name", row.name.as_str())
-                .param("databases", held.databases_made)
-                .param("logins", held.logins_made));
-        }
-        if !forget && found.loss != Loss::Silent {
-            return Err(held.in_use(row));
-        }
-        if found.seen != row.updated_at {
-            return Err(KeelError::conflict(ERROR_CHANGED).param("name", row.name.as_str()));
-        }
-        leaving.push(row);
-    }
-    let forgotten = forget_rows(tx, &leaving).await?;
+    rows.iter().try_for_each(fixed)?;
+    Ok(rows)
+}
+
+fn found_lost<'a>(lost: Option<&'a [Lost]>, row: &server::Model) -> Option<&'a Lost> {
+    lost?.iter().find(|lost| lost.id == row.id)
+}
+
+async fn erase(tx: &Db, rows: &[server::Model]) -> Result<Deleted> {
     let deleted = server::Entity::delete_many()
         .filter(server::Column::Id.is_in(rows.iter().map(|row| row.id.clone())))
         .exec(tx)
         .await?
         .rows_affected;
-    tell(call, function, forgotten)?;
     Ok(Deleted { deleted })
 }
 
 struct Held {
     databases: u64,
     logins: u64,
-    databases_made: u64,
-    logins_made: u64,
 }
 
 impl Held {
     async fn on<C: ConnectionTrait>(db: &C, server: &str) -> Result<Self> {
-        let databases = database::Entity::find().filter(database::Column::ServerId.eq(server));
-        let logins = login::Entity::find().filter(login::Column::ServerId.eq(server));
         Ok(Self {
-            databases: databases.clone().count(db).await?,
-            logins: logins.clone().count(db).await?,
-            databases_made: databases
-                .filter(database::Column::Origin.ne(database::ORIGIN_ADOPTED))
+            databases: database::Entity::find()
+                .filter(database::Column::ServerId.eq(server))
                 .count(db)
                 .await?,
-            logins_made: logins
-                .filter(login::Column::Origin.ne(login::ORIGIN_ADOPTED))
+            logins: login::Entity::find()
+                .filter(login::Column::ServerId.eq(server))
                 .count(db)
                 .await?,
         })
@@ -1014,12 +996,8 @@ impl Held {
         self.databases == 0 && self.logins == 0
     }
 
-    fn made(&self) -> bool {
-        self.databases_made > 0 || self.logins_made > 0
-    }
-
-    fn in_use(&self, row: &server::Model) -> KeelError {
-        KeelError::conflict(ERROR_IN_USE)
+    fn refusal(&self, key: &str, row: &server::Model) -> KeelError {
+        KeelError::conflict(key)
             .param("name", row.name.as_str())
             .param("databases", self.databases)
             .param("logins", self.logins)
@@ -1136,7 +1114,7 @@ async fn forget_rows(tx: &Db, servers: &[&server::Model]) -> Result<Vec<Forgotte
     Ok(forgotten)
 }
 
-fn tell<P>(call: &Call<P>, function: &str, forgotten: Vec<Forgotten>) -> Result<()> {
+fn tell<P>(call: &Call<P>, forgotten: Vec<Forgotten>) -> Result<()> {
     if forgotten.is_empty() {
         return Ok(());
     }
@@ -1156,7 +1134,7 @@ fn tell<P>(call: &Call<P>, function: &str, forgotten: Vec<Forgotten>) -> Result<
         .into_iter()
         .map(|forgotten| AuditEvent {
             request_id: call.request_id().to_owned(),
-            function: function.to_owned(),
+            function: FORGET.to_owned(),
             module: crate::MODULE.id.to_owned(),
             mode: call.mode(),
             principal: call.principal().clone(),
@@ -1288,19 +1266,22 @@ pub(crate) async fn probe_check(call: Call<Value>) -> Result<Before> {
 }
 
 pub(crate) async fn probe_delete(call: Call<Value>) -> Result<Before> {
+    refuse_lost(&call)?;
     let given: ServerBatch = serde_json::from_value(call.params().clone())?;
-    if given.lost.is_some() {
-        return Err(forged());
-    }
     ask_the_lost(&call, given.ids).await
 }
 
 pub(crate) async fn probe_forget(call: Call<Value>) -> Result<Before> {
+    refuse_lost(&call)?;
     let given: ServerForget = serde_json::from_value(call.params().clone())?;
-    if given.lost.is_some() {
-        return Err(forged());
-    }
     ask_the_lost(&call, vec![given.id]).await
+}
+
+fn refuse_lost(call: &Call<Value>) -> Result<()> {
+    match call.params().get("lost") {
+        Some(_) => Err(forged()),
+        None => Ok(()),
+    }
 }
 
 async fn ask_the_lost(call: &Call<Value>, ids: Vec<String>) -> Result<Before> {
@@ -1328,26 +1309,24 @@ async fn ask_the_lost(call: &Call<Value>, ids: Vec<String>) -> Result<Before> {
     .await;
     let mut lost = Vec::new();
     for (row, answer) in asked.into_iter().zip(answers) {
-        if let Some(loss) = loss_of(&row, &answer?) {
+        if is_lost(&row, &answer?) {
             lost.push(Lost {
                 id: row.id,
                 seen: row.updated_at,
-                loss,
             });
         }
     }
     Ok(Before::Enrich(json!({ "lost": lost })))
 }
 
-fn loss_of(row: &server::Model, probed: &Probed) -> Option<Loss> {
+fn is_lost(row: &server::Model, probed: &Probed) -> bool {
     match (&probed.found, &probed.failure) {
         (Some(found), _) => match (found.identity.as_deref(), row.identity.as_deref()) {
-            (Some(found), Some(stored)) if found != stored => Some(Loss::Silent),
-            _ => None,
+            (Some(found), Some(stored)) => found != stored,
+            _ => false,
         },
-        (None, Some(failure)) if SILENCE.contains(&failure.key.as_str()) => Some(Loss::Silent),
-        (None, Some(failure)) if REFUSED.contains(&failure.key.as_str()) => Some(Loss::Refused),
-        (None, _) => None,
+        (None, Some(failure)) => LOST.contains(&failure.key.as_str()),
+        (None, None) => false,
     }
 }
 
