@@ -118,6 +118,9 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+[profile.release.package.keel-dbclient]
+opt-level = "s"
+
 [profile.release.package.keel-dns]
 opt-level = "s"
 
@@ -164,4 +167,7 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-panel]
+opt-level = "s"
+
+[profile.release.package.sqlx-mysql]
 opt-level = "s"
