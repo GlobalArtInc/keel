@@ -31,6 +31,7 @@ use crate::accounts::{Accounts, User};
 use crate::agent::AgentError;
 use crate::policy::{Naming, Policy, Product, UidRange};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
+use crate::software;
 
 pub use extension::{Operation, OperationCall, Template};
 
@@ -89,6 +90,7 @@ pub(crate) struct Context {
     serial: Mutex<()>,
     processes: Arc<plugin::Processes>,
     gauge: system::Gauge,
+    software: software::Desk,
 }
 
 struct Call<'a> {
@@ -147,6 +149,7 @@ impl Context {
             serial: Mutex::new(()),
             processes: Arc::default(),
             gauge: system::Gauge::default(),
+            software: software::Desk::default(),
         }
     }
 
@@ -223,11 +226,17 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         naming,
         product_id: &request.product,
     };
+    if let Some(answer) = software::execute(&context.policy, &context.software, request) {
+        return answer;
+    }
     let _serial = context
         .serial
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let args = &request.args;
+    if [OP_PKG_INSTALL, OP_PKG_REMOVE, OP_PKG_REFRESH].contains(&request.op.as_str()) {
+        software::idle(&context.policy, &context.software)?;
+    }
     match request.op.as_str() {
         OP_USER_CREATE => user::create(&call, parse(args)?),
         OP_USER_DELETE => user::delete(
@@ -299,7 +308,7 @@ fn policy_get(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
     }))
 }
 
-fn parse<T: DeserializeOwned>(value: &Value) -> Result<T, Failure> {
+pub(crate) fn parse<T: DeserializeOwned>(value: &Value) -> Result<T, Failure> {
     let value = if value.is_null() {
         Value::Object(Default::default())
     } else {

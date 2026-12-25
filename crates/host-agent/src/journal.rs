@@ -7,6 +7,7 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::Directive;
 
 use crate::protocol::{Failure, Request};
+use crate::software;
 
 const AUDIT: &str = "keel_host_agent::audit";
 const DETAIL_LIMIT: usize = 1024;
@@ -41,6 +42,14 @@ pub(crate) fn operation(
     elapsed: Duration,
 ) {
     let elapsed_ms = elapsed.as_millis();
+    let subject = software::subject(request);
+    let program = subject.as_ref().map(|subject| subject.program);
+    let modules = subject.as_ref().map(|subject| subject.modules.as_str());
+    let job = subject
+        .as_ref()
+        .and(outcome.as_ref().ok())
+        .and_then(|data| data.get("job"))
+        .and_then(Value::as_str);
     match outcome {
         Ok(_) => tracing::info!(
             target: AUDIT,
@@ -50,6 +59,9 @@ pub(crate) fn operation(
             request_id = %request.request_id,
             product = %request.product,
             class = class.map(tracing::field::display),
+            program = program.map(tracing::field::display),
+            modules = modules.map(tracing::field::display),
+            job = job.map(tracing::field::display),
             peer_uid = peer,
             outcome = %"ok",
             elapsed_ms,
@@ -62,6 +74,9 @@ pub(crate) fn operation(
             request_id = %request.request_id,
             product = %request.product,
             class = class.map(tracing::field::display),
+            program = program.map(tracing::field::display),
+            modules = modules.map(tracing::field::display),
+            job = job.map(tracing::field::display),
             peer_uid = peer,
             outcome = %failure.key,
             detail = ?clip(&failure.detail),
@@ -98,6 +113,52 @@ pub(crate) fn processes_stopped(stop: &Stop<'_>) {
         rounds = stop.rounds,
         outcome = %"processes_stopped",
     );
+}
+
+pub(crate) struct SoftwareEnd<'a> {
+    pub(crate) op: &'a str,
+    pub(crate) actor: &'a str,
+    pub(crate) level: &'a str,
+    pub(crate) request_id: &'a str,
+    pub(crate) product: &'a str,
+    pub(crate) program: &'a str,
+    pub(crate) modules: &'a str,
+    pub(crate) job: &'a str,
+    pub(crate) error: Option<&'a Failure>,
+    pub(crate) elapsed: Duration,
+}
+
+pub(crate) fn software_ended(end: &SoftwareEnd<'_>) {
+    let elapsed_ms = end.elapsed.as_millis();
+    match end.error {
+        None => tracing::info!(
+            target: AUDIT,
+            op = %end.op,
+            actor = %end.actor,
+            level = %end.level,
+            request_id = %end.request_id,
+            product = %end.product,
+            program = %end.program,
+            modules = %end.modules,
+            job = %end.job,
+            outcome = %"software_done",
+            elapsed_ms,
+        ),
+        Some(failure) => tracing::warn!(
+            target: AUDIT,
+            op = %end.op,
+            actor = %end.actor,
+            level = %end.level,
+            request_id = %end.request_id,
+            product = %end.product,
+            program = %end.program,
+            modules = %end.modules,
+            job = %end.job,
+            outcome = %failure.key,
+            detail = ?clip(&failure.detail),
+            elapsed_ms,
+        ),
+    }
 }
 
 pub(crate) fn frame(peer: u32, id: u64, failure: &Failure) {
