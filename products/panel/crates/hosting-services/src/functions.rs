@@ -201,6 +201,7 @@ pub(crate) fn list() -> FunctionDef {
                 destructive: true,
                 items: Some(NAME.to_owned()),
                 input: None,
+                ..ConfirmDetails::default()
             }))
             .action(on_row("restart", RESTART, "rotate-cw").confirm())
             .action(on_row("reload", RELOAD, "refresh-cw"))

@@ -84,6 +84,12 @@ pub struct Column {
     pub icon_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub beside: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_from: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -212,6 +218,19 @@ pub struct ConfirmDetails {
     pub items: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<ConfirmInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConfirmPreview {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub items: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -413,6 +432,9 @@ mod tests {
             message: false,
             icon_from: None,
             empty_text: None,
+            component: None,
+            beside: false,
+            text_from: None,
         };
         assert_eq!(
             serde_json::to_value(&plain).unwrap(),
@@ -485,6 +507,9 @@ mod tests {
             message: false,
             icon_from: None,
             empty_text: None,
+            component: None,
+            beside: false,
+            text_from: None,
         };
         assert_eq!(
             serde_json::to_value(moment(false)).unwrap(),
@@ -499,6 +524,50 @@ mod tests {
             serde_json::from_value::<Column>(wire).unwrap(),
             moment(true)
         );
+    }
+
+    #[test]
+    fn a_column_names_its_component_its_place_beside_the_name_and_its_word_only_when_set() {
+        let wire = json!({
+            "key": "state",
+            "type": "status",
+            "component": "hosting.site",
+            "beside": true,
+            "text_from": "stateText"
+        });
+        let column = serde_json::from_value::<Column>(wire.clone()).unwrap();
+        assert_eq!(column.component.as_deref(), Some("hosting.site"));
+        assert!(column.beside);
+        assert_eq!(column.text_from.as_deref(), Some("stateText"));
+        assert_eq!(serde_json::to_value(&column).unwrap(), wire);
+        let bare = json!({ "key": "state", "type": "status" });
+        let column = serde_json::from_value::<Column>(bare.clone()).unwrap();
+        assert!(column.component.is_none() && !column.beside && column.text_from.is_none());
+        assert_eq!(serde_json::to_value(&column).unwrap(), bare);
+    }
+
+    #[test]
+    fn a_confirmation_filled_by_a_read_function_travels_with_its_name_and_the_answer_keeps_its_items()
+     {
+        let wire = json!({ "destructive": true, "from": "keel.component.preview" });
+        let confirm = serde_json::from_value::<Confirm>(wire.clone()).unwrap();
+        assert_eq!(
+            confirm,
+            Confirm::Detailed(ConfirmDetails {
+                destructive: true,
+                from: Some("keel.component.preview".into()),
+                ..ConfirmDetails::default()
+            })
+        );
+        assert_eq!(serde_json::to_value(&confirm).unwrap(), wire);
+        assert_eq!(
+            serde_json::to_value(ConfirmPreview::default()).unwrap(),
+            json!({ "items": [] })
+        );
+        let answer = json!({ "title": "Turn off Web server?", "items": ["3 sites keep working"] });
+        let preview = serde_json::from_value::<ConfirmPreview>(answer.clone()).unwrap();
+        assert!(preview.banner.is_none() && preview.text.is_none());
+        assert_eq!(serde_json::to_value(&preview).unwrap(), answer);
     }
 
     #[test]
@@ -565,6 +634,9 @@ mod tests {
                     message: false,
                     icon_from: None,
                     empty_text: None,
+                    component: None,
+                    beside: false,
+                    text_from: None,
                 }],
                 formats: vec![ExportFormat::Csv],
             }],
@@ -612,7 +684,8 @@ mod tests {
             Confirm::Detailed(ConfirmDetails {
                 destructive: true,
                 items: Some("name".into()),
-                input: Some(ConfirmInput::Count)
+                input: Some(ConfirmInput::Count),
+                from: None,
             })
         );
         assert_eq!(

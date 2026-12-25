@@ -566,6 +566,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: true,
                         items: Some("panel".to_owned()),
                         input: Some(ConfirmInput::Count),
+                        ..ConfirmDetails::default()
                     }),
             )
             .row_actions(["edit", "rotate", "delete"])

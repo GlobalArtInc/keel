@@ -151,6 +151,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: true,
                         items: Some("domain".to_owned()),
                         input: Some(ConfirmInput::Count),
+                        ..ConfirmDetails::default()
                     }),
             )
             .row_actions(["edit", "open_zone", "delete"])

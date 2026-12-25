@@ -336,6 +336,7 @@ pub(crate) fn zone_list(title: &str, browse: bool) -> List {
                     destructive: true,
                     items: Some("name".to_owned()),
                     input: Some(ConfirmInput::Count),
+                    ..ConfirmDetails::default()
                 }),
         )
         .action(

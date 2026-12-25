@@ -7,14 +7,14 @@ use keel_sdk::runtime::{
     StopHook, UiError, ViewDef,
 };
 use keel_sdk::system::{
-    AccountSource, AdvisoryLock, Backups, Caller, EventRelay, Extension, Extensions, ExternalHook,
-    Installation, LanguageSource, LimitSource, LiveEvents, OutboxSubscriber, ParamMasker,
-    PermissionCatalogue, PrincipalSource, SecretCipher, TaskRunner, Texts,
+    AccountSource, AdvisoryLock, Backups, Caller, Components, EventRelay, Extension, Extensions,
+    ExternalHook, Installation, LanguageSource, LimitSource, LiveEvents, OutboxSubscriber,
+    ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher, TaskRunner, Texts,
 };
 use keel_sdk::ui::SELECTED_TOKEN;
 use keel_sdk::{
-    BackupSource, ConfigSection, ConfigTemplate, DashboardShortcut, DashboardWidget, FunctionDef,
-    MenuNode, MenuSection, ProductManifest, SettingsSource, StatCollector,
+    BackupSource, ComponentDef, ConfigSection, ConfigTemplate, DashboardShortcut, DashboardWidget,
+    FunctionDef, MenuNode, MenuSection, ProductManifest, SettingsSource, StatCollector,
 };
 use keel_types::descriptor::{Control, KeelAttrs, UiAttrs, X_KEEL, X_UI};
 use keel_types::ui::{
@@ -33,6 +33,7 @@ use super::settings::DefaultSettings;
 use super::{keys, patch, section};
 use crate::backup;
 use crate::clock::Clock;
+use crate::components::{self, Switches};
 use crate::dispatcher::guards::RegisteredPermissions;
 use crate::dispatcher::strip::Plan;
 use crate::dispatcher::{CallerHandle, LiveBus, MaskHandle, OutboxFeed};
@@ -562,6 +563,8 @@ pub enum FreezeProblem {
         "the dashboard shortcut {screen} names the icon {icon}, which is outside the phoenix icon set"
     )]
     ShortcutIcon { screen: String, icon: String },
+    #[error("the component {component} {problem}")]
+    Component { component: String, problem: String },
     #[error("the menu path {path} is registered by both {first} and {second}")]
     MenuPathTwice {
         path: String,
@@ -907,6 +910,7 @@ struct Freezer {
     locks: Arc<SessionLocks>,
     masks: Arc<MaskHandle>,
     backups: Arc<backup::Handle>,
+    components: Arc<Switches>,
     extensions: Vec<Extension>,
 }
 
@@ -950,6 +954,7 @@ impl Initialised {
             locks: Arc::new(SessionLocks::new()),
             masks: Arc::new(MaskHandle::new()),
             backups: Arc::new(backup::Handle::new()),
+            components: Arc::default(),
             extensions: self.extensions,
         };
         let mut requirements = Vec::new();
@@ -1042,6 +1047,7 @@ impl Initialised {
             freezer.group(PLATFORM, None, group);
         }
         freezer.references();
+        freezer.components(&self.graph);
         freezer.tasks();
         freezer.translations(self.graph.products());
         freezer.finish(self.graph)
@@ -1096,6 +1102,9 @@ impl Freezer {
         services.provide::<dyn ParamMasker>(self.masks.clone());
         services.provide::<dyn Backups>(self.backups.clone());
         services.provide::<backup::Handle>(self.backups.clone());
+        self.components = Arc::new(Switches::new(self.contributions.of::<ComponentDef>()));
+        services.provide::<dyn Components>(self.components.clone());
+        services.provide::<Switches>(self.components.clone());
         services.provide(Arc::new(doctor::Handle::new()));
         services.provide(Arc::new(restart::Handle::new(graph.clock().now())));
         services.provide(Arc::new(SetupHandle::new()));
@@ -1797,6 +1806,47 @@ impl Freezer {
         self.problems.extend(problems);
     }
 
+    fn components(&mut self, graph: &Graph) {
+        let bundled: BTreeSet<&str> = graph
+            .manifests()
+            .iter()
+            .flat_map(|manifest| {
+                let sides = manifest.bridges.iter();
+                manifest
+                    .module_ids()
+                    .chain(sides.flat_map(|bridge| [bridge.local.id, bridge.remote.id]))
+            })
+            .collect();
+        let platform: Vec<&str> = graph
+            .ids()
+            .into_iter()
+            .filter(|id| !bundled.contains(id))
+            .collect();
+        let names: Vec<&str> = self
+            .known
+            .keys()
+            .chain(self.views.keys())
+            .map(String::as_str)
+            .collect();
+        let defs: Vec<&ComponentDef> = self.contributions.of::<ComponentDef>().collect();
+        let mut faults = components::faults(&defs, &names, &platform);
+        for def in &defs {
+            if let Some(icon) = def.icon_name()
+                && !self.icons.admits(icon)
+            {
+                faults.push((
+                    def.id().to_owned(),
+                    format!("names the icon {icon}, which is outside the phoenix icon set"),
+                ));
+            }
+        }
+        self.problems.extend(
+            faults
+                .into_iter()
+                .map(|(component, problem)| FreezeProblem::Component { component, problem }),
+        );
+    }
+
     fn tasks(&mut self) {
         let runner = self.services.contains(&ServiceKey::of::<dyn TaskRunner>());
         for function in self.functions.values() {
@@ -1883,6 +1933,13 @@ impl Freezer {
             };
             required.push((owner, group.label.clone(), None));
         }
+        for def in self.contributions.of::<ComponentDef>() {
+            required.push((
+                format!("component {}", def.id()),
+                def.title_key().to_owned(),
+                None,
+            ));
+        }
         for bundle in products {
             required.push((
                 format!("product {}", bundle.id),
@@ -1959,6 +2016,7 @@ impl Freezer {
             services: Arc::new(self.services),
             contributions: Arc::new(self.contributions),
             invoker: self.invoker.map(|(_, invoker)| invoker),
+            components: self.components,
         };
         tracing::info!(
             modules = ?graph.ids(),
@@ -2733,6 +2791,15 @@ impl References<'_> {
         let actions: BTreeSet<&str> = ui.actions.iter().map(|action| action.id.as_str()).collect();
         for action in &ui.actions {
             self.confirm_name(ui, action);
+            if let Some(Confirm::Detailed(details)) = &action.confirm
+                && let Some(from) = &details.from
+            {
+                self.function(
+                    &format!("action {} confirm.from", action.id),
+                    from,
+                    Some(Kind::Get),
+                );
+            }
             if let Some(function) = &action.function {
                 self.function(&format!("action {} function", action.id), function, None);
             }
@@ -4294,7 +4361,8 @@ mod tests {
                     .column(Column::new("kind", ColumnType::Text).filter_remote("dangling.item.edit"))
                     .column(Column::new("weight", ColumnType::Number).edit("dangling.item.bump").permission("dangling.item.write"))
                     .action(Action::new("new", ActionRole::New).screen("dangling.item.create"))
-                    .action(Action::new("drop", ActionRole::Delete).function("dangling.item.delete"))
+                    .action(Action::new("drop", ActionRole::Delete).function("dangling.item.delete")
+                        .confirm_with(ConfirmDetails { from: Some("dangling.item.list".into()), ..ConfirmDetails::default() }))
                     .row_actions(["drop", "ghost"])
                     .empty("dangling.item.empty", Some("phantom")))
                 .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
@@ -4345,6 +4413,7 @@ mod tests {
                 "function dangling.item.edit: field title recompute names dangling.item.recompute, which is not registered",
                 "function dangling.item.list: access.permission names the permission dangling.item.read, which no module registers",
                 "function dangling.item.list: action new screen names dangling.item.create, which is not registered",
+                "function dangling.item.list: action drop confirm.from names dangling.item.list, which is a list function, not get",
                 "function dangling.item.list: action drop function names dangling.item.delete, which is not registered",
                 "function dangling.item.list: column title to names dangling.item.open, which is not registered",
                 "function dangling.item.list: column title links[0] names dangling.item.gone, which is not registered",
@@ -4361,6 +4430,113 @@ mod tests {
                 "function dangling.report.sums: chart trend series names dangling.report.series, which is not registered",
                 "function dangling.report.sums: chart share series names dangling.item.list, which is a list function, not get",
                 "module dangling: menu node system/dangling points at dangling.item.nowhere, which is not registered",
+            ]
+        );
+    }
+
+    fn yard_init(r: &mut Registrar) -> Result<()> {
+        r.function(get("yard.site.get"))
+            .function(get("yard.ftp.get"))
+            .contribute(
+                ComponentDef::new("yard.site", "yard.component.title")
+                    .icon("globe")
+                    .covers(["other_product"]),
+            )
+            .contribute(ComponentDef::new("yard.ftp", "yard.component.title").needs(["yard.site"]))
+            .i18n("en", r#"{ "yard": { "component": { "title": "Part" } } }"#);
+        Ok(())
+    }
+
+    fn torn_init(r: &mut Registrar) -> Result<()> {
+        let part = |id: &str| ComponentDef::new(id, "yard.component.title");
+        r.function(get("torn.site.get"))
+            .function(get("torn.log.get"))
+            .function(get("torn.loop.get"))
+            .function(get("torn.back.get"))
+            .contribute(part("torn.site"))
+            .contribute(part("torn.site"))
+            .contribute(part("torn.log").icon("no-such-icon"))
+            .contribute(part("torn.disk").covers(["torn.log.get"]))
+            .contribute(part("torn.void").covers(["torn.lo", "torn.log-old"]))
+            .contribute(part("torn.back").covers(["keel.component", "hall.way.door"]))
+            .contribute(part("torn.loop").needs(["torn.ring", "torn.gone"]))
+            .contribute(
+                ComponentDef::new("torn.ring", "torn.component.title").needs(["torn.loop"]),
+            );
+        Ok(())
+    }
+
+    fn hall_init(r: &mut Registrar) -> Result<()> {
+        r.function(get("hall.way.door"));
+        Ok(())
+    }
+
+    module!(YARD, "yard", [], yard_init);
+    module!(TORN, "torn", [], torn_init);
+    module!(HALL_WAY, "hall_way", [], hall_init);
+
+    static WHOLE_YARD: &[&keel_sdk::ModuleDef] = &[&YARD];
+    static TORN_YARD: &[&keel_sdk::ModuleDef] = &[&YARD, &TORN];
+
+    fn yard_bundle(modules: &'static [&'static keel_sdk::ModuleDef]) -> &'static ProductManifest {
+        Box::leak(Box::new(ProductManifest {
+            id: "yard",
+            name: "yard.component.title",
+            version: "0.1.0",
+            api: API,
+            brand: Brand {
+                logo: "yard.logo",
+                hue: 30,
+                chroma: 0.1,
+            },
+            modules,
+            bridges: &[],
+            menu: &[],
+            levels: LevelLabels {
+                labels: &[],
+                disabled: &[],
+            },
+            account_kinds: &[],
+            i18n: &[],
+            assets: &[],
+        }))
+    }
+
+    #[test]
+    fn components_of_product_modules_freeze_and_everything_is_shown_until_one_is_turned_off() {
+        let frozen = freeze(&[&HALL_WAY], &[yard_bundle(WHOLE_YARD)]).unwrap();
+        let ids: Vec<&str> = frozen
+            .registry()
+            .components()
+            .definitions()
+            .iter()
+            .map(ComponentDef::id)
+            .collect();
+        assert_eq!(ids, ["yard.ftp", "yard.site"]);
+        let components = frozen
+            .registry()
+            .services()
+            .get::<dyn Components>()
+            .unwrap();
+        assert!(components.shown("yard.site.get") && components.shown("other_product"));
+    }
+
+    #[test]
+    fn a_component_that_clashes_covers_nothing_or_the_platform_or_needs_wrongly_fails_freeze() {
+        assert_eq!(
+            problems(&[&HALL_WAY], &[yard_bundle(TORN_YARD)]),
+            [
+                "the component torn.site is declared twice",
+                "the component torn.disk covers torn.log.get, which overlaps torn.log of the component torn.log",
+                "the component torn.void covers no registered function or view",
+                "the component torn.back covers keel.component, which belongs to the platform module keel",
+                "the component torn.back covers hall.way.door, which belongs to the platform module hall_way",
+                "the component torn.loop needs itself through torn.ring",
+                "the component torn.loop needs torn.gone, which no module declares",
+                "the component torn.ring covers no registered function or view",
+                "the component torn.ring needs itself through torn.loop",
+                "the component torn.log names the icon no-such-icon, which is outside the phoenix icon set",
+                "component torn.ring: the en dictionary has no entry for torn.component.title",
             ]
         );
     }
@@ -5308,6 +5484,7 @@ mod tests {
             destructive: true,
             items: None,
             input: Some(ConfirmInput::Name),
+            ..ConfirmDetails::default()
         };
         let list = |name: &str, primary: bool, role: ActionRole, row: bool| {
             let title = Column::new("title", ColumnType::Text);

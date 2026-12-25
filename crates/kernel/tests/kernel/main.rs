@@ -3,6 +3,7 @@ mod assets;
 mod boot;
 mod brand;
 mod cipher;
+mod components;
 mod descriptors;
 mod dispatcher;
 mod download;

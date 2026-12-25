@@ -89,6 +89,7 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
         destructive: true,
         items: Some("name".to_owned()),
         input: Some(ConfirmInput::Name),
+        ..ConfirmDetails::default()
     };
     function::<ListQuery, Page<crate::rows::UserRow>>(LIST)
         .kind(Kind::List)
@@ -192,6 +193,7 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
                         destructive: true,
                         items: Some("name".to_owned()),
                         input: Some(ConfirmInput::Count),
+                        ..ConfirmDetails::default()
                     }),
             )
             .row_actions([

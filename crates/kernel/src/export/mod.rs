@@ -235,6 +235,9 @@ mod tests {
                         message: false,
                         icon_from: None,
                         empty_text: None,
+                        component: None,
+                        beside: false,
+                        text_from: None,
                     })
                     .collect(),
                 ..ScreenUi::default()

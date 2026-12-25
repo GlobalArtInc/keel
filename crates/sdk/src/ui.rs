@@ -1088,6 +1088,9 @@ impl Column {
                 message: false,
                 icon_from: None,
                 empty_text: None,
+                component: None,
+                beside: false,
+                text_from: None,
             },
         }
     }
@@ -1194,6 +1197,33 @@ impl Column {
             ));
         }
         self.inner.empty_text = Some(key.to_owned());
+        self
+    }
+
+    pub fn component(mut self, key: &str) -> Self {
+        self.inner.component = Some(key.to_owned());
+        self
+    }
+
+    pub fn beside(mut self) -> Self {
+        if self.inner.kind != ColumnType::Status {
+            self.mistakes.push(format!(
+                "column {} stands beside the name but is not a status column",
+                self.inner.key
+            ));
+        }
+        self.inner.beside = true;
+        self
+    }
+
+    pub fn text_from(mut self, field: &str) -> Self {
+        if self.inner.kind != ColumnType::Status {
+            self.mistakes.push(format!(
+                "column {} takes its word from the row but is not a status column",
+                self.inner.key
+            ));
+        }
+        self.inner.text_from = Some(field.to_owned());
         self
     }
 
@@ -1815,6 +1845,32 @@ mod tests {
     }
 
     #[test]
+    fn a_column_names_its_component_and_only_a_status_stands_beside_the_name_or_takes_its_word() {
+        let state = |kind| Column::new("state", kind).component("m.e");
+        let def: UiDef = List::new("t")
+            .column(state(ColumnType::Status).beside().text_from("stateText"))
+            .into();
+        let screen = def.compile(&def.column_keys()).unwrap();
+        assert_eq!(screen.columns[0].component.as_deref(), Some("m.e"));
+        assert!(screen.columns[0].beside);
+        assert_eq!(screen.columns[0].text_from.as_deref(), Some("stateText"));
+        for (column, mistake) in [
+            (
+                state(ColumnType::Text).beside(),
+                "column state stands beside the name but is not a status column",
+            ),
+            (
+                state(ColumnType::Text).text_from("stateText"),
+                "column state takes its word from the row but is not a status column",
+            ),
+        ] {
+            let def: UiDef = List::new("t").column(column).into();
+            let refused = def.compile(&def.column_keys()).unwrap_err().to_string();
+            assert!(refused.contains(mistake), "{refused}");
+        }
+    }
+
+    #[test]
     fn a_relative_column_must_hold_moments() {
         let def: UiDef = List::new("t")
             .column(Column::new("seen", ColumnType::Datetime).relative())
@@ -2267,6 +2323,7 @@ mod tests {
                         destructive: true,
                         items: Some("name".into()),
                         input: Some(ConfirmInput::Count),
+                        ..ConfirmDetails::default()
                     }),
             )
             .action(

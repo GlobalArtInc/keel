@@ -279,6 +279,7 @@ pub fn list() -> FunctionDef {
                         destructive: true,
                         items: Some("label".to_owned()),
                         input: None,
+                        ..ConfirmDetails::default()
                     }),
             )
             .row_actions(["edit", "suspend", "resume", "delete"])

@@ -2,10 +2,10 @@ pub use std::sync::Arc;
 
 pub use async_trait::async_trait;
 pub use keel_types::{
-    Access, ActionRole, Choice, Choices, ColumnType, ConfirmDetails, ConfirmInput, DownloadFile,
-    DownloadRef, EventSubject, ExportFormat, FileAttrs, GroupResult, Id, Idempotency, Kind, Level,
-    ListQuery, LogLevel, LogLine, Mode, OptionsQuery, Page, Principal, ScreenResult, SortDir,
-    TaskRef, Tone, Total, WidgetKind,
+    Access, ActionRole, Choice, Choices, ColumnType, ConfirmDetails, ConfirmInput, ConfirmPreview,
+    DownloadFile, DownloadRef, EventSubject, ExportFormat, FileAttrs, GroupResult, Id, Idempotency,
+    Kind, Level, ListQuery, LogLevel, LogLine, Mode, OptionsQuery, Page, Principal, ScreenResult,
+    SortDir, TaskRef, Tone, Total, WidgetKind,
 };
 pub use schemars::JsonSchema;
 pub use serde::{Deserialize, Serialize};
@@ -15,6 +15,7 @@ pub use crate::access::{AccountScope, Owned, ScopePolicy, scope_by_account};
 pub use crate::backup::{BackupDir, BackupSource};
 pub use crate::call::{AfterContext, Call};
 pub use crate::clock::Clock;
+pub use crate::component::{ComponentDef, ComponentFacts};
 pub use crate::config::ConfigSection;
 pub use crate::context::Context;
 pub use crate::dashboard::{DashboardShortcut, DashboardWidget};
@@ -34,5 +35,6 @@ pub use crate::registrar::{Before, DescriptorPatch, MenuNode, MenuSection, Regis
 pub use crate::secret::Secret;
 pub use crate::settings::{SettingDef, SettingsSource};
 pub use crate::stream::Lines;
+pub use crate::system::Components;
 pub use crate::ui::{Action, ActionScreen, Column, Form, List, ObjectScreen, ViewSpec};
 pub use crate::{VERSION, chrono, migrator};

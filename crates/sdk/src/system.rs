@@ -199,6 +199,10 @@ pub trait PermissionCatalogue: Send + Sync {
     fn holds(&self, principal: &Principal, key: &str) -> bool;
 }
 
+pub trait Components: Send + Sync {
+    fn shown(&self, key: &str) -> bool;
+}
+
 #[derive(Clone, Debug)]
 pub struct Installation {
     pub instance: Option<Id>,

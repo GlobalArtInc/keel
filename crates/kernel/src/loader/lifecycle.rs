@@ -10,6 +10,7 @@ use tokio::task::JoinSet;
 use super::composition::Graph;
 use super::freeze::Frozen;
 use crate::backup::Site;
+use crate::keel;
 use crate::registry::Registry;
 
 pub struct Kernel {
@@ -65,6 +66,16 @@ impl Frozen {
         self.locks.attach(db.clone());
         self.backups
             .attach(Arc::new(Site::new(&self.graph, &self.registry)), db.clone());
+        self.registry
+            .components()
+            .load(&db)
+            .await
+            .map_err(|error| StartError {
+                module: keel::MODULE.id.to_owned(),
+                source: KeelError::internal("keel.error.internal")
+                    .param("reason", error.to_string())
+                    .source(error),
+            })?;
         let data_dir = self.graph.data_dir().to_path_buf();
         let mut kernel = Kernel {
             graph: self.graph,

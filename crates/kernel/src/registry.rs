@@ -10,6 +10,8 @@ use keel_sdk::{FunctionDef, MenuNode, MenuSection, ProductManifest};
 use keel_types::{Access, Descriptor, Platform};
 use serde_json::{Map, Value};
 
+use crate::components::Switches;
+
 pub struct Registry {
     pub(crate) platform: Platform,
     pub(crate) modules: Vec<ModuleInfo>,
@@ -26,6 +28,7 @@ pub struct Registry {
     pub(crate) services: Arc<Services>,
     pub(crate) contributions: Arc<Contributions>,
     pub(crate) invoker: Option<Arc<dyn Invoker>>,
+    pub(crate) components: Arc<Switches>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,6 +153,10 @@ impl Registry {
     pub fn invoker(&self) -> Option<&Arc<dyn Invoker>> {
         self.invoker.as_ref()
     }
+
+    pub fn components(&self) -> &Arc<Switches> {
+        &self.components
+    }
 }
 
 impl Function {
@@ -221,6 +228,7 @@ impl fmt::Debug for Registry {
             .field("services", &self.services)
             .field("contributions", &self.contributions)
             .field("invoker", &self.invoker.is_some())
+            .field("components", &self.components)
             .finish()
     }
 }

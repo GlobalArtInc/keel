@@ -140,6 +140,8 @@ pub struct KeelAttrs {
     pub upload: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileAttrs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -395,6 +397,19 @@ mod tests {
             json!({ "options": "dns.key.options", "upload": "dns.key.upload" })
         );
         let wrong = json_schema!({ "x-keel": { "upload": 3 } });
+        assert!(KeelAttrs::of(&wrong).is_err());
+    }
+
+    #[test]
+    fn a_property_names_the_component_it_belongs_to() {
+        let field = json_schema!({ "type": "integer", "x-keel": { "component": "hosting.site" } });
+        let keel = KeelAttrs::of(&field).unwrap().unwrap();
+        assert_eq!(keel.component.as_deref(), Some("hosting.site"));
+        assert_eq!(
+            serde_json::to_value(&keel).unwrap(),
+            json!({ "component": "hosting.site" })
+        );
+        let wrong = json_schema!({ "x-keel": { "component": true } });
         assert!(KeelAttrs::of(&wrong).is_err());
     }
 

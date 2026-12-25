@@ -1,5 +1,6 @@
 pub mod backup;
 pub mod clock;
+pub mod components;
 pub mod config;
 pub mod ctl;
 pub mod dispatcher;
