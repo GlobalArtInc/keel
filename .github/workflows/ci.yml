@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [dev]
   pull_request:
+    branches-ignore: [main]
 
 permissions:
   contents: read
@@ -19,61 +20,10 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  check:
-    name: fmt, clippy, test
+  lint:
+    name: fmt, clippy, boundaries
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-
-    services:
-      postgres:
-        image: postgres:16
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-        env:
-          POSTGRES_USER: keel
-          POSTGRES_PASSWORD: keel
-          POSTGRES_DB: postgres
-        ports: ['5432']
-        options: >-
-          --health-cmd "pg_isready -U keel"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-          --health-start-period 120s
-      mariadb:
-        image: mariadb:11
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-        env:
-          MARIADB_ROOT_PASSWORD: keel
-        ports: ['3306']
-        options: >-
-          --health-cmd "healthcheck.sh --connect --innodb_initialized"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-          --health-start-period 120s
-      mailpit:
-        image: axllent/mailpit:v1.31.1
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-        ports: ['1025', '8025']
-        options: >-
-          --health-cmd "/mailpit readyz"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-          --health-start-period 120s
-      pebble:
-        image: ghcr.io/letsencrypt/pebble:2.10.1
-        ports: ['14000', '15000']
-        env:
-          PEBBLE_VA_ALWAYS_VALID: '1'
-          PEBBLE_VA_NOSLEEP: '1'
-          PEBBLE_WFE_NONCEREJECT: '0'
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -81,111 +31,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Rust toolchain
-        run: |
-          rustup toolchain install
-          rustup show
-          rustc --version
-          cargo --version
-
-      - name: Cache the build
-        uses: Swatinem/rust-cache@v2
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
         with:
-          shared-key: check
-          cache-on-failure: true
-
-      - name: Find the IPv4 port of Postgres
-        run: |
-          port=$(docker port "${{ job.services.postgres.id }}" 5432/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
-          test -n "$port"
-          echo "KEEL_TEST_DATABASE_URL=postgres://keel:keel@127.0.0.1:$port/postgres" >> "$GITHUB_ENV"
-
-      - name: Install the Postgres client
-        run: command -v pg_isready >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client; }
-
-      - name: Wait for Postgres
-        run: |
-          for i in $(seq 1 30); do
-            pg_isready -d "$KEEL_TEST_DATABASE_URL" && exit 0
-            sleep 2
-          done
-          echo "postgres did not come up" >&2
-          exit 1
-
-      - name: Find the IPv4 port of MariaDB
-        run: |
-          port=$(docker port "${{ job.services.mariadb.id }}" 3306/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
-          test -n "$port"
-          echo "KEEL_TEST_MARIADB_URL=mysql://root:keel@127.0.0.1:$port" >> "$GITHUB_ENV"
-
-      - name: Wait for MariaDB
-        run: |
-          for i in $(seq 1 30); do
-            docker exec "${{ job.services.mariadb.id }}" healthcheck.sh --connect --innodb_initialized && exit 0
-            sleep 2
-          done
-          echo "mariadb did not come up" >&2
-          exit 1
-
-      - name: Find the IPv4 ports of the mail catcher
-        run: |
-          smtp=$(docker port "${{ job.services.mailpit.id }}" 1025/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
-          api=$(docker port "${{ job.services.mailpit.id }}" 8025/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
-          test -n "$smtp" && test -n "$api"
-          echo "KEEL_TEST_SMTP_URL=smtp://127.0.0.1:$smtp" >> "$GITHUB_ENV"
-          echo "KEEL_TEST_SMTP_API=http://127.0.0.1:$api" >> "$GITHUB_ENV"
-
-      - name: Wait for the mail catcher
-        run: |
-          for i in $(seq 1 30); do
-            curl -sf "$KEEL_TEST_SMTP_API/readyz" >/dev/null && exit 0
-            sleep 2
-          done
-          echo "the mail catcher did not come up" >&2
-          exit 1
-
-      - name: Find the IPv4 ports of the ACME test server
-        run: |
-          directory=$(docker port "${{ job.services.pebble.id }}" 14000/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
-          management=$(docker port "${{ job.services.pebble.id }}" 15000/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
-          test -n "$directory" && test -n "$management"
-          echo "KEEL_TEST_ACME_URL=https://127.0.0.1:$directory/dir" >> "$GITHUB_ENV"
-          echo "KEEL_TEST_ACME_MANAGEMENT=https://127.0.0.1:$management" >> "$GITHUB_ENV"
-
-      - name: Wait for the ACME test server
-        run: |
-          for i in $(seq 1 30); do
-            curl -sf --cacert products/panel/tests/panel/pebble-minica.pem "$KEEL_TEST_ACME_URL" >/dev/null && exit 0
-            sleep 2
-          done
-          echo "the ACME test server did not come up" >&2
-          exit 1
+          shared-key: lint
+          save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
 
       - name: Format
         run: cargo fmt --all --check
 
-      - name: Install node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: Enable pnpm through corepack
-        working-directory: frontend
-        env:
-          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
-        run: |
-          corepack enable
-          pnpm --version
-
-      - name: Cache the pnpm store
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
-          restore-keys: pnpm-store-${{ runner.os }}-
-
-      - name: Authenticate to the Astrum npm registry
-        uses: ./.github/actions/astrum-npm-auth
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
         with:
           username: ${{ secrets.ASTRUM_NPM_USERNAME }}
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
@@ -209,77 +65,8 @@ jobs:
       - name: Advisories and licences
         run: cargo deny check advisories licenses
 
-      - name: Test
-        run: cargo test --workspace
-
-      - name: The testkit against the Postgres it starts itself
-        run: env -u KEEL_TEST_DATABASE_URL cargo test -p keel-testkit
-
       - name: The schema of the wire contract is committed
         run: cargo run -p keel-dev -- types --out contracts/schema --check
-
-      - name: The binary without the demo bundle
-        run: cargo test -p keel-bin --no-default-features
-
-      - name: The binary with the demo bundle and without the host module
-        run: cargo build -p keel-bin --no-default-features --features demo
-
-      - name: The binary with the dns bundle alone
-        run: cargo build -p keel-bin --no-default-features --features dns
-
-      - name: The binary with the panel bundle alone
-        run: cargo build -p keel-bin --no-default-features --features panel
-
-      - name: The binary with the plugin host
-        run: cargo check -p keel-bin --features plugins
-
-      - name: Build the binary with the demo bundle
-        run: cargo build -p keel-bin
-
-      - name: Prove the binary
-        run: hack/prove-binary.sh target/debug/keel
-
-      - name: The installer against the binary
-        run: hack/check-install.sh target/debug/keel
-
-      - name: The release workflow against a directory
-        env:
-          KEEL_RELEASE_KEY: ${{ secrets.KEEL_RELEASE_KEY }}
-        run: hack/check-release.sh target/debug/keel
-
-      - name: Conformance against the binary with dns alone, panel alone and both
-        run: hack/conformance.sh target/debug/keel
-
-      - name: The descriptor dump, the OpenAPI document and the custom-views share against the binary
-        run: hack/descriptors.sh target/debug/keel
-
-      - name: Every key the registry emits is translated in en and ru
-        run: cargo run -p keel-dev -- i18n missing --dump contracts/dump
-
-      - name: Install the system libraries of chromium
-        working-directory: frontend
-        run: pnpm exec playwright install-deps chromium
-
-      - name: Install chromium for the browser suite
-        working-directory: frontend
-        run: pnpm exec playwright install chromium
-
-      - name: The browser suite against the binary
-        run: hack/e2e.sh target/debug/keel
-
-      - name: Two installations of the binary end to end
-        run: hack/peers-e2e.sh target/debug/keel
-
-      - name: Keep the traces of a failed browser suite
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: e2e-test-results
-          path: frontend/e2e/test-results
-          if-no-files-found: ignore
-
-      - name: No test database remains
-        run: hack/check-test-databases.sh
 
       - name: Dependency boundaries
         run: hack/check-deps.sh
@@ -289,9 +76,6 @@ jobs:
 
       - name: The bind templates against the real named-checkconf of the runner
         run: hack/check-bind.sh
-
-      - name: Documents against the code
-        run: hack/check-docs.sh target/debug/keel
 
       - name: Vocabulary check proves itself
         run: hack/check-vocabulary.sh --self-test
@@ -308,7 +92,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           rev=$(curl -sf -H "Authorization: Bearer $GITHUB_TOKEN" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=1" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=dev&status=success&per_page=1" \
             | jq -r '.workflow_runs[0].head_sha // empty' || true)
           rev="${rev:-${{ github.event.before || 'HEAD~1' }}}"
           if git cat-file -e "$rev:crates/keel/Cargo.toml" 2>/dev/null; then
@@ -329,38 +113,261 @@ jobs:
         if: always()
         run: df -h /
 
-  system:
-    name: keel-system with ${{ matrix.features }}
+  test:
+    name: tests, ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
     strategy:
       fail-fast: false
-      max-parallel: 4
       matrix:
-        features:
-          - auth
-          - settings
-          - audit
-          - tasks
-          - cron
-          - notify
-          - webhooks
-          - update
-          - backup
-          - stats
-          - peers
-          - svc
-          - plugins
-          - tasks,cron,notify,update
-          - tasks,backup
-          - settings,audit,tasks,cron,notify,webhooks
-          - auth,audit,tasks,cron,notify,webhooks
-          - auth,settings,tasks,cron,notify,webhooks
-          - auth,settings,audit,cron,notify,webhooks
-          - auth,settings,audit,tasks
-          - auth,settings,audit,tasks,cron
-          - auth,settings,audit,tasks,cron,notify
+        include:
+          - part: panel
+            mariadb: mariadb:11
+            pebble: ghcr.io/letsencrypt/pebble:2.10.1
+          - part: system
+            mailpit: axllent/mailpit:v1.31.1
+          - part: dns-import
+          - part: rest
+            mariadb: mariadb:11
+
+    services:
+      postgres:
+        image: postgres:16
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel
+          POSTGRES_DB: postgres
+        ports: ['5432']
+        options: >-
+          --health-cmd "pg_isready -U keel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+      mariadb:
+        image: ${{ matrix.mariadb }}
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        env:
+          MARIADB_ROOT_PASSWORD: keel
+        ports: ['3306']
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+      mailpit:
+        image: ${{ matrix.mailpit }}
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        ports: ['1025', '8025']
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+      pebble:
+        image: ${{ matrix.pebble }}
+        ports: ['14000', '15000']
+        env:
+          PEBBLE_VA_ALWAYS_VALID: '1'
+          PEBBLE_VA_NOSLEEP: '1'
+          PEBBLE_WFE_NONCEREJECT: '0'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+          save-if: ${{ matrix.part == 'rest' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
+
+      - name: Set up the frontend toolchain
+        if: matrix.part == 'rest'
+        uses: ./.github/actions/frontend-setup
+        with:
+          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
+          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
+
+      - name: Install the frontend dependencies
+        if: matrix.part == 'rest'
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the shell the binary embeds
+        if: matrix.part == 'rest'
+        working-directory: frontend
+        run: pnpm build
+
+      - name: Wait for the test services
+        uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+          mariadb: ${{ job.services.mariadb.id }}
+          mailpit: ${{ job.services.mailpit.id }}
+          pebble: ${{ job.services.pebble.id }}
+
+      - name: Test the panel bundle
+        if: matrix.part == 'panel'
+        run: cargo test -p keel-panel
+
+      - name: Test the system modules
+        if: matrix.part == 'system'
+        run: cargo test -p keel-system
+
+      - name: Test the dns bundle and the import module
+        if: matrix.part == 'dns-import'
+        run: cargo test -p keel-dns -p keel-import
+
+      - name: Test the rest of the workspace
+        if: matrix.part == 'rest'
+        run: cargo test --workspace --exclude keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --features keel-dns-records/fuzz,keel-dns-zones/fuzz
+
+      - name: The testkit against the Postgres it starts itself
+        if: matrix.part == 'rest'
+        run: env -u KEEL_TEST_DATABASE_URL cargo test -p keel-testkit
+
+      - name: No test database remains
+        run: hack/check-test-databases.sh
+
+      - name: Show the disk
+        if: always()
+        run: df -h /
+
+  build:
+    name: keel with the demo bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
+        with:
+          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
+          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
+
+      - name: Install the frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the shell the binary embeds
+        working-directory: frontend
+        run: pnpm build
+
+      - name: Build the binary with the demo bundle
+        run: cargo build -p keel-bin
+
+      - name: Hand the binary to the jobs that run it
+        uses: actions/upload-artifact@v4
+        with:
+          name: keel-debug
+          path: target/debug/keel
+          compression-level: 1
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Show the disk
+        if: always()
+        run: df -h /
+
+  binary:
+    name: proofs of the binary
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    services:
+      postgres:
+        image: postgres:16
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel
+          POSTGRES_DB: postgres
+        ports: ['5432']
+        options: >-
+          --health-cmd "pg_isready -U keel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Wait for the test services
+        uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+
+      - name: Fetch the binary
+        uses: actions/download-artifact@v4
+        with:
+          name: keel-debug
+          path: target/debug
+
+      - name: Make the binary executable
+        run: chmod +x target/debug/keel
+
+      - name: Prove the binary
+        run: hack/prove-binary.sh target/debug/keel
+
+      - name: The installer against the binary
+        run: hack/check-install.sh target/debug/keel
+
+      - name: The release workflow against a directory
+        run: hack/check-release.sh target/debug/keel
+
+      - name: Conformance against the binary with dns alone, panel alone and both
+        run: hack/conformance.sh target/debug/keel
+
+      - name: The descriptor dump, the OpenAPI document and the custom-views share against the binary
+        run: hack/descriptors.sh target/debug/keel
+
+      - name: Every key the registry emits is translated in en and ru
+        run: cargo run -p keel-dev -- i18n missing --dump contracts/dump
+
+      - name: Documents against the code
+        run: hack/check-docs.sh target/debug/keel
+
+      - name: No test database remains
+        run: hack/check-test-databases.sh
+
+      - name: Show the disk
+        if: always()
+        run: df -h /
+
+  browser:
+    name: browser suites against the binary
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -396,52 +403,169 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        run: |
-          rustup toolchain install
-          rustup show
+      - name: Wait for the test services
+        uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+          mailpit: ${{ job.services.mailpit.id }}
 
-      - name: Cache the build
-        uses: Swatinem/rust-cache@v2
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
+        with:
+          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
+          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
+
+      - name: Install the frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch the binary
+        uses: actions/download-artifact@v4
+        with:
+          name: keel-debug
+          path: target/debug
+
+      - name: Make the binary executable
+        run: chmod +x target/debug/keel
+
+      - name: Install chromium for the browser suite
+        working-directory: frontend
+        run: pnpm exec playwright install chromium
+
+      - name: Install the system libraries chromium still lacks
+        working-directory: frontend
+        run: |
+          browsers=$(find "$HOME/.cache/ms-playwright" -type f \( -name chrome -o -name chrome-headless-shell -o -name headless_shell \))
+          test -n "$browsers"
+          if echo "$browsers" | xargs ldd | grep 'not found'; then
+            pnpm exec playwright install-deps chromium
+          fi
+
+      - name: The browser suite against the binary
+        run: hack/e2e.sh target/debug/keel
+
+      - name: Two installations of the binary end to end
+        run: hack/peers-e2e.sh target/debug/keel
+
+      - name: Keep the traces of a failed browser suite
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results
+          path: frontend/e2e/test-results
+          if-no-files-found: ignore
+
+      - name: No test database remains
+        run: hack/check-test-databases.sh
+
+      - name: Show the disk
+        if: always()
+        run: df -h /
+
+  bundles:
+    name: feature sets of the binary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
+        with:
+          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
+          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
+
+      - name: Install the frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the shell the binary embeds
+        working-directory: frontend
+        run: pnpm build
+
+      - name: The binary without the demo bundle
+        run: cargo test -p keel-bin --no-default-features
+
+      - name: The binary with the demo bundle and without the host module
+        run: cargo build -p keel-bin --no-default-features --features demo
+
+      - name: The binary with the dns bundle alone
+        run: cargo build -p keel-bin --no-default-features --features dns
+
+      - name: The binary with the panel bundle alone
+        run: cargo build -p keel-bin --no-default-features --features panel
+
+      - name: The binary with the plugin host
+        run: cargo check -p keel-bin --features plugins
+
+      - name: Show the disk
+        if: always()
+        run: df -h /
+
+  system:
+    name: keel-system with ${{ matrix.features }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        features: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '["peers", "auth", "webhooks", "notify", "update", "plugins", "stats", "cron", "backup", "svc", "tasks", "audit", "settings"]' || '["auth,settings,tasks,cron,notify,webhooks", "auth,audit,tasks,cron,notify,webhooks", "auth,settings,audit,tasks,cron", "auth,settings,audit,tasks,cron,notify", "auth,settings,audit,cron,notify,webhooks", "peers", "auth", "auth,settings,audit,tasks", "settings,audit,tasks,cron,notify,webhooks", "tasks,cron,notify,update", "webhooks", "notify", "update", "plugins", "tasks,backup", "stats", "cron", "backup", "svc", "tasks", "audit", "settings"]') }}
+
+    services:
+      postgres:
+        image: postgres:16
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel
+          POSTGRES_DB: postgres
+        ports: ['5432']
+        options: >-
+          --health-cmd "pg_isready -U keel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+      mailpit:
+        image: axllent/mailpit:v1.31.1
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        ports: ['1025', '8025']
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
         with:
           shared-key: system
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.features == 'auth' }}
-          cache-on-failure: true
+          save-if: ${{ matrix.features == 'auth,settings,tasks,cron,notify,webhooks' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
-      - name: Find the IPv4 port of Postgres
-        run: |
-          port=$(docker port "${{ job.services.postgres.id }}" 5432/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
-          test -n "$port"
-          echo "KEEL_TEST_DATABASE_URL=postgres://keel:keel@127.0.0.1:$port/postgres" >> "$GITHUB_ENV"
-
-      - name: Install the Postgres client
-        run: command -v pg_isready >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client; }
-
-      - name: Wait for Postgres
-        run: |
-          for i in $(seq 1 30); do
-            pg_isready -d "$KEEL_TEST_DATABASE_URL" && exit 0
-            sleep 2
-          done
-          echo "postgres did not come up" >&2
-          exit 1
-
-      - name: Find the IPv4 ports of the mail catcher
-        run: |
-          smtp=$(docker port "${{ job.services.mailpit.id }}" 1025/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
-          api=$(docker port "${{ job.services.mailpit.id }}" 8025/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
-          test -n "$smtp" && test -n "$api"
-          echo "KEEL_TEST_SMTP_URL=smtp://127.0.0.1:$smtp" >> "$GITHUB_ENV"
-          echo "KEEL_TEST_SMTP_API=http://127.0.0.1:$api" >> "$GITHUB_ENV"
-
-      - name: Wait for the mail catcher
-        run: |
-          for i in $(seq 1 30); do
-            curl -sf "$KEEL_TEST_SMTP_API/readyz" >/dev/null && exit 0
-            sleep 2
-          done
-          echo "the mail catcher did not come up" >&2
-          exit 1
+      - name: Wait for the test services
+        uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+          mailpit: ${{ job.services.mailpit.id }}
 
       - name: Clippy
         run: cargo clippy -p keel-system --all-targets --no-default-features --features ${{ matrix.features }} -- -D warnings
@@ -489,28 +613,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: Enable pnpm through corepack
-        working-directory: frontend
-        env:
-          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
-        run: |
-          corepack enable
-          pnpm --version
-
-      - name: Cache the pnpm store
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
-          restore-keys: pnpm-store-${{ runner.os }}-
-
-      - name: Authenticate to the Astrum npm registry
-        uses: ./.github/actions/astrum-npm-auth
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
         with:
           username: ${{ secrets.ASTRUM_NPM_USERNAME }}
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
@@ -539,11 +643,16 @@ jobs:
       - name: Build Storybook
         run: pnpm build-storybook
 
-      - name: Install the system libraries of chromium
-        run: pnpm exec playwright install-deps chromium
-
       - name: Install chromium for the Storybook test runner
         run: pnpm exec playwright install chromium
+
+      - name: Install the system libraries chromium still lacks
+        run: |
+          browsers=$(find "$HOME/.cache/ms-playwright" -type f \( -name chrome -o -name chrome-headless-shell -o -name headless_shell \))
+          test -n "$browsers"
+          if echo "$browsers" | xargs ldd | grep 'not found'; then
+            pnpm exec playwright install-deps chromium
+          fi
 
       - name: Stories and accessibility against the static Storybook
         run: |
@@ -567,7 +676,7 @@ jobs:
 
   rehearsal:
     name: dependency rehearsal
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
@@ -595,59 +704,19 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Rust toolchain
-        run: |
-          rustup toolchain install
-          rustup show
-          rustc --version
-          cargo --version
-
-      - name: Cache the build
-        uses: Swatinem/rust-cache@v2
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
         with:
           shared-key: rehearsal
-          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
 
-      - name: Find the IPv4 port of Postgres
-        run: |
-          port=$(docker port "${{ job.services.postgres.id }}" 5432/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
-          test -n "$port"
-          echo "KEEL_TEST_DATABASE_URL=postgres://keel:keel@127.0.0.1:$port/postgres" >> "$GITHUB_ENV"
-
-      - name: Install the Postgres client
-        run: command -v pg_isready >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client; }
-
-      - name: Wait for Postgres
-        run: |
-          for i in $(seq 1 30); do
-            pg_isready -d "$KEEL_TEST_DATABASE_URL" && exit 0
-            sleep 2
-          done
-          echo "postgres did not come up" >&2
-          exit 1
-
-      - name: Install node
-        uses: actions/setup-node@v4
+      - name: Wait for the test services
+        uses: ./.github/actions/wait-for-services
         with:
-          node-version: 24
+          postgres: ${{ job.services.postgres.id }}
 
-      - name: Enable pnpm through corepack
-        working-directory: frontend
-        env:
-          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
-        run: |
-          corepack enable
-          pnpm --version
-
-      - name: Cache the pnpm store
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
-          restore-keys: pnpm-store-${{ runner.os }}-
-
-      - name: Authenticate to the Astrum npm registry
-        uses: ./.github/actions/astrum-npm-auth
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
         with:
           username: ${{ secrets.ASTRUM_NPM_USERNAME }}
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
@@ -670,3 +739,25 @@ jobs:
 
       - name: No test database remains
         run: hack/check-test-databases.sh
+
+  ci:
+    name: ci
+    if: always()
+    needs: [lint, test, build, binary, browser, bundles, system, import-reader, frontend, rehearsal]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Every job passed, or was skipped by design
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          failed=$(jq -r --arg event "$GITHUB_EVENT_NAME" '
+            to_entries[]
+            | select(.value.result != "success")
+            | select((.key == "rehearsal" and $event == "pull_request" and .value.result == "skipped") | not)
+            | "\(.key): \(.value.result)"' <<<"$RESULTS")
+          if [ -n "$failed" ]; then
+            echo "$failed" >&2
+            exit 1
+          fi
