@@ -36,6 +36,12 @@
       },
       "changed": {
         "type": "boolean"
+      },
+      "services": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "required": [

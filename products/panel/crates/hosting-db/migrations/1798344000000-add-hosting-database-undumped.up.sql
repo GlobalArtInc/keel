@@ -1,0 +1,1 @@
+ALTER TABLE hosting_database ADD COLUMN undumped BOOLEAN NOT NULL DEFAULT FALSE;

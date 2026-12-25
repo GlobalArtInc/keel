@@ -19,8 +19,11 @@
         "accounts": "{count} accounts",
         "accounts_kept": "{count} FTP accounts keep working",
         "accounts_kept_one": "1 FTP account keeps working",
+        "accounts_lost": "{count} FTP accounts can no longer sign in",
+        "accounts_lost_one": "1 FTP account can no longer sign in",
         "accounts_one": "1 account",
         "accounts_zero": "no accounts",
+        "keeps": "Accounts, passwords and files are kept.",
         "title": "FTP server"
       },
       "create": {

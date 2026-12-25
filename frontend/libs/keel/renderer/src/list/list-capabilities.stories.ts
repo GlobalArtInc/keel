@@ -34,6 +34,10 @@ const MESSAGES: Messages = {
       column: { name: 'Method', state: 'State', linked: 'Linked', lastSignIn: 'Last sign-in' },
       action: { enable: 'Turn on' },
     },
+    program: {
+      list: { title: 'Components' },
+      column: { name: 'Component', state: 'State', covers: 'Covers' },
+    },
   },
 };
 
@@ -85,6 +89,44 @@ const RECORDS = [
   row('r7', 'webhooks.live', 'CAA', '0 issue "letsencrypt.org"'),
   row('r8', 'webhooks.live', 'SOA', 'ns1.globalart.dev tech.globalart.dev 2026122401'),
   row('r9', '_tlsa', 'TLSA', '3 1 1 abcdef'),
+];
+
+const PROGRAMS_FUNC = 'story.program.list';
+
+const PROGRAMS: Descriptor = {
+  ...DESCRIPTOR,
+  name: PROGRAMS_FUNC,
+  ui: {
+    title: 'story.program.list.title',
+    columns: [
+      {
+        key: 'name',
+        type: 'text',
+        primary: true,
+        icon_from: 'icon',
+        nested_from: 'program',
+      },
+      { key: 'state', type: 'status', map: { on: 'success', off: 'neutral' } },
+      { key: 'covers', type: 'text' },
+    ],
+  },
+};
+
+function component(id: string, icon: string, name: string, state: string, covers: string) {
+  return { id, icon, name, state, covers, program: false };
+}
+
+function program(id: string, name: string, state: string, covers: string) {
+  return { id, icon: null, name, state, covers, program: true };
+}
+
+const PROGRAM_ROWS = [
+  component('web', 'globe', 'Web server', 'on', 'Sites, Certificates'),
+  program('nginx', 'nginx', 'on', 'Serves the sites'),
+  program('php', 'PHP 8.4', 'on', 'Runs the scripts of the sites'),
+  component('files', 'folder', 'Files', 'on', 'Files'),
+  component('ftp', 'upload', 'FTP server', 'off', 'FTP accounts'),
+  program('vsftpd', 'vsftpd', 'off', 'Serves the FTP accounts'),
 ];
 
 const METHODS_FUNC = 'story.method.list';
@@ -242,5 +284,23 @@ export const IconsEmptyWordsAndRowActions: Story = {
       METHOD_ROWS.length,
     );
     await expect(canvas.queryByRole('button', { name: 'Turn on' })).toBeNull();
+  },
+};
+
+export const NestedRows: Story = {
+  name: 'Rows nested under the rows they belong to',
+  args: { func: PROGRAMS_FUNC },
+  decorators: [
+    withStoryList(
+      okEnvelope({ data: PROGRAM_ROWS, total: PROGRAM_ROWS.length, totals: null }),
+      PROGRAMS,
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('nginx')).toBeInTheDocument();
+    await expect(canvasElement.querySelectorAll('.dressed_nested')).toHaveLength(3);
+    await expect(canvasElement.querySelectorAll('.dressed_parent')).toHaveLength(3);
+    await expect(canvasElement.querySelectorAll('keel-method-icon')).toHaveLength(3);
   },
 };

@@ -30,6 +30,7 @@
         "names": "The certificate does not cover {name}",
         "order": "The order for {names} ended {status}: {detail}",
         "pair": "The private key does not belong to the certificate: {detail}",
+        "paused": "Web server is turned off, so no certificate is issued. It is ordered again when Web server is turned on",
         "pem": "This is not PEM text: {detail}",
         "site": "No such site",
         "site_row": "The site cannot be read: {detail}",
