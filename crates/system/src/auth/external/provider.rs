@@ -690,6 +690,28 @@ mod tests {
     }
 
     #[keel_testkit::tokio::test]
+    async fn a_link_asks_an_own_provider_for_the_account_choice_only_where_it_is_listed() {
+        let bench = Bench::new().await;
+        let listed = json!({ "prompt_values_supported": ["login", "select_account"] });
+        let unlisted = json!({ "prompt_values_supported": ["login", "Select_Account"] });
+        for (revision, kind, document, prompt) in [
+            (1, Kind::Oidc, &listed, "select_account"),
+            (2, Kind::Oidc, &unlisted, "login"),
+            (3, Kind::Oidc, &json!({}), "login"),
+            (1, Kind::Gitlab, &listed, "login"),
+        ] {
+            bench.idp.document(document.clone());
+            let mut settings = bench.settings(kind);
+            settings.revision = revision;
+            let plain = bench.leave(&settings, false).await.expect("an address");
+            assert_eq!(query(&plain).get("prompt"), None, "{kind:?} {document}");
+            let linking = bench.leave(&settings, true).await.expect("an address");
+            assert_eq!(query(&linking)["prompt"], prompt, "{kind:?} {document}");
+        }
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
     async fn a_link_leaves_with_the_document_in_memory_and_never_waits_for_the_service() {
         let bench = Bench::new().await;
         let settings = bench.settings(Kind::Oidc);
@@ -1004,6 +1026,7 @@ mod tests {
             basic: true,
             scopes: Vec::new(),
             claims: Vec::new(),
+            prompts: Vec::new(),
         };
         let oidc = Settings::sample(Kind::Oidc, Some("https://id.example"));
         let expected = |required: bool| Some(("https://id.example".to_owned(), required));

@@ -82,7 +82,9 @@ one GitLab method; add a second server as OpenID Connect.
 Create a confidential client with the authorization code flow and the redirect address. Fields: Name
 on the button, Issuer address (the `issuer` of `<issuer>/.well-known/openid-configuration`), Client
 ID, Client secret. ID tokens must be signed with `RS256`, `ES256` or `EdDSA`; a provider signing
-with the client secret (`HS256`) is refused. You can add as many as you like.
+with the client secret (`HS256`) is refused. You can add as many as you like. When a person links an
+account, the provider shows a choice of accounts if its discovery document lists `select_account` in
+`prompt_values_supported`; otherwise it asks them to sign in again.
 
 - Keycloak: the issuer is `https://<host>/realms/<realm>`. For groups add a Group Membership mapper
   with the claim name `groups`; with Full group path on, as it is by default, the group reads

@@ -4,8 +4,10 @@ use keel_sdk::Secret;
 use keel_sdk::serde_json::{self, Map, Value};
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use reqwest::redirect::Policy;
-use reqwest::{RequestBuilder, Response, StatusCode, Url};
+use reqwest::{Client, ClientBuilder, RequestBuilder, Response, StatusCode, Url};
 
+const QUICK_CONNECT: Duration = Duration::from_millis(800);
+const QUICK_ATTEMPTS: u32 = 2;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const TIMEOUT: Duration = Duration::from_secs(3);
 const BODY_CAP: usize = 256 << 10;
@@ -22,7 +24,7 @@ pub enum Failure {
 }
 
 pub struct Outbound {
-    client: reqwest::Client,
+    quick: Client,
 }
 
 enum Unread {
@@ -32,26 +34,25 @@ enum Unread {
 
 impl Outbound {
     pub fn new() -> Result<Self, Failure> {
-        let client = reqwest::Client::builder()
-            .user_agent(format!("keel/{}", crate::VERSION))
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(TIMEOUT)
-            .redirect(Policy::none())
-            .build()
-            .map_err(|error| unreachable("client", error))?;
-        Ok(Self { client })
+        Ok(Self {
+            quick: client(QUICK_CONNECT)?,
+        })
     }
 
     pub async fn get(&self, url: &Url, bearer: Option<&Secret>) -> Result<Value, Failure> {
-        let mut request = self.client.get(url.clone());
-        if let Some(token) = bearer {
-            request = request.bearer_auth(token.expose());
-        }
-        answer("get", request).await
+        let request = |client: &Client| {
+            let request = client.get(url.clone());
+            match bearer {
+                Some(token) => request.bearer_auth(token.expose()),
+                None => request,
+            }
+        };
+        self.answer("get", request).await
     }
 
     pub async fn get_secret(&self, url: Url) -> Result<Value, Failure> {
-        answer("get_secret", self.client.get(url)).await
+        let request = |client: &Client| client.get(url.clone());
+        self.answer("get_secret", request).await
     }
 
     pub async fn form(
@@ -60,19 +61,102 @@ impl Outbound {
         fields: &[(&str, &str)],
         basic: Option<(&str, &Secret)>,
     ) -> Result<Value, Failure> {
-        let mut request = self
-            .client
-            .post(url.clone())
-            .header(CONTENT_TYPE, FORM)
-            .body(encoded_pairs(url, fields));
-        if let Some((id, secret)) = basic {
-            request = request.basic_auth(
-                encoded_word(url, id),
-                Some(encoded_word(url, secret.expose())),
-            );
-        }
-        answer("form", request).await
+        let request = |client: &Client| {
+            let request = client
+                .post(url.clone())
+                .header(CONTENT_TYPE, FORM)
+                .body(encoded_pairs(url, fields));
+            match basic {
+                Some((id, secret)) => request.basic_auth(
+                    encoded_word(url, id),
+                    Some(encoded_word(url, secret.expose())),
+                ),
+                None => request,
+            }
+        };
+        self.answer("form", request).await
     }
+
+    async fn sent(
+        &self,
+        operation: &'static str,
+        request: impl Fn(&Client) -> RequestBuilder,
+    ) -> Result<(Response, u32), Failure> {
+        let mut attempts = 1;
+        loop {
+            let quick = attempts <= QUICK_ATTEMPTS;
+            let request = if quick {
+                request(&self.quick)
+            } else {
+                request(&client(CONNECT_TIMEOUT)?)
+            };
+            match request.header(ACCEPT, JSON).send().await {
+                Ok(response) => {
+                    if attempts > 1 {
+                        tracing::debug!(
+                            operation,
+                            attempts,
+                            "an outside service was reached on a new connection"
+                        );
+                    }
+                    return Ok((response, attempts));
+                }
+                Err(error) if quick && error.is_connect() => attempts += 1,
+                Err(error) => return Err(unreachable(operation, attempts, error)),
+            }
+        }
+    }
+
+    async fn answer(
+        &self,
+        operation: &'static str,
+        request: impl Fn(&Client) -> RequestBuilder,
+    ) -> Result<Value, Failure> {
+        let (response, attempts) = self.sent(operation, request).await?;
+        let status = response.status();
+        if status.is_redirection() {
+            return Err(refused(operation, status, None));
+        }
+        let body = read(response).await;
+        if !status.is_success() {
+            let code = body
+                .ok()
+                .and_then(|body| members(&body))
+                .and_then(|members| code_of(&members));
+            return Err(refused(operation, status, code));
+        }
+        let members = match body {
+            Ok(body) => members(&body),
+            Err(Unread::TooLarge) => None,
+            Err(Unread::Broken(error)) => return Err(unreachable(operation, attempts, error)),
+        };
+        let Some(members) = members else {
+            tracing::warn!(
+                operation,
+                status = status.as_u16(),
+                "an outside service answered with something other than a small JSON object"
+            );
+            return Err(Failure::Format);
+        };
+        if members.contains_key(ERROR_MEMBER) {
+            return Err(refused(operation, status, code_of(&members)));
+        }
+        Ok(Value::Object(members))
+    }
+}
+
+fn client(connect: Duration) -> Result<Client, Failure> {
+    builder(connect)
+        .build()
+        .map_err(|error| unreachable("client", 0, error))
+}
+
+fn builder(connect: Duration) -> ClientBuilder {
+    Client::builder()
+        .user_agent(format!("keel/{}", crate::VERSION))
+        .connect_timeout(connect)
+        .timeout(TIMEOUT)
+        .redirect(Policy::none())
 }
 
 pub fn allowed(value: &str) -> Option<Url> {
@@ -89,43 +173,6 @@ pub fn allowed(value: &str) -> Option<Url> {
 
 pub fn allowed_from(value: &str, issuer: &Url) -> Option<Url> {
     allowed(value).filter(|url| url.scheme() == "https" || issuer.scheme() == "http")
-}
-
-async fn answer(operation: &'static str, request: RequestBuilder) -> Result<Value, Failure> {
-    let response = request
-        .header(ACCEPT, JSON)
-        .send()
-        .await
-        .map_err(|error| unreachable(operation, error))?;
-    let status = response.status();
-    if status.is_redirection() {
-        return Err(refused(operation, status, None));
-    }
-    let body = read(response).await;
-    if !status.is_success() {
-        let code = body
-            .ok()
-            .and_then(|body| members(&body))
-            .and_then(|members| code_of(&members));
-        return Err(refused(operation, status, code));
-    }
-    let members = match body {
-        Ok(body) => members(&body),
-        Err(Unread::TooLarge) => None,
-        Err(Unread::Broken(error)) => return Err(unreachable(operation, error)),
-    };
-    let Some(members) = members else {
-        tracing::warn!(
-            operation,
-            status = status.as_u16(),
-            "an outside service answered with something other than a small JSON object"
-        );
-        return Err(Failure::Format);
-    };
-    if members.contains_key(ERROR_MEMBER) {
-        return Err(refused(operation, status, code_of(&members)));
-    }
-    Ok(Value::Object(members))
 }
 
 async fn read(mut response: Response) -> Result<Vec<u8>, Unread> {
@@ -167,9 +214,10 @@ fn refused(operation: &'static str, status: StatusCode, code: Option<String>) ->
     Failure::Refused { status, code }
 }
 
-fn unreachable(operation: &'static str, error: reqwest::Error) -> Failure {
+fn unreachable(operation: &'static str, attempts: u32, error: reqwest::Error) -> Failure {
     tracing::warn!(
         operation,
+        attempts,
         timeout = error.is_timeout(),
         connect = error.is_connect(),
         error = %error.without_url(),
@@ -196,6 +244,10 @@ fn encoded_word(url: &Url, word: &str) -> String {
 mod tests {
     use std::convert::Infallible;
     use std::fmt::{self, Write};
+    use std::future::pending;
+    use std::iter::once;
+    use std::net::SocketAddr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
 
     use axum::Router;
@@ -207,6 +259,9 @@ mod tests {
     use keel_testkit::tokio::sync::mpsc;
     use keel_testkit::tokio::time::timeout;
     use keel_testkit::{Harness, TestHttp};
+    use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpListener;
     use tracing::field::{Field, Visit};
     use tracing::span::{Attributes, Id, Record};
     use tracing::{Dispatch, Event, Metadata, Subscriber};
@@ -263,6 +318,44 @@ mod tests {
         fn drop(&mut self) {
             self.0.send(()).expect("the test listens");
         }
+    }
+
+    struct LostOnce {
+        asked: AtomicUsize,
+        address: SocketAddr,
+    }
+
+    impl Resolve for LostOnce {
+        fn resolve(&self, _: Name) -> Resolving {
+            let lost = self.asked.fetch_add(1, Ordering::SeqCst) == 0;
+            let address = self.address;
+            Box::pin(async move {
+                if lost {
+                    pending::<()>().await;
+                }
+                Ok(Box::new(once(address)) as Addrs)
+            })
+        }
+    }
+
+    async fn door(scheme: &str, stays_open: bool) -> (Url, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
+        let address = listener.local_addr().expect("an address");
+        let entered = Arc::new(AtomicUsize::new(0));
+        let count = entered.clone();
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((mut stream, _)) = listener.accept().await {
+                count.fetch_add(1, Ordering::SeqCst);
+                let read = stream.read(&mut [0; 4096]).await.expect("a request");
+                assert!(read > 0);
+                if stays_open {
+                    open.push(stream);
+                }
+            }
+        });
+        let url = Url::parse(&format!("{scheme}://{address}/token")).expect("an address");
+        (url, entered)
     }
 
     async fn serving(router: Router) -> (Harness, TestHttp, Outbound) {
@@ -391,6 +484,70 @@ mod tests {
             answered.expect("the request has its own limit"),
             Err(Failure::Unreachable)
         );
+        harness.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn a_connection_that_never_comes_up_is_replaced_and_the_form_arrives_once() {
+        let (received, mut forms) = mpsc::unbounded_channel();
+        let token = post(move |body: String| async move {
+            received.send(body).expect("the test listens");
+            "{}"
+        });
+        let (harness, http, _) = serving(Router::new().route("/token", token)).await;
+        let port = url(&http, "/").port().expect("a port");
+        let resolver = LostOnce {
+            asked: AtomicUsize::new(0),
+            address: SocketAddr::from(([127, 0, 0, 1], port)),
+        };
+        let quick = builder(QUICK_CONNECT).dns_resolver(Arc::new(resolver));
+        let outbound = Outbound {
+            quick: quick.build().expect("a client"),
+        };
+        let service = Url::parse(&format!("http://id.example:{port}/token")).expect("an address");
+        let lines = Lines::default();
+        let beside = Dispatch::new(lines.clone());
+        let watching = tracing::subscriber::set_default(lines.clone());
+        let answered = outbound.form(&service, &[("code", "1")], None).await;
+        drop((watching, beside));
+        assert_eq!(answered, Ok(json!({})));
+        assert_eq!(forms.try_recv().as_deref(), Ok("code=1"));
+        assert!(forms.try_recv().is_err());
+        let logged = lines.text();
+        assert!(logged.contains("attempts=2"), "{logged}");
+        assert!(!logged.contains("connect="), "{logged}");
+        harness.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn three_connections_that_never_come_up_are_the_end_and_one_warning() {
+        let harness = Harness::new().boot().await;
+        let outbound = Outbound::new().expect("a client");
+        let (service, entered) = door("https", true).await;
+        let lines = Lines::default();
+        let beside = Dispatch::new(lines.clone());
+        let watching = tracing::subscriber::set_default(lines.clone());
+        let bound = QUICK_CONNECT * QUICK_ATTEMPTS + TIMEOUT;
+        let answered = timeout(bound, outbound.form(&service, &[], None)).await;
+        drop((watching, beside));
+        assert_eq!(answered, Ok(Err(Failure::Unreachable)));
+        assert_eq!(entered.load(Ordering::SeqCst), 3);
+        let logged = lines.text();
+        assert!(logged.contains("attempts=3"), "{logged}");
+        assert_eq!(logged.matches("operation=").count(), 1, "{logged}");
+        harness.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn a_service_that_took_the_request_and_stays_silent_or_hangs_up_is_asked_once() {
+        let harness = Harness::new().boot().await;
+        let outbound = Outbound::new().expect("a client");
+        for stays_open in [true, false] {
+            let (service, entered) = door("http", stays_open).await;
+            let answered = outbound.form(&service, &[("code", "1")], None).await;
+            assert_eq!(answered, Err(Failure::Unreachable));
+            assert_eq!(entered.load(Ordering::SeqCst), 1, "{stays_open}");
+        }
         harness.finish().await;
     }
 

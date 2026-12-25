@@ -1,8 +1,10 @@
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+
 use keel_sdk::chrono::{self, DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use keel_sdk::serde_json;
-use keel_sdk::system::{Client, SecretCipher};
+use keel_sdk::system::{AuditEvent, AuditSink, Client, SecretCipher};
 use keel_system::auth::api::token_hash;
 use keel_system::auth::{
     ADDRESS_SET, LOCKOUT_THRESHOLD, MODULE as AUTH, RESET_CONFIRM, RESET_PREFIX,
@@ -40,6 +42,43 @@ const TOKENS: &str = "SELECT method FROM auth_token WHERE revoked_at IS NULL ORD
 
 type Credential<'a> = Option<(&'a str, &'a str)>;
 
+#[derive(Default)]
+struct Notices(Mutex<Vec<Value>>);
+
+impl Notices {
+    fn seen(&self) -> Vec<Value> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl AuditSink for Notices {
+    fn record(&self, event: AuditEvent) {
+        if event.function == "notify.send_to" {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(event.params["template"].clone());
+        }
+    }
+}
+
+static NOTICES: LazyLock<Arc<Notices>> = LazyLock::new(Arc::default);
+
+static WATCH: ModuleDef = ModuleDef {
+    id: "noticewatch",
+    version: "0.1.0",
+    sdk: VERSION,
+    requires: &[],
+    migrations: None,
+    init: |r| {
+        r.provide::<dyn AuditSink>(NOTICES.clone());
+        Ok(())
+    },
+};
+
 struct Stand {
     harness: Harness,
     http: TestHttp,
@@ -48,12 +87,19 @@ struct Stand {
 
 impl Stand {
     async fn new() -> Self {
+        Self::beside(&[]).await
+    }
+
+    async fn beside(extra: &[&'static ModuleDef]) -> Self {
         let idp = Idp::serve(DateTime::<Utc>::UNIX_EPOCH).await;
         let harness = Harness::new()
             .module(&AUTH)
             .module(&keel_system::settings::MODULE)
             .module(&keel_system::cron::MODULE)
-            .module(&keel_system::notify::MODULE)
+            .module(&keel_system::notify::MODULE);
+        let harness = extra
+            .iter()
+            .fold(harness, |harness, module| harness.module(module))
             .boot()
             .await;
         idp.at(harness.clock().now());
@@ -647,6 +693,26 @@ async fn a_link_is_told_to_the_last_confirmed_address() {
             "link": format!("{SHELL}/f/auth.totp.enroll")
         })
     );
+    stand.stop().await;
+}
+
+#[tokio::test]
+async fn a_link_of_a_login_without_a_confirmed_address_asks_for_no_letter() {
+    let stand = Stand::beside(&[&WATCH]).await;
+    let (gitlab, staff) = (stand.gitlab().await, stand.staff(json!({})).await);
+    let own = stand.login(Who::A1).await;
+    let answer = stand.left(&own, &gitlab).await;
+    data(&stand.confirm(&own, &answer).await);
+    let params = json!({ "principal": stand.id(Who::A1), "value": "a1@example.org" });
+    stand.by(Who::Admin, ADDRESS_SET, params).await;
+    let answer = stand.left(&own, &staff).await;
+    data(&stand.confirm(&own, &answer).await);
+    wait_until("the second link asks for a letter", || async {
+        !NOTICES.seen().is_empty()
+    })
+    .await;
+    assert_eq!(NOTICES.seen(), ["auth.identity.linked"]);
+    assert_eq!(stand.rows(LINKS).await.len(), 2);
     stand.stop().await;
 }
 

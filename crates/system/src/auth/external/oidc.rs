@@ -12,6 +12,7 @@ use super::settings::{Kind, Settings};
 
 const OPTIONAL_SCOPES: [&str; 3] = ["profile", "email", "groups"];
 const USERNAME: &str = "preferred_username";
+const ACCOUNT_CHOICE: &str = "select_account";
 const NAME_WAIT: Duration = Duration::from_secs(1);
 
 pub struct Told {
@@ -23,7 +24,7 @@ pub fn depart(document: &Document, ask: &Ask<'_>) -> Url {
     let scope = scope(ask.settings.kind, document);
     let mut extra = vec![("nonce", ask.attempt.nonce), ("scope", scope.as_str())];
     if ask.linking {
-        extra.push(("prompt", prompt(ask.settings.kind)));
+        extra.push(("prompt", prompt(ask.settings.kind, document)));
     }
     ask.challenged(&document.authorize, &extra)
 }
@@ -147,9 +148,11 @@ fn scope(kind: Kind, document: &Document) -> String {
     }
 }
 
-fn prompt(kind: Kind) -> &'static str {
+fn prompt(kind: Kind, document: &Document) -> &'static str {
+    let offered = || document.prompts.iter().any(|known| known == ACCOUNT_CHOICE);
     match kind {
-        Kind::Google | Kind::Microsoft => "select_account",
+        Kind::Google | Kind::Microsoft => ACCOUNT_CHOICE,
+        Kind::Oidc if offered() => ACCOUNT_CHOICE,
         _ => "login",
     }
 }

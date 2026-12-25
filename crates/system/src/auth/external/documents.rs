@@ -33,6 +33,7 @@ pub struct Document {
     pub basic: bool,
     pub scopes: Vec<String>,
     pub claims: Vec<String>,
+    pub prompts: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -377,6 +378,7 @@ fn parsed(members: &Value, issuer: &Url) -> Result<Document, Wrong> {
             .is_none_or(|methods| methods.iter().any(|method| method == BASIC)),
         scopes: list("scopes_supported").unwrap_or_default(),
         claims: list("claims_supported").unwrap_or_default(),
+        prompts: list("prompt_values_supported").unwrap_or_default(),
     })
 }
 
@@ -480,7 +482,7 @@ mod tests {
         };
         let plain = with("userinfo_endpoint", Value::Null).expect("a document");
         assert!(plain.basic && !plain.iss_parameter && plain.userinfo.is_none());
-        assert!(plain.scopes.is_empty());
+        assert!(plain.scopes.is_empty() && plain.prompts.is_empty());
         for name in [
             "authorization_endpoint",
             "token_endpoint",
@@ -626,6 +628,7 @@ mod tests {
             basic: true,
             scopes: Vec::new(),
             claims: Vec::new(),
+            prompts: Vec::new(),
         };
         let entered = "https://id.example/";
         documents.remember(Kind::Microsoft, entered, document.clone(), now());

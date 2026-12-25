@@ -767,7 +767,9 @@ function attribute ([06-host.md](06-host.md)).
   issuer, audience, `exp`, `iat` and `nonce`; GitHub has no ID token and is read by the numeric id
   of the account; Apple gets no PKCE, GitHub no `nonce`. Outbound requests are `https` alone
   (`http` on a loopback address in a debug build), follow no redirect, take 3 s and read at most
-  256 KiB. Every sign-in, the password's too, ends in `admission::admit`: the lockout, the account
+  256 KiB. A connection that does not come up, so that nothing has been sent, is tried anew at once:
+  twice after 0.8 s, and the third and last one waits 2 s; a request that may have arrived is never
+  repeated. Every sign-in, the password's too, ends in `admission::admit`: the lockout, the account
   in service, the second factor, the name in the audit trail and a session that keeps its
   `method`. The second factor is asked after an outside service unless the method trusts the one of
   the provider, an administrator's statement that no claim is read for. A failed outside sign-in
@@ -783,11 +785,15 @@ function attribute ([06-host.md](06-host.md)).
   `link`, `confirm`, `unlink` and `auth.passkey.begin`, `add`, `delete`. A change asks for a session
   the person signed in to themselves (not `su`, not a token, not a session of a peer link or of a
   login key, `auth.error.own_session`), and adding asks for the password and, if enrolled, a
-  second-factor code as well, counted by the lockout with no address. A login without a password
+  second-factor code as well, counted by the lockout with no address. So that the first account at
+  hand is not linked silently, `link` sends `prompt=select_account` to Google, Microsoft, GitHub and
+  an `oidc` provider whose discovery document lists it in `prompt_values_supported`, and
+  `prompt=login` to GitLab and any other `oidc` provider. A login without a password
   links and unlinks nothing: its provider manages it. What is added is told to the last confirmed
-  address by the letter `auth.identity.linked`. `auth.identity.unlink { principal }` removes every
-  link and passkey of a login below the caller. The overview names the origin of `auth.shell_url` as
-  `address`, and a page opened at another one leads there to link or add; the rest works anywhere.
+  address, if there is one, by the letter `auth.identity.linked`. `auth.identity.unlink { principal }`
+  removes every link and passkey of a login below the caller. The overview names the origin of
+  `auth.shell_url` as `address`, and a page opened at another one leads there to link or add; the
+  rest works anywhere.
 - Passkeys are WebAuthn credentials of the host of `auth.shell_url`, which must be a name, not an
   IP address; a change of the host leaves the stored ones unusable. A login has at most 20, ES256
   or RS256, without attestation; user verification is required, so a passkey sign-in asks no
