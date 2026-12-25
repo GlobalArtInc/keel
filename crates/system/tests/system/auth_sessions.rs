@@ -430,6 +430,8 @@ async fn the_login_and_logout_descriptors_match_their_snapshots_and_the_password
             "auth.passkey.verify",
             "auth.password.reset.confirm",
             "auth.password.reset.request",
+            "auth.provider.finish",
+            "auth.provider.start",
             "auth.totp.verify"
         ]
     );
@@ -446,6 +448,8 @@ async fn the_login_and_logout_descriptors_match_their_snapshots_and_the_password
             "auth.passkey.verify",
             "auth.password.reset.confirm",
             "auth.password.reset.request",
+            "auth.provider.finish",
+            "auth.provider.start",
             "auth.su.exit",
             "auth.totp.verify"
         ]

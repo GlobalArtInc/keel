@@ -8,6 +8,7 @@ mod github;
 mod http;
 pub mod identity;
 #[cfg(test)]
+#[allow(dead_code)]
 #[path = "../../../tests/system/idp.rs"]
 mod idp;
 mod jwt;

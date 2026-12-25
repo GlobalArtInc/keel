@@ -170,7 +170,6 @@ async fn target(call: &Call<MethodDraft>) -> Result<Target<'_>> {
         settings: Settings {
             revision: row.revision,
             issuer: row.issuer,
-            tenant: row.tenant,
             ..settings_of(&wanted, row.id, secret)
         },
         wanted,
@@ -186,7 +185,6 @@ fn settings_of(wanted: &Wanted<'_>, id: String, secret: Secret) -> Settings {
         name: wanted.label().to_owned(),
         revision: 0,
         issuer: None,
-        tenant: None,
         client_id: wanted.client_id.to_owned(),
         secret,
         team_id: owned(wanted.team_id),
