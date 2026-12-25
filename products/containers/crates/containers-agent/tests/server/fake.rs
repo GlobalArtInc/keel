@@ -40,7 +40,7 @@ pub struct World {
     pub pull: Vec<Value>,
     pub image_volumes: Vec<&'static str>,
     pub image_labels: BTreeMap<&'static str, &'static str>,
-    pub on_call: Option<(&'static str, Box<dyn FnOnce() + Send>)>,
+    pub on_call: Option<OnCall>,
     made: u64,
 }
 
@@ -51,6 +51,7 @@ pub struct Cut {
 }
 
 type Answer = (u16, Value);
+type OnCall = (&'static str, Box<dyn FnOnce() + Send>);
 
 #[derive(Clone)]
 pub struct Fake(Arc<Mutex<World>>);
