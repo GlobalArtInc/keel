@@ -321,6 +321,15 @@ pub enum FreezeProblem {
         column: String,
     },
     #[error(
+        "function {function}: column {column} nests rows by {member} in nested_from, but {problem}"
+    )]
+    NestedFrom {
+        function: String,
+        column: String,
+        member: String,
+        problem: &'static str,
+    },
+    #[error(
         "function {function}: page {page} takes its hint from {member} in hint_from, but {problem}"
     )]
     PageHintFrom {
@@ -2073,6 +2082,7 @@ impl References<'_> {
         if let Some(ui) = &descriptor.ui {
             self.screen(ui);
             self.column_levels(descriptor, ui);
+            self.nested_rows(descriptor, ui);
             self.selected_rows(descriptor, ui);
             self.action_counts(descriptor, ui);
             self.read_key(descriptor, ui);
@@ -2880,6 +2890,39 @@ impl References<'_> {
                     function: self.function.to_owned(),
                     member,
                     column: column.key.clone(),
+                });
+            }
+        }
+    }
+
+    fn nested_rows(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
+        let result = descriptor.result.as_value();
+        let defs = result.get("$defs");
+        let row = result
+            .get("properties")
+            .and_then(|members| members.get("data"))
+            .and_then(|data| dereferenced(data, defs))
+            .and_then(|data| data.get("items"))
+            .and_then(|items| dereferenced(items, defs))
+            .and_then(|row| row.get("properties"));
+        for column in &ui.columns {
+            let Some(member) = &column.nested_from else {
+                continue;
+            };
+            let problem = match row.and_then(|members| members.get(member)) {
+                _ if !column.primary => Some("it is not the primary column"),
+                None => Some("the row schema has no member of that name"),
+                Some(found) if !has_plain_type(found, defs, "boolean") => {
+                    Some("that member of the row is not a boolean")
+                }
+                Some(_) => None,
+            };
+            if let Some(problem) = problem {
+                self.problems.push(FreezeProblem::NestedFrom {
+                    function: self.function.to_owned(),
+                    column: column.key.clone(),
+                    member: member.clone(),
+                    problem,
                 });
             }
         }
@@ -6542,6 +6585,51 @@ mod tests {
     }
 
     module!(SHADED, "shaded", [], shaded_init);
+
+    #[derive(Serialize, JsonSchema)]
+    struct Nestable {
+        name: String,
+        program: bool,
+    }
+
+    fn nested_init(r: &mut Registrar) -> Result<()> {
+        let list = |name: &str, field: &str, primary: bool| {
+            let column = Column::new("name", ColumnType::Text).nested_from(field);
+            function::<ListQuery, Page<Nestable>>(name)
+                .kind(Kind::List)
+                .level(Level::User)
+                .unowned()
+                .ui(List::new("nested.item.list.title").column(if primary {
+                    column.primary()
+                } else {
+                    column
+                }))
+                .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+        };
+        r.function(list("nested.item.list", "program", true))
+            .function(list("nested.missing.list", "gone", true))
+            .function(list("nested.word.list", "name", true))
+            .function(list("nested.aside.list", "program", false));
+        Ok(())
+    }
+
+    module!(NESTED, "nested", [], nested_init);
+
+    #[test]
+    fn a_nesting_column_is_the_primary_one_and_names_a_boolean_of_the_row() {
+        let found: Vec<String> = problems(&[&NESTED], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("nested_from"))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "function nested.aside.list: column name nests rows by program in nested_from, but it is not the primary column",
+                "function nested.missing.list: column name nests rows by gone in nested_from, but the row schema has no member of that name",
+                "function nested.word.list: column name nests rows by name in nested_from, but that member of the row is not a boolean",
+            ]
+        );
+    }
 
     #[test]
     fn a_column_with_a_level_is_described_by_the_row_schema() {

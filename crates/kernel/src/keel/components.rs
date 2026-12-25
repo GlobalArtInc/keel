@@ -511,6 +511,7 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
         banner: Some(banner.into_iter().flatten().collect::<Vec<_>>().join(" ")),
         text: Some(words.say("keel.component.preview.text", Value::Null)),
         items,
+        ..ConfirmPreview::default()
     })
 }
 

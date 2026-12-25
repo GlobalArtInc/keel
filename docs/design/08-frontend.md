@@ -356,8 +356,10 @@ read-only; the column order is bound to the preference `columns.<function>`, rea
 stays off until the typed text equals it, Enter before that sends nothing; an action with the role
 `delete` and `name` asks for the name when one row is selected and for the count when several are;
 `from` names a read function that is called with exactly the parameters of the action before the
-dialog opens, and the `ConfirmPreview` it answers fills the title, the `info` banner, the text and
-the items, the button keeping the label of the action; when the call fails the failure is shown as
+dialog opens, and the `ConfirmPreview` it answers fills the title, the banner (in the tone
+`banner_status`, `info` unless it says `warning`), the text and the items, the first six of them in
+sight and the rest one press away, the button keeping the label of the action; an `option` in the
+answer is drawn as a checkbox with its hint, as described in [10-contracts.md](10-contracts.md); when the call fails the failure is shown as
 a failed action's and the action does not run, and while it is pending no other confirmation
 opens), `hidden_if`, `default`; `row_actions`; an `empty` state, a title and nothing else when the action it
 names is in the panel of actions (a `new` action always is), a plain button when it is not, never an
@@ -406,6 +408,15 @@ column cannot be hidden, and the export still carries every column.
 
 A column with `icon_from` draws before its value the icon whose name the row holds in that field,
 and a column with `empty_text` shows the word of that key, muted, where a row has no value.
+
+The primary column, of type `text` or `link`, may carry `nested_from`, the name of a boolean member
+of the row. A row where it is `true` is drawn under the row above it: its main value is indented, in
+the normal weight and without the icon, and while the loaded page holds such a row the main values
+of the other rows are bold. The narrow list shows the same on its cards. The order of the rows is the
+server's, so a list that nests rows answers them in the order they are read; nothing is added to the
+value itself, which search, sorting and the export see as it is. The compact list of the home screen
+draws no indent. The freeze refuses `nested_from` on a column that is not the primary one and a name
+the row schema does not have as a boolean.
 
 A `message` column is left out while no row of the loaded page has a value in it and comes back with
 one, on a narrow screen and in the card of the home screen too; the decision is made on loaded rows
