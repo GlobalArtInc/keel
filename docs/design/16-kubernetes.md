@@ -1,0 +1,208 @@
+# KeelKube: Kubernetes clusters
+
+Status: the specification of the first release; the kernel it builds on exists, and nothing of
+KeelKube itself is in the repository yet.
+
+KeelKube, product id `kube`, connects the panel to ready Kubernetes clusters: it shows their
+workloads and Helm releases, reads logs and events, acts on workloads and edits their YAML. It does
+not create clusters. The panel talks to the API of a cluster itself, so the product needs no agent
+on a server and its manifest does not name the `host` module. Containers on single servers are
+KeelContainers ([15-containers.md](15-containers.md)). The first release is for `admin` only.
+
+## 1. What a connection holds
+
+A connected cluster is an address, the certificate of its authority and one credential, sealed in
+the database and never returned by any function or export. A compromised panel gets every connected
+cluster with the rights of its key, so the account a cluster is given should carry no more than is
+needed; viewing is the recommended level.
+
+The address, the keys and the kubeconfig file are typed by the administrator. The kubeconfig file
+and every answer of a cluster are treated as hostile input.
+
+## 2. Connecting
+
+The administrator names the cluster, gives the API address, which the panel must be able to reach,
+and picks one of two ways.
+
+**Service account.** The administrator chooses what Keel may do and Keel shows the YAML of an
+account: `ServiceAccount` `keel` in the namespace `keel-access`, a role, its bindings and a `Secret`
+of type `kubernetes.io/service-account-token`, labelled `app.kubernetes.io/managed-by: keelkube`.
+The right to read Secrets is a separate parameter of the account: `get` and `list` are added only
+when "Let Keel show values of Secrets" is on. The administrator reads the YAML and applies it with
+`kubectl`; until then Keel has no access. Keel shows the command that prints the token, and the
+administrator pastes the answer.
+
+**kubeconfig file.** It is accepted only when everything it needs is inside it: at most 256 KiB, and
+only `certificate-authority-data`, `token`, `client-certificate-data` and `client-key-data`. `exec`,
+`auth-provider`, `certificate-authority`, `client-certificate`, `client-key`, `tokenFile`,
+`insecure-skip-tls-verify`, `proxy-url`, `username` and `password`, and `as` are refused, each with
+its own reason and the name of the context. YAML anchors that inflate the file are refused.
+
+Before connecting, the screen checks and shows: whether the cluster answers and which version it
+runs, whether its certificate matches, whether workloads can be changed in each chosen namespace,
+whether values of Secrets can be seen, whether CPU and memory numbers are there, and what was found:
+nodes, workloads and who manages them. A cluster can be connected with a right missing and the right
+added later.
+
+A cluster behind NAT is reached through a VPN or by a Keel installation next to it.
+
+## 3. Rights
+
+Two things limit an action: the rights of the account in the cluster and the permissions of the
+person in Keel.
+
+| Level | `access` | In the cluster |
+|-------|----------|----------------|
+| Only look (recommended) | `view` | the rights of viewing, listed one by one, with reading the objects of Flux and Argo CD (section 7); no Secrets |
+| Change workloads | `work` | the rights of viewing and of working with workloads, listed one by one, with the same reading; no Secrets |
+| Everything | `full` | `cluster-admin` |
+
+Workloads can be changed in the whole cluster or in the chosen namespaces; elsewhere Keel can only
+look. The cluster page shows what Keel may do, asked from the cluster itself
+(`SelfSubjectAccessReview`), and lets the access be changed.
+
+**Secrets.** Without the separate switch "Let Keel show values of Secrets" Keel sees nothing of a
+`Secret`, not even its name: a `view` or `work` account has no right on Secrets at all, and with an
+`Everything` account, which the cluster would let read them, Keel does not ask. With the switch on
+the account may `get` and `list` Secrets, and a value is shown to a person who holds
+`kube.secret.read`. Helm releases depend on the same switch. There is no narrower right for names
+alone: `list` on Secrets returns their contents.
+
+**Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.**
+The screen says so.
+
+## 4. The cluster client
+
+`keel-kube-client` is a small client of its own that knows nothing of Keel; ready ones carry the
+description of the whole API, and the binary is limited in size.
+
+- Only `https`. Only the given authority is trusted, not the system roots, and the name or address
+  is verified. There is no way to skip the certificate check.
+- Redirects are not followed, proxy variables of the environment are not read, and `Authorization`
+  goes only to the address of the cluster.
+- Connecting times out after 5 seconds and an ordinary answer after 20; a log stream times out only
+  on silence.
+- An answer is limited to 32 MiB. Lists are read in pages of 500; on `410 Gone` the list starts over
+  once.
+- The credential, a token or a client certificate with its key, is not printed, not copied, erased
+  from memory and absent from errors and logs.
+- Names are checked as DNS-1123 names, and request addresses are built from encoded parts.
+- Errors are unreachable, timeout, certificate, unauthorized, forbidden (what and where), not found,
+  conflict (with the other field managers), invalid (with fields), too large and broken. Cluster
+  text is cut to 500 characters.
+- Every call that changes a cluster distinguishes "not sent" from "the answer was lost".
+
+## 5. Reading
+
+Workloads are of five kinds: `Deployment`, `StatefulSet`, `DaemonSet`, `Job` and `CronJob`. Their
+state is derived from `status` and the conditions: ready, rolling out (`progress`), failed, stopped
+(0 of 0) or unknown. A broken pod is explained by a reason: the image cannot be pulled, it crashes
+again and again, it ran out of memory, there is no room for it, its probe fails.
+
+A workload page has the pods, their logs, the events, the YAML and the earlier versions. A cluster
+page has the problems, the load, the nodes with their readiness, the counts, the validity of the
+certificate, what Keel may do and the last events. CPU and memory come from `metrics.k8s.io`; a
+cluster without it shows none, which is not an error.
+
+With the switch of section 3 on, Secrets are listed by metadata only and the value of one Secret is
+read by a separate call.
+
+## 6. Changing
+
+Actions on a workload: restart, set the number of pods, delete a pod and go back to an earlier
+version.
+
+Editing YAML goes in four steps:
+
+1. a dry run on the server of the cluster;
+2. the difference, field by field, with what it causes;
+3. a confirmation;
+4. the write.
+
+The write is a server-side apply with `fieldManager=keel` and without `force`: a field owned by
+another manager is a conflict that names the owner, and it is not taken over. Before writing,
+`resourceVersion` is compared, so a change made meanwhile is not overwritten. New objects are
+created from YAML the same way.
+
+## 7. Flux and Argo CD
+
+Objects that Flux or Argo CD manage are marked in the lists and on their pages. They are recognised
+by:
+
+| Manager | Marks |
+|---------|-------|
+| Flux | the labels `kustomize.toolkit.fluxcd.io/name` and `helm.toolkit.fluxcd.io/name` (with `/namespace`) |
+| Argo CD | the annotation `argocd.argoproj.io/tracking-id` |
+
+Such a manager puts its own state back, so a change made in Keel is undone at its next check.
+Editing a managed object takes **a separate confirmation** that says so, and the screen offers the
+changed lines to copy into Git. Keel does not write to Git.
+
+A workload with `keel.sh/*` annotations is marked as one whose image another program updates. Those
+annotations are not ours, and nothing Keel creates in a cluster uses the `keel.sh/` prefix.
+
+The page of a managed object shows the path in Git, the address of the source and the time of the
+check. Keel reads them from the `Kustomization` or `HelmRelease` of Flux and its source, and from
+the `Application` of Argo CD. The `view` and `work` roles contain the rights for this reading. Where
+the CRD or the right is missing, the block is not shown.
+
+## 8. Helm
+
+Helm releases are read only. Helm keeps them in Secrets labelled `owner=helm`, so with the switch of
+section 3 off the Releases tab is empty and says why. Installing, upgrading and removing a release
+need another program beside the panel and are not done.
+
+## 9. Several clusters
+
+All clusters are in one list, and one that does not answer does not hinder the others. A cluster is
+`new`, `connected`, `silent`, `refused` or `error`.
+
+## 10. Modules, tables, functions, permissions
+
+| Crate | Module | Functions | `requires` |
+|-------|--------|-----------|------------|
+| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*` | — |
+| `kube-releases` | `kube_release` | `kube.release.*` | `kube` |
+
+`kube-client` is a library without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
+
+| Table | Columns that matter |
+|-------|---------------------|
+| `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `seen_at` |
+| `kube_workload` | `cluster_id`, `namespace`, `kind`, `name` (unique together), `uid`, `ready`, `wanted`, `status`, `image`, `images`, `manager` (`flux`, `argo`), `manager_name`, `image_updater`, `system` (namespaces such as `kube-*`), `changed_at`, `seen_at` |
+| `kube_release` | `cluster_id`, `namespace`, `name` (unique together), `chart`, `chart_version`, `app_version`, `revision`, `status`, `changed_at`, `seen_at` |
+
+The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.workload.list` and
+`kube.release.list`. Lists can be searched, sorted and filtered by cluster, namespace, type, state
+and manager; system namespaces are left out by default.
+
+Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
+`.operate`, `.edit` and `.logs`, `kube.secret.read`, `kube.release.read`. Components that can be
+turned off: `kube` and `kube.release`.
+
+The menu has one item, Kubernetes. The tabs are Clusters, Workloads, Pods, Services, Config,
+Releases and Events; Clusters, Workloads and Releases come first, the other four as pieces of their
+own.
+
+| List | Columns, in order |
+|------|-------------------|
+| Clusters | Name, State, Address, Version, Nodes, CPU, Memory |
+| Workloads | Name, Ready, Cluster, Namespace, Type, Image, Managed by, Changed |
+| Releases | Name, State, Cluster, Namespace, Chart, Version, Revision, Changed |
+
+## 11. What is not done, and why
+
+| Not done | Why |
+|----------|-----|
+| creating clusters | a later step, on KeelVM machines: it needs a private network, a stable address, copies of etcd and an upgrade node by node. Making a cluster is easy, answering for its recovery is hard |
+| installing Helm releases | needs another program beside the panel |
+| a program inside the cluster that connects out, for clusters behind NAT | later; a VPN or a Keel next to the cluster for now |
+| namespaces for customers, with an account of their own | later; the first release is for `admin` |
+| an agent or `kubectl` on a server | the panel speaks to the API itself |
+
+## 12. What is proven against a real cluster
+
+CI runs the client against throwaway clusters of version 1.31 and of the latest one, with the
+account manifest of all three levels applied and the token taken from it: viewing cannot change
+anything, working does not see Secrets, a conflict of field owners is reported, an object with a
+Flux label can be edited, logs are read and a rollback works.
