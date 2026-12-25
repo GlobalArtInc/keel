@@ -2346,7 +2346,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-agent"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 dependencies = [
  "hmac 0.13.0",
  "keel-containers-engine",
