@@ -37,17 +37,17 @@
         "id": "There is no such container",
         "lost": "{name}: the server did not say how it ended. Look at the list before trying again.",
         "no_image_name": "The name of the image of {name} is not known, so there is nothing to look for a new version by",
+        "none_runs": "No version works now. The previous one did not come up, and {present}, which worked before, could not be started again: {why}",
         "not_offered": "This cannot be done with {name} in its present state",
+        "not_reverted": "The previous version did not come up. The container is left on the one it had before: {present}. The reason: {cause}",
         "not_started": "The containers module has not started yet",
         "operation": "There is no operation {id}",
         "other": "The server refused for a reason without a description: {key}",
         "rolled_back": "The new version was not kept, the former one is put back. The reason: {cause}",
         "server": "The server is no longer in the list",
-        "stopped": "Stopped at your request",
         "stalled": "{name}: nothing has moved for 16 minutes. The service keel-containers on the server may not be working. Run on the server as root: {command}. The action is not cancelled, the list will show how it ends.",
+        "stopped": "Stopped at your request",
         "stuck": "{name}: the former version is not back yet. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}",
-        "not_reverted": "The previous version did not come up. The container is left on the one it had before: {present}. The reason: {cause}",
-        "none_runs": "No version works now. The previous one did not come up, and {present}, which worked before, could not be started again: {why}",
         "unrecorded": "{name}: the chosen version is in place, but the outcome could not be written down. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}"
       },
       "foreign": "It was not created by Keel, so it cannot be updated from here",
@@ -55,7 +55,18 @@
         "title": "Containers"
       },
       "not_published": "Not published",
+      "operation": {
+        "close": {
+          "title": "Outcome of an action with containers"
+        },
+        "run": {
+          "title": "Action with containers"
+        }
+      },
       "percent": "{value} %",
+      "polled": {
+        "title": "The state of containers has changed"
+      },
       "progress": {
         "check": "Checking that the new container works",
         "create": "Creating the new container",
@@ -63,8 +74,8 @@
         "same": "There is no newer image, the container is left as it is",
         "start": "Starting the new container",
         "stop": "Stopping the present version",
-        "undo": "Putting the former version back",
         "stuck": "The former version is not back yet, it is being tried again. The reason: {cause}",
+        "undo": "Putting the former version back",
         "unrecorded": "The chosen version is in place, but the outcome could not be written down yet, it is being tried again. The reason: {cause}"
       },
       "status": {
@@ -76,17 +87,6 @@
         "stopped": "Stopped",
         "unknown": "Outcome unknown",
         "violates": "Breaks the policy"
-      },
-      "operation": {
-        "run": {
-          "title": "Action with containers"
-        },
-        "close": {
-          "title": "Outcome of an action with containers"
-        }
-      },
-      "polled": {
-        "title": "The state of containers has changed"
       }
     },
     "denied": {
@@ -116,6 +116,8 @@
       "violator": "The container breaks the policy of the server: {why}"
     },
     "failed": {
+      "address_changed": "The container opens a port on the address {address}, and it is no longer the address of the server for the panel. The port stays closed until the container is made again.",
+      "auto_remove": "The engine deletes the container {container} as soon as it stops, so it cannot be taken under management. Start it without the option --rm and try again.",
       "broken_off": "The action broke off on the server. Look at the list to see how it ended.",
       "broken_record": "The record of the container on the server is damaged",
       "busy": "The server is busy with another action on containers. Try again in a minute.",
@@ -127,16 +129,19 @@
       "engine_refused": "The engine refused. The reason is in the journal of the host agent.",
       "engine_restart": "The engine did not restart. The reason is in the journal of the host agent.",
       "engine_silent": "The engine did not answer in time. Look at the list to see how it ended.",
+      "engine_stopped": "The container engine on the server is stopped. To start it, run on the server as root: {command}",
       "exists": "{name} already exists",
       "exited": "The container stopped right after the start with the code {code}",
       "falls": "The container stops by itself again and again, the last time with the code {code}",
       "folder": "The folder is not available on the server",
       "grace": "The time to stop is {most} seconds at most",
+      "image_id": "This is not the number of an image. Refresh the list of images and try again.",
       "image_volume": "The image declares the volume {path}, and it is not described",
       "in_progress": "Another action on it has not ended yet. Wait for its end and try again.",
       "interrupted": "The action was interrupted. Look at the list to see how it ended, and start it again if it is still needed.",
       "limit": "A limit of the server on containers is reached",
       "missing": "A file of the containers on the server is missing",
+      "mount_left": "The container has {source} mounted at {path}, and the new description does not have it. Add it to the description, or the data would be left behind.",
       "network_gone": "The network {network} is gone",
       "no_container": "There is no such container on the server any more",
       "no_digest": "The image {image} has no digest",
@@ -146,6 +151,7 @@
       "no_room": "There is too little free space on the disk of the server",
       "no_secret": "The value of the variable {variable} is not given",
       "no_shell": "There is no shell in the container",
+      "no_site_users": "The settings of containers do not say which user numbers the sites have. Run on the server as root: {command}",
       "no_volume": "The volume {volume} does not exist",
       "not_a_change": "This action is not an update",
       "not_as_described": "The engine created the container differently from its description: {why}",
@@ -160,29 +166,23 @@
       "other_user_numbers": "The user numbers of the new version differ, its data would become foreign to it",
       "policy": "The containers section of the host agent policy is not valid: {reason}",
       "port_rules": "The ports of the container could not be guarded, so it was not started",
+      "port_taken": "The port {port}/{protocol} is taken by another program on the server. Free it or choose another port.",
       "previous_container": "It is the previous version kept for a rollback",
       "range_moved": "The user numbers given to the container are no longer the same",
       "range_taken": "The user numbers of the container are taken by {neighbour}",
       "refused": "The server refused the request",
       "registries_unknown": "The engine does not say which registries it trusts, so nothing is pulled",
       "registry_address": "The address of the registry {registry} was not found",
+      "server_state": "It could not be found out whether the server is shutting down, so nothing was started. Try again in a minute.",
       "settings_file": "A settings file of the container is missing or was changed outside Keel",
+      "site_users": "The user numbers of the sites have changed, and the settings of containers still have {from} to {to}. Run on the server as root: {command}",
       "started_elsewhere": "Something outside Keel started the container",
       "state": "The host agent could not read or write its records of containers",
+      "terminal_size": "The size of the terminal is from 1 to {most} columns and rows",
       "two_engines": "The server runs both Docker and Podman. Name one of them in the policy.",
       "unhealthy": "The container reports that it is unhealthy",
       "user_numbers": "There are no free user numbers for the container",
-      "address_changed": "The container opens a port on the address {address}, and it is no longer the address of the server for the panel. The port stays closed until the container is made again.",
-      "auto_remove": "The engine deletes the container {container} as soon as it stops, so it cannot be taken under management. Start it without the option --rm and try again.",
-      "engine_stopped": "The container engine on the server is stopped. To start it, run on the server as root: {command}",
-      "image_id": "This is not the number of an image. Refresh the list of images and try again.",
-      "mount_left": "The container has {source} mounted at {path}, and the new description does not have it. Add it to the description, or the data would be left behind.",
-      "server_state": "It could not be found out whether the server is shutting down, so nothing was started. Try again in a minute.",
-      "site_users": "The user numbers of the sites have changed, and the settings of containers still have {from} to {to}. Run on the server as root: {command}",
-      "terminal_size": "The size of the terminal is from 1 to {most} columns and rows",
-      "volume_not_local": "The volume {volume} is not an ordinary volume on the disk of the server, so it cannot be used here. Create an ordinary volume and name it instead.",
-      "no_site_users": "The settings of containers do not say which user numbers the sites have. Run on the server as root: {command}",
-      "port_taken": "The port {port}/{protocol} is taken by another program on the server. Free it or choose another port."
+      "volume_not_local": "The volume {volume} is not an ordinary volume on the disk of the server, so it cannot be used here. Create an ordinary volume and name it instead."
     },
     "image": {
       "action": {
