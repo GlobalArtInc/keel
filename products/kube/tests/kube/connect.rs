@@ -371,6 +371,7 @@ async fn the_address_of_the_panel_is_read_from_its_setting_and_refused() {
         .expect("one address");
     let harness = Harness::new()
         .product(&keel_kube::MANIFEST)
+        .module(&keel_system::cron::MODULE)
         .module(&HOUSE)
         .boot()
         .await;
