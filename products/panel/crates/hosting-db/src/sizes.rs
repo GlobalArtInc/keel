@@ -10,11 +10,11 @@ use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 use crate::host::{Effects, Errand, begin, commit};
 use crate::server::{self, STATE_CONNECTED, VIA_AGENT};
 use crate::survey::{self, bounded};
-use crate::{PRODUCT, database, lifecycle, servers, unassigned};
+use crate::{PRODUCT, database, lifecycle, login, servers, unassigned, undumped};
 
 pub(crate) const JOB: &str = "hosting_database.sizes";
 const EVERY: &str = "0 * * * *";
-const SIZES_WAIT: Duration = Duration::from_secs(15);
+pub(crate) const SIZES_WAIT: Duration = Duration::from_secs(15);
 const NOT_STARTED: &str = "hosting.database.error.detached";
 
 #[derive(Default)]
@@ -78,7 +78,14 @@ impl Attached {
         let Some(row) = server::Entity::find_by_id(id).one(&db).await? else {
             return Ok(());
         };
+        let paused = self.effects.paused();
         let errand = Errand::installation(run.db(), &run.request_id());
+        if paused && row.via == VIA_AGENT {
+            return self.effects.lock_owed(&errand).await;
+        }
+        if paused && !login::owed(&db, id).await? {
+            return Ok(());
+        }
         if row.via == VIA_AGENT {
             self.send_again(&errand, id).await;
             return self.measure_local(run, &row).await;
@@ -91,7 +98,7 @@ impl Attached {
         let tx = begin(&db).await?;
         let checked = servers::settle(&tx, self.clock.now(), id, &probed).await?;
         commit(tx).await?;
-        if checked.state != STATE_CONNECTED {
+        if paused || checked.state != STATE_CONNECTED {
             return Ok(());
         }
         let target = servers::target(&checked, ways.cipher.as_ref())?;
@@ -121,6 +128,7 @@ impl Attached {
         let origin = Origin::installation(PRODUCT, &run.request_id());
         let host = self.effects.ways.host.as_ref();
         let mut listed = bounded(SIZES_WAIT, survey::agent_list(host, origin)).await?;
+        undumped::settle(&db, &listed, self.clock.now()).await?;
         let measured = std::mem::take(&mut listed.databases)
             .into_iter()
             .filter(|found| found.present != Some(false))

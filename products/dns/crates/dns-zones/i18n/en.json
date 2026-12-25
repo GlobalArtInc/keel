@@ -6,14 +6,22 @@
       }
     },
     "component": {
+      "keeps": "Zones and records are kept, and other servers can still take the list of zones.",
+      "outside_lost": "Other zones in the same BIND that are not listed here stop answering too",
       "replicas": "{count} zones of other servers",
       "replicas_kept": "{count} zones of other servers are still served",
       "replicas_kept_one": "1 zone of another server is still served",
+      "replicas_lost": "{count} zones of other servers are no longer answered or updated here",
+      "replicas_lost_one": "1 zone of another server is no longer answered or updated here",
       "replicas_one": "1 zone of another server",
+      "resolver_lost": "This server looks names up in its own BIND (/etc/resolv.conf): updates, certificates and outgoing mail may stop working",
+      "secondaries_lost": "Secondary servers cannot update their zones from here until it is on again",
       "title": "DNS",
       "zones": "{count} zones",
       "zones_kept": "{count} zones are still served",
       "zones_kept_one": "1 zone is still served",
+      "zones_lost": "{count} zones are no longer answered by this server",
+      "zones_lost_one": "1 zone is no longer answered by this server",
       "zones_one": "1 zone",
       "zones_zero": "no zones"
     },

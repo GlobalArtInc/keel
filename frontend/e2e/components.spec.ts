@@ -58,17 +58,19 @@ keelTest.describe('components', { tag: TAG }, () => {
       const dialog = page.getByRole('alertdialog');
       await expect(dialog.locator('.title')).toHaveText('Turn off Web server');
       await expect(dialog.locator('phx-banner')).toContainText(
-        /^\s*Nothing is stopped or deleted\./,
+        'nginx and vsftpd stop now and stay stopped after a restart of the server. Sites, files and settings are kept.',
       );
-      await expect(dialog.locator('.item')).toHaveText([
-        'Sites, Certificates, Site configuration',
-        'FTP accounts, they need Web server',
-        'Site backups, Backup schedules, they need Web server',
-      ]);
+      await expect(
+        dialog.locator('.item', {
+          hasText:
+            'Sites, FTP accounts, Backups and Site configuration leave the menu for everyone',
+        }),
+      ).toHaveCount(1);
       await dialog.getByRole('button', { name: 'Turn off', exact: true }).click();
 
       await expect(state(page, WEB_NAME)).toHaveText('Off');
       await expect(state(page, 'FTP server')).toHaveText('Off with Web server');
+      await expect(state(page, 'Site backups')).toHaveText('Off with Web server');
       await expect(menu(page, 'Sites')).toHaveCount(0);
       await expect(page.locator('body')).toHaveAttribute('data-kept', 'yes');
 
@@ -105,7 +107,7 @@ keelTest.describe('components', { tag: TAG }, () => {
       await list(page).locator('phx-toolbar button[data-action="on"]').click();
 
       await expect(state(page, WEB_NAME)).toHaveText('On');
-      await expect(state(page, 'FTP server')).toHaveText('On');
+      await expect(state(page, 'FTP server')).toHaveText(/^On/);
       await expect(menu(page, 'Sites')).toBeVisible();
       await menu(page, 'Sites').click();
       await expect(page).toHaveURL(/\/f\/hosting\.site\.list$/);

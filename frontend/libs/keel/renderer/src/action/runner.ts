@@ -15,11 +15,17 @@ import { newIdempotencyKey, noticeOf, tellNotice, unreachable } from '@globalart
 import {
   entityPrefix,
   type Action,
+  type ConfirmOption,
   type ConfirmPreview,
   type Descriptor,
   type Envelope,
 } from '@globalart/keel/meta';
-import { PhxConfirmService, PhxToastService, type PhxConfirmOptions } from '@globalart/phoenix-ui';
+import {
+  PhxConfirmService,
+  PhxToastService,
+  type PhxConfirmCheckbox,
+  type PhxConfirmOptions,
+} from '@globalart/phoenix-ui';
 import { firstValueFrom } from 'rxjs';
 import {
   CONFIRM_COUNT_KEY,
@@ -64,6 +70,7 @@ export type SessionSwitch = () => Promise<void>;
 export const KEEL_SESSION_SWITCH = new InjectionToken<SessionSwitch>('KEEL_SESSION_SWITCH');
 
 const ADDRESS = /^https?:\/\//i;
+const PREVIEW_ITEMS_SHOWN = 6;
 
 export function isLocalPath(url: string): boolean {
   return url.startsWith('/') && !url.startsWith('//') && !url.includes('\\');
@@ -193,6 +200,20 @@ export function bodyOf(request: ActionRequest): Record<string, unknown> {
   });
 }
 
+function checkboxOf(option: ConfirmOption): PhxConfirmCheckbox {
+  const { content } = option;
+  return {
+    label: option.label,
+    ...(option.hint ? { hint: option.hint } : {}),
+    whenChecked: {
+      text: content.text ?? '',
+      items: content.items,
+      banner: content.banner || null,
+      bannerStatus: content.banner_status ?? 'info',
+    },
+  };
+}
+
 function holdsList(data: unknown): boolean {
   if (Array.isArray(data)) {
     return data.length > 0;
@@ -243,15 +264,17 @@ export class KeelActionRunner {
       }
       preview = answer.data;
     }
-    if (!(await this.confirmed(request, label, preview))) {
+    const chosen = await this.confirmed(request, label, preview);
+    if (chosen === null) {
       return null;
     }
+    const body = { ...bodyOf(request), ...chosen };
     if (request.action.role === 'download') {
-      await this.downloads.save({ function: func, params: bodyOf(request) }, label);
+      await this.downloads.save({ function: func, params: body }, label);
       return null;
     }
     const envelope = await firstValueFrom(
-      this.client.call<T>(func, bodyOf(request), { idempotencyKey: newIdempotencyKey() }),
+      this.client.call<T>(func, body, { idempotencyKey: newIdempotencyKey() }),
     ).catch((error: unknown): Envelope<T> => ({ ok: false, error: unreachable(error) }));
     if (!envelope.ok) {
       this.toasts.danger(describeError(this.i18n, envelope.error), { title: label });
@@ -340,10 +363,10 @@ export class KeelActionRunner {
     request: ActionRequest,
     label: string,
     preview: ConfirmPreview | null,
-  ): Promise<boolean> {
+  ): Promise<Record<string, unknown> | null> {
     const confirm = request.action.confirm ?? false;
     if (confirm === false) {
-      return true;
+      return {};
     }
     const rows = request.rows ?? [];
     const count = rows.length;
@@ -380,12 +403,21 @@ export class KeelActionRunner {
       options.text = preview.text ?? '';
       options.items = preview.items ?? [];
       options.itemsWrap = true;
+      options.itemsShown = PREVIEW_ITEMS_SHOWN;
       if (preview.banner) {
         options.banner = preview.banner;
-        options.bannerStatus = 'info';
+        options.bannerStatus = preview.banner_status ?? 'info';
       }
     }
-    return this.confirms.confirm(options);
+    const option = preview?.option ?? null;
+    if (option !== null) {
+      options.checkbox = checkboxOf(option);
+    }
+    const result = await this.confirms.open(options).afterClosed;
+    if (!result.confirmed) {
+      return null;
+    }
+    return option !== null && result.checked ? { [option.param]: true } : {};
   }
 
   private confirmText(request: ActionRequest, label: string, count: number): string {
