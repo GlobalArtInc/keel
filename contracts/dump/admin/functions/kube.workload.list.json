@@ -123,7 +123,13 @@
     "columns": [
       {
         "key": "name",
-        "type": "text",
+        "type": "link",
+        "to": {
+          "screen": "kube.workload.get",
+          "params": {
+            "id": "$id"
+          }
+        },
         "sortable": true,
         "primary": true
       },
