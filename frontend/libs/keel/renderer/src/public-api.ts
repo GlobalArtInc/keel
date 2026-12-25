@@ -33,6 +33,7 @@ export { KeelMethodIconComponent } from './icon/method-icon.component';
 export { KEEL_SCREEN_DEPTH } from './depth';
 export { KeelScreenComponent, paramsOf, typedParams } from './screen';
 export type { ScreenState } from './screen';
+export { titleKeyOf } from './title';
 export { objectRows } from './object/rows';
 export type { ObjectRow, ObjectValue } from './object/rows';
 export { KeelPropsComponent } from './object/props.component';
