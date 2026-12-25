@@ -17,3 +17,19 @@ pub trait LoginMethod: Send + Sync {
     fn id(&self) -> &str;
     async fn verify(&self, login: &str, secret: &Secret, db: &Db) -> Result<Id>;
 }
+
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub issuer: String,
+    pub authorize: String,
+    pub token: String,
+    pub user: Option<String>,
+    pub jwks: Option<String>,
+}
+
+#[doc(hidden)]
+pub trait Places: Send + Sync {
+    fn issuer(&self, kind: &str, tenant: Option<&str>) -> Option<String>;
+    fn place(&self, kind: &str) -> Option<Place>;
+}

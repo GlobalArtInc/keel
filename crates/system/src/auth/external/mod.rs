@@ -1,8 +1,19 @@
+mod apple;
+mod documents;
+mod facebook;
 mod flows;
 mod gate;
+mod github;
 mod http;
+#[cfg(test)]
+#[path = "../../../tests/system/idp.rs"]
+mod idp;
 mod jwt;
+mod oidc;
 mod passkey;
+mod places;
+mod provider;
+mod settings;
 
 use std::net::IpAddr;
 

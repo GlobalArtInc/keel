@@ -1,0 +1,877 @@
+use std::sync::Arc;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use keel_sdk::chrono::{DateTime, Utc};
+use keel_sdk::serde_json::{Map, Value};
+use keel_sdk::{KeelError, Secret};
+use reqwest::Url;
+use sha2::{Digest, Sha256};
+
+use super::super::api::Places;
+use super::documents::{Document, Documents, Fault, Wrong};
+use super::http::{Failure, Outbound};
+use super::jwt::{self, Claims, Reason};
+use super::places::{Fixed, fixed};
+use super::settings::{Kind, Settings};
+use super::{apple, facebook, github, oidc};
+
+const LABEL_CAP: usize = 200;
+
+pub struct Tools<'a> {
+    pub documents: &'a Documents,
+    pub places: Arc<dyn Places>,
+}
+
+pub struct Attempt<'a> {
+    pub state: &'a str,
+    pub nonce: &'a str,
+    pub verifier: &'a str,
+}
+
+pub struct Ask<'a> {
+    pub settings: &'a Settings,
+    pub redirect: &'a str,
+    pub attempt: &'a Attempt<'a>,
+    pub linking: bool,
+}
+
+pub struct Handover<'a> {
+    pub redirect: &'a str,
+    pub code: &'a Secret,
+    pub verifier: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Person {
+    pub issuer: String,
+    pub subject: String,
+    pub label: Option<String>,
+    pub username: Option<String>,
+    pub groups: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    Unreachable,
+    Refused,
+    Answer(Reason),
+    GroupUnknown,
+}
+
+struct Vouching<'a> {
+    issuer: &'a str,
+    jwks: &'a Url,
+    nonce: &'a str,
+    now: DateTime<Utc>,
+}
+
+impl Trouble {
+    pub fn error(&self, name: &str) -> KeelError {
+        let error = match self {
+            Trouble::Unreachable => KeelError::unavailable("auth.error.provider_unreachable"),
+            Trouble::Refused => KeelError::forbidden("auth.error.provider_refused"),
+            Trouble::Answer(reason) => {
+                KeelError::forbidden("auth.error.provider_answer").param("reason", reason.as_str())
+            }
+            Trouble::GroupUnknown => KeelError::forbidden("auth.error.group_unknown"),
+        };
+        error.param("name", name)
+    }
+}
+
+impl From<Failure> for Trouble {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Unreachable => Trouble::Unreachable,
+            Failure::Refused { .. } => Trouble::Refused,
+            Failure::Format => Trouble::Answer(Reason::Format),
+        }
+    }
+}
+
+impl From<Fault> for Trouble {
+    fn from(fault: Fault) -> Self {
+        match fault {
+            Fault::Unreachable => Trouble::Unreachable,
+            Fault::Wrong(Wrong::Mismatch | Wrong::MultiTenant) => Trouble::Answer(Reason::Issuer),
+            Fault::Wrong(Wrong::Url | Wrong::Document) => Trouble::Answer(Reason::Format),
+        }
+    }
+}
+
+impl Tools<'_> {
+    fn place(&self, kind: Kind) -> Result<Fixed, Trouble> {
+        fixed(&*self.places, kind).ok_or_else(|| misplaced(kind))
+    }
+}
+
+impl Ask<'_> {
+    pub fn address(&self, authorize: &Url, extra: &[(&str, &str)]) -> Url {
+        let mut url = authorize.clone();
+        url.query_pairs_mut()
+            .extend_pairs([
+                ("response_type", "code"),
+                ("client_id", self.settings.client_id.as_str()),
+                ("redirect_uri", self.redirect),
+                ("state", self.attempt.state),
+            ])
+            .extend_pairs(extra);
+        url
+    }
+
+    pub fn challenged(&self, authorize: &Url, extra: &[(&str, &str)]) -> Url {
+        let digest = Sha256::digest(self.attempt.verifier.as_bytes());
+        let mut url = self.address(authorize, extra);
+        url.query_pairs_mut().extend_pairs([
+            ("code_challenge", URL_SAFE_NO_PAD.encode(digest).as_str()),
+            ("code_challenge_method", "S256"),
+        ]);
+        url
+    }
+}
+
+pub async fn depart(
+    tools: &Tools<'_>,
+    settings: &Settings,
+    redirect: &str,
+    attempt: &Attempt<'_>,
+    linking: bool,
+    now: DateTime<Utc>,
+) -> Result<Url, Trouble> {
+    let ask = Ask {
+        settings,
+        redirect,
+        attempt,
+        linking,
+    };
+    match settings.kind {
+        Kind::Google | Kind::Microsoft | Kind::Gitlab | Kind::Oidc => {
+            let document = tools.documents.of(settings, now).await?;
+            Ok(oidc::depart(&document, &ask))
+        }
+        Kind::Apple => {
+            let document = tools.documents.of(settings, now).await?;
+            Ok(apple::depart(&document, &ask))
+        }
+        Kind::Github => Ok(github::depart(&tools.place(settings.kind)?, &ask)),
+        Kind::Facebook => Ok(facebook::depart(&tools.place(settings.kind)?, &ask)),
+    }
+}
+
+pub async fn arrive(
+    tools: &Tools<'_>,
+    settings: &Settings,
+    redirect: &str,
+    code: &Secret,
+    nonce: &str,
+    verifier: &str,
+    now: DateTime<Utc>,
+) -> Result<Person, Trouble> {
+    let handover = Handover {
+        redirect,
+        code,
+        verifier,
+    };
+    let outbound = Outbound::new()?;
+    match settings.kind {
+        Kind::Google | Kind::Microsoft | Kind::Gitlab | Kind::Oidc => {
+            let document = tools.documents.of(settings, now).await?;
+            let (token, basic) = (&document.token, document.basic);
+            let answer = exchange(&outbound, settings, token, basic, &handover, now).await?;
+            let vouching = Vouching::by(&document, nonce, now);
+            let claims = vouched(tools, settings, &vouching, &answer).await?;
+            let groups = oidc::groups(&outbound, settings, &document, &answer, &claims).await?;
+            Ok(oidc::person(
+                settings.kind,
+                &document.issuer,
+                claims,
+                groups,
+            ))
+        }
+        Kind::Apple => {
+            let document = tools.documents.of(settings, now).await?;
+            let token = &document.token;
+            let answer = exchange(&outbound, settings, token, false, &handover, now).await?;
+            let vouching = Vouching::by(&document, nonce, now);
+            let claims = vouched(tools, settings, &vouching, &answer).await?;
+            Ok(apple::person(&document.issuer, claims))
+        }
+        Kind::Github => {
+            let place = tools.place(settings.kind)?;
+            let token = &place.token;
+            let answer = exchange(&outbound, settings, token, false, &handover, now).await?;
+            github::person(&outbound, place, &answer).await
+        }
+        Kind::Facebook => {
+            let place = tools.place(settings.kind)?;
+            let token = &place.token;
+            let answer = exchange(&outbound, settings, token, false, &handover, now).await?;
+            let vouching = Vouching {
+                issuer: &place.issuer,
+                jwks: place
+                    .jwks
+                    .as_ref()
+                    .ok_or_else(|| misplaced(settings.kind))?,
+                nonce,
+                now,
+            };
+            let claims = vouched(tools, settings, &vouching, &answer).await?;
+            Ok(facebook::person(place.issuer, claims))
+        }
+    }
+}
+
+pub async fn exchange(
+    outbound: &Outbound,
+    settings: &Settings,
+    token: &Url,
+    basic: bool,
+    handover: &Handover<'_>,
+    now: DateTime<Utc>,
+) -> Result<Value, Failure> {
+    match settings.kind {
+        Kind::Google | Kind::Microsoft | Kind::Gitlab | Kind::Oidc => {
+            oidc::exchange(outbound, settings, token, basic, handover).await
+        }
+        Kind::Apple => apple::exchange(outbound, settings, token, handover, now).await,
+        Kind::Github => github::exchange(outbound, settings, token, handover).await,
+        Kind::Facebook => facebook::exchange(outbound, settings, token, handover).await,
+    }
+}
+
+pub fn expected_iss(settings: &Settings, document: Option<&Document>) -> Option<(String, bool)> {
+    match settings.kind {
+        Kind::Google | Kind::Microsoft | Kind::Gitlab | Kind::Oidc => {
+            let required = document.is_none_or(|document| document.iss_parameter);
+            settings.issuer.clone().map(|issuer| (issuer, required))
+        }
+        Kind::Github => Some((github::RESPONSE_ISSUER.to_owned(), false)),
+        Kind::Apple | Kind::Facebook => None,
+    }
+}
+
+pub fn access_token(answer: &Value) -> Result<Secret, Trouble> {
+    answer
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty())
+        .map(Secret::new)
+        .ok_or(Trouble::Answer(Reason::Format))
+}
+
+pub fn label(members: &Map<String, Value>, names: &[&str]) -> Option<String> {
+    names
+        .iter()
+        .filter_map(|name| members.get(*name).and_then(Value::as_str))
+        .map(|text| {
+            let plain: String = text.chars().filter(|sign| !sign.is_control()).collect();
+            plain.trim().chars().take(LABEL_CAP).collect::<String>()
+        })
+        .find(|text| !text.is_empty())
+}
+
+pub fn misplaced(kind: Kind) -> Trouble {
+    tracing::error!(
+        kind = kind.as_str(),
+        "the fixed addresses of an outside service cannot be used"
+    );
+    Trouble::Unreachable
+}
+
+impl<'a> Vouching<'a> {
+    fn by(document: &'a Document, nonce: &'a str, now: DateTime<Utc>) -> Self {
+        Self {
+            issuer: &document.issuer,
+            jwks: &document.jwks,
+            nonce,
+            now,
+        }
+    }
+}
+
+async fn vouched(
+    tools: &Tools<'_>,
+    settings: &Settings,
+    vouching: &Vouching<'_>,
+    answer: &Value,
+) -> Result<Claims, Trouble> {
+    let Vouching {
+        issuer,
+        jwks,
+        nonce,
+        now,
+    } = *vouching;
+    let token = answer
+        .get("id_token")
+        .and_then(Value::as_str)
+        .ok_or(Trouble::Answer(Reason::Format))?;
+    let header = jwt::header(token).map_err(Trouble::Answer)?;
+    let expected = jwt::Expected {
+        issuer,
+        audience: &settings.client_id,
+        nonce,
+        now,
+    };
+    let documents = tools.documents;
+    let keys = documents
+        .keys(settings, jwks, header.kid.as_deref(), now)
+        .await
+        .map_err(keyless)?;
+    let outcome = match jwt::verify(token, &keys, &expected) {
+        Err(Reason::Key) => {
+            let newer = documents
+                .newer_keys(settings, jwks, &keys, now)
+                .await
+                .map_err(keyless)?;
+            match newer {
+                Some(keys) => jwt::verify(token, &keys, &expected),
+                None => Err(Reason::Key),
+            }
+        }
+        outcome => outcome,
+    };
+    outcome.map_err(Trouble::Answer)
+}
+
+fn keyless(fault: Fault) -> Trouble {
+    match fault {
+        Fault::Unreachable => Trouble::Unreachable,
+        Fault::Wrong(_) => Trouble::Answer(Reason::Key),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use keel_sdk::chrono::Duration;
+    use keel_sdk::serde_json::json;
+    use keel_testkit::Harness;
+
+    use super::super::super::api::Place;
+    use super::super::apple::tests::{parts, private_key};
+    use super::super::idp::{DISCOVERY, Idp, SECRET, SUBJECT};
+    use super::*;
+
+    const REDIRECT: &str = "https://panel.example/auth/callback/one";
+    const STATE: &str = "state-1";
+    const NONCE: &str = "nonce-1";
+    const VERIFIER: &str = "5f1c3b0e9a7d4c2f8e6b1a0d3c5e7f9012345678abcdef0123456789abcdef01";
+    const CHALLENGE: &str = "Ydzb8KPqPMjvc7z6uh_nKIZQIp-yztjOpVd4j409sxY";
+    const FACEBOOK: &str = "https://www.facebook.com";
+
+    struct Beside {
+        base: String,
+    }
+
+    impl Places for Beside {
+        fn issuer(&self, _: &str, _: Option<&str>) -> Option<String> {
+            None
+        }
+
+        fn place(&self, kind: &str) -> Option<Place> {
+            let issuer = match Kind::named(kind)? {
+                Kind::Github => "https://github.com",
+                Kind::Facebook => FACEBOOK,
+                _ => return None,
+            };
+            Some(Place {
+                issuer: issuer.to_owned(),
+                authorize: format!("{}/authorize", self.base),
+                token: format!("{}/token", self.base),
+                user: Some(format!("{}/user", self.base)),
+                jwks: Some(format!("{}/keys", self.base)),
+            })
+        }
+    }
+
+    struct Bench {
+        harness: Harness,
+        idp: Idp,
+        documents: Documents,
+    }
+
+    impl Bench {
+        async fn new() -> Self {
+            Self {
+                harness: Harness::new().boot().await,
+                idp: Idp::serve(now()).await,
+                documents: Documents::default(),
+            }
+        }
+
+        fn settings(&self, kind: Kind) -> Settings {
+            let issuer = self.idp.url("");
+            let documented = !matches!(kind, Kind::Github | Kind::Facebook);
+            self.idp.issuer(if documented { &issuer } else { FACEBOOK });
+            Settings::sample(kind, documented.then_some(issuer.as_str()))
+        }
+
+        fn tools(&self) -> Tools<'_> {
+            Tools {
+                documents: &self.documents,
+                places: Arc::new(Beside {
+                    base: self.idp.url(""),
+                }),
+            }
+        }
+
+        async fn leave(&self, settings: &Settings, linking: bool) -> Result<Url, Trouble> {
+            let attempt = Attempt {
+                state: STATE,
+                nonce: NONCE,
+                verifier: VERIFIER,
+            };
+            let tools = self.tools();
+            depart(&tools, settings, REDIRECT, &attempt, linking, now()).await
+        }
+
+        async fn back(&self, settings: &Settings, code: &str) -> Result<Person, Trouble> {
+            let code = Secret::new(code);
+            let tools = self.tools();
+            arrive(&tools, settings, REDIRECT, &code, NONCE, VERIFIER, now()).await
+        }
+
+        async fn round(&self, settings: &Settings) -> Result<Person, Trouble> {
+            let url = self.leave(settings, false).await?;
+            self.back(settings, &self.idp.approve(url.as_str())).await
+        }
+
+        async fn finish(self) {
+            self.harness.finish().await;
+        }
+    }
+
+    fn now() -> DateTime<Utc> {
+        "2026-12-25T09:00:00Z".parse().expect("an instant")
+    }
+
+    fn query(url: &Url) -> BTreeMap<String, String> {
+        url.query_pairs().into_owned().collect()
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn a_service_with_a_document_names_the_person_by_the_subject_of_its_token() {
+        let bench = Bench::new().await;
+        for (kind, label, username) in [
+            (Kind::Google, Some("anna@example.org"), None),
+            (Kind::Microsoft, Some("anna@example.org"), None),
+            (Kind::Gitlab, Some("anna@example.org"), None),
+            (Kind::Oidc, Some("anna@example.org"), Some("anna")),
+        ] {
+            let settings = bench.settings(kind);
+            bench.idp.claims(json!({
+                "email": "anna@example.org",
+                "preferred_username": "anna",
+                "name": "Anna",
+            }));
+            let person = Person {
+                issuer: bench.idp.url(""),
+                subject: SUBJECT.to_owned(),
+                label: label.map(str::to_owned),
+                username: username.map(str::to_owned),
+                groups: None,
+            };
+            assert_eq!(bench.round(&settings).await, Ok(person), "{kind:?}");
+        }
+        assert_eq!(bench.idp.count("/userinfo"), 0);
+        let mut settings = bench.settings(Kind::Oidc);
+        settings.revision += 1;
+        bench.idp.document(json!({
+            "token_endpoint_auth_methods_supported": ["client_secret_post"],
+        }));
+        assert!(bench.round(&settings).await.is_ok());
+        let posted = bench.idp.last("/token");
+        assert_eq!(posted.authorization, None);
+        assert_eq!(posted.form["client_secret"], SECRET);
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn apple_gets_a_secret_signed_for_the_call_and_gives_a_person_without_a_label() {
+        let bench = Bench::new().await;
+        let (key, public) = private_key();
+        let mut settings = bench.settings(Kind::Apple);
+        settings.secret = key;
+        bench.idp.secret(None);
+        bench.idp.claims(json!({ "email": "anna@example.org" }));
+        let person = bench.round(&settings).await.expect("a person");
+        assert_eq!(person.issuer, bench.idp.url(""));
+        assert_eq!((person.subject.as_str(), person.label), (SUBJECT, None));
+        let form = bench.idp.last("/token").form;
+        assert!(!form.contains_key("code_verifier"));
+        let (_, claims) = parts(&form["client_secret"], &public);
+        assert_eq!(claims["sub"], json!("client-1"));
+        settings.secret = Secret::new("hush, not a key");
+        assert_eq!(bench.round(&settings).await, Err(Trouble::Unreachable));
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn github_names_the_person_by_a_whole_number_and_never_by_the_login() {
+        let bench = Bench::new().await;
+        let settings = bench.settings(Kind::Github);
+        let person = Person {
+            issuer: "https://github.com".to_owned(),
+            subject: "4711".to_owned(),
+            label: Some("octocat".to_owned()),
+            username: None,
+            groups: None,
+        };
+        assert_eq!(bench.round(&settings).await, Ok(person));
+        for id in [
+            json!("4711"),
+            json!(4711.5),
+            json!(-1),
+            json!(0),
+            Value::Null,
+        ] {
+            bench.idp.user(json!({ "id": id }));
+            assert_eq!(
+                bench.round(&settings).await,
+                Err(Trouble::Answer(Reason::Subject)),
+                "{id}"
+            );
+        }
+        bench.idp.token(json!({ "access_token": null }));
+        assert_eq!(
+            bench.round(&settings).await,
+            Err(Trouble::Answer(Reason::Format))
+        );
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn facebook_names_the_person_only_by_a_signed_token_and_its_refusal_tells_no_secret() {
+        let bench = Bench::new().await;
+        let settings = bench.settings(Kind::Facebook);
+        let claims = json!({ "sub": "1000200030004000", "name": "Anna", "email": "a@example.org" });
+        bench.idp.claims(claims);
+        let person = Person {
+            issuer: FACEBOOK.to_owned(),
+            subject: "1000200030004000".to_owned(),
+            label: Some("Anna".to_owned()),
+            username: None,
+            groups: None,
+        };
+        assert_eq!(bench.round(&settings).await, Ok(person));
+        bench.idp.token(json!({ "id_token": null }));
+        assert_eq!(
+            bench.round(&settings).await,
+            Err(Trouble::Answer(Reason::Format))
+        );
+        assert_eq!(bench.idp.count("/user"), 0);
+        let refused = bench.back(&settings, "hush-code-0").await;
+        let trouble = refused.expect_err("a refusal");
+        assert_eq!(trouble, Trouble::Refused);
+        let error = trouble.error(&settings.name);
+        let told = format!("{trouble:?} {error:?} {error}");
+        assert!(!told.contains("hush") && !told.contains("127.0.0.1"));
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn an_address_carries_what_its_service_needs_and_never_the_secret_or_the_verifier() {
+        let bench = Bench::new().await;
+        bench.idp.document(json!({
+            "authorization_endpoint": bench.idp.url("/authorize?kept=1"),
+            "scopes_supported": ["openid", "groups", "email", "phone"],
+        }));
+        let oidc = [("kept", "1"), ("nonce", NONCE)];
+        let apple = [("response_mode", "query")];
+        let both = |scope: &'static str| vec![oidc[0], oidc[1], ("scope", scope)];
+        for (kind, expected, prompt) in [
+            (Kind::Google, both("openid email"), Some("select_account")),
+            (
+                Kind::Microsoft,
+                both("openid profile email"),
+                Some("select_account"),
+            ),
+            (Kind::Gitlab, both("openid email"), Some("login")),
+            (Kind::Oidc, both("openid email groups"), Some("login")),
+            (Kind::Apple, vec![oidc[0], oidc[1], apple[0]], None),
+            (Kind::Github, vec![], Some("select_account")),
+            (
+                Kind::Facebook,
+                vec![oidc[1], ("scope", "openid public_profile")],
+                None,
+            ),
+        ] {
+            let settings = bench.settings(kind);
+            let mut expected: BTreeMap<String, String> = expected
+                .into_iter()
+                .chain([
+                    ("response_type", "code"),
+                    ("client_id", "client-1"),
+                    ("redirect_uri", REDIRECT),
+                    ("state", STATE),
+                ])
+                .chain(
+                    [
+                        ("code_challenge", CHALLENGE),
+                        ("code_challenge_method", "S256"),
+                    ]
+                    .into_iter()
+                    .filter(|_| kind != Kind::Apple),
+                )
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect();
+            let plain = bench.leave(&settings, false).await.expect("an address");
+            assert_eq!(query(&plain), expected, "{kind:?}");
+            assert!(!plain.as_str().contains(SECRET) && !plain.as_str().contains(VERIFIER));
+            let linking = bench.leave(&settings, true).await.expect("an address");
+            expected.extend(prompt.map(|prompt| ("prompt".to_owned(), prompt.to_owned())));
+            assert_eq!(query(&linking), expected, "{kind:?}");
+        }
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn a_token_for_someone_else_is_refused_with_its_reason() {
+        let bench = Bench::new().await;
+        let settings = bench.settings(Kind::Oidc);
+        for (claims, reason) in [
+            (json!({ "nonce": "nonce-2" }), Reason::Nonce),
+            (json!({ "aud": "client-2" }), Reason::Audience),
+            (json!({ "iss": "https://id.example" }), Reason::Issuer),
+            (json!({ "exp": 1 }), Reason::Expired),
+            (json!({ "sub": null }), Reason::Subject),
+        ] {
+            bench.idp.claims(claims);
+            assert_eq!(
+                bench.round(&settings).await,
+                Err(Trouble::Answer(reason)),
+                "{reason:?}"
+            );
+        }
+        bench.idp.claims(json!({}));
+        bench.idp.header(json!({ "alg": "HS256", "kid": "k1" }));
+        assert_eq!(
+            bench.round(&settings).await,
+            Err(Trouble::Answer(Reason::Algorithm))
+        );
+        bench.idp.header(json!({ "alg": "ES256", "kid": "k1" }));
+        bench.idp.rotate();
+        assert_eq!(
+            bench.round(&settings).await,
+            Err(Trouble::Answer(Reason::Signature))
+        );
+        bench.idp.token(json!({ "id_token": null }));
+        assert_eq!(
+            bench.round(&settings).await,
+            Err(Trouble::Answer(Reason::Format))
+        );
+        assert_eq!(bench.idp.count("/keys"), 1);
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn a_key_the_service_changed_is_read_again_and_one_it_never_showed_only_once() {
+        let bench = Bench::new().await;
+        let settings = bench.settings(Kind::Oidc);
+        assert!(bench.round(&settings).await.is_ok());
+        bench.idp.rotate();
+        bench.idp.publish("k2");
+        bench.idp.header(json!({ "alg": "ES256", "kid": "k2" }));
+        assert!(bench.round(&settings).await.is_ok());
+        assert_eq!(bench.idp.count("/keys"), 2);
+        bench.idp.header(json!({ "alg": "ES256", "kid": "k3" }));
+        for _ in 0..2 {
+            assert_eq!(
+                bench.round(&settings).await,
+                Err(Trouble::Answer(Reason::Key))
+            );
+        }
+        assert_eq!(bench.idp.count("/keys"), 2);
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn a_token_that_names_no_key_is_tried_with_the_set_read_again() {
+        let bench = Bench::new().await;
+        let settings = bench.settings(Kind::Oidc);
+        bench.idp.header(json!({ "alg": "ES256" }));
+        assert!(bench.round(&settings).await.is_ok());
+        bench.documents.forget(&settings.id);
+        bench.idp.reply("/keys", 200, json!({ "keys": [] }));
+        assert_eq!(
+            bench.round(&settings).await,
+            Err(Trouble::Answer(Reason::Key))
+        );
+        assert_eq!(bench.idp.count("/keys"), 3);
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn groups_come_from_the_token_or_from_the_same_person_at_userinfo() {
+        let bench = Bench::new().await;
+        let mut settings = bench.settings(Kind::Oidc);
+        settings.group = Some("staff".to_owned());
+        let groups = |names: &[&str]| {
+            Ok(Some(
+                names
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect::<Vec<_>>(),
+            ))
+        };
+        for (claims, user, outcome) in [
+            (
+                json!({ "groups": ["staff", "/Staff"] }),
+                json!({ "groups": ["other"] }),
+                groups(&["staff", "/Staff"]),
+            ),
+            (json!({ "groups": "staff" }), json!({}), groups(&["staff"])),
+            (
+                json!({}),
+                json!({ "groups": ["staff"] }),
+                groups(&["staff"]),
+            ),
+            (
+                json!({}),
+                json!({ "groups": ["staff"], "sub": "person-2" }),
+                Err(Trouble::Answer(Reason::Subject)),
+            ),
+            (
+                json!({}),
+                json!({ "groups": ["staff"], "sub": null }),
+                Err(Trouble::Answer(Reason::Subject)),
+            ),
+            (json!({}), json!({}), Err(Trouble::GroupUnknown)),
+            (
+                json!({ "groups": ["staff", 7] }),
+                json!({ "groups": ["staff"] }),
+                Err(Trouble::GroupUnknown),
+            ),
+            (
+                json!({ "_claim_names": { "groups": "src1" } }),
+                json!({ "groups": ["staff"] }),
+                Err(Trouble::GroupUnknown),
+            ),
+            (
+                json!({}),
+                json!({ "_claim_names": {}, "groups": ["staff"] }),
+                Err(Trouble::GroupUnknown),
+            ),
+        ] {
+            let case = format!("{claims} {user}");
+            bench.idp.claims(claims);
+            bench.idp.user(user);
+            let found = bench.round(&settings).await.map(|person| person.groups);
+            assert_eq!(found, outcome, "{case}");
+        }
+        bench.idp.document(json!({ "userinfo_endpoint": null }));
+        bench.documents.forget(&settings.id);
+        bench.idp.claims(json!({}));
+        assert_eq!(bench.round(&settings).await, Err(Trouble::GroupUnknown));
+        bench.finish().await;
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn a_service_that_refuses_redirects_or_falls_silent_brings_nobody_in() {
+        let bench = Bench::new().await;
+        let settings = bench.settings(Kind::Oidc);
+        let spent = bench.back(&settings, "hush-code-0").await;
+        assert_eq!(spent, Err(Trouble::Refused));
+        bench.idp.redirect("/token", "/elsewhere");
+        assert_eq!(bench.round(&settings).await, Err(Trouble::Refused));
+        assert_eq!(bench.idp.count("/elsewhere"), 0);
+        bench.idp.reply("/token", 200, json!(["no object"]));
+        assert_eq!(
+            bench.round(&settings).await,
+            Err(Trouble::Answer(Reason::Format))
+        );
+        bench.documents.forget(&settings.id);
+        bench.idp.reply(DISCOVERY, 502, json!({}));
+        assert_eq!(bench.round(&settings).await, Err(Trouble::Unreachable));
+        let later = Settings {
+            revision: 2,
+            ..settings
+        };
+        bench.idp.reply(DISCOVERY, 200, json!({}));
+        assert_eq!(
+            bench.round(&later).await,
+            Err(Trouble::Answer(Reason::Format))
+        );
+        bench.finish().await;
+    }
+
+    #[test]
+    fn a_trouble_is_a_known_error_that_names_the_service() {
+        for (trouble, status, key) in [
+            (Trouble::Unreachable, 503, "provider_unreachable"),
+            (Trouble::Refused, 403, "provider_refused"),
+            (Trouble::Answer(Reason::Nonce), 403, "provider_answer"),
+            (Trouble::GroupUnknown, 403, "group_unknown"),
+        ] {
+            let error = trouble.error("Staff");
+            assert_eq!(error.status(), status);
+            assert_eq!(error.key(), format!("auth.error.{key}"));
+            assert_eq!(error.params()["name"], json!("Staff"));
+            let reason = error.params().get("reason").cloned();
+            let named = matches!(trouble, Trouble::Answer(_)).then(|| json!("nonce"));
+            assert_eq!(reason, named);
+        }
+    }
+
+    #[test]
+    fn the_response_names_the_issuer_where_the_service_promised_it() {
+        let address = Url::parse("https://id.example").expect("an address");
+        let document = |iss_parameter: bool| Document {
+            issuer: "https://id.example".to_owned(),
+            authorize: address.clone(),
+            token: address.clone(),
+            jwks: address.clone(),
+            userinfo: None,
+            iss_parameter,
+            basic: true,
+            scopes: Vec::new(),
+            claims: Vec::new(),
+        };
+        let oidc = Settings::sample(Kind::Oidc, Some("https://id.example"));
+        let expected = |required: bool| Some(("https://id.example".to_owned(), required));
+        assert_eq!(expected_iss(&oidc, Some(&document(true))), expected(true));
+        assert_eq!(expected_iss(&oidc, Some(&document(false))), expected(false));
+        assert_eq!(expected_iss(&oidc, None), expected(true));
+        let of = |kind: Kind| expected_iss(&Settings::sample(kind, None), None);
+        let github = "https://github.com/login/oauth".to_owned();
+        assert_eq!(of(Kind::Github), Some((github, false)));
+        assert_eq!((of(Kind::Facebook), of(Kind::Apple)), (None, None));
+    }
+
+    #[test]
+    fn a_person_keeps_the_issuer_of_the_method_and_a_short_printable_label() {
+        let person = |claims: Value| {
+            let claims = Claims {
+                subject: SUBJECT.to_owned(),
+                all: claims.as_object().cloned().expect("an object"),
+            };
+            oidc::person(Kind::Oidc, "https://accounts.google.com", claims, None)
+        };
+        let bare = person(json!({ "iss": "accounts.google.com", "email": " \n", "name": "Anna" }));
+        assert_eq!(bare.issuer, "https://accounts.google.com");
+        assert_eq!(bare.label.as_deref(), Some("Anna"));
+        let long = format!(" a\u{0}b\n{}", "é".repeat(300));
+        let label = person(json!({ "email": long })).label.expect("a label");
+        assert_eq!(label.chars().count(), LABEL_CAP);
+        assert!(label.starts_with("abé"));
+        assert_eq!(person(json!({ "email": 7, "name": "" })).label, None);
+    }
+
+    #[keel_testkit::tokio::test]
+    async fn a_second_sign_in_within_the_hour_reads_neither_the_document_nor_the_keys() {
+        let bench = Bench::new().await;
+        let settings = bench.settings(Kind::Google);
+        for _ in 0..2 {
+            assert!(bench.round(&settings).await.is_ok());
+        }
+        assert_eq!(bench.idp.count(DISCOVERY), 1);
+        assert_eq!(bench.idp.count("/keys"), 1);
+        let hour = now() + Duration::hours(1);
+        let kept = bench.documents.of(&settings, hour).await;
+        assert!(kept.is_ok());
+        assert_eq!(bench.idp.count(DISCOVERY), 2);
+        bench.finish().await;
+    }
+}

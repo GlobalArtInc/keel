@@ -54,6 +54,9 @@ mod cron_alone;
     feature = "update"
 ))]
 mod home;
+#[cfg(feature = "auth")]
+#[allow(dead_code)]
+mod idp;
 #[cfg(any(
     all(feature = "auth", feature = "audit"),
     feature = "cron",
