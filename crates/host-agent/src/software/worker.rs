@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
@@ -9,8 +10,8 @@ use super::apt::{self, Action, ENVIRONMENT, Plan, Sizes};
 use super::catalogue::{Held, Inventory, Kind, Program, fpm, fpm_version};
 use super::store::{Job, Phase, Services, Space, State, Step, StepPhase, Store, now};
 use super::{
-    ACTIVE, Change, DEACTIVATING, INACTIVE, LOCK_PATIENCE, Order, UPDATE_LIMIT, apt_limit, heard,
-    inventory, ordered, report, unit_state,
+    ACTIVE, Change, DEACTIVATING, INACTIVE, LOCK_PATIENCE, Order, Standing, UPDATE_LIMIT,
+    apt_limit, heard, inventory, ordered, report, standing,
 };
 use crate::policy::{Policy, tool};
 use crate::process::{self, Stream};
@@ -61,7 +62,7 @@ struct Run<'p> {
     pause: Duration,
     inherited: Services,
     services: Services,
-    idle: Vec<String>,
+    found: BTreeMap<String, Standing>,
     touched: bool,
 }
 
@@ -112,7 +113,7 @@ impl<'p> Run<'p> {
             pause,
             services: inherited.clone(),
             inherited,
-            idle: Vec::new(),
+            found: BTreeMap::new(),
             touched: false,
         })
     }
@@ -386,21 +387,30 @@ impl<'p> Run<'p> {
             return Ok(());
         }
         for service in order.program.services(before) {
-            let state = unit_state(self.policy, &unit_file(&service))?;
-            if state == INACTIVE {
-                self.idle.push(service.clone());
-            }
-            if state == ACTIVE && self.policy.allows_service(&service) {
+            let now = standing(self.policy, &unit_file(&service))?;
+            if now.state == ACTIVE && self.policy.allows_service(&service) {
                 self.forget_starts(&service)?;
             }
-            if self.services.running.contains(&service) || self.services.resting.contains(&service)
-            {
+            self.found.insert(service, now);
+        }
+        let still = |service: &String, holds: fn(&Standing) -> bool| {
+            self.found.get(service).is_some_and(holds)
+        };
+        self.inherited
+            .running
+            .retain(|service| still(service, |now| !now.rests()));
+        self.inherited
+            .resting
+            .retain(|service| still(service, |now| now.state == INACTIVE));
+        self.services = self.inherited.clone();
+        for (service, now) in &self.found {
+            if self.services.running.contains(service) || self.services.resting.contains(service) {
                 continue;
             }
-            if state != INACTIVE {
-                self.services.running.push(service);
-            } else if before.state(&service) == Some(Held::Whole) {
-                self.services.resting.push(service);
+            if now.state != INACTIVE {
+                self.services.running.push(service.clone());
+            } else if before.state(service) == Some(Held::Whole) {
+                self.services.resting.push(service.clone());
             }
         }
         Ok(())
@@ -422,36 +432,54 @@ impl<'p> Run<'p> {
     }
 
     fn restart(&mut self, service: &str) -> Result<(), Failure> {
-        let state = unit_state(self.policy, &unit_file(service))?;
-        if self.stays_stopped(service, &state) {
+        let now = standing(self.policy, &unit_file(service))?;
+        if self.stays_stopped(service, &now) {
             if self.wanted(service) {
                 self.log.say(&format!(
-                    "{service} was stopped while the job ran and stays stopped"
+                    "{service} was stopped while the job ran and is not started"
                 ));
             }
         } else if self.policy.allows_service(service) {
             self.forget_starts(service)?;
-            self.control("restart", service)?;
+            let verb = if now.state == ACTIVE {
+                "try-restart"
+            } else {
+                "restart"
+            };
+            self.control(verb, service)?;
         } else {
             let text = format!(
-                "{service} is {state} and is not restarted, the policy does not allow the service"
+                "{service} is {} and is not restarted, the policy does not allow the service",
+                now.state
             );
-            if state != ACTIVE {
+            if now.state != ACTIVE {
+                self.release(service);
                 return Err(Failure::policy(text));
             }
             self.log.say(&text);
         }
-        self.services.running.retain(|name| name != service);
+        self.release(service);
         Ok(())
     }
 
-    fn stays_stopped(&self, service: &str, state: &str) -> bool {
-        let idle = self.idle.iter().any(|name| name == service);
-        stopped(state) && !(idle && self.wanted(service))
+    fn stays_stopped(&self, service: &str, now: &Standing) -> bool {
+        let found = self.found.get(service);
+        let turned_off =
+            now.starts == Some(false) && found.is_some_and(|before| before.starts != Some(false));
+        let awaited = self.wanted(service) && found.is_some_and(|before| before.state == INACTIVE);
+        if stopped(&now.state) {
+            turned_off || !awaited
+        } else {
+            turned_off && now.state != ACTIVE
+        }
     }
 
     fn wanted(&self, service: &str) -> bool {
         self.services.running.iter().any(|name| name == service)
+    }
+
+    fn release(&mut self, service: &str) {
+        self.services.running.retain(|name| name != service);
     }
 
     fn raise(&mut self) -> Vec<Failure> {
@@ -464,19 +492,21 @@ impl<'p> Run<'p> {
     }
 
     fn raise_one(&mut self, service: &str) -> Result<(), Failure> {
-        let state = unit_state(self.policy, &unit_file(service))?;
-        if state == ACTIVE {
-            self.services.running.retain(|name| name != service);
+        let now = standing(self.policy, &unit_file(service))?;
+        if now.state == ACTIVE {
+            self.release(service);
             return Ok(());
         }
-        if !self.stays_stopped(service, &state)
+        if !self.stays_stopped(service, &now)
+            && self.policy.allows_service(service)
             && let Some(version) = fpm_version(service)
             && let Checked::Refused(detail) | Checked::NotRun(detail) = self.check_php(version)
         {
             return Err(Failure::new(
                 ERROR_CONFIG_BROKEN,
                 format!(
-                    "{service} is {state} and is not started, its configuration does not pass its check: {detail}"
+                    "{service} is {} and is not started, its configuration does not pass its check: {detail}",
+                    now.state
                 ),
             ));
         }
@@ -493,11 +523,29 @@ impl<'p> Run<'p> {
     }
 
     fn rest_one(&mut self, service: &str) -> Result<(), Failure> {
-        if !stopped(&unit_state(self.policy, &unit_file(service))?) {
-            self.log.say(&format!(
-                "{service} was stopped before the packages changed and is stopped again"
-            ));
-            self.control("stop", service)?;
+        let now = standing(self.policy, &unit_file(service))?;
+        let turned_on = now.starts == Some(true)
+            && self
+                .found
+                .get(service)
+                .is_some_and(|before| before.starts != Some(true));
+        if !stopped(&now.state) {
+            if turned_on {
+                self.log.say(&format!(
+                    "{service} was turned on while the job ran and is not stopped"
+                ));
+            } else if self.policy.allows_service(service) {
+                self.log.say(&format!(
+                    "{service} was stopped before the packages changed and is stopped again"
+                ));
+                self.control("stop", service)?;
+                self.forget_starts(service)?;
+            } else {
+                self.log.say(&format!(
+                    "{service} was stopped before the packages changed and is {}, but the policy does not allow the service",
+                    now.state
+                ));
+            }
         }
         self.services.resting.retain(|name| name != service);
         Ok(())

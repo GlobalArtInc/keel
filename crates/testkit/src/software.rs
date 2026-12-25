@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use keel_host_agent::{Policy, PolicyError, software};
+use serde_json::{Value, json};
 
 const PHP: &str = "8.4";
 const PHP_VERSION: &str = "8.4.29-1~deb13u1";
@@ -17,9 +18,11 @@ const SIZES: &str = "sizes";
 const BUSY: &str = "busy";
 const REFUSED: &str = "refused";
 const LEFT: &str = "left";
+const LEFT_FILE: &str = "left-file";
 const WRONG: &str = "wrong";
 const POLICY: &str = "policy";
 const UNITS: &str = "units";
+const UNIT_FILES: &str = "files";
 const JOBS: &str = "jobs";
 
 const LOCKED: &str = r#"if [ -s ROOT/busy ]; then
@@ -55,6 +58,7 @@ fi
 if [ $mode = size ]; then cat ROOT/sizes; exit 0; fi
 LOCKED
 cp ROOT/left ROOT/units/php8.4-fpm.service
+cp ROOT/left-file ROOT/files/php8.4-fpm.service
 if [ -f ROOT/refused ]; then cat ROOT/refused >&2; exit 100; fi
 for name in $names; do
   echo "$verb $name"
@@ -76,8 +80,10 @@ case $1 in
     state=inactive
     [ -f "ROOT/units/$unit" ] && state=$(cat "ROOT/units/$unit")
     echo "ActiveState=$state"
+    echo "UnitFileState=$(cat "ROOT/files/$unit" 2>/dev/null)"
     ;;
   start | restart) echo active > "ROOT/units/$unit" ;;
+  try-restart) ;;
   stop) echo inactive > "ROOT/units/$unit" ;;
   reset-failed) grep -qs failed "ROOT/units/$unit" && echo inactive > "ROOT/units/$unit" ;;
 esac
@@ -114,10 +120,11 @@ impl SoftwareHost {
             root: root.to_owned(),
         };
         fs::create_dir_all(root.join(UNITS))?;
+        fs::create_dir_all(root.join(UNIT_FILES))?;
         host.set(CALLS, "")?;
         host.set(PACKAGES, "")?;
         host.needs("1000 kB", "3000 kB")?;
-        host.leaves_fpm("active")?;
+        host.leaves_fpm("active", "enabled")?;
         for (name, body) in [
             ("apt-get", APT_GET),
             ("dpkg", LOCKED),
@@ -132,6 +139,7 @@ impl SoftwareHost {
         host.package(&format!("php{PHP}-fpm"), "ii ", PHP_VERSION)?;
         host.package(&format!("php{PHP}-opcache"), "ii ", PHP_VERSION)?;
         host.unit(&format!("php{PHP}-fpm.service"), "active")?;
+        host.unit_file(&format!("php{PHP}-fpm.service"), "enabled")?;
         Ok(host)
     }
 
@@ -164,6 +172,10 @@ impl SoftwareHost {
         self.set(&format!("{UNITS}/{name}"), &format!("{state}\n"))
     }
 
+    pub fn unit_file(&self, name: &str, state: &str) -> io::Result<()> {
+        self.set(&format!("{UNIT_FILES}/{name}"), &format!("{state}\n"))
+    }
+
     pub fn unit_state(&self, name: &str) -> io::Result<String> {
         self.get(&format!("{UNITS}/{name}"))
             .map(|state| state.trim_end().to_owned())
@@ -190,8 +202,9 @@ impl SoftwareHost {
         self.set(REFUSED, stderr)
     }
 
-    pub fn leaves_fpm(&self, state: &str) -> io::Result<()> {
-        self.set(LEFT, &format!("{state}\n"))
+    pub fn leaves_fpm(&self, state: &str, file: &str) -> io::Result<()> {
+        self.set(LEFT, &format!("{state}\n"))?;
+        self.set(LEFT_FILE, &format!("{file}\n"))
     }
 
     pub fn finds_the_configuration_wrong(&self, stderr: &str) -> io::Result<()> {
@@ -200,6 +213,18 @@ impl SoftwareHost {
 
     pub fn spoil_record(&self, job: &str, record: &str) -> io::Result<()> {
         self.set(&format!("{JOBS}/{job}.{record}.json"), "{")
+    }
+
+    pub fn job_left_services(
+        &self,
+        job: &str,
+        running: &[&str],
+        resting: &[&str],
+    ) -> io::Result<()> {
+        let name = format!("{JOBS}/{job}.state.json");
+        let mut state: Value = serde_json::from_str(&self.get(&name)?)?;
+        state["services"] = json!({ "running": running, "resting": resting });
+        self.set(&name, &state.to_string())
     }
 
     pub fn calls(&self) -> io::Result<Vec<String>> {

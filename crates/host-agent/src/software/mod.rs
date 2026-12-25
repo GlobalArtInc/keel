@@ -36,6 +36,7 @@ pub(crate) const SUBCOMMAND: &str = "agent-software";
 const UNIT: &str = "keel-software";
 const UNIT_FILE: &str = "keel-software.service";
 const ACTIVE_STATE: &str = "ActiveState=";
+const UNIT_FILE_STATE: &str = "UnitFileState=";
 const ACTIVE: &str = "active";
 const INACTIVE: &str = "inactive";
 const DEACTIVATING: &str = "deactivating";
@@ -557,35 +558,56 @@ fn text(path: &Path) -> Result<String, Failure> {
 }
 
 fn unit_active(policy: &Policy) -> Result<bool, Failure> {
-    Ok(![INACTIVE, FAILED].contains(&unit_state(policy, UNIT_FILE)?.as_str()))
+    Ok(![INACTIVE, FAILED].contains(&standing(policy, UNIT_FILE)?.state.as_str()))
 }
 
-fn unit_state(policy: &Policy, unit: &str) -> Result<String, Failure> {
+struct Standing {
+    state: String,
+    starts: Option<bool>,
+}
+
+impl Standing {
+    fn rests(&self) -> bool {
+        self.state == INACTIVE && self.starts == Some(false)
+    }
+}
+
+fn standing(policy: &Policy, unit: &str) -> Result<Standing, Failure> {
     let systemctl = &policy.tools().systemctl;
     let output = process::checked(
         systemctl,
         process::tool(
             systemctl,
-            ["show", "--property=ActiveState", unit],
+            ["show", "--property=ActiveState,UnitFileState", unit],
             &[],
             policy.timeout(tool::SYSTEMCTL),
         )?,
     )?;
-    process::stdout(&output)
-        .lines()
-        .find_map(|line| line.trim().strip_prefix(ACTIVE_STATE))
-        .filter(|state| !state.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            Failure::new(
-                ERROR_EXEC_FAILED,
-                format!(
-                    "{} did not say the state of {unit}: {}",
-                    systemctl.display(),
-                    process::detail(systemctl, &output)
-                ),
-            )
-        })
+    let text = process::stdout(&output);
+    let property = |name: &str| {
+        text.lines()
+            .find_map(|line| line.trim().strip_prefix(name))
+            .filter(|value| !value.is_empty())
+    };
+    let state = property(ACTIVE_STATE).ok_or_else(|| {
+        Failure::new(
+            ERROR_EXEC_FAILED,
+            format!(
+                "{} did not say the state of {unit}: {}",
+                systemctl.display(),
+                process::detail(systemctl, &output)
+            ),
+        )
+    })?;
+    let starts = match property(UNIT_FILE_STATE) {
+        Some("enabled" | "enabled-runtime") => Some(true),
+        Some("disabled" | "masked" | "masked-runtime") => Some(false),
+        _ => None,
+    };
+    Ok(Standing {
+        state: state.to_owned(),
+        starts,
+    })
 }
 
 fn inventory(policy: &Policy) -> Result<Inventory, Failure> {
