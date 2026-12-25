@@ -68,6 +68,8 @@ pub struct SiteTls {
 pub trait SiteCertificates: Send + Sync {
     async fn tls(&self, db: &Db, site: &Id) -> Result<SiteTls>;
     async fn request(&self, invoke: &Invoke<'_>, site: &Id) -> Result<()>;
+    async fn renewed(&self, db: &Db) -> Result<u64>;
+    async fn resume(&self) -> Result<()>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

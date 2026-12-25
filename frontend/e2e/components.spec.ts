@@ -58,17 +58,19 @@ keelTest.describe('components', { tag: TAG }, () => {
       const dialog = page.getByRole('alertdialog');
       await expect(dialog.locator('.title')).toHaveText('Turn off Web server');
       await expect(dialog.locator('phx-banner')).toContainText(
-        /^\s*Nothing is stopped or deleted\./,
+        'nginx and vsftpd stop now and stay stopped after a restart of the server. Sites, files and settings are kept.',
       );
-      await expect(dialog.locator('.item')).toHaveText([
-        'Sites, Certificates, Site configuration',
-        'FTP accounts, they need Web server',
-        'Site backups, Backup schedules, they need Web server',
-      ]);
+      await expect(
+        dialog.locator('.item', {
+          hasText:
+            'Sites, FTP accounts, Backups and Site configuration leave the menu for everyone',
+        }),
+      ).toHaveCount(1);
       await dialog.getByRole('button', { name: 'Turn off', exact: true }).click();
 
-      await expect(state(page, WEB_NAME)).toHaveText('Hidden');
-      await expect(state(page, 'FTP server')).toHaveText('Hidden with Web server');
+      await expect(state(page, WEB_NAME)).toHaveText('Off');
+      await expect(state(page, 'FTP server')).toHaveText('Off with Web server');
+      await expect(state(page, 'Site backups')).toHaveText('Off with Web server');
       await expect(menu(page, 'Sites')).toHaveCount(0);
       await expect(page.locator('body')).toHaveAttribute('data-kept', 'yes');
 
@@ -76,7 +78,7 @@ keelTest.describe('components', { tag: TAG }, () => {
       await expect(page.getByRole('heading', { name: OFF_TITLE, exact: true })).toBeVisible();
       await page.getByRole('button', { name: OPEN_COMPONENTS, exact: true }).click();
       await expect(page).toHaveURL(COMPONENTS_URL);
-      await expect(state(page, WEB_NAME)).toHaveText('Hidden');
+      await expect(state(page, WEB_NAME)).toHaveText('Off');
     },
   );
 
@@ -100,7 +102,7 @@ keelTest.describe('components', { tag: TAG }, () => {
     async ({ page, keel }) => {
       await keel.asAdmin();
       await page.goto(`/f/${COMPONENTS}`);
-      await expect(state(page, WEB_NAME)).toHaveText('Hidden');
+      await expect(state(page, WEB_NAME)).toHaveText('Off');
       await row(page, WEB_NAME).locator('.cell_check label').click();
       await list(page).locator('phx-toolbar button[data-action="on"]').click();
 

@@ -13,7 +13,7 @@ use keel_sdk::{ComponentDef, ComponentFacts, MenuNode, ServiceNow, ServiceTarget
 use keel_types::Scope;
 use tokio::time::timeout;
 
-use crate::components::{ComponentState, ComponentsError, Switches};
+use crate::components::{ComponentState, ComponentsError, Outlook, Switches};
 use crate::dispatcher::{CallerHandle, Unit};
 use crate::home::reason;
 use crate::menu;
@@ -167,6 +167,18 @@ pub(super) fn preview() -> FunctionDef {
         .level(Level::Admin)
         .unowned()
         .handler(|call: Call<Pick>| async move { previewed(&call).await })
+}
+
+pub(super) async fn learn(call: Call<Value>) -> Result<Before> {
+    let TurnOff { ids, hide } = serde_json::from_value(call.params().clone())?;
+    if hide {
+        return Ok(Before::Proceed);
+    }
+    let switches = call.require::<Switches>()?;
+    let registry = registry_of(&call)?;
+    let leaning = switches.leaning(&ids);
+    join_all(leaning.map(|def| looked(&call, &registry, def))).await;
+    Ok(Before::Proceed)
 }
 
 pub(super) fn settle() -> FunctionDef {
@@ -342,15 +354,42 @@ async fn looked<P>(
     let Some(services) = def.services() else {
         return Some(Vec::new());
     };
-    answered(def, "services", services.look(asking(call, registry))).await
+    let found = answered(def, "services", services.look(asking(call, registry))).await?;
+    let names = found.iter().map(|now| now.name.clone()).collect();
+    registry.components().learn(def.id(), names);
+    Some(found)
 }
 
-fn named<'n>(services: impl IntoIterator<Item = &'n ServiceNow>) -> Vec<String> {
-    services.into_iter().map(|now| now.name.clone()).collect()
+fn labelled<'n>(def: &ComponentDef, names: impl IntoIterator<Item = &'n String>) -> Vec<String> {
+    names
+        .into_iter()
+        .map(|name| match def.services() {
+            Some(services) => services.label(name),
+            None => name.clone(),
+        })
+        .collect()
+}
+
+fn named<'n>(
+    def: &ComponentDef,
+    services: impl IntoIterator<Item = &'n ServiceNow>,
+) -> Vec<String> {
+    labelled(def, services.into_iter().map(|now| &now.name))
+}
+
+fn presumed(switches: &Switches, def: &ComponentDef) -> Vec<String> {
+    let found = switches.services_of(def);
+    if !found.is_empty() {
+        return found;
+    }
+    def.services()
+        .map(|services| services.names())
+        .unwrap_or_default()
 }
 
 fn mismatch(
     words: &Words<'_>,
+    switches: &Switches,
     def: &ComponentDef,
     services: Option<&[ServiceNow]>,
     target: ServiceTarget,
@@ -373,17 +412,20 @@ fn mismatch(
     let underway = heading == Some(target);
     let Some(services) = services else {
         let key = if underway { moving } else { unknown };
-        return words.told(key, &def.services()?.names());
+        return words.told(key, &labelled(def, &presumed(switches, def)));
     };
     let due: Vec<&ServiceNow> = services.iter().filter(|now| !now.is(target)).collect();
     if underway {
-        return words.told(moving, &named(due));
+        return words.told(moving, &named(def, due));
     }
     let running = target == ServiceTarget::Running;
-    let against = named(due.iter().copied().filter(|now| now.running != running));
+    let against = named(
+        def,
+        due.iter().copied().filter(|now| now.running != running),
+    );
     words
         .told(wrong, &against)
-        .or_else(|| words.told(later, &named(due)))
+        .or_else(|| words.told(later, &named(def, due)))
 }
 
 fn menu_place<'a>(registry: &'a Registry, node: &'a MenuNode) -> (usize, i32, &'a str, i32) {
@@ -405,19 +447,25 @@ fn menu_place<'a>(registry: &'a Registry, node: &'a MenuNode) -> (usize, i32, &'
     (group, order, path, node.order_value())
 }
 
-fn sections(registry: &Registry, words: &Words<'_>) -> BTreeMap<String, Vec<String>> {
+fn placed(registry: &Registry) -> impl Iterator<Item = (&MenuNode, &ComponentDef)> {
     let mut nodes: Vec<&MenuNode> = registry.menu().iter().collect();
     nodes.sort_by_key(|node| (menu_place(registry, node), node.path()));
+    nodes
+        .into_iter()
+        .filter_map(|node| Some((node, registry.components().covering(node.func())?)))
+}
+
+fn label_of<'a>(registry: &'a Registry, node: &'a MenuNode) -> Option<&'a str> {
+    match registry.function(node.func()) {
+        Some(function) => menu::label_of(node, function),
+        None => node.label_key(),
+    }
+}
+
+fn sections(registry: &Registry, words: &Words<'_>) -> BTreeMap<String, Vec<String>> {
     let mut sections: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for node in nodes {
-        let Some(def) = registry.components().covering(node.func()) else {
-            continue;
-        };
-        let label = match registry.function(node.func()) {
-            Some(function) => menu::label_of(node, function),
-            None => node.label_key(),
-        };
-        let Some(label) = label else {
+    for (node, def) in placed(registry) {
+        let Some(label) = label_of(registry, node) else {
             continue;
         };
         let label = words.say(label, Value::Null);
@@ -427,6 +475,35 @@ fn sections(registry: &Registry, words: &Words<'_>) -> BTreeMap<String, Vec<Stri
         }
     }
     sections
+}
+
+fn entries(registry: &Registry, words: &Words<'_>, leaving: &BTreeSet<&str>) -> Vec<String> {
+    let leaves = |node: &MenuNode| {
+        registry
+            .components()
+            .covering(node.func())
+            .is_some_and(|def| leaving.contains(def.id()))
+    };
+    let emptied = |node: &MenuNode| {
+        let path = menu::section_of(node.path())?;
+        let mut tabs = registry.menu().iter();
+        if tabs.any(|tab| menu::section_of(tab.path()) == Some(path) && !leaves(tab)) {
+            return None;
+        }
+        let section = registry.sections().iter().find(|one| one.path() == path)?;
+        Some(section.label_key())
+    };
+    let mut entries: Vec<String> = Vec::new();
+    for (node, _) in placed(registry).filter(|(node, _)| leaves(node)) {
+        let Some(label) = emptied(node).or_else(|| label_of(registry, node)) else {
+            continue;
+        };
+        let label = words.say(label, Value::Null);
+        if !entries.contains(&label) {
+            entries.push(label);
+        }
+    }
+    entries
 }
 
 fn missing_note(
@@ -487,7 +564,8 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
         {
             notes.extend(missing_note(&words, &name, sections.get(def.id()), facts));
         }
-        let standing = |target| mismatch(&words, def, services.as_deref(), target, heading);
+        let standing =
+            |target| mismatch(&words, &switches, def, services.as_deref(), target, heading);
         let reached = |target| {
             services
                 .as_ref()
@@ -503,7 +581,7 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
             ComponentState::Hidden | ComponentState::HiddenWith(_)
         );
         if hidden {
-            let running = named(services.iter().flatten().filter(|now| now.running));
+            let running = named(def, services.iter().flatten().filter(|now| now.running));
             notes.extend(words.told_of("keel.component.note.running", &name, &running));
         }
         rows.push(ComponentRow {
@@ -548,7 +626,7 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
                 && (*state != ComponentState::On || reached(ServiceTarget::Running) == Some(false)),
             stoppable: match state {
                 ComponentState::On => true,
-                ComponentState::Hidden | ComponentState::HiddenWith(_) => def.services().is_some(),
+                ComponentState::Hidden | ComponentState::HiddenWith(_) => def.stops(),
                 ComponentState::Off | ComponentState::OffWith(_) => {
                     reached(ServiceTarget::Stopped) != Some(true)
                 }
@@ -677,14 +755,17 @@ async fn settled(call: &Call<Settle>) -> Result<Settled> {
                 for outcome in outcomes {
                     let done = outcome.is(target);
                     note(call, def, &outcome.now.name, target, done, outcome.error).await?;
-                    let into = if done { &mut *reached } else { &mut *missed };
-                    into.push(outcome.now.name);
+                    if done {
+                        reached.push(outcome.now.name);
+                    } else {
+                        missed.extend(labelled(def, [&outcome.now.name]));
+                    }
                 }
             }
             Err(error) => {
-                let names = services.names();
+                let names = presumed(&switches, def);
                 note(call, def, &names.join(", "), target, false, Some(error)).await?;
-                missed.extend(names);
+                missed.extend(labelled(def, &names));
             }
         }
     }
@@ -762,6 +843,15 @@ fn refused(switches: &Switches, words: &Words<'_>, error: ComponentsError) -> Ke
             .param("name", words.name(switches, &id))
             .param("needs", words.name(switches, &needs))
             .param("component", needs),
+        ComponentsError::CarriesPanel { id, proxy } => {
+            KeelError::conflict("keel.component.error.carries_panel")
+                .param("name", words.name(switches, &id))
+                .param("id", id)
+                .param("proxy", proxy.to_string())
+        }
+        ComponentsError::Addresses { reason } => {
+            KeelError::internal("keel.component.error.addresses").param("reason", reason)
+        }
         ComponentsError::Stored { reason } => {
             KeelError::internal("keel.component.error.stored").param("reason", reason)
         }
@@ -795,51 +885,42 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
     {
         return Err(unknown(id));
     }
-    let states = switches
-        .states(call.db())
+    let Outlook {
+        before,
+        after,
+        settling,
+    } = switches
+        .outlook(call.db(), &call.params().ids)
         .await
         .map_err(|error| refused(&switches, &words, error))?;
-    let defs = switches.definitions();
-    let chosen: Vec<&ComponentDef> = defs
+    let picked = |def: &ComponentDef| call.params().ids.iter().any(|id| id == def.id());
+    let (chosen, followers): (Vec<&ComponentDef>, Vec<&ComponentDef>) = switches
+        .definitions()
         .iter()
-        .filter(|def| call.params().ids.iter().any(|id| id == def.id()))
+        .filter(|def| picked(def) || before.get(def.id()) != after.get(def.id()))
+        .partition(|def| picked(def));
+    let parts: Vec<&ComponentDef> = switches
+        .definitions()
+        .iter()
+        .filter(|def| {
+            let mut going = chosen.iter().chain(&followers);
+            going.any(|other| other.id() == def.id())
+        })
         .collect();
-    let mut going: BTreeSet<&str> = chosen.iter().map(|def| def.id()).collect();
-    loop {
-        let before = going.len();
-        for def in defs {
-            if states.get(def.id()) == Some(&ComponentState::On)
-                && def
-                    .needed()
-                    .iter()
-                    .any(|needed| going.contains(needed.as_str()))
-            {
-                going.insert(def.id());
-            }
-        }
-        if going.len() == before {
-            break;
-        }
-    }
-    let followers: Vec<&ComponentDef> = defs
+    let served: Vec<&ComponentDef> = switches
+        .definitions()
         .iter()
-        .filter(|def| going.contains(def.id()) && !chosen.iter().any(|one| one.id() == def.id()))
-        .collect();
-    let stopping = switches
-        .stopping(call.db(), &call.params().ids)
-        .await
-        .map_err(|error| refused(&switches, &words, error))?;
-    let parts: Vec<&ComponentDef> = defs.iter().filter(|def| going.contains(def.id())).collect();
-    let served: Vec<&ComponentDef> = defs
-        .iter()
-        .filter(|def| going.contains(def.id()) || stopping.iter().any(|id| id == def.id()))
         .filter(|def| def.services().is_some())
+        .filter(|def| {
+            let mut going = parts.iter().map(|part| part.id());
+            going.any(|id| id == def.id()) || settling.iter().any(|id| id == def.id())
+        })
         .collect();
     let (facts, looks) = tokio::join!(
         join_all(parts.iter().map(|def| gathered(call, &registry, def))),
         join_all(served.iter().map(|def| looked(call, &registry, def))),
     );
-    let facts: Vec<(&str, ComponentFacts)> = parts
+    let facts: BTreeMap<&str, ComponentFacts> = parts
         .iter()
         .zip(facts)
         .filter_map(|(def, facts)| Some((def.id(), facts?)))
@@ -847,10 +928,10 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
     let falling: BTreeMap<&str, Vec<String>> = served
         .iter()
         .zip(looks)
-        .map(|(def, look)| (def.id(), falling(def, look)))
+        .map(|(def, look)| (def.id(), falling(&switches, def, look)))
         .collect();
     let resting = |id: &str| falling.get(id).is_some_and(Vec::is_empty);
-    let services: BTreeMap<&str, &Vec<String>> = stopping
+    let services: BTreeMap<&str, &Vec<String>> = settling
         .iter()
         .filter_map(|id| Some((id.as_str(), falling.get(id.as_str())?)))
         .filter(|(_, services)| !services.is_empty())
@@ -865,26 +946,38 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
             json!({ "count": chosen.len() }),
         ),
     };
-    let sections = sections(&registry, &words);
-    let falls = |id: &str| services.contains_key(id);
-    let kept = words.fates(
-        facts
+    let off = |states: &BTreeMap<String, ComponentState>, def: &ComponentDef| {
+        matches!(
+            states.get(def.id()),
+            Some(ComponentState::Off | ComponentState::OffWith(_))
+        )
+    };
+    let falls = |def: &ComponentDef| {
+        let pauses = def.services().is_none() && off(&after, def) && !off(&before, def);
+        pauses || services.contains_key(def.id())
+    };
+    let needs = |def: &ComponentDef| {
+        let going = |id: &str| parts.iter().any(|part| part.id() == id);
+        let needed = def.needed().iter().filter(|needed| going(needed));
+        let names: Vec<String> = needed.map(|needed| words.name(&switches, needed)).collect();
+        names.join(", ")
+    };
+    let working = parts
+        .iter()
+        .filter(|def| !off(&after, def) && !resting(def.id()));
+    let kept = words.fates(working.filter_map(|def| facts.get(def.id())), "kept");
+    if parts.iter().any(|def| falls(def)) {
+        let names: Vec<String> = switches
+            .definitions()
             .iter()
-            .filter(|(id, _)| !falls(id) && !resting(id))
-            .map(|(_, facts)| facts),
-        "kept",
-    );
-    if !services.is_empty() {
-        let names: Vec<String> = stopping
-            .iter()
-            .filter_map(|id| services.get(id.as_str()))
+            .filter_map(|def| services.get(def.id()))
             .copied()
             .flatten()
             .cloned()
             .collect();
-        let keeps = parts
+        let keeps = chosen
             .iter()
-            .filter(|def| falls(def.id()))
+            .filter(|def| off(&after, def))
             .filter_map(|def| def.keeps_key())
             .map(|key| words.say(key, Value::Null));
         let banner = words
@@ -892,20 +985,35 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
             .into_iter()
             .chain(keeps)
             .chain(sentence(&words, kept));
-        let mut items = words.fates(
-            facts
-                .iter()
-                .filter(|(id, _)| falls(id))
-                .map(|(_, facts)| facts),
-            "lost",
-        );
-        let leaving: Vec<String> = parts
+        let mut items = Vec::new();
+        for def in parts.iter().filter(|def| falls(def)) {
+            let affected = facts
+                .get(def.id())
+                .into_iter()
+                .flat_map(ComponentFacts::affected);
+            for (key, count) in affected {
+                let Some(text) = words.fate(key, *count, "lost") else {
+                    continue;
+                };
+                if picked(def) {
+                    items.push(text);
+                    continue;
+                }
+                let form = if *count == 1 { "_one" } else { "" };
+                items.push(words.say(
+                    &format!("keel.component.preview.lost{form}"),
+                    json!({ "text": text, "needs": needs(def) }),
+                ));
+            }
+        }
+        let leaving: BTreeSet<&str> = parts
             .iter()
-            .filter(|def| states.get(def.id()) == Some(&ComponentState::On))
-            .flat_map(|def| shown(&sections, &words, def))
+            .map(|def| def.id())
+            .filter(|id| before.get(*id) == Some(&ComponentState::On))
             .collect();
-        let form = if leaving.len() > 1 { "_many" } else { "" };
-        if let Some(sections) = words.listing(leaving) {
+        let entries = entries(&registry, &words, &leaving);
+        let form = if entries.len() > 1 { "_many" } else { "" };
+        if let Some(sections) = words.listing(entries) {
             items.push(words.say(
                 &format!("keel.component.preview.leaves{form}"),
                 json!({ "sections": sections }),
@@ -921,20 +1029,15 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
             ..ConfirmPreview::default()
         });
     }
+    let sections = sections(&registry, &words);
     let mut items: Vec<String> = chosen
         .iter()
         .map(|def| shown(&sections, &words, def).join(", "))
         .collect();
     items.extend(followers.iter().map(|def| {
-        let needs: Vec<String> = def
-            .needed()
-            .iter()
-            .filter(|needed| going.contains(needed.as_str()))
-            .map(|needed| words.name(&switches, needed))
-            .collect();
         words.say(
             "keel.component.preview.goes",
-            json!({ "sections": shown(&sections, &words, def).join(", "), "needs": needs.join(", ") }),
+            json!({ "sections": shown(&sections, &words, def).join(", "), "needs": needs(def) }),
         )
     }));
     let again = if chosen.len() == 1 {
@@ -942,7 +1045,7 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
     } else {
         "keel.component.preview.again_many"
     };
-    let safe = if stopping.iter().any(|id| resting(id)) {
+    let safe = if settling.iter().any(|id| resting(id)) {
         "keel.component.preview.undeleted"
     } else {
         "keel.component.preview.safe"
@@ -972,17 +1075,15 @@ fn shown(
     }
 }
 
-fn falling(def: &ComponentDef, look: Option<Vec<ServiceNow>>) -> Vec<String> {
+fn falling(switches: &Switches, def: &ComponentDef, look: Option<Vec<ServiceNow>>) -> Vec<String> {
     match look {
         Some(services) => named(
+            def,
             services
                 .iter()
                 .filter(|now| !now.is(ServiceTarget::Stopped)),
         ),
-        None => def
-            .services()
-            .map(|services| services.names())
-            .unwrap_or_default(),
+        None => labelled(def, &presumed(switches, def)),
     }
 }
 

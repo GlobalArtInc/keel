@@ -81,7 +81,7 @@ pub use settings::{SettingDef, SettingsSource};
 pub use stat::StatCollector;
 pub use stream::Lines;
 pub use svc::{ServiceKind, ServiceKindDef};
-pub use system::Components;
+pub use system::{Components, ServiceOwner};
 pub use task::{TaskHandle, TaskOutput};
 pub use ui::{Action, ActionScreen, Column, Form, List, ObjectScreen, ViewSpec};
 

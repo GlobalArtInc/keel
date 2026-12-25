@@ -5,6 +5,8 @@ use keel::sdk::sea_orm::{
 use keel::sdk::serde_json;
 use keel::sdk::system::Texts;
 
+use crate::component::{ID, TITLE};
+use crate::server::LOCAL;
 use crate::{DATABASE_LIMIT, LOGIN_LIMIT, database, login};
 
 const SERIALISE: &str =
@@ -13,8 +15,8 @@ const NAMED: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1 || $2 || '
 pub(crate) const DATABASE_NAME: &str = "hosting_database.database:";
 pub(crate) const LOGIN_NAME: &str = "hosting_database.user:";
 const TURNED_OFF: &str = "hosting.user.error.turned_off";
-const TITLE: &str = "hosting.database.component.title";
 const BUSY: &str = "hosting.database.error.user_busy";
+const ACCOUNT_TURNED_OFF: &str = "hosting.database.error.account_turned_off";
 
 pub(crate) async fn databases<P>(call: &Call<P>, account: &Id) -> Result<()> {
     let account = serialised(call, account).await?;
@@ -108,16 +110,48 @@ pub(crate) async fn refuse_busy_users(call: Call<Value>) -> Result<()> {
     }
 }
 
+pub(crate) async fn refuse_stranded(call: Call<Value>) -> Result<()> {
+    let account: Id = serde_json::from_value(call.params()["id"].clone())?;
+    refuse_stranding(&call, &account.to_string()).await
+}
+
+pub(crate) async fn refuse_stranding<P>(call: &Call<P>, account: &str) -> Result<()> {
+    if !call.require::<dyn Components>()?.paused(ID) {
+        return Ok(());
+    }
+    let tx = call.tx()?;
+    let databases = database::Entity::find()
+        .filter(database::Column::ServerId.eq(LOCAL))
+        .filter(database::Column::AccountId.eq(account))
+        .filter(database::not_refused())
+        .count(tx)
+        .await?;
+    let logins = login::Entity::find()
+        .filter(login::Column::ServerId.eq(LOCAL))
+        .filter(login::Column::AccountId.eq(account))
+        .filter(login::not_refused())
+        .count(tx)
+        .await?;
+    if databases == 0 && logins == 0 {
+        return Ok(());
+    }
+    Err(KeelError::conflict(ACCOUNT_TURNED_OFF)
+        .param("databases", databases)
+        .param("users", logins)
+        .param("name", say(call, TITLE, json!({}))?))
+}
+
 fn note<P>(call: &Call<P>) -> Result<String> {
-    if call.require::<dyn Components>()?.shown("hosting.database") {
+    if call.require::<dyn Components>()?.shown(ID) {
         return Ok(String::new());
     }
-    let texts = call.require::<dyn Texts>()?;
-    let say = |key: &str, params: Value| {
-        texts
-            .text(&call.principal().lang, key, &params)
-            .ok_or_else(|| KeelError::internal("keel.error.internal").param("key", key))
-    };
-    let name = say(TITLE, json!({}))?;
-    Ok(format!(". {}", say(TURNED_OFF, json!({ "name": name }))?))
+    let name = say(call, TITLE, json!({}))?;
+    let text = say(call, TURNED_OFF, json!({ "name": name }))?;
+    Ok(format!(". {text}"))
+}
+
+fn say<P>(call: &Call<P>, key: &str, params: Value) -> Result<String> {
+    call.require::<dyn Texts>()?
+        .text(&call.principal().lang, key, &params)
+        .ok_or_else(|| KeelError::internal("keel.error.internal").param("key", key))
 }

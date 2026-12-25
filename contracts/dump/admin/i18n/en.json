@@ -122,6 +122,8 @@
         },
         "empty": "No module of this installation declares a component",
         "error": {
+          "addresses": "The addresses of this server cannot be read: {reason}",
+          "carries_panel": "{name} cannot be stopped: the panel itself opens through it, since trusted_proxies in its configuration names {proxy}, and that is this server. The panel would close with it. {name} can only be hidden, with this command on the server as root: runuser -u keel -- keel ctl keel.component.off ids='[\"{id}\"]' hide=true",
           "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
           "not_started": "{services} did not start. The log of the task says why",
           "not_stopped": "{services} did not stop. The log of the task says why",
@@ -149,6 +151,8 @@
           "goes": "{sections}, they need {needs}",
           "leaves": "The {sections} section leaves the menu for everyone",
           "leaves_many": "{sections} leave the menu for everyone",
+          "lost": "{text}, they need {needs}",
+          "lost_one": "{text}, it needs {needs}",
           "safe": "Nothing is stopped or deleted.",
           "silent": "Problems about it are no longer reported",
           "silent_many": "Problems about them are no longer reported",
@@ -1691,14 +1695,22 @@
         }
       },
       "component": {
+        "keeps": "Zones and records are kept, and other servers can still take the list of zones.",
+        "outside_lost": "Other zones in the same BIND that are not listed here stop answering too",
         "replicas": "{count} zones of other servers",
         "replicas_kept": "{count} zones of other servers are still served",
         "replicas_kept_one": "1 zone of another server is still served",
+        "replicas_lost": "{count} zones of other servers are no longer answered or updated here",
+        "replicas_lost_one": "1 zone of another server is no longer answered or updated here",
         "replicas_one": "1 zone of another server",
+        "resolver_lost": "This server looks names up in its own BIND (/etc/resolv.conf): updates, certificates and outgoing mail may stop working",
+        "secondaries_lost": "Secondary servers cannot update their zones from here until it is on again",
         "title": "DNS",
         "zones": "{count} zones",
         "zones_kept": "{count} zones are still served",
         "zones_kept_one": "1 zone is still served",
+        "zones_lost": "{count} zones are no longer answered by this server",
+        "zones_lost_one": "1 zone is no longer answered by this server",
         "zones_one": "1 zone",
         "zones_zero": "no zones"
       },
@@ -2151,10 +2163,12 @@
           "reload": "Reload",
           "restart": "Restart",
           "start": "Start",
-          "stop": "Stop"
+          "stop": "Stop",
+          "turnOn": "Turn on the component"
         },
         "column": {
           "bind": "BIND",
+          "component": "Component",
           "dovecot": "Dovecot",
           "installed": "Installed",
           "kernel": "Kernel",
@@ -2168,9 +2182,16 @@
           "state": "State",
           "vsftpd": "vsftpd"
         },
+        "component": {
+          "off": "{name} is turned off"
+        },
+        "confirm": {
+          "turnOn": "These components will be turned on:"
+        },
         "down": "The service {name} is {state}",
         "empty": "The policy of the host agent lists no services",
         "error": {
+          "component_off": "{name} is turned off. Turn it on in Components first",
           "detached": "The service watch has not started yet"
         },
         "list": {
@@ -2523,15 +2544,21 @@
           "version": "Version"
         },
         "component": {
+          "copies_lost": "Backups of the sites whose users have databases here are paused",
           "databases": "{count} databases",
           "databases_kept": "{count} databases keep working",
           "databases_kept_one": "1 database keeps working",
           "databases_one": "1 database",
           "databases_zero": "no databases",
+          "dumps_lost": "Backups of the panel are made without these databases",
+          "here_lost": "{count} databases on this server no longer answer",
+          "here_lost_one": "1 database on this server no longer answers",
+          "keeps": "Databases, their users and passwords are kept. Databases on other servers keep working, and so does the database of the panel.",
           "logins": "{count} database users",
           "logins_kept": "{count} database users keep working",
           "logins_kept_one": "1 database user keeps working",
           "logins_one": "1 database user",
+          "outside_lost": "Databases on this server that are not in the panel stop too",
           "servers": "{count} servers",
           "servers_one": "1 server",
           "servers_zero": "no servers",
@@ -2544,6 +2571,7 @@
         "empty": "No databases yet",
         "error": {
           "account": "The stored account {account} of a database user is not an identifier",
+          "account_turned_off": "The account still has {databases} database(s) and {users} database user(s) on this server, and {name} is turned off, so they cannot be removed. Turn it on in Installation → Components, then delete the account again",
           "adopted": "The database {name} was taken over from its server; release it instead of deleting it",
           "after_database": "The database was not created, so this step did not run; retry the database first",
           "backup": "The dump {file} could not be copied into the backup",
@@ -2563,6 +2591,7 @@
           "made": "{name} was created by the panel; delete it instead, only a database taken over is released",
           "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
           "needed": "Fill this in",
+          "no_dump": "The restored backup has no dump of this database, and this server does not have it. Retry creates it empty",
           "no_hosts": "Give at least one address the database user may connect from",
           "not_failed": "{name} has not failed, so there is nothing to retry",
           "one_server": "Choose databases of one server",
@@ -2583,6 +2612,7 @@
           "rights_left": "The server has not confirmed the rights to {databases}, so the former ones may remain; use \"Apply again\", after a retry of the database if it failed",
           "server": "Choose one of the database servers",
           "server_gone": "The database server of this row is gone: {server}",
+          "undumped_list": "The list of databases without a dump, {file}, could not be written or read",
           "unready": "Only databases created on the server can be granted; {name} is not",
           "unready_rights": "{name} is not ready, so its rights may only stay as they are or be taken away altogether",
           "user_adopted": "The database user {name} was taken over from its server; release it instead of deleting it",
@@ -2857,9 +2887,13 @@
           "zoneError": "DNS zone error"
         },
         "component": {
+          "certificates_lost": "Certificates are not renewed until it is on again",
+          "keeps": "Sites, files and settings are kept.",
           "sites": "{count} sites",
           "sites_kept": "{count} sites keep working, their certificates are renewed",
           "sites_kept_one": "1 site keeps working, its certificate is renewed",
+          "sites_lost": "{count} sites no longer open",
+          "sites_lost_one": "1 site no longer opens",
           "sites_one": "1 site",
           "sites_zero": "no sites",
           "title": "Web server"
@@ -2998,6 +3032,7 @@
           "names": "The certificate does not cover {name}",
           "order": "The order for {names} ended {status}: {detail}",
           "pair": "The private key does not belong to the certificate: {detail}",
+          "paused": "Web server is turned off, so no certificate is issued. It is ordered again when Web server is turned on",
           "pem": "This is not PEM text: {detail}",
           "site": "No such site",
           "site_row": "The site cannot be read: {detail}",
@@ -3101,12 +3136,19 @@
           "domains": "{count} mail domains",
           "domains_kept": "{count} mail domains keep working",
           "domains_kept_one": "1 mail domain keeps working",
+          "domains_lost": "{count} mail domains receive no mail",
+          "domains_lost_one": "1 mail domain receives no mail",
           "domains_one": "1 mail domain",
+          "keeps": "Mailboxes, messages and passwords are kept.",
           "mailboxes": "{count} mailboxes",
           "mailboxes_kept": "{count} mailboxes keep working",
           "mailboxes_kept_one": "1 mailbox keeps working",
+          "mailboxes_lost": "{count} mailboxes receive no mail and cannot be opened",
+          "mailboxes_lost_one": "1 mailbox receives no mail and cannot be opened",
           "mailboxes_one": "1 mailbox",
           "mailboxes_zero": "no mailboxes",
+          "panel_lost": "The panel sends its own mail through this server: notifications and password links do not go out",
+          "queue_lost": "Mail that sites send through sendmail waits in the queue; sites that send to port 25 get an error",
           "title": "Mail server"
         },
         "domain": {
@@ -3226,9 +3268,12 @@
           "backups_kept_one": "1 backup is kept",
           "backups_one": "1 backup",
           "backups_zero": "no backups",
+          "keeps": "Backups and schedules are kept.",
           "schedules": "{count} schedules",
           "schedules_kept": "scheduled backups are made",
           "schedules_kept_one": "scheduled backups are made",
+          "schedules_lost": "{count} backup schedules are paused",
+          "schedules_lost_one": "1 backup schedule is paused",
           "schedules_one": "1 schedule",
           "schedules_zero": "no schedules",
           "title": "Site backups"
@@ -3241,6 +3286,7 @@
         },
         "empty": "No site backups yet",
         "error": {
+          "databases_off": "{name} is turned off, so {databases} can be neither copied nor restored, and a backup without them would be incomplete. Turn it on in Installation → Components, then try again",
           "gone": "The archive of backup {id} is missing from the host",
           "id": "There is no site backup {id}",
           "not_ready": "Backup {id} has not completed",

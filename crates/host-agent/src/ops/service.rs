@@ -19,8 +19,12 @@ const MEMORY_CURRENT: &str = "MemoryCurrent";
 const ACTIVE_ENTER: &str = "ActiveEnterTimestamp";
 const UNIT_FILE_STATE: &str = "UnitFileState";
 const NOT_FOUND: &str = "not-found";
+const STANDING: &str = "--property=ActiveState,UnitFileState";
 const ACTIVE: &str = "active";
+const INACTIVE: &str = "inactive";
+const FAILED: &str = "failed";
 const UNKNOWN: &str = "unknown";
+const RELOAD: &str = "reload";
 const START: &str = "start";
 const NOW: &str = "--now";
 
@@ -51,7 +55,10 @@ pub(super) struct Stop {
 }
 
 pub(super) fn reload(call: &Call<'_>, args: Action) -> Result<Value, Failure> {
-    act(call, "reload", &["reload"], args)
+    checked(call, &args)?;
+    let reloaded =
+        refresh(call, &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
+    Ok(json!({ "name": args.name, RELOAD: reloaded }))
 }
 
 pub(super) fn restart(call: &Call<'_>, args: Action) -> Result<Value, Failure> {
@@ -78,19 +85,32 @@ pub(super) fn stop(call: &Call<'_>, args: Stop) -> Result<Value, Failure> {
     } else {
         &["stop"]
     };
-    systemctl(call, command, &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
+    systemctl(call, command, &args.name)
+        .and_then(|()| {
+            if args.boot {
+                settle(call, &args.name)
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
     Ok(json!({ "name": args.name, "stop": true }))
 }
 
 fn act(call: &Call<'_>, verb: &str, command: &[&str], args: Action) -> Result<Value, Failure> {
+    checked(call, &args)?;
+    systemctl(call, command, &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
+    Ok(json!({ "name": args.name, verb: true }))
+}
+
+fn checked(call: &Call<'_>, args: &Action) -> Result<(), Failure> {
     call.service(&args.name)?;
     if let Some(check) = &args.validate {
         let argv = call.check(check)?;
         check_passes(call, check, argv)
             .map_err(|failure| failure.rekeyed(ERROR_VALIDATE_FAILED))?;
     }
-    systemctl(call, command, &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
-    Ok(json!({ "name": args.name, verb: true }))
+    Ok(())
 }
 
 pub(super) fn list(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
@@ -217,19 +237,27 @@ fn described(name: &str, properties: &BTreeMap<&str, &str>) -> Value {
         .and_then(|value| value.strip_prefix('@'))
         .and_then(|value| value.parse::<i64>().ok())
         .filter(|seconds| *seconds > 0);
-    let enabled = match properties.get(UNIT_FILE_STATE).copied() {
-        Some("enabled" | "enabled-runtime") => Some(true),
-        Some("disabled" | "masked" | "masked-runtime") => Some(false),
-        _ => None,
-    };
     json!({
         "name": name,
         "state": state,
         "installed": installed,
         "memory": memory,
         "since": since,
-        "enabled": enabled,
+        "enabled": starts_with_the_host(properties),
     })
+}
+
+fn starts_with_the_host(properties: &BTreeMap<&str, &str>) -> Option<bool> {
+    match properties.get(UNIT_FILE_STATE).copied() {
+        Some("enabled" | "enabled-runtime") => Some(true),
+        Some("disabled" | "masked" | "masked-runtime") => Some(false),
+        _ => None,
+    }
+}
+
+fn rests(properties: &BTreeMap<&str, &str>) -> bool {
+    properties.get(ACTIVE_STATE) == Some(&INACTIVE)
+        && starts_with_the_host(properties) == Some(false)
 }
 
 fn installed(call: &Call<'_>, entry: &str) -> Result<Vec<String>, Failure> {
@@ -276,11 +304,46 @@ pub(super) fn check_passes(call: &Call<'_>, name: &str, argv: &[String]) -> Resu
     }
 }
 
-pub(super) fn control(call: &Call<'_>, verb: &str, unit: &str) -> Result<(), Failure> {
-    systemctl(call, &[verb], unit)
+pub(super) fn refresh(call: &Call<'_>, unit: &str) -> Result<bool, Failure> {
+    let Err(failure) = systemctl(call, &[RELOAD], unit) else {
+        return Ok(true);
+    };
+    match standing(call, unit) {
+        Ok(text) if blocks(&text).iter().any(rests) => {
+            tracing::info!(
+                unit,
+                "the unit is stopped and does not start with the host, so its reload is left out"
+            );
+            Ok(false)
+        }
+        Ok(_) => Err(failure),
+        Err(unread) => {
+            tracing::warn!(unit, error = %unread.detail, "the state of a unit that did not reload is not known");
+            Err(failure)
+        }
+    }
+}
+
+fn settle(call: &Call<'_>, unit: &str) -> Result<(), Failure> {
+    let text = standing(call, unit)?;
+    let failed = blocks(&text)
+        .iter()
+        .any(|properties| properties.get(ACTIVE_STATE) == Some(&FAILED));
+    if failed {
+        systemctl(call, &["reset-failed"], unit)?;
+    }
+    Ok(())
+}
+
+fn standing(call: &Call<'_>, unit: &str) -> Result<String, Failure> {
+    answer(call, &["show", STANDING], unit)
 }
 
 fn systemctl(call: &Call<'_>, command: &[&str], unit: &str) -> Result<(), Failure> {
+    answer(call, command, unit).map(drop)
+}
+
+fn answer(call: &Call<'_>, command: &[&str], unit: &str) -> Result<String, Failure> {
     let systemctl = &call.policy.tools().systemctl;
     let output = process::run(
         systemctl,
@@ -288,7 +351,7 @@ fn systemctl(call: &Call<'_>, command: &[&str], unit: &str) -> Result<(), Failur
         call.policy.timeout(tool::SYSTEMCTL),
     )?;
     if output.status.success() {
-        Ok(())
+        Ok(process::stdout(&output))
     } else {
         Err(Failure::new(
             ERROR_EXEC_FAILED,

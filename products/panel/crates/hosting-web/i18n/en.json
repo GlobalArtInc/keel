@@ -20,9 +20,13 @@
         "zoneError": "DNS zone error"
       },
       "component": {
+        "certificates_lost": "Certificates are not renewed until it is on again",
+        "keeps": "Sites, files and settings are kept.",
         "sites": "{count} sites",
         "sites_kept": "{count} sites keep working, their certificates are renewed",
         "sites_kept_one": "1 site keeps working, its certificate is renewed",
+        "sites_lost": "{count} sites no longer open",
+        "sites_lost_one": "1 site no longer opens",
         "sites_one": "1 site",
         "sites_zero": "no sites",
         "title": "Web server"
