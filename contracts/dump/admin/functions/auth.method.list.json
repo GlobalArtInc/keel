@@ -115,8 +115,21 @@
     "columns": [
       {
         "key": "name",
-        "type": "text",
+        "type": "link",
+        "to": {
+          "screen": "auth.method.update",
+          "params": {
+            "id": "$id"
+          }
+        },
         "primary": true,
+        "links": [
+          {
+            "when": {
+              "truthy": "builtin"
+            }
+          }
+        ],
         "icon_from": "icon"
       },
       {
@@ -145,6 +158,85 @@
         "type": "datetime",
         "empty_text": "auth.method.never"
       }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "auth.method.create",
+        "icon": "plus"
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "auth.method.update",
+        "default": true,
+        "hidden_if": {
+          "truthy": "builtin"
+        }
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "auth.method.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "name",
+          "input": "count"
+        },
+        "hidden_if": {
+          "truthy": "builtin"
+        }
+      },
+      {
+        "id": "enable",
+        "role": "button",
+        "function": "auth.method.enable",
+        "icon": "power",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "ne": [
+            "state",
+            "off"
+          ]
+        },
+        "row_only": true
+      },
+      {
+        "id": "disable",
+        "role": "button",
+        "function": "auth.method.disable",
+        "icon": "power-off",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "or": [
+            {
+              "eq": [
+                "state",
+                "off"
+              ]
+            },
+            {
+              "eq": [
+                "id",
+                "password"
+              ]
+            }
+          ]
+        },
+        "row_only": true
+      }
+    ],
+    "row_actions": [
+      "edit",
+      "enable",
+      "disable",
+      "delete"
     ],
     "invalidate_on": [
       "auth.method.*"

@@ -1,0 +1,163 @@
+{
+  "keel": 1,
+  "name": "auth.identity.overview",
+  "module": "auth",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "auth.password.manage"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "IdentityOverview",
+    "type": "object",
+    "properties": {
+      "editable": {
+        "type": "boolean"
+      },
+      "password": {
+        "$ref": "#/$defs/OwnPassword"
+      },
+      "passkeys": {
+        "$ref": "#/$defs/OwnPasskeys"
+      },
+      "methods": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/OwnMethod"
+        }
+      }
+    },
+    "required": [
+      "editable",
+      "password",
+      "passkeys",
+      "methods"
+    ],
+    "$defs": {
+      "OwnPassword": {
+        "type": "object",
+        "properties": {
+          "set": {
+            "type": "boolean"
+          },
+          "changedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "set"
+        ]
+      },
+      "OwnPasskeys": {
+        "type": "object",
+        "properties": {
+          "offered": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/OwnPasskey"
+            }
+          }
+        },
+        "required": [
+          "offered",
+          "items"
+        ]
+      },
+      "OwnPasskey": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "usable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "createdAt",
+          "usable"
+        ]
+      },
+      "OwnMethod": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "trusted": {
+            "type": "boolean"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OwnIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "enabled",
+          "trusted"
+        ]
+      },
+      "OwnIdentity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "createdAt"
+        ]
+      }
+    }
+  }
+}

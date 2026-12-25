@@ -847,6 +847,420 @@
         }
       }
     },
+    "/api/v1/call/auth.identity.confirm": {
+      "post": {
+        "operationId": "auth.identity.confirm",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "auth.password.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ProviderFinish",
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 26
+                  },
+                  "state": {
+                    "$ref": "#/components/schemas/Secret",
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "binder": {
+                    "$ref": "#/components/schemas/Secret",
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "code": {
+                    "$ref": "#/components/schemas/Secret",
+                    "maxLength": 4096,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "iss": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "method",
+                  "state",
+                  "binder",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "IdentityLinked",
+                      "type": "object",
+                      "properties": {
+                        "method": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "method",
+                        "name"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.identity.link": {
+      "post": {
+        "operationId": "auth.identity.link",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "auth.password.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "IdentityLink",
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 26
+                  },
+                  "current": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password"
+                    }
+                  },
+                  "code": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    }
+                  }
+                },
+                "required": [
+                  "method"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ProviderStarted",
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "binder": {
+                          "type": "string",
+                          "x-keel": {
+                            "once": true
+                          }
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "url",
+                        "state",
+                        "binder",
+                        "expiresAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.identity.overview": {
+      "post": {
+        "operationId": "auth.identity.overview",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "auth.password.manage"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "IdentityOverview",
+                      "type": "object",
+                      "properties": {
+                        "editable": {
+                          "type": "boolean"
+                        },
+                        "password": {
+                          "$ref": "#/components/schemas/OwnPassword"
+                        },
+                        "passkeys": {
+                          "$ref": "#/components/schemas/OwnPasskeys"
+                        },
+                        "methods": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/OwnMethod"
+                          }
+                        }
+                      },
+                      "required": [
+                        "editable",
+                        "password",
+                        "passkeys",
+                        "methods"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.identity.unlink": {
+      "post": {
+        "operationId": "auth.identity.unlink",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "auth.password.manage"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "IdentityUnlink",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "principal": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "level": "admin"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "IdentityUnlinked",
+                      "type": "object",
+                      "properties": {
+                        "removed": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "removed"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/auth.ip_rule.create": {
       "post": {
         "operationId": "auth.ip_rule.create",
@@ -1606,6 +2020,759 @@
         }
       }
     },
+    "/api/v1/call/auth.method.check": {
+      "post": {
+        "operationId": "auth.method.check",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "MethodDraft",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "google",
+                      "microsoft",
+                      "apple",
+                      "facebook",
+                      "github",
+                      "gitlab",
+                      "oidc"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "issuer": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 512,
+                    "x-ui": {
+                      "help": "auth.method.help.issuer"
+                    }
+                  },
+                  "tenant": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 128,
+                    "x-ui": {
+                      "help": "auth.method.help.tenant"
+                    }
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "secret": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "placeholder": "auth.method.placeholder.secret",
+                      "help": "auth.method.help.secret"
+                    },
+                    "maxLength": 1024
+                  },
+                  "teamId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[A-Z0-9]{10}$"
+                  },
+                  "keyId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[A-Z0-9]{10}$"
+                  },
+                  "privateKey": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "textarea",
+                      "help": "auth.method.help.secret"
+                    },
+                    "maxLength": 4096
+                  },
+                  "audience": {
+                    "$ref": "#/components/schemas/MethodAudience",
+                    "default": "linked",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "group": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "x-ui": {
+                      "help": "auth.method.help.group"
+                    }
+                  },
+                  "createLogin": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "auth.method.createLogin.caption",
+                      "help": "auth.method.help.createLogin"
+                    }
+                  },
+                  "account": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "options": "keel.account.options"
+                    }
+                  },
+                  "level": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/MethodLevel"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-ui": {
+                      "help": "auth.method.help.level"
+                    }
+                  },
+                  "factor": {
+                    "$ref": "#/components/schemas/MethodFactor",
+                    "default": "ask",
+                    "x-ui": {
+                      "control": "select",
+                      "help": "auth.method.help.factor"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "clientId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Checked",
+                      "type": "object",
+                      "properties": {
+                        "issuer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "keys": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "client": {
+                          "$ref": "#/components/schemas/ClientVerdict"
+                        },
+                        "answer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "groups": {
+                          "$ref": "#/components/schemas/GroupsVerdict"
+                        }
+                      },
+                      "required": [
+                        "client",
+                        "groups"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.method.create": {
+      "post": {
+        "operationId": "auth.method.create",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "MethodDraft",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "google",
+                      "microsoft",
+                      "apple",
+                      "facebook",
+                      "github",
+                      "gitlab",
+                      "oidc"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "issuer": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 512,
+                    "x-ui": {
+                      "help": "auth.method.help.issuer"
+                    }
+                  },
+                  "tenant": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 128,
+                    "x-ui": {
+                      "help": "auth.method.help.tenant"
+                    }
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "secret": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "placeholder": "auth.method.placeholder.secret",
+                      "help": "auth.method.help.secret"
+                    },
+                    "maxLength": 1024
+                  },
+                  "teamId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[A-Z0-9]{10}$"
+                  },
+                  "keyId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[A-Z0-9]{10}$"
+                  },
+                  "privateKey": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "textarea",
+                      "help": "auth.method.help.secret"
+                    },
+                    "maxLength": 4096
+                  },
+                  "audience": {
+                    "$ref": "#/components/schemas/MethodAudience",
+                    "default": "linked",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "group": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "x-ui": {
+                      "help": "auth.method.help.group"
+                    }
+                  },
+                  "createLogin": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "auth.method.createLogin.caption",
+                      "help": "auth.method.help.createLogin"
+                    }
+                  },
+                  "account": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "options": "keel.account.options"
+                    }
+                  },
+                  "level": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/MethodLevel"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-ui": {
+                      "help": "auth.method.help.level"
+                    }
+                  },
+                  "factor": {
+                    "$ref": "#/components/schemas/MethodFactor",
+                    "default": "ask",
+                    "x-ui": {
+                      "control": "select",
+                      "help": "auth.method.help.factor"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "clientId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "MethodSaved",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.method.delete": {
+      "post": {
+        "operationId": "auth.method.delete",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "MethodPicks",
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "MethodsDeleted",
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.method.disable": {
+      "post": {
+        "operationId": "auth.method.disable",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "MethodSwitched",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "stranded": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "enabled",
+                        "stranded"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.method.enable": {
+      "post": {
+        "operationId": "auth.method.enable",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "MethodSwitched",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "stranded": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "enabled",
+                        "stranded"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/auth.method.get": {
       "post": {
         "operationId": "auth.method.get",
@@ -2036,6 +3203,776 @@
         "security": []
       }
     },
+    "/api/v1/call/auth.method.update": {
+      "post": {
+        "operationId": "auth.method.update",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "MethodUpdate",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "google",
+                      "microsoft",
+                      "apple",
+                      "facebook",
+                      "github",
+                      "gitlab",
+                      "oidc"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "issuer": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 512,
+                    "x-ui": {
+                      "help": "auth.method.help.issuer"
+                    }
+                  },
+                  "tenant": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 128,
+                    "x-ui": {
+                      "help": "auth.method.help.tenant"
+                    }
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "secret": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "help": "auth.method.help.kept"
+                    },
+                    "maxLength": 1024
+                  },
+                  "teamId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[A-Z0-9]{10}$"
+                  },
+                  "keyId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[A-Z0-9]{10}$"
+                  },
+                  "privateKey": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "textarea",
+                      "help": "auth.method.help.kept"
+                    },
+                    "maxLength": 4096
+                  },
+                  "audience": {
+                    "$ref": "#/components/schemas/MethodAudience",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "group": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "x-ui": {
+                      "help": "auth.method.help.group"
+                    }
+                  },
+                  "createLogin": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "auth.method.createLogin.caption",
+                      "help": "auth.method.help.createLogin"
+                    }
+                  },
+                  "account": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "options": "keel.account.options"
+                    }
+                  },
+                  "level": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/MethodLevel"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-ui": {
+                      "help": "auth.method.help.level"
+                    }
+                  },
+                  "factor": {
+                    "$ref": "#/components/schemas/MethodFactor",
+                    "x-ui": {
+                      "control": "select",
+                      "help": "auth.method.help.factor"
+                    }
+                  },
+                  "links": {
+                    "$ref": "#/components/schemas/MethodLinks",
+                    "default": "drop",
+                    "x-ui": {
+                      "control": "select",
+                      "help": "auth.method.help.links"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "clientId",
+                  "id",
+                  "factor"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "MethodSaved",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.passkey.add": {
+      "post": {
+        "operationId": "auth.passkey.add",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "auth.password.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "PasskeyAdd",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1364,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "clientData": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 5462,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "authenticatorData": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2731,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  }
+                },
+                "required": [
+                  "name",
+                  "id",
+                  "clientData",
+                  "authenticatorData"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "PasskeyAdded",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.passkey.begin": {
+      "post": {
+        "operationId": "auth.passkey.begin",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "auth.password.manage"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "PasskeyBegin",
+                "type": "object",
+                "properties": {
+                  "current": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password"
+                    }
+                  },
+                  "code": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "PasskeyBegun",
+                      "type": "object",
+                      "properties": {
+                        "challenge": {
+                          "type": "string",
+                          "x-keel": {
+                            "once": true
+                          }
+                        },
+                        "rpId": {
+                          "type": "string"
+                        },
+                        "rpName": {
+                          "type": "string"
+                        },
+                        "user": {
+                          "$ref": "#/components/schemas/PasskeyUser"
+                        },
+                        "algorithms": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "format": "int32"
+                          }
+                        },
+                        "exclude": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "timeout": {
+                          "type": "integer",
+                          "format": "int64"
+                        }
+                      },
+                      "required": [
+                        "challenge",
+                        "rpId",
+                        "rpName",
+                        "user",
+                        "algorithms",
+                        "exclude",
+                        "timeout"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.passkey.challenge": {
+      "post": {
+        "operationId": "auth.passkey.challenge",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "guest"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "PasskeyChallenge",
+                      "type": "object",
+                      "properties": {
+                        "challenge": {
+                          "type": "string",
+                          "x-keel": {
+                            "once": true
+                          }
+                        },
+                        "rpId": {
+                          "type": "string"
+                        },
+                        "timeout": {
+                          "type": "integer",
+                          "format": "int64"
+                        }
+                      },
+                      "required": [
+                        "challenge",
+                        "rpId",
+                        "timeout"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/v1/call/auth.passkey.delete": {
+      "post": {
+        "operationId": "auth.passkey.delete",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "auth.password.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "PasskeyPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "PasskeyDeleted",
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/auth.passkey.verify": {
+      "post": {
+        "operationId": "auth.passkey.verify",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "guest"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "PasskeyAnswer",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1364,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "clientData": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 5462,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "authenticatorData": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2731,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "signature": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1366,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "userHandle": {
+                    "type": "string",
+                    "maxLength": 86,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "clientData",
+                  "authenticatorData",
+                  "signature",
+                  "userHandle"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "LoggedIn",
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "$ref": "#/components/schemas/LoginState"
+                        },
+                        "principal": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/MetaPrincipal"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "challenge": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "once": true
+                          }
+                        }
+                      },
+                      "required": [
+                        "state"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": []
+      }
+    },
     "/api/v1/call/auth.password.invite": {
       "post": {
         "operationId": "auth.password.invite",
@@ -2368,6 +4305,224 @@
             "$ref": "#/components/responses/Error"
           }
         }
+      }
+    },
+    "/api/v1/call/auth.provider.finish": {
+      "post": {
+        "operationId": "auth.provider.finish",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "guest"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ProviderFinish",
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 26
+                  },
+                  "state": {
+                    "$ref": "#/components/schemas/Secret",
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "binder": {
+                    "$ref": "#/components/schemas/Secret",
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "code": {
+                    "$ref": "#/components/schemas/Secret",
+                    "maxLength": 4096,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "iss": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "method",
+                  "state",
+                  "binder",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "LoggedIn",
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "$ref": "#/components/schemas/LoginState"
+                        },
+                        "principal": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/MetaPrincipal"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "challenge": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "once": true
+                          }
+                        }
+                      },
+                      "required": [
+                        "state"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/v1/call/auth.provider.start": {
+      "post": {
+        "operationId": "auth.provider.start",
+        "tags": [
+          "auth"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "guest"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ProviderStart",
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 26
+                  }
+                },
+                "required": [
+                  "method"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ProviderStarted",
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "binder": {
+                          "type": "string",
+                          "x-keel": {
+                            "once": true
+                          }
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "url",
+                        "state",
+                        "binder",
+                        "expiresAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": []
       }
     },
     "/api/v1/call/auth.session.active": {
@@ -35703,6 +37858,14 @@
           "label"
         ]
       },
+      "ClientVerdict": {
+        "type": "string",
+        "enum": [
+          "accepted",
+          "refused",
+          "unknown"
+        ]
+      },
       "Cpu": {
         "type": "object",
         "properties": {
@@ -36196,6 +38359,13 @@
         "required": [
           "database",
           "state"
+        ]
+      },
+      "GroupsVerdict": {
+        "type": "string",
+        "enum": [
+          "declared",
+          "undeclared"
         ]
       },
       "HostingBackup": {
@@ -37801,6 +39971,35 @@
           "account"
         ]
       },
+      "MethodAudience": {
+        "type": "string",
+        "enum": [
+          "linked",
+          "group"
+        ]
+      },
+      "MethodFactor": {
+        "type": "string",
+        "enum": [
+          "ask",
+          "trust"
+        ]
+      },
+      "MethodLevel": {
+        "type": "string",
+        "enum": [
+          "user",
+          "reseller",
+          "admin"
+        ]
+      },
+      "MethodLinks": {
+        "type": "string",
+        "enum": [
+          "drop",
+          "keep"
+        ]
+      },
       "MethodRow": {
         "type": "object",
         "properties": {
@@ -37895,6 +40094,140 @@
           "failed",
           "skipped",
           "interrupted"
+        ]
+      },
+      "OwnIdentity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "createdAt"
+        ]
+      },
+      "OwnMethod": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "trusted": {
+            "type": "boolean"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "enabled",
+          "trusted"
+        ]
+      },
+      "OwnPasskey": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "usable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "createdAt",
+          "usable"
+        ]
+      },
+      "OwnPasskeys": {
+        "type": "object",
+        "properties": {
+          "offered": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnPasskey"
+            }
+          }
+        },
+        "required": [
+          "offered",
+          "items"
+        ]
+      },
+      "OwnPassword": {
+        "type": "object",
+        "properties": {
+          "set": {
+            "type": "boolean"
+          },
+          "changedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "set"
+        ]
+      },
+      "PasskeyUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ]
       },
       "Peer": {
