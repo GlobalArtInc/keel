@@ -182,7 +182,9 @@ async fn the_panel_declares_seven_components_and_each_says_what_it_runs_on_and_h
             ComponentFacts::new()
                 .package("MariaDB", found("11.8.3"))
                 .holds("hosting.database.component.servers", 1)
-                .holds("hosting.database.component.databases", 0),
+                .holds("hosting.database.component.databases", 0)
+                .affects("hosting.database.component.here", 0)
+                .affects("hosting.database.component.copies", 0),
         ),
         (
             "dns",
@@ -195,7 +197,8 @@ async fn the_panel_declares_seven_components_and_each_says_what_it_runs_on_and_h
             ComponentFacts::new()
                 .package("Postfix", found("3.10.5"))
                 .package("Dovecot", found("2.4.1"))
-                .holds("hosting.mail.component.mailboxes", 0),
+                .holds("hosting.mail.component.mailboxes", 0)
+                .affects("hosting.mail.component.queue", 1),
         ),
         (
             "hosting.backup",
@@ -298,7 +301,9 @@ async fn what_a_component_holds_is_still_said_when_the_server_cannot_name_its_pa
     site.silence("dpkg-query", true);
     let database = ComponentFacts::new()
         .holds("hosting.database.component.servers", 1)
-        .holds("hosting.database.component.databases", 0);
+        .holds("hosting.database.component.databases", 0)
+        .affects("hosting.database.component.here", 0)
+        .affects("hosting.database.component.copies", 0);
     assert_eq!(gathered(&harness, "hosting.database").await, database);
     let listed = harness
         .call(
@@ -352,13 +357,17 @@ async fn a_remote_database_server_counts_as_holding_when_the_local_one_is_not_in
     let nothing = ComponentFacts::new()
         .package("MariaDB", None)
         .holds("hosting.database.component.servers", 0)
-        .holds("hosting.database.component.databases", 0);
+        .holds("hosting.database.component.databases", 0)
+        .affects("hosting.database.component.here", 0)
+        .affects("hosting.database.component.copies", 0);
     assert_eq!(gathered(&harness, "hosting.database").await, nothing);
     rows(&harness, REMOTE).await;
     let remote = ComponentFacts::new()
         .package("MariaDB", None)
         .holds("hosting.database.component.servers", 1)
-        .holds("hosting.database.component.databases", 0);
+        .holds("hosting.database.component.databases", 0)
+        .affects("hosting.database.component.here", 0)
+        .affects("hosting.database.component.copies", 0);
     assert_eq!(gathered(&harness, "hosting.database").await, remote);
     harness.finish().await;
 }

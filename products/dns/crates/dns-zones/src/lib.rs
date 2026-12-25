@@ -36,6 +36,7 @@ use keel::prelude::*;
 use keel::sdk::limit::Unit;
 use keel::sdk::system::{AccountSource, Caller, ContextExt, PeerLinks, SecretCipher, Texts};
 use keel_host::api::HostExecutor;
+use keel_system::cron::api::Scheduler;
 
 use api::{Following, ZoneHeads, ZoneRecords, Zones};
 use bind::{BindProvider, Seams};
@@ -97,6 +98,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn SecretCipher>()
         .require::<dyn Texts>()
         .require::<dyn SettingsSource>()
+        .require::<Scheduler>()
         .provide::<dyn DnsProvider>(bind)
         .provide::<dyn Zones>(Arc::new(changes))
         .provide::<dyn ZoneHeads>(Arc::new(listing::Heads))
@@ -216,6 +218,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 links: ctx.require::<dyn PeerLinks>().ok(),
                 clock: ctx.require::<dyn Clock>()?,
                 settings: ctx.require::<dyn SettingsSource>()?,
+                components: ctx.require::<dyn Components>()?,
             });
             Ok(())
         })

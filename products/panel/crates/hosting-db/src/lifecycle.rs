@@ -137,6 +137,7 @@ async fn caught_up(
 async fn remove(call: Call<Id>) -> Result<()> {
     let account = call.params().to_string();
     let tx = call.tx()?;
+    limit::refuse_stranding(&call, &account).await?;
     databases::hold_rows(tx, database::Column::AccountId.eq(account.as_str())).await?;
     let users = logins::drop_rows(tx, login::Column::AccountId.eq(account.as_str()), None).await?;
     let gone =

@@ -1,15 +1,85 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
-use keel_host::api::{HostExecutor, Origin, package_fact};
+use keel::sdk::{ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget};
+use keel_host::api::{HostExecutor, Origin, ServiceUnit, component_services, package_fact};
 
+use crate::host::{Effects, Errand};
 use crate::{PRODUCT, database, login, server};
 
+pub(crate) const ID: &str = "hosting.database";
+pub(crate) const TITLE: &str = "hosting.database.component.title";
+pub(crate) const MARIADB: &str = "mariadb";
+
 pub(crate) fn definition() -> ComponentDef {
-    ComponentDef::new("hosting.database", "hosting.database.component.title")
+    let services = component_services(
+        PRODUCT,
+        [
+            ServiceUnit::new(MARIADB),
+            ServiceUnit::new("postgresql@*-clients").label("PostgreSQL *"),
+        ],
+    );
+    ComponentDef::new(ID, TITLE)
         .icon("database")
         .order(40)
         .covers(["hosting_database"])
         .facts(facts)
+        .switch("hosting.database.component.keeps", LocalServers(services))
+}
+
+struct LocalServers<S>(S);
+
+#[async_trait]
+impl<S: ComponentServices> ComponentServices for LocalServers<S> {
+    fn names(&self) -> Vec<String> {
+        self.0.names()
+    }
+
+    fn label(&self, name: &str) -> String {
+        self.0.label(name)
+    }
+
+    fn covers(&self, name: &str) -> bool {
+        self.0.covers(name)
+    }
+
+    async fn look(&self, call: Call<()>) -> Result<Vec<ServiceNow>> {
+        self.0.look(call).await
+    }
+
+    async fn bring(&self, call: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
+        let errand = Errand::installation(call.db().clone(), call.request_id());
+        let effects = Effects::of(&call);
+        let outcomes = self.0.bring(call, target).await?;
+        let answers = target == ServiceTarget::Running
+            && outcomes
+                .iter()
+                .any(|outcome| outcome.now.name == MARIADB && outcome.now.running);
+        if answers {
+            match effects {
+                Ok(effects) => catch_up(&effects, &errand).await,
+                Err(error) => tracing::error!(
+                    error = %error,
+                    "what waited for the database server was not done; the hourly job does it"
+                ),
+            }
+        }
+        Ok(outcomes)
+    }
+}
+
+async fn catch_up(effects: &Effects, errand: &Errand) {
+    if let Err(error) = effects.send_again(errand, server::LOCAL).await {
+        tracing::error!(
+            error = %error,
+            "the locks and unlocks that waited for the database server were not sent; the hourly job sends them"
+        );
+    }
+    if let Err(error) = effects.check_undumped(errand).await {
+        tracing::error!(
+            error = %error,
+            "the databases that a restored backup has no dump of were not looked up; the hourly job looks them up"
+        );
+    }
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {
@@ -22,9 +92,15 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     }
     let servers = servers.count(call.db()).await?;
     let databases = database::Entity::find().count(call.db()).await?;
+    let here = database::Entity::find()
+        .filter(database::Column::ServerId.eq(server::LOCAL))
+        .count(call.db())
+        .await?;
     let mut facts = package_fact(ComponentFacts::new(), "MariaDB", mariadb)
         .holds("hosting.database.component.servers", servers)
-        .holds("hosting.database.component.databases", databases);
+        .holds("hosting.database.component.databases", databases)
+        .affects("hosting.database.component.here", here)
+        .affects("hosting.database.component.copies", here);
     if databases == 0 {
         let logins = login::Entity::find().count(call.db()).await?;
         if logins > 0 {
