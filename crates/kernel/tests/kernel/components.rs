@@ -252,8 +252,8 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
             .handler(|call: Call<Turn>| async move {
                 let switches = call.require::<Switches>()?;
                 let params = call.params();
-                let changed = if params.off {
-                    switches.turn_off(&call, &params.ids).await
+                let turned = if params.off {
+                    switches.turn_off(&call, &params.ids, false).await
                 } else {
                     switches.turn_on(&call, &params.ids).await
                 }
@@ -263,7 +263,9 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
                 if params.fail {
                     return Err(KeelError::conflict("yard.failed"));
                 }
-                Ok(Turned { changed })
+                Ok(Turned {
+                    changed: turned.changed,
+                })
             }),
     )
     .view("yard.site.map", ViewSpec::new(Level::Reseller))
@@ -410,6 +412,7 @@ async fn a_commit_replaces_the_state_before_the_reply_and_the_next_start_reads_i
         "{stored}"
     );
     assert!(record["at"].is_string(), "{stored}");
+    assert_eq!(record["mode"], "hidden", "{stored}");
     assert_eq!(stored.as_object().map(|stored| stored.len()), Some(1));
 
     let failing = json!({ "ids": ids, "off": false, "fail": true });
@@ -448,10 +451,10 @@ async fn a_commit_replaces_the_state_before_the_reply_and_the_next_start_reads_i
         .states(harness.db())
         .await
         .expect("the states");
-    assert_eq!(states["yard.mail"], ComponentState::Off);
+    assert_eq!(states["yard.mail"], ComponentState::Hidden);
     assert_eq!(
         states["yard.ftp"],
-        ComponentState::OffWith("yard.site".to_owned())
+        ComponentState::HiddenWith("yard.site".to_owned())
     );
     assert_eq!(turn(&harness, site(false)).await, Ok(ids));
     assert_eq!(off(&harness), ["yard.mail"]);

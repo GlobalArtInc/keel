@@ -3,15 +3,17 @@ use std::sync::OnceLock;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use keel::sdk::tokio::sync::Mutex;
 use keel_host::api::{Attributes, Dest, HostExecutor, Origin};
 use keel_hosting_web::api::{Invoke, SiteCertificates, SiteTls, Sites, TlsPair};
+use keel_system::cron::api::Scheduler;
 
 use crate::PRODUCT;
-use crate::certificate::{self, STATE_ACTIVE, STATE_ERROR};
+use crate::certificate::{self, KIND_ACME, STATE_ACTIVE, STATE_ERROR};
 use crate::config::CertificateConfig;
 use crate::functions::REQUEST;
+use crate::hooks::RENEW_JOB;
 use crate::pem::Material;
 
 const CERTS: &str = "certs";
@@ -27,6 +29,7 @@ const ID: &str = "hosting.certificate.error.id";
 pub(crate) struct Store {
     config: OnceLock<Arc<CertificateConfig>>,
     clock: OnceLock<Arc<dyn Clock>>,
+    scheduler: OnceLock<Arc<Scheduler>>,
     turn: Mutex<()>,
 }
 
@@ -35,6 +38,7 @@ impl Store {
         Self {
             config: OnceLock::new(),
             clock: OnceLock::new(),
+            scheduler: OnceLock::new(),
             turn: Mutex::new(()),
         }
     }
@@ -42,6 +46,7 @@ impl Store {
     pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
         let _ = self.config.set(ctx.config::<CertificateConfig>()?);
         let _ = self.clock.set(ctx.require::<dyn Clock>()?);
+        let _ = self.scheduler.set(ctx.require::<Scheduler>()?);
         Ok(())
     }
 
@@ -80,6 +85,23 @@ impl SiteCertificates for Store {
 
     async fn request(&self, invoke: &Invoke<'_>, site: &Id) -> Result<()> {
         invoke(REQUEST, json!({ "site": site })).await.map(drop)
+    }
+
+    async fn renewed(&self, db: &Db) -> Result<u64> {
+        Ok(certificate::Entity::find()
+            .filter(certificate::Column::Kind.eq(KIND_ACME))
+            .filter(certificate::Column::Installed.is_not_null())
+            .count(db)
+            .await?)
+    }
+
+    async fn resume(&self) -> Result<()> {
+        self.scheduler
+            .get()
+            .ok_or_else(|| KeelError::internal(DETACHED))?
+            .run_now(RENEW_JOB)
+            .await
+            .map(drop)
     }
 }
 

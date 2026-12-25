@@ -219,6 +219,9 @@ async fn reapply(bind: &BindProvider, run: &JobRun) -> Result<()> {
 }
 
 async fn adopt(bind: &BindProvider, run: &JobRun, db: &Db, now: DateTime<Utc>) -> Result<()> {
+    if bind.paused()? {
+        return Ok(());
+    }
     let Some(links) = bind.links()? else {
         return Ok(());
     };

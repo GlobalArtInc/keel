@@ -7,6 +7,7 @@ use keel::sdk::sea_orm::{
     QueryOrder, Set,
 };
 use keel::sdk::serde_json;
+use keel::sdk::system::Texts;
 use keel::types::ErrorCode;
 use keel_host::api::{Dest, Host, HostExecutor, Origin};
 use keel_hosting_db::api::Databases;
@@ -25,8 +26,11 @@ const MARIADB: &str = "mariadb.exec";
 const DUMPS_ROOT: &str = "dumps";
 const ARCHIVES_ROOT: &str = "backups";
 const SITE: &str = "hosting.backup.error.site";
-const SITE_ROW: &str = "hosting.backup.error.site_row";
+pub(crate) const SITE_ROW: &str = "hosting.backup.error.site_row";
 const SITE_GONE: &str = "hosting.backup.error.site_gone";
+const DATABASES: &str = "hosting.database";
+const DATABASES_TITLE: &str = "hosting.database.component.title";
+const DATABASES_OFF: &str = "hosting.backup.error.databases_off";
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -60,6 +64,7 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
     let db = call.db();
     let lookup = call.require::<dyn Databases>()?;
     let databases = lookup.of_user(db, &target.account, &target.user).await?;
+    refuse_paused(call, &databases)?;
     let elsewhere = lookup.elsewhere(db, &target.account, &target.user).await?;
     let mailboxes = call
         .require::<dyn Mailboxes>()?
@@ -175,6 +180,7 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
         .into_iter()
         .filter(|name| row.databases.0.contains(name))
         .collect();
+    refuse_paused(call, &databases)?;
     let mailboxes: Vec<Mailbox> = call
         .require::<dyn Mailboxes>()?
         .of_domain(db, &target.account, &view.domain)
@@ -213,6 +219,51 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
         databases: contents.databases,
         mailboxes: contents.mailboxes,
     })
+}
+
+pub(crate) fn databases_paused<P>(call: &Call<P>) -> Result<bool> {
+    Ok(call.require::<dyn Components>()?.paused(DATABASES))
+}
+
+fn refuse_paused<P>(call: &Call<P>, databases: &[String]) -> Result<()> {
+    if databases.is_empty() || !databases_paused(call)? {
+        return Ok(());
+    }
+    let name = call
+        .require::<dyn Texts>()?
+        .text(&call.principal().lang, DATABASES_TITLE, &json!({}))
+        .ok_or_else(|| KeelError::internal("keel.error.internal").param("key", DATABASES_TITLE))?;
+    Err(KeelError::conflict(DATABASES_OFF)
+        .param("name", name)
+        .param("databases", databases.join(", ")))
+}
+
+pub(crate) async fn refuse_early(call: Call<Value>) -> Result<Before> {
+    if databases_paused(&call)? {
+        let site: Id = serde_json::from_value(call.params()["site"].clone())?;
+        refuse_paused(&call, &databases_of(&call, &site).await?)?;
+    }
+    Ok(Before::Proceed)
+}
+
+pub(crate) async fn databases_of<P>(call: &Call<P>, site: &Id) -> Result<Vec<String>> {
+    let view = site_of(call, site).await?;
+    let (_, account, user) = owner_of(&view)?;
+    call.require::<dyn Databases>()?
+        .of_user(call.db(), &account, &user)
+        .await
+}
+
+fn owner_of(view: &SiteView) -> Result<(Id, Id, Id)> {
+    let read = |id: &str| -> Result<Id> {
+        id.parse()
+            .map_err(|_| KeelError::internal(SITE_ROW).param("site", view.id.as_str()))
+    };
+    Ok((
+        read(&view.id)?,
+        read(&view.account_id)?,
+        read(&view.user_id)?,
+    ))
 }
 
 pub(crate) async fn site_of<P>(call: &Call<P>, site: &Id) -> Result<SiteView> {
@@ -310,10 +361,7 @@ async fn unpack<P>(call: &Call<P>, host: &Host<'_>, request: &SiteArchive) -> Re
 }
 
 async fn target<P>(call: &Call<P>, view: &SiteView) -> Result<Target> {
-    let unreadable = || KeelError::internal(SITE_ROW).param("site", view.id.as_str());
-    let site: Id = view.id.parse().map_err(|_| unreadable())?;
-    let account: Id = view.account_id.parse().map_err(|_| unreadable())?;
-    let user: Id = view.user_id.parse().map_err(|_| unreadable())?;
+    let (site, account, user) = owner_of(view)?;
     let root = call
         .require::<dyn Sites>()?
         .document_root(call.db(), &site)
@@ -322,7 +370,7 @@ async fn target<P>(call: &Call<P>, view: &SiteView) -> Result<Target> {
     let home = Path::new(&root.home)
         .file_name()
         .and_then(OsStr::to_str)
-        .ok_or_else(unreadable)?
+        .ok_or_else(|| KeelError::internal(SITE_ROW).param("site", view.id.as_str()))?
         .to_owned();
     Ok(Target {
         account,

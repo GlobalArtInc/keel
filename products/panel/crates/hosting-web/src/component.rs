@@ -1,10 +1,24 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
-use keel_host::api::{HostExecutor, Origin, package_fact};
+use keel::sdk::{ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget};
+use keel_host::api::{HostExecutor, Origin, ServiceUnit, component_services, package_fact};
 
+use crate::api::SiteCertificates;
+use crate::host::NGINX;
 use crate::{PRODUCT, site};
 
+const PHP: &str = "PHP";
+
+struct WebServer<S>(S);
+
 pub(crate) fn definition() -> ComponentDef {
+    let services = component_services(
+        PRODUCT,
+        [
+            ServiceUnit::new(NGINX),
+            ServiceUnit::new("php*-fpm").label("PHP *"),
+        ],
+    );
     ComponentDef::new("hosting.site", "hosting.site.component.title")
         .icon("globe")
         .order(10)
@@ -17,15 +31,61 @@ pub(crate) fn definition() -> ComponentDef {
             "dns_local",
         ])
         .facts(facts)
+        .switch("hosting.site.component.keeps", WebServer(services))
+        .may_carry_panel()
+}
+
+#[async_trait]
+impl<S: ComponentServices> ComponentServices for WebServer<S> {
+    fn names(&self) -> Vec<String> {
+        self.0.names()
+    }
+
+    fn label(&self, name: &str) -> String {
+        self.0.label(name)
+    }
+
+    fn covers(&self, name: &str) -> bool {
+        self.0.covers(name)
+    }
+
+    async fn look(&self, call: Call<()>) -> Result<Vec<ServiceNow>> {
+        self.0.look(call).await
+    }
+
+    async fn bring(&self, call: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
+        let certificates = call.require::<dyn SiteCertificates>().ok();
+        let outcomes = self.0.bring(call, target).await?;
+        let serving = target == ServiceTarget::Running
+            && outcomes
+                .iter()
+                .any(|outcome| outcome.now.name == NGINX && outcome.now.running);
+        if serving
+            && let Some(certificates) = certificates
+            && let Err(error) = certificates.resume().await
+        {
+            tracing::warn!(
+                error = error.key(),
+                "the certificates that came due while the web server was off wait for the nightly renewal"
+            );
+        }
+        Ok(outcomes)
+    }
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     let host = call.require::<dyn HostExecutor>()?;
     let host = host.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
     let packages = host.pkg();
-    let nginx = packages.get("nginx").await;
+    let nginx = packages.get(NGINX).await;
     let php = packages.get("php-fpm").await;
     let sites = site::Entity::find().count(call.db()).await?;
-    let facts = package_fact(ComponentFacts::new(), "nginx", nginx);
-    Ok(package_fact(facts, "PHP", php).holds("hosting.site.component.sites", sites))
+    let renewed = match call.require::<dyn SiteCertificates>() {
+        Ok(certificates) => certificates.renewed(call.db()).await?,
+        Err(_) => 0,
+    };
+    let facts = package_fact(ComponentFacts::new(), NGINX, nginx);
+    Ok(package_fact(facts, PHP, php)
+        .holds("hosting.site.component.sites", sites)
+        .affects("hosting.site.component.certificates", renewed))
 }
