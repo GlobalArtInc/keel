@@ -265,6 +265,7 @@ print(" ".join(siblings))
 }
 shared_modules="keel-import"
 shared_bundles="keel-bin keel-dns keel-panel"
+keel_free="keel-containers-compose keel-containers-engine keel-containers-rules"
 for product in $products; do
   if grep -qx "$product" <<<"${shared_modules// /$'\n'}"; then
     direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
@@ -284,6 +285,15 @@ for product in $products; do
         fail=1
       fi
     done
+    echo "$product graph checked"
+    continue
+  fi
+  if grep -qx "$product" <<<"${keel_free// /$'\n'}"; then
+    reached=$(cargo tree -p "$product" --all-features --target all -e normal,build,dev --prefix none | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
+    if [ -n "$reached" ]; then
+      echo "$product is a library that knows nothing about Keel; it reaches $reached" >&2
+      fail=1
+    fi
     echo "$product graph checked"
     continue
   fi

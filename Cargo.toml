@@ -12,6 +12,10 @@ repository = "https://github.com/GlobalArtInc/keel"
 [workspace.dependencies]
 keel = { path = "crates/keel" }
 keel-client = { path = "crates/client" }
+keel-containers = { path = "products/containers" }
+keel-containers-compose = { path = "products/containers/crates/containers-compose" }
+keel-containers-engine = { path = "products/containers/crates/containers-engine" }
+keel-containers-rules = { path = "products/containers/crates/containers-rules" }
 keel-dbclient = { path = "crates/dbclient" }
 keel-demo = { path = "products/demo" }
 keel-dns = { path = "products/dns" }
@@ -118,6 +122,18 @@ debug = "line-tables-only"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+[profile.release.package.keel-containers]
+opt-level = "s"
+
+[profile.release.package.keel-containers-compose]
+opt-level = "s"
+
+[profile.release.package.keel-containers-engine]
+opt-level = "s"
+
+[profile.release.package.keel-containers-rules]
+opt-level = "s"
 
 [profile.release.package.keel-dbclient]
 opt-level = "s"

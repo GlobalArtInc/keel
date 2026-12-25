@@ -2327,6 +2327,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "keel-containers"
+version = "0.8.0-rc.2"
+dependencies = [
+ "keel",
+]
+
+[[package]]
+name = "keel-containers-compose"
+version = "0.8.0-rc.2"
+
+[[package]]
+name = "keel-containers-engine"
+version = "0.8.0-rc.2"
+
+[[package]]
+name = "keel-containers-rules"
+version = "0.8.0-rc.2"
+
+[[package]]
 name = "keel-dbclient"
 version = "0.8.0-rc.2"
 dependencies = [

@@ -1,0 +1,12 @@
+[package]
+name = "keel-containers-compose"
+description = "A strict reader of Compose files: what it understands becomes a plan, what it does not is refused by line"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]

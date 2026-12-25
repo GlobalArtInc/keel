@@ -1,0 +1,12 @@
+[package]
+name = "keel-containers-rules"
+description = "The rules a container engine is driven by: who may do what with which container"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
