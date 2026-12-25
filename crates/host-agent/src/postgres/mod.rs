@@ -29,6 +29,7 @@ pub(crate) const SERVICE: &str = "postgresql@17-clients";
 pub(crate) const OWNER: &str = "keel-panel-pg";
 pub(crate) const TMPFILES: &str = "keel-panel-pg.conf";
 const MAIN: &str = "main";
+const PSQL: &str = "psql";
 const HOST: &str = "127.0.0.1";
 const DEFAULT_PORT: u16 = 5432;
 const FIRST_PORT: u16 = 5433;
@@ -165,8 +166,8 @@ impl<'p> Cluster<'p> {
         self.system("var/lib/postgresql").join(VERSION).join(NAME)
     }
 
-    pub(crate) fn run_dir(&self) -> PathBuf {
-        self.system("run").join(OWNER)
+    pub(crate) fn run_dir(&self) -> &Path {
+        &self.policy.tools().postgresql_socket
     }
 
     fn pid_file(&self) -> PathBuf {
@@ -417,7 +418,7 @@ impl<'p> Cluster<'p> {
             "-u".to_owned(),
             OWNER.to_owned(),
             "--".to_owned(),
-            tools.psql.display().to_string(),
+            tools.postgresql_bin.join(PSQL).display().to_string(),
             "--no-psqlrc".to_owned(),
             "--no-password".to_owned(),
             "--quiet".to_owned(),

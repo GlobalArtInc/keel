@@ -28,7 +28,6 @@ const DEFAULT_RUNUSER: &str = "runuser";
 const DEFAULT_PG_CREATECLUSTER: &str = "pg_createcluster";
 const DEFAULT_PG_DROPCLUSTER: &str = "pg_dropcluster";
 const DEFAULT_PG_LSCLUSTERS: &str = "pg_lsclusters";
-const DEFAULT_PSQL: &str = "/usr/lib/postgresql/17/bin/psql";
 const DEFAULT_SYSTEMD_TMPFILES: &str = "systemd-tmpfiles";
 const DEFAULT_SYSTEM_ROOT: &str = "/";
 const DEFAULT_SETPRIV: &str = "setpriv";
@@ -173,6 +172,8 @@ pub enum PolicyError {
     SoftwareDir(PathBuf),
     #[error("the system root is not an absolute path: {0}")]
     SystemRoot(PathBuf),
+    #[error("the socket directory of PostgreSQL for clients is not an absolute path: {0}")]
+    PostgresqlSocket(PathBuf),
 }
 
 #[derive(Debug, Deserialize)]
@@ -471,8 +472,6 @@ pub(crate) struct Tools {
     pub(crate) pg_dropcluster: PathBuf,
     #[serde(default = "default_pg_lsclusters")]
     pub(crate) pg_lsclusters: PathBuf,
-    #[serde(default = "default_psql")]
-    pub(crate) psql: PathBuf,
     #[serde(default = "default_systemd_tmpfiles")]
     pub(crate) systemd_tmpfiles: PathBuf,
     #[serde(default = "default_system_root")]
@@ -581,10 +580,6 @@ fn default_pg_lsclusters() -> PathBuf {
     PathBuf::from(DEFAULT_PG_LSCLUSTERS)
 }
 
-fn default_psql() -> PathBuf {
-    PathBuf::from(DEFAULT_PSQL)
-}
-
 fn default_systemd_tmpfiles() -> PathBuf {
     PathBuf::from(DEFAULT_SYSTEMD_TMPFILES)
 }
@@ -632,7 +627,6 @@ impl Default for Tools {
             pg_createcluster: default_pg_createcluster(),
             pg_dropcluster: default_pg_dropcluster(),
             pg_lsclusters: default_pg_lsclusters(),
-            psql: default_psql(),
             systemd_tmpfiles: default_systemd_tmpfiles(),
             system_root: default_system_root(),
             setpriv: default_setpriv(),
@@ -878,7 +872,6 @@ impl Policy {
             ("pg_createcluster", &policy.tools.pg_createcluster),
             ("pg_dropcluster", &policy.tools.pg_dropcluster),
             ("pg_lsclusters", &policy.tools.pg_lsclusters),
-            ("psql", &policy.tools.psql),
             ("systemd_tmpfiles", &policy.tools.systemd_tmpfiles),
             ("system_root", &policy.tools.system_root),
             ("setpriv", &policy.tools.setpriv),
@@ -894,6 +887,11 @@ impl Policy {
         }
         if !policy.tools.system_root.is_absolute() {
             return Err(PolicyError::SystemRoot(policy.tools.system_root.clone()));
+        }
+        if !policy.tools.postgresql_socket.is_absolute() {
+            return Err(PolicyError::PostgresqlSocket(
+                policy.tools.postgresql_socket.clone(),
+            ));
         }
         Ok(policy)
     }
@@ -1362,6 +1360,10 @@ policy:
         assert!(matches!(
             Policy::parse("policy:\n  tools: { system_root: srv }\n").unwrap_err(),
             PolicyError::SystemRoot(_)
+        ));
+        assert!(matches!(
+            Policy::parse("policy:\n  tools: { postgresql_socket: db.example.org }\n").unwrap_err(),
+            PolicyError::PostgresqlSocket(_)
         ));
         assert!(matches!(
             Policy::parse("policy:\n  tools: { sudo: /usr/bin/sudo }\n").unwrap_err(),

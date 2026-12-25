@@ -222,7 +222,7 @@ impl SoftwareHost {
     pub fn tools(&self) -> String {
         let root = self.root.display();
         format!(
-            "apt_get: {root}/apt-get, dpkg: {root}/dpkg, dpkg_query: {root}/dpkg-query, systemctl: {root}/systemctl, systemd_run: {root}/systemd-run, software_dir: {root}/{JOBS}, getent: {root}/getent, groupadd: {root}/groupadd, useradd: {root}/useradd, systemd_tmpfiles: {root}/systemd-tmpfiles, pg_createcluster: {root}/pg_createcluster, pg_dropcluster: {root}/pg_dropcluster, pg_lsclusters: {root}/pg_lsclusters, runuser: {root}/runuser, psql: {root}/psql, system_root: {root}/{SYSTEM}"
+            "apt_get: {root}/apt-get, dpkg: {root}/dpkg, dpkg_query: {root}/dpkg-query, systemctl: {root}/systemctl, systemd_run: {root}/systemd-run, software_dir: {root}/{JOBS}, getent: {root}/getent, groupadd: {root}/groupadd, useradd: {root}/useradd, systemd_tmpfiles: {root}/systemd-tmpfiles, pg_createcluster: {root}/pg_createcluster, pg_dropcluster: {root}/pg_dropcluster, pg_lsclusters: {root}/pg_lsclusters, runuser: {root}/runuser, postgresql_bin: {root}, postgresql_socket: {root}/{SYSTEM}/run/keel-panel-pg, system_root: {root}/{SYSTEM}"
         )
     }
 
