@@ -5,7 +5,7 @@ use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, DbErr, EntityTrait, ModelTrait, QueryFilter, QuerySelect, Set,
     SqlErr,
 };
-use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, SecretCipher};
+use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher};
 use keel_containers_compose::Variable;
 use keel_containers_servers::api::Servers;
 
