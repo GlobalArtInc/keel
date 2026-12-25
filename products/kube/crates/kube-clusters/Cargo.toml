@@ -1,0 +1,16 @@
+[package]
+name = "keel-kube-clusters"
+description = "The kube module of KeelKube: the connected clusters and the workloads they run"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel = { workspace = true }
+keel-kube-client = { workspace = true }
+keel-system = { workspace = true, features = ["cron"] }
+tracing = { workspace = true }

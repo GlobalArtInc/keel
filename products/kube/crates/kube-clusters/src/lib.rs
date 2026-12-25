@@ -1,0 +1,102 @@
+mod access;
+mod address;
+pub mod api;
+mod cluster;
+mod clusters;
+mod component;
+mod connect;
+mod given;
+mod lanes;
+mod poll;
+mod probe;
+mod snapshot;
+mod store;
+mod workload;
+mod workload_actions;
+mod workload_log;
+mod workload_page;
+mod workloads;
+
+use keel::prelude::*;
+use keel::sdk::system::SecretCipher;
+
+use connect::{ClusterAccess, ClusterCheck, ClusterCreate};
+
+static MIGRATIONS: migrator::Migrations =
+    migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_kube");
+
+pub static MODULE: ModuleDef = ModuleDef {
+    id: "kube",
+    version: env!("CARGO_PKG_VERSION"),
+    sdk: VERSION,
+    requires: &["cron"],
+    migrations: Some(&MIGRATIONS),
+    init,
+};
+
+fn init(r: &mut Registrar) -> Result<()> {
+    let poller = Arc::new(poll::Poller::default());
+    let stored = Arc::new(api::Stored::default());
+    let (polling, stopping) = (Arc::clone(&poller), Arc::clone(&poller));
+    let opening = Arc::clone(&stored);
+    let lanes = Arc::new(workload_actions::Lanes::default());
+    r.require::<dyn SecretCipher>()
+        .require::<dyn Components>()
+        .require::<dyn SettingsSource>()
+        .provide::<dyn api::Clusters>(stored)
+        .function(poll::polled())
+        .contribute(poller.job())
+        .attach(move |ctx| async move {
+            opening.attach(&ctx)?;
+            polling.attach(&ctx)
+        })
+        .stop(move || async move {
+            stopping.stop().await;
+            Ok(())
+        })
+        .function(connect::manifest())
+        .function(connect::get())
+        .function(connect::check())
+        .function(connect::create())
+        .function(connect::access())
+        .function(connect::delete())
+        .before(connect::MANIFEST, given::declared_only::<given::Wanted>)
+        .before(connect::CHECK, given::declared_only::<ClusterCheck>)
+        .before(connect::CREATE, given::declared_only::<ClusterCreate>)
+        .before(connect::CREATE, connect::probe_create)
+        .before(connect::ACCESS, given::declared_only::<ClusterAccess>)
+        .before(connect::ACCESS, connect::probe_access)
+        .function(clusters::list())
+        .function(clusters::options())
+        .function(workloads::list())
+        .function(workloads::namespaces())
+        .function(workload_page::get())
+        .function(workload_actions::restart(&lanes))
+        .function(workload_actions::scale(&lanes))
+        .function(workload_actions::delete_pod(&lanes))
+        .function(workload_actions::rollback(&lanes))
+        .function(workload_actions::changed())
+        .permission("kube.cluster.read", &[])
+        .permission("kube.cluster.manage", &[])
+        .permission("kube.workload.read", &[])
+        .permission("kube.workload.operate", &[])
+        .permission("kube.workload.edit", &[])
+        .permission("kube.workload.logs", &[])
+        .permission("kube.secret.read", &[])
+        .section(MenuSection::new("kube/resources", "kube.menu.title", "cloud").order(10))
+        .menu(
+            MenuNode::new("kube/resources/clusters", "kube.cluster.list")
+                .icon("cloud")
+                .order(10),
+        )
+        .menu(
+            MenuNode::new("kube/resources/workloads", "kube.workload.list")
+                .icon("boxes")
+                .order(20),
+        )
+        .contribute(component::definition())
+        .i18n("en", include_str!("../i18n/en.json"))
+        .i18n("ru", include_str!("../i18n/ru.json"));
+    workload_log::register(r);
+    Ok(())
+}

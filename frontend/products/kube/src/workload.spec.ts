@@ -1,0 +1,419 @@
+import { TestBed, fakeAsync, tick, type ComponentFixture } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { KeelClient, KeelEvents, type CallOptions } from '@globalart/keel/client';
+import type { CallError, Descriptor, Envelope, Event as KeelEvent } from '@globalart/keel/meta';
+import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
+import { KeelMockClient } from '@globalart/keel/testing';
+import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { Observable, Subject, throwError } from 'rxjs';
+import {
+  POLL_MS,
+  WORKLOAD_GET,
+  WORKLOAD_LOG,
+  WORKLOAD_POD_DELETE,
+  WORKLOAD_RESTART,
+  WORKLOAD_ROLLBACK,
+  WORKLOAD_SCALE,
+  type WorkloadPage,
+} from './workload/workload';
+import { RECONNECT_MIN_MS } from './workload/follow-log';
+import { KubeWorkloadComponent } from './workload/workload.component';
+import {
+  HEALTHY,
+  MANAGED,
+  PARTIAL,
+  SICK_POD,
+  SILENT,
+  TROUBLED,
+} from './workload/workload.fixtures';
+
+const DONE = { id: 'wl_1', status: 'progress', ready: 2, wanted: 5, seen: true };
+
+function ok(data: unknown): Envelope {
+  return { ok: true, data, meta: { requestId: 'req-kube' } };
+}
+
+function failed(error: CallError): Envelope {
+  return { ok: false, error };
+}
+
+class HeldClient extends KeelMockClient {
+  readonly held: Subject<Envelope>[] = [];
+  holding: string | null = null;
+  dropping: string | null = null;
+
+  override call<T = unknown>(
+    func: string,
+    params: unknown = {},
+    options: CallOptions = {},
+  ): Observable<Envelope<T>> {
+    if (func === this.dropping) {
+      this.calls.push({ func, params, options });
+      return throwError(() => new Error('the connection was lost'));
+    }
+    if (func !== this.holding) {
+      return super.call<T>(func, params, options);
+    }
+    this.calls.push({ func, params, options });
+    const answer = new Subject<Envelope>();
+    this.held.push(answer);
+    return answer as unknown as Observable<Envelope<T>>;
+  }
+
+  respond(index: number, envelope: Envelope): void {
+    this.held[index].next(envelope);
+    this.held[index].complete();
+  }
+}
+
+interface Setup {
+  answers?: Record<string, Envelope | Envelope[]>;
+  descriptors?: Descriptor[];
+}
+
+function setUp(page: WorkloadPage, { answers = {}, descriptors = [] }: Setup = {}) {
+  const client = new HeldClient({
+    answers: { [WORKLOAD_GET]: ok(page), ...answers },
+    descriptors,
+  });
+  const events = new Subject<KeelEvent>();
+  TestBed.configureTestingModule({
+    imports: [KubeWorkloadComponent],
+    providers: [
+      providePhoenixIcons(),
+      provideRouter([]),
+      { provide: KeelClient, useValue: client },
+      { provide: KeelEvents, useValue: { dataInvalidate$: events } },
+      { provide: KeelNavigation, useValue: { leave: jest.fn() } },
+      { provide: KEEL_VIEW_CONTEXT, useValue: { params: { id: page.id } } },
+    ],
+  });
+  const confirm = jest.spyOn(TestBed.inject(PhxConfirmService), 'confirm').mockResolvedValue(true);
+  return { client, events, confirm };
+}
+
+async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
+  for (let round = 0; round < 4; round++) {
+    await new Promise((done) => setTimeout(done, 0));
+    fixture.detectChanges();
+  }
+}
+
+async function open(fixture: ComponentFixture<KubeWorkloadComponent>) {
+  fixture.detectChanges();
+  await settle(fixture);
+  const element: HTMLElement = fixture.nativeElement;
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    element.querySelector<T>(selector);
+  return { fixture, element, find, screen: fixture.componentInstance };
+}
+
+async function render(page: WorkloadPage, setup: Setup = {}) {
+  const prepared = setUp(page, setup);
+  return { ...prepared, ...(await open(TestBed.createComponent(KubeWorkloadComponent))) };
+}
+
+describe('the page of a workload', () => {
+  afterEach(() => {
+    TestBed.inject(PhxToastService).closeAll();
+    TestBed.resetTestingModule();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('draws only the actions the server offers and says why there are none', async () => {
+    const { find } = await render({
+      ...HEALTHY,
+      actions: [],
+      actionsReason: 'kube.workload.error.view_only',
+    });
+
+    expect(find('button.restart')).toBeNull();
+    expect(find('button.go-back')).toBeNull();
+    expect(find('keel-kube-card.scale')).toBeNull();
+    expect(find('.no-actions')?.textContent).toContain('kube.workload.error.view_only');
+    expect(find('.place')?.textContent).toContain('production');
+    expect(find('.ready')?.getAttribute('data-tone')).toBe('success');
+    expect(find('keel-kube-card.wrong')).toBeNull();
+  });
+
+  it('names the trouble and opens the previous log of the crashed container', async () => {
+    const { fixture, find, client, screen } = await render(TROUBLED);
+
+    expect(find('.wrong .sentence strong')?.textContent).toBe(SICK_POD);
+    find('button.open-logs')?.click();
+    await settle(fixture);
+
+    expect(screen.tab()).toBe('logs');
+    expect(client.streams).toEqual([
+      {
+        func: WORKLOAD_LOG,
+        params: { id: 'wl_1', pod: SICK_POD, container: 'checkout', previous: true },
+      },
+    ]);
+
+    screen.selectTab(0);
+    await settle(fixture);
+    expect(client.feed(WORKLOAD_LOG).observed).toBe(false);
+  });
+
+  it('shows who manages it and links only an https address, cut off from the panel', async () => {
+    const { find } = await render(MANAGED);
+
+    const link = find<HTMLAnchorElement>('a.open-git');
+    expect(link?.getAttribute('href')).toBe('https://git.example.com/platform/clusters');
+    expect(link?.rel).toBe('noopener noreferrer');
+    expect(find('.back-note')).not.toBeNull();
+  });
+
+  it.each([
+    'http://git.example.com/platform/clusters',
+    'ssh://git@git.example.com/platform/clusters',
+    'https://token@git.example.com/platform/clusters',
+    'javascript:alert(1)',
+  ])('gives no link to %s and shows no credentials', async (address) => {
+    const { find } = await render({
+      ...MANAGED,
+      manager: { ...MANAGED.manager!, address },
+    });
+
+    expect(find('a.open-git')).toBeNull();
+    expect(find('[data-row="source"]')?.textContent).not.toContain('token@');
+  });
+
+  it('says honestly that the source was not fully read', async () => {
+    const { find } = await render(PARTIAL);
+
+    expect(find('.partial')?.textContent).toContain('kube.workload.source.partial');
+    expect(find('.managed')).toBeNull();
+  });
+
+  it('sets the number of pods only when changed and managed only after a confirmation', async () => {
+    const { fixture, find, client, confirm, screen } = await render(MANAGED, {
+      answers: { [WORKLOAD_SCALE]: ok(DONE) },
+    });
+    const set = () => find<HTMLButtonElement>('button.apply');
+    expect(set()?.disabled).toBe(true);
+
+    screen.replicas.setValue(5);
+    await settle(fixture);
+    expect(set()?.disabled).toBe(false);
+
+    confirm.mockResolvedValueOnce(false);
+    await screen.scale();
+    expect(client.callsOf(WORKLOAD_SCALE)).toHaveLength(0);
+
+    await screen.scale();
+    expect(client.callsOf(WORKLOAD_SCALE).map((call) => [call.params, call.options])).toEqual([
+      [{ id: 'wl_1', replicas: 5, managed: true }, {}],
+    ]);
+  });
+
+  it('asks again when the server finds a manager the page did not know', async () => {
+    const { client, confirm, screen } = await render(HEALTHY, {
+      answers: {
+        [WORKLOAD_SCALE]: [
+          failed({
+            code: 'validation',
+            key: 'kube.workload.error.managed',
+            params: { manager: 'Flux', name: 'apps' },
+          }),
+          ok(DONE),
+        ],
+      },
+    });
+    screen.replicas.setValue(5);
+
+    await screen.scale();
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(client.callsOf(WORKLOAD_SCALE).map((call) => call.params)).toEqual([
+      { id: 'wl_1', replicas: 5, managed: false },
+      { id: 'wl_1', replicas: 5, managed: true },
+    ]);
+  });
+
+  it('confirms a restart, a return to a version and the removal of a pod', async () => {
+    const { client, confirm, screen } = await render(HEALTHY, {
+      answers: {
+        [WORKLOAD_RESTART]: ok(DONE),
+        [WORKLOAD_ROLLBACK]: ok(DONE),
+        [WORKLOAD_POD_DELETE]: ok(DONE),
+      },
+    });
+
+    await screen.restart();
+    await screen.goBack(HEALTHY.versions[1]);
+    await screen.deletePod(HEALTHY.pods[0]);
+
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(client.callsOf(WORKLOAD_ROLLBACK)[0].params).toEqual({
+      id: 'wl_1',
+      number: 7,
+      managed: false,
+    });
+    expect(client.callsOf(WORKLOAD_POD_DELETE)[0].params).toEqual({
+      id: 'wl_1',
+      pod: HEALTHY.pods[0].name,
+      uid: HEALTHY.pods[0].uid,
+    });
+  });
+
+  it('holds the button while an action runs and sends it once', async () => {
+    const { fixture, find, client, screen } = await render(HEALTHY);
+    client.holding = WORKLOAD_RESTART;
+
+    const running = screen.restart();
+    await settle(fixture);
+    await screen.restart();
+
+    expect(find<HTMLButtonElement>('button.restart')?.disabled).toBe(true);
+    expect(client.callsOf(WORKLOAD_RESTART)).toHaveLength(1);
+    client.respond(0, ok(DONE));
+    await running;
+    await settle(fixture);
+    expect(find<HTMLButtonElement>('button.restart')?.disabled).toBe(false);
+  });
+
+  it.each([
+    ['says so', false],
+    ['never arrives', true],
+  ])('tells a lost answer from an error when it %s', async (_, dropped) => {
+    const { fixture, find, client, screen } = await render(HEALTHY, {
+      answers: {
+        [WORKLOAD_RESTART]: failed({ code: 'conflict', key: 'kube.workload.error.lost' }),
+      },
+    });
+    client.dropping = dropped ? WORKLOAD_RESTART : null;
+
+    await screen.restart();
+    await settle(fixture);
+
+    expect(find('.lost')?.textContent).toContain('kube.workload.error.lost');
+    expect(find('.failed')).toBeNull();
+    expect(client.callsOf(WORKLOAD_RESTART)).toHaveLength(1);
+    expect(client.callsOf(WORKLOAD_GET)).toHaveLength(2);
+  });
+
+  it('keeps the last known of a silent cluster and the reason of an unread part', async () => {
+    const silent = await render(SILENT);
+    expect(silent.find('.silent')).not.toBeNull();
+    expect(silent.find('.ready')?.textContent).toContain('kube.workload.view.ready');
+    expect(silent.find('keel-kube-card.pods')).toBeNull();
+    expect(silent.find('keel-kube-card.spec')).not.toBeNull();
+    TestBed.resetTestingModule();
+
+    const partial = await render(PARTIAL);
+    expect(partial.find('.events .unread')).not.toBeNull();
+    expect(partial.find('.spec .unread')).not.toBeNull();
+    expect(partial.element.querySelectorAll('[data-pod]')).toHaveLength(3);
+  });
+
+  it('reads again on a change of data, drops a late answer and keeps the typed number', async () => {
+    const { fixture, client, events, screen } = await render(HEALTHY);
+    client.holding = WORKLOAD_GET;
+    screen.replicas.setValue(9);
+    screen.replicas.markAsDirty();
+
+    screen.load();
+    screen.load();
+    client.respond(1, ok({ ...HEALTHY, ready: 2, replicas: 4 }));
+    client.respond(0, ok({ ...HEALTHY, ready: 1 }));
+    await settle(fixture);
+    expect(screen.page()?.ready).toBe(2);
+    expect(screen.replicas.value).toBe(9);
+
+    events.next({ type: 'kube.workload.changed' } as KeelEvent);
+    await new Promise((done) => setTimeout(done, 300));
+    expect(client.held).toHaveLength(3);
+  });
+
+  it('reads every 10 s while the workload is not ready and the window is seen', fakeAsync(() => {
+    const busy: WorkloadPage = { ...HEALTHY, status: 'progress' };
+    const { client } = setUp(busy, { answers: { [WORKLOAD_GET]: [ok(busy), ok(HEALTHY)] } });
+    const seen = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const fixture = TestBed.createComponent(KubeWorkloadComponent);
+    const reads = () => client.callsOf(WORKLOAD_GET).length;
+
+    tick(POLL_MS);
+    expect(reads()).toBe(1);
+    seen.mockReturnValue('visible');
+    tick(POLL_MS);
+    expect(reads()).toBe(2);
+    tick(POLL_MS);
+    expect(reads()).toBe(2);
+    fixture.destroy();
+  }));
+
+  it('reconnects a broken log with a growing pause, without lines twice', async () => {
+    const { client, screen, fixture } = await render(HEALTHY, {
+      descriptors: [{ name: WORKLOAD_LOG } as Descriptor],
+    });
+    screen.selectTab(2);
+    await settle(fixture);
+    jest.useFakeTimers();
+
+    client.feed(WORKLOAD_LOG).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    client.feed(WORKLOAD_LOG).error(new Error('closed'));
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector('keel-log [data-phase]')?.getAttribute('data-phase'),
+    ).toBe('waiting');
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+    expect(client.streams).toHaveLength(2);
+    expect(client.streams[1].params).toMatchObject({ since: '2026-12-25T17:00:00.000Z' });
+
+    client.feed(WORKLOAD_LOG).error(new Error('closed'));
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+    expect(client.streams).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+    expect(client.streams).toHaveLength(3);
+    jest.useRealTimers();
+  });
+
+  it('does not reconnect after a refusal of the right', async () => {
+    const { client, screen, fixture, find } = await render(HEALTHY);
+    screen.selectTab(2);
+    await settle(fixture);
+    jest.useFakeTimers();
+
+    client.feed(WORKLOAD_LOG).error(new Error('closed'));
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS * 4);
+    fixture.detectChanges();
+
+    expect(client.streams).toHaveLength(1);
+    expect(find('.refused .why')?.textContent).toContain('keel.error.function_not_found');
+    jest.useRealTimers();
+  });
+
+  it('shows the reason the server sent for the end of a log', async () => {
+    const { client, screen, fixture, find } = await render(HEALTHY);
+    screen.selectTab(2);
+    await settle(fixture);
+    jest.useFakeTimers();
+
+    client
+      .feed(WORKLOAD_LOG)
+      .next({ at: null, level: 'error', text: 'The log ended: the cluster is gone' });
+    client.feed(WORKLOAD_LOG).complete();
+    fixture.detectChanges();
+
+    expect(find('.ended')?.textContent).toContain('the cluster is gone');
+    jest.useRealTimers();
+  });
+
+  it('draws a line of the cluster as text', async () => {
+    const { client, screen, fixture, element } = await render(HEALTHY);
+    screen.selectTab(2);
+    await settle(fixture);
+
+    client
+      .feed(WORKLOAD_LOG)
+      .next({ at: null, level: 'info', text: '<img src=x onerror="alert(1)">' });
+    await new Promise((done) => setTimeout(done, 50));
+    await settle(fixture);
+
+    expect(element.querySelector('keel-log img')).toBeNull();
+    expect(element.querySelector('keel-log .text')?.textContent).toContain('<img src=x');
+  });
+});

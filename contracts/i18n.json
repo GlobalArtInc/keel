@@ -44,6 +44,15 @@
       }
     },
     {
+      "name": "keel-kube",
+      "distribution": "a851d9a52dd648b39869b71cef0d9c9698a209cada824790b151791171bdf3cd",
+      "directories": {
+        "products/kube/i18n": ["product.kube", "menu.kube"],
+        "products/kube/crates/kube-clusters/i18n": ["kube"],
+        "products/kube/crates/kube-releases/i18n": ["kube.release"]
+      }
+    },
+    {
       "name": "keel-panel",
       "distribution": "723ac9b711af4069b0dcbb3dbe8348dbe565524c431e4bb1850ae8beeb8a9bbb",
       "directories": {

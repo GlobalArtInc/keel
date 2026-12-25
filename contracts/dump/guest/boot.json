@@ -27,6 +27,17 @@
       }
     },
     {
+      "id": "kube",
+      "name": "product.kube.brand",
+      "brand": {
+        "name": "product.kube.brand",
+        "logo": "/brand/kube/logo.svg",
+        "mark": "/brand/kube/mark.svg",
+        "hue": 264,
+        "chroma": 0.18
+      }
+    },
+    {
       "id": "panel",
       "name": "product.panel.brand",
       "brand": {

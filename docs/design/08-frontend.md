@@ -53,6 +53,9 @@ cross-bumping six to eight separate npm packages. The whole library is released 
 | `@globalart/keel/client`   | `call()`, list adapter, download and upload, SSE, notifications and problems, auth and idempotency, dates | yes  |
 | `@globalart/keel/forms`    | schema + `ui` to a reactive form; pages, conditions, wizard       | yes     |
 | `@globalart/keel/renderer` | renderers by `kind`, the object renderer; view registry with generic fallback | yes |
+| `@globalart/keel/log`      | a live log: search, period, pause, wrap, download                 | yes     |
+| `@globalart/keel/diff`     | the difference of two texts, line by line                         | yes     |
+| `@globalart/keel/terminal` | a terminal over a byte stream the host provides                   | yes     |
 | `@globalart/keel/shell`    | `bootstrapKeel()`, layout, navigation, login, theme, system screens | yes   |
 | `@globalart/keel/testing`  | mock client, principal fixtures, Storybook decorators, Playwright | yes     |
 
@@ -649,6 +652,66 @@ view is judged by `/boot.views`: a link to a view that is not listed asks for it
 shows the same refusal, and an open view is checked again when the refetched boot stops or starts
 listing it; unsaved input inside a view is not kept.
 
+### `/log`, `/diff` and `/terminal`
+
+Three widgets that know nothing about a product. Containers, Kubernetes and the console of a virtual
+machine place them on their own screens, each is an entry point of its own so that a screen pays
+only for what it shows, and their labels are `keel.log.*`, `keel.diff.*` and `keel.terminal.*`.
+
+- `keel-log` takes `lines`, an observable of `{ time?, source?, level?, text }` or of arrays of
+  them, and `state`, one of `live`, `waiting`, `ended` and `broken`; a source that completes or
+  fails says so itself. A broken log offers Retry, which leaves as the `retry` output, and `waiting`
+  is how the host says that it is connecting again. An ended log has nothing to pause. It asks for
+  nothing: a chosen period leaves as the `period` output and the host answers with a new `lines`.
+  Lines are gathered and drawn once per frame, the last 10 000 are kept, one line is kept up to
+  8 000 characters, ANSI and other control sequences are removed, invisible and direction-changing
+  characters are spelled out (`<U+202E>`), and only the rows around the visible ones are in the
+  document. Download and Copy give what is shown, cut lines marked as such.
+- `keel-diff` takes `before`, `after`, `language` (`yaml` is coloured, anything else is plain),
+  `marks` of `{ line, tone, text }` against the lines of `after`, and `mode`, `whole` or `changes`
+  with three lines around each. `reveal(line)` scrolls to a line, opening the whole file when the
+  line is hidden. A side over 256 KiB, or two sides more than 3 000 line edits apart, are not
+  compared: `after` is shown whole, with the reason. At most 5 000 lines are drawn, and the widget
+  says out of how many. A change past that opens `changes`, the changed lines left out of the view
+  are counted, and `reveal(line)` moves the drawn lines to the one asked for. Two sides that differ
+  only in line endings are reported as such.
+- `keel-terminal` takes a `KeelDuplex`: `input(bytes)`, `resize(cols, rows)`, `output`, a `state`
+  signal of `connecting`, `open`, `waiting` and `closed`, `close()` and `retry()`. The transport is
+  the host's, and so is the session: the widget never closes it on its own. xterm.js is loaded when
+  the first terminal is drawn. What the terminal prints is hostile: the operating system commands
+  that set the title, write the clipboard (OSC 52) or hide a link behind other text (OSC 8) are
+  swallowed, and a link opens only for `http` and `https`, in a new tab without an opener.
+
+  A session has an xterm.js instance of its own, which speaks to its `KeelDuplex` and to no other. A
+  new `duplex` and `retry()` dispose of the instance with its queue of unparsed output and start a
+  clean one, and an open question about a paste is withdrawn. A host that restarts a session without
+  being asked by `retry()` hands over a new `KeelDuplex`.
+
+  Pasted text loses its control characters except tabs and line breaks. Text with a line break is
+  confirmed first: the dialog shows all of it, wrapped and scrolled but never cut, with ↵ after each
+  line that runs and with invisible and direction-changing characters spelled out (`<U+202E>`); what
+  is shown and what is sent are made from one string, and the focus is on Cancel. More than 200 lines
+  or 64 KiB are refused with the reason. Text that a phone keyboard, a composition or a drop brings
+  past the paste event meets the same rule when it holds a control character; keys do not.
+
+  A terminal also answers some output with input. The reports of colours (OSC 4, 10, 11, 12, 104,
+  110, 111, 112), of settings (DECRQSS), of modes (DECRQM) and of the version (DA2) are swallowed;
+  the last one holds `>`, so after Enter a shell would write a file. DSR 5 and 6 and DA1 are
+  answered, because editors, shells and inline prompts wait for them. Answering only on the
+  alternate screen or under bracketed paste does not help: hostile output switches both on itself,
+  while line editors that ask from the main screen without either, the one of BusyBox among them,
+  would lose track of the cursor. What remains does not run by itself: printing a file that asks can
+  leave text like `[24;80R` at the prompt, but the text is made of the terminal's own numbers and
+  holds neither a line break nor an output redirection. Focus reports and mouse reports in the SGR
+  encoding (1006), which output can switch on too, are of the same kind. Mouse reports in the old
+  encoding are not sent: it writes coordinates as characters, and `>` can be one of them, so the
+  mouse works only in programs that ask for SGR.
+
+  Tab and Shift+Tab belong to the shell while the session lives. Ctrl+Shift+Enter moves the keyboard
+  to the status line under the terminal, which does nothing by itself, and Tab goes on from there.
+  When the session ends under the keyboard, the focus moves to Try again; the rest of a line that was
+  being typed does not press it.
+
 ### `/shell`
 
 The application frame. The shell application is a call to
@@ -1022,8 +1085,9 @@ protocol, is code of `/renderer` and `/forms`:
 - the link between table selection and the bulk-action panel;
 - export.
 
-What goes into neither is a custom view of the product: the file manager, the terminal (xterm) and
-the permission matrix.
+What goes into neither is a custom view of the product: the file manager and the permission matrix.
+The terminal, the log and the difference of two texts are shared by several products and are entry
+points of `@globalart/keel` (above).
 
 Eleven components in another repository sit on the critical path of forms already in M2. The
 measures are batches bound to milestones, phoenix-ui versions pinned in `peerDependencies`, and the

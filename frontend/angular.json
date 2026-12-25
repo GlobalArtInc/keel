@@ -112,6 +112,29 @@
         }
       }
     },
+    "kube": {
+      "projectType": "library",
+      "root": "products/kube",
+      "sourceRoot": "products/kube/src",
+      "prefix": "kube",
+      "architect": {
+        "build": {
+          "builder": "@angular-devkit/build-angular:ng-packagr",
+          "options": {
+            "project": "products/kube/ng-package.json"
+          },
+          "configurations": {
+            "production": {
+              "tsConfig": "products/kube/tsconfig.lib.prod.json"
+            },
+            "development": {
+              "tsConfig": "products/kube/tsconfig.lib.json"
+            }
+          },
+          "defaultConfiguration": "production"
+        }
+      }
+    },
     "panel": {
       "projectType": "library",
       "root": "products/panel",

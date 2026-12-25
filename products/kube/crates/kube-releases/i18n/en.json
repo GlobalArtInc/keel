@@ -1,0 +1,43 @@
+{
+  "kube": {
+    "release": {
+      "column": {
+        "changedAt": "Changed",
+        "chart": "Chart",
+        "chartVersion": "Version",
+        "clusterId": "Cluster",
+        "namespace": "Namespace",
+        "revision": "Revision",
+        "status": "State"
+      },
+      "component": {
+        "releases": "{count} releases",
+        "releases_one": "1 release",
+        "releases_zero": "no releases",
+        "title": "Releases"
+      },
+      "empty": "No releases yet",
+      "error": {
+        "detached": "The poll of the releases has not started"
+      },
+      "list": {
+        "title": "Releases"
+      },
+      "note": {
+        "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
+        "unread": "The releases on {clusters} could not be read, so their state is unknown"
+      },
+      "status": {
+        "deployed": "Deployed",
+        "failed": "Failed",
+        "pending-install": "Installing",
+        "pending-rollback": "Rolling back",
+        "pending-upgrade": "Upgrading",
+        "superseded": "Replaced",
+        "uninstalled": "Uninstalled",
+        "uninstalling": "Uninstalling",
+        "unknown": "Unknown"
+      }
+    }
+  }
+}

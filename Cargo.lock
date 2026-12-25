@@ -2273,6 +2273,7 @@ dependencies = [
  "keel",
  "keel-demo",
  "keel-dns",
+ "keel-kube",
  "keel-panel",
  "keel-system",
  "keel-testkit",
@@ -2653,6 +2654,63 @@ dependencies = [
  "tracing-subscriber",
  "ulid",
  "zstd",
+]
+
+[[package]]
+name = "keel-kube"
+version = "0.8.0-rc.5"
+dependencies = [
+ "base64 0.22.1",
+ "keel",
+ "keel-kube-clusters",
+ "keel-kube-releases",
+ "keel-system",
+ "keel-testkit",
+ "rcgen",
+ "rustls",
+]
+
+[[package]]
+name = "keel-kube-client"
+version = "0.8.0-rc.5"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "futures",
+ "insta",
+ "proptest",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "thiserror",
+ "tokio",
+ "x509-parser",
+ "zeroize",
+]
+
+[[package]]
+name = "keel-kube-clusters"
+version = "0.8.0-rc.5"
+dependencies = [
+ "keel",
+ "keel-kube-client",
+ "keel-system",
+ "tracing",
+]
+
+[[package]]
+name = "keel-kube-releases"
+version = "0.8.0-rc.5"
+dependencies = [
+ "keel",
+ "keel-kube-client",
+ "keel-kube-clusters",
+ "keel-system",
+ "tracing",
 ]
 
 [[package]]

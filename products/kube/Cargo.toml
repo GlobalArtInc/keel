@@ -1,0 +1,22 @@
+[package]
+name = "keel-kube"
+description = "The KeelKube product bundle: the manifest, the brand and the dictionaries of the kube product and its module crates"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel = { workspace = true }
+keel-kube-clusters = { workspace = true }
+keel-kube-releases = { workspace = true }
+
+[dev-dependencies]
+base64 = { workspace = true }
+keel-system = { workspace = true, features = ["audit", "cron"] }
+keel-testkit = { workspace = true }
+rcgen = { workspace = true }
+rustls = { workspace = true }
