@@ -13,7 +13,7 @@ use crate::{cluster, snapshot, workload};
 
 const UNKNOWN: &str = "unknown";
 const FAILED: &str = "failed";
-const SILENT: &str = "silent";
+const CONNECTED: &str = "connected";
 const VIEW: &str = "view";
 const BATCH: usize = 500;
 const MISSING: &str = "keel.error.service_missing";
@@ -43,7 +43,7 @@ pub(crate) async fn write(
     let stored = match outcome {
         Ok(reading) => {
             let stored = store_workloads(&tx, &before.id, &reading, now).await?;
-            after.state = "connected".to_owned();
+            after.state = CONNECTED.to_owned();
             after.error = None;
             after.seen_at = Some(now);
             after.version = Some(reading.version);
@@ -62,16 +62,16 @@ pub(crate) async fn write(
             after.error = Some(failure.error);
             if second {
                 after.state = failure.state.to_owned();
-                if failure.state == SILENT {
-                    after.cpu_used = None;
-                    after.memory_used = None;
-                }
                 forget_statuses(&tx, &before.id).await?
             } else {
                 false
             }
         }
     };
+    if after.state != CONNECTED {
+        after.cpu_used = None;
+        after.memory_used = None;
+    }
     after.problems = problems(&tx, &after).await?;
     let changed = Changed {
         cluster: shown(&before) != shown(&after),

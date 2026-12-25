@@ -19,7 +19,9 @@ use keel_kube_client::{
 };
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
-use crate::{access, cluster, store};
+use crate::access::{self, Granted, Refused};
+use crate::address::{self, Fault};
+use crate::{cluster, probe, store};
 
 pub(crate) const JOB: &str = "kube.cluster.poll";
 const POLLED: &str = "kube.cluster.polled";
@@ -76,19 +78,6 @@ pub(crate) struct Failure {
     pub error: String,
 }
 
-pub(crate) fn narrowed(row: &cluster::Model) -> Option<BTreeSet<Namespace>> {
-    let listed = row.namespaces.as_ref().filter(|listed| !listed.is_null())?;
-    Some(
-        listed
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter_map(|name| Namespace::parse(name).ok())
-            .collect(),
-    )
-}
-
 #[derive(Default)]
 pub(crate) struct Poller {
     attached: OnceLock<Arc<Attached>>,
@@ -98,6 +87,7 @@ pub(crate) struct Poller {
 
 struct Attached {
     cipher: Arc<dyn SecretCipher>,
+    settings: Arc<dyn SettingsSource>,
     clock: Arc<dyn Clock>,
     components: Arc<dyn Components>,
     slots: Semaphore,
@@ -133,6 +123,7 @@ impl Poller {
     pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
         let _ = self.attached.set(Arc::new(Attached {
             cipher: ctx.require::<dyn SecretCipher>()?,
+            settings: ctx.require::<dyn SettingsSource>()?,
             clock: ctx.require::<dyn Clock>()?,
             components: ctx.require::<dyn Components>()?,
             slots: Semaphore::new(AT_ONCE),
@@ -211,12 +202,18 @@ impl Attached {
             return Ok(());
         };
         let now = self.clock.now();
-        let outcome = match access::client(&row, self.cipher.as_ref()) {
-            Ok(client) => read(&client, &row, now).await,
-            Err(_) => Err(Failure {
-                state: "error",
-                error: "kube.cluster.error.credential".to_owned(),
-            }),
+        let until = Instant::now() + PER_CLUSTER;
+        let outcome = match Granted::stored(&row) {
+            Ok(granted) => {
+                let panel = address::panel(self.settings.as_ref(), &db).await?;
+                let opening = access::client(&row, self.cipher.as_ref(), panel.as_ref());
+                match timeout_at(until, opening).await {
+                    Ok(Ok(client)) => read(&client, &granted, &row.id, now, until).await,
+                    Ok(Err(refused)) => Err(unopened(refused)),
+                    Err(_) => Err(failed(&Error::Timeout { sent: false })),
+                }
+            }
+            Err(refused) => Err(unopened(refused)),
         };
         let changed = store::write(&db, &row, outcome, now).await?;
         if changed.cluster || changed.workloads {
@@ -236,23 +233,30 @@ async fn within<T>(
         .unwrap_or(Err(Error::Timeout { sent: true }))
 }
 
+fn unopened(refused: Refused) -> Failure {
+    Failure {
+        state: if refused == Refused::Address(Fault::Unresolved) {
+            "silent"
+        } else {
+            "error"
+        },
+        error: refused.key().to_owned(),
+    }
+}
+
 fn failed(error: &Error) -> Failure {
-    let (state, reason, text) = match error.cause() {
-        Error::Unreachable { text, .. } => ("silent", "unreachable", text.clone()),
-        Error::Timeout { .. } => ("silent", "timeout", String::new()),
-        Error::Unauthorized { text } => ("refused", "unauthorized", text.clone()),
-        Error::Forbidden { text, .. } => ("refused", "forbidden", text.clone()),
-        Error::Certificate(CertificateFault::ClientRefused) => {
-            ("refused", "unauthorized", String::new())
-        }
-        Error::Certificate(fault) => ("error", "certificate", fault.to_string()),
+    let (state, text) = match error.cause() {
+        Error::Unreachable { text, .. } => ("silent", text.as_str()),
+        Error::Timeout { .. } => ("silent", ""),
+        Error::Unauthorized { text } | Error::Forbidden { text, .. } => ("refused", text.as_str()),
+        Error::Certificate(CertificateFault::ClientRefused) => ("refused", ""),
+        Error::Certificate(_) | Error::TooLarge | Error::Unsent(_) => ("error", ""),
         Error::NotFound { text }
         | Error::Conflict { text }
         | Error::Invalid { text, .. }
-        | Error::Broken { text, .. } => ("error", "answer", text.clone()),
-        Error::TooLarge | Error::Unsent(_) => ("error", "answer", String::new()),
+        | Error::Broken { text, .. } => ("error", text.as_str()),
     };
-    let key = format!("kube.cluster.error.{reason}");
+    let key = probe::reason(error);
     Failure {
         state,
         error: if text.is_empty() {
@@ -265,42 +269,39 @@ fn failed(error: &Error) -> Failure {
 
 async fn read(
     client: &Client,
-    row: &cluster::Model,
+    granted: &Granted,
+    cluster: &str,
     now: DateTime<Utc>,
+    until: Instant,
 ) -> std::result::Result<Reading, Failure> {
-    let until = Instant::now() + PER_CLUSTER;
     let version = within(until, client.version())
         .await
         .map_err(|error| failed(&error))?;
-    let narrowed = narrowed(row);
-    let view_only = row.access == "view";
-    let applications_scope = narrowed
-        .clone()
-        .filter(|_| view_only)
-        .map_or(Scope::All, Scope::Named);
-    let listed = Kind::ALL.map(|kind| list(client, kind, narrowed.as_ref(), view_only, until));
+    let narrowed = match &granted.scope {
+        Scope::Named(names) => Some(names),
+        Scope::All => None,
+    };
+    let reading = granted.reading();
+    let view_only = matches!(reading, Scope::Named(_));
+    let listed = Kind::ALL.map(|kind| list(client, kind, narrowed, view_only, until));
     let (nodes, usage, applications, listed) = tokio::join!(
         within(until, client.nodes()),
         within(until, client.node_usage()),
-        within(until, client.applications(&applications_scope)),
+        within(until, client.applications(&reading)),
         join_all(listed),
     );
     let applications_read = applications.is_ok();
     let applications = applications
-        .inspect_err(|error| tracing::warn!(cluster = row.id, error = %error, "the Argo CD applications were not read"))
+        .inspect_err(|error| tracing::warn!(cluster, error = %error, "the Argo CD applications were not read"))
         .ok()
         .flatten()
         .unwrap_or_default();
     let nodes = nodes
-        .inspect_err(
-            |error| tracing::warn!(cluster = row.id, error = %error, "the nodes were not read"),
-        )
+        .inspect_err(|error| tracing::warn!(cluster, error = %error, "the nodes were not read"))
         .ok()
         .map(|nodes| counted(&nodes));
     let usage = usage
-        .inspect_err(
-            |error| tracing::warn!(cluster = row.id, error = %error, "the load was not read"),
-        )
+        .inspect_err(|error| tracing::warn!(cluster, error = %error, "the load was not read"))
         .ok()
         .flatten()
         .and_then(|usage| used(&usage));

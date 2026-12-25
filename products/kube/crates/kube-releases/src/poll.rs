@@ -24,6 +24,7 @@ const POLLED: &str = "kube.release.polled";
 const NOTE: &str = "kube.release.note.secrets";
 const EVERY_MINUTE: &str = "* * * * *";
 const NOT_STARTED: &str = "kube.release.error.detached";
+const UNOPENED: &str = "kube.cluster.error.timeout";
 const MISSING: &str = "keel.error.service_missing";
 const UNKNOWN: &str = "unknown";
 const AT_ONCE: usize = 8;
@@ -152,14 +153,18 @@ impl Attached {
         }
         let mut found = Vec::new();
         let mut complete = Vec::new();
-        let client = match self.clusters.open(db, &cluster.id).await {
+        let until = Instant::now() + PER_CLUSTER;
+        let opened = timeout_at(until, self.clusters.open(db, &cluster.id))
+            .await
+            .map_err(|_| KeelError::unavailable(UNOPENED))
+            .and_then(|opened| opened);
+        let client = match opened {
             Ok(client) => client,
             Err(error) => {
                 tracing::warn!(cluster = cluster.id, error = %error, "a cluster was not opened");
                 return (Seen::Listed { found, complete }, None);
             }
         };
-        let until = Instant::now() + PER_CLUSTER;
         let places: Vec<Option<&Namespace>> = match scope {
             Scope::All => vec![None],
             Scope::Named(namespaces) => namespaces.iter().map(Some).collect(),

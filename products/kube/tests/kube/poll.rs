@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
-use keel::sdk::system::SecretCipher;
 use keel_system::audit::api::Flush;
 use keel_system::cron::ERROR_RUNNING;
 use keel_system::cron::api::Scheduler;
@@ -18,7 +17,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use crate::support::{PRODUCTION, boot, data, execute};
+use crate::support::{PRODUCTION, boot, data, execute, sealed_token};
 
 const CLUSTERS: &str = "kube.cluster.poll";
 const RELEASES: &str = "kube.release.poll";
@@ -290,12 +289,7 @@ async fn connected(state: &str) -> (Harness, Fake) {
 
 async fn seeded_cluster(harness: Harness, state: &str) -> (Harness, Fake) {
     let fake = Fake::start();
-    let cipher = harness
-        .registry()
-        .services()
-        .get::<dyn SecretCipher>()
-        .expect("the kernel provides the cipher");
-    let sealed = cipher.seal(TOKEN.as_bytes()).expect("the token is sealed");
+    let sealed = sealed_token(&harness, TOKEN);
     execute(
         &harness,
         &format!(
@@ -505,7 +499,8 @@ async fn one_silent_poll_changes_no_state_and_the_second_keeps_the_rows_as_unkno
 
 #[tokio::test]
 async fn a_cluster_that_rejects_the_key_is_refused_and_the_key_is_not_in_its_error() {
-    let (harness, fake) = connected("connected").await;
+    let (harness, fake) = connected("new").await;
+    filled(&harness).await;
     fake.becomes(Mood::Unauthorized);
 
     eventually("the cluster is refused", async || {
@@ -515,7 +510,42 @@ async fn a_cluster_that_rejects_the_key_is_refused_and_the_key_is_not_in_its_err
     .await;
     let error = rows(&harness, "SELECT error FROM kube_cluster").await;
     assert_eq!(error, ["kube.cluster.error.unauthorized: refused for ***"]);
+    assert_eq!(rows(&harness, LOAD).await, [""]);
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_address_or_a_certificate_that_does_not_pass_is_named_by_its_key() {
+    let other = Fake::start();
+    for (change, state, key) in [
+        (
+            "server = 'https://cluster.invalid:6443'".to_owned(),
+            "silent",
+            "kube.cluster.error.server_unresolved",
+        ),
+        (
+            "server = 'https://169.254.169.254:6443'".to_owned(),
+            "error",
+            "kube.cluster.error.server_forbidden",
+        ),
+        (
+            format!("authority = '{}'", other.authority),
+            "error",
+            "kube.cluster.error.certificate.",
+        ),
+    ] {
+        let (harness, _fake) = connected("connected").await;
+        execute(&harness, &format!("UPDATE kube_cluster SET {change}")).await;
+
+        eventually("the state changes", async || {
+            run(&harness, CLUSTERS).await;
+            rows(&harness, STATE).await == [state]
+        })
+        .await;
+        let error = rows(&harness, NOTED).await;
+        assert!(error[0].starts_with(key), "{change}: {error:?}");
+        harness.finish().await;
+    }
 }
 
 #[tokio::test]
@@ -543,6 +573,16 @@ async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why
         .call(Who::Admin, "kube.release.list", json!({}))
         .await;
     assert_eq!(data(&reply)["data"], json!([]));
+    assert_eq!(
+        data(&reply)["notes"],
+        json!(["Keel may not see Secrets on production, so it does not read the releases there"])
+    );
+
+    fake.becomes(Mood::Silent);
+    run(&harness, RELEASES).await;
+    let reply = harness
+        .call(Who::Admin, "kube.release.list", json!({}))
+        .await;
     assert_eq!(
         data(&reply)["notes"],
         json!(["Keel may not see Secrets on production, so it does not read the releases there"])

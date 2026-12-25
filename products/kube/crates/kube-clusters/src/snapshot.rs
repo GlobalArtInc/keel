@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, EntityTrait, QuerySelect};
-use keel_kube_client::Namespace;
+use keel_kube_client::{Namespace, Scope};
 
+use crate::access::Granted;
 use crate::cluster;
 
 pub struct Snapshot(cluster::Model);
@@ -45,12 +46,11 @@ pub(crate) async fn locked<C: ConnectionTrait>(
 }
 
 pub(crate) fn listed(row: &cluster::Model) -> Option<BTreeSet<Namespace>> {
-    let names: Option<BTreeSet<Namespace>> = row
-        .namespaces
-        .as_ref()?
-        .as_array()?
-        .iter()
-        .map(|name| Namespace::parse(name.as_str()?).ok())
-        .collect();
-    names.filter(|names| !names.is_empty())
+    match Granted::stored(row) {
+        Ok(Granted {
+            scope: Scope::Named(names),
+            ..
+        }) => Some(names),
+        _ => None,
+    }
 }
