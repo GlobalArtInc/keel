@@ -51,7 +51,8 @@ pub(crate) async fn read(
         return Err(plain(FaultKind::Broken, BAD_ANSWER));
     }
     for problem in &engine.problems {
-        tracing::warn!(key = problem.key, params = %Value::Object(problem.params.clone()), "the engine of containers has a problem");
+        let params = Value::Object(problem.params.clone());
+        tracing::warn!(key = problem.key, %params, "the engine of containers has a problem");
     }
     let listing: Listing = ask(host, ops::LIST, json!({}))
         .await
