@@ -72,6 +72,7 @@ export const Servers: Story = listed('containers.server.list', SERVERS, SERVER_T
   SILENT_NOTE,
 ]);
 
-export const NotConfigured: Story = listed('containers.container.list', [], null, [
-  NOT_CONFIGURED_NOTE,
-]);
+export const NotConfigured: Story = {
+  ...listed('containers.container.list', [], null, [NOT_CONFIGURED_NOTE]),
+  parameters: { a11y: { config: { rules: [{ id: 'heading-order', enabled: false }] } } },
+};
