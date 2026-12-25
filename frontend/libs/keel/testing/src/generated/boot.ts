@@ -121,7 +121,7 @@ export const BOOT_NONE: Boot = {
   dashboard: [{ kind: 'stat', func: 'keel.widget.accounts' }],
   dashboard_refresh: 60,
   views: [],
-  meta: 'm-32b6f6c1045cf02b',
+  meta: 'm-aebc5f135dd9945d',
   problems: null,
 };
 

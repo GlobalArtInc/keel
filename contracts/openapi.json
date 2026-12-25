@@ -27755,6 +27755,16 @@
                             "null"
                           ]
                         },
+                        "banner_status": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/NoteTone"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "text": {
                           "type": [
                             "string",
@@ -27766,6 +27776,16 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "option": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ConfirmOption"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -38405,6 +38425,67 @@
           "stoppable"
         ]
       },
+      "ConfirmContent": {
+        "type": "object",
+        "properties": {
+          "banner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "banner_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoteTone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "ConfirmOption": {
+        "type": "object",
+        "properties": {
+          "param": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content": {
+            "$ref": "#/components/schemas/ConfirmContent"
+          }
+        },
+        "required": [
+          "param",
+          "label",
+          "content"
+        ]
+      },
       "Cpu": {
         "type": "object",
         "properties": {
@@ -40596,6 +40677,13 @@
         "enum": [
           "memo",
           "todo"
+        ]
+      },
+      "NoteTone": {
+        "type": "string",
+        "enum": [
+          "info",
+          "warning"
         ]
       },
       "NotificationLevel": {
