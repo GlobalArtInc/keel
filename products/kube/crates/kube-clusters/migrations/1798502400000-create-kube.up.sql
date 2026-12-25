@@ -6,6 +6,7 @@ CREATE TABLE kube_cluster (
     credential_sealed TEXT,
     access            TEXT NOT NULL CHECK (access IN ('view', 'work', 'full')),
     namespaces        JSONB,
+    secrets           BOOLEAN NOT NULL DEFAULT false,
     state             TEXT NOT NULL CHECK (state IN ('new', 'connected', 'silent', 'refused', 'error')),
     error             TEXT,
     version           TEXT,

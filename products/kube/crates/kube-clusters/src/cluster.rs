@@ -16,6 +16,7 @@ pub struct Model {
     pub access: String,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub namespaces: Option<Json>,
+    pub secrets: bool,
     pub state: String,
     pub error: Option<String>,
     pub version: Option<String>,
