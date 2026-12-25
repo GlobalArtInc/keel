@@ -9,7 +9,6 @@ mod download;
 mod endpoints;
 mod events;
 mod export;
-mod features;
 mod grants;
 mod group;
 mod home;

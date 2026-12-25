@@ -26,7 +26,6 @@ const EN: Messages = {
         api: 'API version',
         products: 'Products',
         no_products: 'No product is enabled',
-        edition: 'Edition {edition}',
       },
       user: { language: 'Language', theme: 'Theme' },
     },
@@ -45,7 +44,6 @@ describe('the about drawer', () => {
 
   it('the help item opens the about drawer with the version, the API version and the products of the boot', async () => {
     const boot = load<Boot>('boot.json');
-    boot.products[0].edition = 'pro';
     TestBed.configureTestingModule({
       providers: [
         ...keelProviders(),
@@ -80,11 +78,10 @@ describe('the about drawer', () => {
     const products = [...(about?.querySelectorAll('.product') ?? [])].map((product) => ({
       id: product.getAttribute('data-product'),
       name: product.querySelector('.product__name')?.textContent?.trim(),
-      edition: product.querySelector('.product__edition')?.textContent?.trim() ?? null,
     }));
     expect(products).toEqual([
-      { id: 'dns', name: 'KeelDNS', edition: 'Edition pro' },
-      { id: 'panel', name: 'KeelPanel', edition: null },
+      { id: 'dns', name: 'KeelDNS' },
+      { id: 'panel', name: 'KeelPanel' },
     ]);
     expect(productViews([], (key) => key)).toEqual([]);
   });

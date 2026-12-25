@@ -124,10 +124,6 @@ static PROBE: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[Edition {
-        id: "lite",
-        features: &[],
-    }],
     i18n: &[(
         "en",
         r#"{ "product": { "probe": { "brand": "Probe" } }, "menu": { "probe": "Probe" } }"#,
@@ -478,13 +474,9 @@ async fn a_backup_restored_into_a_fresh_database_and_data_dir_answers_the_same_b
         manifest
             .products
             .iter()
-            .map(|product| (
-                product.id.as_str(),
-                product.version.as_str(),
-                product.edition.as_deref()
-            ))
+            .map(|product| (product.id.as_str(), product.version.as_str()))
             .collect::<Vec<_>>(),
-        [("probe", "0.2.0", None)]
+        [("probe", "0.2.0")]
     );
     let modules: Vec<(&str, u32)> = manifest
         .modules
@@ -862,8 +854,6 @@ async fn an_archive_of_an_older_binary_naming_an_edition_is_restored() {
     );
     let older = source.archive("older.tar.zst");
     with_edition(&archive, &older, "pro");
-    let (_, manifest) = entries_of(&older);
-    assert_eq!(manifest.products[0].edition.as_deref(), Some("pro"));
 
     let target = site().await;
     assert_eq!(

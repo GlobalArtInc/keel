@@ -229,7 +229,6 @@ pub fn finish(external: Arc<External>, lockout: Arc<Lockout>) -> FunctionDef {
         .mode(Mode::Write)
         .level(Level::Guest)
         .unowned()
-        .exempt_from_read_only()
         .handler(move |call: Call<ProviderFinish>| {
             let external = external.clone();
             let lockout = lockout.clone();

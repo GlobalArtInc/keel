@@ -15,7 +15,6 @@ pub struct ProductManifest {
     pub menu: &'static [MenuGroup],
     pub levels: LevelLabels,
     pub account_kinds: &'static [&'static str],
-    pub editions: &'static [Edition],
     pub i18n: &'static [(&'static str, &'static str)],
     pub assets: &'static [Asset],
 }
@@ -81,19 +80,9 @@ pub struct LevelLabels {
     pub disabled: &'static [Level],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Edition {
-    pub id: &'static str,
-    pub features: &'static [&'static str],
-}
-
 impl ProductManifest {
     pub fn module_ids(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.modules.iter().map(|module| module.id)
-    }
-
-    pub fn default_edition(&self) -> Option<&'static Edition> {
-        self.editions.first()
     }
 
     pub fn asset(&self, id: &str) -> Option<&'static Asset> {
@@ -122,7 +111,6 @@ impl fmt::Debug for ProductManifest {
             .field("menu", &self.menu)
             .field("levels", &self.levels)
             .field("account_kinds", &self.account_kinds)
-            .field("editions", &self.editions)
             .field(
                 "i18n",
                 &self.i18n.iter().map(|(lang, _)| *lang).collect::<Vec<_>>(),
@@ -198,16 +186,6 @@ mod tests {
             disabled: &[Level::Reseller],
         },
         account_kinds: &["user"],
-        editions: &[
-            Edition {
-                id: "lite",
-                features: &["note.basic"],
-            },
-            Edition {
-                id: "pro",
-                features: &["note.basic", "note.export"],
-            },
-        ],
         i18n: &[("en", r#"{ "product": { "demo": { "brand": "Demo" } } }"#)],
         assets: &[
             Asset {
@@ -227,10 +205,6 @@ mod tests {
     fn a_bundle_lives_in_a_static_and_names_its_modules_by_definition() {
         assert_eq!(DEMO.module_ids().collect::<Vec<_>>(), ["note"]);
         assert!(std::ptr::eq(DEMO.modules[0], &NOTE));
-        assert_eq!(
-            DEMO.default_edition().map(|edition| edition.id),
-            Some("lite")
-        );
         assert_eq!(
             LevelLabels::default(),
             LevelLabels {

@@ -55,7 +55,6 @@ function demoBoot(): Boot {
     {
       id: 'demo',
       name: 'product.demo.brand',
-      edition: null,
       brand: { name: 'product.demo.brand', hue: 150, chroma: 0.1 },
     },
   ];

@@ -1,6 +1,6 @@
 use chrono_tz::Tz;
 use keel_sdk::system::{
-    Features, ManifestPatch, ManifestSource, PreferenceSource, ProblemCounter, SecondFactorSource,
+    ManifestPatch, ManifestSource, PreferenceSource, ProblemCounter, SecondFactorSource,
 };
 use keel_sdk::{DashboardShortcut, DashboardWidget, Db, KeelError, ProductManifest};
 use keel_types::{
@@ -102,18 +102,9 @@ pub(crate) fn products(registry: &Registry) -> Vec<BootProduct> {
         .map(|manifest| BootProduct {
             id: manifest.id.to_owned(),
             name: manifest.name.to_owned(),
-            edition: None,
             brand: product_brand(manifest),
         })
         .collect()
-}
-
-pub(crate) fn features(registry: &Registry) -> Vec<String> {
-    registry
-        .services()
-        .get::<dyn Features>()
-        .map(|features| features.enabled())
-        .unwrap_or_default()
 }
 
 pub(crate) fn views(registry: &Registry, principal: &Principal) -> Vec<String> {
@@ -329,8 +320,6 @@ pub(crate) async fn payload(
         products: products(registry),
         brand,
         principal: self::principal(principal, totp, tz)?,
-        features: features(registry),
-        license: None,
         menu: menu::project(registry, principal),
         dashboard,
         shortcuts,
@@ -403,7 +392,6 @@ mod tests {
                 disabled: &[],
             },
             account_kinds: &[],
-            editions: &[],
             i18n: &[],
             assets: &[],
         }))

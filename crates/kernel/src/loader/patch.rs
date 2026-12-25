@@ -59,7 +59,6 @@ fn strengthened(original: &Access, change: &Access) -> Option<Access> {
     Some(Access {
         level: change.level,
         permission,
-        feature: original.feature.clone(),
     })
 }
 

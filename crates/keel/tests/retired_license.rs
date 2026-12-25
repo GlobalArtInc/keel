@@ -39,16 +39,6 @@ static PROBE: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[
-        Edition {
-            id: "lite",
-            features: &["probe.items"],
-        },
-        Edition {
-            id: "pro",
-            features: &["probe.items", "probe.reports"],
-        },
-    ],
     i18n: &[("en", r#"{ "product": { "probe": { "brand": "Probe" } } }"#)],
     assets: &[],
 };
@@ -111,16 +101,6 @@ async fn enable_probe(site: &Site) {
     assert_eq!(code, ExitCode::SUCCESS);
 }
 
-async fn boot_features(running: &Running) -> Vec<String> {
-    let mut client = Client::connect(running.socket())
-        .await
-        .expect("the socket accepts the owner");
-    match client.boot().await.expect("the socket answers") {
-        Envelope::Ok { data, .. } => data.features,
-        Envelope::Err { error } => panic!("boot failed: {error:?}"),
-    }
-}
-
 async fn doctor_status(running: &Running, check: &str) -> Option<String> {
     let mut client = Client::connect(running.socket())
         .await
@@ -152,7 +132,7 @@ async fn doctor_status(running: &Running, check: &str) -> Option<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_installation_holding_a_lease_starts_with_every_feature_and_no_trace_of_the_module() {
+async fn an_installation_holding_a_lease_starts_with_no_trace_of_the_module() {
     let site = site().await;
     enable_probe(&site).await;
     runtime()
@@ -194,10 +174,6 @@ async fn an_installation_holding_a_lease_starts_with_every_feature_and_no_trace_
         .start(&site.config)
         .await
         .expect("the updated installation starts");
-    assert_eq!(
-        boot_features(&running).await,
-        ["probe.items", "probe.reports"]
-    );
     assert_eq!(
         doctor_status(&running, "orphans").await.as_deref(),
         Some("ok no module is orphaned")

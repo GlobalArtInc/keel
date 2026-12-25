@@ -194,10 +194,6 @@ impl View {
     pub fn access(&self) -> &Access {
         &self.def.access
     }
-
-    pub fn needs(&self) -> &[String] {
-        &self.def.needs
-    }
 }
 
 impl fmt::Debug for Registry {

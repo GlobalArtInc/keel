@@ -1,7 +1,7 @@
 import type { Boot } from '@globalart/keel/meta';
 
 export const BOOT_NONE: Boot = {
-  keel: { version: '0.7.0-rc.17', api: 1 },
+  keel: { version: '0.8.0-rc.1', api: 1 },
   products: [],
   brand: { name: 'keel.brand', mark: '/brand/mark.svg', hue: 264, chroma: 0.18 },
   principal: {
@@ -14,8 +14,6 @@ export const BOOT_NONE: Boot = {
     tz: null,
     totp: false,
   },
-  features: [],
-  license: null,
   menu: [
     {
       id: 'access',
@@ -115,17 +113,16 @@ export const BOOT_NONE: Boot = {
   dashboard: [{ kind: 'stat', func: 'keel.widget.accounts' }],
   dashboard_refresh: 60,
   views: [],
-  meta: 'm-b4d81639b25c01a7',
+  meta: 'm-eb0429991b221062',
   problems: null,
 };
 
 export const BOOT_ONE: Boot = {
-  keel: { version: '0.7.0-rc.17', api: 1 },
+  keel: { version: '0.8.0-rc.1', api: 1 },
   products: [
     {
       id: 'demo',
       name: 'product.demo.brand',
-      edition: null,
       brand: {
         name: 'product.demo.brand',
         logo: '/brand/demo/logo.svg',
@@ -152,8 +149,6 @@ export const BOOT_ONE: Boot = {
     tz: null,
     totp: false,
   },
-  features: [],
-  license: null,
   menu: [
     {
       id: 'demo',
@@ -541,7 +536,6 @@ export const BOOT_TWO: Boot = {
     {
       id: 'dns',
       name: 'product.dns.brand',
-      edition: null,
       brand: {
         name: 'product.dns.brand',
         logo: '/brand/dns/logo.svg',
@@ -553,7 +547,6 @@ export const BOOT_TWO: Boot = {
     {
       id: 'panel',
       name: 'product.panel.brand',
-      edition: null,
       brand: {
         name: 'product.panel.brand',
         logo: '/brand/panel/logo.svg',
@@ -580,8 +573,6 @@ export const BOOT_TWO: Boot = {
     tz: null,
     totp: false,
   },
-  features: [],
-  license: null,
   menu: [
     {
       id: 'dns',

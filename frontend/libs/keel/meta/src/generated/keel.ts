@@ -72,7 +72,6 @@ export type ColumnFilter =
   | {
       remote: string;
     };
-export type LicenseState = 'none' | 'valid' | 'grace' | 'read_only';
 export type Kind =
   | 'list'
   | 'get'
@@ -210,7 +209,6 @@ export type TaskState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' |
 export interface Access {
   level: Level;
   permission?: string | null;
-  feature?: string | null;
 }
 export interface Account {
   id: Id;
@@ -292,8 +290,6 @@ export interface Boot {
   products: BootProduct[];
   brand: BootBrand;
   principal?: BootPrincipal | null;
-  features: string[];
-  license?: BootLicense | null;
   menu: BootMenuGroup[];
   dashboard: BootWidget[];
   shortcuts?: BootShortcut[];
@@ -310,7 +306,6 @@ export interface Platform {
 export interface BootProduct {
   id: string;
   name: string;
-  edition?: string | null;
   brand: BootBrand;
 }
 export interface BootBrand {
@@ -335,11 +330,6 @@ export interface MetaActor {
   login: string;
   level: Level;
   via: ActorVia;
-}
-export interface BootLicense {
-  state: LicenseState;
-  expiresAt?: string | null;
-  graceEndsAt?: string | null;
 }
 export interface BootMenuGroup {
   id: string;

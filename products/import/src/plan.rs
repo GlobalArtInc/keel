@@ -6,7 +6,7 @@ use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement, Value as SqlValu
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions};
-use keel::types::{EXTERNAL_MAX_LEN, EXTERNAL_PATTERN, ErrorCode};
+use keel::types::{EXTERNAL_MAX_LEN, EXTERNAL_PATTERN};
 use regex::Regex;
 use sha2::{Digest as _, Sha256};
 
@@ -329,7 +329,7 @@ fn statement(sql: &str, values: Vec<SqlValue>) -> Statement {
 }
 
 fn absent(error: &KeelError) -> bool {
-    error.key() == FUNCTION_NOT_FOUND || error.code() == ErrorCode::License
+    error.key() == FUNCTION_NOT_FOUND
 }
 
 pub(crate) async fn hold(db: &Db, source: &str) -> Result<String> {

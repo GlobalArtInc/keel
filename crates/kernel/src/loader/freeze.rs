@@ -8,7 +8,7 @@ use keel_sdk::runtime::{
 };
 use keel_sdk::system::{
     AccountSource, AdvisoryLock, Backups, Caller, EventRelay, Extension, Extensions, ExternalHook,
-    Features, Installation, LanguageSource, LimitSource, LiveEvents, OutboxSubscriber, ParamMasker,
+    Installation, LanguageSource, LimitSource, LiveEvents, OutboxSubscriber, ParamMasker,
     PermissionCatalogue, PrincipalSource, SecretCipher, TaskRunner, Texts,
 };
 use keel_sdk::ui::SELECTED_TOKEN;
@@ -37,7 +37,6 @@ use crate::dispatcher::guards::RegisteredPermissions;
 use crate::dispatcher::strip::Plan;
 use crate::dispatcher::{CallerHandle, LiveBus, MaskHandle, OutboxFeed};
 use crate::doctor;
-use crate::features::ProductFeatures;
 use crate::instance;
 use crate::keel::{SetupHandle, StoredAccounts, StoredLimits, StoredPrincipals};
 use crate::menu::{
@@ -306,6 +305,15 @@ pub enum FreezeProblem {
         member: String,
         column: String,
         what: &'static str,
+    },
+    #[error(
+        "module {module}: function {function}: {member} {column} has a level, but the row schema does not describe it"
+    )]
+    ColumnLevel {
+        module: String,
+        function: String,
+        member: String,
+        column: String,
     },
     #[error(
         "function {function}: page {page} takes its hint from {member} in hint_from, but {problem}"
@@ -1092,9 +1100,6 @@ impl Freezer {
         services.provide(Arc::new(restart::Handle::new(graph.clock().now())));
         services.provide(Arc::new(SetupHandle::new()));
         services.provide(Arc::new(Extensions::new(self.extensions.clone())));
-        if !self.services.contains(&ServiceKey::of::<dyn Features>()) {
-            services.provide::<dyn Features>(Arc::new(ProductFeatures::new(graph.products())));
-        }
         if !self
             .services
             .contains(&ServiceKey::of::<dyn SettingsSource>())
@@ -2004,6 +2009,7 @@ impl References<'_> {
         }
         if let Some(ui) = &descriptor.ui {
             self.screen(ui);
+            self.column_levels(descriptor, ui);
             self.selected_rows(descriptor, ui);
             self.action_counts(descriptor, ui);
             self.read_key(descriptor, ui);
@@ -2770,6 +2776,35 @@ impl References<'_> {
         }
     }
 
+    fn column_levels(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
+        let rows = Plan::of_schema(descriptor.result.as_value());
+        let listed = ui.columns.iter().map(|column| {
+            let described = rows.describes_row(&column.key);
+            ("column".to_owned(), column, described)
+        });
+        let banded = ui.bands.iter().flat_map(|band| {
+            let rows = &rows;
+            band.columns.iter().map(move |column| {
+                let described = rows.describes_band_row(&band.id, &column.key);
+                (format!("band {} column", band.id), column, described)
+            })
+        });
+        for (member, column, described) in listed.chain(banded) {
+            let levelled = column
+                .access
+                .as_ref()
+                .is_some_and(|access| access.level.is_some());
+            if levelled && !described {
+                self.problems.push(FreezeProblem::ColumnLevel {
+                    module: descriptor.module.clone(),
+                    function: self.function.to_owned(),
+                    member,
+                    column: column.key.clone(),
+                });
+            }
+        }
+    }
+
     fn selected_rows(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
         for action in &ui.actions {
             let passed: Vec<&str> = action.params.values().filter_map(Value::as_str).collect();
@@ -3148,7 +3183,6 @@ mod tests {
             disabled: &[],
         },
         account_kinds: &["user"],
-        editions: &[],
         i18n: &[
             (
                 "en",
@@ -3310,7 +3344,6 @@ mod tests {
             disabled: &[],
         },
         account_kinds: &[],
-        editions: &[],
         i18n: &[(
             "en",
             r#"{ "product": { "ordered": { "brand": "Ordered" } }, "menu": { "late": "Late", "early": "Early" } }"#,
@@ -3367,7 +3400,6 @@ mod tests {
             disabled: &[],
         },
         account_kinds: &[],
-        editions: &[],
         i18n: &[(
             "ru",
             r#"{ "product": { "again": { "brand": "ru:Again" } } }"#,
@@ -3747,7 +3779,6 @@ mod tests {
             disabled: &[],
         },
         account_kinds: &[],
-        editions: &[],
         i18n: &[
             (
                 "en",
@@ -3981,7 +4012,6 @@ mod tests {
             Access {
                 level: Level::Admin,
                 permission: Some("base.item.read".into()),
-                feature: None
             }
         );
         let edit = frozen.registry().function("base.item.edit").unwrap();
@@ -3990,7 +4020,6 @@ mod tests {
             Access {
                 level: Level::User,
                 permission: Some("base.item.manage".into()),
-                feature: None
             }
         );
     }
@@ -4507,7 +4536,6 @@ mod tests {
             disabled: &[],
         },
         account_kinds: &[],
-        editions: &[],
         i18n: &[(
             "en",
             r#"{ "product": { "iconic": { "brand": "Iconic" } }, "menu": { "iconic": "Iconic" } }"#,
@@ -5855,8 +5883,7 @@ mod tests {
                     MenuNode::new("base/map", "viewing.map")
                         .label("viewing.map.title")
                         .icon("map"),
-                )
-                .needs(["base.maps"]),
+                ),
         )
         .view("viewing.health", ViewSpec::new(Level::Admin))
         .i18n("en", r#"{ "viewing": { "map": { "title": "Map" } } }"#);
@@ -5866,7 +5893,7 @@ mod tests {
     module!(VIEWING, "viewing", ["base"], viewing_init);
 
     #[test]
-    fn a_view_is_frozen_with_its_access_and_features_and_its_menu_node_beside_the_functions() {
+    fn a_view_is_frozen_with_its_access_and_its_menu_node_beside_the_functions() {
         let frozen = freeze(&[&BASE, &VIEWING], &[&BASE_BUNDLE]).unwrap();
         let registry = frozen.registry();
         let names: Vec<&str> = registry.views().map(View::name).collect();
@@ -5875,7 +5902,6 @@ mod tests {
         assert_eq!(map.module(), "viewing");
         assert_eq!(map.access().level, Level::Reseller);
         assert_eq!(map.access().permission.as_deref(), Some("base.item.read"));
-        assert_eq!(map.needs(), ["base.maps"]);
         assert!(registry.function("viewing.map").is_none());
         let node = registry
             .menu()
@@ -6237,6 +6263,65 @@ mod tests {
                 "function boxed.item.list: column edited holds tags, which take no editing",
                 "function boxed.item.list: column summed holds tags, which take no total",
                 "function boxed.item.list: column filtered holds tags, which take no filter",
+            ]
+        );
+    }
+
+    #[derive(Serialize, JsonSchema)]
+    struct Shaded {
+        bands: ShadedBands,
+    }
+
+    #[derive(Serialize, JsonSchema)]
+    struct ShadedBands {
+        totals: Vec<Item>,
+    }
+
+    fn shaded_init(r: &mut Registrar) -> Result<()> {
+        let admin = |key: &str| Column::new(key, ColumnType::Text).level(Level::Admin);
+        r.function(
+            function::<ListQuery, Page<Item>>("shaded.item.list")
+                .kind(Kind::List)
+                .level(Level::User)
+                .unowned()
+                .ui(List::new("shaded.item.list.title")
+                    .column(admin("title"))
+                    .column(Column::new("computed", ColumnType::Text))
+                    .column(admin("owner")))
+                .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
+        )
+        .function(
+            function::<Nothing, Shaded>("shaded.item.report")
+                .kind(Kind::Report)
+                .level(Level::User)
+                .unowned()
+                .ui(Report::new("shaded.item.report.title").band(
+                    Band::new("totals")
+                        .column(admin("title"))
+                        .column(admin("sum")),
+                ))
+                .handler(|_: Call<Nothing>| async {
+                    Ok(Shaded {
+                        bands: ShadedBands { totals: Vec::new() },
+                    })
+                }),
+        );
+        Ok(())
+    }
+
+    module!(SHADED, "shaded", [], shaded_init);
+
+    #[test]
+    fn a_column_with_a_level_is_described_by_the_row_schema() {
+        let found: Vec<String> = problems(&[&SHADED], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("row schema"))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "module shaded: function shaded.item.list: column owner has a level, but the row schema does not describe it",
+                "module shaded: function shaded.item.report: band totals column sum has a level, but the row schema does not describe it",
             ]
         );
     }

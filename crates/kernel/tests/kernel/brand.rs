@@ -32,7 +32,6 @@ static DEMO_BUNDLE: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[],
     i18n: &[("en", r#"{ "product": { "demo": { "brand": "Demo" } } }"#)],
     assets: &[
         Asset {
@@ -66,7 +65,6 @@ static BARE_BUNDLE: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[],
     i18n: &[("en", r#"{ "product": { "bare": { "brand": "Bare" } } }"#)],
     assets: &[],
 };
@@ -111,7 +109,6 @@ static FRONT_BUNDLE: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[],
     i18n: &[("en", r#"{ "product": { "front": { "brand": "Front" } } }"#)],
     assets: &[
         Asset {

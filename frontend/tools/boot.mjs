@@ -28,7 +28,6 @@ function narrowed(boot, id) {
       hue: product.brand.hue,
       chroma: product.brand.chroma,
     },
-    features: boot.features.filter((feature) => !others.has(feature.split('.')[0])),
     menu: boot.menu.filter((group) => !others.has(group.product)),
   };
 }

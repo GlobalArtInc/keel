@@ -13,9 +13,8 @@ knows how to execute a function, who is calling it, how to describe the function
 how several products live together.
 
 A product has a brand, used in the interface and in documents, and an id, used by everything
-machine-readable: the grouping of modules, the menu groups, the license features, the prefix
-`keel-<product>-` of the files it owns in shared include directories, the prefix of the
-operating-system users it creates, and the `--product` flag of `install.sh` and
+machine-readable: the grouping of modules, the menu groups, the prefix `keel-<product>-` of the
+files it owns in shared include directories, the prefix of the operating-system users it creates, and the `--product` flag of `install.sh` and
 `keel product enable`. Every product on a host runs on one installation of Keel: one binary
 `keel`, one process, one database `keel`, one privileged agent, one set of directories and units,
 one update. Installing a product means enabling its bundle on that installation

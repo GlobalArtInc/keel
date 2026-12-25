@@ -30,7 +30,7 @@ names of the source appear as they are: they are data, not names of products.
 | D5 | Every object is created **through the functions of the module that owns it**, invoked as the importing administrator, so their validation, limits, audit and after-commit host work apply. Where a function cannot take what the import carries (no template, a foreign hash), the owning module adds an **internal** sibling (`.internal()`, reachable only through `invoke`) that shares the create code. `import` never writes another module's table | the import writing tables directly; a rehearsal through savepoints, which needs a dispatcher change and still would not see the host refusals that happen after commit |
 | D6 | One module `import` (crate `products/import`, `keel-import`), named by **both** bundles `dns` and `panel`, so it is loaded once when either is enabled, and it imports the parts whose functions the installation has. It depends on no product crate; it reaches them by function name | a module per product: two plans and two runs of one archive on an installation with both products · a platform module: product knowledge in `keel-system` |
 | D7 | **Panel logins get new passwords**; mailbox, FTP and MariaDB hashes are **carried** when their scheme is one the target daemon verifies, otherwise a new password is issued. New passwords are sealed in `import_secret` and answered **once** by a download | carrying `$1$` panel hashes into `auth`: a legacy verifier in the security core for a handful of logins · decrypting mailbox passwords with the panel's key: puts every plaintext in the archive and makes the reader handle a private key |
-| D8 | Admin-level only, no license feature | gating migration from another product behind an edition |
+| D8 | Admin-level only | gating migration from another product behind an edition |
 
 ## 2. Transport
 
@@ -564,8 +564,7 @@ CLI first; screens through the existing renderers in the same steps (descriptors
    A deleted object (or one deleted here by hand before) and a forgotten account turn the row
    `undone`: `target_id`, `applied`, `applied_digest` and `created_by_run` empty, its unread
    secrets deleted, in the transaction of the step. A row that stays keeps everything, the reason in `run_problems`
-   as a warning. A missing function or a licence refusal of a module fails the step, it never
-   counts as gone. The plan is refreshed in the closing write of the undo (the rows say `create`
+   as a warning. A missing function of a module fails the step, it never counts as gone. The plan is refreshed in the closing write of the undo (the rows say `create`
    again), of a cancelled or interrupted one too unless the deletion of an account is under way, so
    that account is not forgotten. Nothing changes on the other panel.
 

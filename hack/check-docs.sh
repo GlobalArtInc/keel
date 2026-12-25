@@ -101,8 +101,6 @@ M4_NAMES = {
 }
 
 M5_NAMES = {
-    "exempt_from_read_only": "pub fn exempt_from_read_only",
-    "BootLicense": "pub struct BootLicense",
     "StatCollector": "pub struct StatCollector",
     "per_subject": "pub fn per_subject",
     "StatValue": "pub struct StatValue",
@@ -251,6 +249,7 @@ ci_text = "\n".join(ci)
 RETIRED_TESTS = {
     "a_changed_byte_of_a_signed_lease_never_opens_as_another_lease",
     "a_clock_moved_backwards_does_not_revive_an_expired_lease",
+    "a_function_of_a_feature_not_in_the_set_answers_license_and_is_cut_from_the_projection_and_the_menu",
     "a_lease_for_another_instance_id_is_refused",
     "a_lease_issued_before_the_installed_one_is_refused",
     "a_lease_signed_with_the_license_key_installs_and_a_changed_byte_does_not",
@@ -262,6 +261,7 @@ RETIRED_TESTS = {
     "license_none_keeps_every_feature_of_every_enabled_product",
     "of_two_leases_only_the_older_is_ever_refused_as_a_replacement",
     "read_only_keeps_reads_login_and_license_install",
+    "the_m4_feature_set_names_every_feature_of_every_enabled_product",
     "the_feature_set_is_the_union_of_the_listed_editions",
     "the_installation_works_until_expires_then_in_grace_then_read_only",
     "the_state_only_moves_forward_and_grace_never_ends_before_expiry",

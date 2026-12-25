@@ -18,7 +18,7 @@ a function is then the module id alone. A function declares:
 
 - its parameters as JSON Schema, produced from a Rust type through `schemars`;
 - its result, likewise;
-- its access: the minimum level, a permission key and, optionally, a license feature;
+- its access: the minimum level and a permission key;
 - its mode, `read` or `write`;
 - its screen: the `ui` block described below.
 
@@ -424,8 +424,7 @@ connection from the pool without a transaction.
 | Audit          | off by default                                 | event after commit or rollback                        |
 | HTTP verb      | `GET` allowed for `kind: list` and `kind: get` | `POST`                                               |
 
-There is no read-only mode of an installation. The builder method `exempt_from_read_only()`, which
-marked the functions such a mode kept, has no effect and leaves in 0.8.0.
+There is no read-only mode of an installation.
 
 ### Guards
 
@@ -437,12 +436,6 @@ The guard stage runs the checks a function's `access` and its registrations impl
 - **Permission.** `access.permission` is a key such as `dns.zone.manage`, with defaults per
   level supplied by the module that registers it and stored by the `auth` module through
   `PermissionSource` (see [03-access.md](03-access.md)).
-- **Feature.** `access.feature` must be enabled for the installation. The enabled set is the
-  union, over the enabled products, of the features of every edition the bundle declares, so every
-  installation has every feature of what it enables; the guard leaves in 0.8.0. A function whose
-  feature is not in the set is absent from the menu and answers `402`. A function of a disabled
-  product is never registered, so its name is unknown to the resolve stage and answers `not_found`,
-  not `402`.
 - **Token scope.** An API token or a peer token may be limited to a mask of functions, a level
   ceiling and on-behalf rights; a token scoped to one function receives `403` on another,
   `keel.error.token_scope` with the function in `params`, and a read-only token receives
@@ -476,6 +469,11 @@ The scoping rules themselves — `Owned`, `scope_by_account`, `resolve_account`,
 are specified in [03-access.md](03-access.md).
 
 ### Strip and `forbidden_field`
+
+A column of a `ui` block may declare a level only when the row schema of the result describes its
+key: the rows of `data[]` for the columns of a list, the rows of `bands.<id>[]` for the columns of
+a report band. The kernel does not start with a module that breaks the rule and refuses a plugin
+that does, naming the module, the function and the column.
 
 A field or column whose `x-keel.level` is above the caller's level does not exist for that
 caller:
@@ -688,7 +686,7 @@ each code originates in the pipeline.
 
 | Stage                | Codes                                                                                  |
 |----------------------|----------------------------------------------------------------------------------------|
-| Guards               | `unauthenticated` 401, `forbidden` 403, `license` 402, `rate_limited` 429 (module guard) |
+| Guards               | `unauthenticated` 401, `forbidden` 403, `rate_limited` 429 (module guard)                |
 | OwnedGuard, handler  | `not_found` 404                                                                        |
 | Strip and validate   | `forbidden_field` 403, `validation` 422                                                |
 | Idempotency          | `idempotency_mismatch` 409                                                             |

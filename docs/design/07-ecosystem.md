@@ -309,8 +309,8 @@ A token carries three scope facets, fixed when the pair code is issued:
 A call with a peer token runs as the link's principal at the granted level, at most `admin`, with
 `scope` the peer scope and `via` the link (`Peer(<link id>)`); since the stored principal is
 `service`, the level facet is the level it acts at rather than a minimum with the stored level. The
-dispatcher enforces the token scope in its guards together with level, permission and license
-feature ([02-functions.md](02-functions.md)): a token scoped to one function receives `403` on any
+dispatcher enforces the token scope in its guards together with level and permission
+([02-functions.md](02-functions.md)): a token scoped to one function receives `403` on any
 other. A token created under a peer token defaults to the peer's masks, and a scope of function
 masks contains a peer scope whose masks it covers, so nothing a peer derives is ever a full or a
 read-only scope. A peer with the narrowest useful scope is the expected configuration; the pairing

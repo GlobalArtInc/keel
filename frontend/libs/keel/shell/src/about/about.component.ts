@@ -13,23 +13,17 @@ export const ABOUT_VERSION_KEY = 'keel.shell.about.version';
 export const ABOUT_API_KEY = 'keel.shell.about.api';
 export const ABOUT_PRODUCTS_KEY = 'keel.shell.about.products';
 export const ABOUT_NO_PRODUCTS_KEY = 'keel.shell.about.no_products';
-export const ABOUT_EDITION_KEY = 'keel.shell.about.edition';
 
 export interface ProductView {
   id: string;
   name: string;
-  edition: string | null;
 }
 
 export function productViews(
   products: readonly BootProduct[],
   label: (key: string) => string,
 ): ProductView[] {
-  return products.map((product) => ({
-    id: product.id,
-    name: label(product.name),
-    edition: product.edition ?? null,
-  }));
+  return products.map((product) => ({ id: product.id, name: label(product.name) }));
 }
 
 @Component({
@@ -47,9 +41,6 @@ export function productViews(
           @for (product of products(); track product.id) {
             <li class="product" [attr.data-product]="product.id">
               <span class="product__name">{{ product.name }}</span>
-              @if (product.edition !== null) {
-                <span class="product__edition">{{ editionOf(product.edition) }}</span>
-              }
             </li>
           }
         </ul>
@@ -84,20 +75,12 @@ export function productViews(
       list-style: none;
     }
     .product {
-      display: flex;
-      gap: 8px;
-      align-items: baseline;
-      justify-content: space-between;
       padding: 12px;
       background-color: var(--phx-tonal);
       border-radius: var(--phx-radius-medium);
     }
     .product__name {
       font: var(--phx-heading-14);
-    }
-    .product__edition {
-      font: var(--phx-text-12-single);
-      color: var(--phx-ink-muted);
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -118,8 +101,4 @@ export class KeelAboutComponent {
   protected readonly title = computed(() => this.i18n.t(ABOUT_TITLE_KEY));
   protected readonly productsTitle = computed(() => this.i18n.t(ABOUT_PRODUCTS_KEY));
   protected readonly noProducts = computed(() => this.i18n.t(ABOUT_NO_PRODUCTS_KEY));
-
-  protected editionOf(edition: string): string {
-    return this.i18n.t(ABOUT_EDITION_KEY, { edition });
-  }
 }

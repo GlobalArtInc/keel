@@ -681,7 +681,6 @@ mod demo {
             listed.push_str(&format!("\npanel\tdisabled\t{}", env!("CARGO_PKG_VERSION")));
         }
         assert_eq!(site.ok(&["product", "list"]).trim(), listed);
-        assert_eq!(site.ok(&["product", "features"]), "");
         let migrated = site.ok(&["migrate"]);
         assert!(migrated.contains("note: applied"), "{migrated}");
 

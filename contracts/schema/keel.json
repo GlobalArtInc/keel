@@ -13,12 +13,6 @@
             "string",
             "null"
           ]
-        },
-        "feature": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -243,22 +237,6 @@
             }
           ]
         },
-        "features": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "license": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BootLicense"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "menu": {
           "type": "array",
           "items": {
@@ -318,7 +296,6 @@
         "keel",
         "products",
         "brand",
-        "features",
         "menu",
         "dashboard",
         "views",
@@ -358,31 +335,6 @@
         "name",
         "hue",
         "chroma"
-      ]
-    },
-    "BootLicense": {
-      "type": "object",
-      "properties": {
-        "state": {
-          "$ref": "#/$defs/LicenseState"
-        },
-        "expiresAt": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "date-time"
-        },
-        "graceEndsAt": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "state"
       ]
     },
     "BootMenuGroup": {
@@ -546,12 +498,6 @@
         },
         "name": {
           "type": "string"
-        },
-        "edition": {
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "brand": {
           "$ref": "#/$defs/BootBrand"
@@ -2245,15 +2191,6 @@
         "reseller",
         "admin",
         "owner"
-      ]
-    },
-    "LicenseState": {
-      "type": "string",
-      "enum": [
-        "none",
-        "valid",
-        "grace",
-        "read_only"
       ]
     },
     "Link": {

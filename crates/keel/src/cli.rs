@@ -25,7 +25,6 @@ use crate::privileged::{
 use crate::products::{Switched, Wanted};
 use crate::runtime::{Runtime, Stopped};
 
-const LICENSE_RETIRED: &str = "warning: keel license install is retired; Keel needs no license, every installation has all features";
 const UPDATE_CHECK: &str = "update.check";
 const UPDATE_APPLY: &str = "update.apply";
 const UPDATE_ROLLBACK: &str = "update.rollback";
@@ -48,9 +47,7 @@ pub(crate) enum Command {
     Serve,
     #[command(about = "Apply the migrations of the enabled composition and exit")]
     Migrate,
-    #[command(
-        about = "List product bundles and their license features, enable or disable a bundle"
-    )]
+    #[command(about = "List product bundles, enable or disable a bundle")]
     Product {
         #[command(subcommand)]
         action: ProductAction,
@@ -65,8 +62,6 @@ pub(crate) enum Command {
         about = "The one root code path of the installation: serves the update policy, and the host policy once a product loads the host module"
     )]
     Privileged(PrivilegedArgs),
-    #[command(hide = true)]
-    License(LicenseCommand),
     #[command(about = "Write a backup archive of the installation, or inspect the manifest of one")]
     Backup(BackupArgs),
     #[command(about = "Restore a backup archive while the service is stopped")]
@@ -368,8 +363,6 @@ impl UpdateStep {
 pub(crate) enum ProductAction {
     #[command(about = "Print every bundle this binary carries with its state")]
     List,
-    #[command(about = "Print the license features of the enabled bundles, one per line")]
-    Features,
     #[command(
         about = "Enable a bundle: over the control socket while the service runs, which restarts it, or in the database while it is stopped"
     )]
@@ -385,12 +378,6 @@ pub(crate) enum ProductAction {
         )]
         switch_remote: bool,
     },
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct LicenseCommand {
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
-    pub(crate) args: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -494,12 +481,6 @@ impl Runtime {
                             }
                             return Ok(ExitCode::SUCCESS);
                         }
-                        ProductAction::Features => {
-                            for feature in self.product_features(&config).await? {
-                                println!("{feature}");
-                            }
-                            return Ok(ExitCode::SUCCESS);
-                        }
                         ProductAction::Enable { id } => (id, Wanted::Enabled, false),
                         ProductAction::Disable { id, switch_remote } => {
                             (id, Wanted::Disabled, switch_remote)
@@ -563,10 +544,6 @@ impl Runtime {
                         None => load(cli.config.as_deref())?.socket,
                     };
                     Ok(update(&socket, &args).await)
-                }
-                Command::License(_) => {
-                    eprintln!("{LICENSE_RETIRED}");
-                    Ok(ExitCode::SUCCESS)
                 }
                 Command::Backup(args) => {
                     let config = load(cli.config.as_deref())?;
@@ -986,8 +963,6 @@ async fn signals() {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
-
     use super::*;
 
     #[test]
@@ -1003,13 +978,6 @@ mod tests {
             cli.command,
             Command::Product {
                 action: ProductAction::List
-            }
-        ));
-        let cli = Cli::try_parse_from(["keel", "product", "features"]).unwrap();
-        assert!(matches!(
-            cli.command,
-            Command::Product {
-                action: ProductAction::Features
             }
         ));
         let cli = Cli::try_parse_from(["keel", "product", "enable", "demo"]).unwrap();
@@ -1042,32 +1010,6 @@ mod tests {
                 }
             }
         ));
-    }
-
-    #[test]
-    fn the_retired_license_command_takes_any_arguments_and_stays_out_of_the_help() {
-        let cli = Cli::try_parse_from([
-            "keel",
-            "license",
-            "install",
-            "/root/keel.lease",
-            "--socket",
-            "/run/keel/core.sock",
-            "--out",
-            "table",
-        ])
-        .unwrap();
-        let Command::License(args) = cli.command else {
-            panic!("{:?}", cli.command);
-        };
-        assert_eq!(args.args.len(), 6);
-        assert!(Cli::try_parse_from(["keel", "license"]).is_ok());
-        assert!(
-            Cli::command()
-                .find_subcommand("license")
-                .unwrap()
-                .is_hide_set()
-        );
     }
 
     #[test]

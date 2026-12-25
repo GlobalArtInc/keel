@@ -93,10 +93,7 @@ The binary exposes the following subcommands:
 call requests a restart), and a direct write of `keel_kv.products` under the
 `keelinst` lock while it is stopped; the enabled set is read once at boot. The direct path came
 first, in M0; the socket path and the restart came with the operator plane of M4. Any bundle the
-binary carries may be enabled: there are no editions and no license keys. `keel license install
-<file>`, which used to send a lease over the socket, stays through 0.7 as a hidden command that
-prints a warning to stderr and exits 0 without touching the socket, so deployment automation
-written for a keyed installation keeps working; it leaves in 0.8. The restart is a
+binary carries may be enabled: there are no editions and no license keys. The restart is a
 distinguished exit status: the switch queues the internal task `keel.restart`, which drains the
 task queue, takes the pre-change dump into `backups/pre-restart-<version>-<instant>/` and then
 makes the kernel exit with status `75`; `keel.service` carries `RestartForceExitStatus=75` and

@@ -29,7 +29,6 @@ static DEMO_BUNDLE: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[],
     i18n: &[("en", r#"{ "product": { "demo": { "brand": "Demo" } } }"#)],
     assets: &[Asset {
         id: "product.demo.logo",

@@ -298,8 +298,7 @@ prune`.
 
 `key TEXT`, `value jsonb`. A small key-value store for values that exist once per installation:
 the instance id and its key, the wrapped secret key, the enabled products, the history of versions
-that ran against this database, and the monotonic time that the license module uses against clock
-changes ([05-modules.md](05-modules.md)).
+that ran against this database ([05-modules.md](05-modules.md)).
 
 The kernel writes `instance_id` (a ULID, the same value as `instance.id` in the data directory),
 `secret_key` (the wrapped data key, see "Secrets") and `instance_key` (the Ed25519 seed of the

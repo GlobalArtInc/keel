@@ -56,7 +56,6 @@ impl KeelError {
         conflict => Conflict,
         idempotency_mismatch => IdempotencyMismatch,
         limit_exceeded => LimitExceeded,
-        license => License,
         rate_limited => RateLimited,
         unavailable => Unavailable,
         peer => Peer,
@@ -193,7 +192,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn every_error_code_has_a_constructor_that_keeps_the_key() {
+    fn every_error_code_but_license_has_a_constructor_that_keeps_the_key() {
         let built = [
             KeelError::validation("k"),
             KeelError::forbidden("k"),
@@ -203,14 +202,17 @@ mod tests {
             KeelError::conflict("k"),
             KeelError::idempotency_mismatch("k"),
             KeelError::limit_exceeded("k"),
-            KeelError::license("k"),
             KeelError::rate_limited("k"),
             KeelError::unavailable("k"),
             KeelError::peer("k"),
             KeelError::internal("k"),
         ];
-        assert_eq!(built.len(), ErrorCode::ALL.len());
-        for (error, code) in built.iter().zip(ErrorCode::ALL) {
+        let raised: Vec<ErrorCode> = ErrorCode::ALL
+            .into_iter()
+            .filter(|code| *code != ErrorCode::License)
+            .collect();
+        assert_eq!(built.len(), raised.len());
+        for (error, code) in built.iter().zip(raised) {
             assert_eq!(error.code(), code);
             assert_eq!(error.key(), "k");
             assert_eq!(error.status(), code.status());

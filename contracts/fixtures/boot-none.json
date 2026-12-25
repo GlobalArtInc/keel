@@ -1,6 +1,6 @@
 {
   "keel": {
-    "version": "0.7.0-rc.17",
+    "version": "0.8.0-rc.1",
     "api": 1
   },
   "products": [],
@@ -20,8 +20,6 @@
     "tz": null,
     "totp": false
   },
-  "features": [],
-  "license": null,
   "menu": [
     {
       "id": "access",
@@ -126,6 +124,6 @@
   ],
   "dashboard_refresh": 60,
   "views": [],
-  "meta": "m-b4d81639b25c01a7",
+  "meta": "m-eb0429991b221062",
   "problems": null
 }

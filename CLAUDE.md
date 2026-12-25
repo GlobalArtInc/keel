@@ -34,5 +34,5 @@ an id for machines: KeelDNS is `dns`, KeelPanel is `panel`, KeelBill is `bill`; 
 dogfood bundle, compiled in only behind the `demo` feature. One installation per host: binary and
 CLI `keel`, unix user `keel`, `/opt/keel`, `/etc/keel`, `/var/lib/keel`, `/run/keel`, database
 and schema `keel`, cookie `__Host-keel_session`. Product ids name bundles, module groups, menu
-groups, features, the `--product` flag and the prefixes `keel-<product>-` in shared
+groups, the `--product` flag and the prefixes `keel-<product>-` in shared
 include directories.

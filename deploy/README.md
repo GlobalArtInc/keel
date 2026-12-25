@@ -559,9 +559,8 @@ reload them; a failed unit raises `hosting.service.down`. `hack/panel-vm.sh file
 ## Licenses
 
 Keel has no editions and no license keys: every bundle the binary carries may be enabled, and
-every installation has every function. `keel license install <file>` stays through 0.7 as a
-hidden command that prints a warning to stderr and exits 0 without touching the control socket, so
-an installation script written for a keyed installation keeps working; it is removed in 0.8. An
+every installation has every function. There is no `keel license install` any more: an
+installation script written for a keyed installation must drop that step. An
 installation that held a lease before the update keeps the stored lease in `keel_kv` unread, and
 rolling back to an older version brings it back into force.
 
@@ -871,8 +870,6 @@ records.
   address of `--listen` for a generated one.
 - ACME for the listener's certificate, the certificate button of the settings and the problem of
   a certificate about to expire; until then the pair is the generated one or the operator's.
-- The edition ceiling of account limits and `keel product features`, which lists every feature
-  of every edition.
 - Backup targets other than the local directory, for the installation backup and the site
   archives alike: the S3 target and the crate `keel-storage`.
 - The findings of the M5 security review recorded without a fix: an FTP directory the hosting

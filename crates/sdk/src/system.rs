@@ -199,11 +199,6 @@ pub trait PermissionCatalogue: Send + Sync {
     fn holds(&self, principal: &Principal, key: &str) -> bool;
 }
 
-pub trait Features: Send + Sync {
-    fn enabled(&self) -> Vec<String>;
-    fn allows(&self, feature: &str) -> bool;
-}
-
 #[derive(Clone, Debug)]
 pub struct Installation {
     pub instance: Option<Id>,
@@ -591,7 +586,6 @@ pub struct BackupManifest {
 pub struct BackupProduct {
     pub id: String,
     pub version: String,
-    pub edition: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

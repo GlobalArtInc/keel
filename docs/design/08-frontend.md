@@ -629,8 +629,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
 `contracts/icons.json`, so the shell never receives an unknown icon.
 
 - `/boot` is the first request. It returns the `keel` version and API, the enabled products with
-  their brands and editions, the effective brand, the principal with `lang`, `tz`, `actor` and
-  `totp`, the enabled features, the license state, the menu already cut to the principal's level
+  their brands, the effective brand, the principal with `lang`, `tz`, `actor` and
+  `totp`, the menu already cut to the principal's level
   with a `product` on every group, the dashboard, the list of custom views, the meta version and
   the count of open problems. The effective brand is the brand of the leading product: the only
   product enabled, or else the one of several whose `bridges` name every other enabled product
@@ -799,7 +799,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `/brand/mark.svg` and needs no
   product code in the browser.
 - Metadata cache keyed by the meta version. Descriptor responses carry an `ETag` computed from the
-  build, the loaded module set, the enabled products with their editions, the language, the
+  build, the loaded module set, the enabled products, the language, the
   principal id and the principal's `acl_gen`, which is incremented in the same transaction that
   changes the principal's permissions, role or account (for a reseller subtree, by path). Responses
   are `private, no-store`; the shell keeps its own cache keyed by `/boot.meta` and
@@ -939,19 +939,17 @@ rule that a gap is closed in phoenix-ui rather than worked around in the Keel ru
 A custom view is a screen written by the product in TypeScript instead of being derived from a
 descriptor. It is registered on both sides.
 
-On the server a module registers the view without a screen descriptor but with access, a menu entry
-and the features it needs, so the menu, the level check and the license guard treat it like any
-function:
+On the server a module registers the view without a screen descriptor but with access and a menu
+entry, so the menu, the level check and the permission check treat it like any function:
 
 ```
-r.view("hosting.file-manager", ViewSpec { access, menu, needs })
+r.view("hosting.file-manager", ViewSpec { access, menu })
 ```
 
 `menu` is an optional `MenuNode` pointing at the view, which goes through the same ownership,
 group and label checks as any node and must carry a label of its own, since a view has no screen
-title; its item in `/boot.menu` carries no `kind`. `access.feature` and `needs` go through the feature
-guard like a function's, so a view whose feature the lease does not grant leaves `/boot.views`
-and the menu.
+title; its item in `/boot.menu` carries no `kind`. A view the principal's level or permission does not
+admit leaves `/boot.views` and the menu.
 
 `/boot.views` lists the registered views. On the client the product registers a component for the
 name through `provideKeelViews([{ func, component }])`, and the component receives:

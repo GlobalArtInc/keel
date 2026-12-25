@@ -230,7 +230,6 @@ export type {
 } from './notifications/notification-centre.component';
 export {
   ABOUT_API_KEY,
-  ABOUT_EDITION_KEY,
   ABOUT_NO_PRODUCTS_KEY,
   ABOUT_PRODUCTS_KEY,
   ABOUT_TITLE_KEY,
@@ -344,4 +343,4 @@ export { KeelMethodCardsComponent } from './method/method-cards.component';
 export { KeelMethodFormComponent } from './method/method-form.component';
 export type { MethodState } from './method/method-form.component';
 
-export const KEEL_SHELL_VERSION = '0.7.0-rc.17';
+export const KEEL_SHELL_VERSION = '0.8.0-rc.1';

@@ -45,6 +45,22 @@ const KERNEL_RU: &str = include_str!("../../i18n/ru.json");
 struct Nothing {}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
+struct Sums {
+    bands: SumBands,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct SumBands {
+    rows: Vec<SumRow>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct SumRow {
+    name: String,
+    secret: u64,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
 struct Pong {
     login: String,
     level: Level,
@@ -225,7 +241,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
     )
     .function(
-        function::<Nothing, Nothing>("probe.report.sums")
+        function::<Nothing, Sums>("probe.report.sums")
             .kind(Kind::Report)
             .level(Level::User)
             .unowned()
@@ -241,7 +257,11 @@ fn init(r: &mut Registrar) -> Result<()> {
                 )
                 .chart(Chart::new("mine", ChartType::Line, "probe.ping"))
                 .chart(Chart::new("all", ChartType::Bar, "probe.series")))
-            .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            .handler(|_: Call<Nothing>| async {
+                Ok(Sums {
+                    bands: SumBands { rows: Vec::new() },
+                })
+            }),
     )
     .function(
         function::<Nothing, Seen>("probe.client")

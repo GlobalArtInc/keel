@@ -84,7 +84,6 @@ impl Site {
                 .map(|bundle| BackupProduct {
                     id: bundle.id.to_owned(),
                     version: bundle.version.to_owned(),
-                    edition: None,
                 })
                 .collect(),
             data_dir: graph.data_dir().to_owned(),

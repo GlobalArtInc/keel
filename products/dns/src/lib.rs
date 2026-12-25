@@ -32,16 +32,6 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[
-        Edition {
-            id: "lite",
-            features: &["dns.zones", "dns.secondary"],
-        },
-        Edition {
-            id: "pro",
-            features: &["dns.zones", "dns.dnssec", "dns.secondary"],
-        },
-    ],
     i18n: &[
         ("en", include_str!("../i18n/en.json")),
         ("ru", include_str!("../i18n/ru.json")),
@@ -69,8 +59,7 @@ mod tests {
     const PLATFORM_FILL: &str = "#3a69e4";
 
     #[test]
-    fn the_bundle_names_host_the_zones_records_templates_and_import_modules_one_group_and_the_lite_edition()
-     {
+    fn the_bundle_names_host_the_zones_records_templates_and_import_modules_and_one_group() {
         assert_eq!(MANIFEST.id, "dns");
         assert_eq!(
             MANIFEST.module_ids().collect::<Vec<_>>(),
@@ -80,9 +69,6 @@ mod tests {
         assert_eq!(MANIFEST.menu[0].id, "dns");
         assert_eq!(MANIFEST.menu[0].label, "menu.dns");
         assert_eq!(MANIFEST.menu[0].icon, "globe");
-        let edition = MANIFEST.default_edition().expect("the lite edition");
-        assert_eq!(edition.id, "lite");
-        assert_eq!(edition.features, ["dns.zones", "dns.secondary"]);
         let logo = MANIFEST.logo().expect("the logo asset");
         assert_eq!(logo.id, LOGO);
         assert_eq!(logo.content_type, "image/svg+xml");

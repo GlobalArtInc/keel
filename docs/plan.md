@@ -9504,9 +9504,10 @@ named for M7 at the end.
 - [x] The removal of records no longer asks to type their count: a plain confirmation is enough for
   something that is entered again in a moment.
 - [x] Keel has no editions since 2026-12-24: the `license` module is gone, every installation has
-  every function, and the code is under the MIT License. The types the module left in the SDK
-  (`Features::edition`, `Degradation`, `LicenseKey`) go next, their place in the API in 0.8. Its keys
-  stay in the translation service, listed as `retired`, so that older versions can be rebuilt.
+  every function, and the code is under the MIT License. 0.8.0 took the editions, the access feature,
+  `keel product features` and `keel license install` out of the SDK, the contract and the interface.
+  The keys of the module stay in the translation service, listed as `retired`, so that older
+  versions can be rebuilt.
 - [x] Closed on 2026-12-24, by the owner's remarks: a section of the menu opens its first tab, so DNS
   leads to the zones and not to the tab left open last; 16 px between the strip of tabs and any page;
   an empty list shows its title without a round button that repeated the one in the panel.

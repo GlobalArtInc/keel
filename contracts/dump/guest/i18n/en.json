@@ -453,7 +453,6 @@
       "shell": {
         "about": {
           "api": "API version",
-          "edition": "Edition {edition}",
           "no_products": "No product is enabled",
           "products": "Products",
           "title": "About this installation",

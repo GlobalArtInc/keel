@@ -213,7 +213,6 @@ function demoOnly(boot: Boot): Boot {
     ...boot,
     products: boot.products.filter((product) => !others.has(product.id)),
     brand: KEEL_BOOT.one.brand,
-    features: boot.features.filter((feature) => !others.has(feature.split('.')[0] ?? '')),
     menu: boot.menu.filter((group) => !others.has(group.product ?? '')),
   };
 }

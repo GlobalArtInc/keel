@@ -185,7 +185,7 @@ The socket the `Local` executor connects to is fixed by the directory layout:
 `keel-host-agent` is what the `privileged` subcommand runs under the `host` policy: the socket
 with the `SO_PEERCRED` check, the policy loader for `agent.yaml`, the built-in operation
 catalogue, the `AgentOp` contributions of product modules, the journald audit and the
-impersonation helper. The agent knows nothing about the database, the license or HTTP. It is
+impersonation helper. The agent knows nothing about the database or HTTP. It is
 compiled into the same binary, so the catalogue the kernel calls and the catalogue the agent
 executes are always from the same build.
 

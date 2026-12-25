@@ -1358,7 +1358,6 @@ impl Action {
 pub struct ViewSpec {
     pub access: Access,
     pub menu: Option<MenuNode>,
-    pub needs: Vec<String>,
 }
 
 impl ViewSpec {
@@ -1367,10 +1366,8 @@ impl ViewSpec {
             access: Access {
                 level,
                 permission: None,
-                feature: None,
             },
             menu: None,
-            needs: Vec::new(),
         }
     }
 
@@ -1381,15 +1378,6 @@ impl ViewSpec {
 
     pub fn menu(mut self, node: MenuNode) -> Self {
         self.menu = Some(node);
-        self
-    }
-
-    pub fn needs<I, S>(mut self, features: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        self.needs = features.into_iter().map(Into::into).collect();
         self
     }
 }
@@ -2310,26 +2298,22 @@ mod tests {
     }
 
     #[test]
-    fn a_view_spec_starts_from_a_level_and_collects_the_permission_menu_and_features() {
+    fn a_view_spec_starts_from_a_level_and_collects_the_permission_and_menu() {
         let spec = ViewSpec::new(Level::Reseller)
             .permission("hosting.file.manage")
-            .menu(MenuNode::new("hosting/files", "hosting.file-manager").icon("folder"))
-            .needs(["hosting.web"]);
+            .menu(MenuNode::new("hosting/files", "hosting.file-manager").icon("folder"));
         assert_eq!(
             spec,
             ViewSpec {
                 access: Access {
                     level: Level::Reseller,
                     permission: Some("hosting.file.manage".into()),
-                    feature: None,
                 },
                 menu: Some(MenuNode::new("hosting/files", "hosting.file-manager").icon("folder")),
-                needs: vec!["hosting.web".into()],
             }
         );
         let bare = ViewSpec::new(Level::User);
         assert!(bare.access.permission.is_none());
         assert!(bare.menu.is_none());
-        assert!(bare.needs.is_empty());
     }
 }

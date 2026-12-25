@@ -89,8 +89,6 @@ pub struct Access {
     pub level: Level,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub feature: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -474,7 +472,6 @@ mod tests {
             access: Access {
                 level: Level::Reseller,
                 permission: None,
-                feature: None,
             },
             key: None,
             idempotency: Idempotency::Optional,

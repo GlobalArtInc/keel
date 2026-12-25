@@ -360,7 +360,6 @@ pub fn verify(external: Arc<External>, lockout: Arc<Lockout>) -> FunctionDef {
         .mode(Mode::Write)
         .level(Level::Guest)
         .unowned()
-        .exempt_from_read_only()
         .handler(move |call: Call<PasskeyAnswer>| {
             let (external, lockout) = (external.clone(), lockout.clone());
             async move {

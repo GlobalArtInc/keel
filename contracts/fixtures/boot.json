@@ -1,14 +1,12 @@
 { "keel": { "version": "1.2.0", "api": 1 },
   "products": [
-    { "id": "dns", "name": "product.dns.brand", "edition": null,
+    { "id": "dns", "name": "product.dns.brand",
       "brand": { "name": "product.dns.brand", "logo": "/brand/dns/logo.svg", "mark": "/brand/dns/mark.svg", "hue": 264, "chroma": 0.18 } },
-    { "id": "panel", "name": "product.panel.brand", "edition": null,
+    { "id": "panel", "name": "product.panel.brand",
       "brand": { "name": "product.panel.brand", "logo": "/brand/panel/logo.svg", "mark": "/brand/panel/mark.svg", "hue": 264, "chroma": 0.18 } } ],
   "brand": { "name": "product.panel.brand", "logo": "/brand/logo.svg", "mark": "/brand/mark.svg", "hue": 264, "chroma": 0.18 },
   "principal": { "id": "01J8A0000000000000000000B1", "login": "res1", "level": "reseller", "account": "01J8A0000000000000000000A1",
                  "actor": null, "lang": "ru", "tz": null, "totp": false },
-  "features": [],
-  "license": null,
   "menu": [
     { "id": "dns", "product": "dns", "label": "menu.dns", "icon": "globe",
       "items": [ { "path": "dns/zones", "label": "dns.zone.list.title", "func": "dns.zone.list",

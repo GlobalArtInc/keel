@@ -3,7 +3,7 @@ use keel_types::descriptor::KeelAttrs;
 use keel_types::{Descriptor, ErrorCode, FieldError, FileAttrs, Kind, Level};
 use serde_json::{Map, Value};
 
-use super::schema::{Tree, push_index, push_segment};
+use super::schema::{Node, Tree, push_index, push_segment};
 
 pub const MASK: &str = "***";
 
@@ -103,13 +103,30 @@ impl Plan {
     }
 
     pub fn row_visible(&self, key: &str, level: Level) -> bool {
+        self.row_field(key)
+            .and_then(|node| node.attrs.level)
+            .is_none_or(|required| level >= required)
+    }
+
+    pub fn describes_row(&self, key: &str) -> bool {
+        self.row_field(key).is_some()
+    }
+
+    pub fn describes_band_row(&self, band: &str, key: &str) -> bool {
+        self.0
+            .fields
+            .get("bands")
+            .and_then(|bands| bands.nested.fields.get(band))
+            .and_then(|band| band.nested.items.as_deref())
+            .is_some_and(|row| row.fields.contains_key(key))
+    }
+
+    fn row_field(&self, key: &str) -> Option<&Node> {
         self.0
             .fields
             .get("data")
             .and_then(|data| data.nested.items.as_deref())
             .and_then(|row| row.fields.get(key))
-            .and_then(|node| node.attrs.level)
-            .is_none_or(|required| level >= required)
     }
 }
 

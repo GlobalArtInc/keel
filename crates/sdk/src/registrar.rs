@@ -151,7 +151,6 @@ pub struct PermissionDef {
 pub struct ViewDef {
     pub name: String,
     pub access: Access,
-    pub needs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -272,7 +271,6 @@ impl DescriptorPatch {
         self.access = Some(Access {
             level,
             permission: permission.map(str::to_owned),
-            feature: None,
         });
         self
     }
@@ -537,7 +535,6 @@ impl Registrar {
         self.views.push(ViewDef {
             name: name.to_owned(),
             access: spec.access,
-            needs: spec.needs,
         });
         self
     }
@@ -1012,8 +1009,7 @@ mod tests {
                 "dns.zone-map",
                 ViewSpec::new(Level::Reseller)
                     .permission("dns.zone.read")
-                    .menu(MenuNode::new("dns/map", "dns.zone-map").label("dns.zone_map.title"))
-                    .needs(["dns.map"]),
+                    .menu(MenuNode::new("dns/map", "dns.zone-map").label("dns.zone_map.title")),
             )
             .view("dns.zone-health", ViewSpec::new(Level::User))
             .before("dns.zone.delete", |_: Call<Value>| async {
@@ -1061,18 +1057,14 @@ mod tests {
                     access: Access {
                         level: Level::Reseller,
                         permission: Some("dns.zone.read".into()),
-                        feature: None,
                     },
-                    needs: vec!["dns.map".into()],
                 },
                 ViewDef {
                     name: "dns.zone-health".into(),
                     access: Access {
                         level: Level::User,
                         permission: None,
-                        feature: None,
                     },
-                    needs: Vec::new(),
                 },
             ]
         );

@@ -9,7 +9,7 @@ function load(path: string): Boot {
   return JSON.parse(readFileSync(join(CONTRACTS, path), 'utf8')) as Boot;
 }
 
-const NARROWED = ['products', 'brand', 'menu', 'features'];
+const NARROWED = ['products', 'brand', 'menu'];
 
 function untouched(boot: Boot): Record<string, unknown> {
   return Object.fromEntries(Object.entries(boot).filter(([key]) => !NARROWED.includes(key)));
@@ -32,9 +32,6 @@ describe('KEEL_BOOT', () => {
     );
     expect(KEEL_BOOT.one.menu).toEqual(
       dump.menu.filter((group) => !others.has(group.product ?? '')),
-    );
-    expect(KEEL_BOOT.one.features).toEqual(
-      dump.features.filter((feature) => !others.has(feature.split('.')[0] ?? '')),
     );
     expect(untouched(KEEL_BOOT.one)).toEqual(untouched(dump));
   });

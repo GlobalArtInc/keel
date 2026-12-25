@@ -106,7 +106,6 @@ fn foreign_manifest(keel: &str, product: &str) -> BackupManifest {
         products: vec![keel_sdk::system::BackupProduct {
             id: product.to_owned(),
             version: "0.1.0".into(),
-            edition: None,
         }],
         modules: Vec::new(),
         tables: Vec::new(),

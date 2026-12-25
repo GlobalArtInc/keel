@@ -31,7 +31,7 @@ KeelPanel and KeelDNS on the same host has one login and sees the objects of bot
 administrator administers both, and a reseller's subtree is the same subtree in every product. A
 product contributes only vocabulary — the account kinds and roles it creates — and its own owned
 tables, which carry `account_id` like any other. What separates products for a principal is
-permission keys and license features, never a second account table. Products on different hosts
+permission keys, never a second account table. Products on different hosts
 remain separate installations with separate trees, synchronised through `origin` and
 `external_id` ([07-ecosystem.md](07-ecosystem.md)).
 
@@ -120,7 +120,7 @@ the product is enabled. `admin` and `owner` hold every registered key of every e
 administrator of the installation administers all of them, and a lower level holds by default
 every key whose module listed that level, whichever product the module belongs to.
 
-A function declares its access as a triple: level, permission and licence feature.
+A function declares its access as a pair: a level and a permission.
 
 ```rust
 function::<ZoneEdit, Saved>("dns.zone.edit")
@@ -156,20 +156,10 @@ The descriptor a client receives is already projected for its principal: columns
 fields above the caller's level or permission are cut out, so the frontend never renders a
 control the server would refuse.
 
-The dispatcher evaluates access before the handler, in a fixed order: level, permission, licence
-feature, token scope, module guards, then the ownership guard described below. A token whose
-scope names one function receives `forbidden` (403) on any other. The full pipeline is in
+The dispatcher evaluates access before the handler, in a fixed order: level, permission, token
+scope, module guards, then the ownership guard described below. A token whose scope names one
+function receives `forbidden` (403) on any other. The full pipeline is in
 [02-functions.md](02-functions.md).
-
-The feature guard answers `license` (402, `keel.error.license` naming the feature) for a function
-whose feature is not in the feature set, and the projection asks the same question with the level
-and the permission, so such a function leaves the descriptor listing, answers 402 for its own
-descriptor and disappears as an action, a row action, a column's inline edit, a dashboard widget
-and a menu item wherever it is referenced; a custom view that needs such a feature is cut too.
-The feature set is every feature of every edition the enabled products declare, as in M4;
-`/boot.features` carries it, so the list and the menu agree. Nothing leases a feature or an edition
-any more (decision 13 of [11-decisions.md](11-decisions.md)), and no guard makes an installation
-read-only. The feature guard itself leaves in 0.8.0.
 
 ## Delegation
 
@@ -588,8 +578,7 @@ r.contribute(LimitDef::new("dns.zones", Unit::Count).default(50).unlimited(true)
 ```
 
 Values are stored per account in `keel_limit(account_id, key, value)` and inherited along
-`path`: a reseller cannot grant a customer more than it has itself. An edition ceiling from the
-`license` module is foreseen and not built: no edition of M5 carries a limit. A handler checks
+`path`: a reseller cannot grant a customer more than it has itself. A handler checks
 before creating:
 
 ```rust

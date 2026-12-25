@@ -41,13 +41,11 @@ impl<'a> Projection<'a> {
 
     fn admits(&self, access: &Access) -> Result<(), KeelError> {
         guards::level(access, self.principal)?;
-        guards::permission(self.registry, access, self.principal)?;
-        guards::feature(self.registry, access)
+        guards::permission(self.registry, access, self.principal)
     }
 
     pub(crate) fn admits_view(&self, view: &View) -> Result<(), KeelError> {
-        self.admits(view.access())?;
-        guards::needs(self.registry, view.needs())
+        self.admits(view.access())
     }
 
     pub(super) fn callable(&self, name: &str) -> bool {

@@ -26,7 +26,6 @@ export class KeelBoot {
   readonly brand = computed(() => this.payload()?.brand ?? null);
   readonly menu = computed(() => this.payload()?.menu ?? []);
   readonly views = computed(() => this.payload()?.views ?? []);
-  readonly features = computed(() => this.payload()?.features ?? []);
   readonly meta = computed(() => this.payload()?.meta ?? null);
 
   constructor() {

@@ -51,7 +51,6 @@ product's lib crate as `pub static MANIFEST`:
 | `bridges`       | `Bridge { to, local, remote }`: the pair of modules through which this product reaches product `to`; `local` is loaded when `to` is enabled on the same installation, `remote` otherwise. The sides are `&ModuleDef`s rather than ids, so a side cannot name a module the binary lacks, and they stay out of `modules`; the loader attributes the chosen side to the bridging bundle. The first bridge is the `panel` bundle's bridge to `dns`, since M5. |
 | `menu`          | Menu groups (`id`, `label`, `icon`, `order`) under which the modules' `MenuNode`s are placed; group ids are unique across enabled bundles and differ from the platform groups `access`, `monitor` and `system`. |
 | `levels`        | `LevelLabels { labels, disabled }`: level labels and disabled levels ([03-access.md](03-access.md)). |
-| `editions`      | Edition ids with their feature sets. Retired: no lease selects an edition any more and every installation has the features of every edition; the field leaves in 0.8. |
 | `account_kinds` | The account kinds the product creates ([03-access.md](03-access.md)): identifiers, never `system`. |
 | `i18n`          | The bundle's own dictionaries, `(lang, json)` pairs: brand name, menu group labels, level labels. |
 
@@ -187,8 +186,8 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   guest. It exists for traffic between installations that a function cannot carry: the hook of
   `peers`, which a delivery's HMAC signature authenticates, and its pull feed, which answers the
   peer token of a link alone ([07-ecosystem.md](07-ecosystem.md)).
-- Custom views, `r.view("hosting.file-manager", ViewSpec { access, menu, needs })`: a screen
-  without a descriptor but with access rules for the menu and features; the registrar checks the
+- Custom views, `r.view("hosting.file-manager", ViewSpec { access, menu })`: a screen
+  without a descriptor but with access rules for the menu; the registrar checks the
   module prefix of the name and refuses a second view or function under it, and `menu`, an
   optional `MenuNode` pointing at the view, joins the module's menu
   ([08-frontend.md](08-frontend.md)).
@@ -329,8 +328,7 @@ re-entered as a job, answering its `TaskRef`); `Principal`, `Account` and `Level
 an i18n key, an optional field and a source; `ListQuery`, `Page` and `ListSource`, with `fetch_page`
 for a module source that narrows its own query; `MenuNode`; `Secret`; `Id`; the `Owned` trait with
 `scope_by_account`, `resolve_account`, `LimitDef`, `AccountLifecycle` and `PrincipalLifecycle`; `SettingDef`,
-`SettingsSource` and `ConfigSection`; `ProductManifest` with `Brand`, `MenuGroup`, `LevelLabels` and
-`Edition`; `Download` and `DownloadOutcome` for the handler of a `download` function and
+`SettingsSource` and `ConfigSection`; `ProductManifest` with `Brand`, `MenuGroup` and `LevelLabels`; `Download` and `DownloadOutcome` for the handler of a `download` function and
 `keel_sdk::multipart` with `FileAttrs` for the file fields of an `upload`; `DashboardWidget`, the
 contribution behind `/boot.dashboard`; `Idempotency`, which `.idempotent(Idempotency::Required)` on
 the function builder declares ([02-functions.md](02-functions.md)); `keel_sdk::svc` with
@@ -528,18 +526,12 @@ function of a product, and `hack/conformance.sh target/debug/keel` runs it again
 For each composition the script admits webhook deliveries to private addresses, sets
 `auth.shell_url` to the installation's own address, since pairing sends it, and raises
 `auth.rate.guest_per_minute` to 600, since the logins of the groups and the guest calls of pairing
-pass thirty a minute; `keel product features` must name a feature of each first-party product the
-composition enables and none of the others. The groups:
+pass thirty a minute. The groups:
 
 - The generic row is a webhook subscription, which every composition carries and a user may save:
   a probe is a disabled subscription to a sink address under a mask no event matches, and the
   lists, the errors, the webhooks and the event stream run over probes, the export over
   `keel.principal.list`.
-- `features` checks that the listing names no feature the boot leaves out, and the `402` of a
-  function withheld by the default edition of a bundle the composition enables, from a table of
-  the suite (`note.withheld` behind `demo.withheld` for `demo` on `full`). The table applies only
-  while `/boot.license` reports a state, which no installation does any more, so the group keeps
-  the listing check alone until 0.8 removes it.
 - `fields` is the check that a field shown by the descriptor is accepted, at the level of members,
   since the server evaluates no `show_if`: every field the admin's descriptor carries and the
   user's lacks is refused for the user with `403 forbidden_field` naming exactly those paths, and a
@@ -1829,8 +1821,7 @@ the customer's, so the panel adopts none.
 
 The tiles "New user", "New site" and "New database" and the counters "Sites" and "Databases" come from `hosting`, `hosting_site` and `hosting_database`: a counter names its own series for an account and the installation total for an administrator, and none for a reseller.
 
-The editions `lite` and `pro` grant every feature of the bundle alike; `pro` has none of its own
-yet. The functions of `hosting-services` and the configuration editor are for the operator,
+The functions of `hosting-services` and the configuration editor are for the operator,
 `Level::Admin` without permission keys, since a service action or an nginx directive reaches
 beyond one account; the others carry `<entity>.read` and `<entity>.manage` permission keys held
 by users and resellers. Suspending an account locks its hosting users, database users and FTP
@@ -1878,10 +1869,6 @@ pub static MANIFEST: ProductManifest = ProductManifest {
     modules: &[&keel_host::MODULE, &dns_zones::MODULE, &dns_records::MODULE, &dns_templates::MODULE],
     menu: &[MenuGroup { id: "dns", label: "menu.dns", icon: "globe", order: 10 }],
     levels: LevelLabels { labels: &[], disabled: &[] },
-    editions: &[
-        Edition { id: "lite", features: &["dns.zones"] },
-        Edition { id: "pro", features: &["dns.zones", "dns.dnssec"] },
-    ],
     account_kinds: &["user"],
     i18n: &[("en", include_str!("../i18n/en.json")), ("ru", include_str!("../i18n/ru.json"))],
     assets: &[Asset { id: "product.dns.logo", content_type: "image/svg+xml", bytes: include_bytes!("../brand/logo.svg") }],

@@ -303,14 +303,12 @@ fn boot_none_fixture_round_trips_with_no_product_no_view_the_platform_group_alon
             .flat_map(|group| &group.items)
             .all(|item| item.kind.is_some())
     );
-    assert!(boot.features.is_empty());
     let widgets: Vec<(WidgetKind, &str)> = boot
         .dashboard
         .iter()
         .map(|widget| (widget.kind, widget.func.as_str()))
         .collect();
     assert_eq!(widgets, [(WidgetKind::Stat, "keel.widget.accounts")]);
-    assert!(boot.license.is_none());
     assert!(boot.problems.is_none());
 }
 
@@ -319,11 +317,6 @@ fn boot_fixture_round_trips_with_the_platform_brand_and_a_product_on_every_group
     let boot: Boot = round_trip(load("boot.json"));
     assert_eq!(boot.keel.api, keel_types::DESCRIPTOR_VERSION);
     assert_eq!(boot.products.len(), 2);
-    assert!(
-        boot.products
-            .iter()
-            .all(|product| product.edition.is_none())
-    );
     assert_eq!(boot.products[0].brand.name, boot.products[0].name);
     assert_eq!(
         boot.products[0].brand.logo.as_deref(),
@@ -356,7 +349,6 @@ fn boot_fixture_round_trips_with_the_platform_brand_and_a_product_on_every_group
             .map(|badge| badge.problem.as_str()),
         Some("dns.zone_stale")
     );
-    assert!(boot.license.is_none());
     assert!(boot.dashboard.is_empty());
     assert!(boot.problems.is_none());
     assert!(boot.meta.starts_with("m-"));

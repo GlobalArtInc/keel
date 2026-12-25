@@ -181,7 +181,7 @@ source string.
 | `keel` | descriptor data version |
 | `name`, `module` | function name and owning module; the module prefix is enforced at registration |
 | `kind`, `mode` | screen kind and `read \| write`; `mode` selects the dispatcher path (no transaction, no idempotency, no outbox for `read`) |
-| `access` | minimum `level`, required `permission`, licence `feature`; evaluated by the guards |
+| `access` | minimum `level` and required `permission`; evaluated by the guards |
 | `idempotency` | `required` when the function declares `.idempotent(Idempotency::Required)`, absent otherwise; a call without an `Idempotency-Key` then answers `422` (see "Idempotency" below) |
 | `key` | the row key column; its presence makes the function owned, so `OwnedGuard` loads the row's account before the handler ([02-functions.md](02-functions.md)); a function with `ui.read` must name one of its `params` here, since the form loads its values by it: the kernel does not start with a module that breaks the rule and refuses a plugin that does |
 | `params`, `result` | JSON Schema; `keel://ListQuery` is the shared list query, and the result of a list is the page schema, titled `Page_<Row>` after the Rust row type, with `data`, `total`, `totals` and, only when set, `heading` (replaces the title of the screen), `notes` (text lines shown as an information block above the table, or under the empty title when there is no row) and `footer` (one line, in the language of the caller, after the totals at the foot of the list); the example abbreviates its body |
@@ -338,7 +338,7 @@ The request side follows these rules:
 | `conflict` | 409 | a uniqueness or state conflict raised by the handler |
 | `idempotency_mismatch` | 409 | the same `Idempotency-Key` with a different body |
 | `limit_exceeded` | 409 | `call.check_limit(key, current)` found the account's limit reached ([03-access.md](03-access.md)) |
-| `license` | 402 | the required `feature` is not in the feature set, which holds every feature the enabled bundles declare, so no function of a product answers it any more; in practice it comes only from a neighbour older than 0.7.0-rc.5, for a feature its lease leaves out or a write under an expired lease |
+| `license` | 402 | nothing of this version answers it; it comes only from a neighbour older than 0.7.0-rc.5, for a feature its lease leaves out or a write under an expired lease |
 | `rate_limited` | 429 | a rate limit was hit (the `auth` module's login limits or request limits, the refused signatures of an address at the peers hook, the full inbox of a link) |
 | `unavailable` | 503 | the call cannot be executed now — for example, the cluster node that owns the function is unreachable, a sign-in service does not answer or has no free place for another exchange (`auth.error.provider_unreachable`, `auth.error.busy`) |
 | `peer` | 502 | a call to a neighbour product failed: a refusal of the neighbour carrying its key, params and field errors, or the transport and answer errors of the calling module (`peer.error.unreachable`, `dns_peer.error.unreachable`) |
@@ -650,10 +650,6 @@ pub static MANIFEST: ProductManifest = ProductManifest {
     modules: &[&keel_host::MODULE, &dns_zones::MODULE, &dns_records::MODULE, &dns_templates::MODULE],
     menu: &[MenuGroup { id: "dns", label: "menu.dns", icon: "globe", order: 10 }],
     levels: LevelLabels { labels: &[(Level::User, "product.dns.level.user")], disabled: &[] },
-    editions: &[
-        Edition { id: "lite", features: &["dns.zones"] },
-        Edition { id: "pro", features: &["dns.zones", "dns.dnssec", "dns.secondary"] },
-    ],
     account_kinds: &["user"],
     i18n: &[("en", include_str!("../i18n/en.json")), ("ru", include_str!("../i18n/ru.json"))],
     assets: &[Asset { id: "product.dns.logo", content_type: "image/svg+xml", bytes: include_bytes!("../brand/logo.svg") }],
@@ -683,7 +679,7 @@ behind the `demo` feature.
 ## Plugin manifest and frames
 
 A plugin is an external process, in any language, that registers through the same `Registrar` as
-a compiled module: the frontend, the CLI, audit and the licence do not distinguish the two. Its
+a compiled module: the frontend, the CLI and audit do not distinguish the two. Its
 manifest is `keel-plugin.json`.
 
 ```json
@@ -834,17 +830,15 @@ descriptors are cached under.
 ```json
 { "keel": { "version": "1.2.0", "api": 1 },
   "products": [
-    { "id": "dns", "name": "product.dns.brand", "edition": null,
+    { "id": "dns", "name": "product.dns.brand",
       "brand": { "name": "product.dns.brand", "logo": "/brand/dns/logo.svg",
                  "mark": "/brand/dns/mark.svg", "hue": 264, "chroma": 0.12 } },
-    { "id": "panel", "name": "product.panel.brand", "edition": null,
+    { "id": "panel", "name": "product.panel.brand",
       "brand": { "name": "product.panel.brand", "logo": "/brand/panel/logo.svg",
                  "mark": "/brand/panel/mark.svg", "hue": 200, "chroma": 0.10 } } ],
   "brand": { "name": "product.panel.brand", "logo": "/brand/logo.svg", "mark": "/brand/mark.svg", "hue": 200, "chroma": 0.10 },
   "principal": { "id": "01J8…", "login": "res1", "level": "reseller", "account": "01J8A…",
                  "lang": "ru", "tz": "Europe/Belgrade", "actor": null, "totp": true },
-  "features": ["dns.zones", "dns.dnssec", "panel.users", "panel.web"],
-  "license": null,
   "menu": [
     { "id": "dns", "product": "dns", "label": "menu.dns", "icon": "globe",
       "items": [ { "path": "dns/zones", "label": "dns.zone.list.title", "func": "dns.zone.list",
@@ -872,11 +866,9 @@ descriptors are cached under.
 | Field | Meaning |
 |-------|---------|
 | `keel` | version of the installation, which is the version of every product on it, and the API version |
-| `products` | the enabled products in composition order: `id`, `name` (the brand name key), `edition` and the product's own `brand`, with its logo at `/brand/<id>/logo.svg` and, when it ships one, its `mark` at `/brand/<id>/mark.svg`; `edition` is always `null` since 0.7.0-rc.5 and leaves in 0.8.0 |
+| `products` | the enabled products in composition order: `id`, `name` (the brand name key) and the product's own `brand`, with its logo at `/brand/<id>/logo.svg` and, when it ships one, its `mark` at `/brand/<id>/mark.svg` |
 | `brand` | the effective brand: the leading enabled product's brand (the only one enabled, or the one whose `bridges` name every other enabled product) with its logo at `/brand/logo.svg`, otherwise the platform brand `keel.brand` with hue 264, chroma 0.18 and no `logo` member; `mark` is `/brand/mark.svg` for the platform brand and for a leading product that ships one, and is absent once a patch carries its own `logo`; brand name key, logo and mark paths and the theme hue and chroma the shell feeds to `PhxThemeService`; patched per hostname for white-label with the `ManifestPatch` the `ManifestSource` answers for the request's `Host` (`settings_brand`, [05-modules.md](05-modules.md)), every member optional, a patched `name` being literal text rather than a key; the socket boot carries no host and is never patched |
 | `principal` | the effective principal with language and time zone from `settings_pref`, the `actor` when delegated (`su`, on-behalf) and whether TOTP is enrolled; `null` for a guest. `tz` is `null` while the principal has no `tz` preference and on the socket; `totp` is `false` for the owner and while no module provides a `SecondFactorSource`; a non-guest principal whose `actor` arrived without delegation is answered with `500 internal` and `keel.error.actor_not_delegated`, as a call would be |
-| `features` | features of every edition of the enabled products, as one list; a function whose `access.feature` is absent is hidden from the menu and answers `402` |
-| `license` | always `null` since 0.7.0-rc.5, as no installation has a licence; the field and its type `BootLicense` leave in 0.8.0 |
 | `menu` | groups of the enabled bundles and the platform groups `access`, `monitor` and `system` in that order, each with `product` (`null` for the platform), `label` and `icon`, and items projected under the principal's level and permissions as `{ path, label, func, kind?, icon?, badge?, order?, children? }`: `path` is the shell route, `label` the node's own key or the screen title of `func`, `func` the function it opens, `kind` its screen kind, absent on the item of a view registered through `r.view`, which has no descriptor, `badge.problem` a problem key whose open count is shown on the item; `order` the `order` of the node or section, which the browser sorts the main block of the sidebar by, absent while 0 and read as 0 when absent; `children` is present on the item of a menu section only, the section's admitted tabs in the same shape, while `func` and `kind` of the section item are those of its first admitted tab, the section carries no badge, and a section without an admitted tab is omitted; the field is absent while empty, so a client that does not know it opens the first tab; a group without a visible item is omitted |
 | `dashboard` | widgets, `BootWidget { kind, func, title?, limit?, query?, screen?, headerless?, aside?, stacked?, columns?, row_action?, hidden?, collapsed? }`, `kind` being `stat`, `list`, `props` or `chart`, `title` an i18n key that replaces the screen title of `func` as the card title, `query` a `WidgetQuery { filters, series }` (equality `filters` fixed on a `list` widget, whose keys must be columns of the list and whose `value` is one text or an array of which any matches, `DashboardWidget::filter_any`, and `series { key, label }` of a `chart`) `screen` the function or view the card's link opens when it is not `func` (kept only for a principal who may open it), `headerless` a `list` card whose table shows no column header (`DashboardWidget::headerless()`, absent means the header shows), `aside` a card of the right column, `stacked` a `props` card with the label above each value, `columns` the columns of a `list` card by name in the order shown and `row_action` its one row action shown as a button (each only when set), and `collapsed` the card the layout folds; one per `DashboardWidget` contribution whose level the principal meets and whose function it may call: in the stable order of the contributions' `order` (default 0) and then of registration, except that the ones the principal's preference `dashboard.layout { order, hidden, collapsed, shortcuts_hidden, refresh, aside }` names come first in its order, `aside`, when the layout has it, naming the cards of the right column in place of the `aside` flags of the modules, `hidden` set on those the layout hides so the shell can offer them back; names the layout carries that no longer exist are ignored. A `stat` widget's function is a `get` answering `StatValue` (below); empty without a contribution, so `/` redirects to the first menu item. The layout is not part of the metadata version |
 | `shortcuts` | tiles of the home screen, `BootShortcut { screen, label, icon, badge?, hidden? }`, one per `DashboardShortcut` contribution whose `screen` function or view the principal may open, in the stable order of its `order` and then of registration, `hidden` set on those `dashboard.layout.shortcuts_hidden` names so the shell can offer them back, and `badge` the `get` function without required parameters that a `DashboardShortcut::badge` names (kept only for a principal who may call it), answering `{ text: string | null }`: the shell shows the text as a pill on the tile, and an error or `null` leaves the tile without one; absent while empty |

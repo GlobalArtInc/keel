@@ -206,7 +206,6 @@ mod tests {
             access: Access {
                 level: Level::User,
                 permission: None,
-                feature: None,
             },
             key: None,
             idempotency: Idempotency::Optional,

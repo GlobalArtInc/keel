@@ -453,7 +453,6 @@
       "shell": {
         "about": {
           "api": "Версия API",
-          "edition": "Редакция {edition}",
           "no_products": "Продукты не включены",
           "products": "Продукты",
           "title": "Об установке",

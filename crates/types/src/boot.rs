@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -19,8 +18,6 @@ pub struct Boot {
     pub products: Vec<BootProduct>,
     pub brand: BootBrand,
     pub principal: Option<BootPrincipal>,
-    pub features: Vec<String>,
-    pub license: Option<BootLicense>,
     pub menu: Vec<BootMenuGroup>,
     pub dashboard: Vec<BootWidget>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -151,7 +148,6 @@ pub struct Platform {
 pub struct BootProduct {
     pub id: String,
     pub name: String,
-    pub edition: Option<String>,
     pub brand: BootBrand,
 }
 
@@ -213,23 +209,6 @@ pub struct Badge {
     pub problem: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct BootLicense {
-    pub state: LicenseState,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub grace_ends_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LicenseState {
-    None,
-    Valid,
-    Grace,
-    ReadOnly,
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -247,7 +226,6 @@ mod tests {
             products: vec![BootProduct {
                 id: "dns".into(),
                 name: "product.dns.brand".into(),
-                edition: None,
                 brand: BootBrand {
                     name: "product.dns.brand".into(),
                     logo: Some("/brand/dns/logo.svg".into()),
@@ -264,8 +242,6 @@ mod tests {
                 chroma: 0.18,
             },
             principal: None,
-            features: Vec::new(),
-            license: None,
             menu: vec![BootMenuGroup {
                 id: "system".into(),
                 product: None,
@@ -296,13 +272,11 @@ mod tests {
             json!({
                 "keel": { "version": "0.1.0", "api": 1 },
                 "products": [
-                    { "id": "dns", "name": "product.dns.brand", "edition": null,
+                    { "id": "dns", "name": "product.dns.brand",
                       "brand": { "name": "product.dns.brand", "logo": "/brand/dns/logo.svg", "mark": "/brand/dns/mark.svg", "hue": 264, "chroma": 0.12 } }
                 ],
                 "brand": { "name": "keel.brand", "mark": "/brand/mark.svg", "hue": 264, "chroma": 0.18 },
                 "principal": null,
-                "features": [],
-                "license": null,
                 "menu": [
                     { "id": "system", "product": null, "label": "menu.system", "icon": "settings",
                       "items": [ { "path": "system/accounts", "label": "keel.account.list.title",
@@ -593,24 +567,6 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<BootMenuItem>(flat).unwrap().order,
             0
-        );
-    }
-
-    #[test]
-    fn a_boot_license_serialises_its_state_in_snake_case_and_its_dates_in_camel_case() {
-        let license = BootLicense {
-            state: LicenseState::ReadOnly,
-            expires_at: None,
-            grace_ends_at: None,
-        };
-        let wire = serde_json::to_value(&license).unwrap();
-        assert_eq!(
-            wire,
-            json!({ "state": "read_only", "expiresAt": null, "graceEndsAt": null })
-        );
-        assert_eq!(
-            serde_json::from_value::<BootLicense>(wire).unwrap(),
-            license
         );
     }
 
