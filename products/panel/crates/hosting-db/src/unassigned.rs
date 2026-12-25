@@ -684,6 +684,7 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
             error: Set(None),
             detail: Set(None),
             on_host: Set(Some(true)),
+            undumped: Set(false),
             owner_role: Set(held.owner.clone()),
             encoding: Set(held.encoding.clone()),
             size_bytes: Set(held.size_bytes.and_then(|size| i64::try_from(size).ok())),

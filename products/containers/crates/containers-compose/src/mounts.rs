@@ -83,7 +83,7 @@ fn long(
     let (mut kind, mut source, mut target) = (None, None, None);
     let mut read_only = false;
     let mut memory = None;
-    let before = reader.refusals.count();
+    let before = reader.refusals.doubts();
     for (key, name, value) in reader.known_entries("volumes", node, LONG_KEYS, LONG_UNSUPPORTED) {
         match key {
             "type" => kind = reader.text("type", value).map(|text| (value.at, text)),
@@ -93,7 +93,7 @@ fn long(
             _ => memory = Some((name.at, value)),
         }
     }
-    if reader.refusals.count() > before {
+    if reader.refusals.doubts() > before {
         return None;
     }
     let (Some((kind_at, kind)), Some((target_at, target))) = (kind, target) else {
@@ -164,6 +164,9 @@ fn mount(
             reader.refuse_named(at, Why::UndeclaredVolume, source);
             return None;
         };
+        if name.is_empty() {
+            reader.refusals.doubt();
+        }
         Source::Volume {
             key: source.to_owned(),
             name: name.clone(),
@@ -224,7 +227,12 @@ fn beside_the_file(
     Some(Source::Folder { name })
 }
 
-pub(crate) fn settle_files(reader: &mut Reader<'_>, services: &[Service]) {
+pub(crate) fn settle_files(
+    reader: &mut Reader<'_>,
+    services: &[Service],
+    owners: &[usize],
+    clear: &mut [bool],
+) {
     let folders: HashSet<&str> = services
         .iter()
         .flat_map(|service| &service.mounts)
@@ -234,8 +242,9 @@ pub(crate) fn settle_files(reader: &mut Reader<'_>, services: &[Service]) {
             _ => None,
         })
         .collect();
-    for (at, name) in std::mem::take(&mut reader.unclear) {
+    for ((at, name), owner) in std::mem::take(&mut reader.unclear).into_iter().zip(owners) {
         if !folders.contains(name.as_str()) {
+            clear[*owner] = false;
             reader.refuse_named(at, Why::MissingFile, &name);
         }
     }
@@ -298,7 +307,10 @@ pub(crate) fn contents(
             );
             continue;
         };
-        let Some(source) = source else { continue };
+        let Some(source) = source else {
+            reader.refusals.doubt();
+            continue;
+        };
         let (at, target) = target.unwrap_or((at, name));
         let target = if target.starts_with('/') {
             target

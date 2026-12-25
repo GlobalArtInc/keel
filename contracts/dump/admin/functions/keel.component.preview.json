@@ -39,6 +39,16 @@
           "null"
         ]
       },
+      "banner_status": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/NoteTone"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "text": {
         "type": [
           "string",
@@ -50,10 +60,90 @@
         "items": {
           "type": "string"
         }
+      },
+      "option": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ConfirmOption"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
       "items"
-    ]
+    ],
+    "$defs": {
+      "NoteTone": {
+        "type": "string",
+        "enum": [
+          "info",
+          "warning"
+        ]
+      },
+      "ConfirmOption": {
+        "type": "object",
+        "properties": {
+          "param": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content": {
+            "$ref": "#/$defs/ConfirmContent"
+          }
+        },
+        "required": [
+          "param",
+          "label",
+          "content"
+        ]
+      },
+      "ConfirmContent": {
+        "type": "object",
+        "properties": {
+          "banner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "banner_status": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoteTone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      }
+    }
   }
 }

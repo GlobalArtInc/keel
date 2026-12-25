@@ -11,14 +11,22 @@ use crate::protocol::{ERROR_EXEC_FAILED, ERROR_RELOAD_FAILED, ERROR_VALIDATE_FAI
 
 const SERVICE_SUFFIX: &str = ".service";
 const TIMESTAMP_UNIX: &str = "--timestamp=unix";
-const PROPERTIES: &str = "--property=LoadState,ActiveState,MemoryCurrent,ActiveEnterTimestamp";
+const PROPERTIES: &str =
+    "--property=LoadState,ActiveState,MemoryCurrent,ActiveEnterTimestamp,UnitFileState";
 const LOAD_STATE: &str = "LoadState";
 const ACTIVE_STATE: &str = "ActiveState";
 const MEMORY_CURRENT: &str = "MemoryCurrent";
 const ACTIVE_ENTER: &str = "ActiveEnterTimestamp";
+const UNIT_FILE_STATE: &str = "UnitFileState";
 const NOT_FOUND: &str = "not-found";
+const STANDING: &str = "--property=ActiveState,UnitFileState";
 const ACTIVE: &str = "active";
+const INACTIVE: &str = "inactive";
+const FAILED: &str = "failed";
 const UNKNOWN: &str = "unknown";
+const RELOAD: &str = "reload";
+const START: &str = "start";
+const NOW: &str = "--now";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,37 +38,79 @@ pub(super) struct Action {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Unit {
+pub(super) struct Start {
     name: String,
+    #[serde(default)]
+    validate: Option<String>,
+    #[serde(default)]
+    boot: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Stop {
+    name: String,
+    #[serde(default)]
+    boot: bool,
 }
 
 pub(super) fn reload(call: &Call<'_>, args: Action) -> Result<Value, Failure> {
-    act(call, "reload", args)
+    checked(call, &args)?;
+    let reloaded =
+        refresh(call, &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
+    Ok(json!({ "name": args.name, RELOAD: reloaded }))
 }
 
 pub(super) fn restart(call: &Call<'_>, args: Action) -> Result<Value, Failure> {
-    act(call, "restart", args)
+    act(call, "restart", &["restart"], args)
 }
 
-pub(super) fn start(call: &Call<'_>, args: Action) -> Result<Value, Failure> {
-    act(call, "start", args)
+pub(super) fn start(call: &Call<'_>, args: Start) -> Result<Value, Failure> {
+    let command: &[&str] = if args.boot {
+        &["enable", NOW]
+    } else {
+        &[START]
+    };
+    let action = Action {
+        name: args.name,
+        validate: args.validate,
+    };
+    act(call, START, command, action)
 }
 
-pub(super) fn stop(call: &Call<'_>, args: Unit) -> Result<Value, Failure> {
+pub(super) fn stop(call: &Call<'_>, args: Stop) -> Result<Value, Failure> {
     call.service(&args.name)?;
-    control(call, "stop", &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
+    let command: &[&str] = if args.boot {
+        &["disable", NOW]
+    } else {
+        &["stop"]
+    };
+    systemctl(call, command, &args.name)
+        .and_then(|()| {
+            if args.boot {
+                settle(call, &args.name)
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
     Ok(json!({ "name": args.name, "stop": true }))
 }
 
-fn act(call: &Call<'_>, verb: &str, args: Action) -> Result<Value, Failure> {
+fn act(call: &Call<'_>, verb: &str, command: &[&str], args: Action) -> Result<Value, Failure> {
+    checked(call, &args)?;
+    systemctl(call, command, &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
+    Ok(json!({ "name": args.name, verb: true }))
+}
+
+fn checked(call: &Call<'_>, args: &Action) -> Result<(), Failure> {
     call.service(&args.name)?;
     if let Some(check) = &args.validate {
         let argv = call.check(check)?;
         check_passes(call, check, argv)
             .map_err(|failure| failure.rekeyed(ERROR_VALIDATE_FAILED))?;
     }
-    control(call, verb, &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
-    Ok(json!({ "name": args.name, verb: true }))
+    Ok(())
 }
 
 pub(super) fn list(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
@@ -193,7 +243,21 @@ fn described(name: &str, properties: &BTreeMap<&str, &str>) -> Value {
         "installed": installed,
         "memory": memory,
         "since": since,
+        "enabled": starts_with_the_host(properties),
     })
+}
+
+fn starts_with_the_host(properties: &BTreeMap<&str, &str>) -> Option<bool> {
+    match properties.get(UNIT_FILE_STATE).copied() {
+        Some("enabled" | "enabled-runtime") => Some(true),
+        Some("disabled" | "masked" | "masked-runtime") => Some(false),
+        _ => None,
+    }
+}
+
+fn rests(properties: &BTreeMap<&str, &str>) -> bool {
+    properties.get(ACTIVE_STATE) == Some(&INACTIVE)
+        && starts_with_the_host(properties) == Some(false)
 }
 
 fn installed(call: &Call<'_>, entry: &str) -> Result<Vec<String>, Failure> {
@@ -240,15 +304,54 @@ pub(super) fn check_passes(call: &Call<'_>, name: &str, argv: &[String]) -> Resu
     }
 }
 
-pub(super) fn control(call: &Call<'_>, verb: &str, unit: &str) -> Result<(), Failure> {
+pub(super) fn refresh(call: &Call<'_>, unit: &str) -> Result<bool, Failure> {
+    let Err(failure) = systemctl(call, &[RELOAD], unit) else {
+        return Ok(true);
+    };
+    match standing(call, unit) {
+        Ok(text) if blocks(&text).iter().any(rests) => {
+            tracing::info!(
+                unit,
+                "the unit is stopped and does not start with the host, so its reload is left out"
+            );
+            Ok(false)
+        }
+        Ok(_) => Err(failure),
+        Err(unread) => {
+            tracing::warn!(unit, error = %unread.detail, "the state of a unit that did not reload is not known");
+            Err(failure)
+        }
+    }
+}
+
+fn settle(call: &Call<'_>, unit: &str) -> Result<(), Failure> {
+    let text = standing(call, unit)?;
+    let failed = blocks(&text)
+        .iter()
+        .any(|properties| properties.get(ACTIVE_STATE) == Some(&FAILED));
+    if failed {
+        systemctl(call, &["reset-failed"], unit)?;
+    }
+    Ok(())
+}
+
+fn standing(call: &Call<'_>, unit: &str) -> Result<String, Failure> {
+    answer(call, &["show", STANDING], unit)
+}
+
+fn systemctl(call: &Call<'_>, command: &[&str], unit: &str) -> Result<(), Failure> {
+    answer(call, command, unit).map(drop)
+}
+
+fn answer(call: &Call<'_>, command: &[&str], unit: &str) -> Result<String, Failure> {
     let systemctl = &call.policy.tools().systemctl;
     let output = process::run(
         systemctl,
-        [verb, unit],
+        command.iter().copied().chain([unit]),
         call.policy.timeout(tool::SYSTEMCTL),
     )?;
     if output.status.success() {
-        Ok(())
+        Ok(process::stdout(&output))
     } else {
         Err(Failure::new(
             ERROR_EXEC_FAILED,
@@ -262,21 +365,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_show_answer_reads_as_one_block_per_unit_with_memory_and_start_only_when_known() {
-        let text = "ActiveState=active\nLoadState=loaded\nMemoryCurrent=7340032\nActiveEnterTimestamp=@1790000000\n\nLoadState=loaded\nActiveState=inactive\nMemoryCurrent=[not set]\nActiveEnterTimestamp=@1789000000\n\nActiveState=inactive\nLoadState=not-found\nMemoryCurrent=18446744073709551615\nActiveEnterTimestamp=\n";
+    fn a_show_answer_reads_as_one_block_per_unit_with_memory_start_and_autostart_only_when_known() {
+        let text = "ActiveState=active\nLoadState=loaded\nMemoryCurrent=7340032\nActiveEnterTimestamp=@1790000000\nUnitFileState=enabled\n\nLoadState=loaded\nActiveState=inactive\nMemoryCurrent=[not set]\nActiveEnterTimestamp=@1789000000\nUnitFileState=disabled\n\nActiveState=inactive\nLoadState=not-found\nMemoryCurrent=18446744073709551615\nActiveEnterTimestamp=\nUnitFileState=\n";
         let blocks = blocks(text);
         assert_eq!(blocks.len(), 3);
         assert_eq!(
             described("nginx", &blocks[0]),
-            json!({ "name": "nginx", "state": "active", "installed": true, "memory": 7340032, "since": 1790000000 })
+            json!({ "name": "nginx", "state": "active", "installed": true, "memory": 7340032, "since": 1790000000, "enabled": true })
         );
         assert_eq!(
             described("postfix", &blocks[1]),
-            json!({ "name": "postfix", "state": "inactive", "installed": true, "memory": null, "since": null })
+            json!({ "name": "postfix", "state": "inactive", "installed": true, "memory": null, "since": null, "enabled": false })
         );
         assert_eq!(
             described("vsftpd", &blocks[2]),
-            json!({ "name": "vsftpd", "state": "inactive", "installed": false, "memory": null, "since": null })
+            json!({ "name": "vsftpd", "state": "inactive", "installed": false, "memory": null, "since": null, "enabled": null })
         );
     }
 
@@ -286,7 +389,7 @@ mod tests {
         assert_eq!(blocks.len(), 1);
         assert_eq!(
             described("dovecot", &blocks[0]),
-            json!({ "name": "dovecot", "state": "unknown", "installed": true, "memory": null, "since": null })
+            json!({ "name": "dovecot", "state": "unknown", "installed": true, "memory": null, "since": null, "enabled": null })
         );
     }
 }

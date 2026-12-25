@@ -11,3 +11,5 @@ repository.workspace = true
 
 [dependencies]
 keel = { workspace = true }
+keel-containers-registry = { workspace = true }
+keel-containers-rules = { workspace = true }

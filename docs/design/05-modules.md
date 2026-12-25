@@ -260,7 +260,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `CronJob` | A periodic job: id, schedule, handler | `cron` |
 | `DashboardWidget` | A widget for the `dashboard` block of `GET /api/v1/boot`: `stat`, `list`, `props` or `chart` over a function, with an optional title key, an optional screen its link opens, an optional `headerless` that hides the column header of a `list`, fixed equality filters for a `list` and `series` for a `chart` over `StatCollector` keys, an `order` (default 0, a stable sort by it comes before the layout the user saved), `aside` for the right column of the page, `stacked` for a `props` card that puts each label above its value, and for a `list` `columns` (names of columns of the list function in the order shown) and `row_action` (the one row action the card shows as a button); the freeze checks the function, the screen, the filter keys, the series keys, the column names and the row action | the shell ([08-frontend.md](08-frontend.md)) |
 | `DashboardShortcut` | A tile of the home screen: the screen (a function or a view), the label key and a phoenix icon, and an `order` (default 0, a stable sort); shown to a principal who may open the screen, and the freeze refuses an unknown screen, a duplicate or an unknown icon | the shell ([08-frontend.md](08-frontend.md)) |
-| `ComponentDef` | A part of a product a person can turn off: an id, a title key, an icon, an order, what it needs and the names it covers ([Components](#components)) | the kernel |
+| `ComponentDef` | A part of a product a person can turn off: an id, a title key, an icon, an order, what it needs, the names it covers and the services it stops ([Components](#components)) | the kernel |
 | `ProblemSource` | A source of problems for the problem registry | `notify` |
 | `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of its letters without depending on `notify` | `notify` |
 | `ConfigTemplate` | A configuration file template with its validate command, overridable in `/etc/keel/templates/`; ids are unique across the loaded set | `keel-host` ([06-host.md](06-host.md)) |
@@ -313,11 +313,93 @@ r.contribute(
 - `facts` gathers what the page of components shows: the packages it runs on with their versions and
   how much of what it holds. It gets a reading call without `invoke`, so it asks the database and the
   services and not other functions. A package the server cannot tell about is logged and left out,
-  and the counts stay. [08-frontend.md](08-frontend.md) lists the keys that word a count.
+  and the counts stay. `affects(key, count)` counts something only the dialog of Turn off tells, such
+  as the certificates that are no longer renewed. [08-frontend.md](08-frontend.md) lists the keys that
+  word a count.
 - The guard of a component is described in [02-functions.md](02-functions.md): people and their
   tokens no longer see or call its functions, while its data, its cron jobs, its tasks and the calls
   of other modules go on. A module asks `call.require::<dyn Components>()?.shown(key)` to leave
-  something out of its own answer.
+  something out of its own answer. `owner_of(service)` answers the component a service belongs to, the
+  one whose `services` cover its name (below), with its title key and whether its services are meant
+  to be stopped: off in the mode `stopped`, by itself or through a need. A hidden component stops
+  nothing. It also answers what has to be turned on for the component to run: itself
+  and every component it needs, at any depth, that is not on, hidden ones included, the needed first.
+- `paused(key)` of the same service is true while the component of the key is off and false while it
+  is only hidden. The scheduler runs the job either way and the job asks, by its own name. The renewal
+  of certificates orders nothing while it is paused, and an order that was already queued fails with
+  `hosting.certificate.error.paused` and leaves the installed pair alone. When the web server is back,
+  `hosting-web` runs the renewal at once, and that orders what came due and what failed that way. The
+  hourly job of backups moves a schedule that came due to its next run and takes no backup, so
+  nothing piles up for the moment the component is on again; a backup that was already queued ends.
+- `switch(keeps, services)` names the services that stop when the component is turned off and the
+  sentence of the dialog that says what is kept. `pause(keeps)` is for a component that has no service
+  of its own and still has work to pause, such as the backups of sites. A component with neither only
+  hides its sections. `services` is a `ComponentServices`: `names` lists the declared services in the
+  order they stop, `look` and `bring` answer the ones found on the server at that moment, `label` is
+  the name people read and `covers` says whether a name is one of them. The kernel knows nothing about
+  a host. The implementation for units of the operating system is
+  `keel_host::api::component_services`:
+
+  ```rust
+  .switch(
+      "hosting.site.component.keeps",
+      component_services(
+          "panel",
+          [
+              ServiceUnit::new("nginx"),
+              ServiceUnit::new("php*-fpm").label("PHP *"),
+          ],
+      ),
+  )
+  ```
+
+  A `*` stands for a version of digits and dots, as in the policy of the agent, and takes every
+  installed unit that matches, by the same rule in `look` and in `covers`, so `php8.4-fpm` belongs to
+  the component and `php8.4-fpm-exporter` does not. People read `php8.4-fpm` as "PHP 8.4" in the
+  dialog, in the list and in an error; the record, the audit trail and the log of the task keep its own
+  name. The implementation goes through `host.service.stop` and `host.service.start` with `boot`
+  ([06-host.md](06-host.md)), the operations of the Services screen, skips a service that is not installed, leaves alone one that is already
+  where it should be, starts in the reverse order, goes on after a failure and answers what each
+  service does afterwards.
+- Off has two modes. `stopped` hides the sections, stops the services and keeps them from starting
+  with the server; `hidden` only hides the sections. `keel.component.off` stops a component that has a
+  `switch` or a `pause` and hides one that has neither or that is called with `hide: true`. A component that is off
+  only through a need takes the mode of the need, so one that needs a hidden component is hidden with
+  it and its services run on; a choice of its own comes before that. An off without `hide` over a
+  hidden component stops it.
+- The call changes the record and queues the internal task `keel.component.settle` in the same
+  transaction, since a transaction never waits for the agent. The names it records are asked for
+  before that transaction, in a `before` hook with 3 s for each component, and kept in memory; without
+  an answer they are the last ones found or the declared ones. The task takes the one lock of this
+  work, reads the record again and brings the services of the components it names to what the record
+  says, so of several quick presses the last one wins whatever order their tasks run in. The services
+  of a hidden component are left alone, except by a task that Turn on queued (`raise: true`): when the
+  component was hidden before that task ran, it still starts what an earlier Turn off had stopped,
+  unless a later Turn off stopped it again. The task is resumable, so a restart in between runs it
+  again. Its principal is the caller with a scope of that one function, because a token limited to
+  `keel.component.off` does not name it. A composition without `tasks` runs the same function after
+  the commit of the call and logs its failure.
+- A service that does not follow fails the task with `keel.component.error.not_stopped` or
+  `not_started`, the reason of each service being in its log. The record keeps the choice, the list
+  says "Off, vsftpd is still running" or "On, vsftpd is stopped" from what the services answer at
+  that moment, and the same press tries again. A difference only in the start with the server reads
+  "Off, vsftpd starts again with the server" or "On, vsftpd does not start with the server", and
+  services that do not answer within 3 s read "Off, the state of vsftpd is unknown", by the names
+  found last or, when there were none, the declared ones. Between the
+  press and the end of its task the list says "Stopping vsftpd" or "Starting vsftpd": a mark in the
+  memory of the process, set when the press commits, removed when its task ends and ignored after
+  15 s when the task has not started. When the task ends it emits
+  `keel.component.settled` with `{ ids, stopped, started }`. Nothing watches a service afterwards:
+  one that root starts by hand runs on.
+- `may_carry_panel()` marks a component whose service may stand in front of the panel itself, as nginx
+  does when somebody proxies the panel through it. While an entry of `trusted_proxies` in the
+  configuration is a loopback (`::1` or anything inside `127.0.0.0/8`) or the exact address of this
+  server, alone, as a `/32` or as a `/128`, stopping such a component is refused with
+  `keel.component.error.carries_panel`, by the dialog and by the call, and hiding it is not. A wider
+  network says nothing about where the proxy runs, so `10.0.0.0/8` refuses nothing even when this
+  server is in it. The addresses are read from the kernel of the operating system at that moment,
+  without the agent and only when an entry is a single address; when they cannot be read, the component
+  is not stopped.
 - `x-keel.component` on a property and `Column::component(key)` name the component a field or a
   column of another module belongs to; a key no loaded component covers is always shown.
 - The state changes between the commit of the call and its reply, so the metadata version of that
@@ -325,11 +407,44 @@ r.contribute(
   again. If the request is cancelled while the commit is on its way, the memory may stay behind the
   database until the next change or a restart.
 
+Databases, Mail server and DNS stop their services as well, and each keeps its own work in step with
+that:
+
+- `hosting.database` stops `mariadb` and a cluster `postgresql@*-clients` when the server has one. The
+  PostgreSQL of the panel is not in the list and never stops. While the component is paused the hourly
+  job asks no remote server, except one that still owes a lock or an unlock, and does one thing on the
+  local one: it sends the locks that are owed (`behind`) and ends at the first call MariaDB does not
+  answer. The record alone does not prove that MariaDB rests: it may not have stopped yet or not at all,
+  or root started it. So a suspension tries the lock at once as well; a failure of any kind leaves the
+  login owed, not in `error`, and is written to the log only. An unlock is not sent and stays owed. When
+  the component is turned on, `bring` sends what is owed, locks first, as soon as MariaDB runs, and also
+  when the state of the services could not be read after the start; what fails there goes with the
+  hourly job. Sizes are measured by that job. Deleting an account that has databases or logins on this
+  server, taken over ones too, is refused with `hosting.database.error.account_turned_off` before any
+  module starts to erase it; only rows the server never made (`on_host = false`) do not count. The
+  backup of the panel is taken without the dumps of this server and names what it left out
+  ([09-operations.md](09-operations.md#backup-and-restore)).
+- `hosting.backup` asks `paused("hosting.database")`: a schedule that came due moves on and takes no
+  backup when the user of the site has databases on this server, since an archive without them would
+  push a whole one out. The other sites are backed up. A backup by hand and a restore of such a site
+  are refused with `hosting.backup.error.databases_off`.
+- `hosting.mail` stops `postfix` and then `dovecot`. Suspending, resuming and deleting go on in the
+  maps and the passwd-file, and the services start with what was written. The dialog says that mail sites
+  send through `sendmail` waits in the queue while port 25 refuses them, and that the mail of the panel
+  stops too when an enabled `email` channel leads to an address of this server.
+- `dns` stops `named`. While it is paused the server asks no other server for zones: `dns.primary.sync`
+  ends at once, the standing question is not asked and a restored backup adopts no links. The answer to
+  other servers, `dns.secondary.pull`, goes on. Zone files are written and checked without a reload.
+  When `named` runs again, `bring` starts `dns.primary.sync`. The dialog says that secondary servers
+  cannot update their zones and that zones of the same BIND outside the panel stop too. It warns when
+  `/etc/resolv.conf`, read as the user of the panel, names `127.0.0.1` or `::1` or names no server,
+  because then the server resolves names through this BIND.
+
 The freeze refuses an id declared twice, prefixes of two components that overlap, a component that
 covers no registered function or view, a prefix of a module outside the product bundles, so the
 platform cannot be turned off, a need no module declares, a cycle of needs, an icon outside the set
-and a title key without `en`. A prefix of a module that is not loaded is allowed, because of the two
-sides of a bridge only one exists.
+and a title key or a `keeps` key without `en`. A prefix of a module that is not loaded is allowed,
+because of the two sides of a bridge only one exists.
 
 ## Isolation rules
 
@@ -965,7 +1080,8 @@ function attribute ([06-host.md](06-host.md)).
 - Masking follows the `secret` attribute in the schema; the same flag drives logs and the
   support bundle. Failed calls are recorded too, with the password masked.
 - The dispatcher fills `subject` with the key parameter of a keyed function and `after` with
-  the masked result of a committed form function that has a key, `once` fields masked as well,
+  the masked result of a committed form function that has a key, or of a function that asks for it
+  ([02-functions.md](02-functions.md)), `once` fields masked as well,
   so an object edit records what it left behind while the results of key-less forms — the
   plaintext of a token, recovery codes, a login key — never reach the trail; the `before`
   snapshot stays `NULL` at M1, since it costs a read before the handler and nothing reads it
@@ -1022,7 +1138,8 @@ function attribute ([06-host.md](06-host.md)).
   Functions, all admin-level and unowned: `cron.job.list` over the contributions joined with
   their last run, `cron.job.run { id }` starting a job now, `cron.run.list`; the menu node
   `monitor/tasks/cron`. `cron.job.list` leaves out a job whose id belongs to a component that is
-  off, while the scheduler goes on running it, so certificates are still renewed and backups made. Since M6 the module contributes its own job `cron.idempotency.prune`, hourly at
+  off, while the scheduler goes on running it; a job that has to rest while its component is off asks
+  `Components::paused` itself ([Components](#components)). Since M6 the module contributes its own job `cron.idempotency.prune`, hourly at
   minute 25, which calls the kernel's internal `keel.idempotency.prune` as the owner, since the
   kernel cannot depend on the module that runs jobs ([02-functions.md](02-functions.md)).
 - Home card "Tasks": the first five rows of `task.list`, which keeps its scope (own account
@@ -1068,7 +1185,8 @@ function attribute ([06-host.md](06-host.md)).
   through `OutboxSubscriber` and creates one `notify_delivery` per enabled channel; the sender
   retries on the ladder 1m, 5m, 30m, 2h, 12h and raises `notify.delivery_failed` for the channel
   after the last rung. `notify.channel.test` sends a test message to the caller on that channel
-  alone.
+  alone. `Channels::email_hosts` of `notify::api` answers the host names of the enabled `email`
+  channels and nothing else of them, for a module that has to know where the mail of the panel goes.
 - A delivery never stops the others. U+0000 in a reason is stored as U+FFFD, and when the outcome
   of an attempt cannot be written at all, the failure is logged and the sender goes on with the next
   row. The row is left out of its queries for a pause of the same ladder, counted in the memory of the
@@ -1661,10 +1779,11 @@ login while the server answers the lock or the unlock, so a later change of the 
 that row and marks it anew. The job begins with the accounts: a login that is still `active` while its
 account is not in service, or `suspended` while it is, missed the call of the module, and is turned
 and marked there. Then, between the question to a server and the stored answer, the job sends again to
-every login that is `behind` or in `error`, on `local` too, save a login of a network server in
-`error` with `on_host = NULL`, whose name may be a role of somebody else there, and the account as it
-is while the row is held decides between lock and unlock.
-A server that does not answer, or answers with another identity, gets none. After three silences in a
+every login that is `behind` or in `error`, locks before unlocks, on `local` too, save a login of a
+network server in `error` with `on_host = NULL`, whose name may be a role of somebody else there, and
+the account as it is while the row is held decides between lock and unlock.
+A server that does not answer, or answers with another identity, gets none. The client on this host
+that finds no MariaDB (errors 2002, 2003, 2006 and 2013) is a silence too. After three silences in a
 row the rest of its logins waits for the next hour. A refusal is an answer: it
 turns the login `error` with its key, and a login in `error` is tried every hour. A refused lock
 takes the mark. A refused unlock leaves it, as the login is still locked there and may not be
@@ -1880,6 +1999,15 @@ caught by the create hook, which, after it marked the row `active`, reads the ac
 it is `active`, moves the row to `suspended` and locks the account on the host, as a suspension
 does, so that a resume finds it. Of an account of unknown origin nothing proves that its files are
 the customer's, so the panel adopts none.
+
+The list of services names in its column "Component" the part a service belongs to, as
+`Components::owner_of` answers it. While that part is off with its services stopped, the row offers
+"Turn on the component", which calls `keel.component.on` for the part and for what it needs that
+is not on, after a confirmation that names them, in place of start, stop, restart and
+reload, and once the service rests the column reads "FTP server is turned off" and leads to the page
+of components. `hosting.service.start`, `.restart` and `.reload` of such a service answer
+`hosting.service.error.component_off` with the name of the part; `.stop` goes through. A hidden part
+changes nothing here but the column, which still names it.
 
 The tiles "New user", "New site" and "New database" and the counters "Sites" and "Databases" come from `hosting`, `hosting_site` and `hosting_database`: a counter names its own series for an account and the installation total for an administrator, and none for a reseller.
 
