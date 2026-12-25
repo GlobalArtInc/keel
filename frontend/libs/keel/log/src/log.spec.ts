@@ -283,6 +283,14 @@ describe('keel-log', () => {
 
     expect(used() - before).toBeLessThan(10_000_000);
     expect(entries).toHaveLength(100);
+
+    const middle = used();
+    const swollen = Array.from({ length: 200 }, (_, index) =>
+      entryOf({ text: '\u200B'.repeat(KEEL_LOG_LINE_LIMIT) }, index),
+    );
+
+    expect(used() - middle).toBeLessThan(8_000_000);
+    expect(swollen).toHaveLength(200);
   });
 
   it('shows hostile markup as characters', fakeAsync(() => {

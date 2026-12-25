@@ -159,18 +159,39 @@ describe('keel-diff', () => {
     expect(element.querySelector('.note')?.textContent).toBe('Only the line endings changed');
   });
 
-  it('draws the first five thousand lines and says how many there are', () => {
+  it('draws five thousand lines at a time and moves to a revealed line past them', () => {
     const file = numbered(6000).join('\n');
     fixture.componentRef.setInput('before', file);
     fixture.componentRef.setInput('after', file);
     fixture.detectChanges();
+    const limit = (): string => element.querySelector('[data-limit]')?.textContent ?? '';
 
     expect(element.querySelectorAll('.row')).toHaveLength(5000);
-    expect(element.querySelector('[data-limit]')?.textContent).toBe(
-      'Showing the first 5000 lines of 6000',
-    );
-    expect(fixture.componentInstance.reveal(5000)).toBe(true);
-    expect(fixture.componentInstance.reveal(5001)).toBe(false);
+    expect(limit()).toBe('Showing the first 5000 lines of 6000');
+    expect(fixture.componentInstance.reveal(5500)).toBe(true);
+    expect(document.activeElement?.getAttribute('data-line')).toBe('5500');
+    expect(element.querySelectorAll('.row')).toHaveLength(5000);
+    expect(limit()).toBe('Showing lines 1001–6000 of 6000');
+    expect(fixture.componentInstance.reveal(6001)).toBe(false);
+  });
+
+  it('opens only the changes when one is past the limit and counts what is not shown', () => {
+    const before = numbered(6000);
+    const after = [...before];
+    after[5499] = 'key5500: other';
+    fixture.componentRef.setInput('before', before.join('\n'));
+    fixture.componentRef.setInput('after', after.join('\n'));
+    fixture.detectChanges();
+    fixture.detectChanges();
+    const note = (): string => element.querySelector('[data-hidden]')?.textContent ?? '';
+
+    expect(fixture.componentInstance.mode()).toBe('changes');
+    expect(element.querySelector('[data-line="5500"]')).not.toBeNull();
+    expect(note()).toBe('Changed lines past the first 5000: 2, so only the changes are shown');
+
+    fixture.componentInstance.mode.set('whole');
+    fixture.detectChanges();
+    expect(note()).toBe('Changed lines not shown: 2');
   });
 
   it('reveals a hidden line by opening the whole file', () => {

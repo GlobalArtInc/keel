@@ -36,6 +36,7 @@ export function harden(terminal: Terminal): void {
   parser.registerDcsHandler({ intermediates: '$', final: 'q' }, () => true);
   parser.registerCsiHandler({ intermediates: '$', final: 'p' }, () => true);
   parser.registerCsiHandler({ prefix: '?', intermediates: '$', final: 'p' }, () => true);
+  parser.registerCsiHandler({ prefix: '>', final: 'c' }, () => true);
 }
 
 export function openLink(uri: string, view: Pick<Window, 'open'>): boolean {

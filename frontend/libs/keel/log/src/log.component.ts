@@ -469,7 +469,7 @@ export class KeelLogComponent {
     event.preventDefault();
     const from = this.from();
     const to = this.to();
-    if (from === null) {
+    if (!from) {
       this.rangeError.set('start');
       return;
     }

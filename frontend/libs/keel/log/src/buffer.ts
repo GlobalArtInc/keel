@@ -49,7 +49,7 @@ export function entryOf(line: KeelLogLine, seq: number): LogEntry {
 
 function kept(raw: string, cleaned: string, limit: number): string {
   const text = cleaned.slice(0, limit);
-  return raw.length > limit ? ownCopy(text) : text;
+  return raw.length > limit || cleaned.length > limit ? ownCopy(text) : text;
 }
 
 function ownCopy(text: string): string {

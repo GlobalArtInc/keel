@@ -3,7 +3,7 @@ import type { FitAddon } from '@xterm/addon-fit';
 import type { SearchAddon } from '@xterm/addon-search';
 import type { Terminal } from '@xterm/xterm';
 import type { KeelDuplex, KeelDuplexState } from './duplex';
-import { harden, isReport, needsReview, runsAtOnce } from './guard';
+import { harden, isReport, needsReview } from './guard';
 
 export const HELD_OUTPUT_LIMIT = 1024 * 1024;
 export const PENDING_OUTPUT_LIMIT = 8 * 1024 * 1024;
@@ -54,7 +54,6 @@ export class TerminalSession {
       this.pressed = key;
     });
     terminal.onData((data) => this.take(data));
-    terminal.onBinary((data) => this.takeBinary(data));
     terminal.onResize(() => {
       if (untracked(this.open)) {
         this.announce();
@@ -90,7 +89,9 @@ export class TerminalSession {
   }
 
   send(data: string): void {
-    this.sendBytes(this.encoder.encode(data));
+    if (!this.ended && untracked(this.open)) {
+      this.duplex.input(this.encoder.encode(data));
+    }
   }
 
   insert(text: string): void {
@@ -135,23 +136,9 @@ export class TerminalSession {
     this.send(this.host.typed(data));
   }
 
-  private takeBinary(data: string): void {
-    if (runsAtOnce(data)) {
-      this.review(data);
-      return;
-    }
-    this.sendBytes(Uint8Array.from(data, (char) => char.charCodeAt(0)));
-  }
-
   private review(text: string): void {
     if (!this.ended && untracked(this.open)) {
       this.host.review(text);
-    }
-  }
-
-  private sendBytes(bytes: Uint8Array): void {
-    if (!this.ended && untracked(this.open)) {
-      this.duplex.input(bytes);
     }
   }
 

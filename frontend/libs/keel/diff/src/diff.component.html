@@ -13,6 +13,9 @@
 @if (limitNote(); as message) {
   <p class="note" role="status" data-limit>{{ message }}</p>
 }
+@if (changesNote(); as message) {
+  <p class="note" role="status" data-hidden>{{ message }}</p>
+}
 @if (drawn().rows.length > 0) {
   <div class="code" role="region" tabindex="0" [attr.aria-label]="text().label">
     <div class="lines">

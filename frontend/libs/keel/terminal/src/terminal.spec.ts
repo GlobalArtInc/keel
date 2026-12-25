@@ -69,6 +69,7 @@ class FakeTerminal {
     registerDcsHandler: () => undefined,
   };
   private data: (data: string) => void = () => undefined;
+  private binary: (data: string) => void = () => undefined;
   private key: (event: PressedKey) => void = () => undefined;
   private handler: KeyHandler = () => true;
 
@@ -78,6 +79,10 @@ class FakeTerminal {
 
   type(data: string): void {
     this.data(data);
+  }
+
+  typeBinary(data: string): void {
+    this.binary(data);
   }
 
   press(key: string): void {
@@ -97,8 +102,8 @@ class FakeTerminal {
     this.data = listener;
   }
 
-  onBinary(): void {
-    return;
+  onBinary(listener: (data: string) => void): void {
+    this.binary = listener;
   }
 
   onResize(): void {
@@ -173,7 +178,7 @@ describe('the terminal guard', () => {
     terminal.dispose();
   });
 
-  it('answers where the cursor is and what the terminal is, and nothing about colours or modes', async () => {
+  it('answers where the cursor is and what the terminal is, and nothing a shell could redirect', async () => {
     HTMLCanvasElement.prototype.getContext = () => null;
     const { Terminal } = await import('@xterm/xterm');
     const terminal = new Terminal();
@@ -192,13 +197,14 @@ describe('the terminal guard', () => {
 
     await new Promise<void>((done) =>
       terminal.write(
-        `${questions}${ESC}P$qm${ESC}\\${ESC}[?2026$p${ESC}[4$p${ESC}[5n${ESC}[6n${ESC}[c${ESC}[>c`,
+        `${questions}${ESC}P$qm${ESC}\\${ESC}[?2026$p${ESC}[4$p${ESC}[>c${ESC}[>0c` +
+          `${ESC}[5n${ESC}[6n${ESC}[c`,
         done,
       ),
     );
 
     expect(reached).toEqual([]);
-    expect(answers).toEqual([`${ESC}[0n`, `${ESC}[1;1R`, `${ESC}[?1;2c`, `${ESC}[>0;276;0c`]);
+    expect(answers).toEqual([`${ESC}[0n`, `${ESC}[1;1R`, `${ESC}[?1;2c`]);
     terminal.dispose();
   });
 
@@ -428,6 +434,14 @@ describe('keel-terminal', () => {
 
     expect(question()).toBeNull();
     expect(sent).toEqual([...keys, ...data]);
+  });
+
+  it('sends mouse reports made of numbers and drops those made of characters', async () => {
+    await become('open');
+    terminal.type(`${ESC}[<0;30;5M`);
+    terminal.typeBinary(`${ESC}[M >%`);
+
+    expect(sent).toEqual([`${ESC}[<0;30;5M`]);
   });
 
   it('withdraws the question and sends nothing when the stream changes under it', async () => {

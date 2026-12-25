@@ -655,7 +655,9 @@ only for what it shows, and their labels are `keel.log.*`, `keel.diff.*` and `ke
   with three lines around each. `reveal(line)` scrolls to a line, opening the whole file when the
   line is hidden. A side over 256 KiB, or two sides more than 3 000 line edits apart, are not
   compared: `after` is shown whole, with the reason. At most 5 000 lines are drawn, and the widget
-  says out of how many. Two sides that differ only in line endings are reported as such.
+  says out of how many. A change past that opens `changes`, the changed lines left out of the view
+  are counted, and `reveal(line)` moves the drawn lines to the one asked for. Two sides that differ
+  only in line endings are reported as such.
 - `keel-terminal` takes a `KeelDuplex`: `input(bytes)`, `resize(cols, rows)`, `output`, a `state`
   signal of `connecting`, `open`, `waiting` and `closed`, `close()` and `retry()`. The transport is
   the host's, and so is the session: the widget never closes it on its own. xterm.js is loaded when
@@ -675,14 +677,18 @@ only for what it shows, and their labels are `keel.log.*`, `keel.diff.*` and `ke
   or 64 KiB are refused with the reason. Text that a phone keyboard, a composition or a drop brings
   past the paste event meets the same rule when it holds a control character; keys do not.
 
-  A terminal also answers some output with input. The reports of colours (OSC 4, 10, 11, 12, 104, 110,
-  111, 112), of settings (DECRQSS) and of modes (DECRQM) are swallowed. DSR 5 and 6, DA1 and DA2 are
-  answered, because editors, shells and inline prompts wait for them. Answering only on the alternate
-  screen or under bracketed paste does not help: hostile output switches both on itself, while line
-  editors that ask from the main screen without either, the one of BusyBox among them, would lose
-  track of the cursor. What remains is noise and not a command: printing a file that asks can leave
-  text like `[24;80R` at the prompt, but the text is made of the terminal's own numbers and never
-  holds a line break. Focus and mouse reports, which output can switch on too, are of the same kind.
+  A terminal also answers some output with input. The reports of colours (OSC 4, 10, 11, 12, 104,
+  110, 111, 112), of settings (DECRQSS), of modes (DECRQM) and of the version (DA2) are swallowed;
+  the last one holds `>`, so after Enter a shell would write a file. DSR 5 and 6 and DA1 are
+  answered, because editors, shells and inline prompts wait for them. Answering only on the
+  alternate screen or under bracketed paste does not help: hostile output switches both on itself,
+  while line editors that ask from the main screen without either, the one of BusyBox among them,
+  would lose track of the cursor. What remains does not run by itself: printing a file that asks can
+  leave text like `[24;80R` at the prompt, but the text is made of the terminal's own numbers and
+  holds neither a line break nor an output redirection. Focus reports and mouse reports in the SGR
+  encoding (1006), which output can switch on too, are of the same kind. Mouse reports in the old
+  encoding are not sent: it writes coordinates as characters, and `>` can be one of them, so the
+  mouse works only in programs that ask for SGR.
 
   Tab and Shift+Tab belong to the shell while the session lives. Ctrl+Shift+Enter moves the keyboard
   to the status line under the terminal, which does nothing by itself, and Tab goes on from there.

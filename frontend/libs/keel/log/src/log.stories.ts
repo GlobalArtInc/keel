@@ -82,7 +82,9 @@ export const Searching: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.type(await canvas.findByRole('searchbox'), 'orders');
-    await canvas.findByText('Found: 7 lines');
+    await waitFor(() =>
+      expect(canvasElement.querySelector('[data-found]')).toHaveTextContent('Found: 7 lines'),
+    );
   },
 };
 

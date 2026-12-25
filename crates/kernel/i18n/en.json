@@ -162,8 +162,10 @@
     },
     "diff": {
       "added": "Added line",
+      "beyond": "Changed lines past the first {limit}: {count}, so only the changes are shown",
       "endings": "Only the line endings changed",
       "first": "Showing the first {shown} lines of {total}",
+      "hidden": "Changed lines not shown: {count}",
       "label": "File with its changes",
       "mode": {
         "changes": "Only changes",
@@ -174,7 +176,8 @@
       "same": "No changes",
       "skipped": "Unchanged lines hidden: {count}",
       "tooDifferent": "The two versions differ too much to compare, so the new one is shown whole",
-      "tooLarge": "The file is larger than 256 KiB, so it is shown whole, without the differences"
+      "tooLarge": "The file is larger than 256 KiB, so it is shown whole, without the differences",
+      "window": "Showing lines {from}–{to} of {total}"
     },
     "doctor": {
       "action": {
