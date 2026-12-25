@@ -25,7 +25,6 @@ const CLASS: &str = "hosting_database.postgresql";
 const TITLE: &str = "hosting.database.postgresql.install.title";
 const SUBMIT: &str = "hosting.database.postgresql.submit";
 const NOTE: &str = "hosting.database.postgresql.note.server";
-const NOTE_BACKUPS: &str = "hosting.database.postgresql.note.backups";
 const HELP_PHP: &str = "hosting.database.postgresql.help.php_version";
 const LOG_PRESENT: &str = "hosting.database.postgresql.log.present";
 const LOG_MODULE_PRESENT: &str = "hosting.database.postgresql.log.module_present";
@@ -153,8 +152,6 @@ pub(crate) fn install() -> FunctionDef {
             .submit_icon("download")
             .page("main", ["port", "php"])
             .note(NOTE)
-            .note_after(NOTE_BACKUPS)
-            .note_tone(NoteTone::Warning)
             .field("php")
             .show_if("phpOffered"))
         .handler(|call: Call<Install>| async move {

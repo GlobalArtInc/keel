@@ -206,7 +206,6 @@
       "postgresql.log.present": "PostgreSQL уже есть на этом сервере, порт {port}",
       "postgresql.log.registered": "Добавлен в серверы баз данных: {address}",
       "postgresql.name": "PostgreSQL на этом сервере",
-      "postgresql.note.backups": "Копии сайтов пока не включают базы этого сервера. Делайте их копии сами.",
       "postgresql.note.server": "PostgreSQL запускается отдельным сервером для баз клиентов. База самой панели работает на другом, её это не касается.",
       "postgresql.page.main": "PostgreSQL",
       "postgresql.php": "PHP",

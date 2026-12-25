@@ -388,7 +388,7 @@ The server then stands in Databases → Servers as "PostgreSQL on this server". 
 address, login and password itself and sets a new password when the old one is refused. "Remove
 PostgreSQL" takes the server away once no database and no database user of the panel is on it.
 
-**Site backups do not include these databases yet.** Copy them yourself.
+Site backups include these databases; see "Site backups" below.
 
 When the form names a setting instead of the button, the policy of the host agent does not allow the
 program: add it to that setting in `/etc/keel/agent.yaml` as root, restart
