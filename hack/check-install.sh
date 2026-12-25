@@ -516,7 +516,7 @@ else
   echo "no OpenSSL 1.1.1 or newer on this host; the signature check of install.sh is not exercised here"
 fi
 
-panel_packages=(nginx php-fpm mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd vsftpd libpam-pwdfile)
+panel_packages=(nginx php-fpm php-curl php-gd php-intl php-mbstring php-mysql php-xml php-zip mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd vsftpd libpam-pwdfile)
 panel_units=(nginx.service mariadb.service postfix.service dovecot.service vsftpd.service php8.4-fpm.service)
 
 packages_of() {
