@@ -24,6 +24,7 @@ mod mail;
 mod menu;
 mod names;
 mod open_neighbour;
+mod php;
 mod provision;
 mod reach;
 mod remote;

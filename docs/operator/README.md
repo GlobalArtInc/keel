@@ -301,6 +301,19 @@ runuser -u keel -- keel ctl keel.component.on ids='["hosting.site"]'
 The ids are `hosting.site`, `hosting.file`, `hosting.ftp`, `hosting.database`, `dns`,
 `hosting.mail` and `hosting.backup`; `keel ctl keel.component.list` shows the state of each.
 
+## PHP modules
+
+The PHP modules page of KeelPanel lists the modules the panel can install, with what each is for and
+whether it is there. An administrator installs or removes one module or several selected ones; each
+press is one task, and its log shows what the installer does. While the installer is busy with other
+work, the page says so and refuses another change. Removing a module asks first and names the number
+of sites on that PHP version: a site that needs the module stops working.
+
+PHP restarts once after a change, so sites may answer with errors for a moment. A module that says
+root has to add something to `/etc/keel/agent.yaml` is not allowed by the policy of this server:
+root adds the named entry to the named list and restarts `keel-privileged.service`. Nothing is
+installed while Web server is turned off or hidden.
+
 ## Run it
 
 | Task | How |

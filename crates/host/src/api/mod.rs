@@ -3,6 +3,7 @@ mod component;
 mod files;
 mod info;
 mod software;
+mod software_task;
 mod system;
 
 use keel_sdk::prelude::*;
@@ -27,6 +28,7 @@ pub use software::{
     SoftwareProgram, SoftwareProgress, SoftwareSpace, SoftwareStage, SoftwareStep,
     SoftwareStepPhase,
 };
+pub use software_task::follow_software;
 pub use system::{
     Cron, CronJob, Limits, PackageChange, PackageChanges, Packages, Quota, QuotaReport,
     ServiceState, ServiceStatus, Services, Usage, UserQuota, package_fact, upstream_version,

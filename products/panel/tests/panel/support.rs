@@ -9,7 +9,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel_system::cron::ERROR_RUNNING;
 use keel_system::cron::api::{Outcome, Scheduler};
-use keel_testkit::{Builder, Harness, Reply, Who, tokio};
+use keel_testkit::{Builder, Harness, Reply, SoftwareHost, Who, tokio};
 
 pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 pub(crate) const FIRST_UID: u32 = 100_000;
@@ -378,6 +378,22 @@ pub(crate) fn composed(site: &Site) -> Builder {
 pub(crate) fn composed_ftp(site: &Site) -> Builder {
     let policy = site.policy("").replace("dovecot]\n", "dovecot, vsftpd]\n");
     composed_with_policy(site, &policy).module(&keel_system::audit::MODULE)
+}
+
+pub(crate) fn composed_software(site: &Site, software: &SoftwareHost, packages: &str) -> Builder {
+    let bin = site.path("bin").display().to_string();
+    let own = format!("    systemctl: {bin}/systemctl\n    dpkg_query: {bin}/dpkg-query\n");
+    let theirs: String = software
+        .tools()
+        .split(", ")
+        .map(|tool| format!("    {tool}\n"))
+        .collect();
+    let policy = site.policy("");
+    assert!(policy.contains(&own), "{policy}");
+    let policy = policy
+        .replace(&own, &theirs)
+        .replace("allow: [nginx,", &format!("allow: [{packages}, nginx,"));
+    composed_with_policy(site, &policy)
 }
 
 pub(crate) fn composed_bare(site: &Site) -> Builder {
