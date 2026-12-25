@@ -1,9 +1,13 @@
+mod panel;
+mod poll;
+mod support;
+
 use keel::prelude::*;
 use keel::sdk::migrator::Migrations;
 use keel::sdk::sea_orm::{ConnectionTrait, DatabaseConnection};
 use keel::types::{CallError, ErrorCode};
 use keel_containers::MANIFEST;
-use keel_testkit::{Harness, Who, tokio};
+use keel_testkit::{Builder, Harness, Who, tokio};
 
 const LISTS: [&str; 7] = [
     "containers.server.list",
@@ -16,9 +20,11 @@ const LISTS: [&str; 7] = [
 ];
 const OPTIONS: &str = "containers.server.options";
 const OFF: &str = "keel.component.off";
-const TABLES: [&str; 9] = [
+const ALL_OF_THEM: usize = 100;
+const TABLES: [&str; 10] = [
     "containers_server",
     "containers_container",
+    "containers_operation",
     "containers_image",
     "containers_volume",
     "containers_network",
@@ -38,8 +44,16 @@ const ROWS: [&str; 6] = [
     "INSERT INTO containers_stack (id, server_id, name, file, state, created_at, updated_at) VALUES ('s1', 'zz-silent', 'site', 'services: {}', 'running', now(), now())",
 ];
 
+fn composed() -> Builder {
+    Harness::new()
+        .product(&MANIFEST)
+        .module(&keel_system::audit::MODULE)
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::tasks::MODULE)
+}
+
 async fn boot() -> Harness {
-    Harness::new().product(&MANIFEST).boot().await
+    composed().boot().await
 }
 
 async fn run(db: &DatabaseConnection, sql: &str) {
@@ -87,7 +101,7 @@ fn migrations() -> Vec<&'static Migrations> {
     MANIFEST
         .modules
         .iter()
-        .map(|module| module.migrations.expect("migrations"))
+        .filter_map(|module| module.migrations)
         .collect()
 }
 
@@ -97,7 +111,10 @@ async fn the_migrations_go_down_and_up_again() {
     let db = harness.db();
     assert_eq!(present(db).await, TABLES);
     for migrations in migrations().into_iter().rev() {
-        migrations.revert(db, 1).await.expect("the revert");
+        migrations
+            .revert(db, ALL_OF_THEM)
+            .await
+            .expect("the revert");
     }
     assert!(present(db).await.is_empty());
     for migrations in migrations() {
@@ -115,11 +132,7 @@ async fn the_server_of_the_panel_is_recorded_once() {
     assert_eq!(first["data"][0]["name"], json!("This server"));
     assert_eq!(first["data"][0]["state"], json!("new"));
     let database = harness.stop().await;
-    let harness = Harness::new()
-        .product(&MANIFEST)
-        .database(database)
-        .boot()
-        .await;
+    let harness = composed().database(database).boot().await;
     let again = data(&harness, "containers.server.list", json!({})).await;
     assert_eq!(again["total"], json!(1));
     assert_eq!(ids(&again), ids(&first));

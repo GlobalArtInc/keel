@@ -1,0 +1,50 @@
+use crate::entity::{container, image, network, volume};
+use crate::store::UNKNOWN;
+
+const OWN: &str = "own";
+const FOREIGN: &str = "foreign";
+const VIOLATOR: &str = "violator";
+const UNUSED: &str = "unused";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Offers {
+    pub(crate) start: bool,
+    pub(crate) stop: bool,
+    pub(crate) restart: bool,
+    pub(crate) remove: bool,
+}
+
+pub(crate) fn container(row: &container::Model) -> Offers {
+    if row.status == UNKNOWN {
+        return Offers::default();
+    }
+    let is_there = row.engine_id.is_some();
+    let may_run = is_there
+        && match row.kind.as_str() {
+            OWN => !row.shared_ids,
+            FOREIGN | VIOLATOR => true,
+            _ => false,
+        };
+    Offers {
+        start: may_run && !row.running,
+        stop: is_there && row.running,
+        restart: may_run && row.running,
+        remove: match row.kind.as_str() {
+            OWN => is_there || row.number.is_some(),
+            FOREIGN => is_there && !row.running,
+            _ => false,
+        },
+    }
+}
+
+pub(crate) fn image(row: &image::Model) -> bool {
+    row.state == UNUSED
+}
+
+pub(crate) fn volume(row: &volume::Model) -> bool {
+    row.own && row.used_by.0.is_empty()
+}
+
+pub(crate) fn network(row: &network::Model) -> bool {
+    row.own && row.used_by.0.is_empty()
+}

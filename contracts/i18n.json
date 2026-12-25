@@ -41,9 +41,13 @@
         "products/containers/crates/containers-servers/i18n": ["containers.server"],
         "products/containers/crates/containers-core/i18n": [
           "containers.container",
+          "containers.denied",
+          "containers.failed",
           "containers.image",
           "containers.network",
+          "containers.refusal",
           "containers.registry",
+          "containers.violation",
           "containers.volume"
         ],
         "products/containers/crates/containers-stacks/i18n": ["containers.stack"]

@@ -2,11 +2,18 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, QueryOrder};
 use keel::sdk::system::Texts;
 
-use crate::server::{self, STATE_SILENT};
+use crate::api::{Reader, STATE_CONNECTED};
+use crate::server::{self, STATE_SILENT, STATES};
+use crate::words::{moment, note, say, shown_name};
 
 const LIST: &str = "containers.server.list";
 const OPTIONS: &str = "containers.server.options";
+const CREATE: &str = "containers.server.create";
+const DELETE: &str = "containers.server.delete";
+const ENGINE_RESTART: &str = "containers.server.engine_restart";
 const READ: &str = "containers.server.read";
+const MANAGE: &str = "containers.server.manage";
+const ONLY_LOCAL: &str = "containers.server.error.only_local";
 const MAX_OPTIONS: u32 = 100;
 const GIB: f64 = 1_073_741_824.0;
 
@@ -29,6 +36,30 @@ struct Listed {
     cpu: Option<String>,
     memory_used: Option<String>,
     disk_used: Option<String>,
+    can_restart: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersServerCreate",
+    rename_all = "camelCase"
+)]
+struct Asked {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersServerDelete",
+    rename_all = "camelCase"
+)]
+struct Chosen {
+    id: String,
 }
 
 struct Servers;
@@ -41,27 +72,27 @@ impl ListSource for Servers {
         let page = fetch_page(server::Entity::find(), call, spec).await?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
-        let now = call.require::<dyn Clock>()?.now();
+        let reader = Reader {
+            texts: texts.as_ref(),
+            lang,
+            tz: call.tz(),
+            now: call.require::<dyn Clock>()?.now(),
+        };
+        let mut notes = page.notes;
+        for row in &page.data {
+            notes.extend(note(row, reader)?);
+        }
         let data = page
             .data
             .into_iter()
             .map(|row| {
                 let silent = row.state == STATE_SILENT;
                 let state_text = row.seen_at.filter(|_| silent).map(|seen| {
-                    let (seen, now) = (
-                        seen.with_timezone(&call.tz()),
-                        now.with_timezone(&call.tz()),
-                    );
-                    let shape = if seen.date_naive() == now.date_naive() {
-                        "%H:%M"
-                    } else {
-                        "%Y-%m-%d %H:%M"
-                    };
                     say(
                         texts.as_ref(),
                         lang,
                         "containers.server.silent_since",
-                        json!({ "at": seen.format(shape).to_string() }),
+                        json!({ "at": moment(seen, reader) }),
                     )
                 });
                 let cpu = row.cpu.filter(|_| !silent).map(|cpu| {
@@ -91,6 +122,7 @@ impl ListSource for Servers {
                     cpu,
                     memory_used,
                     disk_used,
+                    can_restart: row.state == STATE_CONNECTED,
                     id: row.id,
                     state: row.state,
                     address: row.address,
@@ -103,7 +135,7 @@ impl ListSource for Servers {
             total: page.total,
             totals: page.totals,
             heading: page.heading,
-            notes: page.notes,
+            notes,
             footer: page.footer,
         })
     }
@@ -129,9 +161,10 @@ pub(crate) fn list() -> FunctionDef {
                         ("connected", Tone::Success),
                         ("silent", Tone::Danger),
                         ("no_engine", Tone::Warning),
+                        ("no_policy", Tone::Warning),
                         ("error", Tone::Danger),
                     ])
-                    .filter_options(["new", "connected", "silent", "no_engine", "error"])
+                    .filter_options(STATES)
                     .text_from("stateText")
                     .beside()
                     .sortable(),
@@ -146,9 +179,39 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("cpu", ColumnType::Text).sortable())
             .column(Column::new("memoryUsed", ColumnType::Text).sortable())
             .column(Column::new("diskUsed", ColumnType::Text).sortable())
+            .action(
+                Action::new("engine_restart", ActionRole::Button)
+                    .function(ENGINE_RESTART)
+                    .params([("id", "$id")])
+                    .icon("rotate-cw")
+                    .hidden_if("!canRestart")
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        items: Some("name".to_owned()),
+                        ..ConfirmDetails::default()
+                    }),
+            )
+            .row_actions(["engine_restart"])
             .empty("containers.server.empty", None)
             .invalidate_on(["containers.server.*"]))
         .source(Servers)
+}
+
+pub(crate) fn create() -> FunctionDef {
+    function::<Asked, Asked>(CREATE)
+        .kind(Kind::Action)
+        .access(Level::Admin, MANAGE)
+        .unowned()
+        .handler(|_: Call<Asked>| async move { Err(KeelError::conflict(ONLY_LOCAL)) })
+}
+
+pub(crate) fn delete() -> FunctionDef {
+    function::<Chosen, Chosen>(DELETE)
+        .kind(Kind::Action)
+        .access(Level::Admin, MANAGE)
+        .key("id")
+        .unowned()
+        .handler(|_: Call<Chosen>| async move { Err(KeelError::conflict(ONLY_LOCAL)) })
 }
 
 pub(crate) fn options() -> FunctionDef {
@@ -189,20 +252,6 @@ pub(crate) fn options() -> FunctionDef {
             data.truncate(limit);
             Ok(Choices { data, more })
         })
-}
-
-fn shown_name(texts: &dyn Texts, lang: &str, row: &server::Model) -> String {
-    if row.node.is_none() {
-        say(texts, lang, "containers.server.local_name", json!({}))
-    } else {
-        row.name.clone()
-    }
-}
-
-fn say(texts: &dyn Texts, lang: &str, key: &str, params: Value) -> String {
-    texts
-        .text(lang, key, &params)
-        .unwrap_or_else(|| key.to_owned())
 }
 
 fn engine_of(engine: Option<&str>, version: Option<&str>) -> Option<String> {

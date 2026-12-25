@@ -4,9 +4,11 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use keel::sdk::system::Texts;
 
+use crate::actions::{REMOVE, RESTART, START, STOP};
 use crate::api::Projects;
 use crate::entity::container;
-use crate::text::say;
+use crate::offers;
+use crate::text::{notes, on_row, removing, say};
 
 const LIST: &str = "containers.container.list";
 const READ: &str = "containers.container.read";
@@ -30,6 +32,10 @@ struct Listed {
     memory_used: Option<i64>,
     address: Option<String>,
     update_tag: Option<String>,
+    can_start: bool,
+    can_stop: bool,
+    can_restart: bool,
+    can_remove: bool,
 }
 
 struct Containers;
@@ -45,7 +51,12 @@ impl ListSource for Containers {
         let data = page
             .data
             .into_iter()
-            .map(|row| Listed {
+            .map(|row| (offers::container(&row), row))
+            .map(|(may, row)| Listed {
+                can_start: may.start,
+                can_stop: may.stop,
+                can_restart: may.restart,
+                can_remove: may.remove,
                 cpu: row.cpu.map(|cpu| {
                     say(
                         texts.as_ref(),
@@ -70,7 +81,7 @@ impl ListSource for Containers {
             total: page.total,
             totals: page.totals,
             heading: page.heading,
-            notes: page.notes,
+            notes: notes(call, page.notes).await?,
             footer: page.footer,
         })
     }
@@ -124,6 +135,14 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable(),
             )
             .column(Column::new("updateTag", ColumnType::Tag).sortable())
+            .action(on_row("start", START, "play", "!canStart"))
+            .action(on_row("stop", STOP, "power", "!canStop").confirm())
+            .action(on_row("restart", RESTART, "rotate-cw", "!canRestart").confirm())
+            .action(
+                on_row("remove", REMOVE, "trash", "!canRemove")
+                    .confirm_with(removing("name", false)),
+            )
+            .row_actions(["restart", "start", "stop", "remove"])
             .empty("containers.container.empty", None)
             .invalidate_on(["containers.container.*"]))
         .default_sort("name", SortDir::Asc)

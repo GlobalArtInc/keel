@@ -1,17 +1,30 @@
+mod actions;
 pub mod api;
 mod component;
 mod container;
 mod entity;
 mod image;
+mod machine;
 mod network;
+mod offers;
+mod operation;
+mod ops;
+mod poll;
+mod read;
 mod registry;
+mod store;
 mod text;
 mod volume;
+mod wire;
+mod words;
 
 use keel::prelude::*;
-use keel::sdk::system::Texts;
+use keel::sdk::system::{Caller, TaskRunner, Texts};
+use keel_containers_servers::api::Servers;
+use keel_host::api::HostExecutor;
 
 use container::Lookup;
+use poll::Poller;
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_containers");
@@ -20,19 +33,34 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "containers",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["containers_server"],
+    requires: &["containers_server", "cron", "host", "task"],
     migrations: Some(&MIGRATIONS),
     init,
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    let poller = Arc::new(Poller::default());
+    let started = Arc::clone(&poller);
+    for op in ops::all() {
+        r.contribute(op);
+    }
+    for action in actions::all() {
+        r.function(action);
+    }
     r.require::<dyn Texts>()
+        .require::<dyn Caller>()
+        .require::<dyn HostExecutor>()
+        .require::<dyn Servers>()
+        .require::<dyn TaskRunner>()
         .provide::<dyn api::Projects>(Arc::new(Lookup))
         .function(container::list())
         .function(image::list())
         .function(volume::list())
         .function(network::list())
         .function(registry::list())
+        .function(operation::run(&poller))
+        .function(operation::closed())
+        .function(poll::polled())
         .permission("containers.container.read", &[])
         .permission("containers.container.operate", &[])
         .permission("containers.container.manage", &[])
@@ -79,7 +107,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .contribute(component::containers())
         .contribute(component::registries())
+        .contribute(poller.job())
         .i18n("en", include_str!("../i18n/en.json"))
-        .i18n("ru", include_str!("../i18n/ru.json"));
+        .i18n("ru", include_str!("../i18n/ru.json"))
+        .start(move |ctx| async move { started.attach(&ctx) });
     Ok(())
 }

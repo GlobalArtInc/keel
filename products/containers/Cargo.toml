@@ -14,6 +14,8 @@ keel = { workspace = true }
 keel-containers-core = { workspace = true }
 keel-containers-servers = { workspace = true }
 keel-containers-stacks = { workspace = true }
+keel-host = { workspace = true }
 
 [dev-dependencies]
+keel-system = { workspace = true, features = ["audit", "cron", "tasks"] }
 keel-testkit = { workspace = true }

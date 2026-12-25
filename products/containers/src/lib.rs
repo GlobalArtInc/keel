@@ -14,6 +14,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         chroma: 0.18,
     },
     modules: &[
+        &keel_host::MODULE,
         &keel_containers_servers::MODULE,
         &keel_containers_core::MODULE,
         &keel_containers_stacks::MODULE,
@@ -57,11 +58,16 @@ mod tests {
     const PLATFORM_FILL: &str = "#3a69e4";
 
     #[test]
-    fn the_bundle_names_the_servers_containers_and_stacks_modules_and_one_group() {
+    fn the_bundle_names_the_host_servers_containers_and_stacks_modules_and_one_group() {
         assert_eq!(MANIFEST.id, "containers");
         assert_eq!(
             MANIFEST.module_ids().collect::<Vec<_>>(),
-            ["containers_server", "containers", "containers_stack"]
+            [
+                "host",
+                "containers_server",
+                "containers",
+                "containers_stack"
+            ]
         );
         assert_eq!(MANIFEST.menu.len(), 1);
         assert_eq!(MANIFEST.menu[0].id, "containers");

@@ -2,8 +2,10 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::system::Texts;
 
+use crate::actions::{IMAGE_PULL, IMAGE_REMOVE};
 use crate::entity::image;
-use crate::text::{say, some_names};
+use crate::offers;
+use crate::text::{notes, on_row, removing, say, some_names};
 
 const LIST: &str = "containers.image.list";
 const READ: &str = "containers.image.read";
@@ -24,6 +26,7 @@ struct Listed {
     containers: Option<Vec<String>>,
     size: i64,
     update_tag: Option<String>,
+    can_remove: bool,
 }
 
 struct Images;
@@ -40,6 +43,7 @@ impl ListSource for Images {
             .data
             .into_iter()
             .map(|row| Listed {
+                can_remove: offers::image(&row),
                 repository: match (row.repository.as_str(), row.tag) {
                     ("", _) => say(texts.as_ref(), lang, "containers.image.unnamed", json!({})),
                     (repository, Some(tag)) => format!("{repository}:{tag}"),
@@ -58,7 +62,7 @@ impl ListSource for Images {
             total: page.total,
             totals: page.totals,
             heading: page.heading,
-            notes: page.notes,
+            notes: notes(call, page.notes).await?,
             footer: page.footer,
         })
     }
@@ -96,7 +100,17 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable(),
             )
             .column(Column::new("updateTag", ColumnType::Tag).sortable())
-            .empty("containers.image.empty", None)
+            .action(
+                Action::new("pull", ActionRole::Button)
+                    .screen(IMAGE_PULL)
+                    .icon("download"),
+            )
+            .action(
+                on_row("remove", IMAGE_REMOVE, "trash", "!canRemove")
+                    .confirm_with(removing("repository", false)),
+            )
+            .row_actions(["remove"])
+            .empty("containers.image.empty", Some("pull"))
             .invalidate_on(["containers.image.*"]))
         .default_sort("repository", SortDir::Asc)
         .source(Images)

@@ -2341,6 +2341,8 @@ dependencies = [
  "keel-containers-core",
  "keel-containers-servers",
  "keel-containers-stacks",
+ "keel-host",
+ "keel-system",
  "keel-testkit",
 ]
 
@@ -2378,6 +2380,13 @@ name = "keel-containers-core"
 version = "0.8.0-rc.4"
 dependencies = [
  "keel",
+ "keel-containers-agent",
+ "keel-containers-engine",
+ "keel-containers-rules",
+ "keel-containers-servers",
+ "keel-host",
+ "keel-system",
+ "tracing",
 ]
 
 [[package]]

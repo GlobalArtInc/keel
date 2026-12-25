@@ -1,8 +1,10 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 
+use crate::actions::{VOLUME_CREATE, VOLUME_REMOVE};
 use crate::entity::volume;
-use crate::text::some_names;
+use crate::offers;
+use crate::text::{notes, on_row, removing, some_names};
 
 const LIST: &str = "containers.volume.list";
 const READ: &str = "containers.volume.read";
@@ -21,6 +23,7 @@ struct Listed {
     server_id: String,
     containers: Option<Vec<String>>,
     size: Option<i64>,
+    can_remove: bool,
 }
 
 struct Volumes;
@@ -35,6 +38,7 @@ impl ListSource for Volumes {
             .data
             .into_iter()
             .map(|row| Listed {
+                can_remove: offers::volume(&row),
                 id: row.id,
                 name: row.name,
                 server_id: row.server_id,
@@ -47,7 +51,7 @@ impl ListSource for Volumes {
             total: page.total,
             totals: page.totals,
             heading: page.heading,
-            notes: page.notes,
+            notes: notes(call, page.notes).await?,
             footer: page.footer,
         })
     }
@@ -64,7 +68,17 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("serverId", ColumnType::Text).filter_remote(SERVERS))
             .column(Column::new("containers", ColumnType::Text))
             .column(Column::new("size", ColumnType::Bytes).sortable())
-            .empty("containers.volume.empty", None)
+            .action(
+                Action::new("create", ActionRole::New)
+                    .screen(VOLUME_CREATE)
+                    .icon("plus"),
+            )
+            .action(
+                on_row("remove", VOLUME_REMOVE, "trash", "!canRemove")
+                    .confirm_with(removing("name", true)),
+            )
+            .row_actions(["remove"])
+            .empty("containers.volume.empty", Some("create"))
             .invalidate_on(["containers.volume.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Volumes)

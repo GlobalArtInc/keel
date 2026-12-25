@@ -1,8 +1,10 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 
+use crate::actions::{NETWORK_CREATE, NETWORK_REMOVE};
 use crate::entity::network;
-use crate::text::some_names;
+use crate::offers;
+use crate::text::{notes, on_row, removing, some_names};
 
 const LIST: &str = "containers.network.list";
 const READ: &str = "containers.network.read";
@@ -22,6 +24,7 @@ struct Listed {
     driver: String,
     subnet: Option<String>,
     containers: Option<Vec<String>>,
+    can_remove: bool,
 }
 
 struct Networks;
@@ -36,6 +39,7 @@ impl ListSource for Networks {
             .data
             .into_iter()
             .map(|row| Listed {
+                can_remove: offers::network(&row),
                 id: row.id,
                 name: row.name,
                 server_id: row.server_id,
@@ -49,7 +53,7 @@ impl ListSource for Networks {
             total: page.total,
             totals: page.totals,
             heading: page.heading,
-            notes: page.notes,
+            notes: notes(call, page.notes).await?,
             footer: page.footer,
         })
     }
@@ -67,7 +71,17 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("driver", ColumnType::Text).sortable())
             .column(Column::new("subnet", ColumnType::Text).sortable())
             .column(Column::new("containers", ColumnType::Text))
-            .empty("containers.network.empty", None)
+            .action(
+                Action::new("create", ActionRole::New)
+                    .screen(NETWORK_CREATE)
+                    .icon("plus"),
+            )
+            .action(
+                on_row("remove", NETWORK_REMOVE, "trash", "!canRemove")
+                    .confirm_with(removing("name", false)),
+            )
+            .row_actions(["remove"])
+            .empty("containers.network.empty", Some("create"))
             .invalidate_on(["containers.network.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Networks)

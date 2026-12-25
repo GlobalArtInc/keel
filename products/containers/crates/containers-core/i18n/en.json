@@ -29,6 +29,28 @@
         "stopped": "Stopped",
         "unknown": "Outcome unknown",
         "violates": "Breaks the policy"
+      },
+      "action": {
+        "start": "Start",
+        "stop": "Stop",
+        "restart": "Restart",
+        "remove": "Delete"
+      },
+      "confirm": {
+        "stop": "The container stops and stays stopped until it is started again.",
+        "restart": "The container stops and starts again. It does not answer for a short time.",
+        "remove": "The container is deleted, a running one is stopped first. Everything written inside it outside volumes and folders is lost. Volumes, folders and images are kept."
+      },
+      "error": {
+        "cancelled": "Cancelled before the server was asked",
+        "expired": "The action waited too long and was not performed. Start it again if it is still needed.",
+        "id": "There is no such container",
+        "lost": "{name}: the server did not say how it ended. Look at the list before trying again.",
+        "not_offered": "This cannot be done with {name} in its present state",
+        "not_started": "The containers module has not started yet",
+        "operation": "There is no operation {id}",
+        "other": "The server refused for a reason without a description: {key}",
+        "server": "The server is no longer in the list"
       }
     },
     "image": {
@@ -49,7 +71,30 @@
         "unused": "Not used",
         "used": "In use"
       },
-      "unnamed": "Image without a name"
+      "unnamed": "Image without a name",
+      "action": {
+        "pull": "Pull an image",
+        "remove": "Delete"
+      },
+      "confirm": {
+        "remove": "The image is deleted from the server with all its tags. It can be pulled again from its registry."
+      },
+      "error": {
+        "id": "There is no such image",
+        "reference": "This is not the name of an image, such as nginx:1.29 or registry.example.com/shop/web:3",
+        "used": "{name} is in use or kept for a rollback"
+      },
+      "hint": {
+        "reference": "A name with a tag, such as nginx:1.29. Without a registry the image comes from Docker Hub."
+      },
+      "page": {
+        "main": "Image"
+      },
+      "pull": {
+        "submit": "Pull",
+        "title": "Pull an image"
+      },
+      "reference": "Image"
     },
     "network": {
       "column": {
@@ -61,6 +106,30 @@
       "empty": "No networks yet",
       "list": {
         "title": "Networks"
+      },
+      "action": {
+        "create": "Create a network",
+        "remove": "Delete"
+      },
+      "confirm": {
+        "remove": "The network is deleted. No container uses it."
+      },
+      "create": {
+        "title": "New network"
+      },
+      "error": {
+        "id": "There is no such network",
+        "kept": "{name} is in use or was not created by Keel",
+        "name": "A name of up to 63 lowercase letters, digits, dots, dashes and underscores"
+      },
+      "hint": {
+        "internal": "Containers in it reach each other and nothing outside",
+        "name": "Lowercase letters, digits, dots, dashes and underscores"
+      },
+      "internal": "Without access outside",
+      "name": "Name",
+      "page": {
+        "main": "Network"
       }
     },
     "registry": {
@@ -85,7 +154,194 @@
       "empty": "No volumes yet",
       "list": {
         "title": "Volumes"
+      },
+      "action": {
+        "create": "Create a volume",
+        "remove": "Delete"
+      },
+      "confirm": {
+        "remove": "The volume is deleted with all its data. This cannot be undone."
+      },
+      "create": {
+        "title": "New volume"
+      },
+      "error": {
+        "id": "There is no such volume",
+        "kept": "{name} is in use or was not created by Keel",
+        "name": "A name of up to 63 lowercase letters, digits, dots, dashes and underscores"
+      },
+      "hint": {
+        "name": "Lowercase letters, digits, dots, dashes and underscores"
+      },
+      "name": "Name",
+      "page": {
+        "main": "Volume"
       }
+    },
+    "denied": {
+      "adopt_first": "The container was not created by Keel. Take it under management first.",
+      "already_keel": "The container is already managed by Keel",
+      "drifted": "The container was changed outside Keel and no longer matches its description",
+      "driver": "The driver {driver} is not allowed",
+      "engine_restart": "The engine cannot be restarted because of the container {container}: {denied}",
+      "in_use": "The container {container} uses it",
+      "neighbour_container": "The container is joined with {resource}, which breaks the policy",
+      "neighbour_folder": "The folder {resource} is shared with a container that breaks the policy",
+      "neighbour_network": "The network {resource} is shared with a container that breaks the policy",
+      "neighbour_volume": "The volume {resource} is shared with a container that breaks the policy",
+      "no_target": "The new version of the container is not described",
+      "not_keel": "It was not created by Keel, so Keel does not change it",
+      "not_previous": "It is not the previous version of the container",
+      "options": "Options of a driver are not allowed",
+      "other_session": "The terminal belongs to another session",
+      "policy": "The container breaks the policy of the server: {why}",
+      "previous_image": "The image is kept for a rollback of {container}",
+      "reached_container": "The container would reach {resource}, which is managed by Keel",
+      "reached_folder": "The container would reach the folder {resource} of a container managed by Keel",
+      "reached_network": "The container would reach the network {resource} of a container managed by Keel",
+      "reached_volume": "The container would reach the volume {resource} of a container managed by Keel",
+      "running": "The container is running. Stop it first.",
+      "shared_ids": "Root inside the container is root of the server, and the policy does not accept this",
+      "violator": "The container breaks the policy of the server: {why}"
+    },
+    "failed": {
+      "broken_record": "The record of the container on the server is damaged",
+      "busy": "The server is busy with another action on containers. Try again in a minute.",
+      "busy_ports": "The busy ports of the server could not be found out",
+      "engine_broken": "The engine gave an answer that cannot be read. Look at the list to see how it ended.",
+      "engine_conflict": "The engine refused: the action does not fit the present state",
+      "engine_off": "The container engine is not running",
+      "engine_old": "The version {version} of the engine is too old",
+      "engine_refused": "The engine refused. The reason is in the journal of the host agent.",
+      "engine_restart": "The engine did not restart. The reason is in the journal of the host agent.",
+      "engine_silent": "The engine did not answer in time. Look at the list to see how it ended.",
+      "exists": "{name} already exists",
+      "exited": "The container stopped right after the start with the code {code}",
+      "folder": "The folder is not available on the server",
+      "grace": "The time to stop is {most} seconds at most",
+      "image_volume": "The image declares the volume {path}, and it is not described",
+      "in_progress": "The container is being changed by another action",
+      "interrupted": "The action was interrupted",
+      "limit": "A limit of the server on containers is reached",
+      "missing": "A file of the containers on the server is missing",
+      "network_gone": "The network {network} is gone",
+      "no_container": "There is no such container on the server any more",
+      "no_digest": "The image {image} has no digest",
+      "no_engine": "There is no container engine on the server",
+      "no_image": "The image {image} is not on the server",
+      "no_previous": "There is no previous version to return to",
+      "no_room": "There is too little free space on the disk of the server",
+      "no_secret": "The value of the variable {variable} is not given",
+      "no_shell": "There is no shell in the container",
+      "no_volume": "The volume {volume} does not exist",
+      "not_a_change": "This action is not an update",
+      "not_as_described": "The engine created the container differently from its description: {why}",
+      "not_found": "It is not on the server any more",
+      "not_healthy": "The container did not become healthy in time",
+      "not_returned": "The previous version could not be started again: {why}",
+      "not_running": "The container is not running",
+      "open_folder": "A folder of the containers can be changed by other users of the server",
+      "other_arguments": "The number of the action was already used for another one",
+      "other_engine": "The policy expects {expected}, and the server runs {found}",
+      "other_user_numbers": "The user numbers of the new version differ, its data would become foreign to it",
+      "policy": "The containers section of the host agent policy is not valid: {reason}",
+      "port_rules": "The ports of the container could not be guarded, so it was not started",
+      "previous_container": "It is the previous version kept for a rollback",
+      "range_moved": "The user numbers given to the container are no longer the same",
+      "range_taken": "The user numbers of the container are taken by {neighbour}",
+      "refused": "The server refused the request",
+      "registries_unknown": "The engine does not say which registries it trusts, so nothing is pulled",
+      "registry_address": "The address of the registry {registry} was not found",
+      "settings_file": "A settings file of the container is missing or was changed outside Keel",
+      "started_elsewhere": "Something outside Keel started the container",
+      "state": "The host agent could not read or write its records of containers",
+      "two_engines": "The server runs both Docker and Podman. Name one of them in the policy.",
+      "unhealthy": "The container reports that it is unhealthy",
+      "user_numbers": "There are no free user numbers for the container"
+    },
+    "refusal": {
+      "capability_both": "The capability {capability} is both given and taken away",
+      "capability_closed": "The capability {capability} is not allowed",
+      "capability_not_given": "The capability {capability} is taken away, but a container does not have it",
+      "file_missing": "The settings file {file} does not exist",
+      "folder_unknown": "The folder {folder} is not in the policy of the server",
+      "health_test": "The health check is not described correctly",
+      "image_digest": "The digest of the image does not match its name",
+      "label_closed": "The label {label} is kept for Keel and engines",
+      "name": "The name is not allowed",
+      "network_missing": "The network {network} does not exist",
+      "network_reserved": "The network {network} belongs to the engine",
+      "out_of_range": "The value is from {min} to {max}",
+      "port_address": "The address {address} is not on the server",
+      "port_closed": "The policy of the server keeps this port closed",
+      "port_taken": "The port {port} is already taken",
+      "port_twice": "The port {port} is given twice",
+      "port_without_panel": "A port on {address} is not opened without the panel",
+      "ports_without_network": "A container without a network cannot have open ports",
+      "registry_local": "The registry {registry} is inside the network of the server, and the policy does not allow it",
+      "registry_not_listed": "The registry {registry} is not in the policy of the server",
+      "registry_without_tls": "The engine reaches the registry {registry} without encryption",
+      "repeated": "A value is given twice",
+      "target_twice": "The path {target} is mounted twice",
+      "too_many": "There are too many values, {max} at most"
+    },
+    "violation": {
+      "annotation": "the annotation {name} is not known",
+      "apparmor": "the protection of AppArmor is changed",
+      "capability": "the capability {capability} is given",
+      "cgroup_parent": "it runs in a control group of its own choice",
+      "cgroups": "its control groups are not the usual ones",
+      "changed": "{field} was changed outside Keel",
+      "chroot": "it runs without the usual isolation",
+      "created_with": "it was created with {option}",
+      "device": "a device of the server is given to it",
+      "device_request": "devices of the server are requested for it",
+      "device_rule": "access to devices of the server is opened",
+      "engine_socket": "it reaches the engine through {path}",
+      "folder": "the folder {path} is not in the policy",
+      "folder_link": "the folder {path} leads to {target}",
+      "group": "it is in the group {group} of the server",
+      "health_log": "the results of its health check are written to a folder of the server",
+      "hook": "programs of the server run together with it",
+      "host_cgroup": "it sees the control groups of the server",
+      "host_ipc": "it shares memory with the server",
+      "host_network": "it uses the network of the server directly",
+      "host_pid": "it sees the processes of the server",
+      "host_users": "its users are the users of the server",
+      "host_uts": "it can change the name of the server",
+      "hosts_file": "the file of host names comes from the server",
+      "incomplete": "the engine did not describe it in full",
+      "joined": "it is joined with the container {container}",
+      "log_driver": "its log is written in an unusual way",
+      "log_path": "its log is written to {path}",
+      "mount_option": "a mount has an option that is not allowed",
+      "mount_target": "a mount covers a system path inside it",
+      "mount_type": "a mount of this type is not allowed",
+      "namespace": "it is not isolated from the server",
+      "network_driver": "the driver of its network is not allowed",
+      "network_options": "its network has options that are not allowed",
+      "network_setting": "its network has a setting that is not allowed",
+      "network_unknown": "its network {network} is not known to the engine",
+      "notify_socket": "it reaches the socket {path} of the server",
+      "pod": "it belongs to a pod",
+      "privileged": "it runs with all the rights of the server",
+      "propagation": "a mount inside it reaches the server",
+      "requires": "it depends on the container {container}",
+      "rootfs": "it runs from a folder of the server instead of an image",
+      "runtime": "it runs in an unusual runtime",
+      "seccomp": "the filter of system calls is changed",
+      "security_option": "a security option is changed",
+      "shared_ids": "root inside it is root of the server",
+      "subpath": "a part of a volume is mounted",
+      "sysctl": "the kernel setting {name} is changed",
+      "systemd": "it runs systemd inside",
+      "unknown": "the engine told something Keel does not know",
+      "unlisted_mount": "the mount {value} is not in its list of mounts",
+      "unmasked": "protected system paths are opened",
+      "unseen": "a part of its description could not be checked",
+      "volume_driver": "the driver of a volume is not allowed",
+      "volume_options": "a volume has options that are not allowed",
+      "volume_unknown": "the volume {volume} is not known to the engine"
     }
   }
 }

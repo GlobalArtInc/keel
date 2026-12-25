@@ -2,13 +2,40 @@ use keel::prelude::*;
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::entity::prelude::*;
 use keel::sdk::sea_orm::sea_query::OnConflict;
-use keel::sdk::sea_orm::{EntityTrait, QueryOrder, Set};
+use keel::sdk::sea_orm::{IntoActiveModel, QueryOrder, QuerySelect, Set};
+use keel::sdk::serde_json::{self, Map, Value};
 
-use crate::api::{Server, Servers};
+use crate::api::{Failed, Fault, Reader, STATE_CONNECTED, Seen, Server, Servers};
+use crate::words;
 
 const LOCAL_NAME: &str = "local";
 const STATE_NEW: &str = "new";
+const SHOWN_STEP: i64 = 100 * 1024 * 1024;
 pub(crate) const STATE_SILENT: &str = "silent";
+pub(crate) const STATE_NO_POLICY: &str = "no_policy";
+pub(crate) const STATE_NO_ENGINE: &str = "no_engine";
+pub(crate) const STATE_ERROR: &str = "error";
+pub(crate) const STATES: [&str; 6] = [
+    STATE_NEW,
+    STATE_CONNECTED,
+    STATE_SILENT,
+    STATE_NO_ENGINE,
+    STATE_NO_POLICY,
+    STATE_ERROR,
+];
+
+#[derive(Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Cause {
+    pub(crate) key: String,
+    pub(crate) params: Map<String, Value>,
+}
+
+impl Cause {
+    pub(crate) fn of(row: &Model) -> Result<Option<Self>> {
+        Ok(row.error.as_deref().map(serde_json::from_str).transpose()?)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 #[sea_orm(table_name = "containers_server")]
@@ -76,6 +103,112 @@ impl Servers for Lookup {
             .into_iter()
             .map(public)
             .collect())
+    }
+
+    async fn local(&self, db: &Db) -> Result<Option<Server>> {
+        Ok(Entity::find()
+            .filter(Column::Node.is_null())
+            .one(db)
+            .await?
+            .map(public))
+    }
+
+    async fn lock(&self, tx: &Db, id: &str) -> Result<bool> {
+        Ok(Entity::find_by_id(id.to_owned())
+            .lock_exclusive()
+            .one(tx)
+            .await?
+            .is_some())
+    }
+
+    async fn answered(&self, tx: &Db, id: &str, seen: Seen, now: DateTimeUtc) -> Result<bool> {
+        let Some(before) = Entity::find_by_id(id.to_owned()).one(tx).await? else {
+            return Ok(false);
+        };
+        let after = Model {
+            state: STATE_CONNECTED.to_owned(),
+            error: None,
+            engine: Some(seen.engine),
+            engine_version: Some(seen.engine_version),
+            shared_ids: Some(seen.shared_ids),
+            cores: seen.cores.or(before.cores),
+            cpu: seen.cpu,
+            memory_total: seen.memory_total,
+            memory_used: seen.memory_used,
+            disk_total: seen.disk_total,
+            disk_used: seen.disk_used,
+            images_size: seen.images_size.or(before.images_size),
+            containers_total: seen.containers_total,
+            containers_running: seen.containers_running,
+            seen_at: Some(now),
+            ..before.clone()
+        };
+        store(tx, before, after, now).await
+    }
+
+    async fn failed(&self, tx: &Db, id: &str, fault: &Fault, now: DateTimeUtc) -> Result<Failed> {
+        let Some(before) = Entity::find_by_id(id.to_owned()).one(tx).await? else {
+            return Ok(Failed {
+                changed: false,
+                settled: false,
+            });
+        };
+        let settled = fault.kind.is_certain() || before.error.is_some();
+        let cause = serde_json::to_string(&Cause {
+            key: fault.key.clone(),
+            params: fault.params.clone(),
+        })?;
+        let mut after = Model {
+            error: Some(cause),
+            ..before.clone()
+        };
+        if settled {
+            after.state = fault.kind.state().to_owned();
+            after.cpu = None;
+            after.memory_used = None;
+            after.disk_used = None;
+        }
+        Ok(Failed {
+            changed: store(tx, before, after, now).await?,
+            settled,
+        })
+    }
+
+    async fn notes(&self, db: &Db, reader: Reader<'_>) -> Result<Vec<String>> {
+        let rows = Entity::find().order_by_asc(Column::Id).all(db).await?;
+        rows.iter()
+            .filter_map(|row| words::note(row, reader).transpose())
+            .collect()
+    }
+}
+
+async fn store(tx: &Db, before: Model, after: Model, now: DateTimeUtc) -> Result<bool> {
+    let changed = shown(&before) != shown(&after);
+    let updated_at = if changed { now } else { before.updated_at };
+    let after = Model {
+        updated_at,
+        ..after
+    };
+    if after != before {
+        Entity::update(after.into_active_model().reset_all())
+            .exec(tx)
+            .await?;
+    }
+    Ok(changed)
+}
+
+fn shown(row: &Model) -> Model {
+    let whole = |bytes: Option<i64>| bytes.map(|bytes| bytes / SHOWN_STEP);
+    let settled = row.state != STATE_NEW && row.state != STATE_CONNECTED;
+    Model {
+        error: row.error.clone().filter(|_| settled),
+        cpu: row.cpu.map(f32::round),
+        memory_used: whole(row.memory_used),
+        disk_used: whole(row.disk_used),
+        images_size: None,
+        seen_at: None,
+        updated_at: row.created_at,
+        ..row.clone()
     }
 }
 

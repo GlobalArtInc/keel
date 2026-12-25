@@ -1,6 +1,7 @@
 pub mod api;
 mod functions;
 mod server;
+mod words;
 
 use keel::prelude::*;
 use keel::sdk::system::{ContextExt, Texts};
@@ -24,6 +25,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .provide::<dyn api::Servers>(Arc::new(Lookup))
         .function(functions::list())
         .function(functions::options())
+        .function(functions::create())
+        .function(functions::delete())
         .permission("containers.server.read", &[])
         .permission("containers.server.manage", &[])
         .section(

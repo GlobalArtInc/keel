@@ -1,0 +1,169 @@
+use std::sync::OnceLock;
+
+use keel::prelude::*;
+use keel::sdk::TaskHandle;
+use keel::sdk::serde_json;
+use keel::sdk::system::{Caller, CallerOptions};
+use keel::sdk::tokio::sync::{Mutex, MutexGuard};
+use keel_containers_servers::api::{Server, Servers};
+use keel_host::api::{HostExecutor, Origin};
+use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
+
+use crate::read::{self, Former};
+use crate::store::{self, Changed};
+
+pub(crate) const PRODUCT: &str = "containers";
+const JOB: &str = "containers.container.poll";
+pub(crate) const POLLED: &str = "containers.container.polled";
+const EVERY_MINUTE: &str = "* * * * *";
+const NOT_STARTED: &str = "containers.container.error.not_started";
+
+#[derive(Default)]
+pub(crate) struct Poller {
+    attached: OnceLock<Attached>,
+    former: Mutex<Former>,
+}
+
+struct Attached {
+    host: Arc<dyn HostExecutor>,
+    servers: Arc<dyn Servers>,
+    clock: Arc<dyn Clock>,
+    components: Arc<dyn Components>,
+}
+
+pub(crate) struct Voice {
+    pub(crate) principal: Principal,
+    pub(crate) request_id: String,
+    pub(crate) caller: Arc<dyn Caller>,
+    pub(crate) task: Option<TaskHandle>,
+}
+
+impl Poller {
+    pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
+        let attached = Attached {
+            host: ctx.require::<dyn HostExecutor>()?,
+            servers: ctx.require::<dyn Servers>()?,
+            clock: ctx.require::<dyn Clock>()?,
+            components: ctx.require::<dyn Components>()?,
+        };
+        if self.attached.set(attached).is_err() {
+            tracing::warn!("the poll of containers was attached twice; the first one stands");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn job(self: Arc<Self>) -> CronJob {
+        CronJob::new(JOB, EVERY_MINUTE, move |run| {
+            let poller = Arc::clone(&self);
+            async move { poller.run(run).await }
+        })
+    }
+
+    async fn run(&self, run: JobRun) -> Result<()> {
+        let attached = self.attached()?;
+        if !attached.components.shown(JOB) {
+            return Ok(());
+        }
+        let Ok(mut former) = self.former.try_lock() else {
+            return Ok(());
+        };
+        let db = run.db();
+        let Some(server) = attached.servers.local(&db).await? else {
+            return Ok(());
+        };
+        let origin = Origin::installation(PRODUCT, &run.request_id());
+        let changed = attached.visit(&db, &server, origin, &mut former).await?;
+        if changed.any() {
+            run.invoke(POLLED, serde_json::to_value(changed)?).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn refresh(&self, db: &Db, server: &Server, voice: &Voice) -> Result<()> {
+        let attached = self.attached()?;
+        let mut former = self.former.lock().await;
+        let origin = Origin::installation(PRODUCT, &voice.request_id);
+        let changed = attached.visit(db, server, origin, &mut former).await?;
+        if changed.any() {
+            voice.tell(POLLED, serde_json::to_value(changed)?).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn hold(&self) -> MutexGuard<'_, Former> {
+        self.former.lock().await
+    }
+
+    fn attached(&self) -> Result<&Attached> {
+        self.attached
+            .get()
+            .ok_or_else(|| KeelError::unavailable(NOT_STARTED))
+    }
+}
+
+impl Attached {
+    async fn visit(
+        &self,
+        db: &Db,
+        server: &Server,
+        origin: Origin,
+        former: &mut Former,
+    ) -> Result<Changed> {
+        let host = self.host.on(origin);
+        let outcome = read::read(&host, former).await;
+        if let Err(fault) = &outcome {
+            tracing::warn!(
+                server = server.name,
+                key = fault.key,
+                "the containers of a server were not read; the former rows stay"
+            );
+        }
+        store::write(
+            db,
+            self.servers.as_ref(),
+            &server.id,
+            outcome,
+            self.clock.now(),
+        )
+        .await
+    }
+}
+
+impl Voice {
+    pub(crate) async fn tell(&self, function: &str, params: Value) -> Result<Value> {
+        self.caller
+            .call(
+                self.principal.clone(),
+                function,
+                params,
+                CallerOptions {
+                    request_id: Some(self.request_id.clone()),
+                    task: self.task.clone(),
+                },
+            )
+            .await
+    }
+}
+
+pub(crate) fn polled() -> FunctionDef {
+    function::<Changed, Changed>(POLLED)
+        .kind(Kind::Action)
+        .level(Level::Admin)
+        .unowned()
+        .internal()
+        .handler(|call: Call<Changed>| async move {
+            let changed = *call.params();
+            for (kind, is_changed) in [
+                ("containers.server.polled", changed.server),
+                ("containers.container.polled", changed.container),
+                ("containers.image.polled", changed.image),
+                ("containers.volume.polled", changed.volume),
+                ("containers.network.polled", changed.network),
+            ] {
+                if is_changed {
+                    call.emit(kind, &json!({}))?;
+                }
+            }
+            Ok(changed)
+        })
+}
