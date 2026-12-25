@@ -7,7 +7,7 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
-use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, SecretCipher};
+use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher};
 use keel::types::NoteTone;
 use keel_kube_client::account;
 

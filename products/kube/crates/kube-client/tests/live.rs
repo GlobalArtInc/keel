@@ -109,8 +109,12 @@ async fn view() {
         .pods(Kind::Deployment, &shop, &workload())
         .await
         .unwrap();
-    assert!(pods[0].ready && pods[0].current);
-    assert!(status::trouble(&pods[0], chrono::Utc::now()).is_none());
+    let current = pods
+        .iter()
+        .find(|pod| pod.current && !pod.closing)
+        .unwrap_or_else(|| panic!("no pod of the current version: {pods:?}"));
+    assert!(current.ready, "{current:?}");
+    assert_eq!(status::trouble(current, chrono::Utc::now()), None);
     let subject = Subject::Workload(Kind::Deployment, workload());
     let events = client.events(&shop, &subject).await.unwrap();
     assert!(
@@ -124,7 +128,7 @@ async fn view() {
         .unwrap();
     assert!(history.len() >= 2 && history[0].current);
 
-    let pod = Name::parse(&pods[0].name).unwrap();
+    let pod = Name::parse(&current.name).unwrap();
     let query = LogQuery {
         follow: true,
         timestamps: true,
@@ -142,7 +146,7 @@ async fn view() {
         &client.scale(Kind::Deployment, &shop, &workload(), 2).await
     ));
     assert!(is_forbidden(
-        &client.delete_pod(&shop, &pod, &pods[0].uid).await
+        &client.delete_pod(&shop, &pod, &current.uid).await
     ));
     let object = client
         .get(Kind::Deployment, &shop, &workload())
