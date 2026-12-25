@@ -726,7 +726,7 @@ async fn boot_over_the_socket_as_the_owner_carries_the_enabled_product_its_brand
     assert_eq!(boot.menu[2].id, "monitor");
     assert_eq!(boot.menu[3].id, "system");
     assert_eq!(boot.menu[3].label, "menu.system");
-    assert_eq!(boot.menu[3].items[0].children.len(), 1);
+    assert_eq!(boot.menu[3].items[0].children.len(), 2);
     assert!(boot.meta.starts_with("m-"), "{}", boot.meta);
     assert!(boot.views.is_empty());
     assert_eq!(

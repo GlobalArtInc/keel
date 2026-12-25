@@ -1,5 +1,6 @@
 mod accounts;
 mod acl;
+mod components;
 mod entity;
 mod health;
 mod idempotency;
@@ -36,7 +37,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     init,
 };
 
-pub const FUNCTIONS: [&str; 29] = [
+pub const FUNCTIONS: [&str; 33] = [
     "keel.export",
     DOCTOR_RUN,
     LOGS_TAIL,
@@ -65,6 +66,10 @@ pub const FUNCTIONS: [&str; 29] = [
     "keel.product.list",
     "keel.product.enable",
     "keel.product.disable",
+    components::LIST,
+    components::ON,
+    components::OFF,
+    components::PREVIEW,
     widgets::ACCOUNTS_WIDGET,
 ];
 
@@ -100,6 +105,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(products::list())
         .function(products::enable())
         .function(products::disable())
+        .function(components::list())
+        .function(components::on())
+        .function(components::off())
+        .function(components::preview())
         .function(restart::restart())
         .function(idempotency::prune())
         .function(setup::admin())
@@ -142,6 +151,12 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .label("keel.account.list.title"),
         )
         .menu(
+            MenuNode::new("system/install/components", components::LIST)
+                .icon("component")
+                .order(5)
+                .label("keel.component.list.title"),
+        )
+        .menu(
             MenuNode::new("system/install/products", "keel.product.list")
                 .icon("package")
                 .order(10)
@@ -177,7 +192,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_kernel_module_registers_its_twenty_nine_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
+    fn the_kernel_module_registers_its_thirty_three_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
      {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
@@ -189,7 +204,7 @@ mod tests {
             .into_registrations()
             .expect("the registrations are valid");
         assert_eq!(registrations.permissions.len(), 4);
-        assert_eq!(registrations.menu.len(), 5);
+        assert_eq!(registrations.menu.len(), 6);
         let sections: Vec<(&str, i32)> = registrations
             .sections
             .iter()

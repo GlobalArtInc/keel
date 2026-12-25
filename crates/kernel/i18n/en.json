@@ -106,6 +106,50 @@
       "title": "Title",
       "updatedAt": "Updated"
     },
+    "component": {
+      "action": {
+        "off": "Turn off",
+        "on": "Turn on"
+      },
+      "column": {
+        "facts": "On this server",
+        "name": "Component",
+        "needs": "Needs",
+        "sections": "Sections",
+        "state": "State"
+      },
+      "empty": "No module of this installation declares a component",
+      "error": {
+        "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
+        "stored": "The state of the components cannot be written: {reason}",
+        "unknown": "No component {id} in this installation"
+      },
+      "facts": {
+        "missing": "{name} is not installed",
+        "unknown": "Unknown"
+      },
+      "list": {
+        "title": "Components"
+      },
+      "note": {
+        "missing": "{package} is not installed on this server, so {sections} cannot work. Turn {name} off to take it out of the menu."
+      },
+      "preview": {
+        "again": "Turn it on again here at any time.",
+        "again_many": "Turn them on again here at any time.",
+        "and": "{first} and {last}",
+        "goes": "{sections}, they need {needs}",
+        "safe": "Nothing is stopped or deleted.",
+        "text": "Hidden from everyone in the menu, on the home page and in forms. Problems about them are no longer reported.",
+        "title": "Turn off {name}",
+        "title_many": "Turn off {count} components"
+      },
+      "state": {
+        "off": "Off",
+        "offWith": "Off with {name}",
+        "on": "On"
+      }
+    },
     "confirm": {
       "count": "Type {count} to confirm",
       "many": "Continue with {action} for {count} items?",
@@ -389,7 +433,7 @@
         "version": "Version"
       },
       "confirm": {
-        "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again.",
+        "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again. To hide single sections, use Components.",
         "enable": "Enable the product {id}? The service restarts to load its modules; the restart takes a few seconds and every open session stays valid."
       },
       "empty": "No products are compiled into this installation",

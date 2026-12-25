@@ -834,8 +834,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   products (enabling and disabling bundles, from the `keel.product.*` descriptors), brand and
   support. Every installation has them, without writing any UI: every screen of a system module
   that exists as a descriptor is rendered generically, reached from the menu nodes the modules
-  register — the kernel's `access/users/principals`, `access/users/accounts`, `system/install/products`,
-  `monitor/health` and `monitor/logs/server`, the `auth` tabs `access/users/sessions`,
+  register — the kernel's `access/users/principals`, `access/users/accounts`,
+  `system/install/components`, `system/install/products`, `monitor/health` and `monitor/logs/server`, the `auth` tabs `access/users/sessions`,
   `access/users/tokens`, `access/users/ip-rules` and `access/users/grants`,
   `system/settings/general` and `system/settings/brand` of `settings`, `monitor/logs/audit` of
   `audit`, `monitor/tasks/queue` of `tasks`, `monitor/tasks/cron` of `cron`, `monitor/problems`
@@ -857,6 +857,23 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   that ask for the password and, if enrolled, a code), the second factor with the `otpauth://` URI
   as a QR drawn inline, the secret, the confirmation code and the recovery codes shown the one time
   they arrive, and the mail address.
+- Components is the kernel's `keel.component.list`, a generic list and the first tab of
+  `system/install`, so Installation opens on it. A row is a component with its icon, its state (a
+  `beside` status that shows `stateText`, "Off with {name}", when only a needed component holds it
+  off), the sections it hides (the labels of its menu nodes, in menu order), what is on this server
+  and what it needs. `keel.component.on` and `keel.component.off` are `group` actions over
+  `{ ids }`: Turn on is hidden for a row that is on or whose needed component is off, Turn off for a
+  row that is off. Turn off is confirmed from `keel.component.preview`. Both emit
+  `keel.component.changed`, which refreshes the list; the menu and the descriptors reload through
+  the meta version.
+  "On this server" is what the `facts` of each component answer, all asked at once with 3 s each; a
+  component whose facts fail or do not come reads "Unknown" and the list still arrives. The words of
+  a held count are the module's, under the key it passes to `holds`: the key itself with `{count}`,
+  `<key>_one` for one and `<key>_zero` for none. A package without a version reads as not installed,
+  and the zero counts beside it are left out. A component that is on, has none of its packages and
+  holds nothing gets a note over the list. For the dialog a module may add `<key>_kept` and
+  `<key>_kept_one`, a clause about what keeps working while the component is off; the clauses of the
+  counts above zero make up the banner, and the kernel adds none of its own.
 - The shell consumes the event stream: the progress modal, the task drawer and the notification
   centre above, scope-filtered `data.invalidate` through the lists, and catch-up by
   `Last-Event-ID`; the shell arms `KeelEvents` once and the client binds the stream to the
