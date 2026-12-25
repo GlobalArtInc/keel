@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": []
   },
-  "include": ["./preview.ts", "../libs/keel/**/*.stories.ts"]
+  "include": ["./preview.ts", "../libs/keel/**/*.stories.ts", "../products/*/src/**/*.stories.ts"]
 }
