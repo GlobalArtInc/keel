@@ -1,0 +1,187 @@
+:host {
+  --keel-term-bg: var(--phx-ground-deep);
+  --keel-term-fg: var(--phx-ink);
+  --keel-term-muted: var(--phx-ink-muted);
+  --keel-term-selection: color-mix(in srgb, var(--phx-accent) 35%, var(--keel-term-bg));
+  --keel-term-black: color-mix(in srgb, var(--phx-ink) 40%, var(--phx-ink-muted));
+  --keel-term-red: color-mix(in srgb, var(--phx-danger) 80%, var(--phx-ink));
+  --keel-term-green: color-mix(in srgb, var(--phx-success) 70%, var(--phx-ink));
+  --keel-term-yellow: color-mix(in srgb, var(--phx-warning) 70%, var(--phx-ink));
+  --keel-term-blue: var(--phx-accent-text);
+  --keel-term-magenta: color-mix(in srgb, var(--phx-accent-text) 50%, var(--phx-danger));
+  --keel-term-cyan: color-mix(in srgb, var(--phx-success) 45%, var(--phx-accent-text));
+  --keel-term-white: color-mix(in srgb, var(--phx-ink) 70%, var(--phx-ink-muted));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  font: var(--phx-text-14);
+  color: var(--phx-ink);
+}
+:host(.maximized) {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  padding: 12px;
+  background: var(--phx-ground);
+}
+.bar,
+.find,
+.foot,
+.problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.seg {
+  display: flex;
+  gap: 1px;
+}
+.seg > button:not(:first-child) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.seg > button:not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.narrow {
+  display: none;
+}
+.query {
+  width: 280px;
+  --phx-searchbar-width: 100%;
+}
+.stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: var(--keel-terminal-height, 430px);
+}
+:host(.maximized) .stage {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+.screen {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 14px;
+  background: var(--keel-term-bg);
+  border-radius: var(--phx-radius-compact);
+}
+.screen:focus-within {
+  outline: var(--phx-focus-ring);
+}
+.mount {
+  height: 100%;
+  overflow: hidden;
+}
+.over {
+  position: absolute;
+  z-index: 10;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 16px 24px;
+  background: var(--phx-surface-raised);
+  border-radius: var(--phx-radius-medium);
+  box-shadow: var(--phx-shadow);
+  text-align: center;
+}
+.over p {
+  margin: 0;
+}
+.keys {
+  display: none;
+  gap: 6px;
+}
+.keys button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  min-height: 40px;
+  font: var(--phx-text-14);
+  color: var(--phx-ink);
+  background: var(--phx-tonal);
+  border: 0;
+  border-radius: var(--phx-radius-medium);
+}
+.keys button[aria-pressed='true'] {
+  background: var(--phx-accent);
+  color: var(--phx-ink-inverse);
+}
+.keys button:focus-visible {
+  outline: var(--phx-focus-ring);
+}
+.keys button:disabled {
+  color: var(--phx-ink-muted);
+}
+.foot:focus-visible {
+  outline: var(--phx-focus-ring);
+  outline-offset: 4px;
+  border-radius: var(--phx-radius-small);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border-radius: var(--phx-radius-small);
+  background: var(--phx-tonal);
+}
+.chip::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--phx-ink-muted);
+}
+.chip[data-phase='open']::before {
+  background: var(--phx-success);
+}
+.chip[data-phase='connecting']::before,
+.chip[data-phase='waiting']::before {
+  background: var(--phx-warning);
+}
+.note {
+  color: var(--phx-ink-muted);
+}
+.note:empty,
+.problem:empty {
+  display: none;
+}
+.problem {
+  color: color-mix(in srgb, var(--phx-danger) 80%, var(--phx-ink));
+}
+@media (max-width: 640px) {
+  .wide {
+    display: none;
+  }
+  .narrow {
+    display: inline;
+  }
+  .stage {
+    height: var(--keel-terminal-height, 300px);
+  }
+  .screen {
+    padding: 10px 12px;
+  }
+  .keys {
+    display: flex;
+  }
+}
+@media (pointer: coarse) {
+  .keys {
+    display: flex;
+  }
+}

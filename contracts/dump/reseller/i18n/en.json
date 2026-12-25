@@ -196,6 +196,25 @@
       "detail": {
         "empty": "Select a row to see what it holds"
       },
+      "diff": {
+        "added": "Added line",
+        "beyond": "Changed lines past the first {limit}: {count}, so only the changes are shown",
+        "endings": "Only the line endings changed",
+        "first": "Showing the first {shown} lines of {total}",
+        "hidden": "Changed lines not shown: {count}",
+        "label": "File with its changes",
+        "mode": {
+          "changes": "Only changes",
+          "label": "What to show",
+          "whole": "Whole file"
+        },
+        "removed": "Removed line",
+        "same": "No changes",
+        "skipped": "Unchanged lines hidden: {count}",
+        "tooDifferent": "The two versions differ too much to compare, so the new one is shown whole",
+        "tooLarge": "The file is larger than 256 KiB, so it is shown whole, without the differences",
+        "window": "Showing lines {from}–{to} of {total}"
+      },
       "doctor": {
         "action": {
           "refresh": "Run again"
@@ -371,6 +390,56 @@
         "copyLink": "Copy link",
         "linkCopied": "Link copied",
         "linkFailed": "The link could not be copied"
+      },
+      "log": {
+        "copied": "Copied",
+        "copy": "Copy",
+        "copyFailed": "Could not copy",
+        "cut": "the line is cut at {limit} characters",
+        "download": "Download",
+        "end": "To the end",
+        "found": "Found: {count} lines",
+        "found_one": "Found: 1 line",
+        "label": "Log",
+        "level": {
+          "all": "All levels",
+          "error": "Errors",
+          "label": "Level",
+          "warn": "Warnings"
+        },
+        "limit": "Only the last {limit} lines are kept here. Older lines dropped: {count}",
+        "newLines": "New lines appear here",
+        "next": "Next match",
+        "none": "No lines",
+        "only": "Only matching lines",
+        "pause": "Pause",
+        "period": {
+          "custom": "Custom period",
+          "day": "Last 24 hours",
+          "from": "From",
+          "hour": "Last hour",
+          "label": "Period",
+          "order": "The end must be later than the start",
+          "quarter": "Last 15 minutes",
+          "show": "Show",
+          "start": "Choose the start of the period",
+          "tail": "Last lines",
+          "to": "To"
+        },
+        "previous": "Previous match",
+        "resume": "Resume",
+        "search": "Search the log",
+        "state": {
+          "broken": "Connection lost",
+          "ended": "Ended",
+          "live": "Live",
+          "paused": "Paused",
+          "waiting": "Reconnecting"
+        },
+        "time": "Show time",
+        "unmatched": "No line matches",
+        "waiting": "New lines: {count}",
+        "wrap": "Wrap lines"
       },
       "login": "Login",
       "logs": {
@@ -774,6 +843,45 @@
         "failed": "The stream could not be opened or was interrupted.",
         "live": "Live",
         "reconnect": "Reconnect"
+      },
+      "terminal": {
+        "close": "Close the session",
+        "closeShort": "Close",
+        "confirm": {
+          "list": "Text to paste",
+          "text": "Lines in the text: {count}. A line with ↵ runs as a command. Characters that cannot be seen are shown by their codes.",
+          "title": "Paste text that runs at once?"
+        },
+        "copy": "Copy",
+        "down": "Arrow down",
+        "ended": "The session has ended",
+        "input": "Terminal input",
+        "keys": "Extra keys",
+        "label": "Terminal",
+        "leave": "Ctrl+Shift+Enter moves the keyboard out of the terminal",
+        "maximize": "Fill the window",
+        "next": "Next match",
+        "notFound": "Nothing found",
+        "paste": "Paste",
+        "previous": "Previous match",
+        "problem": {
+          "copy": "Could not copy",
+          "large": "Not pasted. Lines in the text: {lines}, size: {size} KiB. One paste takes up to {maxLines} lines and {maxSize} KiB",
+          "load": "The terminal could not be loaded",
+          "lost": "Output came faster than it could be shown, part of it is missing",
+          "paste": "The browser did not give the clipboard. Press Ctrl+Shift+V or Cmd+V in the terminal"
+        },
+        "restore": "Back to the normal size",
+        "search": "Search the terminal",
+        "searchClose": "Close the search",
+        "state": {
+          "closed": "Session ended",
+          "connecting": "Connecting",
+          "open": "Connected",
+          "waiting": "Waiting for the connection"
+        },
+        "status": "Terminal status",
+        "up": "Arrow up"
       },
       "title": "Title",
       "type": "Type",
@@ -1771,6 +1879,155 @@
           "no_room": "No node has room for the pod",
           "out_of_memory": "The container needs more memory than its limit",
           "probe": "The container runs but does not pass its readiness check"
+        },
+        "view": {
+          "title": "Workload",
+          "ready": "{ready} of {wanted} ready",
+          "restart": "Restart",
+          "back": "Go back a version",
+          "silent": "{reason}. Shown is what Keel saw at {time}",
+          "stale": "The page could not be read again: {reason}. Shown is what Keel saw at {time}",
+          "unread": "Not read: {reason}",
+          "done": "The cluster took the change",
+          "doneUnread": "The change is sent, the new state is not read yet",
+          "tab": {
+            "overview": "Overview",
+            "pods": "Pods",
+            "logs": "Logs",
+            "versions": "Versions"
+          },
+          "wrong": {
+            "title": "What is wrong",
+            "oomSince": "The pod {pod} was stopped {count} times since {since}: it needs more memory than its limit of {limit}.",
+            "oomSinceOnce": "The pod {pod} was stopped once since {since}: it needs more memory than its limit of {limit}.",
+            "oom": "The pod {pod} was stopped: it needs more memory than its limit of {limit}.",
+            "oomUnknown": "The pod {pod} was stopped: it needs more memory than it may take.",
+            "oomHintGit": "Raise the limit in Git, or find out in the logs why it needs so much.",
+            "oomHint": "Raise the limit, or find out in the logs why it needs so much.",
+            "imagePull": "The pod {pod} does not start: its image cannot be pulled.",
+            "imagePullHint": "Check the name of the image and the right to pull it.",
+            "containerConfig": "The pod {pod} does not start: the container {container} cannot be set up.",
+            "crashLoop": "The pod {pod} stops again and again after it starts.",
+            "crashLoopCount": "The pod {pod} stops again and again after it starts, {count} times so far.",
+            "crashHint": "The log of its last run may say why.",
+            "noRoom": "The pod {pod} waits: no node has room for it.",
+            "noRoomHint": "Free room on a node, add a node, or lower what the pod asks for.",
+            "probe": "The pod {pod} runs but does not pass its readiness check.",
+            "openLogs": "Open its logs"
+          },
+          "managed": {
+            "manages": "{manager} manages {name}.",
+            "undoes": "It undoes changes made here at its next check.",
+            "undoesWithin": "It undoes changes made here at its next check, within {interval}.",
+            "keep": "To keep a change, make it in Git.",
+            "keepPath": "To keep a change, make it in Git: {path}.",
+            "unread": "Keel could not read its source: {reason}. It may undo changes made here.",
+            "open": "Open in Git",
+            "title": "Managed by {manager}",
+            "source": "Source",
+            "file": "File",
+            "lastCheck": "Last check",
+            "nextCheck": "Next check",
+            "noDifferences": "{time}, no differences",
+            "notApplied": "{time}, not applied"
+          },
+          "scale": {
+            "back": "{manager} will set it back to {replicas}.",
+            "backWithin": "{manager} will set it back to {replicas} within {interval}."
+          },
+          "duration": {
+            "hours": "{count} hours",
+            "hoursOne": "1 hour",
+            "minutes": "{count} minutes",
+            "minutesOne": "1 minute",
+            "seconds": "{count} seconds",
+            "secondsOne": "1 second"
+          },
+          "spec": {
+            "title": "Workload",
+            "image": "Image",
+            "version": "Version",
+            "before": "Before it",
+            "memory": "Memory for a pod",
+            "cpu": "CPU for a pod",
+            "replaced": "Replaced",
+            "since": "{version}, since {when}",
+            "todayAt": "today at {time}",
+            "dateAt": "{date} at {time}",
+            "asked": "{value} asked",
+            "nothingAsked": "nothing asked",
+            "atMost": "{value} at most",
+            "noLimit": "no limit",
+            "core": "{value} core",
+            "cores": "{value} cores",
+            "oneAtATime": "One pod at a time",
+            "gradually": "A few pods at a time",
+            "graduallyLimits": "A few pods at a time: {surge} extra and {unavailable} missing at most",
+            "allAtOnce": "All pods at once",
+            "onDelete": "When a pod is deleted"
+          },
+          "pods": {
+            "title": "Pods",
+            "pod": "Pod",
+            "state": "State",
+            "node": "Node",
+            "memory": "Memory",
+            "restarts": "Restarts",
+            "open": "Open Pods",
+            "none": "No pods",
+            "shown": "Shown: {shown} of {total}",
+            "delete": "Delete the pod {pod}"
+          },
+          "podState": {
+            "running": "Running",
+            "notReady": "Not ready",
+            "pending": "Waiting to start",
+            "done": "Done",
+            "failed": "Failed",
+            "closing": "Stopping",
+            "image_pull": "Image not pulled",
+            "container_config": "Not set up",
+            "crash_loop": "Keeps stopping",
+            "out_of_memory": "Out of memory",
+            "no_room": "No room",
+            "probe": "Not ready"
+          },
+          "events": {
+            "title": "Events",
+            "when": "When",
+            "what": "What happened",
+            "open": "Open Events",
+            "none": "No events",
+            "repeated": "{text} (repeated: {count})"
+          },
+          "versions": {
+            "title": "Versions",
+            "number": "Version",
+            "made": "Made",
+            "current": "Runs now",
+            "back": "Go back to it",
+            "none": "The cluster keeps no versions of this workload"
+          },
+          "logs": {
+            "pod": "Pod",
+            "container": "Container",
+            "previous": "Previous run",
+            "refused": "You may not read this log",
+            "none": "There is no pod to read a log of"
+          },
+          "confirm": {
+            "restartTitle": "Restart {name}?",
+            "deleteTitle": "Delete the pod {pod}?",
+            "deleteText": "The pod is stopped and removed. Its workload decides whether to start a new one.",
+            "delete": "Delete",
+            "backTitle": "Go back to version {number}?",
+            "backText": "The pods are replaced with pods of version {number}: {image}",
+            "managedTitle": "{manager} will put it back",
+            "managedScale": "{manager} manages {name} and will set the number of pods back. Set it to {replicas} anyway?",
+            "managedBack": "{manager} manages {name} and will put the current version back. Go back to version {number} anyway?",
+            "managedChange": "{manager} manages this workload ({name}) and will put the change back.",
+            "changeAnyway": "Change anyway"
+          }
         }
       },
       "release": {

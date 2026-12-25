@@ -33,6 +33,23 @@ if (typeof Range.prototype.getBoundingClientRect !== 'function') {
     }) as DOMRect;
 }
 
+if (typeof globalThis.ResizeObserver !== 'function') {
+  class IdleResizeObserver implements ResizeObserver {
+    observe(): void {
+      return;
+    }
+
+    unobserve(): void {
+      return;
+    }
+
+    disconnect(): void {
+      return;
+    }
+  }
+  globalThis.ResizeObserver = IdleResizeObserver;
+}
+
 if (typeof globalThis.CSS === 'undefined') {
   Object.defineProperty(globalThis, 'CSS', {
     value: { escape: (text: string) => text.replace(/[^\w-]/g, (char) => `\\${char}`) },

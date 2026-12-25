@@ -35,14 +35,16 @@ pub(crate) async fn locked<C: ConnectionTrait>(
         .lock_exclusive()
         .one(tx)
         .await?;
-    Ok(stored.filter(|stored| {
-        polled.server == stored.server
-            && polled.authority == stored.authority
-            && polled.credential_sealed == stored.credential_sealed
-            && polled.access == stored.access
-            && polled.namespaces == stored.namespaces
-            && polled.secrets == stored.secrets
-    }))
+    Ok(stored.filter(|stored| same(polled, stored)))
+}
+
+pub(crate) fn same(one: &cluster::Model, other: &cluster::Model) -> bool {
+    one.server == other.server
+        && one.authority == other.authority
+        && one.credential_sealed == other.credential_sealed
+        && one.access == other.access
+        && one.namespaces == other.namespaces
+        && one.secrets == other.secrets
 }
 
 pub(crate) fn listed(row: &cluster::Model) -> Option<BTreeSet<Namespace>> {
