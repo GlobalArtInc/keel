@@ -1,8 +1,9 @@
 use std::time::Duration;
 
+use keel_sdk::futures::TryStreamExt;
 use keel_sdk::{KeelError, Result};
-use sqlx::postgres::{PgConnectOptions, PgConnection, PgSslMode};
-use sqlx::{ConnectOptions, Connection, Executor};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow, PgSslMode};
+use sqlx::{ConnectOptions, Connection, Executor, FromRow};
 
 use crate::api::{
     Access, Database, Dropped, Flavor, Login, NewLogin, Owned, Password, Probe, Server, Size, Tier,
@@ -46,6 +47,7 @@ const SESSION: [(&str, &str); 14] = [
     ("local_preload_libraries", ""),
 ];
 const END_WAIT_MS: i64 = 5000;
+const LISTING_ATTEMPTS: usize = 5;
 
 const TABLES: [&str; 5] = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"];
 const SEQUENCES: [&str; 3] = ["SELECT", "USAGE", "UPDATE"];
@@ -354,14 +356,30 @@ pub(crate) async fn probe(server: &Server) -> Result<Probe> {
     })
 }
 
+async fn listing<T>(session: &mut Session<'_>, sql: &'static str) -> Result<Vec<T>>
+where
+    T: for<'r> FromRow<'r, PgRow> + Send + Unpin,
+{
+    let server = session.server;
+    let mut attempt = 1;
+    loop {
+        let mut vanished = false;
+        let rows = sqlx::query_as(sql)
+            .fetch(&mut session.conn)
+            .inspect_err(|source| vanished = error::undefined_database(source));
+        let read = capped(rows, fail(server)).await;
+        if !vanished || attempt == LISTING_ATTEMPTS {
+            return read;
+        }
+        attempt += 1;
+    }
+}
+
 pub(crate) async fn databases(server: &Server) -> Result<Vec<Database>> {
     let mut session = Session::open(server, &server.maintenance_db).await?;
     session.supported()?;
-    let rows: Vec<(String, String, String, Option<i64>, bool, bool)> = capped(
-        sqlx::query_as(DATABASES).fetch(&mut session.conn),
-        fail(server),
-    )
-    .await?;
+    let rows: Vec<(String, String, String, Option<i64>, bool, bool)> =
+        listing(&mut session, DATABASES).await?;
     session.close().await;
     Ok(rows
         .into_iter()
@@ -382,14 +400,15 @@ pub(crate) async fn databases(server: &Server) -> Result<Vec<Database>> {
 pub(crate) async fn sizes(server: &Server) -> Result<Vec<Size>> {
     let mut session = Session::open(server, &server.maintenance_db).await?;
     session.supported()?;
-    let rows: Vec<(String, i64)> =
-        capped(sqlx::query_as(SIZES).fetch(&mut session.conn), fail(server)).await?;
+    let rows: Vec<(String, Option<i64>)> = listing(&mut session, SIZES).await?;
     session.close().await;
     Ok(rows
         .into_iter()
-        .map(|(database, bytes)| Size {
-            database: error::clip(&database),
-            bytes: u64::try_from(bytes).unwrap_or(0),
+        .filter_map(|(database, bytes)| {
+            Some(Size {
+                database: error::clip(&database),
+                bytes: u64::try_from(bytes?).unwrap_or(0),
+            })
         })
         .collect())
 }
@@ -1461,5 +1480,42 @@ mod tests {
             self_grant("shop_owner", 150_000),
             "GRANT \"shop_owner\" TO SESSION_USER"
         );
+    }
+
+    #[tokio::test]
+    async fn a_listing_is_read_again_only_for_a_vanished_database_and_five_times_at_most() {
+        let server = server_from("KEEL_TEST_DATABASE_URL", ServerKind::Postgresql)
+            .expect("KEEL_TEST_DATABASE_URL names a Postgres superuser");
+        let mut session = Session::open(&server, "postgres").await.unwrap();
+        for sql in [
+            "CREATE TEMPORARY SEQUENCE kdbc_runs",
+            "CREATE FUNCTION pg_temp.kdbc_list(state text, failing bigint) RETURNS bigint \
+             LANGUAGE plpgsql AS $$ BEGIN IF nextval('pg_temp.kdbc_runs') <= failing THEN \
+             RAISE EXCEPTION 'refused' USING ERRCODE = state; END IF; RETURN 7; END $$",
+        ] {
+            session.run(sql).await.unwrap();
+        }
+        for (sql, answer, runs) in [
+            ("SELECT pg_temp.kdbc_list('3D000', 4)", Ok(vec![(7,)]), 5),
+            ("SELECT pg_temp.kdbc_list('3D000', 5)", Err(NOT_FOUND), 5),
+            ("SELECT pg_temp.kdbc_list('42704', 1)", Err(NOT_FOUND), 1),
+        ] {
+            session
+                .run("ALTER SEQUENCE pg_temp.kdbc_runs RESTART")
+                .await
+                .unwrap();
+            let read = listing::<(i64,)>(&mut session, sql).await;
+            assert_eq!(
+                read.as_ref().map_err(KeelError::key),
+                answer.as_ref().map_err(|key| *key),
+                "{sql}"
+            );
+            let ran: i64 = sqlx::query_scalar("SELECT last_value FROM pg_temp.kdbc_runs")
+                .fetch_one(&mut session.conn)
+                .await
+                .unwrap();
+            assert_eq!(ran, runs, "{sql}");
+        }
+        session.close().await;
     }
 }

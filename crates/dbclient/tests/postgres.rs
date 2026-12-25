@@ -9,6 +9,7 @@ use keel_dbclient::api::{
     Access, DbClient, Dropped, NewLogin, Password, Rights, Server, ServerKind, Tls,
 };
 use keel_sdk::futures::FutureExt;
+use keel_sdk::futures::future::join_all;
 use keel_sdk::prelude::*;
 use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::{Connection, Executor};
@@ -17,6 +18,9 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 const VARIABLE: &str = "KEEL_TEST_DATABASE_URL";
 const SERVICE_PASSWORD: &str = "service-password-1";
+const CHURNERS: usize = 3;
+const CHURNS: usize = 25;
+const READERS: usize = 3;
 
 const READ: Rights = Rights {
     read: true,
@@ -1058,6 +1062,47 @@ async fn a_login_tells_whether_it_is_a_member_and_whether_the_service_may_alter_
             [owner.as_str(), service],
             "the owner role of a database is reserved with LOGIN too"
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn databases_dropped_by_others_during_a_listing_do_not_fail_it() {
+    with_cluster(|cluster| async move {
+        let cluster = &cluster;
+        let churners = AtomicUsize::new(CHURNERS);
+        let churn = join_all((0..CHURNERS).map(|churner| {
+            let churners = &churners;
+            async move {
+                let mut admin = cluster.admin().await;
+                let name = cluster.name(&format!("gone{churner}"));
+                for _ in 0..CHURNS {
+                    for sql in [
+                        format!("CREATE DATABASE {name}"),
+                        format!("DROP DATABASE {name}"),
+                    ] {
+                        admin.execute(sql.as_str()).await.expect(&sql);
+                    }
+                }
+                admin.close().await.expect("the superuser disconnects");
+                churners.fetch_sub(1, Ordering::Relaxed);
+            }
+        }));
+        let read = join_all((0..READERS).map(|_| async {
+            let (mut calls, mut failures) = (0, Vec::new());
+            while churners.load(Ordering::Relaxed) > 0 {
+                let listed = cluster.client.databases(&cluster.server).await;
+                let sizes = cluster.client.sizes(&cluster.server).await;
+                calls += 2;
+                failures.extend(listed.err().map(|failure| failure.to_string()));
+                failures.extend(sizes.err().map(|failure| failure.to_string()));
+            }
+            (calls, failures)
+        }));
+        let (_, read) = tokio::join!(churn, read);
+        for (calls, failures) in read {
+            assert!(calls > 0 && failures.is_empty(), "{calls}: {failures:?}");
+        }
     })
     .await;
 }
