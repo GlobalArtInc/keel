@@ -34,6 +34,7 @@ export const LEAVE_PATIENCE_MS = 10_000;
 
 const OPENID = 'oidc';
 const PASSKEY = 'passkey';
+const MOST_NAMED_SERVICES = 2;
 const SERVICES = ['google', 'microsoft', 'apple', 'facebook', 'github', 'gitlab'];
 
 export interface SignInOffer {
@@ -251,14 +252,20 @@ export class KeelSignInWaysComponent {
     return url.href;
   });
   protected readonly orLabel = computed(() => this.i18n.t(LOGIN_OR_KEY));
+  private readonly named = computed(() => {
+    const count = this.offer()?.services.length ?? 0;
+    return count > MOST_NAMED_SERVICES ? 1 : count;
+  });
   protected readonly wide = computed<SignInWay[]>(() => {
     const offer = this.offer();
     return offer === null
       ? []
-      : [...offer.openid, ...offer.services.slice(0, 1)].map((method) => this.wayOf(method, false));
+      : [...offer.openid, ...offer.services.slice(0, this.named())].map((method) =>
+          this.wayOf(method, false),
+        );
   });
   protected readonly squares = computed<SignInWay[]>(() =>
-    (this.offer()?.services.slice(1) ?? []).map((method) => this.wayOf(method, true)),
+    (this.offer()?.services.slice(this.named()) ?? []).map((method) => this.wayOf(method, true)),
   );
   protected readonly passkeys = computed<SignInWay[]>(() =>
     this.offer()?.passkey

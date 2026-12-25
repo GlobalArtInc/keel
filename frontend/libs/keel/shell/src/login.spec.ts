@@ -489,6 +489,20 @@ describe('the ways to sign in', () => {
     ).toBeTruthy();
   });
 
+  it('two services are both wide buttons with their names and no row of icons is left', async () => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([{ id: 'm-github', kind: 'github', name: 'GitHub' }, GOOGLE]),
+    });
+    await settle(harness.fixture);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    const ways = [...element.querySelectorAll<HTMLButtonElement>('button[data-way]')];
+    expect(ways.map((way) => way.querySelector('.label')?.textContent)).toEqual([
+      'Continue with Google',
+      'Continue with GitHub',
+    ]);
+    expect(element.querySelector('.squares')).toBeNull();
+  });
+
   it.each([
     ['a refusal', refused('keel.error.not_found', 'not_found')],
     ['no methods', offered([])],
