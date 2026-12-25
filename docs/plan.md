@@ -3389,7 +3389,7 @@ Eight remarks apply to the whole breakdown.
   `auth::authenticate`, through the full pipeline and with an audit event whatever its mode. A
   free-form raw route a module registers itself, for the terminal and VNC of `panel`, waits for that
   consumer in M5; the design sentence that names raw routes as a module's registration is amended by
-  step 15 to say so.
+  step 15 to say so. (superseded by r.pipe)
 - TLS arrives with steps 9a and 9b. Steps 1a to 8c keep the plain listener of M2 and its clients;
   step 9a lands the certificate material, `Http::bind_tls` and clients that can speak https while
   the runtime still binds plain, and from step 9b the installation listens on TLS alone, every
@@ -4566,7 +4566,7 @@ re-export and the builder helper), `crates/sdk/src/function.rs` (the upload buil
 `crates/kernel/tests/kernel/upload.rs`.
 
 **Out of scope.** The brand logo (step 8c); the file control's submit in the browser (step 14c); a
-streamed upload to disk beyond `maxBytes`; a free-form raw route (M5).
+streamed upload to disk beyond `maxBytes`; a free-form raw route (M5) (superseded by r.pipe).
 
 **Acceptance.**
 
@@ -5185,7 +5185,7 @@ already named in the hidden-hooks list of [design/05-modules.md](design/05-modul
 `ContextExt::data_dir` next to `db()`, `Call::task`, `emit_about` and `spawn_self_as_task` in the
 SDK list, `DashboardWidget` among what the SDK gives every module, the `internal` member of the
 function builder with the functions it hides, and the raw routes as the kernel's projection of
-`download` and `upload` kinds with `r.raw` deferred; the tables, functions, menu nodes and the
+`download` and `upload` kinds with `r.raw` deferred (superseded by r.pipe); the tables, functions, menu nodes and the
 `cron.overrides` setting of the four modules in their sections, the poll job and the internal
 functions the registry writes through, the channel kinds declared and the one implemented, the
 `webhook.private_targets` setting, the pinned-address rule of the sender and the secret rule of
@@ -5900,7 +5900,7 @@ script under `hack/` for the operator's VM run with the real daemons; the VM tra
 the Let's Encrypt certificate are recorded in the exit checklist. Steps 1a to 8b touch nothing
 under `docs/`; a step that decides something the design leaves open says so in its commit
 message and step 8c amends the documents. The terminal and VNC of `panel`, and with them the
-free-form raw route `r.raw`, are not in this milestone: its two custom views are the file
+free-form raw route `r.raw` (superseded by r.pipe), are not in this milestone: its two custom views are the file
 manager and the configuration editor, which the `upload` and `download` kinds and ordinary
 functions serve. `dns-peer` is built as the remote side of the bridge answering `unavailable`
 until M6 pairs a neighbour; the license server stays an open question and leases are issued by

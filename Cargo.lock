@@ -2246,6 +2246,7 @@ dependencies = [
  "axum",
  "clap",
  "keel-client",
+ "keel-host",
  "keel-host-agent",
  "keel-kernel",
  "keel-release",
@@ -2265,6 +2266,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "zstd",
 ]

@@ -165,6 +165,11 @@ M6_NAMES = {
     "KEEL_OPEN_EXTERNAL": "export const KEEL_OPEN_EXTERNAL",
     "keel-client": 'name = "keel-client"',
     "Trust::Pinned": "Pinned(",
+    "ByteStream": "pub struct ByteStream",
+    "PipeTicket": "pub struct PipeTicket",
+    "AgentStream": "pub struct AgentStream",
+    "KeelPipes": "export class KeelPipes",
+    "keel.error.pipe_route": '"keel.error.pipe_route"',
 }
 
 CODE_ROOTS = {

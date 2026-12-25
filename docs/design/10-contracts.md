@@ -410,8 +410,8 @@ calls that carry a key.
 A function registered with `r.pipe` ([02-functions.md](02-functions.md)) opens a two-way stream of
 bytes: a terminal, the screen of a machine. It is called like any other, `POST
 /api/v1/call/{func}`, and the stream is open before the answer leaves, so a machine that is off or
-an agent that refuses is an ordinary error envelope. The answer carries a ticket instead of the
-stream:
+an agent that refuses is an ordinary error envelope. The answer carries a ticket, a `PipeTicket`,
+instead of the stream:
 
 ```http
 200  Cache-Control: no-store
@@ -431,6 +431,8 @@ stream:
   stream hold it alike, and a call that opened no stream gives it back at once.
 - A guest is answered `401 unauthenticated`, before a place is taken and without an audit event; a
   `GET` answers `keel.error.method_not_allowed` like any other write.
+- The function is called over HTTP alone: a call over the local socket, from a plugin, in a job or
+  by a nested `invoke` answers `keel.error.pipe_route` (`validation`, 422) and opens no stream.
 
 | Key | Code | Raised when |
 |-----|------|-------------|
