@@ -21,7 +21,7 @@ import {
   type Saved,
 } from '@globalart/keel/forms';
 import type { Descriptor, Envelope } from '@globalart/keel/meta';
-import { KeelMockClient, errorEnvelope } from '@globalart/keel/testing';
+import { KeelMockClient, errorEnvelope, okEnvelope } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import { throwError } from 'rxjs';
 
@@ -38,6 +38,7 @@ const SECONDARY_EDIT = JSON.parse(
 ) as Descriptor;
 const ENVELOPE_200 = load<Envelope>('envelope-200.json');
 const ENVELOPE_422 = load<Envelope>('envelope-422.json');
+const RECOMPUTED = { 'dns.zone.recompute': okEnvelope({}) };
 const ZONE_ID = '01J9Q3W6B1R8N5X2K4T7M0V9Z3';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -124,6 +125,7 @@ describe('submit', () => {
   it('a submit posts one Idempotency-Key and a 422 answer maps and leaves the key for the retry', async () => {
     const client = new KeelMockClient({
       answers: {
+        ...RECOMPUTED,
         'dns.zone.edit': [ENVELOPE_422, ENVELOPE_200, ENVELOPE_200],
         'keel.account.options': {
           ok: true,
@@ -160,12 +162,14 @@ describe('submit', () => {
   });
 
   it('a create with kind master posts a body with no master_ips and no tsig_key', async () => {
-    const client = new KeelMockClient({ answers: { 'dns.zone.edit': ENVELOPE_200 } });
+    const client = new KeelMockClient({
+      answers: { ...RECOMPUTED, 'dns.zone.edit': ENVELOPE_200 },
+    });
     const form = buildForm(EDIT, { client, values: { name: 'a.org', kind: 'master', ttl: 300 } });
     expect(form.mode).toBe('create');
     expect(bodyOf(form)).toEqual({ name: 'a.org', kind: 'master', ttl: 300, account: null });
     await form.submit();
-    expect(client.calls[0].params).toEqual({
+    expect(client.callsOf('dns.zone.edit')[0].params).toEqual({
       name: 'a.org',
       kind: 'master',
       ttl: 300,
@@ -226,6 +230,7 @@ describe('submit', () => {
   it('an edit posts the key parameter and the read-only name it keeps', async () => {
     const client = new KeelMockClient({
       answers: {
+        ...RECOMPUTED,
         'dns.zone.edit': ENVELOPE_200,
         'keel.account.options': {
           ok: true,
@@ -267,6 +272,7 @@ describe('submit', () => {
   it('a transport failure lands on the banner as unavailable and keeps the key', async () => {
     const client = new KeelMockClient({
       answers: {
+        ...RECOMPUTED,
         'dns.zone.edit': ENVELOPE_200,
         'keel.account.options': {
           ok: true,
@@ -275,10 +281,10 @@ describe('submit', () => {
         },
       },
     });
+    const form = buildForm(EDIT, { client, values: { name: 'a.org', kind: 'master', ttl: 300 } });
     const failing = jest
       .spyOn(client, 'call')
       .mockReturnValueOnce(throwError(() => new Error('connection refused')));
-    const form = buildForm(EDIT, { client, values: { name: 'a.org', kind: 'master', ttl: 300 } });
     const failed = await form.submit();
     expect(failed?.ok).toBe(false);
     expect(form.unmapped()).toEqual([
@@ -364,7 +370,10 @@ describe('submit', () => {
   it('an edit loads the values of ui.read through dns.zone.get with the key parameter', async () => {
     const zone = { id: ZONE_ID, name: 'a.org', kind: 'slave', ttl: 60, master_ips: ['10.0.0.1'] };
     const client = new KeelMockClient({
-      answers: { 'dns.zone.get': { ok: true, data: zone, meta: { requestId: 'req-get' } } },
+      answers: {
+        ...RECOMPUTED,
+        'dns.zone.get': { ok: true, data: zone, meta: { requestId: 'req-get' } },
+      },
     });
     expect(await loadValues(EDIT, { id: ZONE_ID }, client)).toEqual(zone);
     expect(client.calls).toEqual([{ func: 'dns.zone.get', params: { id: ZONE_ID }, options: {} }]);
@@ -383,20 +392,23 @@ describe('submit', () => {
   it('a form with ui.read and no key reads once without parameters and fills its fields', async () => {
     const settings = { name: 'ns1.a.org', ttl: 120 };
     const client = new KeelMockClient({
-      answers: { 'dns.zone.get': { ok: true, data: settings, meta: { requestId: 'req-get' } } },
+      answers: {
+        ...RECOMPUTED,
+        'dns.zone.get': { ok: true, data: settings, meta: { requestId: 'req-get' } },
+      },
     });
     const keyless: Descriptor = { ...EDIT, key: null };
     expect(await loadValues(keyless, {}, client)).toEqual(settings);
     expect(client.calls).toEqual([{ func: 'dns.zone.get', params: {}, options: {} }]);
 
     const form = await loadForm(keyless, { client, params: {} });
-    expect(client.calls).toHaveLength(2);
+    expect(client.callsOf('dns.zone.get')).toHaveLength(2);
     expect(form.group.getRawValue()).toMatchObject(settings);
     form.destroy();
 
     const unread: Descriptor = { ...keyless, ui: { ...EDIT.ui, title: 't', read: null } };
     expect(await loadValues(unread, {}, client)).toEqual({});
-    expect(client.calls).toHaveLength(2);
+    expect(client.callsOf('dns.zone.get')).toHaveLength(2);
 
     const failing = new KeelMockClient({
       answers: {

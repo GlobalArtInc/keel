@@ -39,7 +39,13 @@ export { OPTIONS_LIMIT, RemoteOptions, isIconName, optionsQuery, toSelectOption 
 export type { OptionsScope } from './options';
 export { FILE_TOO_LARGE_KEY, RemoteUpload, uploadShapeOf } from './upload';
 export type { UploadFailure, UploadNotice, UploadShape, UploadState } from './upload';
-export { RECOMPUTE_DEBOUNCE_MS, applyAnswer, bindRecompute, recomputeFields } from './recompute';
+export {
+  RECOMPUTE_DEBOUNCE_MS,
+  applyAnswer,
+  bindRecompute,
+  recomputeBody,
+  recomputeFields,
+} from './recompute';
 export type { RecomputeAnswer, RecomputeRequest } from './recompute';
 export { applyCallError, applyFieldErrors, clearFieldErrors, fieldOf, rootOf } from './errors';
 export type { FieldFallback } from './errors';
@@ -65,7 +71,13 @@ export { KeelFindingsComponent, VALIDATION_KEY, bannerEntryOf } from './findings
 export type { BannerEntry } from './findings.component';
 export type { MatrixColumnLabel, MatrixRowError } from './matrix.component';
 export { KeelPageComponent } from './page.component';
-export { KeelFieldComponent, UPLOADED_KEY, UPLOADING_KEY, UPLOAD_KEY } from './field.component';
+export {
+  CUT_KEY,
+  KeelFieldComponent,
+  UPLOADED_KEY,
+  UPLOADING_KEY,
+  UPLOAD_KEY,
+} from './field.component';
 export { KeelOnceComponent, ONCE_TITLE_KEY } from './once.component';
 
 export const KEEL_FORMS_VERSION = '0.7.0-rc.8';

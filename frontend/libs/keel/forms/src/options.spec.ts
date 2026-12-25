@@ -234,19 +234,36 @@ describe('options', () => {
     });
   });
 
-  it('replace drops a pending page, and a failed answer is kept on failure', () => {
+  it('replace drops a pending page and its choices are searched in place from then on', () => {
     const client = new DeferredClient();
     const options = new RemoteOptions(client, 'keel.account.options', {});
     options.search('x');
     expect(options.loading()).toBe(true);
-    options.replace([{ value: 'r', label: 'R' }]);
+    options.search('');
+    options.replace([
+      { value: 'r', label: 'Red' },
+      { value: 'b', label: 'Blue' },
+    ]);
     expect(options.loading()).toBe(false);
-    expect(options.choices()).toEqual([{ value: 'r', label: 'R' }]);
+    expect(options.choices().map((choice) => choice.value)).toEqual(['r', 'b']);
     expect(options.more()).toBe(false);
 
     options.loadMore();
-    expect(client.calls).toHaveLength(1);
+    options.search('BL');
+    expect(options.choices().map((choice) => choice.value)).toEqual(['b']);
+    options.refresh();
+    expect(options.choices().map((choice) => choice.value)).toEqual(['b']);
+    options.search('');
+    expect(options.choices().map((choice) => choice.value)).toEqual(['r', 'b']);
+    expect(client.calls).toHaveLength(2);
+    options.destroy();
+  });
 
+  it('a failed answer is kept on failure and leaves the choices', () => {
+    const client = new DeferredClient();
+    const options = new RemoteOptions(client, 'keel.account.options', {});
+    options.search('x');
+    client.reply(page(['r'], false));
     options.search('y');
     client.reply({
       ok: false,

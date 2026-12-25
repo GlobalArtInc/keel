@@ -7,7 +7,7 @@ export interface ResolvedSchema {
 }
 
 const MAX_DEPTH = 8;
-const DEFS_PREFIX = '#/$defs/';
+export const DEFS_PREFIX = '#/$defs/';
 
 export function isObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

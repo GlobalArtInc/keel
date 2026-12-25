@@ -3,6 +3,7 @@ import { KeelClient, KeelI18n } from '@globalart/keel/client';
 import {
   MATRIX_FILTER_ROWS,
   KeelFieldComponent,
+  applyAnswer,
   applyCallError,
   bodyOf,
   buildForm,
@@ -30,7 +31,11 @@ const MESSAGES = {
       'databases.hint': 'R reads',
     },
   },
-  keel: { schema: { required: 'Required' }, error: { validation: 'Invalid' } },
+  keel: {
+    form: { cut: 'Only part is shown' },
+    schema: { required: 'Required' },
+    error: { validation: 'Invalid' },
+  },
   phx: { unlimited: 'No limit' },
 };
 
@@ -275,6 +280,15 @@ describe('the matrix control', () => {
   it('says so when the options are empty', async () => {
     const { fixture } = await render([]);
     expect(root(fixture).querySelector('.empty')?.textContent).toBe('Nothing found');
+  });
+
+  it('says under the table that a recompute cut the list, and only then', async () => {
+    const { fixture, form } = await render(choices(1));
+    expect(root(fixture).querySelector('.cut')).toBeNull();
+    applyAnswer(form, { options: { databases: choices(2) }, more: { databases: true } });
+    fixture.detectChanges();
+    expect(root(fixture).querySelector('.cut')?.textContent).toBe('Only part is shown');
+    expect(root(fixture).querySelectorAll('.row')).toHaveLength(2);
   });
 
   it('asks for the next pages of the options until there are none', async () => {

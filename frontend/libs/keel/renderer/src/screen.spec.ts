@@ -103,6 +103,7 @@ describe('keel-screen', () => {
       catalogue: { lang: 'en', messages: MESSAGES },
       answers: {
         'dns.zone.get': ok({ id: ID, name: 'a.org', kind: 'master', ttl: 300 }),
+        'dns.zone.recompute': ok({}),
         'dns.zone.edit': ok({ id: ID }, 'req-saved'),
       },
     });
@@ -111,6 +112,7 @@ describe('keel-screen', () => {
     expect(element.getAttribute('data-phase')).toBe('screen');
     expect(client.calls.map((call) => [call.func, call.params])).toEqual([
       ['dns.zone.get', { id: ID }],
+      ['dns.zone.recompute', expect.objectContaining({ changed: 'ttl' })],
     ]);
     const form = element.querySelector('keel-form');
     expect(form?.getAttribute('data-form')).toBe('dns.zone.edit');
@@ -124,7 +126,7 @@ describe('keel-screen', () => {
     fixture.componentInstance.closed.subscribe(closed);
     element.querySelector<HTMLButtonElement>('button.save')?.click();
     await settle(fixture);
-    expect(client.calls[1].func).toBe('dns.zone.edit');
+    expect(client.calls[2].func).toBe('dns.zone.edit');
     expect(done).toHaveBeenCalledTimes(1);
     expect(done.mock.calls[0][0]).toEqual(ok({ id: ID }, 'req-saved'));
 
@@ -403,6 +405,7 @@ describe('keel-screen', () => {
         catalogue: { lang: 'en', messages: MESSAGES },
         answers: {
           'dns.zone.get': ok({ id: ID, name: 'a.org', kind: 'master', ttl: 300 }),
+          'dns.zone.recompute': ok({}),
           'dns.zone.edit': saved,
         },
       });
@@ -473,6 +476,7 @@ describe('keel-screen', () => {
         catalogue: { lang: 'en', messages: MESSAGES },
         answers: {
           'dns.zone.get': ok({ id: ID, name: 'a.org', kind: 'master', ttl: 300 }),
+          'dns.zone.recompute': ok({}),
           'dns.zone.edit': ok({ id: ID }),
         },
       });

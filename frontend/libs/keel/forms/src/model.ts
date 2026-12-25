@@ -64,6 +64,7 @@ export interface FormField {
   readonly options: RemoteOptions | null;
   readonly upload: RemoteUpload | null;
   readonly choices: WritableSignal<readonly Choice[] | null>;
+  readonly cut: WritableSignal<boolean>;
   readonly visible: Signal<boolean>;
   readonly required: Signal<boolean>;
   readonly readonly: Signal<boolean>;
@@ -246,9 +247,6 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
     },
   };
   applyConditions(form);
-  if (client !== null) {
-    teardown.add(bindRecompute(form, client));
-  }
   let applying = false;
   teardown.add(
     group.valueChanges.subscribe(() => {
@@ -265,6 +263,9 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
       }
     }),
   );
+  if (client !== null) {
+    teardown.add(bindRecompute(form, client));
+  }
   return form;
 }
 
@@ -324,6 +325,7 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
     options,
     upload: remoteUploadOf(shape, mapping, control, options, site),
     choices: signal<readonly Choice[] | null>(null),
+    cut: signal(false),
     visible: computed(() => pageVisible() && holds(own.show_if, site.context(), true)),
     required,
     readonly: computed(() => holds(own.readonly_if, site.context(), false)),

@@ -51,15 +51,16 @@ describe('recompute', () => {
     });
     const form = zoneForm(client);
     expect(recomputeFields(form).map((field) => field.name)).toEqual(['ttl']);
+    expect(client.calls).toHaveLength(1);
+    expect(form.group.controls['ttl'].value).toBe(300);
 
     form.group.controls['ttl'].setValue(30);
     form.group.controls['ttl'].setValue(45);
-    expect(client.calls).toHaveLength(0);
     jest.advanceTimersByTime(RECOMPUTE_DEBOUNCE_MS - 1);
-    expect(client.calls).toHaveLength(0);
-    jest.advanceTimersByTime(1);
     expect(client.calls).toHaveLength(1);
-    expect(client.calls[0]).toEqual({
+    jest.advanceTimersByTime(1);
+    expect(client.calls).toHaveLength(2);
+    expect(client.calls[1]).toEqual({
       func: RECOMPUTE,
       params: {
         values: { name: 'a.org', kind: 'master', ttl: 45, account: null },
@@ -72,7 +73,7 @@ describe('recompute', () => {
     expect(form.group.controls['name'].value).toBe('patched.org');
     expect(form.values()['ttl']).toBe(3600);
     jest.advanceTimersByTime(RECOMPUTE_DEBOUNCE_MS * 2);
-    expect(client.calls).toHaveLength(1);
+    expect(client.calls).toHaveLength(2);
 
     expect(findingsOf(form.group.controls['ttl'])).toEqual([TTL_ERROR]);
     expect(form.group.controls['ttl'].touched).toBe(true);
@@ -80,7 +81,7 @@ describe('recompute', () => {
 
     form.group.controls['name'].setValue('b.org');
     jest.advanceTimersByTime(RECOMPUTE_DEBOUNCE_MS);
-    expect(client.calls).toHaveLength(1);
+    expect(client.calls).toHaveLength(2);
     form.destroy();
   });
 
@@ -88,10 +89,11 @@ describe('recompute', () => {
     jest.useFakeTimers();
     const client = new KeelMockClient({ answers: { [RECOMPUTE]: answer({}) } });
     const form = zoneForm(client);
+    const opened = client.calls.length;
     form.destroy();
     form.group.controls['ttl'].setValue(1);
     jest.advanceTimersByTime(RECOMPUTE_DEBOUNCE_MS);
-    expect(client.calls).toHaveLength(0);
+    expect(client.calls).toHaveLength(opened);
   });
 
   it('answered options replace the choices of a local select and of a remote one', () => {
@@ -103,6 +105,7 @@ describe('recompute', () => {
       throw new Error('the zone form lost kind or account');
     }
     expect(kind.choices()).toBeNull();
+    const opened = client.calls.length;
     applyAnswer(form, {
       options: {
         kind: [{ value: 'master', label: 'Primary' }],
@@ -114,7 +117,7 @@ describe('recompute', () => {
     expect(account.options.choices()).toEqual([
       { value: '01J8A0000000000000000000A1', label: 'ACME' },
     ]);
-    expect(client.calls).toHaveLength(0);
+    expect(client.calls).toHaveLength(opened);
     form.destroy();
   });
 

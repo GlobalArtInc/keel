@@ -92,6 +92,7 @@ const WIDE_COMPONENTS: readonly string[] = [
 export const UPLOAD_KEY = 'keel.form.upload';
 export const UPLOADING_KEY = 'keel.form.uploading';
 export const UPLOADED_KEY = 'keel.form.uploaded';
+export const CUT_KEY = 'keel.form.cut';
 
 const DESCRIBED_HOSTS = 'phx-key-value-field, phx-transfer-list, keel-matrix';
 
@@ -439,6 +440,9 @@ const UNLIMITED_KEY = 'phx.unlimited';
                 }
               }
             }
+            @if (cut(); as cut) {
+              <p class="cut">{{ cut }}</p>
+            }
             @if (bare() && !row()) {
               @if (error(); as error) {
                 <phx-field-error [text]="error" />
@@ -544,6 +548,11 @@ const UNLIMITED_KEY = 'phx.unlimited';
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
       overflow-wrap: anywhere;
+    }
+    .cut {
+      margin: 0;
+      font: var(--phx-text-14);
+      color: var(--phx-ink-muted);
     }
     :host phx-input.textarea ::ng-deep textarea {
       min-height: calc(3 * 18px + 14px);
@@ -711,6 +720,7 @@ export class KeelFieldComponent {
   });
   protected readonly loading = computed(() => this.field().options?.loading() ?? false);
   protected readonly more = computed(() => this.field().options?.more() ?? false);
+  protected readonly cut = computed(() => (this.field().cut() ? this.i18n.t(CUT_KEY) : null));
   protected readonly switcherOptions = computed<PhxSwitcherOption<string>[]>(() => {
     const served = this.field().choices();
     if (served !== null) {

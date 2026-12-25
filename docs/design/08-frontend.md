@@ -283,7 +283,18 @@ components, with the schema deciding what the descriptor leaves open:
   same-named property of the answer, on failure the message shows under the field and the former
   value stays.
 - Recompute. A field marked `.recompute(<func>)` in `ui` triggers a call with `{ values, changed }`
-  and applies the answer `{ values: patch, options: { field: [...] }, errors?: fields[] }`.
+  and applies the answer
+  `{ values: patch, options: { field: [...] }, more?: { field: bool }, errors?: fields[] }`.
+  `values` never holds a secret: a property marked `x-keel.secret` or drawn as a password is left out
+  at any depth. Options an answer names stay the options of the field until the next answer: opening
+  and typing filter them in the browser by their label, and a refused submit does not ask for them
+  again; a field no answer names searches as before. A form asks each such function once on opening
+  when a visible field that triggers it has a value, and that answer patches only fields whose
+  options it names. A value changed while an answer was on its way is not overwritten; when the
+  answer names options of that field, the function is asked again with the new value. An answer older
+  than the one a field already took is dropped for that field. A field whose list was cut (`more`)
+  says `keel.form.cut` under its control; the rest cannot be searched, as the request carries no
+  search.
 - Server errors. A `422` carries `fields[]` entries `{ path, code, key, params }`; the form maps
   them onto controls by path, including array indices such as `master_ips[1]`, and translates
   `key` with `params`. A `conflict` raised by a handler with `.field("name")` lands on that field

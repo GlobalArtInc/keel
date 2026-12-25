@@ -50,9 +50,15 @@ function withPicked(held: readonly Choice[], picked: readonly Choice[]): Choice[
   return [...held, ...picked.filter((choice) => !values.has(choice.value))];
 }
 
+function matching(choices: readonly Choice[], query: string): readonly Choice[] {
+  const wanted = query.trim().toLowerCase();
+  return choices.filter((choice) => choice.label.toLowerCase().includes(wanted));
+}
+
 export class RemoteOptions {
   private readonly held = signal<readonly Choice[]>([]);
   private readonly picked = signal<readonly Choice[]>([]);
+  private readonly narrowed = signal<readonly Choice[] | null>(null);
   private readonly busy = signal(false);
   private readonly rest = signal(false);
   private readonly failed = signal<CallError | null>(null);
@@ -66,7 +72,9 @@ export class RemoteOptions {
   readonly more = this.rest.asReadonly();
   readonly failure = this.failed.asReadonly();
   readonly options: Signal<PhxSelectOption<string>[]> = computed(() =>
-    withPicked(this.held(), this.picked()).map(toSelectOption),
+    (this.narrowed() === null ? withPicked(this.held(), this.picked()) : this.held()).map(
+      toSelectOption,
+    ),
   );
 
   constructor(
@@ -77,7 +85,7 @@ export class RemoteOptions {
 
   search(query: string): void {
     this.query = query;
-    this.fetch(null);
+    this.refresh();
   }
 
   loadMore(): void {
@@ -89,13 +97,20 @@ export class RemoteOptions {
   }
 
   refresh(): void {
-    this.fetch(null);
+    const narrowed = this.narrowed();
+    if (narrowed === null) {
+      this.fetch(null);
+    } else {
+      this.held.set(matching(narrowed, this.query));
+    }
   }
 
   replace(choices: readonly Choice[]): void {
     this.cancel();
-    this.held.set([...choices]);
     this.rest.set(false);
+    this.failed.set(null);
+    this.narrowed.set([...choices]);
+    this.refresh();
   }
 
   resolve(value: string): void {
