@@ -125,7 +125,8 @@ fn nothing_is_added_or_said_to_be_unknown_while_a_record_cannot_be_read() {
     store.containers().add(&lock, &record).unwrap();
     let broken = store.containers().add(&lock, &container()).unwrap();
     fs::write(room.at(&format!("containers/{broken}.json")), "{").unwrap();
-    let named = |error: Error| matches!(error, Error::BrokenRecord { file, .. } if file == "2.json");
+    let named =
+        |error: Error| matches!(error, Error::BrokenRecord { file, .. } if file == "2.json");
     assert!(named(
         store.containers().add(&lock, &container()).unwrap_err()
     ));
