@@ -168,10 +168,10 @@ fn write(project: &Project, release: &Release, out: &Path) -> Result<Pulled, Err
             continue;
         }
         for (key, text) in messages {
+            if project.is_retired(key) {
+                continue;
+            }
             let Some((directory, _)) = project.place(key) else {
-                if project.is_retired(key) {
-                    continue;
-                }
                 return Err(Error::Unplaced {
                     origin: project.name.clone(),
                     key: key.clone(),
@@ -390,6 +390,32 @@ mod tests {
             }
             other => panic!("expected an unplaced key, got {other}"),
         }
+    }
+
+    #[test]
+    fn a_retired_key_inside_a_live_prefix_is_skipped_and_its_neighbours_are_written() {
+        let mut projects = projects();
+        projects.projects[0]
+            .retired
+            .push("keel.shell.about.edition".to_owned());
+        let core = projects.named("keel-core").unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let release = Release::from([(
+            "en".to_owned(),
+            BTreeMap::from([
+                ("keel.shell.about.edition".to_owned(), "Edition".to_owned()),
+                (
+                    "keel.shell.about.edition_note".to_owned(),
+                    "Note".to_owned(),
+                ),
+                ("keel.shell.about.version".to_owned(), "Version".to_owned()),
+            ]),
+        )]);
+        write(core, &release, temporary.path()).unwrap();
+        assert_eq!(
+            read_json(&temporary.path().join("crates/kernel/i18n/en.json")).unwrap(),
+            json!({ "keel": { "shell": { "about": { "edition_note": "Note", "version": "Version" } } } })
+        );
     }
 
     #[test]

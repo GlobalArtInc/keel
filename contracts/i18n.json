@@ -23,7 +23,7 @@
         "crates/system/i18n/webhooks": ["webhook"],
         "products/import/i18n": ["import"]
       },
-      "retired": ["license"]
+      "retired": ["license", "keel.shell.about.edition"]
     },
     {
       "name": "keel-demo",
