@@ -1,0 +1,268 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: stack
+---
+{
+  "name": "cloud",
+  "services": [
+    {
+      "name": "app",
+      "container": "cloud-app",
+      "line": 6,
+      "lines": {
+        "depends_on": 18,
+        "env_file": 10,
+        "environment": 11,
+        "image": 8,
+        "networks": 4,
+        "ports": 9,
+        "restart": 3,
+        "secrets": 14,
+        "volumes": 15
+      },
+      "image": {
+        "given": "nextcloud:32-apache",
+        "registry": "docker.io",
+        "repository": "library/nextcloud",
+        "tag": "32-apache",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "variables": [
+        {
+          "name": "REDIS_HOST",
+          "value": {
+            "value": "redis",
+            "secret": false
+          },
+          "file": null,
+          "line": 12
+        },
+        {
+          "name": "REDIS_HOST_PASSWORD",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "file": null,
+          "line": 13
+        },
+        {
+          "name": "SMTP_PASSWORD",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "file": ".env",
+          "line": 10
+        }
+      ],
+      "env_files": [
+        {
+          "name": ".env",
+          "missing": false,
+          "line": 10
+        }
+      ],
+      "ports": [
+        {
+          "address": "127.0.0.1",
+          "published": 8081,
+          "target": 80,
+          "protocol": "tcp",
+          "line": 9
+        }
+      ],
+      "expose": [],
+      "mounts": [
+        {
+          "source": {
+            "content": {
+              "section": "secrets",
+              "key": "admin"
+            }
+          },
+          "target": "/run/secrets/admin",
+          "read_only": true,
+          "line": 14
+        },
+        {
+          "source": {
+            "volume": {
+              "key": "nextcloud",
+              "name": "nextcloud_data"
+            }
+          },
+          "target": "/var/www/html",
+          "read_only": false,
+          "line": 16
+        },
+        {
+          "source": {
+            "server_folder": {
+              "path": "/srv/media"
+            }
+          },
+          "target": "/media",
+          "read_only": true,
+          "line": 17
+        }
+      ],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "inner",
+          "name": "cloud_inner",
+          "aliases": [
+            "app"
+          ]
+        }
+      ],
+      "depends_on": [
+        {
+          "service": "redis",
+          "condition": "service_started",
+          "line": 19
+        }
+      ],
+      "restart": "always",
+      "health": null,
+      "memory": null,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    },
+    {
+      "name": "redis",
+      "container": "cloud-redis",
+      "line": 20,
+      "lines": {
+        "command": 23,
+        "healthcheck": 24,
+        "image": 22,
+        "networks": 27,
+        "restart": 3
+      },
+      "image": {
+        "given": "redis:8.4-alpine",
+        "registry": "docker.io",
+        "repository": "library/redis",
+        "tag": "8.4-alpine",
+        "digest": null
+      },
+      "command": [
+        {
+          "value": "redis-server",
+          "secret": false
+        },
+        {
+          "value": "--requirepass",
+          "secret": false
+        },
+        {
+          "value": null,
+          "secret": true
+        }
+      ],
+      "entrypoint": null,
+      "variables": [],
+      "env_files": [],
+      "ports": [],
+      "expose": [],
+      "mounts": [],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "inner",
+          "name": "cloud_inner",
+          "aliases": [
+            "redis",
+            "cache"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "restart": "always",
+      "health": {
+        "test": [
+          {
+            "value": "CMD-SHELL",
+            "secret": false
+          },
+          {
+            "value": null,
+            "secret": true
+          }
+        ],
+        "interval": 30,
+        "timeout": null,
+        "start_period": null,
+        "start_interval": null,
+        "retries": null
+      },
+      "memory": null,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    }
+  ],
+  "order": [
+    "redis",
+    "app"
+  ],
+  "volumes": [
+    {
+      "key": "nextcloud",
+      "name": "nextcloud_data",
+      "external": false,
+      "line": 34
+    }
+  ],
+  "networks": [
+    {
+      "key": "inner",
+      "name": "cloud_inner",
+      "external": false,
+      "line": 31
+    }
+  ],
+  "contents": [
+    {
+      "section": "secrets",
+      "key": "admin",
+      "value": {
+        "value": null,
+        "secret": true
+      },
+      "line": 38
+    }
+  ],
+  "notes": []
+}
