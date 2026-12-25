@@ -1718,6 +1718,36 @@ new server is added, its databases taken over there and released here; with no r
 through and stores the new identity. On the panel's own PostgreSQL (the same identity) the role of
 the panel itself is refused as the login.
 
+**PostgreSQL on this host.** `hosting.database.postgresql.install { port, php }`, for administrators,
+puts a PostgreSQL cluster of its own for the clients on the host; the cluster of the panel is never
+touched. The form reads `hosting.database.postgresql.defaults`: a free port from 5433 on, the port of
+the cluster when there is one, and whether PHP is installed without its `pgsql` module, which the
+form then offers to add. A program the policy of the host agent does not allow is refused by both
+with `hosting.database.postgresql.error.not_allowed`, which names the setting and what root has to
+add, so the form shows the reason and no button. The submission only queues the internal
+`hosting.database.postgresql.setup`. It and the removal share one task class, so two submissions run
+one after the other, and it goes by what it finds: it follows a change of the software that is still
+running, installs the cluster unless one runs, adds the module when asked and missing, and registers
+the server. Repeating it after a failure or a restart of the panel therefore finishes it.
+
+The registration writes an ordinary network row with `cluster` set to `17/clients`; a unique index
+allows one such row, and `api::local_postgres` gives its id. `host.postgres().login()` sets a new
+random password with every call. The panel takes it only for a loopback address, seals it into the
+row and puts it nowhere else: not into the parameters or the log of the task, the audit or an error.
+One lock around the call and the write, in a task of its own that a cancelled request does not
+cancel, keeps the stored password the last one set. When the server refuses the sign-in, a check and
+the hourly job ask for a new password once and look again.
+
+The row works like any other server, for databases, logins, rights, sizes, taking over, suspension
+and deletion of an account. It cannot be edited, deleted or forgotten
+(`hosting.database.server.error.cluster`). `hosting.database.postgresql.remove { id }` refuses while
+a database or a database user of the panel is on it, marks the row with
+`hosting.database.postgresql.error.leaving`, so nothing new is put there, and queues
+`hosting.database.postgresql.dismantle`, which removes the program and then the row. A removal the
+agent refuses takes the mark off and checks the server; one that broke off is finished by removing
+it again, or undone by installing it again. While Databases is turned off the installation is
+refused, and while the part is stopped the hourly job leaves the server alone.
+
 **Databases already on a server.** `hosting.database.unassigned.list`, for administrators, asks
 every server, the network ones through `DbClient` and `local` through the agent's `database.list`,
 outside of any transaction, and lists the databases no row of that server names, with the owner on

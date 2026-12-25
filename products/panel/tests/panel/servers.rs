@@ -36,6 +36,11 @@ const BEHIND_DOWN_SQL: &str = include_str!(
     "../../crates/hosting-db/migrations/1798336800000-add-hosting-database-user-behind.down.sql"
 );
 
+const CLUSTER_MIGRATION: &str = "1798340400000";
+const CLUSTER_DOWN_SQL: &str = include_str!(
+    "../../crates/hosting-db/migrations/1798340400000-add-hosting-database-server-cluster.down.sql"
+);
+
 struct Target {
     host: String,
     port: u16,
@@ -201,7 +206,7 @@ impl<'a> MakeWriter<'a> for Captured {
     }
 }
 
-async fn tables_holding(harness: &Harness, secret: &str) -> Vec<String> {
+pub(crate) async fn tables_holding(harness: &Harness, secret: &str) -> Vec<String> {
     let tables = rows(
         harness,
         "SELECT schemaname || '.' || tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1",
@@ -760,7 +765,7 @@ async fn the_migration_keeps_every_row_at_the_local_server_and_the_previous_bina
             .execute(Statement::from_string(DbBackend::Postgres, sql.to_owned()))
             .await
     };
-    for sql in [BEHIND_DOWN_SQL, COUNT_DOWN_SQL, DOWN_SQL] {
+    for sql in [CLUSTER_DOWN_SQL, BEHIND_DOWN_SQL, COUNT_DOWN_SQL, DOWN_SQL] {
         harness
             .db()
             .execute_unprepared(sql)
@@ -772,11 +777,11 @@ async fn the_migration_keeps_every_row_at_the_local_server_and_the_previous_bina
         "keel_migration_hosting_database_checksum",
     ] {
         let forgotten = run(&format!(
-            "DELETE FROM {table} WHERE name LIKE '%{MIGRATION}' OR name LIKE '%{COUNT_MIGRATION}' OR name LIKE '%{BEHIND_MIGRATION}'"
+            "DELETE FROM {table} WHERE name LIKE '%{MIGRATION}' OR name LIKE '%{COUNT_MIGRATION}' OR name LIKE '%{BEHIND_MIGRATION}' OR name LIKE '%{CLUSTER_MIGRATION}'"
         ))
         .await
         .expect("the ledger of the previous version");
-        assert_eq!(forgotten.rows_affected(), 3, "{table}");
+        assert_eq!(forgotten.rows_affected(), 4, "{table}");
     }
     run(&previous("hosting_database", "hp_alice_wp"))
         .await

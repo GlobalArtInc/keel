@@ -163,6 +163,11 @@ pub struct SoftwareProgress {
     pub log: SoftwareLog,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SoftwareOptions {
+    pub port: Option<u16>,
+}
+
 #[derive(Deserialize)]
 #[serde(crate = "keel_sdk::serde")]
 struct Started {
@@ -183,11 +188,29 @@ impl<'a> Software<'a> {
     }
 
     pub async fn install(&self, program: &str, modules: &[&str]) -> Result<String> {
-        self.start("host.software.install", program, modules).await
+        self.install_with(program, modules, &SoftwareOptions::default())
+            .await
+    }
+
+    pub async fn install_with(
+        &self,
+        program: &str,
+        modules: &[&str],
+        options: &SoftwareOptions,
+    ) -> Result<String> {
+        let mut args = json!({ "program": program, "modules": modules });
+        if let Some(port) = options.port {
+            args["port"] = json!(port);
+        }
+        self.start("host.software.install", args).await
     }
 
     pub async fn remove(&self, program: &str, modules: &[&str]) -> Result<String> {
-        self.start("host.software.remove", program, modules).await
+        self.start(
+            "host.software.remove",
+            json!({ "program": program, "modules": modules }),
+        )
+        .await
     }
 
     pub async fn progress(&self, job: &str, from: u64) -> Result<SoftwareProgress> {
@@ -199,11 +222,8 @@ impl<'a> Software<'a> {
             .await
     }
 
-    async fn start(&self, op: &str, program: &str, modules: &[&str]) -> Result<String> {
-        let started: Started = self
-            .host
-            .call(op, json!({ "program": program, "modules": modules }))
-            .await?;
+    async fn start(&self, op: &str, args: Value) -> Result<String> {
+        let started: Started = self.host.call(op, args).await?;
         Ok(started.job)
     }
 }
@@ -235,6 +255,7 @@ mod tests {
             json!({ "job": "00676c0f2a1b2c3d" }),
             progress,
             json!({ "job": "00676c0f2a1b2c3e" }),
+            json!({ "job": "00676c0f2a1b2c3f" }),
         ]);
         let executor: &dyn HostExecutor = &recorder;
         let host = executor.on(origin());
@@ -256,6 +277,14 @@ mod tests {
             software.remove("php", &["gd"]).await.unwrap(),
             "00676c0f2a1b2c3e"
         );
+        let port = SoftwareOptions { port: Some(5433) };
+        assert_eq!(
+            software
+                .install_with("postgresql", &[], &port)
+                .await
+                .unwrap(),
+            "00676c0f2a1b2c3f"
+        );
         let change = json!({ "program": "php", "modules": ["gd"] });
         assert_eq!(
             recorder.calls(),
@@ -267,6 +296,10 @@ mod tests {
                     json!({ "job": "00676c0f2a1b2c3d", "from": 0 })
                 ),
                 ("host.software.remove".to_owned(), change),
+                (
+                    "host.software.install".to_owned(),
+                    json!({ "program": "postgresql", "modules": [], "port": 5433 })
+                ),
             ]
         );
     }

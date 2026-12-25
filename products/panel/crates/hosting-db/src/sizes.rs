@@ -9,8 +9,9 @@ use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
 use crate::host::{Effects, Errand, begin, commit};
 use crate::server::{self, STATE_CONNECTED, VIA_AGENT};
+use crate::servers::Keeper;
 use crate::survey::{self, bounded};
-use crate::{PRODUCT, database, lifecycle, login, servers, unassigned, undumped};
+use crate::{COMPONENT, PRODUCT, database, lifecycle, login, servers, unassigned, undumped};
 
 pub(crate) const JOB: &str = "hosting_database.sizes";
 const EVERY: &str = "0 * * * *";
@@ -24,13 +25,18 @@ pub(crate) struct Sizes {
 
 struct Attached {
     effects: Effects,
+    keeper: Keeper,
+    components: Arc<dyn Components>,
     clock: Arc<dyn Clock>,
 }
 
 impl Sizes {
     pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
+        let effects = Effects::at_start(ctx)?;
         let _ = self.attached.set(Attached {
-            effects: Effects::at_start(ctx)?,
+            keeper: Keeper::at_start(ctx, Arc::clone(&effects.ways))?,
+            components: ctx.require::<dyn Components>()?,
+            effects,
             clock: ctx.require::<dyn Clock>()?,
         });
         Ok(())
@@ -87,8 +93,12 @@ impl Attached {
             self.send_again(&errand, id).await;
             return self.measure_local(run, &row).await;
         }
+        if row.cluster.is_some() && (server::leaving(&row) || self.components.paused(COMPONENT)) {
+            return Ok(());
+        }
         let ways = &self.effects.ways;
-        let probed = servers::probed(ways.client.as_ref(), ways.cipher.as_ref(), &row).await?;
+        let origin = Origin::installation(PRODUCT, &run.request_id());
+        let (row, probed) = self.keeper.probe(&db, origin, row).await?;
         if servers::answers_as_itself(&db, &row, &probed).await? {
             self.send_again(&errand, id).await;
         }
