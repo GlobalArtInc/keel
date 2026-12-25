@@ -7,11 +7,11 @@ use keel_sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel_sdk::sea_orm::sea_query::{Condition, Expr, OnConflict};
 use keel_sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, SqlErr, Statement,
+    QueryOrder, QuerySelect, Set, Statement,
 };
 use keel_sdk::system::{PermissionCatalogue, TaskRunner};
 use keel_sdk::types::AccountState;
-use keel_sdk::{TaskHandle, escape_like};
+use keel_sdk::{TaskHandle, escape_like, referenced};
 
 use super::entity::{account, principal};
 use super::lifecycle::{self, STATE_CHANGED};
@@ -782,11 +782,9 @@ async fn held(call: &Call<Pick>) -> Result<Held> {
 }
 
 fn rows_remain(error: DbErr) -> KeelError {
-    match error.sql_err() {
-        Some(SqlErr::ForeignKeyConstraintViolation(detail)) => {
-            KeelError::conflict(ROWS_REMAIN).param("detail", detail)
-        }
-        _ => error.into(),
+    match referenced(&error) {
+        Some(detail) => KeelError::conflict(ROWS_REMAIN).param("detail", detail),
+        None => error.into(),
     }
 }
 

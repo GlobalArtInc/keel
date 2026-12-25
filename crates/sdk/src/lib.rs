@@ -56,7 +56,7 @@ pub use clock::Clock;
 pub use config::ConfigSection;
 pub use context::Context;
 pub use dashboard::{DashboardShortcut, DashboardWidget};
-pub use db::Db;
+pub use db::{Db, referenced};
 pub use download::{Download, DownloadOutcome};
 pub use error::{KeelError, Result};
 pub use function::{FunctionBuilder, FunctionDef, function};

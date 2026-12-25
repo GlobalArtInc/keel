@@ -3,8 +3,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, ExecResult,
-    QueryResult, Statement,
+    QueryResult, RuntimeErr, SqlxError, Statement,
 };
+
+const FOREIGN_KEY_VIOLATION: &str = "23503";
+const RESTRICT_VIOLATION: &str = "23001";
 
 #[derive(Clone, Debug)]
 pub struct Db(Inner);
@@ -100,9 +103,71 @@ impl ConnectionTrait for Db {
     }
 }
 
+pub fn referenced(error: &DbErr) -> Option<&str> {
+    let (DbErr::Exec(RuntimeErr::SqlxError(SqlxError::Database(refusal)))
+    | DbErr::Query(RuntimeErr::SqlxError(SqlxError::Database(refusal)))) = error
+    else {
+        return None;
+    };
+    matches!(
+        refusal.code().as_deref(),
+        Some(FOREIGN_KEY_VIOLATION | RESTRICT_VIOLATION)
+    )
+    .then(|| refusal.message())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+    use std::error::Error;
+
+    use sea_orm::sqlx::error::{DatabaseError, ErrorKind};
+
     use super::*;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("refused with {0}")]
+    struct Refusal(&'static str);
+
+    impl DatabaseError for Refusal {
+        fn message(&self) -> &str {
+            self.0
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> ErrorKind {
+            ErrorKind::Other
+        }
+    }
+
+    fn refused(code: &'static str) -> RuntimeErr {
+        RuntimeErr::SqlxError(SqlxError::Database(Box::new(Refusal(code))))
+    }
+
+    #[test]
+    fn a_referenced_row_is_told_by_both_codes_of_a_foreign_key_and_by_no_other() {
+        for code in ["23503", "23001"] {
+            assert_eq!(referenced(&DbErr::Exec(refused(code))), Some(code));
+            assert_eq!(referenced(&DbErr::Query(refused(code))), Some(code));
+        }
+        assert_eq!(referenced(&DbErr::Exec(refused("23505"))), None);
+        assert_eq!(referenced(&DbErr::Custom("23503".to_owned())), None);
+    }
 
     #[test]
     fn a_pool_db_exposes_its_connection_and_a_transaction_db_does_not() {

@@ -712,3 +712,41 @@ async fn a_failing_on_delete_leaves_the_account_deleting_with_the_error_on_the_t
     );
     bench.finish().await;
 }
+
+#[tokio::test]
+async fn an_account_a_module_still_refers_to_stays_whichever_code_the_database_gives() {
+    let bench = Bench::boot(Composition::new().module(&BASE)).await;
+    let owner = principal(Level::Owner, ROOT);
+    let customer = bench.customer;
+    let queued = bench
+        .call(&owner, "keel.account.delete", json!({ "id": customer }))
+        .await;
+    assert!(queued.data().is_some(), "{:?}", queued.error());
+    let specs = spawned_for(customer);
+    for state in ["23503", "23001"] {
+        bench
+            .storage
+            .db()
+            .execute_unprepared(&format!(
+                "CREATE OR REPLACE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ BEGIN RAISE EXCEPTION 'a row remains' USING ERRCODE = '{state}'; END $$; \
+                 CREATE OR REPLACE TRIGGER refuse BEFORE DELETE ON keel_account \
+                 FOR EACH ROW EXECUTE FUNCTION refuse()"
+            ))
+            .await
+            .expect("the account is referred to");
+        let error = bench
+            .run_job(&specs[0], SinkDouble::new(None))
+            .await
+            .expect_err("the account is held");
+        assert_eq!(error.code(), ErrorCode::Conflict, "{state}");
+        assert_eq!(error.key(), "keel.account.error.rows_remain", "{state}");
+        assert_eq!(
+            error.params().get("detail"),
+            Some(&json!("a row remains")),
+            "{state}"
+        );
+    }
+    assert_eq!(bench.state(customer).await.as_deref(), Some("deleting"));
+    bench.finish().await;
+}
