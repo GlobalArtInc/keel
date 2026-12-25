@@ -155,7 +155,9 @@ at most, by default) and API tokens stay.
 Run as the user `keel`, with the id of the login from `keel ctl keel.principal.list`:
 
 ```
-runuser -u keel -- keel ctl auth.password.set principal=<id> password=<new>
+read -rs NEW
+runuser -u keel -- keel ctl auth.password.set principal=<id> password="$NEW"
+unset NEW
 runuser -u keel -- keel ctl auth.identity.unlink principal=<id>
 runuser -u keel -- keel ctl auth.token.list --out json
 runuser -u keel -- keel ctl auth.token.revoke id=<token id>
@@ -163,7 +165,8 @@ runuser -u keel -- keel ctl auth.session.list
 runuser -u keel -- keel ctl auth.session.revoke id=<session id>
 ```
 
-1. Password. A new one ends every session of the login and, if it had a password, removes its linked
+1. Password. Type it after `read -rs NEW`, which shows nothing and keeps it out of the shell
+   history. A new one ends every session of the login and, if it had a password, removes its linked
    services and passkeys with what they opened.
 2. Links and keys. `auth.identity.unlink` removes what is left, which matters for a login that had
    no password before step 1. The panel has no button for it.

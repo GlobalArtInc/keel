@@ -655,8 +655,8 @@ function attribute ([06-host.md](06-host.md)).
   count with the failures, so sending many at once gains nothing, and time or `auth.unlock` clears
   that count, a right answer does not. The rate limit gives every guest call
   from one address, an IPv6 one counted by its `/64`, `auth.rate.guest_per_minute` tokens a minute,
-  `429` beyond; it counts `auth.provider.*`, `auth.passkey.challenge` and `auth.passkey.verify` at
-  every level. IP rules, `auth.ip_rule.*`, are `allow | deny` rows per CIDR applying to callers at
+  `429` beyond; it counts `auth.provider.*`, `auth.passkey.challenge`, `auth.passkey.verify`,
+  `auth.identity.link` and `auth.identity.confirm` at every level. IP rules, `auth.ip_rule.*`, are `allow | deny` rows per CIDR applying to callers at
   or above their level, enforced by a module guard that never checks a call without a client
   address — the socket — which is how an operator undoes a rule that locked the browser out.
 - Password reset, since M5. An address per principal lives in `auth_principal_address`

@@ -270,7 +270,7 @@ changed since; a zone or an account that was changed stays, and the report says 
 | Update | the screen Updates, or `runuser -u keel -- keel update check` and `keel update apply --wait`; `keel update rollback` returns to the previous version |
 | Change what is enabled | `runuser -u keel -- keel product list`, `keel product enable <id>`, `keel product disable <id>` |
 | Collect what support needs | `runuser -u keel -- keel support-bundle`; secrets are redacted |
-| Reset a password | `runuser -u keel -- keel ctl auth.password.set principal=<id> password=<new>` |
+| Reset a password | `read -rs NEW`, type it, then `runuser -u keel -- keel ctl auth.password.set principal=<id> password="$NEW"`; written straight into the command it stays in the shell history |
 
 The commands marked `keel` run as the unix user `keel`: the control socket admits that user and no
 other, root included. Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
