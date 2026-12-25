@@ -35,6 +35,16 @@
           "help": "containers.registry.help.login"
         }
       },
+      "loginHost": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 255,
+        "x-ui": {
+          "help": "containers.registry.help.login_host"
+        }
+      },
       "password": {
         "anyOf": [
           {
@@ -85,6 +95,12 @@
           "null"
         ]
       },
+      "loginHost": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "checkedAt": {
         "type": [
           "string",
@@ -124,6 +140,7 @@
           "name",
           "host",
           "login",
+          "loginHost",
           "password"
         ]
       }

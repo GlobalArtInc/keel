@@ -42,6 +42,12 @@
           "null"
         ]
       },
+      "loginHost": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "checkedAt": {
         "type": [
           "string",

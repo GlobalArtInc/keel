@@ -6370,6 +6370,12 @@
                             "null"
                           ]
                         },
+                        "loginHost": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "checkedAt": {
                           "type": [
                             "string",
@@ -6464,6 +6470,16 @@
                       "help": "containers.registry.help.login"
                     }
                   },
+                  "loginHost": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 255,
+                    "x-ui": {
+                      "help": "containers.registry.help.login_host"
+                    }
+                  },
                   "password": {
                     "anyOf": [
                       {
@@ -6517,6 +6533,12 @@
                           "type": "string"
                         },
                         "login": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "loginHost": {
                           "type": [
                             "string",
                             "null"
@@ -6715,6 +6737,12 @@
                           "type": "string"
                         },
                         "login": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "loginHost": {
                           "type": [
                             "string",
                             "null"
@@ -6919,6 +6947,16 @@
                       "help": "containers.registry.help.login"
                     }
                   },
+                  "loginHost": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 255,
+                    "x-ui": {
+                      "help": "containers.registry.help.login_host"
+                    }
+                  },
                   "password": {
                     "anyOf": [
                       {
@@ -6973,6 +7011,12 @@
                           "type": "string"
                         },
                         "login": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "loginHost": {
                           "type": [
                             "string",
                             "null"
@@ -39958,6 +40002,12 @@
             "type": "string"
           },
           "login": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "loginHost": {
             "type": [
               "string",
               "null"
