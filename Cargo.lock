@@ -2340,6 +2340,15 @@ version = "0.8.0-rc.2"
 [[package]]
 name = "keel-containers-engine"
 version = "0.8.0-rc.2"
+dependencies = [
+ "base64 0.22.1",
+ "httparse",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "keel-containers-rules"
