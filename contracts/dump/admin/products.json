@@ -46,5 +46,18 @@
       "hosting_service",
       "import"
     ]
+  },
+  {
+    "id": "containers",
+    "name": "KeelContainers",
+    "version": "0.8.0-rc.2",
+    "state": "enabled",
+    "enabledAt": "2026-01-01T00:00:00Z",
+    "enabledBy": "install",
+    "modules": [
+      "containers_server",
+      "containers",
+      "containers_stack"
+    ]
   }
 ]
