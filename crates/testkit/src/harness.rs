@@ -522,7 +522,7 @@ impl Harness {
     }
 
     pub async fn release(self) {
-        if let Err(error) = self.try_release().await {
+        if let Err(error) = self.try_finish().await {
             panic!("{error}");
         }
     }

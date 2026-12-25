@@ -1047,6 +1047,31 @@ to the error code `peer` (`502`) in the caller's envelope. Because errors travel
 field paths, a validation error from the DNS side is shown on the matching field of the hosting
 form; M6 is accepted only when a DNS error reaches the hosting form as a key on a field.
 
+## An application to hosting: a published site
+
+A module that runs applications gives one of them a domain through `hosting-web` and never writes a
+server block itself. It calls `hosting.site.publish`, `hosting.site.retarget` and
+`hosting.site.unpublish` ([05-modules.md](05-modules.md)) through the hidden `Caller`, under the
+principal of the customer, whose level, permissions, account and limits therefore apply; the functions
+are `internal`, so the same customer cannot call them. The calling module answers for two things the
+functions cannot see:
+
+- the address belongs to an application of that account. `hosting-web` knows which networks and ports
+  are admitted and not who listens there;
+- an address that was given up is not handed to another application while a server block may still
+  name it. After `hosting.site.unpublish`, which answers `{ state: "removing" }` before the block is
+  replaced, the port is free when the row of the site is gone, and not before; after
+  `hosting.site.retarget` the old port is free when the site is `active` with the new address. The
+  processes nginx had before the reload still finish the requests they have begun, so the port goes to
+  another application no sooner than 60 seconds after the answer that showed it free.
+
+`origin` ties the site to the application: a call with another `origin` does not find it. One
+application may have several domains, each a site of its own.
+
+A zone asked for with `dnsZone` goes through `DnsProvider` as for any site. With `dns-peer` its
+pre-check before the transaction is a hook of `hosting.site.create` alone, so what the neighbour
+refuses for a published site shows as the DNS error of the site after the commit.
+
 ## DNS to DNS: secondary servers
 
 An installation with `dns` enabled, KeelDNS alone or KeelPanel with its own `dns`, may hand its
