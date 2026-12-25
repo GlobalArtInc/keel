@@ -18,6 +18,14 @@
         "suspended": "Suspended",
         "zoneError": "DNS zone error"
       },
+      "component": {
+        "sites": "{count} sites",
+        "sites_kept": "{count} sites keep working, their certificates are renewed",
+        "sites_kept_one": "1 site keeps working, its certificate is renewed",
+        "sites_one": "1 site",
+        "sites_zero": "no sites",
+        "title": "Web server"
+      },
       "config-editor": {
         "noPool": "The site runs no PHP, so no pool is rendered",
         "none": "No sites yet",
@@ -112,14 +120,6 @@
       "user": "Hosting user",
       "widget": {
         "title": "Sites"
-      },
-      "component": {
-        "title": "Web server",
-        "sites": "{count} sites",
-        "sites_one": "1 site",
-        "sites_zero": "no sites",
-        "sites_kept": "{count} sites keep working, their certificates are renewed",
-        "sites_kept_one": "1 site keeps working, its certificate is renewed"
       }
     }
   }

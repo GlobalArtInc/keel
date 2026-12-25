@@ -61,6 +61,21 @@
         "users": "Users",
         "version": "Version"
       },
+      "component": {
+        "databases": "{count} databases",
+        "databases_kept": "{count} databases keep working",
+        "databases_kept_one": "1 database keeps working",
+        "databases_one": "1 database",
+        "databases_zero": "no databases",
+        "logins": "{count} database users",
+        "logins_kept": "{count} database users keep working",
+        "logins_kept_one": "1 database user keeps working",
+        "logins_one": "1 database user",
+        "servers": "{count} servers",
+        "servers_one": "1 server",
+        "servers_zero": "no servers",
+        "title": "Databases"
+      },
       "create": {
         "submit": "Create",
         "title": "New database"
@@ -359,21 +374,6 @@
       },
       "widget": {
         "title": "Databases"
-      },
-      "component": {
-        "title": "Databases",
-        "servers": "{count} servers",
-        "servers_one": "1 server",
-        "servers_zero": "no servers",
-        "databases": "{count} databases",
-        "databases_one": "1 database",
-        "databases_zero": "no databases",
-        "databases_kept": "{count} databases keep working",
-        "databases_kept_one": "1 database keeps working",
-        "logins": "{count} database users",
-        "logins_one": "1 database user",
-        "logins_kept": "{count} database users keep working",
-        "logins_kept_one": "1 database user keeps working"
       }
     }
   }

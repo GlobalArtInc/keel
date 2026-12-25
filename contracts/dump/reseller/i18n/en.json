@@ -1660,6 +1660,18 @@
           "template": "The stored default template {template} of the account {account} is not an identifier"
         }
       },
+      "component": {
+        "replicas": "{count} zones of other servers",
+        "replicas_kept": "{count} zones of other servers are still served",
+        "replicas_kept_one": "1 zone of another server is still served",
+        "replicas_one": "1 zone of another server",
+        "title": "DNS",
+        "zones": "{count} zones",
+        "zones_kept": "{count} zones are still served",
+        "zones_kept_one": "1 zone is still served",
+        "zones_one": "1 zone",
+        "zones_zero": "no zones"
+      },
       "primary": {
         "action": {
           "add": "Add server",
@@ -2006,18 +2018,6 @@
         },
         "template": "Template"
       },
-      "component": {
-        "title": "DNS",
-        "zones": "{count} zones",
-        "zones_one": "1 zone",
-        "zones_zero": "no zones",
-        "zones_kept": "{count} zones are still served",
-        "zones_kept_one": "1 zone is still served",
-        "replicas": "{count} zones of other servers",
-        "replicas_one": "1 zone of another server",
-        "replicas_kept": "{count} zones of other servers are still served",
-        "replicas_kept_one": "1 zone of another server is still served"
-      },
       "record": {
         "action": {
           "create": "New record",
@@ -2218,6 +2218,14 @@
         "apply": {
           "title": "Change files"
         },
+        "component": {
+          "homes": "{count} home directories",
+          "homes_kept": "{count} home directories stay as they are",
+          "homes_kept_one": "1 home directory stays as it is",
+          "homes_one": "1 home directory",
+          "homes_zero": "no home directories",
+          "title": "Files"
+        },
         "content": "File",
         "error": {
           "detached": "The panel is still starting and cannot reach the home directories yet",
@@ -2237,15 +2245,7 @@
         "upload": {
           "title": "Upload a file"
         },
-        "user": "Hosting user",
-        "component": {
-          "title": "Files",
-          "homes": "{count} home directories",
-          "homes_one": "1 home directory",
-          "homes_zero": "no home directories",
-          "homes_kept": "{count} home directories stay as they are",
-          "homes_kept_one": "1 home directory stays as it is"
-        }
+        "user": "Hosting user"
       },
       "user": {
         "account": "Account",
@@ -2335,8 +2335,8 @@
           "reserved": "The name {name} is reserved by the system or by Keel",
           "shared": "The transaction that settles a new user is still held in {holders} places",
           "text": "The text {key} is missing from the dictionaries",
-          "unchecked": "{name} changed while it was being retried; try again",
-          "turned_off": "{name} is turned off, turn it on in Installation → Components to see them."
+          "turned_off": "{name} is turned off, turn it on in Installation → Components to see them.",
+          "unchecked": "{name} changed while it was being retried; try again"
         },
         "ftpAccounts": "FTP accounts",
         "fullName": "Name",
@@ -2347,9 +2347,10 @@
           "inUse": "In use: {count}",
           "limits": "∞ removes the limit",
           "login": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to 32",
-          "loginBare": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to {max}. Home: {home}, sites go to {home}/<domain>",
+          "loginBare": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to {max}. Home: {home}{sites}",
           "loginFixed": "The login cannot be changed",
-          "loginStrict": "Signs in to the panel; the system user is {user}, lowercase letters, digits, _ and -, up to {max}. Home: {home}, sites go to {home}/<domain>",
+          "loginSites": ", sites go to {home}/<domain>",
+          "loginStrict": "Signs in to the panel; the system user is {user}, lowercase letters, digits, _ and -, up to {max}. Home: {home}{sites}",
           "mailLink": "Sends a link to set the password to the email above",
           "mailLinkValid": "Sends a link valid for {minutes} minutes to the email above",
           "minLength": "At least {count} characters",
@@ -2490,6 +2491,21 @@
           "state": "State",
           "users": "Users",
           "version": "Version"
+        },
+        "component": {
+          "databases": "{count} databases",
+          "databases_kept": "{count} databases keep working",
+          "databases_kept_one": "1 database keeps working",
+          "databases_one": "1 database",
+          "databases_zero": "no databases",
+          "logins": "{count} database users",
+          "logins_kept": "{count} database users keep working",
+          "logins_kept_one": "1 database user keeps working",
+          "logins_one": "1 database user",
+          "servers": "{count} servers",
+          "servers_one": "1 server",
+          "servers_zero": "no servers",
+          "title": "Databases"
         },
         "create": {
           "submit": "Create",
@@ -2789,21 +2805,6 @@
         },
         "widget": {
           "title": "Databases"
-        },
-        "component": {
-          "title": "Databases",
-          "servers": "{count} servers",
-          "servers_one": "1 server",
-          "servers_zero": "no servers",
-          "databases": "{count} databases",
-          "databases_one": "1 database",
-          "databases_zero": "no databases",
-          "databases_kept": "{count} databases keep working",
-          "databases_kept_one": "1 database keeps working",
-          "logins": "{count} database users",
-          "logins_one": "1 database user",
-          "logins_kept": "{count} database users keep working",
-          "logins_kept_one": "1 database user keeps working"
         }
       },
       "site": {
@@ -2823,6 +2824,14 @@
           "state": "State",
           "suspended": "Suspended",
           "zoneError": "DNS zone error"
+        },
+        "component": {
+          "sites": "{count} sites",
+          "sites_kept": "{count} sites keep working, their certificates are renewed",
+          "sites_kept_one": "1 site keeps working, its certificate is renewed",
+          "sites_one": "1 site",
+          "sites_zero": "no sites",
+          "title": "Web server"
         },
         "config-editor": {
           "noPool": "The site runs no PHP, so no pool is rendered",
@@ -2918,14 +2927,6 @@
         "user": "Hosting user",
         "widget": {
           "title": "Sites"
-        },
-        "component": {
-          "title": "Web server",
-          "sites": "{count} sites",
-          "sites_one": "1 site",
-          "sites_zero": "no sites",
-          "sites_kept": "{count} sites keep working, their certificates are renewed",
-          "sites_kept_one": "1 site keeps working, its certificate is renewed"
         }
       },
       "certificate": {
@@ -3006,6 +3007,14 @@
           "state": "State",
           "suspended": "Suspended"
         },
+        "component": {
+          "accounts": "{count} accounts",
+          "accounts_kept": "{count} FTP accounts keep working",
+          "accounts_kept_one": "1 FTP account keeps working",
+          "accounts_one": "1 account",
+          "accounts_zero": "no accounts",
+          "title": "FTP server"
+        },
         "create": {
           "title": "New FTP account"
         },
@@ -3043,17 +3052,21 @@
           "active": "Active",
           "error": "Error",
           "pending": "Pending"
-        },
-        "component": {
-          "title": "FTP server",
-          "accounts": "{count} accounts",
-          "accounts_one": "1 account",
-          "accounts_zero": "no accounts",
-          "accounts_kept": "{count} FTP accounts keep working",
-          "accounts_kept_one": "1 FTP account keeps working"
         }
       },
       "mail": {
+        "component": {
+          "domains": "{count} mail domains",
+          "domains_kept": "{count} mail domains keep working",
+          "domains_kept_one": "1 mail domain keeps working",
+          "domains_one": "1 mail domain",
+          "mailboxes": "{count} mailboxes",
+          "mailboxes_kept": "{count} mailboxes keep working",
+          "mailboxes_kept_one": "1 mailbox keeps working",
+          "mailboxes_one": "1 mailbox",
+          "mailboxes_zero": "no mailboxes",
+          "title": "Mail server"
+        },
         "domain": {
           "account": "Account",
           "action": {
@@ -3147,18 +3160,6 @@
         },
         "menu": {
           "mail": "Mail"
-        },
-        "component": {
-          "title": "Mail server",
-          "mailboxes": "{count} mailboxes",
-          "mailboxes_one": "1 mailbox",
-          "mailboxes_zero": "no mailboxes",
-          "mailboxes_kept": "{count} mailboxes keep working",
-          "mailboxes_kept_one": "1 mailbox keeps working",
-          "domains": "{count} mail domains",
-          "domains_one": "1 mail domain",
-          "domains_kept": "{count} mail domains keep working",
-          "domains_kept_one": "1 mail domain keeps working"
         }
       },
       "backup": {
@@ -3176,6 +3177,19 @@
           "error": "Error",
           "scheduled": "Scheduled",
           "state": "State"
+        },
+        "component": {
+          "backups": "{count} backups",
+          "backups_kept": "{count} backups are kept",
+          "backups_kept_one": "1 backup is kept",
+          "backups_one": "1 backup",
+          "backups_zero": "no backups",
+          "schedules": "{count} schedules",
+          "schedules_kept": "scheduled backups are made",
+          "schedules_kept_one": "scheduled backups are made",
+          "schedules_one": "1 schedule",
+          "schedules_zero": "no schedules",
+          "title": "Site backups"
         },
         "confirm": {
           "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten."
@@ -3247,19 +3261,6 @@
           "active": "Ready",
           "error": "Error",
           "pending": "In progress"
-        },
-        "component": {
-          "title": "Site backups",
-          "backups": "{count} backups",
-          "backups_one": "1 backup",
-          "backups_zero": "no backups",
-          "schedules": "{count} schedules",
-          "schedules_one": "1 schedule",
-          "schedules_zero": "no schedules",
-          "schedules_kept": "scheduled backups are made",
-          "backups_kept": "{count} backups are kept",
-          "backups_kept_one": "1 backup is kept",
-          "schedules_kept_one": "scheduled backups are made"
         }
       }
     },
@@ -3489,13 +3490,13 @@
         }
       },
       "plan": {
+        "dns_off": "DNS is turned off on this server",
         "login": {
           "chosen_taken": "The login {login} is taken. Choose another name or skip this user",
           "invalid": "A login holds 1 to {limit} characters. Rename or skip this user",
           "taken": "The name {name} is taken; the login becomes {login}"
         },
         "no_dns": "This installation has no DNS",
-        "dns_off": "DNS is turned off on this server",
         "no_secondary": "This installation has no secondary zones",
         "parent_refused": "The owner {parent} is skipped or blocked. Include the owner or skip this user",
         "part_off": "The part {part} is not chosen",

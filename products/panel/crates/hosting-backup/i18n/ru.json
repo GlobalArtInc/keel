@@ -16,6 +16,19 @@
         "scheduled": "По расписанию",
         "state": "Состояние"
       },
+      "component": {
+        "backups": "копий: {count}",
+        "backups_kept": "копии ({count}) сохраняются",
+        "backups_kept_one": "1 копия сохраняется",
+        "backups_one": "1 копия",
+        "backups_zero": "нет копий",
+        "schedules": "расписаний: {count}",
+        "schedules_kept": "копии по расписанию создаются",
+        "schedules_kept_one": "копии по расписанию создаются",
+        "schedules_one": "1 расписание",
+        "schedules_zero": "нет расписаний",
+        "title": "Копии сайтов"
+      },
       "confirm": {
         "restore": "Файлы, базы данных и почтовые ящики сайта вернутся к состоянию этой копии; изменения, сделанные после неё, будут перезаписаны."
       },
@@ -86,19 +99,6 @@
         "active": "Готова",
         "error": "Ошибка",
         "pending": "Создаётся"
-      },
-      "component": {
-        "title": "Копии сайтов",
-        "backups": "копий: {count}",
-        "backups_one": "1 копия",
-        "backups_zero": "нет копий",
-        "schedules": "расписаний: {count}",
-        "schedules_one": "1 расписание",
-        "schedules_zero": "нет расписаний",
-        "schedules_kept": "копии по расписанию создаются",
-        "backups_kept": "копии ({count}) сохраняются",
-        "backups_kept_one": "1 копия сохраняется",
-        "schedules_kept_one": "копии по расписанию создаются"
       }
     }
   }

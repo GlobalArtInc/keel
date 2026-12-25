@@ -16,6 +16,19 @@
         "scheduled": "Scheduled",
         "state": "State"
       },
+      "component": {
+        "backups": "{count} backups",
+        "backups_kept": "{count} backups are kept",
+        "backups_kept_one": "1 backup is kept",
+        "backups_one": "1 backup",
+        "backups_zero": "no backups",
+        "schedules": "{count} schedules",
+        "schedules_kept": "scheduled backups are made",
+        "schedules_kept_one": "scheduled backups are made",
+        "schedules_one": "1 schedule",
+        "schedules_zero": "no schedules",
+        "title": "Site backups"
+      },
       "confirm": {
         "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten."
       },
@@ -86,19 +99,6 @@
         "active": "Ready",
         "error": "Error",
         "pending": "In progress"
-      },
-      "component": {
-        "title": "Site backups",
-        "backups": "{count} backups",
-        "backups_one": "1 backup",
-        "backups_zero": "no backups",
-        "schedules": "{count} schedules",
-        "schedules_one": "1 schedule",
-        "schedules_zero": "no schedules",
-        "schedules_kept": "scheduled backups are made",
-        "backups_kept": "{count} backups are kept",
-        "backups_kept_one": "1 backup is kept",
-        "schedules_kept_one": "scheduled backups are made"
       }
     }
   }

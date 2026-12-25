@@ -124,13 +124,13 @@
       }
     },
     "plan": {
+      "dns_off": "DNS is turned off on this server",
       "login": {
         "chosen_taken": "The login {login} is taken. Choose another name or skip this user",
         "invalid": "A login holds 1 to {limit} characters. Rename or skip this user",
         "taken": "The name {name} is taken; the login becomes {login}"
       },
       "no_dns": "This installation has no DNS",
-      "dns_off": "DNS is turned off on this server",
       "no_secondary": "This installation has no secondary zones",
       "parent_refused": "The owner {parent} is skipped or blocked. Include the owner or skip this user",
       "part_off": "The part {part} is not chosen",

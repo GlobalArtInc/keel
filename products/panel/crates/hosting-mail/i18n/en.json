@@ -1,6 +1,18 @@
 {
   "hosting": {
     "mail": {
+      "component": {
+        "domains": "{count} mail domains",
+        "domains_kept": "{count} mail domains keep working",
+        "domains_kept_one": "1 mail domain keeps working",
+        "domains_one": "1 mail domain",
+        "mailboxes": "{count} mailboxes",
+        "mailboxes_kept": "{count} mailboxes keep working",
+        "mailboxes_kept_one": "1 mailbox keeps working",
+        "mailboxes_one": "1 mailbox",
+        "mailboxes_zero": "no mailboxes",
+        "title": "Mail server"
+      },
       "domain": {
         "account": "Account",
         "action": {
@@ -94,18 +106,6 @@
       },
       "menu": {
         "mail": "Mail"
-      },
-      "component": {
-        "title": "Mail server",
-        "mailboxes": "{count} mailboxes",
-        "mailboxes_one": "1 mailbox",
-        "mailboxes_zero": "no mailboxes",
-        "mailboxes_kept": "{count} mailboxes keep working",
-        "mailboxes_kept_one": "1 mailbox keeps working",
-        "domains": "{count} mail domains",
-        "domains_one": "1 mail domain",
-        "domains_kept": "{count} mail domains keep working",
-        "domains_kept_one": "1 mail domain keeps working"
       }
     }
   }

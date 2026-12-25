@@ -15,6 +15,14 @@
         "state": "State",
         "suspended": "Suspended"
       },
+      "component": {
+        "accounts": "{count} accounts",
+        "accounts_kept": "{count} FTP accounts keep working",
+        "accounts_kept_one": "1 FTP account keeps working",
+        "accounts_one": "1 account",
+        "accounts_zero": "no accounts",
+        "title": "FTP server"
+      },
       "create": {
         "title": "New FTP account"
       },
@@ -52,14 +60,6 @@
         "active": "Active",
         "error": "Error",
         "pending": "Pending"
-      },
-      "component": {
-        "title": "FTP server",
-        "accounts": "{count} accounts",
-        "accounts_one": "1 account",
-        "accounts_zero": "no accounts",
-        "accounts_kept": "{count} FTP accounts keep working",
-        "accounts_kept_one": "1 FTP account keeps working"
       }
     }
   }
