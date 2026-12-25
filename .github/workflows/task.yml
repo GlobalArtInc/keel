@@ -32,6 +32,8 @@ jobs:
       shell: ${{ steps.scope.outputs.shell }}
       frontend: ${{ steps.scope.outputs.frontend }}
       contracts: ${{ steps.scope.outputs.contracts }}
+      kernel_snapshots: ${{ steps.scope.outputs.kernel_snapshots }}
+      snapshots: ${{ steps.scope.outputs.snapshots }}
 
     steps:
       - name: Checkout
@@ -76,6 +78,20 @@ jobs:
           if grep -qE '^(products|contracts|crates/(dbclient|host|kernel|system|types))/|(^|/)i18n/[^/]+\.json$' <<<"$changed"; then
             contracts=true
           fi
+          kernel_snapshots=false
+          if [[ " $crates " == *" keel-kernel "* || " $crates " == *" keel-types "* ]]; then kernel_snapshots=true; fi
+          snapshots=$(jq -r --arg crates "$crates" '
+            ($crates | split(" ")) as $changed
+            | (.packages | map({key: .name, value: [.dependencies[].name]}) | from_entries) as $deps
+            | def closure($seen; $todo):
+                if $todo == [] then $seen
+                elif ($seen | index($todo[0])) then closure($seen; $todo[1:])
+                else closure($seen + [$todo[0]]; $todo[1:] + ($deps[$todo[0]] // []))
+                end;
+              ["keel-system", "keel-demo", "keel-sdk-probe"]
+              | map(select(closure([]; [.]) | any(. as $dep | $changed | index($dep))))
+              | join(" ")
+          ' <<<"$metadata")
 
           {
             echo "base=$base"
@@ -85,6 +101,8 @@ jobs:
             echo "frontend=$frontend"
             echo "docs=$docs"
             echo "contracts=$contracts"
+            echo "kernel_snapshots=$kernel_snapshots"
+            echo "snapshots=$snapshots"
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: Vocabulary
@@ -214,7 +232,7 @@ jobs:
   contracts:
     name: contracts
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.contracts == 'true' }}
+    if: ${{ !cancelled() && (needs.scope.outputs.contracts == 'true' || needs.scope.outputs.snapshots != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -258,11 +276,13 @@ jobs:
         run: pnpm build
 
       - name: Wait for the test services
+        id: services
         uses: ./.github/actions/wait-for-services
         with:
           postgres: ${{ job.services.postgres.id }}
 
       - name: Build the binary with the demo bundle
+        id: build
         run: cargo build -p keel-bin
 
       - name: Regenerate the descriptor dump and the OpenAPI document
@@ -271,26 +291,56 @@ jobs:
           KEEL_UPDATE_DUMP: '1'
         run: hack/descriptors.sh target/debug/keel
 
-      - name: Contracts are up to date
-        id: drift
-        if: ${{ !cancelled() && steps.generate.outcome == 'success' }}
-        run: |
-          changes=$(git status --porcelain -- contracts)
-          if [ -n "$changes" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            head -n 50 <<<"$changes"
-            echo "::error::contracts are out of date"
-            exit 1
-          fi
+      - name: Update the kernel snapshots
+        if: ${{ !cancelled() && steps.services.outcome == 'success' && needs.scope.outputs.kernel_snapshots == 'true' }}
+        env:
+          KEEL_UPDATE_SNAPSHOTS: '1'
+        run: cargo test -p keel-kernel --test kernel -- descriptors boot_without_a_product_shows_the_platform_brand
 
-      - name: Hand out the regenerated contracts
+      - name: Update the descriptor snapshots
+        if: ${{ !cancelled() && steps.services.outcome == 'success' && needs.scope.outputs.snapshots != '' }}
+        env:
+          INSTA_UPDATE: always
+          SNAPSHOTS: ${{ needs.scope.outputs.snapshots }}
+        run: |
+          read -ra crates <<<"$SNAPSHOTS"
+          cargo test --no-fail-fast "${crates[@]/#/--package=}" --tests -- descriptor
+
+      - name: Contracts and snapshots are up to date
+        id: drift
+        if: ${{ !cancelled() && steps.services.outcome == 'success' }}
+        env:
+          DUMPED: ${{ steps.generate.outcome }}
+        run: |
+          if [ "$DUMPED" != success ]; then
+            git checkout -q -- contracts/dump contracts/openapi.json
+            git clean -qfd -- contracts/dump
+          fi
+          paths=(contracts ':(glob)**/*.snap')
+          changes=$(git -c core.quotePath=false status --porcelain --untracked-files=all -- "${paths[@]}")
+          if [ -z "$changes" ]; then
+            exit 0
+          fi
+          out="$RUNNER_TEMP/stale"
+          mkdir -p "$out"
+          git ls-files -z --modified --others --exclude-standard -- "${paths[@]}" |
+            while IFS= read -r -d '' file; do
+              if [ -f "$file" ]; then cp --parents "$file" "$out"; fi
+            done
+          if [ -n "$(git status --porcelain -- contracts/dump)" ]; then
+            cp -r --parents contracts/dump "$out"
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          head -n 100 <<<"$changes"
+          echo "::error::contracts are out of date"
+          exit 1
+
+      - name: Hand out the regenerated files
         if: ${{ !cancelled() && steps.drift.outputs.changed == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: contracts
-          path: |
-            contracts/dump
-            contracts/openapi.json
+          path: ${{ runner.temp }}/stale
           if-no-files-found: error
           retention-days: 3
 
