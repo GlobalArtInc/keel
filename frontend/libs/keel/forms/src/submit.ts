@@ -1,4 +1,4 @@
-import type { KeelClient, UploadFiles } from '@globalart/keel/client';
+import { keyedOptions, type KeelClient, type UploadFiles } from '@globalart/keel/client';
 import type { CallError, Envelope } from '@globalart/keel/meta';
 import { firstValueFrom } from 'rxjs';
 import { applyCallError, clearFieldErrors } from './errors';
@@ -84,10 +84,11 @@ export async function submitForm<T = unknown>(
   if (form.group.invalid) {
     return null;
   }
+  const options = keyedOptions(form.descriptor, idempotencyKey);
   const envelope = await firstValueFrom(
     isUpload(form)
-      ? client.upload<T>(form.name, bodyOf(form), filesOf(form), { idempotencyKey })
-      : client.call<T>(form.name, bodyOf(form), { idempotencyKey }),
+      ? client.upload<T>(form.name, bodyOf(form), filesOf(form), options)
+      : client.call<T>(form.name, bodyOf(form), options),
   ).catch((error: unknown): Envelope<T> => ({ ok: false, error: unreachable(error) }));
   if (!envelope.ok) {
     applyCallError(form, envelope.error);

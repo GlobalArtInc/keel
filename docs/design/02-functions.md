@@ -396,6 +396,8 @@ A function declares `mode: read | write`, and the mode decides which stages exis
 4. **Idempotency.** Write mode only: a repeated `Idempotency-Key` is either replayed or
    rejected with `409`. A replay ends the call here; nothing below runs again. A function that
    requires the key refuses a call without one here, after its parameters were validated.
+   The browser repeats a call by itself only when it carries a key, so it sends one for a
+   `write` function alone, and none when it cannot read the description of the function.
 5. **Before hooks.** Outside the transaction, with a timeout; they may read, enrich the
    parameters, veto, or wait on the network. This is the stage open to plugins.
 6. **Transaction.** Write mode only: the kernel opens the transaction that `call.tx()` exposes; a

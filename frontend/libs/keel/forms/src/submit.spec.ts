@@ -161,6 +161,15 @@ describe('submit', () => {
     form.destroy();
   });
 
+  it('a submit of a function that only reads posts no Idempotency-Key', async () => {
+    const client = new KeelMockClient({ answers: { 'auth.token.create': ENVELOPE_200 } });
+    const reading: Descriptor = { ...TOKEN_CREATE, mode: 'read' };
+    const form = buildForm(reading, { client, values: { name: 'ci' } });
+    await form.submit();
+    expect(client.callsOf('auth.token.create').map((call) => call.options)).toEqual([{}]);
+    form.destroy();
+  });
+
   it('a create with kind master posts a body with no master_ips and no tsig_key', async () => {
     const client = new KeelMockClient({
       answers: { ...RECOMPUTED, 'dns.zone.edit': ENVELOPE_200 },

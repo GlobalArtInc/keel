@@ -68,10 +68,10 @@ function ok(data: unknown): Envelope {
   return { ok: true, data, meta: { requestId: 'req-ok' } };
 }
 
-function client(): KeelMockClient {
+function client(edit: Descriptor = MULTI): KeelMockClient {
   return new KeelMockClient({
     boot: BOOT,
-    descriptors: [LIST, MULTI],
+    descriptors: [LIST, edit],
     catalogue: { lang: 'en', messages: MESSAGES },
     answers: {
       'dns.zone.list': ok({ data: ZONES, total: ZONES.length }),
@@ -201,6 +201,25 @@ describe('the multi-row form', () => {
         .toasts()
         .map((toast) => toast.text),
     ).toEqual(['2 rows updated']);
+  });
+
+  it('the modal of a function that only reads posts no Idempotency-Key', async () => {
+    const mock = client({ ...MULTI, mode: 'read' }).answer('dns.zone.edit', ok({ updated: 2 }));
+    const fixture = await render(mock);
+    const modal = await openModal(fixture);
+    toggle(modal, 'ttl');
+    await settle(fixture);
+    const ttlInput = must(
+      modal.querySelector<HTMLInputElement>('[data-multi="ttl"] phx-number-field input'),
+      'ttl input',
+    );
+    ttlInput.value = '600';
+    ttlInput.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    must(modal.querySelector<HTMLButtonElement>('button.save'), 'save').click();
+    await settle(fixture);
+    await settle(fixture);
+    expect(mock.callsOf('dns.zone.edit').map((call) => call.options)).toEqual([{}]);
   });
 
   it('a 422 on mask lands on its row and a GroupResult reloads the table', async () => {

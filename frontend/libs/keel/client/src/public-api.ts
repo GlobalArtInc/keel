@@ -13,6 +13,7 @@ export {
   UNAUTHENTICATED_KEY,
   callHeaders,
   isEnvelope,
+  keyedOptions,
   requestIdOf,
   sessionExpired,
 } from './client';
