@@ -4,6 +4,7 @@ pub mod call {
     use keel_sdk::sea_orm;
     use keel_sdk::sea_orm::entity::prelude::*;
     use keel_sdk::serde::Serialize;
+    use keel_sdk::serde_json::json;
 
     #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, JsonSchema)]
     #[sea_orm(table_name = "audit_call")]
@@ -36,6 +37,8 @@ pub mod call {
         pub error_code: Option<String>,
         pub error_key: Option<String>,
         pub elapsed_ms: i64,
+        #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+        pub nodes: Vec<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

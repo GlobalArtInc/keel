@@ -344,6 +344,7 @@ impl Measured {
             error_code: Set(error_code),
             error_key: Set(error_key),
             elapsed_ms: Set(i64::try_from(event.elapsed.as_millis()).unwrap_or(i64::MAX)),
+            nodes: Set(event.nodes.iter().map(Id::to_string).collect()),
         };
         Self {
             row,
@@ -444,6 +445,7 @@ mod tests {
             params: json!({ "id": "n1", "password": "***" }),
             subject: Some("n1".into()),
             result: Some(json!({ "id": "n1" })),
+            nodes: Vec::new(),
             outcome,
             at: "2026-09-13T20:00:00Z".parse().expect("an instant"),
             elapsed: Duration::from_millis(1234),

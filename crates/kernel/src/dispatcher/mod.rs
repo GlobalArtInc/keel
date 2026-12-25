@@ -188,11 +188,14 @@ fn audited(def: &FunctionDef) -> bool {
     def.mode() == Mode::Write || matches!(def.kind(), Kind::Download | Kind::Upload | Kind::Stream)
 }
 
+type Nodes = Arc<Mutex<Vec<Id>>>;
+
 struct Origin {
     client: Option<Client>,
     tz: Tz,
     task: Option<TaskHandle>,
     handled: Arc<AtomicBool>,
+    nodes: Nodes,
     pipe: bool,
 }
 
@@ -200,6 +203,7 @@ struct Recorded {
     params: Value,
     client: Option<Client>,
     handled: Arc<AtomicBool>,
+    nodes: Nodes,
 }
 
 impl Recorded {
@@ -217,6 +221,7 @@ impl Recorded {
             mut params,
             client,
             handled,
+            nodes,
         } = self;
         let refused = outcome.is_err() && !handled.load(Ordering::SeqCst);
         target.prepared.drop_undeclared(def.key(), &mut params);
@@ -243,6 +248,7 @@ impl Recorded {
             params,
             subject,
             result,
+            nodes: listed(&nodes),
             outcome: match outcome {
                 Ok(_) => AuditOutcome::Committed,
                 Err(error) => AuditOutcome::Failed {
@@ -253,6 +259,10 @@ impl Recorded {
             elapsed,
         }
     }
+}
+
+fn listed(nodes: &Nodes) -> Vec<Id> {
+    nodes.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 fn subject(def: &FunctionDef, params: &Value) -> Option<String> {
@@ -282,15 +292,17 @@ struct CallShared {
     outbox: AtomicU64,
     function: String,
     handled: Arc<AtomicBool>,
+    nodes: Nodes,
 }
 
 type Shared = Arc<CallShared>;
 
 impl CallShared {
-    fn of(function: &str, handled: Arc<AtomicBool>) -> Self {
+    fn of(function: &str, handled: Arc<AtomicBool>, nodes: Nodes) -> Self {
         Self {
             function: function.to_owned(),
             handled,
+            nodes,
             ..Self::default()
         }
     }
@@ -439,11 +451,13 @@ impl Dispatcher {
             );
         };
         let handled = Arc::new(AtomicBool::new(false));
+        let nodes = Nodes::default();
         let recorded =
             (audited(target.function.def()) && self.inner.audit.is_some()).then(|| Recorded {
                 params: params.clone(),
                 client: options.client.clone(),
                 handled: handled.clone(),
+                nodes: nodes.clone(),
             });
         let outcome = self
             .inner
@@ -458,6 +472,7 @@ impl Dispatcher {
                     tz: options.tz.unwrap_or(Tz::UTC),
                     task: options.task,
                     handled,
+                    nodes,
                     pipe: options.pipe,
                 },
             )
@@ -577,7 +592,11 @@ impl Inner {
         origin: Origin,
     ) -> Result<Executed, KeelError> {
         let def = target.function.def();
-        let after = Arc::new(CallShared::of(def.name(), origin.handled.clone()));
+        let after = Arc::new(CallShared::of(
+            def.name(),
+            origin.handled.clone(),
+            origin.nodes.clone(),
+        ));
         if def.is_pipe() {
             return self
                 .open_pipe(target, principal, request_id, params, origin, &after)
@@ -589,6 +608,7 @@ impl Inner {
             .client(origin.client.clone())
             .tz(origin.tz)
             .task(origin.task.clone())
+            .nodes(after.nodes.clone())
             .read(self.db.clone());
         let group = group::detect(def, target.function.descriptor(), &params)?;
         match &group {
@@ -704,6 +724,7 @@ impl Inner {
                         .client(origin.client)
                         .tz(origin.tz)
                         .task(origin.task)
+                        .nodes(after.nodes.clone())
                         .extra(extra)
                         .write(transaction);
                     let work = match group {
@@ -1157,6 +1178,7 @@ impl Inner {
             .client(outer.client().cloned())
             .tz(outer.tz())
             .task(outer.task().cloned())
+            .nodes(outer.nodes())
             .invoker(Arc::new(LocalInvoker {
                 inner: self.clone(),
                 after: after.clone(),

@@ -389,6 +389,7 @@ pub struct AuditEvent {
     pub params: Value,
     pub subject: Option<String>,
     pub result: Option<Value>,
+    pub nodes: Vec<Id>,
     pub outcome: AuditOutcome,
     pub at: DateTime<Utc>,
     pub elapsed: Duration,

@@ -7,6 +7,7 @@
       "errorKey": "Error",
       "function": "Function",
       "ip": "Address",
+      "nodes": "Nodes",
       "principalId": "User id",
       "principalLogin": "User",
       "requestId": "Request",

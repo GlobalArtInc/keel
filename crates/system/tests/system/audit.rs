@@ -436,6 +436,7 @@ fn event(at: DateTime<Utc>, principal: &Principal, n: u32) -> AuditEvent {
         params: json!({ "kind": "user", "n": n }),
         subject: None,
         result: None,
+        nodes: Vec::new(),
         outcome: if n.is_multiple_of(2) {
             AuditOutcome::Committed
         } else {
@@ -851,6 +852,236 @@ async fn audit_list_filters_by_function_principal_status_request_and_time_within
         .assert_reseller_sees_only_subtree("audit.list", &CallFixture)
         .await;
     http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+const VISIT: &str = "fleet.node.visit";
+
+static FLEET: ModuleDef = ModuleDef {
+    id: "fleet",
+    version: env!("CARGO_PKG_VERSION"),
+    sdk: VERSION,
+    requires: &[],
+    migrations: None,
+    init: fleet_init,
+};
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde")]
+#[schemars(crate = "keel_sdk::schemars")]
+struct Visit {
+    nodes: Vec<Id>,
+    #[serde(default)]
+    then: Vec<Id>,
+    #[serde(default)]
+    fail: bool,
+}
+
+fn fleet_init(r: &mut Registrar) -> Result<()> {
+    r.function(
+        function::<Visit, Value>(VISIT)
+            .kind(Kind::Action)
+            .level(Level::User)
+            .unowned()
+            .handler(|call: Call<Visit>| async move {
+                let Visit { nodes, then, fail } = call.params();
+                for node in nodes {
+                    call.on_node(*node);
+                }
+                if !then.is_empty() {
+                    call.invoke(VISIT, json!({ "nodes": then })).await?;
+                }
+                if *fail {
+                    return Err(KeelError::conflict("fleet.error.refused"));
+                }
+                Ok(json!({}))
+            }),
+    );
+    Ok(())
+}
+
+async fn visit(harness: &Harness, request_id: &str, params: Value) {
+    harness
+        .call_with(
+            harness.principal(Who::A1),
+            VISIT,
+            params,
+            CallOptions {
+                request_id: Some(request_id.to_owned()),
+                ..CallOptions::default()
+            },
+        )
+        .await;
+    flush(harness).await;
+}
+
+#[tokio::test]
+async fn a_call_names_each_node_it_worked_on_once_in_the_order_it_met_them_even_when_it_fails() {
+    let harness = Harness::new().module(&MODULE).module(&FLEET).boot().await;
+    let [a, b, c] = [Id::generate(), Id::generate(), Id::generate()];
+    visit(
+        &harness,
+        "req-done",
+        json!({ "nodes": [b, a, b], "then": [a, c] }),
+    )
+    .await;
+    visit(
+        &harness,
+        "req-refused",
+        json!({ "nodes": [c], "fail": true }),
+    )
+    .await;
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT request_id || ' ' || status || ' ' || array_to_string(nodes, ',') FROM audit_call WHERE function = 'fleet.node.visit' ORDER BY request_id"
+        )
+        .await,
+        [
+            format!("req-done {STATUS_COMMITTED} {b},{a},{c}"),
+            format!("req-refused {STATUS_FAILED} {c}"),
+        ]
+    );
+    harness.finish().await;
+}
+
+async fn trail_of(harness: &Harness, who: Who, mut filters: Value) -> Vec<(String, Option<Value>)> {
+    filters
+        .as_array_mut()
+        .expect("filters")
+        .push(json!({ "key": "function", "value": VISIT }));
+    let reply = harness
+        .call(
+            who,
+            "audit.list",
+            json!({ "filters": filters, "sort": { "key": "at", "dir": "asc" } }),
+        )
+        .await;
+    let page = reply
+        .data()
+        .unwrap_or_else(|| panic!("audit.list as {who}: {:?}", reply.error()));
+    let mut rows: Vec<(String, Option<Value>)> = page["data"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| {
+            (
+                row["requestId"].as_str().expect("a request id").to_owned(),
+                row.get("nodes").cloned(),
+            )
+        })
+        .collect();
+    rows.sort_by(|left, right| left.0.cmp(&right.0));
+    rows
+}
+
+async fn refusal(harness: &Harness, who: Who, filters: Value) -> (String, String) {
+    let reply = harness
+        .call(who, "audit.list", json!({ "filters": filters }))
+        .await;
+    assert_eq!(reply.status(), 422, "{who}: {:?}", reply.envelope);
+    let field = &reply.error().expect("a refusal").fields[0];
+    (
+        field.key.clone().expect("a key of the field"),
+        field.path.clone(),
+    )
+}
+
+#[tokio::test]
+async fn the_nodes_of_a_call_are_shown_and_filtered_for_an_administrator_alone() {
+    let harness = Harness::new().module(&MODULE).module(&FLEET).boot().await;
+    let [east, west] = [Id::generate(), Id::generate()];
+    visit(&harness, "req-east", json!({ "nodes": [east] })).await;
+    visit(&harness, "req-west", json!({ "nodes": [west] })).await;
+    let account = harness.principal(Who::A1).account_id;
+    rows(
+        &harness,
+        &format!(
+            "INSERT INTO audit_call (id, at, request_id, function, module, principal_login, account_id, via, params_redacted, status, elapsed_ms) VALUES ('{}', now(), 'req-old', '{VISIT}', 'fleet', 'a1', '{account}', 'http', '{{}}', '{STATUS_COMMITTED}', 0)",
+            Id::generate()
+        ),
+    )
+    .await;
+    let on = |op: &str, value: Value| json!([{ "key": "nodes", "op": op, "value": value }]);
+    let seen = |id: &str, nodes: Value| (id.to_owned(), Some(nodes));
+    let at_east = seen("req-east", json!([east]));
+    let at_west = seen("req-west", json!([west]));
+    let old = seen("req-old", json!([]));
+
+    assert_eq!(
+        trail_of(&harness, Who::Admin, json!([])).await,
+        [at_east.clone(), old.clone(), at_west.clone()]
+    );
+    assert_eq!(
+        trail_of(&harness, Who::Admin, on("eq", json!(east))).await,
+        std::slice::from_ref(&at_east)
+    );
+    assert_eq!(
+        trail_of(&harness, Who::Admin, on("eq", json!([east, west]))).await,
+        [at_east.clone(), at_west.clone()]
+    );
+    assert_eq!(
+        trail_of(&harness, Who::Admin, on("eq", json!([]))).await,
+        []
+    );
+    assert_eq!(
+        trail_of(&harness, Who::Admin, on("ne", json!(east))).await,
+        [old, at_west]
+    );
+    assert_eq!(
+        refusal(&harness, Who::Admin, on("gt", json!(east))).await,
+        (
+            "keel.error.list.list_value_op".to_owned(),
+            "filters[0].op".to_owned()
+        )
+    );
+    assert_eq!(
+        refusal(
+            &harness,
+            Who::Admin,
+            json!([
+                { "key": "nodes", "value": east },
+                { "key": "at", "value": "yesterday" }
+            ])
+        )
+        .await,
+        (
+            "keel.error.list.filter_value".to_owned(),
+            "filters[1].value".to_owned()
+        )
+    );
+
+    let ids = rows(
+        &harness,
+        "SELECT id FROM audit_call WHERE request_id = 'req-east'",
+    )
+    .await;
+    let got = harness
+        .call(Who::Admin, "audit.get", json!({ "id": ids[0] }))
+        .await;
+    assert_eq!(got.data().expect("the row")["nodes"], json!([east]));
+    for who in [Who::A1, Who::Reseller] {
+        let hidden = |id: &str| (id.to_owned(), None);
+        assert_eq!(
+            trail_of(&harness, who, json!([])).await,
+            [hidden("req-east"), hidden("req-old"), hidden("req-west")]
+        );
+        let got = harness
+            .call(who, "audit.get", json!({ "id": ids[0] }))
+            .await;
+        let row = got
+            .data()
+            .unwrap_or_else(|| panic!("audit.get as {who}: {:?}", got.error()));
+        assert_eq!(row["requestId"], json!("req-east"));
+        assert_eq!(row.get("nodes"), None, "{who}");
+        assert_eq!(
+            refusal(&harness, who, on("eq", json!(east))).await,
+            (
+                "keel.error.list.not_filterable".to_owned(),
+                "filters[0].key".to_owned()
+            )
+        );
+    }
     harness.finish().await;
 }
 

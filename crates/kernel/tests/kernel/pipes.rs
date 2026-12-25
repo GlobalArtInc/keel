@@ -234,6 +234,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     };
     r.pipe(pipe(OPEN), |call: Call<Pick>| async move {
         let Pick { id, view } = call.params();
+        call.on_node(*id);
         if view.as_deref() == Some(TORN) {
             return Ok(ByteStream::new(tokio::io::join(Torn, tokio::io::sink())));
         }
@@ -614,6 +615,8 @@ async fn an_open_pipe_is_admitted_again_by_the_owner_of_the_moment_and_its_end_i
     assert_eq!(end.principal.login, "a1");
     assert_eq!(end.subject, Some(card.to_string()));
     assert_eq!(end.subject, audited[0].subject);
+    assert_eq!(audited[0].nodes, [card]);
+    assert_eq!(end.nodes, [card]);
     assert_eq!(
         end.params,
         json!({ "function": OPEN, "reason": "done", "sent": 7, "received": 3 })

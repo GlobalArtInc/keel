@@ -1,10 +1,14 @@
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::EntityTrait;
+use keel_sdk::sea_orm::sea_query::extension::postgres::PgBinOper;
+use keel_sdk::sea_orm::sea_query::{Condition, Expr};
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel_sdk::types::{Filter, FilterOp, FilterValue};
 
 use super::entity::call;
 use super::sink::{STATUS_COMMITTED, STATUS_FAILED};
 
 pub const PERMISSION_READ: &str = "audit.read";
+const NODES: &str = "nodes";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
@@ -45,9 +49,52 @@ pub fn list() -> FunctionDef {
             .column(Column::new("principalId", ColumnType::Text))
             .column(Column::new("elapsedMs", ColumnType::Number).sortable())
             .column(Column::new("requestId", ColumnType::Text))
+            .column(Column::new(NODES, ColumnType::Tags).level(Level::Admin))
             .empty("audit.empty", None))
         .default_sort("at", SortDir::Desc)
-        .source(entity_source::<call::Entity>())
+        .source(Trail)
+}
+
+struct Trail;
+
+#[async_trait]
+impl ListSource for Trail {
+    type Row = call::Model;
+
+    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<call::Model>> {
+        let mut select = call.account_scope().apply(call::Entity::find());
+        let mut query = call.params().clone();
+        for (index, filter) in query.filters.iter_mut().enumerate() {
+            if filter.key == NODES {
+                select = select.filter(on_nodes(filter, index)?);
+                *filter = every_row();
+            }
+        }
+        fetch_page(select, &call.with_params(query), spec).await
+    }
+}
+
+fn on_nodes(filter: &Filter, index: usize) -> Result<Condition> {
+    let ids = match &filter.value {
+        FilterValue::One(id) => vec![id.clone()],
+        FilterValue::Many(ids) => ids.clone(),
+    };
+    let named = Expr::col(call::Column::Nodes.as_column_ref()).binary(PgBinOper::Overlap, ids);
+    match filter.op {
+        FilterOp::Eq => Ok(Condition::all().add(named).add(Expr::cust("nodes <> '{}'"))),
+        FilterOp::Ne => Ok(Condition::all().add(named).not()),
+        _ => Err(KeelError::validation("keel.error.list.list_value_op")
+            .field(format!("filters[{index}].op"))
+            .param("field", NODES)),
+    }
+}
+
+fn every_row() -> Filter {
+    Filter {
+        key: "id".to_owned(),
+        op: FilterOp::Ne,
+        value: FilterValue::One(String::new()),
+    }
 }
 
 pub fn get() -> FunctionDef {

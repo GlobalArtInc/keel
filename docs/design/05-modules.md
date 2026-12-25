@@ -833,6 +833,18 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   plaintext of a token, recovery codes, a login key — never reach the trail; the `before`
   snapshot stays `NULL` at M1, since it costs a read before the handler and nothing reads it
   until the "object history" screen the two snapshots feed.
+- The trail names the nodes a call worked on: a function reports each with `call.on_node(id)`, the
+  event carries them once each in the order they were met, a call made through `invoke` adds to the
+  list of the call that made it, a call that fails keeps what it reported, and the event that closes
+  a pipe repeats the nodes of the event that opened it. A function names its nodes in its handler,
+  before that returns: a node named later, by the part of a stream or of a download that goes on
+  running, does not reach the trail, and neither does one named by a read function called on its
+  own, since only writes, downloads, uploads and streams are recorded. They are kept in
+  `audit_call.nodes`, empty in a row written before the column. A customer and a reseller read the
+  same trail and know no nodes, so the column of `audit.list` and the member of `audit.get` are of
+  level `admin`: the kernel cuts them from the descriptors and the rows and refuses a filter by
+  them. An administrator filters with `eq` for the calls that worked on any of the named nodes and
+  with `ne` for the rest.
 - For `su`, both the principal and the actor are recorded; so are the actor of a socket frame
   with `as`, the request id, the client address and `via`. The trail has no foreign keys,
   because it outlives the principals and accounts it names.

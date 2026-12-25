@@ -6,11 +6,11 @@ use chrono_tz::Tz;
 use keel_sdk::runtime::{CallBuilder, CallHandle};
 use keel_sdk::system::{AuditEvent, AuditOutcome, Client};
 use keel_sdk::{ByteStream, FunctionDef, KeelError};
-use keel_types::{Mode, Principal};
+use keel_types::{Id, Mode, Principal};
 use serde_json::{Value, json};
 
 use super::{
-    Dispatcher, Executed, Inner, Origin, Shared, Target, pipe_route_error, subject, timed,
+    Dispatcher, Executed, Inner, Origin, Shared, Target, listed, pipe_route_error, subject, timed,
 };
 
 pub const PIPE_CLOSE: &str = "keel.pipe.close";
@@ -31,6 +31,7 @@ pub struct Passage {
     tz: Tz,
     params: Value,
     subject: Option<String>,
+    nodes: Vec<Id>,
 }
 
 impl Passage {
@@ -52,6 +53,7 @@ impl Passage {
             tz: Tz::UTC,
             params: Value::Null,
             subject: None,
+            nodes: Vec::new(),
         }
     }
 }
@@ -91,6 +93,7 @@ impl Inner {
     ) -> CallHandle {
         CallBuilder::new(principal, request_id)
             .services(self.registry.services().clone())
+            .nodes(after.nodes.clone())
             .invoker(self.invoker(after))
             .client(client)
             .tz(tz)
@@ -155,6 +158,7 @@ impl Inner {
                         tz: origin.tz,
                         params,
                         subject,
+                        nodes: listed(&after.nodes),
                     },
                 }),
             })
@@ -205,6 +209,7 @@ impl Dispatcher {
             }),
             subject: passage.subject.clone(),
             result: None,
+            nodes: passage.nodes.clone(),
             outcome: AuditOutcome::Committed,
             at: self.inner.clock.now(),
             elapsed: closed.elapsed,

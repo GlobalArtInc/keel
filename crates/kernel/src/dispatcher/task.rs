@@ -173,6 +173,7 @@ impl Inner {
                     tz: pool.tz(),
                     task: Some(task.clone()),
                     handled: handled.clone(),
+                    nodes: pool.nodes(),
                     pipe: false,
                 },
             ))

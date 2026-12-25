@@ -1135,6 +1135,7 @@ fn tell<P>(call: &Call<P>, forgotten: Vec<Forgotten>) -> Result<()> {
             subject: Some(forgotten.id.clone()),
             params: json!({ "forgotten": forgotten }),
             result: None,
+            nodes: Vec::new(),
             outcome: AuditOutcome::Committed,
             at,
             elapsed: Duration::ZERO,

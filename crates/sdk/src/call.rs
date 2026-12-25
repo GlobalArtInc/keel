@@ -46,6 +46,7 @@ pub(crate) struct CallState {
     client: Option<Client>,
     tz: Tz,
     task: Option<TaskHandle>,
+    nodes: Arc<Mutex<Vec<Id>>>,
     events: Mutex<Vec<Emitted>>,
     after_commit: Mutex<Vec<AfterCommitHook>>,
     session: Mutex<Option<SessionChange>>,
@@ -144,6 +145,22 @@ impl<P> Call<P> {
 
     pub fn db(&self) -> &Db {
         &self.state.db
+    }
+
+    pub fn on_node(&self, node: Id) {
+        let mut nodes = self
+            .state
+            .nodes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !nodes.contains(&node) {
+            nodes.push(node);
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn with_params<Q>(&self, params: Q) -> Call<Q> {
+        Call::from_parts(self.state.clone(), params)
     }
 
     pub fn tx(&self) -> Result<&Db> {
@@ -417,6 +434,7 @@ pub struct CallBuilder {
     client: Option<Client>,
     tz: Tz,
     task: Option<TaskHandle>,
+    nodes: Arc<Mutex<Vec<Id>>>,
 }
 
 impl CallBuilder {
@@ -431,7 +449,14 @@ impl CallBuilder {
             client: None,
             tz: Tz::UTC,
             task: None,
+            nodes: Arc::default(),
         }
+    }
+
+    #[doc(hidden)]
+    pub fn nodes(mut self, nodes: Arc<Mutex<Vec<Id>>>) -> Self {
+        self.nodes = nodes;
+        self
     }
 
     pub fn client(mut self, client: Option<Client>) -> Self {
@@ -498,6 +523,7 @@ impl CallBuilder {
             client: self.client,
             tz: self.tz,
             task: self.task,
+            nodes: self.nodes,
             events: Mutex::new(Vec::new()),
             after_commit: Mutex::new(Vec::new()),
             session: Mutex::new(None),
@@ -559,6 +585,11 @@ impl CallHandle {
 
     pub fn task(&self) -> Option<&TaskHandle> {
         self.0.task.as_ref()
+    }
+
+    #[doc(hidden)]
+    pub fn nodes(&self) -> Arc<Mutex<Vec<Id>>> {
+        self.0.nodes.clone()
     }
 
     pub fn take_session_change(&self) -> Option<SessionChange> {

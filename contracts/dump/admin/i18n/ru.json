@@ -803,6 +803,7 @@
         "errorKey": "Ошибка",
         "function": "Функция",
         "ip": "Адрес",
+        "nodes": "Узлы",
         "principalId": "Идентификатор пользователя",
         "principalLogin": "Пользователь",
         "requestId": "Запрос",
