@@ -10,6 +10,7 @@ mod peer;
 mod policy;
 mod process;
 mod protocol;
+pub mod software;
 #[cfg(test)]
 mod stub;
 

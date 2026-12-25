@@ -29,10 +29,12 @@ enum Fault {
 }
 
 #[derive(Clone, Copy)]
-enum Stream {
+pub(crate) enum Stream {
     Out,
     Err,
 }
+
+type Watch<'w> = &'w mut dyn FnMut(Stream, &[u8]);
 
 enum Event {
     Chunk(Stream, Vec<u8>),
@@ -95,6 +97,30 @@ where
     S: AsRef<OsStr>,
 {
     spawn(program, args, env, timeout).map_err(|fault| failure(program, fault, unavailable))
+}
+
+pub(crate) fn watched<I, S>(
+    program: &Path,
+    args: I,
+    env: &[(&str, &str)],
+    timeout: Duration,
+    watch: Watch<'_>,
+) -> Result<Output, Failure>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    execute_watched(
+        command(program, args)
+            .envs(env.iter().copied())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+        None,
+        timeout,
+        watch,
+    )
+    .map_err(|fault| failure(program, fault, unavailable))
 }
 
 fn spawn<I, S>(
@@ -203,6 +229,15 @@ fn execute(
     input: Option<Vec<u8>>,
     timeout: Duration,
 ) -> Result<Output, Fault> {
+    execute_watched(command, input, timeout, &mut |_, _| ())
+}
+
+fn execute_watched(
+    command: &mut Command,
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+    watch: Watch<'_>,
+) -> Result<Output, Fault> {
     let deadline = Instant::now()
         .checked_add(timeout)
         .ok_or_else(|| Fault::Wait(io::Error::other("the timeout does not fit the clock")))?;
@@ -224,7 +259,7 @@ fn execute(
         pending,
         ..Gathered::default()
     };
-    if let Err(fault) = gather(&inbox, deadline, timeout, &mut gathered) {
+    if let Err(fault) = gather(&inbox, deadline, timeout, &mut gathered, watch) {
         let reaped = gathered.exited_at.is_some();
         terminate(group, reaped);
         if !reaped {
@@ -319,13 +354,19 @@ fn gather(
     deadline: Instant,
     limit: Duration,
     gathered: &mut Gathered,
+    watch: Watch<'_>,
 ) -> Result<(), Fault> {
     while gathered.pending > 0 {
         let until = gathered
             .exited_at
             .map_or(deadline, |at| (at + PIPE_GRACE).min(deadline));
         match inbox.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(event) => gathered.absorb(event)?,
+            Ok(event) => {
+                if let Event::Chunk(stream, bytes) = &event {
+                    watch(*stream, bytes);
+                }
+                gathered.absorb(event)?;
+            }
             Err(RecvTimeoutError::Timeout) if gathered.exited_at.is_some() => return Ok(()),
             Err(RecvTimeoutError::Timeout) => return Err(Fault::Timeout(limit)),
             Err(RecvTimeoutError::Disconnected) => {
@@ -575,6 +616,36 @@ mod tests {
             )
         );
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_watched_tool_shows_its_output_while_it_runs_and_still_answers_it_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("tool");
+        let seen = dir.path().join("seen");
+        write_tool(
+            &tool,
+            "#!/bin/sh\necho first\nwhile [ ! -e \"$1\" ]; do sleep 0.02; done\necho second >&2\n",
+        );
+        let mut shown = String::new();
+        let output = watched(
+            &tool,
+            [seen.as_os_str()],
+            &[],
+            LIMIT,
+            &mut |stream, bytes| {
+                let mark = match stream {
+                    Stream::Out => "o",
+                    Stream::Err => "e",
+                };
+                shown.push_str(&format!("{mark}:{}", String::from_utf8_lossy(bytes)));
+                std::fs::write(&seen, b"").unwrap();
+            },
+        )
+        .unwrap();
+        assert_eq!(shown, "o:first\ne:second\n");
+        assert_eq!(stdout(&output), "first\n");
+        assert_eq!(output.stderr, b"second\n");
     }
 
     fn alive(pid: &str) -> bool {

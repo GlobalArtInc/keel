@@ -2,6 +2,7 @@ mod accounts;
 mod component;
 mod files;
 mod info;
+mod software;
 mod system;
 
 use keel_sdk::prelude::*;
@@ -20,6 +21,12 @@ pub use accounts::{
 pub use component::{ServiceUnit, component_services};
 pub use files::{Attributes, Dest, Entry, FileContent, Files, Template};
 pub use info::{Capacity, Cpu, Disk, Load, SystemInfo, Ticks};
+pub use software::{
+    Software, SoftwareAction, SoftwareFailure, SoftwareHolder, SoftwareList, SoftwareLog,
+    SoftwareMissing, SoftwareModule, SoftwarePackage, SoftwarePhase, SoftwarePresence,
+    SoftwareProgram, SoftwareProgress, SoftwareSpace, SoftwareStage, SoftwareStep,
+    SoftwareStepPhase,
+};
 pub use system::{
     Cron, CronJob, Limits, PackageChange, PackageChanges, Packages, Quota, QuotaReport,
     ServiceState, ServiceStatus, Services, Usage, UserQuota, package_fact, upstream_version,
@@ -103,6 +110,10 @@ impl Host<'_> {
 
     pub fn pkg(&self) -> Packages<'_> {
         Packages::new(self)
+    }
+
+    pub fn software(&self) -> Software<'_> {
+        Software::new(self)
     }
 
     pub fn cron(&self) -> Cron<'_> {
