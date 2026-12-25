@@ -7,6 +7,7 @@ use keel_host::api::{HostExecutor, Origin};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
+use crate::remote::execute;
 use crate::support::{
     PATIENCE, Site, composed, create, data, eventually, panel, rows, state_becomes,
 };
@@ -645,13 +646,22 @@ async fn a_row_left_pending_by_a_restart_becomes_an_interrupted_error_and_others
     let harness = panel(&site).await;
     let alice = create(&harness, Who::A1, "alice").await;
     state_becomes(&harness, &alice, "active").await;
+    let mut ids = Vec::new();
     for (table, name, state) in [
         ("hosting_database", "hp_alice_wp", "pending"),
         ("hosting_database", "hp_alice_kept", "active"),
         ("hosting_database_user", "hp_alice_app", "pending"),
         ("hosting_database_user", "hp_alice_old", "suspended"),
     ] {
-        seed(&harness, table, &alice, name, state).await;
+        ids.push(seed(&harness, table, &alice, name, state).await);
+    }
+    let [wp, kept, app, old] = ids.try_into().expect("four rows");
+    for (login, base, state) in [
+        (&app, &kept, "pending"),
+        (&old, &kept, "pending"),
+        (&old, &wp, "active"),
+    ] {
+        execute(&harness, &format!("INSERT INTO hosting_database_grant (database_user_id, database_id, can_read, state, detail) VALUES ('{login}', '{base}', true, '{state}', 'said before')")).await;
     }
     let database = harness.stop().await;
 
@@ -666,6 +676,33 @@ async fn a_row_left_pending_by_a_restart_becomes_an_interrupted_error_and_others
             "hp_alice_wp error hosting.database.error.interrupted unknown",
         ]
     );
+    let granted = "SELECT login.name || ' ' || base.name || ' ' || held.state || ' ' || coalesce(held.error, '-') || ' ' || coalesce(held.detail, '-') FROM hosting_database_grant AS held JOIN hosting_database AS base ON base.id = held.database_id JOIN hosting_database_user AS login ON login.id = held.database_user_id ORDER BY 1";
+    assert_eq!(
+        rows(&harness, granted).await,
+        [
+            "hp_alice_app hp_alice_kept error hosting.database.error.interrupted -",
+            "hp_alice_old hp_alice_kept error hosting.database.error.interrupted -",
+            "hp_alice_old hp_alice_wp active - said before",
+        ]
+    );
+    for (function, params) in [
+        ("hosting.database.user.apply", json!({ "id": old })),
+        (
+            "hosting.database.user.repair",
+            json!({ "id": app, "password": PASSWORD }),
+        ),
+    ] {
+        data(&harness.call(Who::A1, function, params).await);
+    }
+    eventually("both rights are sent again", async || {
+        let held = rows(&harness, granted).await;
+        held[..2]
+            == [
+                "hp_alice_app hp_alice_kept active - -",
+                "hp_alice_old hp_alice_kept active - -",
+            ]
+    })
+    .await;
     harness.finish().await;
 }
 

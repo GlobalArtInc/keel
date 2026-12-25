@@ -1538,8 +1538,12 @@ with the role `<db>_owner`, kept in `owner_role`; change is refused with
 `hosting.database.error.change_owned` on a database that another role owns. A grant row keeps what
 was asked and says `pending`, `active` or `error` with the key of the refusal, so a right the
 server refused is never shown as given. A right taken away keeps its row, with no flag set, until
-the server confirms it: `hosting.database.user.list` names and counts such a database and says
-`hosting.database.error.rights_left` in the error of a database user that has no other.
+the server confirms it, save on a database the server never had (`on_host = false`): nothing was
+sent there, so the row goes at once. `hosting.database.user.list` names and counts the database of
+every row and says `hosting.database.error.rights_left`, with the databases whose rows are in
+`error`, whatever flags they hold, in the error of a database user that has no other: a narrowed
+right the server refused may still be the wider one there. A row a restart left `pending` turns
+`error` with `hosting.database.error.interrupted`, as databases and database users do.
 "Apply again" (`hosting.database.user.apply`) sends every
 row once more, and a right whose database is not working turns `error` with
 `hosting.database.error.database_unusable` instead of staying `pending`. An edit that names
@@ -1557,8 +1561,10 @@ owner and within the accounts of the caller, at most 200 databases and 100 datab
 saying which list was cut; what the form has already chosen is listed beyond the limit as long as it
 belongs there. The form that edits a database user offers the databases of its owner on its server
 and every one it already has a right on, in any state and without a limit. A database that is not
-working keeps its name there and has its missing rights `locked`: an edit may keep or take away the
-rights on it and answers `hosting.database.error.unready` to one that gives more. The list `rights`
+working keeps its name there and has its missing rights `locked`: nothing is sent to it, so an edit
+may only keep the rights on it as they are or take them away altogether, and answers
+`hosting.database.error.unready_rights` to one that widens or narrows them and
+`hosting.database.error.unready` to a first right on it. The list `rights`
 of an edit is the whole of what the login keeps, so a database left out of it loses its right.
 
 `hosting.database.create` takes a server, the hosting user, the name and, at will, a new database

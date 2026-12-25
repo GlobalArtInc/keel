@@ -5,7 +5,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::system::ContextExt;
 
 use crate::host::{Effects, Errand, begin, commit};
-use crate::{database, databases, limit, login, logins};
+use crate::{database, databases, grant, limit, login, logins};
 
 const INTERRUPTED: &str = "hosting.database.error.interrupted";
 
@@ -205,10 +205,19 @@ pub(crate) async fn interrupt(db: &Db, now: DateTime<Utc>) -> Result<()> {
         .exec(db)
         .await?
         .rows_affected;
-    if databases + logins > 0 {
+    let grants = grant::Entity::update_many()
+        .col_expr(grant::Column::State, Expr::value(grant::STATE_ERROR))
+        .col_expr(grant::Column::Error, Expr::value(INTERRUPTED))
+        .col_expr(grant::Column::Detail, Expr::value(Option::<String>::None))
+        .filter(grant::Column::State.eq(grant::STATE_PENDING))
+        .exec(db)
+        .await?
+        .rows_affected;
+    if databases + logins + grants > 0 {
         tracing::warn!(
             databases,
             logins,
+            grants,
             "rows the last run left pending lost the hook that would have finished them"
         );
     }

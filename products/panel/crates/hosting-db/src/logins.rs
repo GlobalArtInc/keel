@@ -40,6 +40,7 @@ pub(crate) const LOGIN_OPTIONS: &str = "hosting.database.user.options";
 const EXISTS: &str = "hosting.database.error.user_exists";
 const FOREIGN: &str = "hosting.database.error.foreign";
 const UNREADY: &str = "hosting.database.error.unready";
+const UNREADY_RIGHTS: &str = "hosting.database.error.unready_rights";
 const MAKING: &str = "hosting.database.error.user_pending";
 const REPAIR_FIRST: &str = "hosting.database.error.repair_first";
 const ADOPTED: &str = "hosting.database.error.user_adopted";
@@ -321,10 +322,9 @@ async fn granted_names(db: &Db, logins: &[login::Model]) -> Result<HashMap<Strin
         let Some(name) = databases.get(&grant.database_id) else {
             continue;
         };
-        let unconfirmed = grant.rights() == Rights::NONE && grant.state != grant::STATE_PENDING;
         let held = names.entry(grant.database_user_id).or_default();
         held.names.push(name.clone());
-        if unconfirmed {
+        if grant.state == grant::STATE_ERROR {
             held.left.push(name.clone());
         }
     }
@@ -1114,28 +1114,27 @@ fn refuse_unready(
     rows: &[grant::Model],
     field: &str,
 ) -> Result<()> {
-    let refused = held
-        .iter()
-        .filter(|base| !database::usable(base))
-        .find(|base| {
-            let given = rows
-                .iter()
-                .find(|row| row.database_id == base.id)
-                .map_or(Rights::NONE, grant::Model::rights);
-            wanted
-                .iter()
-                .any(|asked| asked.database == base.id && exceeds(asked.rights, given))
-        });
-    match refused {
-        Some(base) => Err(KeelError::validation(UNREADY)
-            .field(field)
-            .param("name", base.name.as_str())),
-        None => Ok(()),
+    for base in held.iter().filter(|base| !database::usable(base)) {
+        let given = rows
+            .iter()
+            .find(|row| row.database_id == base.id)
+            .map_or(Rights::NONE, grant::Model::rights);
+        let kept = wanted
+            .iter()
+            .filter(|asked| asked.database == base.id)
+            .all(|asked| asked.rights == given);
+        if !kept {
+            let key = if given == Rights::NONE {
+                UNREADY
+            } else {
+                UNREADY_RIGHTS
+            };
+            return Err(KeelError::validation(key)
+                .field(field)
+                .param("name", base.name.as_str()));
+        }
     }
-}
-
-fn exceeds(asked: Rights, given: Rights) -> bool {
-    (asked.read && !given.read) || (asked.write && !given.write) || (asked.change && !given.change)
+    Ok(())
 }
 
 async fn hold_databases<C: ConnectionTrait>(db: &C, account: &Id, ids: &[String]) -> Result<()> {

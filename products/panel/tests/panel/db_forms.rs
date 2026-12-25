@@ -14,6 +14,7 @@ const USER_CREATE: &str = "hosting.database.user.create";
 const USER_EDIT: &str = "hosting.database.user.edit";
 const USER_GET: &str = "hosting.database.user.get";
 const USER_LIST: &str = "hosting.database.user.list";
+const USER_APPLY: &str = "hosting.database.user.apply";
 const LOGINS: &str = "hosting_database_user";
 const LIMIT: usize = 200;
 
@@ -63,6 +64,14 @@ async fn grant_all(harness: &Harness, login: &str) {
         &format!("INSERT INTO hosting_database_grant (database_user_id, database_id, can_read, can_write, can_change, state) SELECT '{login}', id, true, false, false, 'active' FROM hosting_database"),
     )
     .await;
+}
+
+async fn held(harness: &Harness) -> Vec<String> {
+    rows(
+        harness,
+        "SELECT base.name || ' ' || can_read || ' ' || can_write || ' ' || held.state || ' ' || coalesce(held.error, '-') FROM hosting_database_grant AS held JOIN hosting_database AS base ON base.id = held.database_id ORDER BY base.name",
+    )
+    .await
 }
 
 async fn matrix(harness: &Harness, who: Who, login: &str) -> Vec<Value> {
@@ -154,7 +163,7 @@ async fn a_login_with_more_rights_than_the_limit_keeps_every_one_when_it_is_save
 }
 
 #[tokio::test]
-async fn a_right_on_a_database_that_is_not_ready_has_a_name_and_can_be_kept_but_not_widened() {
+async fn a_right_on_a_database_that_is_not_ready_has_a_name_and_is_kept_whole_or_taken_away() {
     let site = Site::new();
     let harness = panel(&site).await;
     let user = alice(&harness).await;
@@ -166,9 +175,10 @@ async fn a_right_on_a_database_that_is_not_ready_has_a_name_and_can_be_kept_but_
         "UPDATE hosting_database SET state = 'error', error = 'host.error.timeout'",
     )
     .await;
+    let unmade = Id::generate().to_string();
     execute(
         &harness,
-        &format!("INSERT INTO hosting_database (id, account_id, user_id, name, state, on_host, created_at, updated_at) VALUES ('{}', '{}', '{user}', 'hp_alice_unmade', 'error', false, now(), now())", Id::generate(), harness.fixtures().accounts.a1),
+        &format!("INSERT INTO hosting_database (id, account_id, user_id, name, state, on_host, created_at, updated_at) VALUES ('{unmade}', '{}', '{user}', 'hp_alice_unmade', 'error', false, now(), now())", harness.fixtures().accounts.a1),
     )
     .await;
 
@@ -186,15 +196,20 @@ async fn a_right_on_a_database_that_is_not_ready_has_a_name_and_can_be_kept_but_
         harness.call(Who::A1, USER_EDIT, body).await
     };
     data(&save(json!({ "rights": [{ "database": broken, "read": true }] })).await);
-    let widened = save(json!({ "rights": [{ "database": broken, "write": true }] })).await;
-    assert_eq!(
-        refused(&widened),
+    let refusal = |key: &str| {
         (
             ErrorCode::Validation,
-            "hosting.database.error.unready".to_owned(),
-            Some("rights".to_owned())
+            format!("hosting.database.error.{key}"),
+            Some("rights".to_owned()),
         )
-    );
+    };
+    let widened = save(json!({ "rights": [{ "database": broken, "write": true }] })).await;
+    assert_eq!(refused(&widened), refusal("unready_rights"));
+    let added = save(json!({
+        "rights": [{ "database": broken, "read": true }, { "database": unmade, "read": true }],
+    }))
+    .await;
+    assert_eq!(refused(&added), refusal("unready"));
     let moved = save(json!({
         "rights": [{ "database": broken, "read": true }],
         "hosts": ["localhost", "10.0.0.6"],
@@ -208,19 +223,67 @@ async fn a_right_on_a_database_that_is_not_ready_has_a_name_and_can_be_kept_but_
             Some("hosts".to_owned())
         )
     );
-    assert_eq!(
-        rows(
-            &harness,
-            &format!("SELECT can_read || ' ' || can_write FROM hosting_database_grant WHERE database_user_id = '{app}'")
-        )
-        .await,
-        ["true false"]
-    );
+
+    execute(
+        &harness,
+        "UPDATE hosting_database_grant SET can_write = true",
+    )
+    .await;
+    let narrowed = save(json!({ "rights": [{ "database": broken, "read": true }] })).await;
+    assert_eq!(refused(&narrowed), refusal("unready_rights"));
+    data(&save(json!({ "rights": [{ "database": broken, "write": true }] })).await);
+    assert_eq!(held(&harness).await, ["hp_alice_000 true true active -"]);
+    data(&save(json!({ "rights": [] })).await);
+    eventually("the right taken away waits for its database", async || {
+        held(&harness).await
+            == ["hp_alice_000 false false error hosting.database.error.database_unusable"]
+    })
+    .await;
     harness.finish().await;
 }
 
 #[tokio::test]
-async fn a_right_the_server_did_not_confirm_as_taken_away_stays_in_the_list_and_says_so() {
+async fn a_right_taken_away_from_a_database_the_server_never_had_leaves_no_row() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let user = alice(&harness).await;
+    let app = login(&harness, "hp_alice_app").await;
+    let ids = many_databases(&harness, &user, 3).await;
+    grant_all(&harness, &app).await;
+    execute(
+        &harness,
+        "UPDATE hosting_database SET state = 'error', on_host = CASE name WHEN 'hp_alice_002' THEN NULL ELSE false END",
+    )
+    .await;
+    let kept = json!([{ "database": ids[1], "read": true }]);
+    data(
+        &harness
+            .call(Who::A1, USER_EDIT, json!({ "id": app, "rights": kept }))
+            .await,
+    );
+    let unknown = "hp_alice_002 false false error hosting.database.error.database_unusable";
+    eventually("only the unknown database keeps its row", async || {
+        held(&harness).await == ["hp_alice_001 true false active -", unknown]
+    })
+    .await;
+    data(
+        &harness
+            .call(Who::A1, USER_APPLY, json!({ "id": app }))
+            .await,
+    );
+    eventually("a right that is still asked for stays", async || {
+        held(&harness).await
+            == [
+                "hp_alice_001 true false error hosting.database.error.database_unusable",
+                unknown,
+            ]
+    })
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn every_right_the_server_did_not_confirm_is_told_in_the_list() {
     let site = Site::new();
     let harness = panel(&site).await;
     let user = alice(&harness).await;
@@ -247,6 +310,20 @@ async fn a_right_the_server_did_not_confirm_as_taken_away_stays_in_the_list_and_
             2,
             "active",
             "hosting.database.error.rights_left: hp_alice_001"
+        ])
+    );
+    execute(
+        &harness,
+        "UPDATE hosting_database_grant SET state = CASE WHEN can_read THEN 'error' ELSE 'pending' END",
+    )
+    .await;
+    assert_eq!(
+        listed().await,
+        json!([
+            both,
+            2,
+            "active",
+            "hosting.database.error.rights_left: hp_alice_000"
         ])
     );
     execute(

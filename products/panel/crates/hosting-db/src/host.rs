@@ -572,6 +572,20 @@ impl Effects {
                 .param("login", user.id.as_str()));
         }
         if !database::usable(&base) {
+            let never_sent = base.on_host == Some(false)
+                && grant::Entity::find_by_id((user.id.clone(), base.id.clone()))
+                    .lock_exclusive()
+                    .one(&tx)
+                    .await?
+                    .is_some_and(|row| row.rights() == Rights::NONE);
+            if never_sent {
+                grant::Entity::delete_many()
+                    .filter(grant::Column::DatabaseUserId.eq(user.id.as_str()))
+                    .filter(grant::Column::DatabaseId.eq(base.id.as_str()))
+                    .exec(&tx)
+                    .await?;
+                return commit(tx).await;
+            }
             grant::Entity::update_many()
                 .col_expr(grant::Column::State, Expr::value(grant::STATE_ERROR))
                 .col_expr(grant::Column::Error, Expr::value(UNUSABLE))
