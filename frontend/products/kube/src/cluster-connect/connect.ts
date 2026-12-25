@@ -1,0 +1,271 @@
+import { KeelCallError, type CallOptions, type KeelClient } from '@globalart/keel/client';
+import { rootOf, unreachable } from '@globalart/keel/forms';
+import type { CallError, Envelope, FieldError } from '@globalart/keel/meta';
+import { firstValueFrom } from 'rxjs';
+
+export const CLUSTER_CREATE = 'kube.cluster.create';
+export const CLUSTER_CHECK = 'kube.cluster.check';
+export const CLUSTER_MANIFEST = 'kube.cluster.manifest';
+export const MANIFEST_DEBOUNCE_MS = 400;
+export const MANIFEST_FILE = 'keel-access.yaml';
+export const DOCUMENT_MAX = 256 << 10;
+export const NAME_MAX = 64;
+export const RIGHT_REASON = 'kube.cluster.error.right';
+export const CHOICE_ERROR = 'kube.cluster.error.choice';
+export const FILE_TOO_LARGE_ERROR = 'kube.cluster.error.file.too_large';
+export const FILE_UNREADABLE_ERROR = 'kube.cluster.error.file.unreadable';
+export const MANAGER_PREFIX = 'kube.workload.manager.';
+
+const SCREEN = 'kube.cluster.connect';
+
+export const KEYS = {
+  title: `${SCREEN}.title`,
+  cluster: `${SCREEN}.cluster`,
+  name: `${SCREEN}.name`,
+  address: `${SCREEN}.address`,
+  addressHint: `${SCREEN}.addressHint`,
+  way: `${SCREEN}.way`,
+  wayAccount: `${SCREEN}.wayAccount`,
+  wayFile: `${SCREEN}.wayFile`,
+  wayHint: `${SCREEN}.wayHint`,
+  may: `${SCREEN}.may`,
+  rights: `${SCREEN}.rights`,
+  rightsView: `${SCREEN}.rightsView`,
+  rightsWork: `${SCREEN}.rightsWork`,
+  rightsFull: `${SCREEN}.rightsFull`,
+  namespaces: `${SCREEN}.namespaces`,
+  namespacesHint: `${SCREEN}.namespacesHint`,
+  secrets: `${SCREEN}.secrets`,
+  secretsShow: `${SCREEN}.secretsShow`,
+  secretsHint: `${SCREEN}.secretsHint`,
+  secretsWarning: `${SCREEN}.secretsWarning`,
+  apply: `${SCREEN}.apply`,
+  file: `${SCREEN}.file`,
+  fileHint: `${SCREEN}.fileHint`,
+  copy: `${SCREEN}.copy`,
+  copied: `${SCREEN}.copied`,
+  copyFailed: `${SCREEN}.copyFailed`,
+  copyCommand: `${SCREEN}.copyCommand`,
+  download: `${SCREEN}.download`,
+  command: `${SCREEN}.command`,
+  token: `${SCREEN}.token`,
+  showToken: `${SCREEN}.showToken`,
+  showTokenHint: `${SCREEN}.showTokenHint`,
+  answer: `${SCREEN}.answer`,
+  answerHint: `${SCREEN}.answerHint`,
+  kubeconfig: `${SCREEN}.kubeconfig`,
+  kubeconfigHint: `${SCREEN}.kubeconfigHint`,
+  chooseFile: `${SCREEN}.chooseFile`,
+  context: `${SCREEN}.context`,
+  check: `${SCREEN}.check`,
+  checkAgain: `${SCREEN}.checkAgain`,
+  checking: `${SCREEN}.checking`,
+  what: `${SCREEN}.what`,
+  result: `${SCREEN}.result`,
+  answers: `${SCREEN}.row.answers`,
+  certificate: `${SCREEN}.row.certificate`,
+  change: `${SCREEN}.row.change`,
+  changeAll: `${SCREEN}.row.changeAll`,
+  seeSecrets: `${SCREEN}.row.secrets`,
+  metrics: `${SCREEN}.row.metrics`,
+  yes: `${SCREEN}.result.yes`,
+  yesVersion: `${SCREEN}.result.yesVersion`,
+  applyAgain: `${SCREEN}.result.applyAgain`,
+  asChosen: `${SCREEN}.result.asChosen`,
+  no: `${SCREEN}.result.no`,
+  noBecause: `${SCREEN}.result.noBecause`,
+  unknown: `${SCREEN}.result.unknown`,
+  unknownBecause: `${SCREEN}.result.unknownBecause`,
+  found: `${SCREEN}.found`,
+  nodes: `${SCREEN}.nodes`,
+  workloads: `${SCREEN}.workloads`,
+  managed: `${SCREEN}.managed`,
+  managedBy: `${SCREEN}.managedBy`,
+  managedNone: `${SCREEN}.managedNone`,
+  connect: `${SCREEN}.connect`,
+  cancel: `${SCREEN}.cancel`,
+  later: `${SCREEN}.later`,
+} as const;
+
+export type Way = 'account' | 'kubeconfig';
+
+export type Rights = 'view' | 'work' | 'full';
+
+export interface Grant {
+  access: Rights;
+  namespaces: string[];
+  secrets: boolean;
+}
+
+export interface Manifest {
+  manifest: string;
+  applyCommand: string;
+  tokenCommand: string;
+}
+
+export interface ContextRow {
+  name: string;
+  current: boolean;
+  server: string | null;
+  reasons: string[];
+}
+
+export type Subject = 'answers' | 'certificate' | 'change' | 'secrets' | 'metrics';
+
+export type Verdict = 'yes' | 'no' | 'as_chosen' | 'unknown';
+
+export interface CheckRow {
+  check: Subject;
+  namespace: string | null;
+  result: Verdict;
+  reason: string | null;
+  version: string | null;
+}
+
+export interface Managed {
+  manager: string;
+  workloads: number;
+}
+
+export interface Found {
+  nodes: number | null;
+  workloads: number | null;
+  managers: Managed[] | null;
+}
+
+export interface Checked {
+  contexts: ContextRow[];
+  checks: CheckRow[];
+  found: Found | null;
+}
+
+export type CheckState =
+  | { phase: 'idle' }
+  | { phase: 'running' }
+  | { phase: 'done'; checks: CheckRow[]; found: Found | null };
+
+export type Tone = 'success' | 'warning' | 'danger' | 'muted';
+
+export interface CheckLine {
+  id: string;
+  label: string;
+  labelParams: Record<string, unknown>;
+  result: CheckRow | null;
+}
+
+export const PLACES = ['name', 'server', 'namespaces', 'answer', 'kubeconfig', 'context'] as const;
+
+export type Place = (typeof PLACES)[number];
+
+export interface Refusal {
+  placed: Partial<Record<Place, FieldError>>;
+  general: FieldError[];
+}
+
+export const NO_REFUSAL: Refusal = { placed: {}, general: [] };
+
+export function refusalOf(error: CallError, shown: readonly Place[]): Refusal {
+  const fields: FieldError[] = error.fields?.length ? error.fields : [{ path: '' }];
+  const refusal: Refusal = { placed: {}, general: [] };
+  for (const field of fields) {
+    const finding: FieldError =
+      field.code || field.key
+        ? field
+        : { ...field, code: error.code, key: error.key, params: field.params ?? error.params };
+    const place = shown.find((name) => name === rootOf(finding.path));
+    if (place === undefined) {
+      refusal.general.push(finding);
+    } else {
+      refusal.placed[place] ??= finding;
+    }
+  }
+  return refusal;
+}
+
+function line(row: Pick<CheckRow, 'check' | 'namespace'>, result: CheckRow | null): CheckLine {
+  const id = `${row.check}:${row.namespace ?? ''}`;
+  const labels: Record<Subject, string> = {
+    answers: KEYS.answers,
+    certificate: KEYS.certificate,
+    change: row.namespace === null ? KEYS.changeAll : KEYS.change,
+    secrets: KEYS.seeSecrets,
+    metrics: KEYS.metrics,
+  };
+  return { id, label: labels[row.check], labelParams: { namespace: row.namespace }, result };
+}
+
+export function checkLines(grant: Grant, state: CheckState): CheckLine[] {
+  if (state.phase === 'done') {
+    return state.checks.map((row) => line(row, row));
+  }
+  const names = [...new Set(grant.namespaces.map((name) => name.trim()))].sort();
+  const places: (string | null)[] = names.length === 0 ? [null] : names;
+  return [
+    { check: 'answers' as const, namespace: null },
+    { check: 'certificate' as const, namespace: null },
+    ...places.map((namespace) => ({ check: 'change' as const, namespace })),
+    { check: 'secrets' as const, namespace: null },
+    { check: 'metrics' as const, namespace: null },
+  ].map((row) => line(row, null));
+}
+
+export function toneOf(row: CheckRow): Tone {
+  switch (row.result) {
+    case 'yes':
+    case 'as_chosen':
+      return 'success';
+    case 'no':
+      return row.check === 'answers' || row.check === 'certificate' ? 'danger' : 'warning';
+    case 'unknown':
+      return 'muted';
+  }
+}
+
+export function resultText(
+  row: CheckRow,
+  t: (key: string, params?: Record<string, unknown>) => string,
+): string {
+  switch (row.result) {
+    case 'yes':
+      return row.version === null ? t(KEYS.yes) : t(KEYS.yesVersion, { version: row.version });
+    case 'as_chosen':
+      return t(KEYS.asChosen);
+    case 'no':
+      if (row.reason === RIGHT_REASON) {
+        return t(KEYS.applyAgain);
+      }
+      return row.reason === null ? t(KEYS.no) : t(KEYS.noBecause, { reason: t(row.reason) });
+    case 'unknown':
+      return row.reason === null
+        ? t(KEYS.unknown)
+        : t(KEYS.unknownBecause, { reason: t(row.reason) });
+  }
+}
+
+export function callErrorOf(error: unknown): CallError {
+  return error instanceof KeelCallError ? error.error : unreachable(error);
+}
+
+export async function ask<T>(
+  client: KeelClient,
+  func: string,
+  params: object,
+  options?: CallOptions,
+): Promise<T> {
+  const envelope = await firstValueFrom(client.call<T>(func, params, options)).catch(
+    (error: unknown): Envelope<T> => ({ ok: false, error: unreachable(error) }),
+  );
+  if (!envelope.ok) {
+    throw new KeelCallError(envelope.error);
+  }
+  return envelope.data;
+}
+
+export function readText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(file);
+  });
+}

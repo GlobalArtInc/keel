@@ -2,7 +2,7 @@
   "name": "@globalart/keel-kube",
   "version": "0.8.0-rc.2",
   "private": true,
-  "description": "The KeelKube product package: the kube product id, its brand and its menu group icon for the shell, with no custom views",
+  "description": "The KeelKube product package: the kube product id, its brand, its menu group icon and the screen that connects a cluster for the shell",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/GlobalArtInc/keel.git",
