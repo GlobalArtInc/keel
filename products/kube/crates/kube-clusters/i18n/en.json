@@ -15,6 +15,16 @@
         "title": "Kubernetes"
       },
       "empty": "No clusters yet",
+      "error": {
+        "answer": "The answer of the cluster is not understood",
+        "certificate": "The certificate of the cluster does not match",
+        "credential": "The stored key of the cluster cannot be used",
+        "detached": "The poll of the clusters has not started",
+        "forbidden": "The key has no right to ask the cluster",
+        "timeout": "The cluster did not answer in time",
+        "unauthorized": "The cluster does not accept the key",
+        "unreachable": "The cluster cannot be reached"
+      },
       "list": {
         "title": "Clusters"
       },

@@ -1,10 +1,15 @@
+mod access;
+pub mod api;
 mod cluster;
 mod clusters;
 mod component;
+mod poll;
+mod store;
 mod workload;
 mod workloads;
 
 use keel::prelude::*;
+use keel::sdk::system::SecretCipher;
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_kube");
@@ -13,13 +18,30 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "kube",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &[],
+    requires: &["cron"],
     migrations: Some(&MIGRATIONS),
     init,
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
-    r.function(clusters::list())
+    let poller = Arc::new(poll::Poller::default());
+    let stored = Arc::new(api::Stored::default());
+    let (polling, stopping) = (Arc::clone(&poller), Arc::clone(&poller));
+    let opening = Arc::clone(&stored);
+    r.require::<dyn SecretCipher>()
+        .require::<dyn Components>()
+        .provide::<dyn api::Clusters>(stored)
+        .function(poll::polled())
+        .contribute(poller.job())
+        .attach(move |ctx| async move {
+            opening.attach(&ctx)?;
+            polling.attach(&ctx)
+        })
+        .stop(move || async move {
+            stopping.stop().await;
+            Ok(())
+        })
+        .function(clusters::list())
         .function(clusters::options())
         .function(workloads::list())
         .function(workloads::namespaces())

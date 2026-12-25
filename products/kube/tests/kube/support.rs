@@ -7,7 +7,11 @@ pub(crate) const STAGING: &str = "00000000000000000000000002";
 pub(crate) const CREDENTIAL: &str = "sealed-credential-of-production";
 
 pub(crate) async fn boot() -> Harness {
-    Harness::new().product(&keel_kube::MANIFEST).boot().await
+    Harness::new()
+        .product(&keel_kube::MANIFEST)
+        .module(&keel_system::cron::MODULE)
+        .boot()
+        .await
 }
 
 pub(crate) async fn execute(harness: &Harness, sql: &str) {

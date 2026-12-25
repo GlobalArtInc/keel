@@ -1,0 +1,481 @@
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::chrono::TimeDelta;
+use keel::sdk::system::SecretCipher;
+use keel_system::cron::ERROR_RUNNING;
+use keel_system::cron::api::Scheduler;
+use keel_testkit::{Harness, Who, tokio};
+use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
+use rustls::crypto::ring::default_provider;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+
+use crate::support::{PRODUCTION, boot, data, execute};
+
+const CLUSTERS: &str = "kube.cluster.poll";
+const RELEASES: &str = "kube.release.poll";
+const TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LWtleQ.signature_of-the.key";
+const PATIENCE: Duration = Duration::from_secs(20);
+const PAUSE: Duration = Duration::from_millis(500);
+
+const CLUSTER: &str =
+    "SELECT concat_ws('|', state, coalesce(error, '-'), version, nodes, nodes_ready,
+    cpu_total, cpu_used, memory_total, memory_used, problems) FROM kube_cluster";
+const WORKLOADS: &str = "SELECT concat_ws('|', kind, name, status, ready, wanted, image)
+    FROM kube_workload ORDER BY kind, name";
+const STATE: &str = "SELECT state FROM kube_cluster";
+const SEEN: &str = "SELECT coalesce(seen_at::text, '-') FROM kube_cluster";
+const EVENTS: &str = "SELECT type FROM keel_outbox WHERE type LIKE 'kube.%' ORDER BY type";
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Mood {
+    #[default]
+    Well,
+    Changed,
+    Silent,
+    Unauthorized,
+    Stuck,
+    NoSecrets,
+}
+
+enum Answer {
+    Json(u16, Value),
+    Close,
+    Hold,
+}
+
+struct Fake {
+    address: String,
+    authority: String,
+    mood: Arc<Mutex<Mood>>,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl Fake {
+    fn start() -> Self {
+        let mut params = CertificateParams::new(Vec::new()).expect("parameters");
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let ca = CertifiedIssuer::self_signed(params, KeyPair::generate().expect("a key"))
+            .expect("an authority");
+        let key = KeyPair::generate().expect("a key");
+        let certificate = CertificateParams::new(vec!["127.0.0.1".to_owned()])
+            .expect("parameters")
+            .signed_by(&key, &ca)
+            .expect("a certificate");
+        let config = Arc::new(
+            ServerConfig::builder_with_provider(Arc::new(default_provider()))
+                .with_safe_default_protocol_versions()
+                .expect("the versions")
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![
+                        CertificateDer::from_pem_slice(certificate.pem().as_bytes())
+                            .expect("the certificate"),
+                    ],
+                    PrivateKeyDer::from_pem_slice(key.serialize_pem().as_bytes()).expect("the key"),
+                )
+                .expect("a server"),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = format!("https://{}", listener.local_addr().expect("an address"));
+        let mood = Arc::new(Mutex::new(Mood::Well));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (shared, log) = (Arc::clone(&mood), Arc::clone(&seen));
+        thread::spawn(move || {
+            for socket in listener.incoming().flatten() {
+                let (config, mood, log) = (config.clone(), shared.clone(), log.clone());
+                thread::spawn(move || serve(socket, config, &mood, &log));
+            }
+        });
+        Self {
+            address,
+            authority: ca.pem(),
+            mood,
+            seen,
+        }
+    }
+
+    fn becomes(&self, mood: Mood) {
+        *self.mood.lock().unwrap_or_else(PoisonError::into_inner) = mood;
+    }
+
+    fn asked(&self, path: &str) -> usize {
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.iter().filter(|seen| seen.as_str() == path).count()
+    }
+}
+
+fn serve(
+    socket: TcpStream,
+    config: Arc<ServerConfig>,
+    mood: &Mutex<Mood>,
+    log: &Mutex<Vec<String>>,
+) {
+    socket
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("a timeout");
+    let connection = ServerConnection::new(config).expect("a connection");
+    let mut stream = StreamOwned::new(connection, socket);
+    let mut head = Vec::new();
+    let mut byte = [0; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        match stream.read(&mut byte) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => head.push(byte[0]),
+        }
+    }
+    let head = String::from_utf8_lossy(&head);
+    let target = head.split(' ').nth(1).unwrap_or_default();
+    let path = target.split('?').next().unwrap_or_default().to_owned();
+    log.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(path.clone());
+    let mood = *mood.lock().unwrap_or_else(PoisonError::into_inner);
+    match answer(&path, mood) {
+        Answer::Json(status, body) => {
+            let body = body.to_string();
+            let head = format!(
+                "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            if stream.write_all(format!("{head}{body}").as_bytes()).is_ok() {
+                stream.conn.send_close_notify();
+                let _ = stream.flush();
+            }
+        }
+        Answer::Close => {}
+        Answer::Hold => {
+            let _ = stream.read(&mut byte);
+        }
+    }
+}
+
+fn answer(path: &str, mood: Mood) -> Answer {
+    let list = |items: Value| Answer::Json(200, json!({ "items": items }));
+    let names = |items: Value| {
+        Answer::Json(
+            200,
+            json!({ "kind": "PartialObjectMetadataList", "items": items }),
+        )
+    };
+    let refused =
+        |status: u16| Answer::Json(status, json!({ "message": format!("refused for {TOKEN}") }));
+    match (mood, path) {
+        (Mood::Silent, _) => return Answer::Close,
+        (Mood::Unauthorized, _) => return refused(401),
+        (Mood::Stuck, _) => return Answer::Hold,
+        (Mood::Changed, "/apis/apps/v1/statefulsets") => return refused(403),
+        (Mood::NoSecrets, "/api/v1/secrets") => return refused(403),
+        _ => {}
+    }
+    match path {
+        "/version" => Answer::Json(200, json!({ "gitVersion": "v1.34.2" })),
+        "/api/v1/nodes" => list(json!([node("one", "True"), node("two", "False")])),
+        "/apis/metrics.k8s.io/v1beta1/nodes" => list(json!([
+            { "metadata": { "name": "one" }, "usage": { "cpu": "1", "memory": "4Gi" } },
+        ])),
+        "/apis/apps/v1/deployments" if mood == Mood::Changed => list(json!([checkout()])),
+        "/apis/apps/v1/deployments" => list(json!([checkout(), broken()])),
+        "/apis/apps/v1/statefulsets" => list(json!([{
+            "metadata": { "name": "db", "namespace": "shop", "uid": "s-1", "generation": 1 },
+            "spec": { "replicas": 1, "template": { "spec": { "containers": [{ "image": "db:1" }] } } },
+            "status": { "observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1 },
+        }])),
+        "/apis/apps/v1/daemonsets" | "/apis/batch/v1/jobs" | "/apis/batch/v1/cronjobs" => {
+            list(json!([]))
+        }
+        "/apis/apps/v1/namespaces/shop/deployments/broken" => Answer::Json(200, broken()),
+        "/apis/apps/v1/namespaces/shop/replicasets" => names(json!([{ "metadata": {
+            "name": "broken-2", "namespace": "shop", "uid": "r-2",
+            "annotations": { "deployment.kubernetes.io/revision": "2" },
+            "ownerReferences": [{ "uid": "d-2", "controller": true }],
+        } }])),
+        "/api/v1/namespaces/shop/pods" => list(json!([{
+            "metadata": {
+                "name": "broken-2-a", "namespace": "shop",
+                "ownerReferences": [{ "uid": "r-2", "controller": true }],
+            },
+            "status": { "containerStatuses": [
+                { "name": "app", "state": { "waiting": { "reason": "ImagePullBackOff" } } },
+            ] },
+        }])),
+        "/api/v1/secrets" => names(json!([
+            release("1", "superseded"),
+            release("2", "deployed")
+        ])),
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    }
+}
+
+fn node(name: &str, ready: &str) -> Value {
+    json!({
+        "metadata": { "name": name },
+        "status": {
+            "allocatable": { "cpu": "4", "memory": "8Gi" },
+            "conditions": [{ "type": "Ready", "status": ready }],
+        },
+    })
+}
+
+fn checkout() -> Value {
+    json!({
+        "metadata": { "name": "checkout", "namespace": "shop", "uid": "d-1", "generation": 1 },
+        "spec": { "replicas": 3, "template": { "spec": { "containers": [{ "image": "shop/checkout:3" }] } } },
+        "status": { "observedGeneration": 1, "replicas": 3, "readyReplicas": 3, "updatedReplicas": 3 },
+    })
+}
+
+fn broken() -> Value {
+    json!({
+        "metadata": {
+            "name": "broken", "namespace": "shop", "uid": "d-2", "generation": 1,
+            "annotations": { "deployment.kubernetes.io/revision": "2" },
+        },
+        "spec": {
+            "replicas": 1,
+            "selector": { "matchLabels": { "app": "broken" } },
+            "template": { "spec": { "containers": [{ "image": "shop/broken:2" }] } },
+        },
+        "status": {
+            "observedGeneration": 1, "replicas": 1, "updatedReplicas": 1,
+            "conditions": [{ "type": "Progressing", "status": "True", "reason": "ReplicaSetUpdated" }],
+        },
+    })
+}
+
+fn release(revision: &str, status: &str) -> Value {
+    json!({ "metadata": {
+        "name": format!("sh.helm.release.v1.traefik.v{revision}"),
+        "namespace": "ingress",
+        "labels": { "owner": "helm", "name": "traefik", "version": revision, "status": status },
+    } })
+}
+
+async fn connected(state: &str) -> (Harness, Fake) {
+    let harness = boot().await;
+    let fake = Fake::start();
+    let cipher = harness
+        .registry()
+        .services()
+        .get::<dyn SecretCipher>()
+        .expect("the kernel provides the cipher");
+    let sealed = cipher.seal(TOKEN.as_bytes()).expect("the token is sealed");
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_cluster (id, name, server, authority, credential_sealed, access, state,
+                                       created_at, updated_at)
+             VALUES ('{PRODUCTION}', 'production', '{}', '{}', '{sealed}', 'view', '{state}', now(), now())",
+            fake.address, fake.authority
+        ),
+    )
+    .await;
+    (harness, fake)
+}
+
+async fn run(harness: &Harness, job: &str) {
+    let scheduler = harness
+        .registry()
+        .services()
+        .get::<Scheduler>()
+        .expect("the cron module provides the scheduler");
+    eventually("the leader takes the lock", async || scheduler.is_leader()).await;
+    let started = loop {
+        match scheduler.run_now(job).await {
+            Ok(started) => break started,
+            Err(error) if error.key() == ERROR_RUNNING => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(error) => panic!("{job} did not start: {error:?}"),
+        }
+    };
+    tokio::time::timeout(PATIENCE, scheduler.wait(started.run))
+        .await
+        .expect("the job ends in time")
+        .expect("the outcome is read");
+}
+
+async fn eventually<F>(what: &str, mut done: F)
+where
+    F: AsyncFnMut() -> bool,
+{
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    while !done().await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{what} did not happen within {PATIENCE:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn rows(harness: &Harness, sql: &str) -> Vec<String> {
+    harness.database().rows(sql).await
+}
+
+async fn filled(harness: &Harness) {
+    run(harness, CLUSTERS).await;
+    eventually("the first poll is announced", async || {
+        rows(harness, EVENTS).await.len() == 2
+    })
+    .await;
+    tokio::time::sleep(PAUSE).await;
+}
+
+#[tokio::test]
+async fn a_poll_fills_the_cluster_its_workloads_and_releases_and_announces_only_changes() {
+    let (harness, _fake) = connected("new").await;
+
+    filled(&harness).await;
+    assert_eq!(
+        rows(&harness, CLUSTER).await,
+        ["connected|-|1.34.2|2|1|8|1|17179869184|4294967296|2"]
+    );
+    assert_eq!(
+        rows(&harness, WORKLOADS).await,
+        [
+            "Deployment|broken|failed|0|1|shop/broken:2",
+            "Deployment|checkout|ready|3|3|shop/checkout:3",
+            "StatefulSet|db|ready|1|1|db:1",
+        ]
+    );
+    assert_eq!(
+        rows(&harness, EVENTS).await,
+        ["kube.cluster.polled", "kube.workload.polled"]
+    );
+
+    run(&harness, RELEASES).await;
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT concat_ws('|', namespace, name, revision, status) FROM kube_release"
+        )
+        .await,
+        ["ingress|traefik|2|deployed"]
+    );
+
+    let before = rows(&harness, SEEN).await;
+    harness.clock().advance(TimeDelta::seconds(1));
+    eventually("the second poll is stored", async || {
+        run(&harness, CLUSTERS).await;
+        rows(&harness, SEEN).await != before
+    })
+    .await;
+    tokio::time::sleep(PAUSE).await;
+    assert_eq!(
+        rows(&harness, EVENTS).await,
+        [
+            "kube.cluster.polled",
+            "kube.release.polled",
+            "kube.workload.polled",
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_gone_workload_is_removed_and_a_refused_kind_keeps_its_rows_as_unknown() {
+    let (harness, fake) = connected("new").await;
+    filled(&harness).await;
+
+    fake.becomes(Mood::Changed);
+    run(&harness, CLUSTERS).await;
+    eventually("the gone workload leaves", async || {
+        rows(&harness, WORKLOADS).await.len() == 2
+    })
+    .await;
+    assert_eq!(
+        rows(&harness, WORKLOADS).await,
+        [
+            "Deployment|checkout|ready|3|3|shop/checkout:3",
+            "StatefulSet|db|unknown|1|1|db:1",
+        ]
+    );
+    assert_eq!(rows(&harness, STATE).await, ["connected"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn one_silent_poll_changes_no_state_and_the_second_keeps_the_rows_as_unknown() {
+    let (harness, fake) = connected("new").await;
+    filled(&harness).await;
+    let seen = rows(&harness, SEEN).await;
+    let workloads = rows(&harness, WORKLOADS).await;
+
+    fake.becomes(Mood::Silent);
+    run(&harness, CLUSTERS).await;
+    eventually("the failure is noted", async || {
+        rows(&harness, "SELECT coalesce(error, '-') FROM kube_cluster").await != ["-"]
+    })
+    .await;
+    tokio::time::sleep(PAUSE).await;
+    assert_eq!(rows(&harness, STATE).await, ["connected"]);
+    assert_eq!(rows(&harness, WORKLOADS).await, workloads);
+
+    eventually("the cluster is silent", async || {
+        run(&harness, CLUSTERS).await;
+        rows(&harness, STATE).await == ["silent"]
+    })
+    .await;
+    assert_eq!(
+        rows(&harness, WORKLOADS).await,
+        [
+            "Deployment|broken|unknown|0|1|shop/broken:2",
+            "Deployment|checkout|unknown|3|3|shop/checkout:3",
+            "StatefulSet|db|unknown|1|1|db:1",
+        ]
+    );
+    assert_eq!(rows(&harness, SEEN).await, seen);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cluster_that_rejects_the_key_is_refused_and_the_key_is_not_in_its_error() {
+    let (harness, fake) = connected("connected").await;
+    fake.becomes(Mood::Unauthorized);
+
+    eventually("the cluster is refused", async || {
+        run(&harness, CLUSTERS).await;
+        rows(&harness, STATE).await == ["refused"]
+    })
+    .await;
+    let error = rows(&harness, "SELECT error FROM kube_cluster").await;
+    assert_eq!(error, ["kube.cluster.error.unauthorized: refused for ***"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cluster_whose_poll_is_still_going_is_not_asked_again() {
+    let (harness, fake) = connected("connected").await;
+    fake.becomes(Mood::Stuck);
+
+    run(&harness, CLUSTERS).await;
+    eventually("the cluster is asked", async || fake.asked("/version") == 1).await;
+    run(&harness, CLUSTERS).await;
+    tokio::time::sleep(PAUSE).await;
+    assert_eq!(fake.asked("/version"), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why() {
+    let (harness, fake) = connected("connected").await;
+    fake.becomes(Mood::NoSecrets);
+
+    run(&harness, RELEASES).await;
+    let reply = harness
+        .call(Who::Admin, "kube.release.list", json!({}))
+        .await;
+    assert_eq!(data(&reply)["data"], json!([]));
+    assert_eq!(
+        data(&reply)["notes"],
+        json!(["Keel may not see Secrets on production, so it does not read the releases there"])
+    );
+    harness.finish().await;
+}
