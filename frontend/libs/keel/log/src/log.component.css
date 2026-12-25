@@ -1,0 +1,214 @@
+:host {
+  --keel-log-bg: var(--phx-ground-deep);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  font: var(--phx-text-14);
+  color: var(--phx-ink);
+}
+.bar,
+.filters,
+.found,
+.foot,
+.range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.range {
+  align-items: flex-end;
+}
+.range__error {
+  color: color-mix(in srgb, var(--phx-danger) 80%, var(--phx-ink));
+}
+.seg {
+  display: flex;
+  gap: 1px;
+}
+.seg > button:not(:first-child) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.seg > button:not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.space {
+  flex: 1;
+}
+.search {
+  width: 280px;
+  --phx-searchbar-width: 100%;
+}
+.period {
+  width: 200px;
+}
+.view {
+  overflow: auto;
+  padding: 10px 0;
+  background: var(--keel-log-bg);
+  border-radius: var(--phx-radius-compact);
+  font: 400 0.875rem / 22px var(--phx-font-mono);
+  overflow-anchor: none;
+}
+.view:focus-visible {
+  outline: var(--phx-focus-ring);
+}
+.content {
+  box-sizing: border-box;
+}
+.row {
+  display: flex;
+  gap: 0 10px;
+  padding: 0 14px;
+}
+.row_warn {
+  background: color-mix(in srgb, var(--phx-warning) 13%, var(--keel-log-bg));
+}
+.row_error {
+  background: color-mix(in srgb, var(--phx-danger) 16%, var(--keel-log-bg));
+}
+.row_warn .time,
+.row_error .time,
+.row_warn .cut,
+.row_error .cut {
+  color: color-mix(in srgb, var(--phx-ink-muted) 60%, var(--phx-ink));
+}
+.row_current {
+  box-shadow: inset 3px 0 0 var(--phx-accent);
+}
+.time {
+  flex: none;
+  width: 12ch;
+  color: var(--phx-ink-muted);
+  white-space: nowrap;
+}
+.view_dates .time {
+  width: 16ch;
+}
+.source {
+  flex: none;
+  width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--keel-log-source);
+}
+.source[data-color='0'] {
+  --keel-log-source: var(--phx-accent-text);
+}
+.source[data-color='1'] {
+  --keel-log-source: color-mix(in srgb, var(--phx-success) 65%, var(--phx-ink));
+}
+.source[data-color='2'] {
+  --keel-log-source: color-mix(in srgb, var(--phx-warning) 65%, var(--phx-ink));
+}
+.source[data-color='3'] {
+  --keel-log-source: color-mix(in srgb, var(--phx-danger) 70%, var(--phx-ink));
+}
+.source[data-color='4'] {
+  --keel-log-source: color-mix(in srgb, var(--phx-accent-text) 45%, var(--phx-danger));
+}
+.source[data-color='5'] {
+  --keel-log-source: color-mix(in srgb, var(--phx-success) 40%, var(--phx-accent-text));
+}
+.level {
+  flex: none;
+  width: 6ch;
+  color: var(--phx-accent-text);
+}
+.row_warn .level {
+  color: color-mix(in srgb, var(--phx-warning) 65%, var(--phx-ink));
+}
+.row_error .level {
+  color: color-mix(in srgb, var(--phx-danger) 75%, var(--phx-ink));
+}
+.text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre;
+}
+.view_wrap .text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+mark {
+  background: color-mix(in srgb, var(--phx-warning) 38%, var(--keel-log-bg));
+  color: var(--phx-ink);
+  border-radius: var(--phx-radius-tiny);
+}
+.row_current mark {
+  outline: 1px solid var(--phx-ink);
+}
+.cut {
+  color: var(--phx-ink-muted);
+}
+.now {
+  padding: 6px 14px 0;
+  color: var(--phx-ink-muted);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border-radius: var(--phx-radius-small);
+  background: var(--phx-tonal);
+}
+.state::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--phx-ink-muted);
+}
+.state[data-phase='live']::before {
+  background: var(--phx-success);
+}
+.state[data-phase='broken']::before {
+  background: var(--phx-danger);
+}
+.note {
+  color: var(--phx-ink-muted);
+}
+.note:empty {
+  display: none;
+}
+@media (max-width: 640px) {
+  .wide {
+    display: none;
+  }
+  .search,
+  .period {
+    width: calc(50% - 4px);
+  }
+  .row {
+    flex-wrap: wrap;
+    padding: 3px 12px;
+    line-height: 20px;
+  }
+  .time,
+  .view_dates .time,
+  .source,
+  .level {
+    width: auto;
+  }
+  .source {
+    max-width: 20ch;
+  }
+  .text {
+    flex: none;
+    width: 100%;
+  }
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  user-select: none;
+}

@@ -1,0 +1,196 @@
+<keel-terminal-styles />
+
+<div class="bar">
+  <div class="seg">
+    <button
+      #closer
+      phxButton
+      type="button"
+      rounded
+      icon="x"
+      data-action="close"
+      [attr.aria-label]="text().close"
+      [disabled]="state() === 'closed'"
+      (click)="close()"
+    >
+      <span class="wide">{{ text().close }}</span>
+      <span class="narrow">{{ text().closeShort }}</span>
+    </button>
+    <button
+      phxButton
+      type="button"
+      rounded
+      icon="clipboard"
+      data-action="paste"
+      [attr.aria-label]="text().paste"
+      [disabled]="!open()"
+      (click)="pasteClipboard()"
+    >
+      <span class="wide">{{ text().paste }}</span>
+    </button>
+    <button
+      phxButton
+      type="button"
+      rounded
+      icon="copy"
+      data-action="copy"
+      [attr.aria-label]="text().copy"
+      [disabled]="!selected()"
+      (click)="copy()"
+    >
+      <span class="wide">{{ text().copy }}</span>
+    </button>
+  </div>
+  <button
+    phxIconButton="tonal"
+    type="button"
+    icon="search"
+    data-action="search"
+    [label]="text().search"
+    [title]="text().search"
+    [pressed]="searching()"
+    (click)="toggleSearch()"
+  ></button>
+  <button
+    phxIconButton="tonal"
+    type="button"
+    data-action="maximize"
+    [icon]="maximized() ? 'shrink' : 'fullscreen'"
+    [label]="text().maximize"
+    [title]="text().maximize"
+    [pressed]="maximized()"
+    (click)="toggleMaximized()"
+  ></button>
+</div>
+
+@if (searching()) {
+  <div class="find">
+    <phx-searchbar
+      class="query"
+      [collapsible]="false"
+      [debounce]="0"
+      [value]="query()"
+      [label]="text().search"
+      [placeholder]="text().search"
+      (valueChange)="search($event)"
+      (keydown.enter)="find(1)"
+      (keydown.shift.enter)="find(-1)"
+      (keydown.escape)="closeSearch()"
+    />
+    <button
+      phxIconButton="tonal"
+      type="button"
+      icon="chevron-up"
+      data-action="previous"
+      [label]="text().previous"
+      [title]="text().previous"
+      (click)="find(-1)"
+    ></button>
+    <button
+      phxIconButton="tonal"
+      type="button"
+      icon="chevron-down"
+      data-action="next"
+      [label]="text().next"
+      [title]="text().next"
+      (click)="find(1)"
+    ></button>
+    <button
+      phxIconButton
+      type="button"
+      icon="x"
+      data-action="search-close"
+      [label]="text().searchClose"
+      [title]="text().searchClose"
+      (click)="closeSearch()"
+    ></button>
+    <span class="note" role="status">{{ missed() ? text().notFound : '' }}</span>
+  </div>
+}
+
+<div class="stage">
+  <div #screen class="screen" role="group" [attr.aria-label]="text().label">
+    <div #mount class="mount"></div>
+  </div>
+  @if (state() === 'closed') {
+    <div class="over" data-ended>
+      <p>{{ text().ended }}</p>
+      <button
+        #again
+        phxButton="primary"
+        type="button"
+        icon="refresh-cw"
+        data-action="retry"
+        (keydown)="absorb($event)"
+        (keyup)="absorb($event)"
+        (click)="retry()"
+      >
+        {{ text().retry }}
+      </button>
+    </div>
+  }
+</div>
+
+<div class="keys" role="group" [attr.aria-label]="text().keys">
+  <button
+    type="button"
+    [disabled]="!open()"
+    (pointerdown)="holdFocus($event)"
+    (click)="press('escape')"
+  >
+    Esc
+  </button>
+  <button
+    type="button"
+    [disabled]="!open()"
+    (pointerdown)="holdFocus($event)"
+    (click)="press('tab')"
+  >
+    Tab
+  </button>
+  <button
+    type="button"
+    data-key="control"
+    [disabled]="!open()"
+    [attr.aria-pressed]="control()"
+    (pointerdown)="holdFocus($event)"
+    (click)="toggleControl()"
+  >
+    Ctrl
+  </button>
+  <button
+    type="button"
+    [disabled]="!open()"
+    [attr.aria-label]="text().up"
+    (pointerdown)="holdFocus($event)"
+    (click)="press('up')"
+  >
+    ↑
+  </button>
+  <button
+    type="button"
+    [disabled]="!open()"
+    [attr.aria-label]="text().down"
+    (pointerdown)="holdFocus($event)"
+    (click)="press('down')"
+  >
+    ↓
+  </button>
+</div>
+
+<div #foot class="foot" role="group" tabindex="-1" [attr.aria-label]="text().status">
+  <span class="chip" role="status" [attr.data-phase]="state()">{{ stateText() }}</span>
+  <span class="note"><ng-content /></span>
+  <span class="note">{{ text().leave }}</span>
+</div>
+
+<div class="problem" role="alert">
+  @if (problem()) {
+    <span>{{ problemText() }}</span>
+    @if (problem()?.kind === 'load') {
+      <button phxButton type="button" data-action="reload" (click)="start()">
+        {{ text().retry }}
+      </button>
+    }
+  }
+</div>

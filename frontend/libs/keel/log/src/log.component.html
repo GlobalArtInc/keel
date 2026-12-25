@@ -1,0 +1,218 @@
+<div class="bar">
+  <div class="seg">
+    <button
+      phxButton="primary"
+      type="button"
+      rounded
+      [icon]="paused() ? 'play' : 'pause'"
+      data-action="pause"
+      (click)="togglePause()"
+    >
+      {{ text().pause }}
+    </button>
+    <button
+      phxButton
+      type="button"
+      rounded
+      icon="download"
+      data-action="download"
+      [attr.aria-label]="text().download"
+      (click)="download()"
+    >
+      <span class="wide">{{ text().download }}</span>
+    </button>
+    <button
+      phxButton
+      type="button"
+      rounded
+      icon="copy"
+      data-action="copy"
+      [attr.aria-label]="text().copy"
+      (click)="copy()"
+    >
+      <span class="wide">{{ text().copy }}</span>
+    </button>
+  </div>
+  @if (!following()) {
+    <button phxButton type="button" icon="chevrons-down" data-action="end" (click)="toEnd()">
+      {{ text().end }}
+    </button>
+  }
+  <span class="space"></span>
+  <button
+    phxIconButton="tonal"
+    type="button"
+    icon="corner-up-left"
+    data-action="wrap"
+    [label]="text().wrap"
+    [title]="text().wrap"
+    [pressed]="wrap()"
+    [active]="wrap()"
+    (click)="toggleWrap()"
+  ></button>
+  <button
+    phxIconButton="tonal"
+    type="button"
+    icon="clock"
+    data-action="time"
+    [label]="text().time"
+    [title]="text().time"
+    [pressed]="showTime()"
+    [active]="showTime()"
+    (click)="toggleTime()"
+  ></button>
+</div>
+
+<div class="filters">
+  <phx-searchbar
+    class="search"
+    [collapsible]="false"
+    [debounce]="0"
+    [value]="query()"
+    [label]="text().search"
+    [placeholder]="text().search"
+    (valueChange)="setQuery($event)"
+    (keydown.enter)="onSearchKey($event)"
+    (keydown.shift.enter)="onSearchKey($event)"
+  />
+  <phx-select
+    class="period"
+    [options]="periods()"
+    [value]="periodKind()"
+    [placeholder]="text().periodLabel"
+    (change)="choosePeriod($event)"
+  />
+  @if (hasLevels() || filter() !== 'all') {
+    <phx-switcher
+      class="levels"
+      [options]="filters()"
+      [value]="filter()"
+      [label]="text().levelLabel"
+      (valueChange)="filter.set($event ?? 'all')"
+    />
+  }
+  @if (query()) {
+    <div class="found">
+      <button
+        phxIconButton="tonal"
+        type="button"
+        icon="chevron-up"
+        data-action="previous"
+        [label]="text().previous"
+        [title]="text().previous"
+        (click)="step(-1)"
+      ></button>
+      <button
+        phxIconButton="tonal"
+        type="button"
+        icon="chevron-down"
+        data-action="next"
+        [label]="text().next"
+        [title]="text().next"
+        (click)="step(1)"
+      ></button>
+      <phx-checkbox
+        [label]="text().only"
+        [checked]="onlyMatching()"
+        (checkedChange)="onlyMatching.set($event)"
+      />
+    </div>
+  }
+</div>
+
+@if (periodKind() === 'custom') {
+  <form class="range" (submit)="showRange($event)">
+    <phx-datetime-field
+      data-field="from"
+      [label]="text().from"
+      [zone]="zone()"
+      [value]="from()"
+      (change)="from.set($event)"
+    />
+    <phx-datetime-field
+      data-field="to"
+      [label]="text().to"
+      [zone]="zone()"
+      [value]="to()"
+      [clearable]="true"
+      (change)="to.set($event)"
+    />
+    <button phxButton type="submit">{{ text().show }}</button>
+    @if (rangeError()) {
+      <span class="range__error" role="alert">{{ rangeErrorText() }}</span>
+    }
+  </form>
+}
+
+<div
+  #viewport
+  class="view"
+  role="region"
+  tabindex="0"
+  [class.view_wrap]="wrap()"
+  [class.view_dates]="hasDates()"
+  [style.height.px]="height()"
+  [attr.aria-label]="text().label"
+  (scroll)="onScroll()"
+>
+  <div
+    class="content"
+    [style.padding-top.px]="window().before"
+    [style.padding-bottom.px]="window().after"
+    [style.min-width]="columns()"
+  >
+    @for (row of rows(); track row.entry.seq) {
+      <div
+        class="row"
+        [class.row_warn]="row.entry.level === 'warn'"
+        [class.row_error]="row.entry.level === 'error'"
+        [class.row_current]="current() === row.entry.seq"
+        [attr.data-seq]="row.entry.seq"
+      >
+        @if (showTime() && hasTimes()) {
+          <span class="time">{{ row.time }}</span>
+        }
+        @if (hasSources()) {
+          <span class="source" [attr.data-color]="row.color">{{ row.entry.source }}</span>
+        }
+        @if (hasLevels()) {
+          <span class="level">{{ row.entry.level?.toUpperCase() }}</span>
+        }
+        <span class="text">
+          @for (part of row.parts; track $index) {
+            @if (part.match) {
+              <mark>{{ part.text }}</mark>
+            } @else {
+              <span>{{ part.text }}</span>
+            }
+          }
+          @if (row.entry.cut) {
+            <span class="cut">… {{ text().cut }}</span>
+          }
+        </span>
+      </div>
+    }
+  </div>
+  @if (isEmpty()) {
+    <div class="now" data-empty>{{ emptyText() }}</div>
+  }
+  @if (phase() === 'live' && !paused()) {
+    <div class="now" data-live>{{ text().newLines }}</div>
+  }
+</div>
+
+<div class="foot">
+  <span class="chip state" role="status" [attr.data-phase]="phase()">{{ stateText() }}</span>
+  @if (query()) {
+    <span class="chip" aria-hidden="true" data-found>{{ foundText() }}</span>
+  }
+  <span class="sr-only" role="status" data-announce>{{ announced() }}</span>
+  @if (waiting() > 0) {
+    <span class="chip" data-waiting>{{ waitingText() }}</span>
+  }
+  <span class="note" role="status">{{ noticeText() }}</span>
+  @if (dropped() > 0) {
+    <span class="note" data-limit>{{ limitText() }}</span>
+  }
+  <span class="note"><ng-content /></span>
+</div>

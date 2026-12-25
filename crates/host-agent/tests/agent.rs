@@ -1395,15 +1395,15 @@ fn start_and_stop_reach_listed_units_and_status_reads_their_memory_and_start() {
     .unwrap();
     fs::write(
         site.root().join("show"),
-        "ActiveState=active\nLoadState=loaded\nMemoryCurrent=7340032\nActiveEnterTimestamp=@1790000000\n\nActiveState=failed\nLoadState=loaded\nMemoryCurrent=[not set]\nActiveEnterTimestamp=@1789000000\n",
+        "ActiveState=active\nLoadState=loaded\nMemoryCurrent=7340032\nActiveEnterTimestamp=@1790000000\nUnitFileState=enabled\n\nActiveState=failed\nLoadState=loaded\nMemoryCurrent=[not set]\nActiveEnterTimestamp=@1789000000\nUnitFileState=static\n",
     )
     .unwrap();
     let answer = site.call("host.service.status", "dns", json!({}));
     assert_eq!(
         answer["data"],
         json!({ "services": [
-            { "name": "named", "state": "active", "installed": true, "memory": 7340032, "since": 1790000000 },
-            { "name": "php8.4-fpm", "state": "failed", "installed": true, "memory": null, "since": null }
+            { "name": "named", "state": "active", "installed": true, "memory": 7340032, "since": 1790000000, "enabled": true },
+            { "name": "php8.4-fpm", "state": "failed", "installed": true, "memory": null, "since": null, "enabled": null }
         ] }),
         "{answer}"
     );
@@ -1420,13 +1420,54 @@ fn start_and_stop_reach_listed_units_and_status_reads_their_memory_and_start() {
             "named-checkconf -z",
             "systemctl start named",
             "systemctl list-unit-files --no-legend --type=service php*-fpm.service",
-            "systemctl show --timestamp=unix --property=LoadState,ActiveState,MemoryCurrent,ActiveEnterTimestamp named php8.4-fpm",
+            "systemctl show --timestamp=unix --property=LoadState,ActiveState,MemoryCurrent,ActiveEnterTimestamp,UnitFileState named php8.4-fpm",
             "systemctl list-unit-files --no-legend --type=service php*-fpm.service",
-            "systemctl show --timestamp=unix --property=LoadState,ActiveState,MemoryCurrent,ActiveEnterTimestamp named php8.4-fpm"
+            "systemctl show --timestamp=unix --property=LoadState,ActiveState,MemoryCurrent,ActiveEnterTimestamp,UnitFileState named php8.4-fpm"
         ]
     );
     let line = site.audit_line(1);
     assert!(line.contains("op=host.service.stop"), "{line}");
+}
+
+#[test]
+fn boot_disables_a_stopped_unit_and_enables_a_started_one_under_the_same_policy() {
+    let mut site = Site::start("service-boot");
+    let boot = json!({ "name": "named", "boot": true });
+    let stopped = site.call("host.service.stop", "dns", boot);
+    assert_eq!(stopped["data"], json!({ "name": "named", "stop": true }));
+    let checked = json!({ "name": "named", "validate": "named.check", "boot": true });
+    let started = site.call("host.service.start", "dns", checked.clone());
+    assert_eq!(started["data"], json!({ "name": "named", "start": true }));
+    for op in ["host.service.stop", "host.service.start"] {
+        let answer = site.call(op, "dns", json!({ "name": "named", "boot": false }));
+        assert_eq!(answer["ok"], true, "{answer}");
+        let foreign = site.call(op, "dns", json!({ "name": "sshd", "boot": true }));
+        refused(&foreign, "host.error.policy");
+    }
+    for op in ["host.service.reload", "host.service.restart"] {
+        refused(&site.call(op, "dns", checked.clone()), "host.error.args");
+    }
+    site.fail_next("systemctl");
+    let failed = site.call(
+        "host.service.stop",
+        "dns",
+        json!({ "name": "named", "boot": true }),
+    );
+    assert_eq!(
+        refused(&failed, "host.error.reload_failed"),
+        SYSTEMCTL_MESSAGE
+    );
+    assert_eq!(
+        site.calls(),
+        [
+            "systemctl disable --now named",
+            "named-checkconf -z",
+            "systemctl enable --now named",
+            "systemctl stop named",
+            "systemctl start named",
+            "systemctl disable --now named",
+        ]
+    );
 }
 
 #[test]

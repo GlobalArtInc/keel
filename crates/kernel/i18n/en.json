@@ -121,8 +121,11 @@
       "empty": "No module of this installation declares a component",
       "error": {
         "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
+        "not_started": "{services} did not start. The log of the task says why",
+        "not_stopped": "{services} did not stop. The log of the task says why",
         "stored": "The state of the components cannot be written: {reason}",
-        "unknown": "No component {id} in this installation"
+        "unknown": "No component {id} in this installation",
+        "unreadable": "The state of the components cannot be read: {reason}"
       },
       "facts": {
         "missing": "{name} is not installed",
@@ -132,22 +135,49 @@
         "title": "Components"
       },
       "note": {
-        "missing": "{package} is not installed on this server, so {sections} cannot work. Turn {name} off to take it out of the menu."
+        "missing": "{package} is not installed on this server, so {sections} cannot work. Turn {name} off to take it out of the menu.",
+        "running": "{name} is hidden, but {services} is still running. Turn it off to stop it, or leave it as it is.",
+        "running_many": "{name} is hidden, but {services} are still running. Turn it off to stop them, or leave it as it is."
       },
       "preview": {
         "again": "Turn it on again here at any time.",
         "again_many": "Turn them on again here at any time.",
         "and": "{first} and {last}",
+        "changes": "What this changes",
         "goes": "{sections}, they need {needs}",
+        "leaves": "The {sections} section leaves the menu for everyone",
+        "leaves_many": "{sections} leave the menu for everyone",
         "safe": "Nothing is stopped or deleted.",
+        "silent": "Problems about it are no longer reported",
+        "silent_many": "Problems about them are no longer reported",
+        "stops": "{services} stops now and stays stopped after a restart of the server.",
+        "stops_many": "{services} stop now and stay stopped after a restart of the server.",
         "text": "Hidden from everyone in the menu, on the home page and in forms. Problems about them are no longer reported.",
         "title": "Turn off {name}",
-        "title_many": "Turn off {count} components"
+        "title_many": "Turn off {count} components",
+        "undeleted": "Nothing is deleted."
+      },
+      "settle": {
+        "title": "Stop or start the services of components"
       },
       "state": {
+        "hidden": "Hidden",
+        "hiddenWith": "Hidden with {name}",
         "off": "Off",
+        "offBoot": "Off, {services} starts again with the server",
+        "offBoot_many": "Off, {services} start again with the server",
+        "offRunning": "Off, {services} is still running",
+        "offRunning_many": "Off, {services} are still running",
+        "offUnknown": "Off, the state of {services} is unknown",
         "offWith": "Off with {name}",
-        "on": "On"
+        "on": "On",
+        "onNoBoot": "On, {services} does not start with the server",
+        "onNoBoot_many": "On, {services} do not start with the server",
+        "onStopped": "On, {services} is stopped",
+        "onStopped_many": "On, {services} are stopped",
+        "onUnknown": "On, the state of {services} is unknown",
+        "starting": "Starting {services}",
+        "stopping": "Stopping {services}"
       }
     },
     "confirm": {
@@ -159,6 +189,25 @@
     "createdAt": "Created",
     "detail": {
       "empty": "Select a row to see what it holds"
+    },
+    "diff": {
+      "added": "Added line",
+      "beyond": "Changed lines past the first {limit}: {count}, so only the changes are shown",
+      "endings": "Only the line endings changed",
+      "first": "Showing the first {shown} lines of {total}",
+      "hidden": "Changed lines not shown: {count}",
+      "label": "File with its changes",
+      "mode": {
+        "changes": "Only changes",
+        "label": "What to show",
+        "whole": "Whole file"
+      },
+      "removed": "Removed line",
+      "same": "No changes",
+      "skipped": "Unchanged lines hidden: {count}",
+      "tooDifferent": "The two versions differ too much to compare, so the new one is shown whole",
+      "tooLarge": "The file is larger than 256 KiB, so it is shown whole, without the differences",
+      "window": "Showing lines {from}–{to} of {total}"
     },
     "doctor": {
       "action": {
@@ -336,6 +385,55 @@
       "linkCopied": "Link copied",
       "linkFailed": "The link could not be copied"
     },
+    "log": {
+      "copied": "Copied",
+      "copy": "Copy",
+      "copyFailed": "Could not copy",
+      "cut": "the line is cut at {limit} characters",
+      "download": "Download",
+      "end": "To the end",
+      "found": "Found: {count} lines",
+      "found_one": "Found: 1 line",
+      "label": "Log",
+      "level": {
+        "all": "All levels",
+        "error": "Errors",
+        "label": "Level",
+        "warn": "Warnings"
+      },
+      "limit": "Only the last {limit} lines are kept here. Older lines dropped: {count}",
+      "newLines": "New lines appear here",
+      "next": "Next match",
+      "none": "No lines",
+      "only": "Only matching lines",
+      "pause": "Pause",
+      "period": {
+        "custom": "Custom period",
+        "day": "Last 24 hours",
+        "from": "From",
+        "hour": "Last hour",
+        "label": "Period",
+        "order": "The end must be later than the start",
+        "quarter": "Last 15 minutes",
+        "show": "Show",
+        "start": "Choose the start of the period",
+        "tail": "Last lines",
+        "to": "To"
+      },
+      "previous": "Previous match",
+      "resume": "Resume",
+      "search": "Search the log",
+      "state": {
+        "broken": "Connection lost",
+        "ended": "Ended",
+        "live": "Live",
+        "paused": "Paused"
+      },
+      "time": "Show time",
+      "unmatched": "No line matches",
+      "waiting": "New lines: {count}",
+      "wrap": "Wrap lines"
+    },
     "login": "Login",
     "logs": {
       "stream": {
@@ -485,7 +583,7 @@
     "screen": {
       "component_off": "{name} is turned off",
       "component_off_open": "Open Components",
-      "component_off_text": "Its sections are hidden. What is already on this server keeps working.",
+      "component_off_text": "Its sections are hidden. The data and settings on this server are kept.",
       "forbidden": "No access",
       "nothingSelected": "Nothing is selected. This screen works on rows selected in a list: select them there and open it from that list.",
       "unsupported": "Screens of kind {kind} are not rendered yet"
@@ -738,6 +836,45 @@
       "failed": "The stream could not be opened or was interrupted.",
       "live": "Live",
       "reconnect": "Reconnect"
+    },
+    "terminal": {
+      "close": "Close the session",
+      "closeShort": "Close",
+      "confirm": {
+        "list": "Text to paste",
+        "text": "Lines in the text: {count}. A line with ↵ runs as a command. Characters that cannot be seen are shown by their codes.",
+        "title": "Paste text that runs at once?"
+      },
+      "copy": "Copy",
+      "down": "Arrow down",
+      "ended": "The session has ended",
+      "input": "Terminal input",
+      "keys": "Extra keys",
+      "label": "Terminal",
+      "leave": "Ctrl+Shift+Enter moves the keyboard out of the terminal",
+      "maximize": "Fill the window",
+      "next": "Next match",
+      "notFound": "Nothing found",
+      "paste": "Paste",
+      "previous": "Previous match",
+      "problem": {
+        "copy": "Could not copy",
+        "large": "Not pasted. Lines in the text: {lines}, size: {size} KiB. One paste takes up to {maxLines} lines and {maxSize} KiB",
+        "load": "The terminal could not be loaded",
+        "lost": "Output came faster than it could be shown, part of it is missing",
+        "paste": "The browser did not give the clipboard. Press Ctrl+Shift+V or Cmd+V in the terminal"
+      },
+      "restore": "Back to the normal size",
+      "search": "Search the terminal",
+      "searchClose": "Close the search",
+      "state": {
+        "closed": "Session ended",
+        "connecting": "Connecting",
+        "open": "Connected",
+        "waiting": "Waiting for the connection"
+      },
+      "status": "Terminal status",
+      "up": "Arrow up"
     },
     "title": "Title",
     "type": "Type",

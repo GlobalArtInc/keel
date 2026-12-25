@@ -388,3 +388,7 @@ jobs:
       - name: Build Storybook
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm build-storybook
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        with: { name: storybook, path: frontend/storybook-static, retention-days: 3 }

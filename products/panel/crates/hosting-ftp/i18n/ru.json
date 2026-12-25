@@ -19,8 +19,11 @@
         "accounts": "учётных записей: {count}",
         "accounts_kept": "учётные записи FTP ({count}) продолжают работать",
         "accounts_kept_one": "1 учётная запись FTP продолжает работать",
+        "accounts_lost": "Не смогут войти учётные записи FTP: {count}",
+        "accounts_lost_one": "Не сможет войти 1 учётная запись FTP",
         "accounts_one": "1 учётная запись",
         "accounts_zero": "нет учётных записей",
+        "keeps": "Учётные записи, пароли и файлы остаются.",
         "title": "FTP-сервер"
       },
       "create": {

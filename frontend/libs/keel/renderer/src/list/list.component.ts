@@ -156,7 +156,17 @@ import { markFixedRows } from './fixed';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
 import { invalidations } from './invalidate';
 import { hasAlternatives, linkOf } from './links';
-import { CELL_ICON_GAP, CELL_ICON_SIZE, iconKindOf, isBlankCell, isDressed } from './dressed';
+import {
+  CARD_NEST_INDENT,
+  CELL_ICON_GAP,
+  CELL_ICON_SIZE,
+  CELL_NEST_INDENT,
+  iconKindOf,
+  isBlankCell,
+  isDressed,
+  isNested,
+  nests,
+} from './dressed';
 import { RemoteLabels, answersOf, remoteColumnsOf, valuesOf, type LabelAnswers } from './labels';
 import { type ColumnPref, KeelColumnOrders, reordered } from './order';
 import { scopeOf, searchOf } from './scope';
@@ -168,6 +178,8 @@ export interface ReadonlyToggle {
 }
 
 type RowKey = string | number;
+
+type Depth = 'parent' | 'nested';
 
 function sameNeeds(left: Record<string, number>, right: Record<string, number>): boolean {
   const keys = Object.keys(left);
@@ -484,7 +496,13 @@ export interface BesideTag {
           }
           @for (column of dressedColumns(); track column.key) {
             <ng-template [phxTableCell]="column.key" let-value let-row="row">
-              <span class="dressed" [class.dressed_beside]="column.key === besideKey()">
+              @let depth = depthOf(column, row);
+              <span
+                class="dressed"
+                [class.dressed_beside]="column.key === besideKey()"
+                [class.dressed_parent]="depth === 'parent'"
+                [class.dressed_nested]="depth === 'nested'"
+              >
                 @if (iconOfCell(column, row); as kind) {
                   <keel-method-icon [kind]="kind" [size]="iconSize" />
                 }
@@ -730,6 +748,22 @@ export interface BesideTag {
     }
     .dressed_beside {
       flex: 1;
+    }
+    .dressed_nested {
+      padding-inline-start: ${CELL_NEST_INDENT}px;
+    }
+    :host ::ng-deep .card__primary .dressed_nested {
+      padding-inline-start: ${CARD_NEST_INDENT}px;
+    }
+    .dressed_parent > .plain,
+    .dressed_parent > .wrapped,
+    .dressed_parent > .link {
+      font-weight: 600;
+    }
+    .dressed_nested > .plain,
+    .dressed_nested > .wrapped,
+    .dressed_nested > .link {
+      font-weight: 400;
     }
     .beside {
       flex: none;
@@ -1195,6 +1229,10 @@ export class KeelListComponent {
   readonly primaryColumn = computed(
     () => (this.descriptor().ui?.columns ?? []).find((column) => column.primary) ?? null,
   );
+  private readonly hasNestedRows = computed(() => {
+    const column = this.primaryColumn();
+    return column !== null && this.shownRows().some((row) => isNested(column, row));
+  });
   readonly opensPrimary = computed(() => {
     const column = this.primaryColumn();
     return column !== null && ((column.to ?? null) !== null || hasAlternatives(column));
@@ -1358,6 +1396,16 @@ export class KeelListComponent {
       );
       return status === NO_STATUS || status === 'success' ? [] : [{ key: column.key, label }];
     });
+  }
+
+  protected depthOf(column: Column, row: unknown): Depth | null {
+    if (!nests(column) || !isObject(row)) {
+      return null;
+    }
+    if (isNested(column, row)) {
+      return 'nested';
+    }
+    return this.hasNestedRows() ? 'parent' : null;
   }
 
   protected iconOfCell(column: Column, row: unknown): string | null {
