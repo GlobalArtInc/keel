@@ -30,6 +30,7 @@ fn container(engine: Engine, kind: Kind, shared_ids: bool) -> Seen {
             },
             shared_ids,
             drifted: false,
+            refresh: false,
         },
         uses,
     }
@@ -38,10 +39,17 @@ fn container(engine: Engine, kind: Kind, shared_ids: bool) -> Seen {
 const Y: bool = true;
 const N: bool = false;
 
-const PREVIOUS: &str = "0123";
+fn target() -> Seen {
+    Seen {
+        id: "e".repeat(64),
+        ..container(Engine::Docker, Kind::Own, false)
+    }
+}
 
 #[test]
 fn every_cell_of_the_table() {
+    let target = &target();
+    let previous = target.id.as_str();
     let table: &[(Op<'_>, [bool; 3], [bool; 3])] = &[
         (Op::List, [Y, Y, Y], [Y, Y, Y]),
         (Op::Get, [Y, Y, Y], [Y, Y, Y]),
@@ -67,20 +75,20 @@ fn every_cell_of_the_table() {
             [N, N, N],
         ),
         (Op::Create, [Y, N, N], [N, N, N]),
-        (Op::Adopt, [N, Y, N], [N, N, N]),
-        (Op::UpdateStart, [Y, N, N], [N, N, N]),
-        (Op::Recreate, [Y, N, N], [N, N, N]),
+        (Op::Adopt { target }, [N, Y, N], [N, N, N]),
+        (Op::UpdateStart { target }, [Y, N, N], [N, N, N]),
+        (Op::Recreate { target }, [Y, N, N], [N, N, N]),
         (
             Op::UpdateRevert {
-                to: PREVIOUS,
-                recorded: Some(PREVIOUS),
+                target,
+                recorded: Some(previous),
             },
             [Y, N, N],
             [N, N, N],
         ),
         (
             Op::UpdateRevert {
-                to: PREVIOUS,
+                target,
                 recorded: Some("4567"),
             },
             [N, N, N],
@@ -88,7 +96,7 @@ fn every_cell_of_the_table() {
         ),
         (
             Op::UpdateRevert {
-                to: PREVIOUS,
+                target,
                 recorded: None,
             },
             [N, N, N],
@@ -118,7 +126,7 @@ fn every_cell_of_the_table() {
                     )
                     .is_ok()
                 };
-                let adopts = *operation == Op::Adopt
+                let adopts = matches!(operation, Op::Adopt { .. })
                     && engine == Engine::PodmanLibpod
                     && kind == Kind::Foreign;
                 let case = format!("{operation:?} {engine:?} {kind}");
@@ -143,21 +151,24 @@ fn what_starts_is_checked_first() {
     neighbour.id = "d".repeat(64);
     let tainted = Taint::of(&[neighbour], &[network("n")], &touched, &bounds);
     let clean = Taint::of(&[], &[network("n")], &Touched::default(), &bounds);
+    let mut target = target();
+    target.uses = Uses::default();
+    let target = &target;
     let revert = Op::UpdateRevert {
-        to: PREVIOUS,
-        recorded: Some(PREVIOUS),
+        target,
+        recorded: Some(&target.id),
     };
     for (operation, kind) in [
         (Op::Start, Kind::Own),
         (Op::Restart, Kind::Own),
         (Op::Create, Kind::Own),
-        (Op::UpdateStart, Kind::Own),
-        (Op::Recreate, Kind::Own),
+        (Op::UpdateStart { target }, Kind::Own),
+        (Op::Recreate { target }, Kind::Own),
         (revert, Kind::Own),
         (Op::Start, Kind::Foreign),
         (Op::Restart, Kind::Foreign),
         (Op::Terminal, Kind::Foreign),
-        (Op::Adopt, Kind::Foreign),
+        (Op::Adopt { target }, Kind::Foreign),
         (Op::Start, Kind::Violator),
         (Op::Restart, Kind::Violator),
     ] {
@@ -173,7 +184,7 @@ fn what_starts_is_checked_first() {
         );
         container.verdict.drifted = kind != Kind::Own;
         let drifted = allowed(operation, &container, &clean, &bounds);
-        let stands = kind == Kind::Own || operation == Op::Adopt;
+        let stands = kind == Kind::Own || matches!(operation, Op::Adopt { .. });
         assert_eq!(drifted.is_ok(), stands, "{case}, drifted");
         if kind == Kind::Own {
             container.verdict.reasons = vec![a_reason()];
@@ -182,6 +193,74 @@ fn what_starts_is_checked_first() {
             assert_eq!(denied.params["why"], a_reason().key);
         }
     }
+}
+
+#[test]
+fn what_a_container_becomes_is_checked_too() {
+    let bounds = bounds();
+    let mut panel = container(Engine::Docker, Kind::Violator, false);
+    panel.id = "d".repeat(64);
+    panel.uses.networks.clear();
+    let taint = Taint::of(&[panel], &[network("n")], &Touched::default(), &bounds);
+    let plan = |volume: &str, networks: &[&str], shared_ids| {
+        let mut uses = Uses::default();
+        uses.volumes.insert(volume.to_owned());
+        uses.networks
+            .extend(networks.iter().map(|&name| name.to_owned()));
+        let facts = facts(&json!({ "Mounts": [] }));
+        Seen::planned(Engine::Docker, "new", uses, shared_ids, &facts)
+    };
+    let foreign = Seen {
+        id: "e".repeat(64),
+        ..container(Engine::Docker, Kind::Foreign, false)
+    };
+    let violator = Seen {
+        id: "e".repeat(64),
+        ..container(Engine::Docker, Kind::Violator, false)
+    };
+    let mut now = container(Engine::Docker, Kind::Own, false);
+    now.uses = Uses::default();
+    for (target, wanted) in [
+        (plan("free", &["n"], false), "yes"),
+        (
+            plan("v", &["n"], false),
+            "containers.denied.neighbour_volume",
+        ),
+        (
+            plan("free", &["elsewhere"], false),
+            "containers.denied.policy",
+        ),
+        (plan("free", &["host"], false), "containers.denied.policy"),
+        (plan("free", &[], true), "containers.denied.shared_ids"),
+        (foreign, "containers.denied.not_keel"),
+        (violator, "containers.denied.violator"),
+        (now.clone(), "containers.denied.no_target"),
+    ] {
+        let target = &target;
+        let mut adopted = now.clone();
+        adopted.verdict.kind = Kind::Foreign;
+        for (operation, container) in [
+            (Op::Adopt { target }, &adopted),
+            (Op::UpdateStart { target }, &now),
+            (Op::Recreate { target }, &now),
+        ] {
+            let found = allowed(operation, container, &taint, &bounds)
+                .map_or_else(|denied| denied.key, |()| "yes");
+            assert_eq!(found, wanted, "{operation:?}");
+        }
+    }
+    let mut target = target();
+    let revert = |target: &Seen| {
+        let recorded = Some(target.id.as_str());
+        allowed(Op::UpdateRevert { target, recorded }, &now, &taint, &bounds)
+    };
+    let denied = revert(&target).expect_err("the previous one held the volume of a violator");
+    assert_eq!(denied.key, "containers.denied.neighbour_volume");
+    target.uses = Uses::default();
+    assert_eq!(revert(&target), Ok(()));
+    target.id.clear();
+    let denied = revert(&target).expect_err("a plan is no previous container");
+    assert_eq!(denied.key, "containers.denied.not_previous");
 }
 
 #[test]

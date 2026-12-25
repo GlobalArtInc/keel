@@ -1,34 +1,20 @@
-use keel_containers_rules::inspect::Engine;
 use keel_containers_rules::kind::{Facts, Kind, classify};
 use serde_json::{Value, json};
 
-use super::{SEPARATE, docker, facts, path, podman, read};
+use super::{SEPARATE, Snapshot, docker, path, podman, remove, set, snapshot, violations};
 
-fn set(inspect: &mut Value, pointer: &str, value: Value) {
-    let (parent, name) = pointer.rsplit_once('/').expect("a pointer");
-    inspect
-        .pointer_mut(parent)
-        .and_then(Value::as_object_mut)
-        .unwrap_or_else(|| panic!("{parent} is an object"))
-        .insert(name.to_owned(), value);
-}
-
-fn check((engine, base): (Engine, Value), cases: &[(&str, Value, &str)]) {
-    let facts = facts(&base);
+fn check(mut one: Snapshot, cases: &[(&str, Value, &str)]) {
+    let base = one.inspect.clone();
     for (pointer, value, wanted) in cases {
-        let mut inspect = base.clone();
-        set(&mut inspect, pointer, value.clone());
-        let verdict = classify(engine, &inspect, None, &facts);
-        let case = format!("{engine:?} {pointer} = {value}: {verdict:#?}");
+        one.inspect = base.clone();
+        one.change(pointer, value.clone());
+        let verdict = one.classify();
+        let case = format!("{:?} {pointer} = {value}: {verdict:#?}", one.engine);
         if wanted.is_empty() {
             assert_eq!(verdict.kind, Kind::Foreign, "{case}");
         } else {
-            let wanted = format!("containers.violation.{wanted}");
             assert_eq!(verdict.kind, Kind::Violator, "{case}");
-            assert!(
-                verdict.reasons.iter().any(|reason| reason.key == wanted),
-                "{case}",
-            );
+            assert!(violations(&verdict).contains(wanted), "{case}");
         }
     }
 }
@@ -40,9 +26,15 @@ fn bind(source: &str, writable: bool) -> Value {
     }])
 }
 
+fn mode(mode: &str) -> Value {
+    let mut mounts = bind("/srv/containers/a/data", true);
+    mounts[0]["Mode"] = json!(mode);
+    mounts
+}
+
 #[test]
 fn docker_settings() {
-    let masked = docker().1["HostConfig"]["MaskedPaths"].clone();
+    let masked = docker().inspect["HostConfig"]["MaskedPaths"].clone();
     let fewer: Vec<_> = masked.as_array().expect("a list")[1..].to_vec();
     check(
         docker(),
@@ -71,6 +63,7 @@ fn docker_settings() {
             ("/HostConfig/CapAdd", json!(["NET_RAW"]), ""),
             ("/HostConfig/CapAdd", json!([7]), "unknown"),
             ("/HostConfig/CapDrop", json!([7]), "unknown"),
+            ("/HostConfig/CapDrop", json!(["CHOWN", "KILL"]), ""),
             (
                 "/HostConfig/SecurityOpt",
                 json!(["seccomp=unconfined"]),
@@ -153,10 +146,36 @@ fn docker_settings() {
                 "folder",
             ),
             ("/Mounts", bind("/srv/containers/a/../../x", true), "folder"),
+            ("/Mounts", bind("/srv/containers/a/data", true), ""),
             (
                 "/Mounts",
-                bind("/srv/containers/a/data", true),
+                bind("/srv/containers/linked/data", true),
                 "folder_link",
+            ),
+            (
+                "/Mounts",
+                bind("/srv/containers/lost/data", true),
+                "folder_link",
+            ),
+            ("/Mounts", mode("idmap"), ""),
+            (
+                "/Mounts",
+                mode("idmap=uids=0-0-65536;gids=0-0-65536"),
+                "mount_option",
+            ),
+            ("/HostConfig/CgroupParent", json!("web.slice"), ""),
+            ("/HostConfig/GroupAdd", json!(["adm"]), ""),
+            ("/HostConfig/OomScoreAdj", json!(-900), ""),
+            ("/HostConfig/Umask", json!(18), ""),
+            (
+                "/Storage",
+                json!({ "RootFS": { "Snapshot": { "Name": "overlayfs" } } }),
+                "",
+            ),
+            (
+                "/NetworkSettings/Networks/bridge/NetworkID",
+                json!("0".repeat(64)),
+                "network_unknown",
             ),
             ("/Mounts", bind("/etc/localtime", false), ""),
             ("/Mounts", bind("/etc/localtime", true), "folder"),
@@ -184,6 +203,7 @@ fn podman_settings() {
             ),
             ("/HostConfig/NetworkMode", json!("slirp4netns"), "namespace"),
             ("/HostConfig/PidMode", json!(""), "namespace"),
+            ("/OCIConfigPath", json!(""), "unseen"),
             ("/HostConfig/Cgroups", json!("disabled"), "cgroups"),
             ("/HostConfig/Cgroups", json!(null), "cgroups"),
             (
@@ -207,7 +227,6 @@ fn podman_settings() {
             ("/OCIRuntime", json!(null), "runtime"),
             ("/Rootfs", json!("/srv/root"), "rootfs"),
             ("/Dependencies", json!(["db"]), "requires"),
-            ("/AppArmorProfile", json!("containers-default-0.62.2"), ""),
             (
                 "/AppArmorProfile",
                 json!("containers-default-mine"),
@@ -235,14 +254,29 @@ fn podman_settings() {
                 json!(["podman", "run", "--security-opt", "unmask=/proc/kcore", "x"]),
                 "unmasked",
             ),
+            (
+                "/Config/CreateCommand",
+                json!(["podman", "run", "--volume=/etc:/data:rw,O", "x"]),
+                "created_with",
+            ),
+            (
+                "/Config/CreateCommand",
+                json!(["podman", "run", "-itv", "/etc:/data:O,upperdir=/x", "x"]),
+                "created_with",
+            ),
+            (
+                "/Config/CreateCommand",
+                json!(["podman", "run", "-v", "O:/data", "x"]),
+                "",
+            ),
         ],
     );
 }
 
 #[test]
 fn a_missing_part_of_the_answer_is_not_an_innocent_one() {
-    for (engine, base) in [docker(), podman()] {
-        let facts = facts(&base);
+    for mut one in [docker(), podman()] {
+        let base = one.inspect.clone();
         for pointer in [
             "/HostConfig",
             "/HostConfig/Privileged",
@@ -250,29 +284,24 @@ fn a_missing_part_of_the_answer_is_not_an_innocent_one() {
             "/HostConfig/Devices",
             "/Mounts",
         ] {
-            let (parent, name) = pointer.rsplit_once('/').expect("a pointer");
-            let mut inspect = base.clone();
-            inspect
-                .pointer_mut(parent)
-                .and_then(Value::as_object_mut)
-                .expect("an object")
-                .remove(name);
-            let verdict = classify(engine, &inspect, None, &facts);
-            assert_eq!(verdict.kind, Kind::Violator, "{engine:?} without {pointer}");
+            one.inspect = base.clone();
+            remove(&mut one.inspect, pointer);
+            let kind = one.classify().kind;
+            assert_eq!(kind, Kind::Violator, "{:?} without {pointer}", one.engine);
         }
         for answer in [json!(null), json!([]), json!({})] {
-            let verdict = classify(engine, &answer, None, &facts);
-            assert_eq!(verdict.kind, Kind::Violator);
+            one.inspect = answer;
+            assert_eq!(one.classify().kind, Kind::Violator);
         }
     }
 }
 
 #[test]
 fn the_rest_of_the_server_counts() {
-    let inspect = read("docker/foreign-compose-1.51.json");
-    let known = facts(&inspect);
+    let one = snapshot("docker/foreign-compose-1.51");
+    let known = one.facts;
     let reasons = |facts: &Facts| {
-        let verdict = classify(Engine::Docker, &inspect, None, facts);
+        let verdict = classify(one.engine, &one.inspect, None, facts);
         verdict
             .reasons
             .into_iter()
@@ -310,21 +339,26 @@ fn the_rest_of_the_server_counts() {
 
 #[test]
 fn numbers_are_separate_only_when_proven() {
-    let (engine, mut inspect) = docker();
-    let mut known = facts(&inspect);
-    let shared = |inspect: &Value, facts: &_| classify(engine, inspect, None, facts).shared_ids;
-    assert!(shared(&inspect, &known));
-    known.remapped = Some(SEPARATE);
-    assert!(!shared(&inspect, &known));
-    set(&mut inspect, "/HostConfig/UsernsMode", json!("host"));
-    let verdict = classify(engine, &inspect, None, &known);
+    let mut one = docker();
+    assert!(one.classify().shared_ids);
+    one.facts.remapped = Some(SEPARATE);
+    assert!(!one.classify().shared_ids);
+    set(&mut one.inspect, "/HostConfig/UsernsMode", json!("host"));
+    let verdict = one.classify();
     assert!(verdict.shared_ids);
-    assert_eq!(verdict.reasons[0].key, "containers.violation.host_users");
+    assert_eq!(violations(&verdict)[0], "host_users");
 
-    let own = read("podman-libpod/own-running.json");
-    let known = facts(&own);
-    let shared = |inspect: &Value| classify(Engine::PodmanLibpod, inspect, None, &known).shared_ids;
-    assert!(!shared(&own));
+    let mut one = snapshot("podman-libpod/own-root-running");
+    assert!(!one.classify().shared_ids);
+    let config = one.facts.oci.clone();
+    set(
+        one.facts.oci.as_mut().expect("a config"),
+        "/linux/uidMappings/0/hostID",
+        json!(1000),
+    );
+    assert!(one.classify().shared_ids, "the runtime was told otherwise");
+    one.facts.oci = config;
+    let own = one.inspect.clone();
     for maps in [
         json!(null),
         json!({ "UidMap": ["0:700000000:65536"] }),
@@ -333,8 +367,8 @@ fn numbers_are_separate_only_when_proven() {
         json!({ "UidMap": ["0:968435455:2"], "GidMap": ["0:700000000:65536"] }),
         json!({ "UidMap": ["0:700000000:18446744073709551615"], "GidMap": ["0:700000000:1"] }),
     ] {
-        let mut inspect = own.clone();
-        set(&mut inspect, "/HostConfig/IDMappings", maps.clone());
-        assert!(shared(&inspect), "{maps}");
+        one.inspect = own.clone();
+        set(&mut one.inspect, "/HostConfig/IDMappings", maps.clone());
+        assert!(one.classify().shared_ids, "{maps}");
     }
 }

@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::kind::Reason;
+use crate::kind::{Reason, bare};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -14,7 +14,7 @@ pub enum Engine {
 }
 
 #[derive(Clone, Copy)]
-enum Rule {
+pub(crate) enum Rule {
     Safe,
     Is(&'static [&'static str], &'static str),
     Forbidden(&'static str),
@@ -22,21 +22,27 @@ enum Rule {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Kept {
+pub(crate) enum Kept {
     No,
+    Capabilities,
     Set,
     Ordered,
     Names,
 }
 
-struct Row {
+pub(crate) struct Row {
     under: &'static str,
     rule: Rule,
     kept: Kept,
     names: &'static [&'static str],
 }
 
-const fn row(under: &'static str, rule: Rule, kept: Kept, names: &'static [&'static str]) -> Row {
+pub(crate) const fn row(
+    under: &'static str,
+    rule: Rule,
+    kept: Kept,
+    names: &'static [&'static str],
+) -> Row {
     Row {
         under,
         rule,
@@ -45,7 +51,7 @@ const fn row(under: &'static str, rule: Rule, kept: Kept, names: &'static [&'sta
     }
 }
 
-const UNKNOWN: &str = "containers.violation.unknown";
+pub(crate) const UNKNOWN: &str = "containers.violation.unknown";
 const INCOMPLETE: &str = "containers.violation.incomplete";
 
 const SET_BY_ENGINE: &[&str] = &["HOME", "HOSTNAME", "TERM", "container"];
@@ -210,7 +216,7 @@ const SHARED: &[Row] = &[
     row(
         "NetworkSettings/Networks/*/DriverOpts",
         Rule::Forbidden("containers.violation.network_options"),
-        Kept::Set,
+        Kept::No,
         &["*"],
     ),
     row(
@@ -273,8 +279,6 @@ const SHARED: &[Row] = &[
         Kept::Set,
         &[
             "Binds",
-            "CapAdd",
-            "CapDrop",
             "IpcMode",
             "NetworkMode",
             "PidMode",
@@ -282,6 +286,12 @@ const SHARED: &[Row] = &[
             "UTSMode",
             "UsernsMode",
         ],
+    ),
+    row(
+        "HostConfig",
+        Rule::Checked,
+        Kept::Capabilities,
+        &["CapAdd", "CapDrop"],
     ),
     row("HostConfig/Annotations", Rule::Checked, Kept::No, &["*"]),
     row(
@@ -368,6 +378,8 @@ const SHARED: &[Row] = &[
 
 const DOCKER: &[Row] = &[
     row("", Rule::Safe, Kept::No, &["LogPath", "Platform"]),
+    row("Storage/RootFS/Snapshot", Rule::Safe, Kept::No, &["Name"]),
+    row("HostConfig", Rule::Safe, Kept::Set, &["Umask"]),
     row(
         "ImageManifestDescriptor",
         Rule::Safe,
@@ -402,7 +414,7 @@ const DOCKER: &[Row] = &[
     row(
         "NetworkSettings/Networks/*/IPAMConfig",
         Rule::Safe,
-        Kept::Set,
+        Kept::No,
         &["IPv4Address", "IPv6Address", "LinkLocalIPs"],
     ),
     row("Config", Rule::Safe, Kept::No, &["MacAddress"]),
@@ -572,9 +584,10 @@ const PODMAN: &[Row] = &[
     row(
         "",
         Rule::Checked,
-        Kept::Set,
-        &["BoundingCaps", "Dependencies", "EffectiveCaps"],
+        Kept::Capabilities,
+        &["BoundingCaps", "EffectiveCaps"],
     ),
+    row("", Rule::Checked, Kept::Set, &["Dependencies"]),
     row(
         "",
         Rule::Is(&["crun", "runc"], "containers.violation.runtime"),
@@ -645,7 +658,7 @@ const PODMAN: &[Row] = &[
     row(
         "NetworkSettings/Networks/*/IPAMConfig",
         Rule::Safe,
-        Kept::Set,
+        Kept::No,
         &["*"],
     ),
     row(
@@ -816,7 +829,7 @@ const PRESENT_PODMAN: &[&str] = &[
 ];
 
 #[derive(Default)]
-struct Node {
+pub(crate) struct Node {
     leaf: Option<(Rule, Kept)>,
     names: BTreeMap<&'static str, Node>,
     any: Option<Box<Node>>,
@@ -854,7 +867,7 @@ impl Node {
 static DOCKER_FIELDS: LazyLock<Node> = LazyLock::new(|| tree(&[SHARED, DOCKER]));
 static PODMAN_FIELDS: LazyLock<Node> = LazyLock::new(|| tree(&[SHARED, PODMAN]));
 
-fn tree(tables: &[&[Row]]) -> Node {
+pub(crate) fn tree(tables: &[&[Row]]) -> Node {
     let mut root = Node::default();
     for row in tables.iter().flat_map(|table| table.iter()) {
         for name in row.names {
@@ -942,7 +955,7 @@ fn demand(node: &Node, value: &Value, path: &mut Vec<String>, reasons: &mut Vec<
     }
 }
 
-fn walk(node: &Node, value: &Value, path: &mut Vec<String>, reasons: &mut Vec<Reason>) {
+pub(crate) fn walk(node: &Node, value: &Value, path: &mut Vec<String>, reasons: &mut Vec<Reason>) {
     if is_empty(value) {
         return;
     }
@@ -1036,6 +1049,7 @@ fn canonical(node: &Node, value: &Value) -> Option<Value> {
             Kept::Ordered => Some(value.clone()),
             Kept::Set => Some(sorted(value)),
             Kept::Names => Some(names(value)),
+            Kept::Capabilities => Some(capabilities(value)),
         };
     }
     match value {
@@ -1091,19 +1105,85 @@ fn names(value: &Value) -> Value {
     sorted(&Value::Array(names.collect()))
 }
 
-pub(crate) fn is_same(engine: Engine, pointer: &str, left: &Value, right: &Value) -> bool {
-    if is_empty(left) && is_empty(right) {
-        return true;
-    }
-    let leaf = pointer
+fn capabilities(value: &Value) -> Value {
+    let entries = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    let names = entries.iter().map(|entry| match entry.as_str() {
+        Some(name) => Value::String(bare(name)),
+        None => entry.clone(),
+    });
+    sorted(&Value::Array(names.collect()))
+}
+
+pub(crate) fn is_as_described(
+    engine: Engine,
+    pointer: &str,
+    wanted: &Value,
+    inspect: &Value,
+) -> bool {
+    let field = pointer
         .split('/')
         .skip(1)
-        .try_fold(fields(engine), Node::field)
-        .and_then(|node| node.leaf);
-    match leaf {
-        Some((_, Kept::Ordered)) => left == right,
-        _ => sorted(left) == sorted(right),
+        .try_fold(fields(engine), |node, name| node.field(name));
+    let found = inspect.pointer(pointer).unwrap_or(&Value::Null);
+    field.is_some_and(|node| agrees(node, wanted, found))
+}
+
+fn agrees(node: &Node, wanted: &Value, found: &Value) -> bool {
+    if is_empty(wanted) || is_empty(found) {
+        return is_empty(wanted) && is_empty(found);
     }
+    if let Some((_, kept)) = node.leaf {
+        return match kept {
+            Kept::Ordered => wanted == found,
+            Kept::Names => has_variables(wanted, found),
+            Kept::Capabilities => capabilities(wanted) == capabilities(found),
+            Kept::No | Kept::Set => sorted(wanted) == sorted(found),
+        };
+    }
+    match (wanted, found) {
+        (Value::Object(wanted), Value::Object(found)) => {
+            let same_names = || {
+                wanted.len() == found.len() && wanted.keys().all(|name| found.contains_key(name))
+            };
+            (node.any.is_none() || same_names())
+                && wanted.iter().all(|(name, inner)| {
+                    let found = found.get(name).unwrap_or(&Value::Null);
+                    node.field(name)
+                        .is_some_and(|child| agrees(child, inner, found))
+                })
+        }
+        (Value::Array(wanted), Value::Array(found)) => {
+            let Some(child) = node.item.as_deref() else {
+                return false;
+            };
+            let mut left: Vec<&Value> = found.iter().collect();
+            wanted.len() == found.len()
+                && wanted.iter().all(|wanted| {
+                    left.iter()
+                        .position(|found| agrees(child, wanted, found))
+                        .map(|index| left.swap_remove(index))
+                        .is_some()
+                })
+        }
+        _ => false,
+    }
+}
+
+fn has_variables(wanted: &Value, found: &Value) -> bool {
+    let (Some(wanted), Some(found)) = (wanted.as_array(), found.as_array()) else {
+        return false;
+    };
+    let named = |entry: &Value, name: &str| {
+        entry
+            .as_str()
+            .and_then(|entry| entry.split_once('='))
+            .is_some_and(|(found, _)| found == name)
+    };
+    wanted.iter().all(|entry| match entry.as_str() {
+        Some(text) if text.contains('=') => found.contains(entry),
+        Some(name) => found.iter().any(|entry| named(entry, name)),
+        None => false,
+    })
 }
 
 #[cfg(test)]
