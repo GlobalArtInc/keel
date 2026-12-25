@@ -6,6 +6,8 @@ const MESSAGE_CHARS: usize = 500;
 pub enum Error {
     #[error("{0} cannot be put into a request to the container engine")]
     Invalid(&'static str),
+    #[error("this container engine does not support {0}")]
+    Unsupported(&'static str),
     #[error("the container engine is not running")]
     NotRunning,
     #[error("the container engine did not answer in time")]
@@ -96,5 +98,6 @@ mod tests {
         assert!(Error::TooLarge { limit: 1 }.outcome_unknown());
         assert!(!Error::Timeout { sent: false }.outcome_unknown());
         assert!(!Error::NotRunning.outcome_unknown());
+        assert!(!Error::Unsupported("x").outcome_unknown());
     }
 }
