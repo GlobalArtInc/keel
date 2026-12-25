@@ -123,20 +123,17 @@ jobs:
       matrix:
         include:
           - part: panel
-            mariadb: mariadb:11
+            mariadb: public.ecr.aws/docker/library/mariadb:11
             pebble: ghcr.io/letsencrypt/pebble:2.10.1
           - part: system
-            mailpit: axllent/mailpit:v1.31.1
+            mailpit: ghcr.io/axllent/mailpit:v1.31.1
           - part: dns-import
           - part: rest
-            mariadb: mariadb:11
+            mariadb: public.ecr.aws/docker/library/mariadb:11
 
     services:
       postgres:
-        image: postgres:16
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: keel
           POSTGRES_PASSWORD: keel
@@ -150,9 +147,6 @@ jobs:
           --health-start-period 120s
       mariadb:
         image: ${{ matrix.mariadb }}
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           MARIADB_ROOT_PASSWORD: keel
         ports: ['3306']
@@ -164,9 +158,6 @@ jobs:
           --health-start-period 120s
       mailpit:
         image: ${{ matrix.mailpit }}
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
         ports: ['1025', '8025']
         options: >-
           --health-cmd "/mailpit readyz"
@@ -296,10 +287,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: keel
           POSTGRES_PASSWORD: keel
@@ -371,10 +359,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: keel
           POSTGRES_PASSWORD: keel
@@ -387,10 +372,7 @@ jobs:
           --health-retries 10
           --health-start-period 120s
       mailpit:
-        image: axllent/mailpit:v1.31.1
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        image: ghcr.io/axllent/mailpit:v1.31.1
         ports: ['1025', '8025']
         options: >-
           --health-cmd "/mailpit readyz"
@@ -523,10 +505,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: keel
           POSTGRES_PASSWORD: keel
@@ -539,10 +518,7 @@ jobs:
           --health-retries 10
           --health-start-period 120s
       mailpit:
-        image: axllent/mailpit:v1.31.1
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        image: ghcr.io/axllent/mailpit:v1.31.1
         ports: ['1025', '8025']
         options: >-
           --health-cmd "/mailpit readyz"
@@ -682,10 +658,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: keel
           POSTGRES_PASSWORD: keel
