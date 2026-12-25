@@ -13,11 +13,10 @@ use super::super::super::functions::Nothing;
 use super::super::super::mail::SETTING_SHELL_URL;
 use super::super::super::session::KIND_SESSION;
 use super::super::settings::{Kind as ServiceKind, usable};
-use super::super::{Address, address, redirect};
+use super::super::{Address, PASSKEY, address, redirect};
 use super::no_shell_address;
 
 pub const PASSWORD: &str = "password";
-pub const PASSKEY: &str = "passkey";
 const ORDER: [&str; 9] = [
     PASSWORD,
     PASSKEY,

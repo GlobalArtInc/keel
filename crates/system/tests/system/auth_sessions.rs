@@ -426,6 +426,8 @@ async fn the_login_and_logout_descriptors_match_their_snapshots_and_the_password
             "auth.key.redeem",
             "auth.login",
             "auth.method.offered",
+            "auth.passkey.challenge",
+            "auth.passkey.verify",
             "auth.password.reset.confirm",
             "auth.password.reset.request",
             "auth.totp.verify"
@@ -440,6 +442,8 @@ async fn the_login_and_logout_descriptors_match_their_snapshots_and_the_password
             "auth.login",
             "auth.logout",
             "auth.method.offered",
+            "auth.passkey.challenge",
+            "auth.passkey.verify",
             "auth.password.reset.confirm",
             "auth.password.reset.request",
             "auth.su.exit",

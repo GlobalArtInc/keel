@@ -9,9 +9,10 @@ mod http;
 #[path = "../../../tests/system/idp.rs"]
 mod idp;
 mod jwt;
+mod letter;
 pub mod method;
 mod oidc;
-mod passkey;
+pub mod passkey;
 mod places;
 mod provider;
 mod settings;
@@ -26,6 +27,7 @@ use flows::Flows;
 use gate::Gate;
 
 pub const CALLBACK_PATH: &str = "/auth/callback/";
+pub const PASSKEY: &str = "passkey";
 
 #[derive(Default)]
 pub struct External {

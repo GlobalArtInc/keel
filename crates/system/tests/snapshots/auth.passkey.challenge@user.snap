@@ -1,0 +1,44 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: auth.passkey.challenge
+  level: user
+---
+{
+  "keel": 1,
+  "name": "auth.passkey.challenge",
+  "module": "auth",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "guest"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "PasskeyChallenge",
+    "type": "object",
+    "properties": {
+      "challenge": {
+        "type": "string",
+        "x-keel": {
+          "once": true
+        }
+      },
+      "rpId": {
+        "type": "string"
+      },
+      "timeout": {
+        "type": "integer",
+        "format": "int64"
+      }
+    },
+    "required": [
+      "challenge",
+      "rpId",
+      "timeout"
+    ]
+  }
+}

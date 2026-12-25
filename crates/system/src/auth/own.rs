@@ -11,7 +11,6 @@ use super::{session, totp};
 
 pub const ERROR_OWN_SESSION: &str = "auth.error.own_session";
 
-#[allow(dead_code)]
 pub async fn own_session<P>(call: &Call<P>) -> Result<String> {
     let refused = || KeelError::forbidden(ERROR_OWN_SESSION);
     let (_, id_hash) = session_client(call).map_err(|_| refused())?;
@@ -68,7 +67,6 @@ pub async fn second_factor<P>(
     Ok(())
 }
 
-#[allow(dead_code)]
 pub async fn confirmed<P>(
     call: &Call<P>,
     passwords: &Passwords,

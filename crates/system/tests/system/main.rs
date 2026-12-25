@@ -20,6 +20,13 @@ mod auth_keys;
 mod auth_methods;
 #[cfg(feature = "auth")]
 mod auth_origin;
+#[cfg(all(
+    feature = "auth",
+    feature = "settings",
+    feature = "audit",
+    feature = "notify"
+))]
+mod auth_passkeys;
 #[cfg(feature = "auth")]
 mod auth_passwords;
 #[cfg(feature = "auth")]

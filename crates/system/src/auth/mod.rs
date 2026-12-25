@@ -37,7 +37,7 @@ use keel_sdk::system::{
 
 use api::{Lockout, LoginMethod, RateLimit};
 use authenticator::CredentialAuthenticator;
-use external::External;
+use external::{External, passkey};
 use functions::Local;
 use grant::Grants;
 use ip_rule::IpRules;
@@ -202,7 +202,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(reset::functions::confirm(passwords.clone()))
         .function(reset::functions::invite())
         .function(address::functions::get())
-        .function(address::functions::set(passwords.clone(), lockout))
+        .function(address::functions::set(passwords.clone(), lockout.clone()))
         .function(address::functions::verify())
         .function(external::method::list())
         .function(external::method::get())
@@ -213,10 +213,15 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(external::method::check(external.clone()))
         .function(external::method::enable(external.clone()))
         .function(external::method::disable(external.clone()))
-        .function(external::method::delete(external))
+        .function(external::method::delete(external.clone()))
         .before(external::method::CREATE, move |call| {
             external::method::discover(discovery.clone(), call)
         })
+        .function(passkey::challenge(external.clone()))
+        .function(passkey::verify(external.clone(), lockout.clone()))
+        .function(passkey::begin(external.clone(), passwords.clone(), lockout))
+        .function(passkey::add(external))
+        .function(passkey::delete())
         .permission(reach::PASSWORD_MANAGE, &[Level::User, Level::Reseller])
         .permission(TOKEN_READ, &[Level::User, Level::Reseller])
         .permission(TOKEN_MANAGE, &[Level::User, Level::Reseller])
@@ -291,7 +296,7 @@ mod tests {
 
     use super::*;
 
-    const FUNCTIONS: [&str; 41] = [
+    const FUNCTIONS: [&str; 46] = [
         "auth.password.set",
         "auth.login",
         "auth.logout",
@@ -333,6 +338,11 @@ mod tests {
         "auth.method.enable",
         "auth.method.disable",
         "auth.method.delete",
+        "auth.passkey.challenge",
+        "auth.passkey.verify",
+        "auth.passkey.begin",
+        "auth.passkey.add",
+        "auth.passkey.delete",
     ];
 
     #[test]
@@ -425,6 +435,26 @@ mod tests {
                     Kind::Action,
                     Mode::Write,
                     Level::Admin
+                ),
+                (
+                    "auth.passkey.challenge",
+                    Kind::Action,
+                    Mode::Read,
+                    Level::Guest
+                ),
+                (
+                    "auth.passkey.verify",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::Guest
+                ),
+                ("auth.passkey.begin", Kind::Action, Mode::Write, Level::User),
+                ("auth.passkey.add", Kind::Action, Mode::Write, Level::User),
+                (
+                    "auth.passkey.delete",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::User
                 ),
             ]
         );
@@ -550,7 +580,8 @@ mod tests {
             [
                 mail::RESET_TEMPLATE,
                 mail::VERIFY_TEMPLATE,
-                mail::CHANGED_TEMPLATE
+                mail::CHANGED_TEMPLATE,
+                mail::LINKED_TEMPLATE
             ]
         );
         assert!(registrations.provides.get::<dyn AddressSource>().is_some());

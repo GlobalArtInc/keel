@@ -293,12 +293,12 @@ fn issuer_of(settings: &Settings) -> Result<&str, Fault> {
     settings.issuer.as_deref().ok_or(Fault::Wrong(Wrong::Url))
 }
 
-fn is_invisible(sign: char) -> bool {
+pub fn is_invisible(sign: char) -> bool {
     matches!(
         sign,
         '\u{61c}'
             | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
+            | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{2069}'
             | '\u{feff}'
     )
@@ -958,7 +958,8 @@ mod tests {
         assert_eq!(label.chars().count(), LABEL_CAP);
         assert!(label.starts_with("abé"));
         assert_eq!(person(json!({ "email": 7, "name": "" })).label, None);
-        let hidden = "\u{61c}\u{200b}\u{200f}\u{202a}\u{202e}\u{2060}\u{2069}\u{feff}";
+        let hidden =
+            "\u{61c}\u{200b}\u{200f}\u{2028}\u{2029}\u{202a}\u{202e}\u{2060}\u{2069}\u{feff}";
         let turned = format!("\u{202e}an{hidden}na@example.org\u{2066}");
         let label = person(json!({ "email": hidden, "name": turned })).label;
         assert_eq!(label.as_deref(), Some("anna@example.org"));

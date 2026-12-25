@@ -452,6 +452,8 @@ async fn the_key_descriptors_match_their_snapshots_and_the_key_is_secret_and_sho
             "auth.key.redeem",
             "auth.login",
             "auth.method.offered",
+            "auth.passkey.challenge",
+            "auth.passkey.verify",
             "auth.password.reset.confirm",
             "auth.password.reset.request",
             "auth.totp.verify"

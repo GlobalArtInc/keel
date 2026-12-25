@@ -1,0 +1,82 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: auth.passkey.add
+  level: admin
+---
+{
+  "keel": 1,
+  "name": "auth.passkey.add",
+  "module": "auth",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "auth.password.manage"
+  },
+  "params": {
+    "title": "PasskeyAdd",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1364,
+        "x-keel": {
+          "secret": true
+        }
+      },
+      "clientData": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 5462,
+        "x-keel": {
+          "secret": true
+        }
+      },
+      "authenticatorData": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2731,
+        "x-keel": {
+          "secret": true
+        }
+      }
+    },
+    "required": [
+      "name",
+      "id",
+      "clientData",
+      "authenticatorData"
+    ]
+  },
+  "result": {
+    "title": "PasskeyAdded",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "name": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "name"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  }
+}

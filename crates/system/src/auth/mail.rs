@@ -17,6 +17,7 @@ const VERIFY_PREFIX: &str = "kav_";
 pub const RESET_TEMPLATE: &str = "auth.password.reset";
 pub const VERIFY_TEMPLATE: &str = "auth.address.verify";
 pub const CHANGED_TEMPLATE: &str = "auth.address.changed";
+pub const LINKED_TEMPLATE: &str = "auth.identity.linked";
 const SEND_TO: &str = "notify.send_to";
 pub const SETTING_SHELL_URL: &str = "auth.shell_url";
 const TOKEN_LEN: usize = 32;
@@ -225,7 +226,7 @@ fn sender() -> Principal {
     }
 }
 
-pub fn templates() -> [MailTemplate; 3] {
+pub fn templates() -> [MailTemplate; 4] {
     [
         MailTemplate::new(
             RESET_TEMPLATE,
@@ -256,6 +257,16 @@ pub fn templates() -> [MailTemplate; 3] {
             "ru",
             include_str!("../../templates/auth/address_changed.ru.subject.txt"),
             include_str!("../../templates/auth/address_changed.ru.body.txt"),
+        ),
+        MailTemplate::new(
+            LINKED_TEMPLATE,
+            include_str!("../../templates/auth/identity_linked.en.subject.txt"),
+            include_str!("../../templates/auth/identity_linked.en.body.txt"),
+        )
+        .lang(
+            "ru",
+            include_str!("../../templates/auth/identity_linked.ru.subject.txt"),
+            include_str!("../../templates/auth/identity_linked.ru.body.txt"),
         ),
     ]
 }
@@ -304,6 +315,7 @@ mod tests {
             (&templates[0], RESET_TEMPLATE, "{params.link}"),
             (&templates[1], VERIFY_TEMPLATE, "{params.link}"),
             (&templates[2], CHANGED_TEMPLATE, "{params.address}"),
+            (&templates[3], LINKED_TEMPLATE, "{params.link}"),
         ] {
             assert_eq!(template.id(), id);
             assert_eq!(template.module(), "auth");

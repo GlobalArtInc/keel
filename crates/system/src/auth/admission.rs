@@ -9,7 +9,6 @@ pub const PASSWORD: &str = "password";
 
 pub enum Factor {
     Ask,
-    #[allow(dead_code)]
     Trusted,
 }
 

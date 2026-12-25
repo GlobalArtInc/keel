@@ -18,8 +18,8 @@ use super::super::super::entity::{identity, method, passkey, password};
 use super::super::super::sever;
 use super::super::documents::{Fault, probe};
 use super::super::settings::{self, Kind as ServiceKind};
-use super::super::{External, passkey_host};
-use super::read::{PASSKEY, PASSWORD, Pick, shell_address};
+use super::super::{External, PASSKEY, passkey_host};
+use super::read::{PASSWORD, Pick, shell_address};
 use super::{
     MethodDraft, MethodLevel, Wanted, builtin, filled, no_shell_address, outside, pass, places,
     required,
