@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::serde_json;
-use keel::types::Via;
+use keel::types::{ErrorCode, Scope, Via};
 use keel::{ExitCode, Runtime};
 use keel_system::cron::api::{Outcome, Scheduler};
 use keel_testkit::{Harness, Reply, Who, tokio};
@@ -24,6 +24,7 @@ const DOMAIN: &str = "shop.example.org";
 const ADDRESS: &str = "info@shop.example.org";
 const DATABASE: &str = "hp_shop_wp";
 const PASSWORD: &str = "correct horse battery";
+const CREATE: &str = "hosting.backup.create";
 const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
 const DOWNLOAD_ROUTE: &str = "/api/v1/x/hosting_backup/download";
 
@@ -358,6 +359,31 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
         "{:?}",
         leftovers(&site, "dumps")
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_read_only_token_cannot_back_up_a_site() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (id, _) = hosted(&harness, &site).await;
+    let mut reader = harness.principal(Who::A1).clone();
+    reader.scope = Scope::ReadOnly;
+
+    let reply = harness
+        .call_as_principal(&reader, CREATE, json!({ "site": id }))
+        .await;
+    assert_eq!(reply.status(), 403, "{reply:?}");
+    let error = reply.error().expect("a refusal");
+    assert_eq!(
+        (error.code, error.key.as_str()),
+        (ErrorCode::Forbidden, "keel.error.token_read_only")
+    );
+    assert_eq!(error.params["function"], json!(CREATE));
+    let started = format!(
+        "SELECT (SELECT count(*) FROM hosting_backup) || ' ' || (SELECT count(*) FROM task_job WHERE function = '{CREATE}')"
+    );
+    assert_eq!(rows(&harness, &started).await, ["0 0"]);
     harness.finish().await;
 }
 

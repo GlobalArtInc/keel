@@ -17,6 +17,7 @@
       },
       "component": {
         "accounts": "учётных записей: {count}",
+        "accounts_hidden": "учётные записи FTP продолжают входить",
         "accounts_kept": "учётные записи FTP ({count}) продолжают работать",
         "accounts_kept_one": "1 учётная запись FTP продолжает работать",
         "accounts_lost": "Не смогут войти учётные записи FTP: {count}",
@@ -24,6 +25,9 @@
         "accounts_one": "1 учётная запись",
         "accounts_zero": "нет учётных записей",
         "keeps": "Учётные записи, пароли и файлы остаются.",
+        "program": {
+          "vsftpd": "Обслуживает учётные записи FTP"
+        },
         "title": "FTP-сервер"
       },
       "create": {

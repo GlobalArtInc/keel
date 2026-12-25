@@ -50,7 +50,7 @@ const CLIENT_BUSY: &str = "dbclient.error.busy";
 const UNUSABLE: &str = "hosting.database.error.database_unusable";
 const REFUSALS: [&str; 2] = ["dbclient.error.", "host.error."];
 const SILENT: usize = 3;
-const INACTIVE: &str = "inactive";
+const RESTING: [&str; 2] = ["inactive", "deactivating"];
 
 pub(crate) struct Gone {
     pub(crate) server: String,
@@ -935,11 +935,8 @@ impl Effects {
     }
 
     pub(crate) async fn send_again(&self, errand: &Errand, server: &str) -> Result<()> {
-        let unsettled = Condition::any()
-            .add(login::Column::Behind.eq(true))
-            .add(login::Column::State.eq(login::STATE_ERROR));
         let mut silent = 0;
-        for (_, row) in self.locks_first(errand, server, unsettled).await? {
+        for (_, row) in self.unsettled(errand, server).await? {
             if silent == SILENT {
                 tracing::warn!(
                     server,
@@ -964,8 +961,7 @@ impl Effects {
     }
 
     pub(crate) async fn lock_owed(&self, errand: &Errand) -> Result<()> {
-        let behind = Condition::all().add(login::Column::Behind.eq(true));
-        for (serving, row) in self.locks_first(errand, LOCAL, behind).await? {
+        for (serving, row) in self.unsettled(errand, LOCAL).await? {
             if serving {
                 break;
             }
@@ -989,16 +985,15 @@ impl Effects {
         Ok(())
     }
 
-    async fn locks_first(
-        &self,
-        errand: &Errand,
-        server: &str,
-        which: Condition,
-    ) -> Result<Vec<(bool, login::Model)>> {
+    async fn unsettled(&self, errand: &Errand, server: &str) -> Result<Vec<(bool, login::Model)>> {
         let rows = login::Entity::find()
             .filter(login::Column::ServerId.eq(server))
             .filter(login::within_reach())
-            .filter(which)
+            .filter(
+                Condition::any()
+                    .add(login::Column::Behind.eq(true))
+                    .add(login::Column::State.eq(login::STATE_ERROR)),
+            )
             .order_by_asc(login::Column::Name)
             .all(&errand.db)
             .await?;
@@ -1243,7 +1238,7 @@ impl Attached {
         };
         services.iter().any(|service| {
             service.name == MARIADB
-                && service.state == INACTIVE
+                && RESTING.contains(&service.state.as_str())
                 && (service.enabled == Some(false) || self.components.paused(ID))
         })
     }

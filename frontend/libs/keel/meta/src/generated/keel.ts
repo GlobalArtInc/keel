@@ -439,6 +439,7 @@ export interface ConfirmOption {
   param: string;
   label: string;
   hint?: string | null;
+  always?: boolean;
   content: ConfirmContent;
 }
 export interface ConfirmPreview {

@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
-use keel_host::api::{HostExecutor, Origin, component_services, package_fact};
+use keel_host::api::{HostExecutor, Origin, component_programs, component_services, package_fact};
 
 use crate::{PRODUCT, account};
 
@@ -17,6 +17,7 @@ pub(crate) fn definition() -> ComponentDef {
             "hosting.ftp.component.keeps",
             component_services(PRODUCT, [SERVICE]),
         )
+        .programs(component_programs(PRODUCT, [SERVICE]))
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {

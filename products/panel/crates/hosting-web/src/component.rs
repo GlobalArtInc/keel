@@ -1,11 +1,13 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
 use keel::sdk::{ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget};
-use keel_host::api::{HostExecutor, Origin, ServiceUnit, component_services, package_fact};
+use keel_host::api::{
+    HostExecutor, Origin, ServiceUnit, component_programs, component_services, package_fact,
+};
 
 use crate::api::SiteCertificates;
 use crate::host::NGINX;
-use crate::{PRODUCT, site};
+use crate::{PRODUCT, modules, site};
 
 const PHP: &str = "PHP";
 
@@ -33,6 +35,26 @@ pub(crate) fn definition() -> ComponentDef {
         .facts(facts)
         .switch("hosting.site.component.keeps", WebServer(services))
         .may_carry_panel()
+        .programs(
+            [
+                ProgramState::Running,
+                ProgramState::Stopped,
+                ProgramState::Installed,
+                ProgramState::Partial,
+            ]
+            .into_iter()
+            .fold(
+                component_programs(PRODUCT, ["nginx", "php"]).count_modules("php"),
+                |programs, state| {
+                    programs.open(
+                        "php",
+                        state,
+                        "hosting.site.component.modules",
+                        modules::SAVE,
+                    )
+                },
+            ),
+        )
 }
 
 #[async_trait]

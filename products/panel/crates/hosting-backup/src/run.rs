@@ -15,6 +15,7 @@ use keel_hosting_mail::api::{Mailbox, Mailboxes};
 use keel_hosting_web::api::Sites;
 
 use crate::backup::{self, Names};
+use crate::functions::CREATE;
 use crate::ops::{Contents, DatabaseDump, MailboxDir, PACK, SiteArchive, UNPACK};
 use crate::{KEEP_DEFAULT, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names, schedule};
 
@@ -31,6 +32,7 @@ const SITE_GONE: &str = "hosting.backup.error.site_gone";
 const DATABASES: &str = "hosting.database";
 const DATABASES_TITLE: &str = "hosting.database.component.title";
 const DATABASES_OFF: &str = "hosting.backup.error.databases_off";
+const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -239,6 +241,9 @@ fn refuse_paused<P>(call: &Call<P>, databases: &[String]) -> Result<()> {
 }
 
 pub(crate) async fn refuse_early(call: Call<Value>) -> Result<Before> {
+    if !call.principal().scope.admits_write() {
+        return Err(KeelError::forbidden(TOKEN_READ_ONLY).param("function", CREATE));
+    }
     if databases_paused(&call)? {
         let site: Id = serde_json::from_value(call.params()["site"].clone())?;
         refuse_paused(&call, &databases_of(&call, &site).await?)?;

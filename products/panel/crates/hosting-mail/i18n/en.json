@@ -17,6 +17,10 @@
         "mailboxes_one": "1 mailbox",
         "mailboxes_zero": "no mailboxes",
         "panel_lost": "The panel sends its own mail through this server: notifications and password links do not go out",
+        "program": {
+          "dovecot": "Keeps the mailboxes, IMAP",
+          "postfix": "Receives and sends mail"
+        },
         "queue_lost": "Mail that sites send through sendmail waits in the queue; sites that send to port 25 get an error",
         "title": "Mail server"
       },

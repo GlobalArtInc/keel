@@ -1,0 +1,525 @@
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+const PHP: &str = "php";
+const FPM: &str = "-fpm";
+const PHP_COMMON: &str = "php-common";
+const APACHE_PHP: &str = "libapache2-mod-php";
+const EMBED_HEAD: &str = "libphp";
+const EMBED_TAIL: &str = "-embed";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Packages,
+    Php,
+    Cluster,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Program {
+    pub(crate) id: &'static str,
+    pub(crate) title: &'static str,
+    pub(crate) release: &'static str,
+    pub(crate) packages: &'static [&'static str],
+    pub(crate) versioned_by: &'static str,
+    pub(crate) services: &'static [&'static str],
+    pub(crate) kind: Kind,
+    pub(crate) installable: bool,
+    pub(crate) removable: bool,
+    pub(crate) modules: &'static [Module],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Module {
+    pub(crate) id: &'static str,
+    pub(crate) shared: bool,
+    pub(crate) removable: bool,
+}
+
+const fn module(id: &'static str) -> Module {
+    Module {
+        id,
+        shared: true,
+        removable: true,
+    }
+}
+
+static PHP_MODULES: [Module; 13] = [
+    module("bcmath"),
+    module("curl"),
+    module("gd"),
+    module("imagick"),
+    module("intl"),
+    module("mbstring"),
+    module("mysql"),
+    Module {
+        id: "opcache",
+        shared: false,
+        removable: false,
+    },
+    module("pgsql"),
+    module("redis"),
+    module("soap"),
+    module("xml"),
+    module("zip"),
+];
+
+pub(crate) static PROGRAMS: [Program; 8] = [
+    Program {
+        id: "nginx",
+        title: "nginx",
+        release: "1.26",
+        packages: &["nginx"],
+        versioned_by: "nginx",
+        services: &["nginx"],
+        kind: Kind::Packages,
+        installable: false,
+        removable: false,
+        modules: &[],
+    },
+    Program {
+        id: PHP,
+        title: "PHP",
+        release: "8.4",
+        packages: &["php-fpm"],
+        versioned_by: "php-fpm",
+        services: &[],
+        kind: Kind::Php,
+        installable: false,
+        removable: false,
+        modules: &PHP_MODULES,
+    },
+    Program {
+        id: "vsftpd",
+        title: "vsftpd",
+        release: "3.0",
+        packages: &["vsftpd", "libpam-pwdfile"],
+        versioned_by: "vsftpd",
+        services: &["vsftpd"],
+        kind: Kind::Packages,
+        installable: false,
+        removable: false,
+        modules: &[],
+    },
+    Program {
+        id: "mariadb",
+        title: "MariaDB",
+        release: "11.8",
+        packages: &["mariadb-server", "mariadb-client"],
+        versioned_by: "mariadb-server",
+        services: &["mariadb"],
+        kind: Kind::Packages,
+        installable: false,
+        removable: false,
+        modules: &[],
+    },
+    Program {
+        id: "postgresql",
+        title: "PostgreSQL",
+        release: "17",
+        packages: &["postgresql"],
+        versioned_by: "postgresql-17",
+        services: &["postgresql@17-clients"],
+        kind: Kind::Cluster,
+        installable: false,
+        removable: false,
+        modules: &[],
+    },
+    Program {
+        id: "bind",
+        title: "BIND",
+        release: "9.20",
+        packages: &["bind9", "bind9-utils"],
+        versioned_by: "bind9",
+        services: &["named"],
+        kind: Kind::Packages,
+        installable: false,
+        removable: false,
+        modules: &[],
+    },
+    Program {
+        id: "postfix",
+        title: "Postfix",
+        release: "3.10",
+        packages: &["postfix"],
+        versioned_by: "postfix",
+        services: &["postfix"],
+        kind: Kind::Packages,
+        installable: false,
+        removable: false,
+        modules: &[],
+    },
+    Program {
+        id: "dovecot",
+        title: "Dovecot",
+        release: "2.4",
+        packages: &["dovecot-core", "dovecot-imapd", "dovecot-lmtpd"],
+        versioned_by: "dovecot-core",
+        services: &["dovecot"],
+        kind: Kind::Packages,
+        installable: false,
+        removable: false,
+        modules: &[],
+    },
+];
+
+pub(crate) fn program(id: &str) -> Option<&'static Program> {
+    PROGRAMS.iter().find(|program| program.id == id)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Presence {
+    Installed,
+    Partial,
+    Absent,
+}
+
+impl Program {
+    pub(crate) fn module(&self, id: &str) -> Option<&'static Module> {
+        self.modules.iter().find(|module| module.id == id)
+    }
+
+    pub(crate) fn presence(&self, inventory: &Inventory) -> Presence {
+        match self.kind {
+            Kind::Cluster => Presence::Absent,
+            Kind::Packages => presence_of(
+                &self
+                    .packages
+                    .iter()
+                    .map(|package| inventory.state(package))
+                    .collect::<Vec<_>>(),
+            ),
+            Kind::Php => {
+                let states: Vec<Option<Held>> = inventory
+                    .php_versions()
+                    .iter()
+                    .map(|version| inventory.state(&fpm(version)))
+                    .collect();
+                if states.contains(&Some(Held::Whole)) {
+                    Presence::Installed
+                } else {
+                    presence_of(&states)
+                }
+            }
+        }
+    }
+
+    pub(crate) fn version<'i>(&self, inventory: &'i Inventory) -> Option<&'i str> {
+        match self.kind {
+            Kind::Php => inventory
+                .php_version()
+                .and_then(|version| inventory.version(&fpm(&version))),
+            Kind::Packages | Kind::Cluster => inventory.version(self.versioned_by),
+        }
+    }
+
+    pub(crate) fn services(&self, inventory: &Inventory) -> Vec<String> {
+        match self.kind {
+            Kind::Php => inventory
+                .php_versions()
+                .iter()
+                .map(|version| fpm(version))
+                .collect(),
+            Kind::Packages | Kind::Cluster => self
+                .services
+                .iter()
+                .map(|service| (*service).to_owned())
+                .collect(),
+        }
+    }
+
+    pub(crate) fn listed_packages(&self, inventory: &Inventory) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .packages
+            .iter()
+            .copied()
+            .chain([self.versioned_by])
+            .map(str::to_owned)
+            .collect();
+        if self.kind == Kind::Php {
+            names.extend(self.services(inventory));
+        }
+        let mut listed: Vec<String> = Vec::with_capacity(names.len());
+        for name in names {
+            if !listed.contains(&name) {
+                listed.push(name);
+            }
+        }
+        listed
+    }
+
+    pub(crate) fn covers(&self, package: &str) -> bool {
+        if self.packages.contains(&package) || package == self.versioned_by {
+            return true;
+        }
+        self.kind == Kind::Php
+            && (package == PHP_COMMON
+                || self
+                    .modules
+                    .iter()
+                    .any(|module| module.shared && package == shared_name(module))
+                || versioned_php(package))
+    }
+}
+
+impl Module {
+    pub(crate) fn asked(&self, version: &str) -> String {
+        if self.shared {
+            shared_name(self)
+        } else {
+            self.held_by(version)
+        }
+    }
+
+    pub(crate) fn held_by(&self, version: &str) -> String {
+        format!("{PHP}{version}-{}", self.id)
+    }
+
+    pub(crate) fn packages(&self, version: &str) -> Vec<String> {
+        let mut packages = vec![self.held_by(version)];
+        if self.shared {
+            packages.push(shared_name(self));
+        }
+        packages
+    }
+}
+
+fn shared_name(module: &Module) -> String {
+    format!("{PHP}-{}", module.id)
+}
+
+pub(crate) fn fpm(version: &str) -> String {
+    format!("{PHP}{version}{FPM}")
+}
+
+pub(crate) fn fpm_version(service: &str) -> Option<&str> {
+    service
+        .strip_prefix(PHP)?
+        .strip_suffix(FPM)
+        .filter(|version| is_version(version))
+}
+
+fn presence_of(states: &[Option<Held>]) -> Presence {
+    if states.iter().all(Option::is_none) {
+        Presence::Absent
+    } else if states.iter().all(|state| *state == Some(Held::Whole)) {
+        Presence::Installed
+    } else {
+        Presence::Partial
+    }
+}
+
+fn versioned_php(package: &str) -> bool {
+    if let Some(version) = package.strip_prefix(APACHE_PHP) {
+        return is_version(version);
+    }
+    if let Some(version) = package
+        .strip_prefix(EMBED_HEAD)
+        .and_then(|rest| rest.strip_suffix(EMBED_TAIL))
+    {
+        return is_version(version);
+    }
+    package.strip_prefix(PHP).is_some_and(|rest| {
+        is_version(
+            rest.split_once('-')
+                .map_or(rest, |(version, _extension)| version),
+        )
+    })
+}
+
+fn is_version(text: &str) -> bool {
+    text.split_once('.').is_some_and(|(major, minor)| {
+        [major, minor]
+            .iter()
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Held {
+    Whole,
+    Broken,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Inventory {
+    packages: BTreeMap<String, (Held, String)>,
+}
+
+impl Inventory {
+    pub(crate) fn parse(text: &str) -> Self {
+        let mut packages = BTreeMap::new();
+        for line in text.lines() {
+            let mut fields = line.split('\t');
+            let (Some(name), Some(status), Some(version)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let held = match (status.as_bytes().get(1), status.as_bytes().get(2)) {
+                (Some(b'n' | b'c') | None, _) => continue,
+                (Some(b'i'), None | Some(b' ')) => Held::Whole,
+                _ => Held::Broken,
+            };
+            packages
+                .entry(name.to_owned())
+                .and_modify(|(known, _)| {
+                    if held == Held::Broken {
+                        *known = Held::Broken;
+                    }
+                })
+                .or_insert_with(|| (held, version.to_owned()));
+        }
+        Self { packages }
+    }
+
+    pub(crate) fn state(&self, package: &str) -> Option<Held> {
+        self.packages.get(package).map(|(held, _)| *held)
+    }
+
+    pub(crate) fn version(&self, package: &str) -> Option<&str> {
+        self.packages
+            .get(package)
+            .filter(|(held, _)| *held == Held::Whole)
+            .map(|(_, version)| version.as_str())
+    }
+
+    pub(crate) fn broken(&self, program: &Program) -> Vec<&str> {
+        self.packages
+            .iter()
+            .filter(|(name, (held, _))| *held == Held::Broken && program.covers(name))
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+
+    pub(crate) fn php_versions(&self) -> Vec<String> {
+        let mut versions: Vec<&str> = self
+            .packages
+            .keys()
+            .filter_map(|name| fpm_version(name))
+            .collect();
+        versions.sort_by_key(|version| numbers(version));
+        versions.into_iter().map(str::to_owned).collect()
+    }
+
+    pub(crate) fn php_version(&self) -> Option<String> {
+        let versions = self.php_versions();
+        let preferred = self
+            .packages
+            .get("php-fpm")
+            .map(|(_, version)| default_php(version))
+            .filter(|version| versions.iter().any(|known| known == version));
+        preferred.map(str::to_owned).or(versions.last().cloned())
+    }
+}
+
+fn default_php(version: &str) -> &str {
+    let without_epoch = version.split_once(':').map_or(version, |(_, rest)| rest);
+    without_epoch
+        .split(['+', '-', '~'])
+        .next()
+        .unwrap_or(without_epoch)
+}
+
+fn numbers(version: &str) -> Vec<u32> {
+    version
+        .split('.')
+        .filter_map(|part| part.parse().ok())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEBIAN_13: &str = "libc6\tii \t2.41-12+deb13u6\nmariadb-server\tii \t1:11.8.3-0+deb13u1\nnginx\tii \t1.26.3-3+deb13u1\nphp-common\tii \t2:96\nphp-curl\tun \t\nphp-fpm\tii \t2:8.4+96\nphp8.4-curl\trc \t8.4.29-1~deb13u1\nphp8.4-fpm\tii \t8.4.29-1~deb13u1\nphp8.4-gd\tiHR\t8.4.29-1~deb13u1\nphp8.4-opcache\tii \t8.4.29-1~deb13u1\npostgresql\tii \t17+278\npostgresql-17\tii \t17.12-0+deb13u1\nvsftpd\tiF \t3.0.5-0.2\n";
+
+    #[test]
+    fn a_program_is_there_when_its_packages_are_whole_and_postgresql_never_by_packages_alone() {
+        let inventory = Inventory::parse(DEBIAN_13);
+        let expected = [
+            ("nginx", Presence::Installed, Some("1.26.3-3+deb13u1")),
+            ("php", Presence::Installed, Some("8.4.29-1~deb13u1")),
+            ("vsftpd", Presence::Partial, None),
+            ("mariadb", Presence::Partial, Some("1:11.8.3-0+deb13u1")),
+            ("postgresql", Presence::Absent, Some("17.12-0+deb13u1")),
+            ("bind", Presence::Absent, None),
+            ("postfix", Presence::Absent, None),
+            ("dovecot", Presence::Absent, None),
+        ];
+        assert_eq!(expected.len(), PROGRAMS.len());
+        for (id, presence, version) in expected {
+            let program = program(id).unwrap();
+            assert_eq!(program.presence(&inventory), presence, "{id}");
+            assert_eq!(program.version(&inventory), version, "{id}");
+        }
+        assert_eq!(program("apache2"), None);
+    }
+
+    #[test]
+    fn a_package_is_whole_broken_or_not_held_by_its_dpkg_state() {
+        let inventory = Inventory::parse(DEBIAN_13);
+        assert_eq!(inventory.state("nginx"), Some(Held::Whole));
+        assert_eq!(inventory.state("vsftpd"), Some(Held::Broken));
+        assert_eq!(inventory.state("php8.4-gd"), Some(Held::Broken));
+        assert_eq!(inventory.version("php8.4-gd"), None);
+        for absent in ["php-curl", "php8.4-curl", "nosuch"] {
+            assert_eq!(inventory.state(absent), None, "{absent}");
+        }
+        let twice = Inventory::parse("libx\tii \t1\nlibx\tiU \t1\n");
+        assert_eq!(twice.state("libx"), Some(Held::Broken));
+    }
+
+    #[test]
+    fn the_php_of_the_modules_is_the_one_of_the_default_package_and_else_the_newest() {
+        let two = "php8.4-fpm\tii \t8.4.29\nphp8.10-fpm\tii \t8.10.1\nphp8.x-fpm\tii \t1\n";
+        let inventory = Inventory::parse(two);
+        assert_eq!(inventory.php_versions(), ["8.4", "8.10"]);
+        assert_eq!(inventory.php_version().as_deref(), Some("8.10"));
+        let inventory = Inventory::parse(&format!("{two}php-fpm\tii \t2:8.4+96\n"));
+        assert_eq!(inventory.php_version().as_deref(), Some("8.4"));
+        assert_eq!(Inventory::default().php_version(), None);
+    }
+
+    #[test]
+    fn a_module_asks_for_the_default_package_and_opcache_for_the_one_of_the_version() {
+        let php = program("php").unwrap();
+        let curl = php.module("curl").unwrap();
+        assert_eq!(curl.asked("8.4"), "php-curl");
+        assert_eq!(curl.packages("8.4"), ["php8.4-curl", "php-curl"]);
+        let opcache = php.module("opcache").unwrap();
+        assert_eq!(opcache.asked("8.4"), "php8.4-opcache");
+        assert!(!opcache.removable);
+        assert_eq!(php.module("xdebug"), None);
+        assert_eq!(program("nginx").unwrap().module("curl"), None);
+    }
+
+    #[test]
+    fn php_covers_the_packages_of_its_own_sources_and_nothing_that_only_looks_like_them() {
+        let php = program("php").unwrap();
+        for own in [
+            "php-fpm",
+            "php-common",
+            "php-gd",
+            "php8.4",
+            "php8.4-common",
+            "libapache2-mod-php8.4",
+            "libphp8.4-embed",
+        ] {
+            assert!(php.covers(own), "{own}");
+        }
+        for foreign in [
+            "php-symfony-console",
+            "phpmyadmin",
+            "php-opcache",
+            "php8",
+            "libphp-phpmailer",
+            "libapache2-mod-php-extra",
+            "libgd3",
+        ] {
+            assert!(!php.covers(foreign), "{foreign}");
+        }
+    }
+}

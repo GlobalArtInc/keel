@@ -61,6 +61,7 @@ pub(crate) struct Outlook {
     pub before: BTreeMap<String, ComponentState>,
     pub after: BTreeMap<String, ComponentState>,
     pub settling: Vec<String>,
+    pub barred: Option<(String, IpNet)>,
 }
 
 enum Press {
@@ -283,18 +284,33 @@ impl Switches {
         db: &C,
         ids: &[String],
     ) -> Result<Outlook, ComponentsError> {
-        let press = Press::Off {
+        self.foresee(&read(db).await?, ids)
+    }
+
+    fn foresee(&self, record: &Record, ids: &[String]) -> Result<Outlook, ComponentsError> {
+        let press = |hide| Press::Off {
             at: DateTime::UNIX_EPOCH,
             by: String::new(),
-            hide: false,
+            hide,
         };
-        let mut record = read(db).await?;
-        let before = self.states_of(&record);
-        let settling = self.apply(&mut record, ids, &press)?.settling;
+        let mut after = record.clone();
+        let (settling, barred) = match self.apply(&mut after, ids, &press(false)) {
+            Ok(turned) => (turned.settling, None),
+            Err(ComponentsError::CarriesPanel { id, proxy }) => {
+                after = record.clone();
+                let hidden = self.apply(&mut after, ids, &press(true))?;
+                if hidden.changed.is_empty() {
+                    return Err(ComponentsError::CarriesPanel { id, proxy });
+                }
+                (hidden.settling, Some((id, proxy)))
+            }
+            Err(error) => return Err(error),
+        };
         Ok(Outlook {
-            before,
-            after: self.states_of(&record),
+            before: self.states_of(record),
+            after: self.states_of(&after),
             settling,
+            barred,
         })
     }
 
@@ -430,14 +446,15 @@ impl Switches {
                     } else {
                         OffMode::Hidden
                     };
-                    let known = record.get(id);
-                    let moved = known.is_none_or(|entry| entry.mode != mode);
+                    let resting = self.resting(record, id).map(|(mode, _)| mode);
+                    let kept = *hide && resting == Some(OffMode::Stopped);
+                    let moved = !kept && record.get(id).is_none_or(|entry| entry.mode != mode);
                     if moved {
                         let entry = TurnedOff {
                             at: *at,
                             by: by.clone(),
                             mode,
-                            stopped: known.map(|entry| entry.stopped.clone()).unwrap_or_default(),
+                            stopped: Vec::new(),
                         };
                         record.insert(id.clone(), entry);
                     }
@@ -448,7 +465,7 @@ impl Switches {
                 turned.changed.push(id.clone());
             }
         }
-        if let Press::Off { .. } = press {
+        if let Press::Off { hide: false, .. } = press {
             self.leaves_the_panel_open(record, ids)?;
         }
         for def in self.falling() {
@@ -463,8 +480,10 @@ impl Switches {
                         && (ids.iter().any(|id| id == def.id())
                             || names.iter().any(|name| restored.contains(name)))
                 }
-                Press::Off { .. } => {
-                    mode == Some(OffMode::Stopped) && ids.iter().any(|id| self.leans(def.id(), id))
+                Press::Off { hide, .. } => {
+                    !hide
+                        && mode == Some(OffMode::Stopped)
+                        && ids.iter().any(|id| self.leans(def.id(), id))
                 }
             };
             if due {
@@ -482,7 +501,8 @@ impl Switches {
                         });
                     }
                 }
-                Press::Off { .. } => {
+                Press::Off { hide: true, .. } => {}
+                Press::Off { hide: false, .. } => {
                     let stopped = self.stopped_with(&turned.settling, id);
                     if let Some(entry) = record.get_mut(id)
                         && entry.mode == OffMode::Stopped
@@ -956,15 +976,50 @@ mod tests {
             turned(&[], &["ftp"], &["vsftpd"])
         );
         assert_eq!(
-            press(&served, &mut record, &["ftp"], &off(true)).unwrap(),
-            turned(&["ftp"], &[], &[])
-        );
-        assert_eq!(served.state(&record, "ftp"), ComponentState::Hidden);
-        assert_eq!(
             press(&served, &mut record, &["ftp"], &Press::On).unwrap(),
             stop
         );
         assert!(record.is_empty());
+    }
+
+    #[test]
+    fn hiding_a_stopped_part_or_one_stopped_with_it_changes_nothing_and_its_work_stays_paused() {
+        let web = web(&[]);
+        let mut record = Record::new();
+        press(&web, &mut record, &["site"], &off(false)).unwrap();
+        let stopped = record.clone();
+        for ids in [&["site"][..], &["ftp"], &["site", "backup"]] {
+            assert_eq!(
+                press(&web, &mut record, ids, &off(true)).unwrap(),
+                Turned::default(),
+                "{ids:?}"
+            );
+            assert_eq!(record, stopped, "{ids:?}");
+        }
+        web.replace(web.snapshot(1, &record));
+        assert_eq!(web.state(&record, "site"), ComponentState::Off);
+        for key in ["site.renew", "ftp.list", "backup.due"] {
+            assert!(web.paused(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_part_the_panel_is_reached_through_is_foreseen_as_hidden_and_not_twice() {
+        let web = web(&["127.0.0.1/32"]);
+        let site = ["site".to_owned()];
+        let mut record = Record::new();
+        let outlook = web.foresee(&record, &site).unwrap();
+        assert_eq!(
+            outlook.barred,
+            Some(("site".to_owned(), "127.0.0.1/32".parse().unwrap()))
+        );
+        assert!(outlook.settling.is_empty());
+        assert_eq!(outlook.after["site"], ComponentState::Hidden);
+        press(&web, &mut record, &["site"], &off(true)).unwrap();
+        assert!(matches!(
+            web.foresee(&record, &site),
+            Err(ComponentsError::CarriesPanel { .. })
+        ));
     }
 
     #[test]
@@ -1010,7 +1065,7 @@ mod tests {
             ("site", off(false), None, start),
             ("site", Press::On, start, start),
             ("ftp", off(false), stop, stop),
-            ("ftp", off(true), None, None),
+            ("ftp", off(true), stop, stop),
         ] {
             press(&served, &mut record, &[ids], &how).unwrap();
             assert_eq!(served.target(&record, ftp, false), plain, "{record:?}");
@@ -1061,6 +1116,7 @@ mod tests {
         );
         assert_eq!(web.state(&record, "backup"), ComponentState::Off);
         assert_eq!(paused(&record), [false, false, true, false, false]);
+        record.remove("backup");
         press(&web, &mut record, &["backup"], &off(true)).unwrap();
         press(&web, &mut record, &["site"], &off(false)).unwrap();
         assert_eq!(paused(&record), [true, true, false, false, false]);
@@ -1093,8 +1149,8 @@ mod tests {
         };
         let mut record = Record::new();
         press(&web, &mut record, &["site"], &off(false)).unwrap();
-        press(&web, &mut record, &["site"], &off(true)).unwrap();
         assert_eq!(record["site"].stopped, ["vsftpd", "php8.4-fpm"]);
+        record.get_mut("site").unwrap().mode = OffMode::Hidden;
         assert_eq!(raised(&record), [None; 2]);
         let started = press(&web, &mut record, &["site"], &Press::On).unwrap();
         assert_eq!(started.settling, ["ftp", "site"]);

@@ -359,7 +359,8 @@ stays off until the typed text equals it, Enter before that sends nothing; an ac
 dialog opens, and the `ConfirmPreview` it answers fills the title, the banner (in the tone
 `banner_status`, `info` unless it says `warning`), the text and the items, the first six of them in
 sight and the rest one press away, the button keeping the label of the action; an `option` in the
-answer is drawn as a checkbox with its hint, as described in [10-contracts.md](10-contracts.md); when the call fails the failure is shown as
+answer is drawn as a checkbox with its hint, or without one when it is `always` and its parameter
+goes with every confirmation, as described in [10-contracts.md](10-contracts.md); when the call fails the failure is shown as
 a failed action's and the action does not run, and while it is pending no other confirmation
 opens), `hidden_if`, `default`; `row_actions`; an `empty` state, a title and nothing else when the action it
 names is in the panel of actions (a `new` action always is), a plain button when it is not, never an
@@ -505,15 +506,18 @@ span where it does not, both with the whole value in the `title`. The server alr
 alternative whose screen the caller cannot call down to a plain one, so the browser never has to
 guess permissions.
 
-A list that declares `fixed_if` has rows the user cannot act on. A row for which the condition
-holds has no checkbox, no row menu (and no context menu), no default action and no part in a
-selection: the list drops its key from every change of the selection, so "select all" takes the
+A list that declares `fixed_if` has rows the user cannot pick. A row for which the condition
+holds has no checkbox, no default action and no part in a selection, and its row menu and context
+menu hold only its `row_only` actions; with none of them it has no menu. The list drops its key from every change of the selection, so "select all" takes the
 other rows and a toolbar action never receives it. phoenix-ui has no per-row switch for the
 checkbox and the kebab yet, so the list marks the row element with `data-fixed` after each render
 (`markFixedRows` in `list/fixed.ts`, run after every render of the list and on every change of the
-table's DOM), sets `inert` on the checkbox and on the menu button and hides both with a style; a
+table's DOM), sets `inert` on the checkbox and hides it with a style; a
 `rowSelectable` input in phoenix-ui would replace the marking, and the header checkbox stays
 unchecked while a fixed row is on the page.
+
+A row whose every action is hidden has no row menu and no context menu, and it keeps its checkbox
+unless it is fixed: the same pass marks it with `data-bare` and sets `inert` on the menu button.
 
 A click anywhere on a row runs the default action. A list without a default action, and a fixed row
 of any list, opens the link of the primary column instead, the same one the click on the cell opens;
@@ -880,7 +884,23 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   only left the screens; it shows `stateText` when only a needed component holds it there, "Off with
   {name}" or "Hidden with {name}", and when a service does not match, does not answer or is on its
   way, such as "Off, {services} is still running" or "Stopping {services}"), the sections it hides
-  (the labels of its menu nodes, in menu order), what is on this server and what it needs. `keel.component.on` and `keel.component.off` are
+  (the labels of its menu nodes, in menu order) and what is on this server. The programs of a component are rows of their own under it,
+  drawn nested (`nested_from`): the name, the state ("Running", "Stopped", "Installed", "Partly installed",
+  "Not installed", or nothing when it is not known), under "On this server" the version and the words
+  of its link, such as "8.4.29, 6 modules", and under "Covers" what it does for the component. The
+  kernel adds to that column one `links` alternative for each screen the programs of the loaded
+  components may open. Turn on and Turn off are not for a program row. While no
+  program offers Install or Remove such a row is fixed (`fixed_if`) and cannot be selected, so
+  selecting every row takes the components alone. Otherwise it can be selected, and with one
+  such row selected Install opens the installation of a program that is not installed (`openScreen`)
+  and Remove calls the function that removes an installed one with the `removeId` of the row, after a
+  dialog that takes its text from `keel.component.removal` and asks to type the name of the program.
+  The menu of the row holds the same two and Modules, as far as they are for this program; a program
+  with none of them has no menu. While the component is off or hidden, its programs have no link and no
+  removal, and the words of the link are not shown. While the
+  state of every program of a component is known, the row of the component leaves their packages out
+  of "On this server". The list counts the rows of programs in its total and offers neither search
+  nor sorting, so a program stays under its component. `keel.component.on` and `keel.component.off` are
   `group` actions over `{ ids }`: Turn on is hidden for a row whose needed component is off and for
   one that is on with its services running, Turn off for a row that is off with its services stopped
   and for a hidden one that has nothing to stop or pause; the row says so in `startable` and `stoppable`. Turn
@@ -896,12 +916,20 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   holds nothing gets a note over the list. For the dialog a module may add `<key>_kept` and
   `<key>_kept_one`, a clause about what keeps working while the component is off; the clauses of the
   counts above zero make up the banner, and the kernel adds none of its own. The dialog of a
-  component that stops services names them and what is kept in the banner and lists the consequences
+  component that stops services names them and what is kept in a `warning` banner and lists the
+  consequences
   under "What this changes": `<key>_lost` and `<key>_lost_one`, such as "4 FTP accounts can no longer
   sign in", with "they need Web server" behind those of a component that goes only because of a need,
   then what leaves the menu, a section by its own name when all of its tabs leave. `<key>_kept` is told
   only of a component that ends up hidden, and not of one whose services are not installed or already
-  stopped, because nothing of it works.
+  stopped, because nothing of it works. Under the consequences the dialog offers "Only hide it, keep
+  {services} running": ticked, it shows the dialog of hiding and sends `hide: true`. It is not offered
+  when a chosen component is already off and its services still run. For a component the panel itself is
+  reached through, the dialog says in a `warning` banner why it cannot be stopped and that it will only be hidden, and its
+  confirmation sends `hide: true`. The hint under it
+  is made of `<key>_hidden`, such as "FTP accounts keep signing in", or of the `_kept` clause when a
+  module has none, for everything that would stop or pause. When no service would stop, there is no
+  checkbox and the banner has no tone.
 - The shell consumes the event stream: the progress modal, the task drawer and the notification
   centre above, scope-filtered `data.invalidate` through the lists, and catch-up by
   `Last-Event-ID`; the shell arms `KeelEvents` once and the client binds the stream to the

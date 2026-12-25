@@ -4,6 +4,7 @@ set -Eeuo pipefail
 OPT=/opt/keel
 ETC=/etc/keel
 LIB=/var/lib/keel
+SOFTWARE=/var/lib/keel-software
 RUN=/run/keel
 UNIT_DIR=/etc/systemd/system
 UNITS=(keel.service keel-privileged.service keel-update.path keel-update.service)
@@ -27,15 +28,15 @@ keel-update.path and keel-update.service, removes the units and the drop-in
 $UNIT_DROP_IN_DIR/keel-panel.conf of the panel, the sockets
 $RUN/agent.sock and $RUN/core.sock they left behind, $LINK and $OPT.
 The configuration in $ETC (config.yaml and the host agent policy agent.yaml),
-the data in $LIB, the unix user keel and the Postgres database keel stay in
-place.
+the data in $LIB, the records of the software jobs in $SOFTWARE,
+the unix user keel and the Postgres database keel stay in place.
 
-With --purge: also removes $ETC, $LIB, $RUN, the unix user and group keel,
-and drops the database keel and the role keel from the Postgres server on
-$PG_SOCKET_DIR. The Postgres server itself is left installed. The backup
-archives under $LIB/backups go with $LIB; take one with "keel backup
---with-secret-key" and copy it elsewhere first, or pass --keep-backups to
-leave $LIB/backups in place.
+With --purge: also removes $ETC, $LIB, $SOFTWARE, $RUN,
+the unix user and group keel, and drops the database keel and the role keel
+from the Postgres server on $PG_SOCKET_DIR. The Postgres server itself
+is left installed. The backup archives under $LIB/backups go with $LIB;
+take one with "keel backup --with-secret-key" and copy it elsewhere first,
+or pass --keep-backups to leave $LIB/backups in place.
 
   --purge         remove the data as well
   --keep-backups  with --purge, keep $LIB/backups and remove the rest of $LIB
@@ -85,7 +86,7 @@ confirm() {
   say ""
   if [ "$purge" -eq 1 ]; then
     say "This removes keel from $(hostname) together with its data:"
-    say "  ${UNITS[*]}, $LINK, $OPT, $ETC, $LIB, $RUN,"
+    say "  ${UNITS[*]}, $LINK, $OPT, $ETC, $LIB, $SOFTWARE, $RUN,"
     say "  the unix user and group keel, the database keel and the role keel."
     if [ "$keep_backups" -eq 1 ]; then
       say "  $LIB/backups is kept."
@@ -95,7 +96,7 @@ confirm() {
   else
     say "This removes the keel units and binary from $(hostname):"
     say "  ${UNITS[*]}, $LINK, $OPT."
-    say "  $ETC, $LIB, the unix user keel and the database keel stay in place."
+    say "  $ETC, $LIB, $SOFTWARE, the unix user keel and the database keel stay in place."
   fi
   say ""
   if [ "$yes" -eq 1 ]; then
@@ -206,9 +207,9 @@ drop_database() {
 }
 
 remove_data() {
-  begin "removing $ETC, $LIB and $RUN"
+  begin "removing $ETC, $LIB, $SOFTWARE and $RUN"
   local path entry
-  for path in "$ETC" "$RUN"; do
+  for path in "$ETC" "$RUN" "$SOFTWARE"; do
     if [ -e "$path" ]; then
       rm -rf "$path"
       say "removed $path"
@@ -251,7 +252,7 @@ report() {
   elif [ "$purge" -eq 1 ]; then
     say "keel is removed from $(hostname) together with its data. The Postgres server stays installed."
   else
-    say "keel is removed from $(hostname). Kept: $ETC, $LIB, the unix user keel and the database keel."
+    say "keel is removed from $(hostname). Kept: $ETC, $LIB, $SOFTWARE, the unix user keel and the database keel."
     say "Run uninstall.sh --purge to remove them as well."
   fi
 }
