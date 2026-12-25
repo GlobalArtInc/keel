@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 keel=${1:-}
 problems=0
 workflow=.github/workflows/release.yml
+ci_workflow=.github/workflows/ci.yml
 channel_file=crates/release/channel.json
 units=(keel.service keel-privileged.service keel-update.path keel-update.service)
 
@@ -70,6 +71,8 @@ check "bash -n hack/check-release.sh" bash -n hack/check-release.sh
 check "hack/release.py is executable" test -x hack/release.py
 check "hack/release.py parses" python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' hack/release.py
 check "hack/release.py --help prints the usage" bash -c 'python3 hack/release.py --help | grep -q "^usage: hack/release.py"'
+check "hack/notices.py is executable" test -x hack/notices.py
+check "hack/notices.py --help prints the usage" bash -c 'python3 -B hack/notices.py --help | grep -q "^usage: hack/notices.py"'
 if command -v shellcheck >/dev/null 2>&1; then
   check "shellcheck" shellcheck -s bash -S warning hack/check-release.sh
 else
@@ -92,6 +95,9 @@ check "$refresh_workflow runs on a schedule and by hand" grep -qE '^  workflow_d
 if command -v actionlint >/dev/null 2>&1; then
   check "actionlint $refresh_workflow" actionlint "$refresh_workflow"
 fi
+restic_job=$(sed -n '/^  restic:$/,/^  [a-z-]*:$/p' "$ci_workflow")
+check "$ci_workflow runs the restic of hack/release.py" grep -qF 'env -i "$RUNNER_TEMP/restic" version' <<<"$restic_job"
+check "$ci_workflow runs it in a job that names no secret, keeps no token and builds nothing" test "$(grep -cE 'secrets|github\.token|cargo' <<<"$restic_job") $(grep -cE '^          persist-credentials: false$' <<<"$restic_job")" = "0 1"
 check "$workflow refuses a tag without an annotation" grep -qF 'git cat-file -t "$GITHUB_REF_NAME"' "$workflow"
 check "$workflow checks the binary against the tag" grep -qF 'expected="keel ${GITHUB_REF_NAME#keel-v}"' "$workflow"
 
@@ -349,6 +355,98 @@ case("another-field", real.read_bytes(), {"restic": {**tools["restic"], "path": 
 PYTHON
 }
 
+release_with_notices() {
+  local notices=$1
+  shift
+  python3 -B -c '
+import pathlib, sys
+sys.path.insert(0, "hack")
+import release
+release.TOOL_NOTICES["restic"] = pathlib.Path(sys.argv[1])
+try:
+    release.main(sys.argv[2:])
+except release.Failure as failure:
+    sys.exit(str(failure))
+' "$notices" --tag "keel-v$version" --binary "$keel" --notes-file "$tmp/notes.txt" --dry-run --out "$tmp/refused" --tools-dir "$tools_dir" "$@"
+}
+
+refuses_notices() {
+  fails_with "$2" release_with_notices "$tmp/$1.NOTICES"
+}
+
+notices_cover() {
+  python3 - "$1" "$2" <<'PYTHON'
+import re, sys
+
+binary, notices = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+modules = set(re.findall(rb"\ndep\t([^\t\n]+)\t([^\t\n]+)\th1:", binary))
+go = re.search(rb"\xff Go buildinf:.{18}.(go[0-9.]+)", binary, re.DOTALL)
+names = [b"%s@%s/" % module for module in modules] + ([go[1] + b"/"] if go else [])
+absent = [name.decode() for name in names if b"\n" + name not in notices]
+if not modules or not go or absent:
+    print(f"  {len(modules)} modules, Go {go and go[1]}, absent: {absent}", file=sys.stderr)
+    sys.exit(1)
+PYTHON
+}
+
+notices_cases() {
+  python3 -B - <<'PYTHON'
+import base64, hashlib, io, sys, zipfile
+sys.path.insert(0, "hack")
+import notices, release
+
+def served(files, method=zipfile.ZIP_DEFLATED):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", method) as archive:
+        for name, text in files.items():
+            archive.writestr(f"example.org/Mod@v1.0.0/{name}", text)
+    lines = "".join(
+        f"{hashlib.sha256(text.encode()).hexdigest()}  example.org/Mod@v1.0.0/{name}\n"
+        for name, text in sorted(files.items())
+    )
+    return buffer.getvalue(), base64.b64encode(hashlib.sha256(lines.encode()).digest()).decode()
+
+def collected(files, sum=None, method=zipfile.ZIP_DEFLATED):
+    content, right = served(files, method)
+    asked = []
+    release.download = lambda name, url, limit: asked.append(url) or content
+    line = f"\tdep\texample.org/Mod\tv1.0.0\th1:{sum or right}\n"
+    _, [module] = notices.build_of(f"restic: go1.27.4\n{line}")
+    texts = notices.texts_of_module(module)
+    assert asked == ["https://proxy.golang.org/example.org/!mod/@v/v1.0.0.zip"], asked
+    return [(text.origin.split("/", 2)[2], text.content, bool(text.source)) for text in texts]
+
+source = "package mod"
+mozilla = "Mozilla Public\r\nLicense, version 2.0\r\n"
+replaced = "restic: go1.27.4\n\tdep\ta\tv1\n\t=>\tb\tv1\th1:x\n"
+whole = {"LICENSE": "a", "NOTICE.txt": "b", "README.md": "c"}
+joined = f"NOTICE.txt\n{hashlib.sha256(b'c').hexdigest()}  example.org/Mod@v1.0.0/README.md"
+notices.SOURCE_LIMIT = 3_000_000
+failed = False
+for name, attempt, outcome in [
+    ("nested terms and a notice", lambda: collected({"LICENSE": "a", "in/NOTICE.txt": "b", "license.go": source}), [("LICENSE", "a", False), ("in/NOTICE.txt", "b", False)]),
+    ("terms that ask for the source", lambda: collected({"COPYING": mozilla}), [("COPYING", "Mozilla Public\nLicense, version 2.0", True)]),
+    ("another sum", lambda: collected({"LICENSE": "a"}, "AAAA"), "the binary names h1:AAAA"),
+    ("two files joined in one name under the right sum", lambda: collected({"LICENSE": "a", joined: "b"}, served(whole)[1]), "holds a control character in the name"),
+    ("a compression without a limit", lambda: collected({"LICENSE": "a"}, method=zipfile.ZIP_BZIP2), "in a compression Go does not read"),
+    ("files above the limit together", lambda: collected({"LICENSE": "a", "a.go": "0" * 2_000_000, "b.go": "0" * 2_000_000}), "unpacks to more than 3000000 bytes"),
+    ("no license", lambda: collected({"NOTICE": "a", "mod.go": source}), "carries no text of a license"),
+    ("a license of a part alone", lambda: collected({"in/LICENSE": "a"}), "carries no text of a license"),
+    ("an empty license", lambda: collected({"LICENSE": "\n"}), "is empty"),
+    ("a replaced module", lambda: notices.build_of(replaced), "a module without a sum"),
+    ("no module", lambda: notices.build_of("restic: go1.27.4\n"), "names no module"),
+]:
+    try:
+        said = attempt()
+    except release.Failure as failure:
+        said = str(failure)
+    if said != outcome and not (isinstance(said, str) and isinstance(outcome, str) and outcome in said):
+        print(f"  {name}: {said}", file=sys.stderr)
+        failed = True
+sys.exit(failed)
+PYTHON
+}
+
 refuses_tool() {
   fails_with "$2" bare_dry_run --tag "keel-v$version" --out "$tmp/refused" --tools-file "$tmp/cases/$1/tools.json" --tools-dir "$tmp/cases/$1"
 }
@@ -454,7 +552,8 @@ done
 check "the archive carries the import reader share/import/read-mgr5.py as a plain file" grep -qE '^-rw-r--r-- .* share/import/read-mgr5.py$' <<<"$listing"
 check "the archive carries tools/restic as an executable" grep -qE '^-rwxr-xr-x .* tools/restic$' <<<"$listing"
 check "the archive carries the terms of restic as a plain file" grep -qE '^-rw-r--r-- .* tools/restic.LICENSE$' <<<"$listing"
-check "the archive carries nothing else under tools" test "$(grep -c ' tools/.' <<<"$listing")" = "2"
+check "the archive carries the notices of restic as a plain file" grep -qE '^-rw-r--r-- .* tools/restic.NOTICES$' <<<"$listing"
+check "the archive carries nothing else under tools" test "$(grep -c ' tools/.' <<<"$listing")" = "3"
 check "the archive carries regular files and directories alone" test -z "$(grep -vE '^[-d]' <<<"$listing")"
 check "the archive carries no setuid, setgid or sticky bit" test -z "$(grep -E '^.{1,9}[sStT]' <<<"$listing")"
 mkdir -p "$tmp/unpacked"
@@ -464,6 +563,8 @@ check "the unpacked install.sh is the published one" cmp -s "$tmp/unpacked/deplo
 check "the unpacked agent.yaml is the repository's template" cmp -s "$tmp/unpacked/deploy/agent.yaml" deploy/agent.yaml
 check "the unpacked import reader is the file of the tree" cmp -s "$tmp/unpacked/share/import/read-mgr5.py" products/import/reader/read-mgr5.py
 check "the unpacked terms of restic are the file of the tree" cmp -s "$tmp/unpacked/tools/restic.LICENSE" hack/restic.LICENSE
+check "the unpacked notices of restic are the file of the tree" cmp -s "$tmp/unpacked/tools/restic.NOTICES" hack/restic.NOTICES
+check "the notices name every module inside the unpacked restic and its Go" notices_cover "$tmp/unpacked/tools/restic" "$tmp/unpacked/tools/restic.NOTICES"
 printf '#!/bin/sh\necho "the tool ran with $1"\n' > "$tmp/stand-in"
 chmod +x "$tmp/stand-in"
 check "a packaged tool is not run while the key of the releases is in the environment" fails_with "is not run" with_the_key_of_the_releases version_of_tool "$tmp/stand-in"
@@ -512,6 +613,10 @@ check "a restic above 64 MB is refused" refuses_tool large "unpacks to more than
 check "a restic whose bz2 stream is cut is refused" refuses_tool cut "is not one whole bz2 stream"
 check "a tool the release does not ship is refused in the tools file" refuses_tool another-tool "must name exactly the tools a release ships: restic"
 check "an unknown field is refused in the tools file" refuses_tool another-field "must carry exactly version, license, linux_amd64, linux_arm64"
+check "a restic without notices is refused" refuses_notices absent "could not read the notices of restic"
+printf 'Notices for the third-party code in restic 0.0.1\n' > "$tmp/older.NOTICES"
+check "a restic with the notices of another version is refused" refuses_notices older "not with 'Notices for the third-party code in restic $tool_version'"
+check "notices are not collected from a source with another sum, a forged name or no license, nor for a replaced module" notices_cases
 check "a refused tool leaves nothing in the channel" test ! -e "$tmp/refused"
 printf '{"contract": 1, "min_upgrade_from": "0.0.1"}\n' > "$tmp/low-floor.json"
 check "a dry run below the stable head refuses to move it backwards" fails_with "would move it backwards" dry_run --tag keel-v0.0.1 --channel-file "$tmp/low-floor.json"

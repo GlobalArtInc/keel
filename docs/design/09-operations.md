@@ -702,7 +702,8 @@ is an update from 0.1 to 0.2 by a button in the UI and a rollback without losing
 ### Tools shipped with a release
 
 A release carries restic for the backups of virtual machines, which are not built yet:
-`tools/restic` with mode 0755 and its terms, BSD-2-Clause, as `tools/restic.LICENSE` with mode 0644.
+`tools/restic` with mode 0755, its terms, BSD-2-Clause, as `tools/restic.LICENSE` and the notices of
+the code inside it as `tools/restic.NOTICES`, both with mode 0644.
 After the installation or an update they are at `/opt/keel/versions/<ver>/tools/`. The package of
 the distribution does not do: Debian 13 has restic 0.18.0, whose `backup --stdin-from-command` can
 hang, which 0.19.0 fixed, and 0.20.0 closed two holes in `restore`. Shipping the binary also means
@@ -732,6 +733,20 @@ the name of the tool before anything is signed or uploaded. The script never run
 holds the release key. The members of the archive carry the owner and the time of all the others, so
 the same inputs give the same bytes.
 
+restic is one static file that holds 87 modules of other authors and the standard library of Go
+1.27.4, and their terms ask that a copy of the binary come with their texts. `hack/restic.NOTICES`
+carries them: every license and notice file of these modules and of the sources of Go without its
+commands, those in subdirectories included, equal texts once under the names of all the files that
+hold them. The terms of `hashicorp/golang-lru`, MPL-2.0, also ask for the address of its source code,
+which stands under its name. `hack/notices.py` writes the file and nobody edits it. It takes the
+binaries of both platforms with the functions and the checks of a release, reads the modules, their
+sums and the version of Go with `go version -m`, which does not run the binary, downloads the sources
+from `proxy.golang.org` and compares each with its `h1` sum; the sources of Go come from `go.dev` and
+are compared with the sha256 published there. A module with another sum, without a sum or without the
+text of a license at its root stops it. The same `hack/tools.json` gives the same bytes. The first
+line of the file names the tool and the version, and `hack/release.py` refuses to package a tool
+whose notices are absent or name another version than `hack/tools.json`.
+
 A new version of restic is taken over by hand: download `SHA256SUMS`, `SHA256SUMS.asc` and the two
 files from the release page of restic, check the signature with the key
 `CF8F18F2844575973F79D4E191A6868BD3F7A907` that restic publishes on its site, check the files
@@ -744,16 +759,29 @@ gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
+Then, in the same change, write the notices of the new version, with Go installed, and read what
+changed in them: terms of a kind that was not there before are a decision, not a formality.
+
+```
+hack/notices.py --tools-dir <directory of the two files>
+git diff hack/restic.NOTICES
+```
+
 `hack/check-release.sh` packages a release with the real file and feeds `hack/release.py` files that
 do not belong: other bytes, another machine, no ELF binary, too large, a stream that is cut, an
-unknown tool or field. On Linux on x86_64 it runs the unpacked binary and compares the version it
-prints, but only when it signs with a rehearsal pair of its own: a process of the same user reads
-the environment of the script, so with the key of the releases in `KEEL_RELEASE_KEY` the binary is
-not run and the script says so. restic 0.20.0 for `linux_amd64` is 39,133,344 bytes unpacked and
-makes the archive larger by 10,949,998 bytes, measured at the compression level 19 of a release.
-`hack/size-cap` is the limit of the binary `keel` alone, `hack/check-size.sh` is given that file and
-not the archive, so the tools do not count against it. The limits of the unpacker, 512 MiB for the
-archive, 2 GiB unpacked and 1024 members, are far away.
+unknown tool or field, notices that are absent or of another version. It also checks that the
+notices name every module inside the packaged file. On Linux on x86_64 it runs the unpacked binary
+and compares the version it prints, but only when it signs with a rehearsal pair of its own: a
+process of the same user reads the environment of the script, so with the key of the releases in
+`KEEL_RELEASE_KEY` the binary is not run and the script says so. The job `restic` of the CI workflow
+therefore runs it on every pull request and every push to `main`, apart from the rest: it takes the
+file with `read_tools_file` and `tool_binary` of `hack/release.py`, is given no secret, keeps no
+token in the checkout, and requires that `restic version` name the version of `hack/tools.json`.
+restic 0.20.0 for `linux_amd64` is 39,133,344 bytes unpacked and makes the archive larger by
+10,949,998 bytes, measured at the compression level 19 of a release; the notices are 213,161 bytes
+and about 17 KB compressed. `hack/size-cap` is the limit of the binary `keel` alone,
+`hack/check-size.sh` is given that file and not the archive, so the tools do not count against it.
+The limits of the unpacker, 512 MiB for the archive, 2 GiB unpacked and 1024 members, are far away.
 
 ## Backup and restore
 

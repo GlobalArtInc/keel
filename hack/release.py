@@ -40,6 +40,7 @@ IMPORT_READER_NAME = "share/import/read-mgr5.py"
 RELEASE_KEY_FILE = ROOT / "crates" / "release" / "keys" / "release.pub"
 TOOLS_FILE = ROOT / "hack" / "tools.json"
 TOOL_LICENSES = {"restic": ROOT / "hack" / "restic.LICENSE"}
+TOOL_NOTICES = {"restic": ROOT / "hack" / "restic.NOTICES"}
 TOOL_MACHINES = {"linux_amd64": 62, "linux_arm64": 183}
 TOOL_LIMIT = 64_000_000
 DOWNLOAD_PAUSES = (2, 10)
@@ -232,19 +233,38 @@ def read_tools_file(path: Path, platform: str) -> list[Shipped]:
     return shipped
 
 
+def notices_title(tool: Shipped) -> str:
+    return f"Notices for the third-party code in {tool.name} {tool.version}"
+
+
+def read_notices(tool: Shipped) -> bytes:
+    path = TOOL_NOTICES[tool.name]
+    try:
+        content = path.read_bytes()
+    except OSError as error:
+        raise Failure(f"could not read the notices of {tool.name}: {error}") from error
+    first = content.split(b"\n", 1)[0].decode(errors="replace")
+    if first != notices_title(tool):
+        raise Failure(
+            f"{path} starts with {first[:200]!r}, not with {notices_title(tool)!r}; "
+            "hack/notices.py writes it"
+        )
+    return content
+
+
 def may_pass(error: Exception) -> bool:
     if isinstance(error, urllib.error.HTTPError):
         return error.code >= 500 or error.code in (408, 429)
     return True
 
 
-def download(name: str, url: str) -> bytes:
+def download(name: str, url: str, limit: int = TOOL_LIMIT) -> bytes:
     pauses = iter(DOWNLOAD_PAUSES)
     while True:
         try:
             with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
-                content = response.read(TOOL_LIMIT + 1)
-                if len(content) <= TOOL_LIMIT and response.length:
+                content = response.read(limit + 1)
+                if len(content) <= limit and response.length:
                     raise http.client.IncompleteRead(content, response.length)
                 return content
         except (OSError, http.client.HTTPException) as error:
@@ -300,7 +320,7 @@ def package(
     deploy_dir: Path,
     installer: bytes,
     import_reader: Path,
-    tools: list[tuple[Shipped, bytes]],
+    tools: list[tuple[Shipped, bytes, bytes]],
     out: Path,
     level: int,
 ) -> None:
@@ -345,9 +365,10 @@ def package(
         tar.addfile(entry("share/import", 0o755, tarfile.DIRTYPE))
         add_file(tar, import_reader, IMPORT_READER_NAME, 0o644)
         tar.addfile(entry("tools", 0o755, tarfile.DIRTYPE))
-        for tool, content in tools:
+        for tool, content, notices in tools:
             add_bytes(tar, content, f"tools/{tool.name}", 0o755)
             add_bytes(tar, tool.license, f"tools/{tool.name}.LICENSE", 0o644)
+            add_bytes(tar, notices, f"tools/{tool.name}.NOTICES", 0o644)
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
         subprocess.run(
@@ -797,7 +818,9 @@ def main(argv: list[str]) -> int:
     if not args.release_key_file.is_file():
         raise Failure(f"{args.release_key_file} is not a file")
     installer = embedded_installer(args.deploy_dir, args.release_key_file)
-    tools = read_tools_file(args.tools_file, ARCHIVE_PLATFORM)
+    tools = [
+        (tool, read_notices(tool)) for tool in read_tools_file(args.tools_file, ARCHIVE_PLATFORM)
+    ]
     notes = args.notes_file.read_text() if args.notes_file is not None else tag_notes(args.tag)
     tool = Tool([str(args.keel_release)] if args.keel_release is not None else KEEL_RELEASE)
     name = archive_name(version)
@@ -830,7 +853,10 @@ def main(argv: list[str]) -> int:
         work = Path(work_name)
         key = key_file(args.key, work)
         archive = work / name
-        binaries = [(tool, tool_binary(tool, ARCHIVE_PLATFORM, args.tools_dir)) for tool in tools]
+        packaged = [
+            (shipped, tool_binary(shipped, ARCHIVE_PLATFORM, args.tools_dir), notices)
+            for shipped, notices in tools
+        ]
         package(
             args.binary,
             args.unit_dir,
@@ -838,7 +864,7 @@ def main(argv: list[str]) -> int:
             args.deploy_dir,
             installer,
             args.import_reader,
-            binaries,
+            packaged,
             archive,
             args.zstd_level,
         )

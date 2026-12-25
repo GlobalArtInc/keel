@@ -476,6 +476,42 @@ jobs:
           docker run --rm --network none --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src
           python:3.13-slim hack/check-import-reader.sh
 
+  restic:
+    name: packaged restic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Take restic the way a release takes it
+        run: |
+          python3 -B - "$RUNNER_TEMP/restic" <<'PYTHON'
+          import pathlib, sys
+          sys.path.insert(0, "hack")
+          import release
+          platform = release.ARCHIVE_PLATFORM
+          tools = {tool.name: tool for tool in release.read_tools_file(release.TOOLS_FILE, platform)}
+          path = pathlib.Path(sys.argv[1])
+          path.write_bytes(release.tool_binary(tools["restic"], platform, None))
+          path.chmod(0o755)
+          PYTHON
+
+      - name: Restic prints the version of hack/tools.json
+        run: |
+          version=$(jq -er '.restic.version' hack/tools.json)
+          printed=$(env -i "$RUNNER_TEMP/restic" version)
+          echo "$printed"
+          if [[ "$printed" != "restic $version "* ]]; then
+            echo "hack/tools.json names restic $version" >&2
+            exit 1
+          fi
+
   frontend:
     name: frontend lint, format, test, build, storybook
     runs-on: ubuntu-24.04

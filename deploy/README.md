@@ -896,10 +896,11 @@ records.
 
 `hack/check-release.sh` packages the built binary and the restic of `hack/tools.json`, downloaded
 from github.com unless `KEEL_RELEASE_TOOLS_DIR` names a directory that holds it, with
-`hack/release.py --dry-run` into a directory, verifies the signed manifests (the heads with
-`keel-release verify --head`, which refuses a manifest without an `expires_at`), the archive and its
-digest, checks that the heads carry an `expires_at` 30 days ahead and the manifests of the versions
-none, that
+`hack/release.py --dry-run` into a directory, checks that `tools/` holds restic, its terms and its
+notices and that a restic without the notices of its version is refused, verifies the signed
+manifests (the heads with `keel-release verify --head`, which refuses a manifest without an
+`expires_at`), the archive and its digest, checks that the heads carry an `expires_at` 30 days ahead
+and the manifests of the versions none, that
 `hack/release.py --refresh` signs a head again with a later `expires_at` and changes nothing else
 byte for byte, that a head whose payload was changed is not refreshed, that a `beta` channel without
 a head is skipped and a `stable` one without a head fails, that the refresh workflow builds
