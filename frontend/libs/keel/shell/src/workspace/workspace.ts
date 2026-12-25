@@ -137,6 +137,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   private readonly tabs = inject(PhxTabsService);
   private readonly lists = signal<Record<string, WorkspaceListState>>({});
   private readonly refreshed = new Subject<void>();
+  private readonly untitled = new Set<string>();
   private readonly storageKey = computed(() => {
     const principal = this.boot.principal();
     return principal === null ? null : `${WORKSPACE_STORAGE_PREFIX}${principal.id}`;
@@ -151,6 +152,11 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     effect(() => {
       const key = this.storageKey();
       untracked(() => this.hydrate(key));
+    });
+    effect(() => {
+      if (this.i18n.lang() !== null) {
+        untracked(() => this.speak());
+      }
     });
     effect(() => {
       this.tabs.tabs();
@@ -344,6 +350,10 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   }
 
   private askTitle(func: string): void {
+    if (this.i18n.lang() === null) {
+      this.untitled.add(func);
+      return;
+    }
     void this.descriptors.get(func).then(
       (descriptor) => {
         const title = descriptor.ui?.title ?? null;
@@ -572,6 +582,25 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     this.lists.set(state.lists);
     this.arrive(this.router.url, null);
     this.repair(state.tabs);
+    this.translateKeyLabels();
+  }
+
+  private speak(): void {
+    this.translateKeyLabels();
+    const funcs = [...this.untitled];
+    this.untitled.clear();
+    for (const func of funcs) {
+      this.askTitle(func);
+    }
+  }
+
+  private translateKeyLabels(): void {
+    for (const tab of this.tabs.tabs()) {
+      const keyed = tab.id === HOME_TAB_ID || dataOf(tab)?.provisional === 'title';
+      if (keyed && this.i18n.has(tab.label)) {
+        this.tabs.update(tab.id, { label: this.i18n.t(tab.label) });
+      }
+    }
   }
 
   private repair(restored: readonly WorkspaceTab[]): void {
