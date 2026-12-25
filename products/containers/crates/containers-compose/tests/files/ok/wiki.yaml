@@ -1,0 +1,24 @@
+services:
+  app:
+    image: requarks/wiki:2.5
+    restart: unless-stopped
+    mem_limit: 512m
+    ports:
+      - 127.0.0.1:3000:3000
+    environment:
+      DB_TYPE: postgres
+      DB_HOST: db
+      DB_USER: wiki
+      DB_PASS: ${DB_PASS}
+    depends_on: [db]
+  db:
+    image: postgres:17.6
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: wiki
+      POSTGRES_PASSWORD: ${DB_PASS}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+volumes:
+  db-data:

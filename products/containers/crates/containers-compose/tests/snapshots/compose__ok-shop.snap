@@ -1,0 +1,355 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: stack
+---
+{
+  "name": "shop",
+  "services": [
+    {
+      "name": "web",
+      "container": "shop-web",
+      "line": 3,
+      "lines": {
+        "depends_on": 7,
+        "image": 4,
+        "mem_limit": 6,
+        "restart": 5,
+        "volumes": 8
+      },
+      "image": {
+        "given": "nginx:1.29.4",
+        "registry": "docker.io",
+        "repository": "library/nginx",
+        "tag": "1.29.4",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "variables": [],
+      "env_files": [],
+      "ports": [],
+      "expose": [],
+      "mounts": [
+        {
+          "source": {
+            "file": {
+              "name": "nginx.conf",
+              "secret": false,
+              "sha256": {
+                "value": "e3b0c442",
+                "secret": false
+              }
+            }
+          },
+          "target": "/etc/nginx/nginx.conf",
+          "read_only": true,
+          "line": 9
+        }
+      ],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "default",
+          "name": "shop_default",
+          "aliases": [
+            "web"
+          ]
+        }
+      ],
+      "depends_on": [
+        {
+          "service": "api",
+          "condition": "service_started",
+          "line": 7
+        }
+      ],
+      "restart": "always",
+      "health": null,
+      "memory": 268435456,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    },
+    {
+      "name": "api",
+      "container": "shop-api",
+      "line": 10,
+      "lines": {
+        "cpus": 14,
+        "environment": 15,
+        "image": 11,
+        "mem_limit": 13,
+        "restart": 12,
+        "volumes": 20
+      },
+      "image": {
+        "given": "registry.example.com/shop/api:2.14.0",
+        "registry": "registry.example.com",
+        "repository": "shop/api",
+        "tag": "2.14.0",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "variables": [
+        {
+          "name": "DB_HOST",
+          "value": {
+            "value": "db",
+            "secret": false
+          },
+          "file": null,
+          "line": 16
+        },
+        {
+          "name": "PUBLIC_URL",
+          "value": {
+            "value": "https://shop.example.com",
+            "secret": false
+          },
+          "file": null,
+          "line": 17
+        },
+        {
+          "name": "DB_PASSWORD",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "file": null,
+          "line": 18
+        },
+        {
+          "name": "PAYMENT_KEY",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "file": null,
+          "line": 19
+        }
+      ],
+      "env_files": [],
+      "ports": [],
+      "expose": [],
+      "mounts": [
+        {
+          "source": {
+            "volume": {
+              "key": "shop-uploads",
+              "name": "shop_shop-uploads"
+            }
+          },
+          "target": "/app/uploads",
+          "read_only": false,
+          "line": 21
+        }
+      ],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "default",
+          "name": "shop_default",
+          "aliases": [
+            "api"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "restart": "always",
+      "health": null,
+      "memory": 1073741824,
+      "cpu_millis": 2000,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    },
+    {
+      "name": "cache",
+      "container": "shop-cache",
+      "line": 22,
+      "lines": {
+        "image": 23,
+        "mem_limit": 25,
+        "restart": 24
+      },
+      "image": {
+        "given": "redis:8.4",
+        "registry": "docker.io",
+        "repository": "library/redis",
+        "tag": "8.4",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "variables": [],
+      "env_files": [],
+      "ports": [],
+      "expose": [],
+      "mounts": [],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "default",
+          "name": "shop_default",
+          "aliases": [
+            "cache"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "restart": "always",
+      "health": null,
+      "memory": 402653184,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    },
+    {
+      "name": "db",
+      "container": "shop-db",
+      "line": 26,
+      "lines": {
+        "environment": 30,
+        "image": 27,
+        "mem_limit": 29,
+        "restart": 28,
+        "volumes": 32
+      },
+      "image": {
+        "given": "postgres:17.6",
+        "registry": "docker.io",
+        "repository": "library/postgres",
+        "tag": "17.6",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "variables": [
+        {
+          "name": "POSTGRES_PASSWORD",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "file": null,
+          "line": 31
+        }
+      ],
+      "env_files": [],
+      "ports": [],
+      "expose": [],
+      "mounts": [
+        {
+          "source": {
+            "volume": {
+              "key": "shop-db-data",
+              "name": "shop_shop-db-data"
+            }
+          },
+          "target": "/var/lib/postgresql/data",
+          "read_only": false,
+          "line": 33
+        }
+      ],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "default",
+          "name": "shop_default",
+          "aliases": [
+            "db"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "restart": "always",
+      "health": null,
+      "memory": 2147483648,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    }
+  ],
+  "order": [
+    "api",
+    "web",
+    "cache",
+    "db"
+  ],
+  "volumes": [
+    {
+      "key": "shop-uploads",
+      "name": "shop_shop-uploads",
+      "external": false,
+      "line": 35
+    },
+    {
+      "key": "shop-db-data",
+      "name": "shop_shop-db-data",
+      "external": false,
+      "line": 36
+    }
+  ],
+  "networks": [
+    {
+      "key": "default",
+      "name": "shop_default",
+      "external": false,
+      "line": 2
+    }
+  ],
+  "contents": [],
+  "notes": []
+}
