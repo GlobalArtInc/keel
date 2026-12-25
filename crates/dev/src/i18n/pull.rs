@@ -283,7 +283,7 @@ mod tests {
             );
             dictionaries += synced.unchanged;
         }
-        assert_eq!(dictionaries, 64);
+        assert_eq!(dictionaries, 66);
 
         let demo = projects.named("keel-demo").unwrap();
         let mut release = release_of_tree(demo, &repository);
