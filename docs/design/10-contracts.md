@@ -336,7 +336,7 @@ The request side follows these rules:
 | `not_found` | 404 | the row does not exist, or belongs to an account outside the caller's scope (`OwnedGuard` does not reveal existence) |
 | `conflict` | 409 | a uniqueness or state conflict raised by the handler |
 | `idempotency_mismatch` | 409 | the same `Idempotency-Key` with a different body |
-| `limit_exceeded` | 409 | `call.check_limit(key, current)` found the account's limit reached ([03-access.md](03-access.md)) |
+| `limit_exceeded` | 409 | `call.check_limit(key, current)` found the account's limit reached ([03-access.md](03-access.md)), or the principal already holds all the byte streams it may ("Byte streams" below) |
 | `license` | 402 | the required `feature` is not in the feature set, which holds every feature the enabled bundles declare, so no function of a product answers it any more; in practice it comes only from a neighbour older than 0.7.0-rc.5, for a feature its lease leaves out or a write under an expired lease |
 | `rate_limited` | 429 | a rate limit was hit (the `auth` module's login limits or request limits, the refused signatures of an address at the peers hook, the full inbox of a link) |
 | `unavailable` | 503 | the call cannot be executed now — for example, the node its host operation is addressed to is unreachable |
@@ -394,6 +394,58 @@ validated, except a call through the hidden `Caller`, and the freeze refuses the
 read function and on a guest-level function. `svc.<kind>.open` and `close` require the key. Keys
 are stored in `keel_idempotency` ([04-storage.md](04-storage.md)); `keel-client` retries only
 calls that carry a key.
+
+### Byte streams
+
+A function registered with `r.pipe` ([02-functions.md](02-functions.md)) opens a two-way stream of
+bytes: a terminal, the screen of a machine. It is called like any other, `POST
+/api/v1/call/{func}`, and the stream is open before the answer leaves, so a machine that is off or
+an agent that refuses is an ordinary error envelope. The answer carries a ticket instead of the
+stream:
+
+```http
+200  Cache-Control: no-store
+{ "ok": true, "data": { "ticket": "<64 hex digits>", "path": "/api/v1/pipe",
+                        "expiresAt": "2026-12-25T10:00:30Z" }, "meta": { … } }
+```
+
+- A ticket is 32 random bytes and lives 30 seconds, until `expiresAt`. The process keeps the open
+  stream in its memory under the SHA-256 of the ticket and keeps the ticket itself nowhere: it is
+  in no log, no audit event and no table, and an `Idempotency-Key` has no effect, so a repeated
+  call opens another stream. A client that went away before it read the answer leaves its stream to
+  the same 30 seconds.
+- A principal holds at most 8 streams at once, and the installation 128. A place is taken once
+  the body of the call has been read, so a client that never finishes its body holds none, and
+  before the function runs; the waiting ticket and the open stream hold it alike, and a call that
+  opened no stream gives it back at once.
+- A guest is answered `401 unauthenticated`, before a place is taken and without an audit event; a
+  `GET` answers `keel.error.method_not_allowed` like any other write.
+
+| Key | Code | Raised when |
+|-----|------|-------------|
+| `keel.error.pipe_limit` | `limit_exceeded`, 409 | the principal holds `limit` streams |
+| `keel.error.pipe_full` | `unavailable`, 503 | the installation holds all the streams it may |
+| `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping |
+| `keel.error.pipe_entropy` | `internal`, 500 | the operating system gave no random bytes; the stream is closed |
+
+The opening is audited as the call it is. The end of every stream that was opened is a second event,
+`keel.pipe.close` of the module `keel`, with the request id, the subject, the principal and the
+client of the opening and the parameters `{ function, reason, sent, received }`, the last two in
+bytes to and from the browser; what the bytes were is written nowhere. The reason, and the code the
+WebSocket closes with where it has one, are:
+
+| `reason` | Code | When | The browser |
+|----------|------|------|-------------|
+| `done` | 1000 | the stream ended by itself; a serial port also when the agent restarts | offers to connect again |
+| `left` | — | the client closed the stream or disappeared | — |
+| `silent` | 1011 | the client said nothing for 90 seconds | connects again |
+| `failed` | 1011 | reading or writing the stream failed, or the rights could not be checked | connects again |
+| `draining` | 1012 | the process is stopping | connects again |
+| `misused` | 1003 | a text frame, or a frame above 64 KiB | does not connect again |
+| `expired` | 4001 | the session, the right or the ownership is gone | does not connect again |
+| `limit` | 4002 | the stream has been open for 8 hours | does not connect again |
+| `unclaimed` | — | nobody presented the ticket in time, or the process stopped before that | — |
+| `refused` | — | another session presented the ticket, or the right was gone by then | — |
 
 ### The Rust client
 

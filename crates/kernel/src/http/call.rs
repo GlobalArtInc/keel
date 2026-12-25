@@ -14,6 +14,7 @@ use super::Shared;
 use super::auth::{Caller, Zone};
 use super::cookie;
 use super::live::Live;
+use super::pipe;
 use super::reply::{self, IDEMPOTENCY_KEY, IDEMPOTENT_REPLAY, META_VERSION};
 use crate::dispatcher::{
     CallOptions, Reply, download_route_error, stream_route_error, upload_route_error,
@@ -28,6 +29,11 @@ pub(super) async fn post(
     caller: Caller,
     request: Request,
 ) -> Response {
+    if let Some(function) = live.registry.function(&func)
+        && function.def().is_pipe()
+    {
+        return pipe::answer(&state, &live, &func, caller, request).await;
+    }
     let Caller {
         request_id,
         principal,
@@ -164,7 +170,17 @@ pub(super) async fn respond(
     principal: &Principal,
     reply: Reply,
 ) -> Response {
-    let mut response = reply::envelope(&reply.envelope);
+    let response = reply::envelope(&reply.envelope);
+    finish(state, live, principal, reply, response).await
+}
+
+pub(super) async fn finish(
+    state: &Shared,
+    live: &Live,
+    principal: &Principal,
+    reply: Reply,
+    mut response: Response,
+) -> Response {
     versioned(state, live, principal, &mut response).await;
     if reply.replay {
         response

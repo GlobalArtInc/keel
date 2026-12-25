@@ -11,6 +11,7 @@ mod i18n;
 mod instance;
 mod lines;
 mod live;
+mod pipe;
 mod proxy;
 mod raw;
 mod reply;
@@ -44,6 +45,7 @@ use crate::tls::TlsMaterial;
 
 use events::{SSE_KEEP_ALIVE, Streams};
 use live::Live;
+use pipe::Pipes;
 
 pub use assets::Frontend;
 pub use auth::{GUEST_LOGIN, ON_BEHALF_OF, ON_BEHALF_REFUSED, SESSION_COOKIE, guest};
@@ -53,6 +55,7 @@ pub use events::{
 };
 pub use i18n::Catalogue;
 pub use lines::{END_EVENT, LINE_EVENT};
+pub use pipe::{PIPE_PATH, PipeOptions};
 pub use raw::{BODY_NOT_MULTIPART_KEY, PART_REPEATED_KEY, PART_UNKNOWN_KEY};
 pub use reply::{IDEMPOTENCY_KEY, IDEMPOTENT_REPLAY, META_VERSION, REQUEST_ID};
 
@@ -71,6 +74,7 @@ pub struct HttpOptions {
     pub sse_keep_alive: Duration,
     pub trusted_proxies: Vec<IpNet>,
     pub home_patience: Duration,
+    pub pipes: PipeOptions,
 }
 
 impl Default for HttpOptions {
@@ -82,6 +86,7 @@ impl Default for HttpOptions {
             sse_keep_alive: SSE_KEEP_ALIVE,
             trusted_proxies: Vec::new(),
             home_patience: PATIENCE,
+            pipes: PipeOptions::default(),
         }
     }
 }
@@ -172,6 +177,7 @@ pub(crate) struct Shared {
     live: OnceLock<Live>,
     streams: Arc<Streams>,
     tails: Arc<Streams>,
+    pipes: Arc<Pipes>,
 }
 
 pub struct Served {
@@ -190,6 +196,7 @@ impl Http {
     pub fn new(db: DatabaseConnection, readiness: Arc<Readiness>, options: HttpOptions) -> Self {
         let streams = Arc::new(Streams::new(readiness.clone()));
         let tails = Arc::new(Streams::new(readiness.clone()));
+        let pipes = Arc::new(Pipes::new(readiness.clone(), options.pipes.clone()));
         Self {
             state: Arc::new(Shared {
                 db,
@@ -198,6 +205,7 @@ impl Http {
                 live: OnceLock::new(),
                 streams,
                 tails,
+                pipes,
             }),
         }
     }
