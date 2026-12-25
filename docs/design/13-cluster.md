@@ -226,7 +226,111 @@ Written with its step.
 
 ## The registry
 
-Written with its step.
+The panel keeps its nodes in the system module `cluster` (`crates/system/src/cluster`). Every
+installation loads it, and one without nodes gets no port, no screen and no certificate authority
+from it before the first node is invited. A restore leaves its mark there all the same: the time of
+it is what stops the unfinished work of a product, and a single server has such work too. Products
+reach the registry through `keel_system::cluster::api` alone.
+
+```yaml
+cluster:
+  listen: "[::]:1501"
+  address: panel.example.com:1501
+```
+
+`listen` is where the panel will wait for its nodes, `address` the name and the port under which they
+find it. The address has no default. It becomes a part of the command that installs a node, so
+anything but a name or an address in brackets, a colon and a port stops the panel at its start.
+
+| Table | Holds |
+|-------|-------|
+| `cluster_state` | one row: the term, when the database was last restored, and whether the nodes have been put in doubt since |
+| `cluster_authority` | every certificate authority the installation has had, one of them `current` at most |
+| `cluster_node` | the nodes, those that were removed included; the panel's own server is the one of the kind `local` |
+| `cluster_admission` | the invitations and what a server sent in answer |
+| `cluster_certificate` | every certificate ever issued to a node, by its fingerprint, and how it ended |
+| `cluster_link` | what is known of the connection of a node; it changes every ten seconds, so it is kept apart from the row that decides what a node may do |
+
+**The authority** is made by the first invitation. Its key is stored sealed with the secret key of
+the installation, and appears in no log, error or debug form. A partial unique index leaves two
+first invitations with one authority: the later one waits for the earlier and takes what it made.
+
+An authority that does not open is `lost`: the database came from a backup without the secret key, or
+the installation got another number. That is looked at in every start, in the ready hook, which a
+backup and a restore never reach, so the throwaway key they run with cannot lose anything. The
+problem `cluster.authority.lost` stands until the next invitation makes a new authority. Every node
+has to be enrolled again then: the old key is gone, and with it the only thing the nodes trust.
+
+**A node** is `invited`, `pending`, `active` or `revoked`. Before a product puts work on it, it asks
+`usable(tx, id)` inside the transaction that records the work. The answer is the node, or the first
+reason against it:
+
+| Refusal | Why |
+|---------|-----|
+| `cluster.node.error.unknown` | there is no such node, or it was removed |
+| `cluster.node.error.revoked` | it was revoked |
+| `cluster.node.error.pending` | it was invited and is not approved yet |
+| `cluster.node.error.doubt` | it may be a copy, or the database is a restored one |
+| `cluster.node.error.mode` | it is being emptied or is under maintenance |
+
+The row stays locked `FOR SHARE` until that transaction ends, so a revocation waits for the work that
+has just been placed and the next question already hears of it. Outside a transaction the lock would
+be worth nothing, and `usable` refuses. The refusals carry neither the name nor the number of the
+node, because a customer may be the one who reads them.
+
+`local(tx, name)` answers the number of the panel's own server and makes its row on the first call;
+there is never a second one. It has no certificate, is never revoked and is never in doubt.
+`changes()` counts what happened to the connection, the approval, the mode and the doubt of any node.
+Whoever changes a node counts it after the commit, since a reader woken earlier would find the old
+row.
+
+**A certificate** belongs to one node and one key. Approving a node issues it, ends every other
+certificate of the node as `revoked` and lifts the doubt, in one transaction. The replaced ones are
+among those: a replaced certificate shown again means a copy, and after a new enrolment nobody but a
+copy could show one, so left as they were they would let it put the node back in doubt. The same key
+gets the same certificate again until the node has used it, so an interrupted enrolment can be
+repeated. A key that was used before, was revoked, or belongs to another node gets none: a copy holds
+the key of the node it was made from, and approving that key again would lift the doubt from both.
+
+Approving also takes back the last session number the node has proven, but never the last one it was
+given: under the same authority that count only grows (see "The proof of a session number").
+
+**The term and a restored database.** The term begins as the time in milliseconds at which its row is
+made: with the row of the panel's own server or with the first authority, whichever comes first, or
+by a restore if there was neither. No authority is made without it, so a database that can check a
+proof always has a term to compare it with. After that the term changes only when the database goes
+back in time, and there are two ways to learn of it: `keel restore`, and a node that shows a proof the
+database does not account for. Both lead to one function, which in one statement:
+
+- moves the term to the largest of the stored one plus 1, the one in the proof plus 1, and the
+  present time, so it grows even when the clock went back;
+- writes when it happened, which `restored_at` tells the products;
+- puts every remote node in doubt as `restored`. A node may have been removed or revoked after the
+  copy was made, and the restored database knows nothing of it, so an administrator confirms each.
+
+A node already in doubt as `copied` stays so. Confirming lifts only the doubt of a restore, and
+writing `restored` over the other one would let a machine with a copied disk back in by the click
+meant for the honest ones.
+
+`keel restore` calls the function from the restore hook of the backup source `cluster`, which runs
+after the database is committed and the files of the archive are written. A restore that ends in
+between leaves an older database in place, and the next start would take it for the present one. The
+source therefore forgets the column `settled` of `cluster_state` ([05-modules.md](05-modules.md),
+"update and backup"): the transaction that loads the database sets it to false, and only the function
+sets it to true again. A start that finds it false calls the function itself, in the start hook of the
+module, so every module that requires `cluster` starts after the nodes are in doubt and `restored_at`
+is written.
+
+A database put back past `keel restore`, from an image of the disk for example, carries no such mark.
+Then the panel learns of it only when a node shows a number the database does not remember, and until
+then a node that was removed or revoked since is taken for a good one.
+
+What the source writes into the archive is the term, for people to read: the hook does not depend on
+it, since a damaged file must not keep the nodes from the doubt. On a database this binary has not
+migrated yet it writes no term, and the backup is taken.
+
+A transaction that touches more than one of these takes them in this order: the state, the authority,
+the node, its certificates, its link.
 
 ## Doubt
 

@@ -358,6 +358,7 @@ jobs:
           - stats
           - peers
           - svc
+          - cluster
           - plugins
           - tasks,cron,notify,update
           - tasks,backup

@@ -40,6 +40,8 @@ mod auth_totp;
 mod backup;
 #[cfg(feature = "backup")]
 mod backup_alone;
+#[cfg(feature = "cluster")]
+mod cluster;
 #[cfg(feature = "cron")]
 mod cron;
 #[cfg(feature = "cron")]

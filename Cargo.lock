@@ -2769,6 +2769,7 @@ dependencies = [
  "ipnet",
  "jsonschema",
  "keel-host",
+ "keel-link",
  "keel-sdk",
  "keel-testkit",
  "lettre",

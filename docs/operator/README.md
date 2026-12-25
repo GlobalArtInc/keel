@@ -307,7 +307,9 @@ keel ctl --help
 
 ## What is not in this release
 
-The plugin host and the cluster of nodes are not built into the release binary. Peers are a beta.
+The plugin host is not built into the release binary. The cluster of nodes is not usable yet: the
+binary carries its tables and the section `cluster` of `config.yaml`, but a second server cannot be
+added, and nothing listens for one. Peers are a beta.
 The import from another panel carries DNS and users, not sites, mail, databases and FTP.
 The FTP directory of a hosting user is confined by its name, not by a root-owned jail. The full
 list of what is left to later milestones is at the end of the manual and in

@@ -176,7 +176,7 @@ The kernel imports neither `keel-system` nor `keel-host`.
 |-------|-------------------|---------------------|
 | L1 Kernel | `keel-types`, `keel-kernel` | passwords and sessions, tasks, notifications, updates, plugins, any OS operation, minijinja, gRPC, Kafka, knowledge of a "node", a "service" or a "tariff" |
 | L2 SDK | `keel-sdk` (plus the hidden `keel_sdk::system` for system modules), `keel-testkit`, which a module's tests see as part of the SDK although it links `keel-kernel` to boot the module in process | implementations: the SDK knows nothing about axum, the Postgres pool or cookies |
-| L3 System modules | `keel-system`: one crate, one cargo feature per module; depends only on `keel-sdk` | OS operations (`update` talks to the root unit, not to `keel-host`) |
+| L3 System modules | `keel-system`: one crate, one cargo feature per module; depends only on `keel-sdk` and, for `cluster`, on the library `keel-link` | OS operations (`update` talks to the root unit, not to `keel-host`) |
 | L4 Libraries | `keel-host`, `keel-host-agent`, `keel-storage`, `keel-client`, `keel-dbclient`, `keel-link` | knowledge of nginx or bind as such; templates are brought by the product |
 | L5 Products | `products/demo`, `products/dns`, `products/panel` (bundles and their module crates); `bin/keel` (the composition) | own transports, own auth, own error format, own updates; users outside `keel_principal`; a process, a database, a session or an account tree of their own |
 | L6 Frontend | `@globalart/keel` (entry points), `frontend/apps/shell` (the one shell application) | the design system (external phoenix-ui); runtime loading of UI plugins |
@@ -192,10 +192,11 @@ what it returns (`Running`, `Config`, `Change`, `ProductState`) and, from M2,
 
 The dependency rule at module level: a module depends on `keel-sdk` and, optionally, on the `api`
 of modules listed in its own `requires`; importing anything else is an error reported by
-`keel-dev check`. `keel-system` depends only on `keel-sdk`, which cargo verifies, and CI runs the
-matrix "each system module alone, and the composition without each module in turn" plus the test
-"a composition of the kernel alone starts and answers on the socket". Hooks needed only by
-system modules (the `Authenticator` chain, `PrincipalSource`, `SecretCipher`,
+`keel-dev check`. `keel-system` depends only on `keel-sdk` and, for `cluster`, on the library
+`keel-link`, which knows nothing of Keel; `hack/check-deps.sh` verifies it on the cargo dependency
+graph, and CI runs the matrix "each system module alone, and the composition without each module in
+turn" plus the test "a composition of the kernel alone starts and answers on the socket". Hooks
+needed only by system modules (the `Authenticator` chain, `PrincipalSource`, `SecretCipher`,
 `SecondFactorSource`, `PreferenceSource`, `AuditSink`, `ModuleSource`, `PluginLauncher`; later
 `TransportRegistry`,
 `StorageSnapshot`, `OutboxSubscriber`) live in `keel_sdk::system`, which is `#[doc(hidden)]` and

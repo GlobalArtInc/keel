@@ -68,8 +68,8 @@ fi
 echo "keel-testkit graph checked"
 
 system=$(cargo tree -p keel-system --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep '^keel' | sort -u | tr '\n' ' ')
-if [ "$system" != "keel-sdk " ]; then
-  echo "keel-system depends on workspace crates other than keel-sdk: $system" >&2
+if [ "$system" != "keel-link keel-sdk " ]; then
+  echo "keel-system depends on workspace crates other than keel-link and keel-sdk: $system" >&2
   fail=1
 fi
 for forbidden in keel-kernel keel-host keel-host-agent; do

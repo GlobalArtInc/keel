@@ -1,0 +1,120 @@
+use keel_sdk::chrono::{DateTime, Utc};
+use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, EntityTrait, QuerySelect, Statement};
+use keel_sdk::serde_json::json;
+use keel_sdk::{BackupDir, BackupSource, Db, KeelError, Result};
+
+use super::entity::state;
+
+pub const BACKUP: &str = "cluster";
+pub const BACKUP_FILE: &str = "state.json";
+pub const ERROR_BACKUP: &str = "cluster.error.backup";
+
+const TABLE: &str = "cluster_state";
+const MARK: &str = "settled";
+const BEGIN: &str = "INSERT INTO cluster_state (id, term, settled) VALUES (1, $1, true) \
+    ON CONFLICT (id) DO NOTHING";
+const ROLLED_BACK: &str = "WITH state AS ( \
+        INSERT INTO cluster_state (id, term, restored_at, settled) VALUES (1, $1, $2, true) \
+        ON CONFLICT (id) DO UPDATE SET \
+            term = GREATEST(cluster_state.term + 1, EXCLUDED.term), \
+            restored_at = EXCLUDED.restored_at, \
+            settled = true \
+        RETURNING term \
+    ), doubted AS ( \
+        UPDATE cluster_node SET doubt = 'restored', doubt_at = $2 \
+        WHERE kind = 'remote' AND removed_at IS NULL AND doubt IS DISTINCT FROM 'copied' \
+        RETURNING id \
+    ) SELECT term, (SELECT count(*) FROM doubted) AS doubted FROM state";
+const MIGRATED: &str = "SELECT to_regclass('cluster_state') IS NOT NULL AS migrated";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RolledBack {
+    pub term: i64,
+    pub doubted: i64,
+}
+
+pub(super) async fn begin(tx: &Db, now: DateTime<Utc>) -> Result<()> {
+    tx.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        BEGIN,
+        [now.timestamp_millis().max(1).into()],
+    ))
+    .await?;
+    Ok(())
+}
+
+pub async fn rolled_back(db: &Db, seen: Option<i64>, now: DateTime<Utc>) -> Result<RolledBack> {
+    let above = seen.map_or(1, |term| term.saturating_add(1));
+    let row = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            ROLLED_BACK,
+            [now.timestamp_millis().max(above).into(), now.into()],
+        ))
+        .await?
+        .ok_or_else(|| KeelError::internal(ERROR_BACKUP))?;
+    Ok(RolledBack {
+        term: row.try_get("", "term")?,
+        doubted: row.try_get("", "doubted")?,
+    })
+}
+
+async fn restored(db: &Db, now: DateTime<Utc>) -> Result<()> {
+    let RolledBack { term, doubted } = rolled_back(db, None, now).await?;
+    if doubted > 0 {
+        tracing::warn!(
+            term,
+            nodes = doubted,
+            "the database is a restored one; its nodes answer reads alone until an administrator confirms each"
+        );
+    } else {
+        tracing::info!(term, "the database is a restored one");
+    }
+    Ok(())
+}
+
+pub(super) async fn settle(db: &Db, now: DateTime<Utc>) -> Result<()> {
+    if stored(db).await?.is_some_and(|state| !state.settled) {
+        tracing::warn!("the last restore ended before the cluster learned of it");
+        restored(db, now).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn restored_at(db: &Db) -> Result<Option<DateTime<Utc>>> {
+    Ok(stored(db).await?.and_then(|state| state.restored_at))
+}
+
+async fn stored(db: &Db) -> Result<Option<state::Model>> {
+    Ok(state::Entity::find_by_id(state::ID).one(db).await?)
+}
+
+async fn recorded(db: &Db) -> Result<Option<i64>> {
+    let row = db
+        .query_one(Statement::from_string(DbBackend::Postgres, MIGRATED))
+        .await?
+        .ok_or_else(|| KeelError::internal(ERROR_BACKUP))?;
+    if !row.try_get::<bool>("", "migrated")? {
+        return Ok(None);
+    }
+    Ok(state::Entity::find_by_id(state::ID)
+        .select_only()
+        .column(state::Column::Term)
+        .into_tuple()
+        .one(db)
+        .await?)
+}
+
+pub(super) fn source() -> BackupSource {
+    BackupSource::new(BACKUP, |dir: BackupDir| async move {
+        let term = recorded(dir.db()).await?;
+        tokio::fs::write(
+            dir.path().join(BACKUP_FILE),
+            json!({ "term": term }).to_string(),
+        )
+        .await
+        .map_err(|error| KeelError::internal(ERROR_BACKUP).source(error))
+    })
+    .restore(|dir: BackupDir| async move { restored(dir.db(), Utc::now()).await })
+    .forget(TABLE, MARK)
+}
