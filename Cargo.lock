@@ -2271,6 +2271,7 @@ name = "keel-bin"
 version = "0.8.0-rc.2"
 dependencies = [
  "keel",
+ "keel-containers",
  "keel-demo",
  "keel-dns",
  "keel-panel",
@@ -2331,11 +2332,22 @@ name = "keel-containers"
 version = "0.8.0-rc.2"
 dependencies = [
  "keel",
+ "keel-containers-core",
+ "keel-containers-servers",
+ "keel-containers-stacks",
+ "keel-testkit",
 ]
 
 [[package]]
 name = "keel-containers-compose"
 version = "0.8.0-rc.2"
+
+[[package]]
+name = "keel-containers-core"
+version = "0.8.0-rc.2"
+dependencies = [
+ "keel",
+]
 
 [[package]]
 name = "keel-containers-engine"
@@ -2353,6 +2365,21 @@ dependencies = [
 [[package]]
 name = "keel-containers-rules"
 version = "0.8.0-rc.2"
+
+[[package]]
+name = "keel-containers-servers"
+version = "0.8.0-rc.2"
+dependencies = [
+ "keel",
+]
+
+[[package]]
+name = "keel-containers-stacks"
+version = "0.8.0-rc.2"
+dependencies = [
+ "keel",
+ "keel-containers-core",
+]
 
 [[package]]
 name = "keel-dbclient"

@@ -1,0 +1,31 @@
+{
+  "containers": {
+    "server": {
+      "column": {
+        "address": "Адрес",
+        "containersTotal": "Контейнеры",
+        "cpu": "CPU",
+        "diskUsed": "Диск под образы",
+        "engine": "Движок",
+        "memoryUsed": "Память",
+        "state": "Связь"
+      },
+      "empty": "Серверов пока нет",
+      "list": {
+        "title": "Серверы"
+      },
+      "local_name": "Этот сервер",
+      "menu": "Контейнеры",
+      "percent": "{value} %",
+      "silent_since": "Не отвечает с {at}",
+      "state": {
+        "connected": "На связи",
+        "error": "Ошибка",
+        "new": "Ещё не подключён",
+        "no_engine": "Нет движка",
+        "silent": "Не отвечает"
+      },
+      "usage": "{used} из {total} ГиБ"
+    }
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "containers": {
+    "container": {
+      "column": {
+        "address": "Адрес",
+        "cpu": "CPU",
+        "image": "Образ",
+        "memoryUsed": "Память",
+        "project": "Набор",
+        "serverId": "Сервер",
+        "status": "Состояние",
+        "updateTag": "Обновление"
+      },
+      "component": {
+        "title": "Контейнеры"
+      },
+      "empty": "Контейнеров пока нет",
+      "list": {
+        "title": "Контейнеры"
+      },
+      "not_published": "Не опубликован",
+      "percent": "{value} %",
+      "status": {
+        "created": "Создан",
+        "failed": "Сбой",
+        "paused": "Приостановлен",
+        "restarting": "Перезапускается",
+        "running": "Работает",
+        "stopped": "Остановлен",
+        "unknown": "Исход неизвестен",
+        "violates": "Нарушает правила"
+      }
+    },
+    "image": {
+      "column": {
+        "containers": "Контейнер",
+        "repository": "Образ",
+        "serverId": "Сервер",
+        "size": "Размер",
+        "updateTag": "Обновление"
+      },
+      "empty": "Образов пока нет",
+      "list": {
+        "title": "Образы"
+      },
+      "state": {
+        "kept": "Хранится для отката",
+        "ready": "Готов к обновлению",
+        "unused": "Не используется",
+        "used": "Используется"
+      },
+      "unnamed": "Образ без имени"
+    },
+    "network": {
+      "column": {
+        "containers": "Кто использует",
+        "driver": "Драйвер",
+        "serverId": "Сервер",
+        "subnet": "Подсеть"
+      },
+      "empty": "Сетей пока нет",
+      "list": {
+        "title": "Сети"
+      }
+    },
+    "registry": {
+      "column": {
+        "host": "Адрес",
+        "login": "Логин"
+      },
+      "component": {
+        "title": "Реестры"
+      },
+      "empty": "Реестров пока нет",
+      "list": {
+        "title": "Реестры"
+      }
+    },
+    "volume": {
+      "column": {
+        "containers": "Кто использует",
+        "serverId": "Сервер",
+        "size": "Размер"
+      },
+      "empty": "Томов пока нет",
+      "list": {
+        "title": "Тома"
+      }
+    }
+  }
+}

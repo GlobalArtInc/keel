@@ -1,0 +1,164 @@
+use std::collections::HashMap;
+
+use keel::prelude::*;
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+use keel::sdk::system::Texts;
+
+use crate::api::Projects;
+use crate::entity::container;
+use crate::text::say;
+
+const LIST: &str = "containers.container.list";
+const READ: &str = "containers.container.read";
+const SERVERS: &str = "containers.server.options";
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersContainerRow",
+    rename_all = "camelCase"
+)]
+struct Listed {
+    id: String,
+    name: String,
+    status: String,
+    server_id: String,
+    project: Option<String>,
+    image: String,
+    cpu: Option<String>,
+    memory_used: Option<i64>,
+    address: Option<String>,
+    update_tag: Option<String>,
+}
+
+struct Containers;
+
+#[async_trait]
+impl ListSource for Containers {
+    type Row = Listed;
+
+    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
+        let page = fetch_page(container::Entity::find(), call, spec).await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
+        let data = page
+            .data
+            .into_iter()
+            .map(|row| Listed {
+                cpu: row.cpu.map(|cpu| {
+                    say(
+                        texts.as_ref(),
+                        lang,
+                        "containers.container.percent",
+                        json!({ "value": format!("{cpu:.0}") }),
+                    )
+                }),
+                id: row.id,
+                name: row.name,
+                status: row.status,
+                server_id: row.server_id,
+                project: row.project,
+                image: row.image,
+                memory_used: row.memory_used,
+                address: row.address,
+                update_tag: row.update_tag,
+            })
+            .collect();
+        Ok(Page {
+            data,
+            total: page.total,
+            totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
+            footer: page.footer,
+        })
+    }
+}
+
+pub(crate) fn list() -> FunctionDef {
+    function::<ListQuery, Page<Listed>>(LIST)
+        .kind(Kind::List)
+        .access(Level::Admin, READ)
+        .unowned()
+        .ui(List::new("containers.container.list.title")
+            .search(["name", "image", "project"])
+            .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(
+                Column::new("status", ColumnType::Status)
+                    .map([
+                        ("created", Tone::Neutral),
+                        ("running", Tone::Success),
+                        ("restarting", Tone::Danger),
+                        ("paused", Tone::Warning),
+                        ("stopped", Tone::Neutral),
+                        ("failed", Tone::Danger),
+                        ("violates", Tone::Warning),
+                        ("unknown", Tone::Warning),
+                    ])
+                    .filter_options([
+                        "created",
+                        "running",
+                        "restarting",
+                        "paused",
+                        "stopped",
+                        "failed",
+                        "violates",
+                        "unknown",
+                    ])
+                    .beside()
+                    .sortable(),
+            )
+            .column(Column::new("serverId", ColumnType::Text).filter_remote(SERVERS))
+            .column(Column::new("project", ColumnType::Text).sortable())
+            .column(Column::new("image", ColumnType::Text).sortable())
+            .column(Column::new("cpu", ColumnType::Text).sortable())
+            .column(
+                Column::new("memoryUsed", ColumnType::Bytes)
+                    .total(Total::Sum)
+                    .sortable(),
+            )
+            .column(
+                Column::new("address", ColumnType::Text)
+                    .empty_text("containers.container.not_published")
+                    .sortable(),
+            )
+            .column(Column::new("updateTag", ColumnType::Tag).sortable())
+            .empty("containers.container.empty", None)
+            .invalidate_on(["containers.container.*"]))
+        .default_sort("name", SortDir::Asc)
+        .source(Containers)
+}
+
+pub(crate) struct Lookup;
+
+#[async_trait]
+impl Projects for Lookup {
+    async fn containers(
+        &self,
+        db: &Db,
+        servers: &[String],
+    ) -> Result<HashMap<(String, String), u64>> {
+        if servers.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let counted = container::Entity::find()
+            .select_only()
+            .column(container::Column::ServerId)
+            .column(container::Column::Project)
+            .column_as(container::Column::Id.count(), "count")
+            .filter(container::Column::ServerId.is_in(servers.iter().map(String::as_str)))
+            .filter(container::Column::Project.is_not_null())
+            .group_by(container::Column::ServerId)
+            .group_by(container::Column::Project)
+            .into_tuple::<(String, String, i64)>()
+            .all(db)
+            .await?;
+        Ok(counted
+            .into_iter()
+            .map(|(server, project, count)| {
+                ((server, project), u64::try_from(count).unwrap_or_default())
+            })
+            .collect())
+    }
+}
