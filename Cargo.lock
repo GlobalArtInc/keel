@@ -2658,7 +2658,7 @@ dependencies = [
 
 [[package]]
 name = "keel-kube"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 dependencies = [
  "keel",
  "keel-kube-clusters",
@@ -2668,18 +2668,18 @@ dependencies = [
 
 [[package]]
 name = "keel-kube-client"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 
 [[package]]
 name = "keel-kube-clusters"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 dependencies = [
  "keel",
 ]
 
 [[package]]
 name = "keel-kube-releases"
-version = "0.8.0-rc.2"
+version = "0.8.0-rc.4"
 dependencies = [
  "keel",
 ]

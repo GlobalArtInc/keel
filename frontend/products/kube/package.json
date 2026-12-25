@@ -1,6 +1,6 @@
 {
   "name": "@globalart/keel-kube",
-  "version": "0.8.0-rc.2",
+  "version": "0.8.0-rc.4",
   "private": true,
   "description": "The KeelKube product package: the kube product id, its brand and its menu group icon for the shell, with no custom views",
   "repository": {
