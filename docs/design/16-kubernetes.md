@@ -179,8 +179,8 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Crate | Module | Functions | `requires` |
 |-------|--------|-----------|------------|
-| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*` | — |
-| `kube-releases` | `kube_release` | `kube.release.*` | `kube` |
+| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*` | `cron` |
+| `kube-releases` | `kube_release` | `kube.release.*` | `kube`, `cron` |
 
 `kube-client` is a library without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
 

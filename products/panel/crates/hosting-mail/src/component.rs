@@ -1,8 +1,16 @@
+use std::net::{IpAddr, UdpSocket};
+use std::time::Duration;
+
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
-use keel_host::api::{HostExecutor, Origin, package_fact};
+use keel::sdk::tokio;
+use keel_host::api::{HostExecutor, Origin, component_services, package_fact};
+use keel_system::notify::api::Channels;
 
+use crate::host::{DOVECOT, POSTFIX};
 use crate::{PRODUCT, domain, mailbox};
+
+const RESOLVE: Duration = Duration::from_secs(1);
 
 pub(crate) fn definition() -> ComponentDef {
     ComponentDef::new("hosting.mail", "hosting.mail.component.title")
@@ -10,6 +18,10 @@ pub(crate) fn definition() -> ComponentDef {
         .order(60)
         .covers(["hosting_mail"])
         .facts(facts)
+        .switch(
+            "hosting.mail.component.keeps",
+            component_services(PRODUCT, [POSTFIX, DOVECOT]),
+        )
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {
@@ -18,6 +30,7 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     let packages = host.pkg();
     let postfix = packages.get("postfix").await;
     let dovecot = packages.get("dovecot-core").await;
+    let sends = !matches!(postfix, Ok(None));
     let mailboxes = mailbox::Entity::find().count(call.db()).await?;
     let facts = package_fact(ComponentFacts::new(), "Postfix", postfix);
     let mut facts = package_fact(facts, "Dovecot", dovecot)
@@ -28,5 +41,52 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
             facts = facts.holds("hosting.mail.component.domains", domains);
         }
     }
+    if sends {
+        facts = facts.affects("hosting.mail.component.queue", 1);
+        if carries_the_panel(call.db()).await {
+            facts = facts.affects("hosting.mail.component.panel", 1);
+        }
+    }
     Ok(facts)
+}
+
+async fn carries_the_panel(db: &Db) -> bool {
+    let hosts = match Channels::email_hosts(db).await {
+        Ok(hosts) => hosts,
+        Err(error) => {
+            tracing::warn!(error = %error, "the mail servers of the panel could not be read, so nothing is said about its own mail");
+            return false;
+        }
+    };
+    let asked = async {
+        for host in &hosts {
+            if is_this_server(host).await {
+                return true;
+            }
+        }
+        false
+    };
+    tokio::time::timeout(RESOLVE, asked)
+        .await
+        .unwrap_or_else(|_| {
+            tracing::warn!(
+                hosts = hosts.join(", "),
+                "the mail servers of the panel were not resolved in time, so nothing is said about its own mail"
+            );
+            false
+        })
+}
+
+async fn is_this_server(host: &str) -> bool {
+    match tokio::net::lookup_host((host, 0)).await {
+        Ok(mut addresses) => addresses.any(|address| own(address.ip())),
+        Err(error) => {
+            tracing::warn!(host, error = %error, "a mail server of the panel could not be resolved");
+            false
+        }
+    }
+}
+
+fn own(address: IpAddr) -> bool {
+    UdpSocket::bind((address, 0)).is_ok()
 }
