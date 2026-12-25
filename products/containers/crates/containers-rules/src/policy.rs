@@ -8,6 +8,8 @@ use crate::names::{CapabilityName, Folder, LabelName, Name, Registry, is_plain_p
 pub const IDS_PER_CONTAINER: u32 = 65_536;
 pub const RESERVED_NETWORKS: [&str; 5] = ["bridge", "default", "host", "none", "podman"];
 
+const NEVER_TRUSTED_NETWORKS: [&str; 3] = ["default", "host", "none"];
+
 pub(crate) const CLOSED_LABELS: [&str; 2] = ["io.containers.", "PODMAN_SYSTEMD_UNIT"];
 
 const DEFAULT_STACKS: &str = "/srv/containers";
@@ -557,7 +559,7 @@ fn network(field: &str, value: &Value) -> Result<Name, PolicyError> {
     const EXPECTED: &str = "a name of a network";
     Name::new(text(field, value, EXPECTED)?)
         .ok()
-        .filter(|network| !RESERVED_NETWORKS.contains(&network.as_str()))
+        .filter(|network| !NEVER_TRUSTED_NETWORKS.contains(&network.as_str()))
         .ok_or_else(|| wrong(field, EXPECTED))
 }
 

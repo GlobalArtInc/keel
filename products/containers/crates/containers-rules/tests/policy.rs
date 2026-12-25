@@ -371,6 +371,13 @@ fn only_the_five_capabilities_are_allowed() {
     refused("shared_ids", &[json!("yes"), json!(true), json!(null)]);
 }
 
+#[test]
+fn root_may_trust_the_default_networks_of_the_engines() {
+    let policy = policy(json!({ "trusted_networks": ["bridge", "podman"] }));
+    let trusted = policy.trusted_networks().iter().map(|name| name.as_str());
+    assert_eq!(trusted.collect::<Vec<_>>(), ["bridge", "podman"]);
+}
+
 fn json_value() -> impl Strategy<Value = Value> {
     let leaf = prop_oneof![
         Just(Value::Null),
