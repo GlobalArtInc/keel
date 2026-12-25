@@ -1,0 +1,31 @@
+{
+  "containers": {
+    "server": {
+      "column": {
+        "address": "Address",
+        "containersTotal": "Containers",
+        "cpu": "CPU",
+        "diskUsed": "Disk for images",
+        "engine": "Engine",
+        "memoryUsed": "Memory",
+        "state": "Connection"
+      },
+      "empty": "No servers yet",
+      "list": {
+        "title": "Servers"
+      },
+      "local_name": "This server",
+      "menu": "Containers",
+      "percent": "{value} %",
+      "silent_since": "No answer since {at}",
+      "state": {
+        "connected": "Connected",
+        "error": "Error",
+        "new": "Not connected yet",
+        "no_engine": "No engine",
+        "silent": "No answer"
+      },
+      "usage": "{used} of {total} GiB"
+    }
+  }
+}

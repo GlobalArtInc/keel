@@ -1,0 +1,91 @@
+{
+  "containers": {
+    "container": {
+      "column": {
+        "address": "Address",
+        "cpu": "CPU",
+        "image": "Image",
+        "memoryUsed": "Memory",
+        "project": "Stack",
+        "serverId": "Server",
+        "status": "State",
+        "updateTag": "Update"
+      },
+      "component": {
+        "title": "Containers"
+      },
+      "empty": "No containers yet",
+      "list": {
+        "title": "Containers"
+      },
+      "not_published": "Not published",
+      "percent": "{value} %",
+      "status": {
+        "created": "Created",
+        "failed": "Failed",
+        "paused": "Paused",
+        "restarting": "Restarting",
+        "running": "Running",
+        "stopped": "Stopped",
+        "unknown": "Outcome unknown",
+        "violates": "Breaks the policy"
+      }
+    },
+    "image": {
+      "column": {
+        "containers": "Container",
+        "repository": "Image",
+        "serverId": "Server",
+        "size": "Size",
+        "updateTag": "Update"
+      },
+      "empty": "No images yet",
+      "list": {
+        "title": "Images"
+      },
+      "state": {
+        "kept": "Kept for rollback",
+        "ready": "Ready for an update",
+        "unused": "Not used",
+        "used": "In use"
+      },
+      "unnamed": "Image without a name"
+    },
+    "network": {
+      "column": {
+        "containers": "Used by",
+        "driver": "Driver",
+        "serverId": "Server",
+        "subnet": "Subnet"
+      },
+      "empty": "No networks yet",
+      "list": {
+        "title": "Networks"
+      }
+    },
+    "registry": {
+      "column": {
+        "host": "Address",
+        "login": "Login"
+      },
+      "component": {
+        "title": "Registries"
+      },
+      "empty": "No registries yet",
+      "list": {
+        "title": "Registries"
+      }
+    },
+    "volume": {
+      "column": {
+        "containers": "Used by",
+        "serverId": "Server",
+        "size": "Size"
+      },
+      "empty": "No volumes yet",
+      "list": {
+        "title": "Volumes"
+      }
+    }
+  }
+}

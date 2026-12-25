@@ -1,0 +1,13 @@
+[package]
+name = "keel-containers-servers"
+description = "The containers-servers module of KeelContainers: the servers whose engine is managed"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel = { workspace = true }

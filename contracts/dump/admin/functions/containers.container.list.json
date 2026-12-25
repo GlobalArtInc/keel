@@ -1,0 +1,209 @@
+{
+  "keel": 1,
+  "name": "containers.container.list",
+  "module": "containers",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.container.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ContainersContainerRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersContainerRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ContainersContainerRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image": {
+            "type": "string"
+          },
+          "cpu": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memoryUsed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updateTag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "serverId",
+          "image"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "containers.container.list.title",
+    "search": [
+      "name",
+      "image",
+      "project"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "status",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "created": "neutral",
+          "failed": "danger",
+          "paused": "warning",
+          "restarting": "danger",
+          "running": "success",
+          "stopped": "neutral",
+          "unknown": "warning",
+          "violates": "warning"
+        },
+        "filter": {
+          "options": [
+            "created",
+            "running",
+            "restarting",
+            "paused",
+            "stopped",
+            "failed",
+            "violates",
+            "unknown"
+          ]
+        },
+        "beside": true
+      },
+      {
+        "key": "serverId",
+        "type": "text",
+        "filter": {
+          "remote": "containers.server.options"
+        }
+      },
+      {
+        "key": "project",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "image",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "cpu",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "memoryUsed",
+        "type": "bytes",
+        "sortable": true,
+        "total": "sum"
+      },
+      {
+        "key": "address",
+        "type": "text",
+        "sortable": true,
+        "empty_text": "containers.container.not_published"
+      },
+      {
+        "key": "updateTag",
+        "type": "tag",
+        "sortable": true
+      }
+    ],
+    "empty": {
+      "title": "containers.container.empty"
+    },
+    "invalidate_on": [
+      "containers.container.*"
+    ]
+  }
+}
