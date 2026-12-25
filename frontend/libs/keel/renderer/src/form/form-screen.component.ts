@@ -120,8 +120,14 @@ export class KeelFormScreenComponent {
     this.loader.reload(this.descriptor(), this.params());
   }
 
+  unsaved(): boolean {
+    const state = this.state();
+    return state.phase === 'ready' && state.form.group.dirty;
+  }
+
   async submitted(envelope: Saved): Promise<void> {
     if (!isTaskRef(envelope.data)) {
+      this.form().group.markAsPristine();
       this.saved.emit(envelope);
       return;
     }
@@ -129,6 +135,7 @@ export class KeelFormScreenComponent {
     const title = this.i18n.t(form.title);
     const outcome = await this.tasks.follow(envelope.data, { title });
     if (outcome?.ok) {
+      form.group.markAsPristine();
       tellNotice(this.toasts, this.i18n, noticeOf(form.descriptor, outcome.data));
       this.saved.emit(outcome);
     }

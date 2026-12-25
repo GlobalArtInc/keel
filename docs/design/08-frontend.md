@@ -351,11 +351,15 @@ read-only; the column order is bound to the preference `columns.<function>`, rea
 `{ order, hidden }`, the older `{ order }` form being read as before, a composition without
 `settings.pref.*` keeping the declared order; `actions` with a `role` from `new`, `edit`,
 `delete`, `group`, `button`, `child`, `external`, `export`, `upload`, `download`, `refresh`,
-`confirm` (plain or `{ destructive, items, input }`, `input` being `count` for the number of rows or
+`confirm` (plain or `{ destructive, items, input, from }`, `input` being `count` for the number of rows or
 `name` for the value of the primary column of the one row: the dialog names what to type, the button
 stays off until the typed text equals it, Enter before that sends nothing; an action with the role
-`delete` and `name` asks for the name when one row is selected and for the count when several are),
-`hidden_if`, `default`; `row_actions`; an `empty` state, a title and nothing else when the action it
+`delete` and `name` asks for the name when one row is selected and for the count when several are;
+`from` names a read function that is called with exactly the parameters of the action before the
+dialog opens, and the `ConfirmPreview` it answers fills the title, the `info` banner, the text and
+the items, the button keeping the label of the action; when the call fails the failure is shown as
+a failed action's and the action does not run, and while it is pending no other confirmation
+opens), `hidden_if`, `default`; `row_actions`; an `empty` state, a title and nothing else when the action it
 names is in the panel of actions (a `new` action always is), a plain button when it is not, never an
 icon; `invalidate_on` patterns that trigger a refetch when a matching `data.invalidate` event
 arrives. Column access is not decided in the browser: the descriptor is already projected under the
@@ -445,7 +449,11 @@ summary of the server does), with the raw number in the title of the cell, the s
 of the home screen and in the sum, average, minimum and maximum of the column, a count staying a
 count, and the raw number in an export; `tags` onto `chips`, joined by a comma into plain text in
 the card of the home screen and on a narrow screen, with no sorting, editing, total or filter; a `datetime` column that is `relative` is told as an age (`now`, `4 h ago`, `3 d ago`, by `Intl.RelativeTimeFormat` in the language of the page) in the compact list of a home card, with the full moment for the pointer and the age renewed every 30 seconds while the page is open. A `status` value is mapped through `map` onto the tone and labelled through
-`<module>.<entity>.<column>.<value>`, a `link` column opens its target as an object tab through
+`<module>.<entity>.<column>.<value>`; on a narrow screen a `status` column with `beside` whose tone
+is not `success` also draws its value as a small tag beside the value of the primary `text` or
+`link` column, and stays among the unfolded details; a `status` column with `text_from` takes the
+word of a cell from that member of the row when it is a non-empty string, the tone still coming from
+`map` by the value and the tag keeping the word of the value; a `link` column opens its target as an object tab through
 `PhxTabsService`, and a column with a `total` shows the page's footer aggregate.
 
 A `message` column (`text` or `link`) holds keys of the catalogue, as the rows of the errors and
@@ -614,6 +622,18 @@ apply is; translating it is left to the shell.
 registered falls back to the generic renderer for its `kind`. The registry is a first-class
 mechanism, not an escape hatch (see "Custom views" below).
 
+A screen whose function belongs to a component that is turned off (`keel.error.component_off`) is
+an empty state, not an error: `keel.screen.component_off` with the component's `name`,
+`keel.screen.component_off_text` and the button `keel.screen.component_off_open` to
+`keel.component.list`. A principal whose descriptor index lacks that function gets the message of
+the refusal as the text and no button. The tab takes the component's name as its title. When the
+meta version changes, a live screen asks for its descriptor again: it becomes this state if its
+component went off and comes back once the component is on, and nothing else reloads it. A form or
+a wizard with unsaved input is kept, so a save shows the server's refusal like any other. A custom
+view is judged by `/boot.views`: a link to a view that is not listed asks for its descriptor and
+shows the same refusal, and an open view is checked again when the refetched boot stops or starts
+listing it; unsaved input inside a view is not kept.
+
 ### `/shell`
 
 The application frame. The shell application is a call to
@@ -665,7 +685,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   with a label of its own keeping it. When the function of such a tab is unknown or refused, the
   tab is titled "Not found" (`keel.error.not_found`) or "No access" (`keel.screen.forbidden`, the
   heading of a refusal on the page too), is marked as `failed` in the stored state, and takes the
-  title of the screen, or the function name when it has none, once the screen loads.
+  title of the screen, or the function name when it has none, once the screen loads. A screen of a
+  turned off component renames its tab even when it had a label. A tab whose section has left the
+  menu is still the tab of its last URL, so activating it does not open a second one.
 - A tab of a menu entry carries the icon of the entry (`home` its own, `layout-dashboard`); a child
   carries none. A page opened from another page (`KeelNavigation.screen` or `.object`: a child
   action, a link, a row action, announced through `expectChild` just before the navigation) is the

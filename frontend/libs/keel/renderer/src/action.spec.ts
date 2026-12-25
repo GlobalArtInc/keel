@@ -23,6 +23,7 @@ import {
 } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { Subject } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 
@@ -354,6 +355,94 @@ describe('the action runner', () => {
     expect(dialog().querySelector('.text')?.textContent).toBe('Continue with Disable?');
     cancelButton().click();
     expect(await fallback).toBeNull();
+  });
+
+  const filled: Action = {
+    ...action('suspend'),
+    confirm: { from: 'dns.zone.preview' },
+  };
+  const preview = {
+    title: 'Suspend a.org',
+    banner: 'Nothing is deleted.',
+    text: 'Hidden from everyone.',
+    items: ['Records', 'Reports'],
+  };
+
+  it('a confirm with from asks that function with the parameters of the action and fills the dialog', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'dns.zone.preview': ok(preview), 'dns.zone.suspend': ok({}) },
+    });
+    const run = (await runner(client)).run({
+      descriptor: LIST,
+      action: filled,
+      rows: [ZONES[0]],
+    });
+    await settle();
+    tick();
+    const open = dialog();
+    expect(open.querySelector('.title')?.textContent).toBe('Suspend a.org');
+    expect(open.querySelector('phx-banner')?.textContent?.trim()).toBe('Nothing is deleted.');
+    expect(open.querySelector('.window > .text')?.textContent).toBe('Hidden from everyone.');
+    expect([...open.querySelectorAll('.item')].map((item) => item.textContent)).toEqual([
+      'Records',
+      'Reports',
+    ]);
+    expect(confirmButton().textContent?.trim()).toBe('Suspend');
+    expect(client.calls.map((call) => call.func)).toEqual(['dns.zone.preview']);
+
+    confirmButton().click();
+    expect((await run)?.ok).toBe(true);
+    expect(client.calls.map((call) => call.func)).toEqual(['dns.zone.preview', 'dns.zone.suspend']);
+    expect(client.calls[1].params).toEqual(client.calls[0].params);
+  });
+
+  it('a preview that cannot be read shows the failure of the action and runs nothing', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: {
+        'dns.zone.preview': {
+          ok: false,
+          error: { code: 'forbidden', key: 'keel.error.forbidden', requestId: 'req-no' },
+        },
+      },
+    });
+    const outcome = await (
+      await runner(client)
+    ).run({ descriptor: LIST, action: filled, rows: [ZONES[0]] });
+    expect(outcome?.ok).toBe(false);
+    expect(dialogs()).toHaveLength(0);
+    expect(client.calls.map((call) => call.func)).toEqual(['dns.zone.preview']);
+    expect(TestBed.inject(PhxToastService).toasts()).toEqual([
+      expect.objectContaining({
+        title: 'Suspend',
+        text: 'You are not allowed to do this (request req-no)',
+      }),
+    ]);
+  });
+
+  it('a second click while the preview loads opens no second dialog', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+    });
+    const service = await runner(client);
+    const pending = new Subject<Envelope>();
+    const call = jest.spyOn(client, 'call').mockReturnValueOnce(pending);
+    const request = { descriptor: LIST, action: filled, rows: [ZONES[0]] };
+    const first = service.run(request);
+    await expect(service.run(request)).resolves.toBeNull();
+    expect(call).toHaveBeenCalledTimes(1);
+
+    pending.next(ok(preview));
+    pending.complete();
+    await settle();
+    tick();
+    expect(dialogs()).toHaveLength(1);
+    cancelButton().click();
+    await expect(first).resolves.toBeNull();
   });
 
   it('a failure shows a toast with the message and the request id', async () => {

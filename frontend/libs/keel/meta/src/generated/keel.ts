@@ -238,6 +238,13 @@ export interface ConfirmDetails {
   destructive?: boolean;
   items?: string | null;
   input?: ConfirmInput | null;
+  from?: string | null;
+}
+export interface ConfirmPreview {
+  title?: string | null;
+  banner?: string | null;
+  text?: string | null;
+  items?: string[];
 }
 export interface Badge {
   problem: string;
@@ -267,7 +274,10 @@ export interface Column {
   relative?: boolean;
   message?: boolean;
   icon_from?: string | null;
+  text_from?: string | null;
   empty_text?: string | null;
+  component?: string | null;
+  beside?: boolean;
 }
 export interface Link {
   screen: string;

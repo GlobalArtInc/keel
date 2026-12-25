@@ -33,16 +33,17 @@ import {
   type KeelListFetch,
 } from '@globalart/keel/client';
 import { RemoteOptions, isObject, newIdempotencyKey, unreachable } from '@globalart/keel/forms';
-import type {
-  Action,
-  CallError,
-  Column,
-  Descriptor,
-  Envelope,
-  ExportFormat,
-  Filter,
-  InlineEdit,
-  Link,
+import {
+  entityPrefix,
+  type Action,
+  type CallError,
+  type Column,
+  type Descriptor,
+  type Envelope,
+  type ExportFormat,
+  type Filter,
+  type InlineEdit,
+  type Link,
 } from '@globalart/keel/meta';
 import {
   PHX_LABELS,
@@ -106,6 +107,7 @@ import {
 import {
   ACTIONS_WIDTH,
   MOBILE_QUERY,
+  NO_STATUS,
   SELECT_WIDTH,
   columnsOf,
   emptyWordOf,
@@ -115,6 +117,7 @@ import {
   hiddenToFit,
   needsOf,
   remoteOf,
+  statusOf,
   totalsOf,
   wrapsOf,
   type ColumnScope,
@@ -193,6 +196,11 @@ const COPY_LINK_KEY = 'keel.list.copyLink';
 const LINK_COPIED_KEY = 'keel.list.linkCopied';
 const LINK_FAILED_KEY = 'keel.list.linkFailed';
 const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
+
+export interface BesideTag {
+  key: string;
+  label: string;
+}
 
 @Component({
   selector: 'keel-list',
@@ -476,7 +484,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
           }
           @for (column of dressedColumns(); track column.key) {
             <ng-template [phxTableCell]="column.key" let-value let-row="row">
-              <span class="dressed">
+              <span class="dressed" [class.dressed_beside]="column.key === besideKey()">
                 @if (iconOfCell(column, row); as kind) {
                   <keel-method-icon [kind]="kind" [size]="iconSize" />
                 }
@@ -497,6 +505,11 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
                     [attr.title]="titleOfCell(column, row, text)"
                     >{{ text }}</span
                   >
+                }
+                @if (column.key === besideKey()) {
+                  @for (tag of besideTagsOf(row); track tag.key) {
+                    <span class="beside" [attr.data-beside]="tag.key">{{ tag.label }}</span>
+                  }
                 }
               </span>
             </ng-template>
@@ -714,6 +727,23 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
       gap: ${CELL_ICON_GAP}px;
       align-items: center;
       min-width: 0;
+    }
+    .dressed_beside {
+      flex: 1;
+    }
+    .beside {
+      flex: none;
+      padding: 0 8px;
+      margin-inline-start: auto;
+      font: var(--phx-text-14-single);
+      line-height: 22px;
+      color: var(--phx-ink-muted);
+      white-space: nowrap;
+      background-color: var(--phx-tonal-hover);
+      border-radius: var(--phx-radius-small);
+    }
+    .beside + .beside {
+      margin-inline-start: 0;
     }
     .empty {
       overflow: hidden;
@@ -976,10 +1006,24 @@ export class KeelListComponent {
     return compactColumnsOf(filled, this.descriptor(), scope);
   });
   protected readonly iconSize = CELL_ICON_SIZE;
-  readonly dressedColumns = computed(() => (this.descriptor().ui?.columns ?? []).filter(isDressed));
+  private readonly besideColumns = computed(() =>
+    (this.descriptor().ui?.columns ?? []).filter(
+      (column) => column.type === 'status' && column.beside === true,
+    ),
+  );
+  readonly besideKey = computed(() => {
+    const primary = this.primaryColumn();
+    const tagged = this.narrow() && this.compact() === null && this.besideColumns().length > 0;
+    return tagged && primary !== null && (primary.type === 'text' || primary.type === 'link')
+      ? primary.key
+      : null;
+  });
+  readonly dressedColumns = computed(() =>
+    (this.descriptor().ui?.columns ?? []).filter((column) => this.dresses(column)),
+  );
   readonly remoteKeys = computed(() =>
     remoteColumnsOf(this.descriptor())
-      .filter((column) => !isDressed(column))
+      .filter((column) => !this.dresses(column))
       .map((column) => column.key),
   );
   readonly tagKeys = computed(() =>
@@ -994,12 +1038,12 @@ export class KeelListComponent {
   );
   readonly linkedKeys = computed(() =>
     (this.descriptor().ui?.columns ?? [])
-      .filter((column) => hasAlternatives(column) && !isDressed(column))
+      .filter((column) => hasAlternatives(column) && !this.dresses(column))
       .map((column) => column.key),
   );
   readonly wrappedKeys = computed(() =>
     (this.descriptor().ui?.columns ?? [])
-      .filter((column) => wrapsOf(column) && !isDressed(column))
+      .filter((column) => wrapsOf(column) && !this.dresses(column))
       .map((column) => column.key),
   );
   readonly chips = computed<PhxFilterChip[]>(() =>
@@ -1294,6 +1338,26 @@ export class KeelListComponent {
     return column === null || !isBlankCell(value)
       ? null
       : emptyWordOf(column, this.i18n.messages());
+  }
+
+  private dresses(column: Column): boolean {
+    return column.key === this.besideKey() || isDressed(column);
+  }
+
+  protected besideTagsOf(row: unknown): BesideTag[] {
+    if (!isObject(row)) {
+      return [];
+    }
+    const prefix = entityPrefix(this.descriptor().name);
+    return this.besideColumns().flatMap((column) => {
+      const { status, label = '' } = statusOf(
+        row[column.key],
+        column.map ?? {},
+        `${prefix}.${column.key}`,
+        this.i18n.messages(),
+      );
+      return status === NO_STATUS || status === 'success' ? [] : [{ key: column.key, label }];
+    });
   }
 
   protected iconOfCell(column: Column, row: unknown): string | null {

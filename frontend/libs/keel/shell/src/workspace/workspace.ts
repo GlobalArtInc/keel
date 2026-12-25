@@ -247,13 +247,18 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     this.refreshed.next();
   }
 
-  retitle(func: string, title: string, failed = false): void {
+  retitle(func: string, title: string, failed = false, replace = false): void {
     const active = this.tabs.activeTab();
     const data = active === null ? null : dataOf(active);
     if (active === null || data === null || data.func !== func) {
       return;
     }
-    if (active.label !== func && data.provisional === undefined && data.failed !== true) {
+    if (
+      !replace &&
+      active.label !== func &&
+      data.provisional === undefined &&
+      data.failed !== true
+    ) {
       return;
     }
     const kept = tabData(data.url, data.func, data.lastActive, data.opener ?? null);
@@ -463,7 +468,14 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       section === null
         ? this.tabId([`/${SCREEN_PATH}`, func], tree.queryParams)
         : this.numbered(`/${section.path}`, number);
-    return { id, func };
+    return { id: this.heldId(id, url), func };
+  }
+
+  private heldId(id: string, url: string): string {
+    if (this.tabs.has(id)) {
+      return id;
+    }
+    return this.tabs.tabs().find((tab) => urlOf(tab) === url)?.id ?? id;
   }
 
   private tabId(commands: string[], params: Params): string {

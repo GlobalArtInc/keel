@@ -12,7 +12,13 @@ import {
   isTaskRef,
 } from '@globalart/keel/client';
 import { newIdempotencyKey, noticeOf, tellNotice, unreachable } from '@globalart/keel/forms';
-import { entityPrefix, type Action, type Descriptor, type Envelope } from '@globalart/keel/meta';
+import {
+  entityPrefix,
+  type Action,
+  type ConfirmPreview,
+  type Descriptor,
+  type Envelope,
+} from '@globalart/keel/meta';
 import { PhxConfirmService, PhxToastService, type PhxConfirmOptions } from '@globalart/phoenix-ui';
 import { firstValueFrom } from 'rxjs';
 import {
@@ -208,6 +214,7 @@ export class KeelActionRunner {
   private readonly openExternal = inject(KEEL_OPEN_EXTERNAL);
   private readonly switchSession = inject(KEEL_SESSION_SWITCH, { optional: true });
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
+  private previewing = false;
 
   label(request: ActionRequest): string {
     return this.i18n.t(labelKeyOf(request.descriptor, request.action));
@@ -221,8 +228,22 @@ export class KeelActionRunner {
     if (lacksScreenParams(request.action, request.screen ?? {})) {
       return null;
     }
+    const confirm = request.action.confirm ?? false;
+    if (confirm !== false && this.previewing) {
+      return null;
+    }
     const label = this.label(request);
-    if (!(await this.confirmed(request, label))) {
+    const source = typeof confirm === 'object' ? (confirm.from ?? null) : null;
+    let preview: ConfirmPreview | null = null;
+    if (source !== null) {
+      const answer = await this.preview(source, bodyOf(request));
+      if (!answer.ok) {
+        this.toasts.danger(describeError(this.i18n, answer.error), { title: label });
+        return answer;
+      }
+      preview = answer.data;
+    }
+    if (!(await this.confirmed(request, label, preview))) {
       return null;
     }
     if (request.action.role === 'download') {
@@ -301,7 +322,25 @@ export class KeelActionRunner {
     this.openExternal(target);
   }
 
-  private async confirmed(request: ActionRequest, label: string): Promise<boolean> {
+  private async preview(
+    func: string,
+    params: Record<string, unknown>,
+  ): Promise<Envelope<ConfirmPreview>> {
+    this.previewing = true;
+    try {
+      return await firstValueFrom(this.client.call<ConfirmPreview>(func, params));
+    } catch (error: unknown) {
+      return { ok: false, error: unreachable(error) };
+    } finally {
+      this.previewing = false;
+    }
+  }
+
+  private async confirmed(
+    request: ActionRequest,
+    label: string,
+    preview: ConfirmPreview | null,
+  ): Promise<boolean> {
     const confirm = request.action.confirm ?? false;
     if (confirm === false) {
       return true;
@@ -333,6 +372,15 @@ export class KeelActionRunner {
           label: this.i18n.t(CONFIRM_NAME_KEY, { name }),
           expected: name,
         };
+      }
+    }
+    if (preview !== null) {
+      options.title = preview.title ?? label;
+      options.text = preview.text ?? '';
+      options.items = preview.items ?? [];
+      if (preview.banner) {
+        options.banner = preview.banner;
+        options.bannerStatus = 'info';
       }
     }
     return this.confirms.confirm(options);

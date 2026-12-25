@@ -1,22 +1,34 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { Provider } from '@angular/core';
+import { Component, type Provider } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { KeelBoot, KeelCallError, KeelClient, KeelI18n } from '@globalart/keel/client';
-import type { Boot, Descriptor, Envelope } from '@globalart/keel/meta';
+import {
+  KeelBoot,
+  KeelCallError,
+  KeelClient,
+  KeelI18n,
+  type Fetched,
+} from '@globalart/keel/client';
+import type { Boot, CallError, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
   KEEL_WORKSPACE,
   KeelNavigation,
   KeelScreenComponent,
   paramsOf,
+  provideKeelViews,
   typedParams,
   type KeelWorkspaceHost,
 } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
-import { convertToParamMap, provideRouter, withComponentInputBinding } from '@angular/router';
+import {
+  Router,
+  convertToParamMap,
+  provideRouter,
+  withComponentInputBinding,
+} from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
-import { EMPTY, throwError, type Observable } from 'rxjs';
+import { EMPTY, of, throwError, type Observable } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 
@@ -39,9 +51,13 @@ const MESSAGES = {
       not_found: 'Not found',
       forbidden: 'You are not allowed to do this',
       function_not_found: 'The function {function} does not exist',
+      component_off: '{name} is turned off on this server. Ask the administrator.',
       request: '{message} (request {id})',
     },
     screen: {
+      component_off: '{name} is turned off',
+      component_off_open: 'Open Components',
+      component_off_text: 'Its sections are hidden.',
       forbidden: 'No access',
       unsupported: 'Screens of kind {kind} are not rendered yet',
     },
@@ -509,5 +525,215 @@ describe('keel-screen', () => {
       expect(toast).not.toHaveBeenCalled();
       expect(leave).not.toHaveBeenCalled();
     });
+  });
+});
+
+const REFUSAL: CallError = {
+  code: 'forbidden',
+  key: 'keel.error.component_off',
+  params: { component: 'dns', name: 'DNS' },
+};
+
+const COMPONENTS: Descriptor = { ...LIST, name: 'keel.component.list' };
+
+@Component({ selector: 'keel-spec-files', template: 'files' })
+class FilesViewComponent {}
+
+class SwitchingClient extends KeelMockClient {
+  off = false;
+  readonly asked: string[] = [];
+
+  override boot(): Observable<Fetched<Boot> | null> {
+    const body: Boot = {
+      ...BOOT,
+      meta: this.metaVersion() ?? BOOT.meta,
+      views: this.off ? [] : ['dns.files'],
+    };
+    return of({ body, etag: `"${body.meta}"` });
+  }
+
+  override descriptor(func: string): Observable<Descriptor> {
+    this.asked.push(func);
+    return this.off && func.startsWith('dns.')
+      ? throwError(() => new KeelCallError(REFUSAL))
+      : super.descriptor(func);
+  }
+}
+
+describe('a screen of a component that is off', () => {
+  const titles: unknown[][] = [];
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  function client(descriptors: Descriptor[]): SwitchingClient {
+    return new SwitchingClient({
+      boot: BOOT,
+      descriptors,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: {
+        'dns.zone.list': ok({ data: [], total: 0 }),
+        'keel.account.options': ok({ data: [], more: false }),
+        'dns.zone.get': ok({ id: ID, name: 'a.org', kind: 'master', ttl: 300 }),
+        'dns.zone.recompute': ok({}),
+        'dns.zone.edit': ok({ id: ID }),
+      },
+    });
+  }
+
+  async function open(
+    func: string,
+    served: SwitchingClient,
+  ): Promise<ComponentFixture<KeelScreenComponent>> {
+    titles.length = 0;
+    TestBed.configureTestingModule({
+      imports: [KeelScreenComponent],
+      providers: [
+        providePhoenixIcons(),
+        provideRouter([{ path: '**', children: [] }]),
+        provideKeelViews([{ func: 'dns.files', component: FilesViewComponent }]),
+        { provide: KeelClient, useValue: served },
+        {
+          provide: KEEL_WORKSPACE,
+          useValue: {
+            activeId: () => 'tab',
+            retitle: (...call: unknown[]) => void titles.push(call),
+            canLeave: () => false,
+            leaveChild: () => false,
+            expectChild: () => {},
+            refreshes: EMPTY,
+            listState: () => null,
+            saveListState: () => {},
+          } satisfies KeelWorkspaceHost,
+        },
+      ],
+    });
+    await TestBed.inject(KeelBoot).load();
+    await TestBed.inject(KeelI18n).load('en');
+    const fixture = TestBed.createComponent(KeelScreenComponent);
+    fixture.componentRef.setInput('func', func);
+    fixture.componentRef.setInput('params', func === 'dns.zone.edit' ? { id: ID } : {});
+    fixture.detectChanges();
+    await settle(fixture);
+    await settle(fixture);
+    return fixture;
+  }
+
+  async function turn(
+    fixture: ComponentFixture<KeelScreenComponent>,
+    served: SwitchingClient,
+    off: boolean,
+    version: string,
+  ): Promise<void> {
+    served.off = off;
+    served.changeMeta(version);
+    await settle(fixture);
+    await settle(fixture);
+  }
+
+  it('a link shows the empty state with a button to Components and names the tab after the part', async () => {
+    const served = client([LIST, COMPONENTS]);
+    served.off = true;
+    const fixture = await open('dns.zone.list', served);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.getAttribute('data-phase')).toBe('off');
+    expect(element.querySelector('phx-error')).toBeNull();
+    expect(element.querySelector('phx-empty .title')?.textContent).toBe('DNS is turned off');
+    expect(element.querySelector('phx-empty .text')?.textContent).toBe('Its sections are hidden.');
+    expect(titles.at(-1)).toEqual(['dns.zone.list', 'DNS', true, true]);
+    const button = element.querySelector<HTMLButtonElement>('phx-empty button');
+    expect(button?.textContent?.trim()).toBe('Open Components');
+    button?.click();
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toBe('/f/keel.component.list');
+  });
+
+  it('without the right to open Components the text is the refusal and there is no button', async () => {
+    const served = client([LIST]);
+    served.off = true;
+    const element: HTMLElement = (await open('dns.zone.list', served)).nativeElement;
+    expect(element.querySelector('phx-empty .text')?.textContent).toBe(
+      'DNS is turned off on this server. Ask the administrator.',
+    );
+    expect(element.querySelector('phx-empty button')).toBeNull();
+  });
+
+  it('an open tab follows the meta version off and back on and stays as it is otherwise', async () => {
+    const served = client([LIST]);
+    const fixture = await open('dns.zone.list', served);
+    const element: HTMLElement = fixture.nativeElement;
+    const list = element.querySelector('keel-list');
+    await turn(fixture, served, false, '2');
+    expect(element.querySelector('keel-list')).toBe(list);
+    await turn(fixture, served, true, '3');
+    expect(element.getAttribute('data-phase')).toBe('off');
+    await turn(fixture, served, false, '4');
+    expect(element.getAttribute('data-phase')).toBe('screen');
+    expect(element.querySelector('keel-list')).not.toBeNull();
+  });
+
+  it('a link to a view that boot does not list asks for it and shows the refusal', async () => {
+    const served = client([LIST]);
+    served.off = true;
+    const element: HTMLElement = (await open('dns.files', served)).nativeElement;
+    expect(served.asked).toEqual(['dns.files']);
+    expect(element.getAttribute('data-phase')).toBe('off');
+    expect(element.querySelector('keel-spec-files')).toBeNull();
+  });
+
+  it('an open view follows the refetched boot off and back on', async () => {
+    const served = client([LIST]);
+    const fixture = await open('dns.files', served);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelector('keel-spec-files')).not.toBeNull();
+    await turn(fixture, served, true, '2');
+    expect(element.getAttribute('data-phase')).toBe('off');
+    expect(served.asked).toEqual(['dns.files']);
+    await turn(fixture, served, false, '3');
+    expect(element.querySelector('keel-spec-files')).not.toBeNull();
+  });
+
+  it('a form with unsaved input stays when its part goes off', async () => {
+    const served = client([EDIT]);
+    const fixture = await open('dns.zone.edit', served);
+    const element: HTMLElement = fixture.nativeElement;
+    const input = element.querySelector<HTMLInputElement>('phx-input input');
+    if (input === null) {
+      throw new Error('no input');
+    }
+    input.value = 'b.org';
+    input.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    await turn(fixture, served, true, '2');
+    expect(element.getAttribute('data-phase')).toBe('screen');
+    expect(element.querySelector<HTMLInputElement>('phx-input input')?.value).toBe('b.org');
+
+    served.answer('dns.zone.edit', { ok: false, error: REFUSAL });
+    element.querySelector<HTMLButtonElement>('button.save')?.click();
+    await settle(fixture);
+    expect(element.querySelector('keel-findings')?.textContent).toContain(
+      'DNS is turned off on this server.',
+    );
+    expect(element.getAttribute('data-phase')).toBe('screen');
+  });
+
+  it('a form with nothing unsaved, untouched or saved, gives way', async () => {
+    for (const save of [false, true]) {
+      const served = client([EDIT]);
+      const fixture = await open('dns.zone.edit', served);
+      const element: HTMLElement = fixture.nativeElement;
+      if (save) {
+        const input = element.querySelector<HTMLInputElement>('phx-input input');
+        if (input !== null) {
+          input.value = 'b.org';
+          input.dispatchEvent(new Event('input'));
+        }
+        element.querySelector<HTMLButtonElement>('button.save')?.click();
+        await settle(fixture);
+        expect(served.callsOf('dns.zone.edit')).toHaveLength(1);
+      }
+      await turn(fixture, served, true, '2');
+      expect(element.getAttribute('data-phase')).toBe('off');
+      TestBed.resetTestingModule();
+    }
   });
 });

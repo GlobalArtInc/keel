@@ -1,13 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { BreakpointObserver } from '@angular/cdk/layout';
 import { ApplicationRef } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { KEEL_EVENT_SOURCE, KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Boot, Column, Descriptor, Envelope } from '@globalart/keel/meta';
-import { KeelListComponent, type Row } from '@globalart/keel/renderer';
+import { KeelListComponent, needsOf, toColumn, type Row } from '@globalart/keel/renderer';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
+import { of } from 'rxjs';
 
 const CONTRACTS = resolve(__dirname, '../../../../../../contracts');
 
@@ -79,6 +81,7 @@ const ROWS: Row[] = [
     icon: 'facebook',
     name: 'Facebook',
     state: 'off',
+    stateText: 'off with Password and every method that needs it',
     lastSignIn: null,
     builtin: false,
   },
@@ -201,6 +204,60 @@ describe('the cells and actions of a list with icons, empty words and row only a
     expect(iconOf(rows[1] as Element)).toBe('facebook');
     expect(rows[1]?.querySelector('[data-column="lastSignIn"] .empty')?.textContent).toBe('Never');
     expect(rows[0]?.querySelectorAll('keel-method-icon')).toHaveLength(1);
+  });
+
+  const besides = (primary: Column): Descriptor => ({
+    ...METHODS,
+    ui: {
+      title: 'auth.method.list.title',
+      columns: [primary, { ...COLUMNS[1], beside: true }],
+    },
+  });
+
+  async function tagged(descriptor: Descriptor, narrow: boolean): Promise<(string | null)[]> {
+    TestBed.overrideProvider(BreakpointObserver, {
+      useValue: { observe: () => of({ matches: narrow, breakpoints: {} }) },
+    });
+    const element: HTMLElement = (await render(descriptor)).nativeElement;
+    const rows = element.querySelectorAll(
+      narrow ? '.card__primary' : '[role="row"][aria-rowindex] [data-column="name"][role="cell"]',
+    );
+    expect(rows).toHaveLength(2);
+    return [...rows].map((row) => row.querySelector('.beside')?.textContent ?? null);
+  }
+
+  it('a narrow list tags the main value with a status that is not a success', async () => {
+    expect(await tagged(besides(COLUMNS[0] as Column), true)).toEqual([null, 'off']);
+  });
+
+  it('a narrow list tags a plain main value too', async () => {
+    const plain: Column = { key: 'name', type: 'text', primary: true };
+    expect(await tagged(besides(plain), true)).toEqual([null, 'off']);
+  });
+
+  it('a wide list draws no tag beside the main value', async () => {
+    expect(await tagged(besides(COLUMNS[0] as Column), false)).toEqual([null, null]);
+  });
+
+  it('the status word of a row comes from text_from, the tag keeps the word of the value', async () => {
+    const primary = COLUMNS[0] as Column;
+    const worded: Column = { ...(COLUMNS[1] as Column), beside: true, text_from: 'stateText' };
+    const descriptor: Descriptor = {
+      ...METHODS,
+      ui: { title: 'auth.method.list.title', columns: [primary, worded] },
+    };
+    const scope = { messages: MESSAGES, zone: 'UTC', locale: 'en', choices: () => null };
+    const needs = needsOf(descriptor, scope, ROWS);
+    expect(toColumn(descriptor, worded, { ...scope, needs }).width).toBeGreaterThan(
+      toColumn(descriptor, worded, scope).width as number,
+    );
+    const element: HTMLElement = (await render(descriptor)).nativeElement;
+    expect(cell(element, 0, 'state').textContent?.trim()).toBe('on');
+    expect(cell(element, 1, 'state').textContent?.trim()).toBe(
+      'off with Password and every method that needs it',
+    );
+    TestBed.resetTestingModule();
+    expect(await tagged(descriptor, true)).toEqual([null, 'off']);
   });
 
   it('a list without the new attributes has no icons and leaves an empty value blank', async () => {

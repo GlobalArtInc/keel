@@ -9,6 +9,7 @@ import {
   input,
   output,
   untracked,
+  viewChild,
 } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, type ParamMap } from '@angular/router';
@@ -33,6 +34,7 @@ import type { CallError, Descriptor } from '@globalart/keel/meta';
 import {
   PhxBannerComponent,
   PhxButtonComponent,
+  PhxEmptyComponent,
   PhxErrorComponent,
   PhxLoaderComponent,
   PhxNotFoundComponent,
@@ -43,9 +45,13 @@ import {
 import {
   catchError,
   combineLatest,
+  distinctUntilChanged,
   from,
   map,
+  merge,
   of,
+  scan,
+  skip,
   startWith,
   switchMap,
   type Observable,
@@ -67,6 +73,10 @@ import { KeelReportComponent } from './report/report.component';
 import { KeelStreamComponent } from './stream/stream.component';
 import {
   BACK_KEY,
+  COMPONENT_OFF_ERROR_KEY,
+  COMPONENT_OFF_OPEN_KEY,
+  COMPONENT_OFF_TEXT_KEY,
+  COMPONENT_OFF_TITLE_KEY,
   DONE_KEY,
   FORBIDDEN_TITLE_KEY,
   NOTHING_SELECTED_KEY,
@@ -94,9 +104,11 @@ export type ScreenState =
   | { phase: 'screen'; descriptor: Descriptor; params: Record<string, unknown> }
   | { phase: 'unselected'; descriptor: Descriptor }
   | { phase: 'missing'; product: string }
+  | { phase: 'off'; error: CallError; openable: boolean }
   | { phase: 'failed'; error: CallError };
 
 const LOADING: ScreenState = { phase: 'loading' };
+const COMPONENTS_SCREEN = 'keel.component.list';
 const NO_PARAMS: Record<string, unknown> = {};
 
 const TYPED_FROM_QUERY: readonly string[] = ['integer', 'number', 'boolean', 'array'];
@@ -167,6 +179,7 @@ function nestedDepth(): number {
     PhxBannerComponent,
     PhxButtonComponent,
     PhxLoaderComponent,
+    PhxEmptyComponent,
     PhxErrorComponent,
     PhxNotFoundComponent,
     KeelFormScreenComponent,
@@ -191,6 +204,15 @@ function nestedDepth(): number {
       }
       @case ('missing') {
         <phx-not-found [title]="notFoundTitle()" [text]="missingText()" [actionLabel]="null" />
+      }
+      @case ('off') {
+        <phx-empty illustration="empty" [title]="off().title" [text]="off().text">
+          @if (off().action; as action) {
+            <button phxButton="primary" type="button" class="components" (click)="openComponents()">
+              {{ action }}
+            </button>
+          }
+        </phx-empty>
       }
       @case ('failed') {
         @if (failure().code === 'not_found') {
@@ -305,6 +327,13 @@ function nestedDepth(): number {
     .back {
       margin-top: 16px;
     }
+    phx-empty ::ng-deep .title {
+      font: var(--phx-heading-18);
+    }
+    phx-empty ::ng-deep .text {
+      max-width: 480px;
+      color: var(--phx-ink);
+    }
   `,
   providers: [{ provide: KEEL_SCREEN_DEPTH, useFactory: nestedDepth }],
   host: {
@@ -327,6 +356,7 @@ export class KeelScreenComponent {
   private readonly tabs = inject(PhxTabsService);
   private readonly injector = inject(Injector);
   private readonly views = injectKeelViews();
+  private readonly viewNames = toObservable(this.boot.views);
   private readonly router = inject(Router);
   private readonly navigation = inject(KeelNavigation);
   private readonly toasts = inject(PhxToastService);
@@ -337,6 +367,9 @@ export class KeelScreenComponent {
   private readonly query = this.route
     ? toSignal(this.route.queryParamMap.pipe(map(paramsOf)), { initialValue: NO_PARAMS })
     : computed(() => NO_PARAMS);
+  private readonly formScreen = viewChild(KeelFormScreenComponent);
+  private readonly wizard = viewChild(KeelWizardComponent);
+  private readonly detail = viewChild<KeelScreenComponent>(KeelScreenComponent);
   private readonly tabNumber = this.route
     ? toSignal(this.route.queryParamMap.pipe(map((query) => query.get(TAB_PARAM))), {
         initialValue: null,
@@ -366,7 +399,7 @@ export class KeelScreenComponent {
       toObservable(this.func),
       toObservable(this.resolvedParams),
       toObservable(this.tabNumber),
-    ]).pipe(switchMap(([func, params]) => this.resolve(func, params).pipe(startWith(LOADING)))),
+    ]).pipe(switchMap(([func, params]) => this.watched(func, params))),
     { initialValue: LOADING },
   );
 
@@ -393,6 +426,18 @@ export class KeelScreenComponent {
       throw new TypeError(`the screen ${this.func()} did not fail`);
     }
     return state.error;
+  });
+  protected readonly off = computed(() => {
+    const state = this.state();
+    if (state.phase !== 'off') {
+      throw new TypeError(`the screen ${this.func()} is not turned off`);
+    }
+    const { error, openable } = state;
+    return {
+      title: this.i18n.t(COMPONENT_OFF_TITLE_KEY, error.params),
+      text: openable ? this.i18n.t(COMPONENT_OFF_TEXT_KEY) : this.i18n.t(error.key, error.params),
+      action: openable ? this.i18n.t(COMPONENT_OFF_OPEN_KEY) : null,
+    };
   });
   protected readonly notFoundTitle = computed(() => this.i18n.t(NOT_FOUND_KEY));
   protected readonly message = computed(() => {
@@ -439,15 +484,33 @@ export class KeelScreenComponent {
 
   constructor() {
     effect(() => {
+      const state = this.state();
+      const off = state.phase === 'off' ? String(state.error.params?.['name']) : null;
       const failed = this.failedHeading();
-      const loaded = this.state().phase === 'screen' || this.state().phase === 'view';
+      const loaded = state.phase === 'screen' || state.phase === 'view';
       const func = this.func();
-      const title = failed ?? this.heading() ?? (loaded ? func : null);
+      const title = off ?? failed ?? this.heading() ?? (loaded ? func : null);
       const active = this.workspace?.activeId() ?? null;
       if (title !== null && active !== null && this.depth === 0) {
-        untracked(() => this.workspace?.retitle(func, title, failed !== null));
+        untracked(() => {
+          if (off === null) {
+            this.workspace?.retitle(func, title, failed !== null);
+          } else {
+            this.workspace?.retitle(func, title, true, true);
+          }
+        });
       }
     });
+  }
+
+  unsaved(): boolean {
+    return [this.formScreen(), this.wizard(), this.detail()].some(
+      (part) => part?.unsaved() === true,
+    );
+  }
+
+  protected openComponents(): void {
+    void this.router.navigateByUrl(this.navigation.url({ screen: COMPONENTS_SCREEN, params: {} }));
   }
 
   protected finish(envelope: Saved): void {
@@ -487,6 +550,42 @@ export class KeelScreenComponent {
     });
   }
 
+  private watched(func: string, params: Record<string, unknown>): Observable<ScreenState> {
+    const relisted = this.viewNames.pipe(
+      map((names) => names.includes(func)),
+      startWith(this.boot.views().includes(func)),
+      distinctUntilChanged(),
+      skip(1),
+    );
+    return merge(this.client.metaChanged, relisted).pipe(
+      startWith(null),
+      switchMap(() => this.resolve(func, params)),
+      scan((held: ScreenState, next: ScreenState) => this.kept(held, next), LOADING),
+      startWith(LOADING),
+    );
+  }
+
+  private kept(held: ScreenState, next: ScreenState): ScreenState {
+    if (held.phase === 'loading' || held.phase === 'off') {
+      return next;
+    }
+    if (held.phase === 'failed' && next.phase === 'view') {
+      return next;
+    }
+    return next.phase === 'off' && !this.unsaved() ? next : held;
+  }
+
+  private refused(error: CallError): Observable<ScreenState> {
+    if (error.key !== COMPONENT_OFF_ERROR_KEY) {
+      return of<ScreenState>({ phase: 'failed', error });
+    }
+    return from(this.descriptors.list()).pipe(
+      map((index) => index.some((entry) => entry.name === COMPONENTS_SCREEN)),
+      catchError(() => of(false)),
+      map((openable): ScreenState => ({ phase: 'off', error, openable })),
+    );
+  }
+
   private resolve(func: string, params: Record<string, unknown>): Observable<ScreenState> {
     const view = viewOf(this.views, func);
     if (this.boot.views().includes(func)) {
@@ -503,10 +602,7 @@ export class KeelScreenComponent {
           : this.mount(view, params, descriptor),
       ),
       catchError((error: unknown) =>
-        of<ScreenState>({
-          phase: 'failed',
-          error: error instanceof KeelCallError ? error.error : unreachable(error),
-        }),
+        this.refused(error instanceof KeelCallError ? error.error : unreachable(error)),
       ),
     );
   }

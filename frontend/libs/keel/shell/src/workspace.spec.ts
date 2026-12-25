@@ -317,6 +317,25 @@ describe('the open pages workspace', () => {
     expect(tab('/f/dns.zone.list').label).toBe('Zones');
   });
 
+  it('a section that left the menu keeps its tab, which a turned off screen renames', async () => {
+    payload.set(bootAs(ADMIN, [], SECTIONED));
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    await go('/f/dns.record.create');
+    payload.set(bootAs(ADMIN, [], []));
+    keel.activate(tab('/dns/zones'));
+    await settle();
+    expect(ids()).toEqual(['/dns/zones', '/f/dns.record.create']);
+    expect(tabs().activeId()).toBe('/dns/zones');
+
+    keel.retitle('dns.zone.list', 'DNS', true);
+    expect(tab('/dns/zones').label).toBe('Zone section');
+    keel.retitle('dns.zone.list', 'DNS', true, true);
+    expect(tab('/dns/zones').label).toBe('DNS');
+    keel.retitle('dns.zone.list', 'Zones');
+    expect(tab('/dns/zones').label).toBe('Zones');
+  });
+
   it('a tab left before its screen loaded still gets the title of its function', async () => {
     workspace();
     await settle();

@@ -439,6 +439,9 @@
       "uniqueItems": "The items must be unique"
     },
     "screen": {
+      "component_off": "{name} is turned off",
+      "component_off_open": "Open Components",
+      "component_off_text": "Its sections are hidden. What is already on this server keeps working.",
       "forbidden": "No access",
       "nothingSelected": "Nothing is selected. This screen works on rows selected in a list: select them there and open it from that list.",
       "unsupported": "Screens of kind {kind} are not rendered yet"
