@@ -625,6 +625,7 @@
           "passkey_name": "Name of the passkey",
           "passkeys": "Passkeys",
           "password": "Password",
+          "password_hint": "Change the password of your account",
           "recovery": "Recovery codes",
           "recovery_hint": "Store these codes now: they are shown only once",
           "remove": "Remove",
