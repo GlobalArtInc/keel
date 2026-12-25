@@ -803,6 +803,7 @@ async fn the_overview_shows_only_ones_own_ways_and_what_can_still_be_linked() {
     assert_eq!(
         overview,
         json!({
+            "address": SHELL,
             "editable": true,
             "password": { "set": true, "changedAt": "2026-01-01T00:00:00Z" },
             "passkeys": {
@@ -820,5 +821,21 @@ async fn the_overview_shows_only_ones_own_ways_and_what_can_still_be_linked() {
             ]
         })
     );
+    stand.stop().await;
+}
+
+#[tokio::test]
+async fn the_overview_names_no_address_while_the_installation_has_none() {
+    let stand = Stand::new().await;
+    let cookie = stand.login(Who::A1).await;
+    let overview = stand.overview(Some(("cookie", &cookie))).await;
+    assert_eq!(overview["address"], json!(SHELL), "{overview}");
+    for unusable in ["", "http://panel.example"] {
+        let params = json!({ "key": SETTING_SHELL_URL, "value": unusable });
+        stand.by(Who::Admin, "settings.set", params).await;
+        let overview = stand.overview(Some(("cookie", &cookie))).await;
+        assert_eq!(overview.get("address"), None, "{unusable}: {overview}");
+        assert_eq!(overview["editable"], json!(true), "{unusable}: {overview}");
+    }
     stand.stop().await;
 }

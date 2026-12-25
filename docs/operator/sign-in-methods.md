@@ -93,7 +93,8 @@ with the client secret (`HS256`) is refused. You can add as many as you like.
 ### Passkeys
 
 Choose Turn on in the menu of the Passkeys row. Each person then adds their own on the Security
-page, up to 20, and signs in with a fingerprint, face or PIN, without a password or a code. A
+page, up to 20, and signs in with a fingerprint, face or PIN, without a password or a code. On a
+panel opened at another address than `auth.shell_url`, Add and Link lead to the right one. A
 passkey belongs to the host of `auth.shell_url`: after a change of host the old ones are marked
 "added for another address" and have to be added again.
 

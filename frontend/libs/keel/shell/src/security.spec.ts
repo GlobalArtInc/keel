@@ -887,6 +887,67 @@ describe('the ways to sign in of the login itself', () => {
     timers.mockRestore();
   });
 
+  it('at another address linking and adding a passkey lead to the security page of the installation, and unlinking stays', async () => {
+    const elsewhere = { address: 'https://keel.example.com:8443' };
+    const client = new SecurityClient(bootWith(false), {
+      [AUTH_IDENTITY_OVERVIEW]: [
+        overview({ ...elsewhere, passkeys: { offered: true, items: [LAPTOP] } }),
+        overview({ ...elsewhere, methods: [{ ...GOOGLE, identity: null }, GITHUB] }),
+      ],
+      [AUTH_IDENTITY_UNLINK]: ok({ removed: 1 }),
+    });
+    const fixture = await open(client);
+    const element: HTMLElement = fixture.nativeElement;
+    const home = `https://keel.example.com:8443/f/${TOTP_ENROLL}`;
+    for (const [kind, act, label] of [
+      ['passkey', 'add', 'Add another'],
+      ['github', 'link', 'Link'],
+    ]) {
+      const away = row(element, kind).querySelector(`.action a.${act}`);
+      expect(away?.textContent?.trim()).toBe(label);
+      expect(away?.getAttribute('href')).toBe(home);
+      expect(row(element, kind).querySelector(`button.${act}`)).toBeNull();
+      away?.addEventListener('click', (event) => event.preventDefault());
+      click(away);
+      await settle(fixture);
+    }
+    expect(document.querySelector('keel-owner-confirm')).toBeNull();
+    expect(client.callsOf(AUTH_IDENTITY_LINK)).toHaveLength(0);
+    expect(client.callsOf(AUTH_PASSKEY_BEGIN)).toHaveLength(0);
+    expect(row(element, 'lock').querySelector('button.change')).not.toBeNull();
+    expect(element.querySelector('[data-passkey="k-1"] button.remove')).not.toBeNull();
+
+    click(row(element, 'google').querySelector('button.unlink'));
+    await settle(fixture);
+    answerConfirm('Unlink');
+    await settle(fixture);
+    await settle(fixture);
+    expect(client.callsOf(AUTH_IDENTITY_UNLINK)).toHaveLength(1);
+    expect(document.activeElement).toBe(row(element, 'google').querySelector('a.link'));
+  });
+
+  it.each([
+    ['its own address', 'https://panel.example.com'],
+    ['a script address', 'javascript:alert(1)'],
+  ])(
+    '%s from the server leaves linking and adding a passkey on the page',
+    async (_case, address) => {
+      const client = new SecurityClient(bootWith(false), {
+        [AUTH_IDENTITY_OVERVIEW]: overview({ address }),
+      });
+      const fixture = await open(client);
+      const element: HTMLElement = fixture.nativeElement;
+      expect(element.querySelector('[data-section="ways"] a')).toBeNull();
+      for (const act of ['button.link', 'button.add']) {
+        click(element.querySelector(act));
+        await settle(fixture);
+        expect(dialog()).not.toBeNull();
+        TestBed.inject(PhxModalService).closeAll();
+        await settle(fixture);
+      }
+    },
+  );
+
   it('an address that is not https is refused in the dialog and nothing is kept', async () => {
     const client = new SecurityClient(bootWith(false), {
       [AUTH_IDENTITY_LINK]: started('javascript:alert(1)'),

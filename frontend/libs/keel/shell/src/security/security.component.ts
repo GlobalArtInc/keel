@@ -45,6 +45,7 @@ import { firstValueFrom } from 'rxjs';
 import { screenUrl } from '../guard';
 import { KEEL_PAGE_ADDRESS, trustedAddress } from '../login/address';
 import { ATTEMPT_LIFETIME_MS, KeelSignInAttempts } from '../login/attempts';
+import { placeOf } from '../login/place';
 import { RESET_FAILED_KEY } from '../login/reset.component';
 import { KeelSignInState } from '../login/sign-in-state';
 import { LEAVE_PATIENCE_MS } from '../login/ways.component';
@@ -170,7 +171,9 @@ const PASSKEY_KIND = 'passkey';
                   }
                 </div>
               }
-              @if (addable()) {
+              @if (addable() && elsewhere(); as href) {
+                <a keelRowAction phxButton class="act add" [href]="href">{{ addLabel() }}</a>
+              } @else if (addable()) {
                 <button
                   keelRowAction
                   phxButton
@@ -191,7 +194,18 @@ const PASSKEY_KIND = 'passkey';
               [note]="line.note"
               [attr.data-method]="line.method.id"
             >
-              @if (line.action !== null) {
+              @if (line.action === 'link' && elsewhere(); as href) {
+                <a
+                  keelRowAction
+                  phxButton
+                  class="act link"
+                  [href]="href"
+                  [attr.aria-describedby]="about.nameId"
+                  [disabled]="busy() !== null"
+                >
+                  {{ linkLabel() }}
+                </a>
+              } @else if (line.action !== null) {
                 <button
                   keelRowAction
                   phxButton
@@ -359,6 +373,10 @@ export class KeelSecurityComponent {
   protected readonly addable = computed(
     () => this.editable() && this.overview()?.passkeys.offered === true && available(),
   );
+  protected readonly elsewhere = computed(() => {
+    const origin = placeOf(this.overview()?.address, this.page)?.elsewhere ?? null;
+    return origin === null ? null : new URL(this.ownPath(), origin).href;
+  });
   protected readonly addLabel = computed(() =>
     this.i18n.t(this.passkeys().length > 0 ? SECURITY_ADD_ANOTHER_KEY : SECURITY_ADD_KEY),
   );
@@ -446,7 +464,7 @@ export class KeelSecurityComponent {
             binder,
             purpose: 'link',
             method: method.id,
-            returnTo: this.router.serializeUrl(screenUrl(this.router, TOTP_ENROLL)),
+            returnTo: this.ownPath(),
             until: Date.now() + ATTEMPT_LIFETIME_MS,
           });
         if (!saved) {
@@ -543,6 +561,10 @@ export class KeelSecurityComponent {
   private release(): void {
     clearTimeout(this.patience);
     this.acting.set(null);
+  }
+
+  private ownPath(): string {
+    return this.router.serializeUrl(screenUrl(this.router, TOTP_ENROLL));
   }
 
   private announceLinked(): void {
@@ -652,7 +674,7 @@ export class KeelSecurityComponent {
     const rows = [...root.querySelectorAll<HTMLElement>('[data-row]')];
     const own = lines.find(({ dataset }) => [dataset['method'], dataset['passkey']].includes(id));
     return (
-      own?.querySelector<HTMLElement>('button') ??
+      own?.querySelector<HTMLElement>('button, a') ??
       rows.find((row) => row.dataset['row'] === kind)?.querySelector<HTMLElement>('.act') ??
       root.querySelector<HTMLElement>('[data-section="ways"] button')
     );

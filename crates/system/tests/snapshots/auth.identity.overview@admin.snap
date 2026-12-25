@@ -22,6 +22,12 @@ info:
     "title": "IdentityOverview",
     "type": "object",
     "properties": {
+      "address": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "editable": {
         "type": "boolean"
       },

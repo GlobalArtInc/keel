@@ -160,6 +160,7 @@ export interface OwnMethod extends SignInMethod {
 }
 
 export interface IdentityOverview {
+  address?: string | null;
   editable: boolean;
   password: OwnPassword;
   passkeys: OwnPasskeys;

@@ -786,7 +786,8 @@ function attribute ([06-host.md](06-host.md)).
   second-factor code as well, counted by the lockout with no address. A login without a password
   links and unlinks nothing: its provider manages it. What is added is told to the last confirmed
   address by the letter `auth.identity.linked`. `auth.identity.unlink { principal }` removes every
-  link and passkey of a login below the caller.
+  link and passkey of a login below the caller. The overview names the origin of `auth.shell_url` as
+  `address`, and a page opened at another one leads there to link or add; the rest works anywhere.
 - Passkeys are WebAuthn credentials of the host of `auth.shell_url`, which must be a name, not an
   IP address; a change of the host leaves the stored ones unusable. A login has at most 20, ES256
   or RS256, without attestation; user verification is required, so a passkey sign-in asks no

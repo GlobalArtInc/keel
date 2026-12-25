@@ -24,6 +24,7 @@ import { PhxLoaderComponent } from '@globalart/phoenix-ui';
 import { HOME_URL, LOGIN_PATH, RETURN_TO } from '../guard';
 import { KEEL_PAGE_ADDRESS, trustedAddress, type PageAddress } from './address';
 import { ATTEMPT_LIFETIME_MS, KeelSignInAttempts } from './attempts';
+import { placeOf, type SignInPlace } from './place';
 import { available, get } from './webauthn';
 
 export const LOGIN_OR_KEY = 'keel.shell.login.or';
@@ -37,8 +38,7 @@ const PASSKEY = 'passkey';
 const MOST_NAMED_SERVICES = 2;
 const SERVICES = ['google', 'microsoft', 'apple', 'facebook', 'github', 'gitlab'];
 
-export interface SignInOffer {
-  elsewhere: string | null;
+export interface SignInOffer extends SignInPlace {
   openid: SignInMethod[];
   services: SignInMethod[];
   passkey: boolean;
@@ -54,12 +54,12 @@ export interface SignInWay {
 export type SignInFailure = CallError | null;
 
 export function offerOf(offered: OfferedMethods, page: PageAddress): SignInOffer | null {
-  const address = offered.address ? trustedAddress(offered.address, page) : null;
-  if (address === null) {
+  const place = placeOf(offered.address, page);
+  if (place === null) {
     return null;
   }
   const offer: SignInOffer = {
-    elsewhere: address.origin === page.origin ? null : address.origin,
+    ...place,
     openid: offered.methods.filter((method) => method.kind === OPENID),
     services: SERVICES.flatMap((kind) => offered.methods.filter((method) => method.kind === kind)),
     passkey: offered.passkey && available(),

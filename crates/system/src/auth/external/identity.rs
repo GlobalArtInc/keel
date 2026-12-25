@@ -82,6 +82,8 @@ pub struct OwnMethod {
 #[serde(crate = "keel_sdk::serde")]
 #[schemars(crate = "keel_sdk::schemars")]
 pub struct IdentityOverview {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     pub editable: bool,
     pub password: OwnPassword,
     pub passkeys: OwnPasskeys,
@@ -223,6 +225,7 @@ pub fn overview() -> FunctionDef {
                 .and_then(|address| passkey_host(address).ok());
             let password = stored_password(db, me).await?;
             Ok(IdentityOverview {
+                address: address.as_ref().map(|address| address.origin.clone()),
                 editable,
                 password: OwnPassword {
                     set: password.is_some(),
