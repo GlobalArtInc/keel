@@ -6,21 +6,24 @@ use std::thread;
 use std::time::Duration;
 
 use super::apt::{self, Action, ENVIRONMENT, Plan, Sizes};
-use super::catalogue::{Held, Inventory, Kind, Program, fpm};
-use super::store::{Job, Phase, Space, State, Step, StepPhase, Store, now};
+use super::catalogue::{Held, Inventory, Kind, Program, fpm, fpm_version};
+use super::store::{Job, Phase, Services, Space, State, Step, StepPhase, Store, now};
 use super::{
-    Change, INACTIVE, LOCK_PATIENCE, Order, UPDATE_LIMIT, apt_limit, inventory, ordered, report,
-    unit_state,
+    ACTIVE, Change, DEACTIVATING, INACTIVE, LOCK_PATIENCE, Order, UPDATE_LIMIT, apt_limit, heard,
+    inventory, ordered, report, unit_state,
 };
 use crate::policy::{Policy, tool};
 use crate::process::{self, Stream};
 use crate::protocol::{
-    ERROR_BUSY, ERROR_CONFLICT, ERROR_EXEC_FAILED, ERROR_NO_SPACE, ERROR_NOT_FOUND, Failure,
+    ERROR_BUSY, ERROR_CONFLICT, ERROR_EXEC_FAILED, ERROR_NO_SPACE, ERROR_NOT_FOUND, ERROR_TIMEOUT,
+    ERROR_VALIDATE_FAILED, Failure,
 };
 
 const EXIT_DONE: u8 = 0;
 const EXIT_FAILED: u8 = 1;
 const EXIT_REFUSED: u8 = 126;
+const NOT_EXECUTABLE: i32 = 126;
+const NOT_LOADED: i32 = 127;
 
 const LOCK_PAUSE: Duration = Duration::from_secs(2);
 const ARCHIVES: &str = "/var/cache/apt/archives";
@@ -56,8 +59,16 @@ struct Run<'p> {
     log: Log,
     patience: Duration,
     pause: Duration,
-    running: Vec<String>,
-    resting: Vec<String>,
+    inherited: Services,
+    services: Services,
+    idle: Vec<String>,
+    touched: bool,
+}
+
+enum Checked {
+    Passed,
+    Refused(String),
+    NotRun(String),
 }
 
 impl<'p> Run<'p> {
@@ -87,7 +98,9 @@ impl<'p> Run<'p> {
             ));
         }
         let log = Log::new(store.start_log(id)?);
-        let state = State::begun(job.created);
+        let inherited = left_over(&store, &job)?;
+        let mut state = State::begun(job.created);
+        state.services = Some(inherited.clone());
         store.save_state(id, &state)?;
         Ok(Self {
             policy,
@@ -97,25 +110,33 @@ impl<'p> Run<'p> {
             log,
             patience,
             pause,
-            running: Vec::new(),
-            resting: Vec::new(),
+            services: inherited.clone(),
+            inherited,
+            idle: Vec::new(),
+            touched: false,
         })
     }
 
     fn work(mut self) -> u8 {
-        let mut outcome = self.steps();
-        if let Err(failure) = self.rest() {
-            self.log.say(&failure.detail);
-            outcome = outcome.and(Err(failure));
+        let mut failures: Vec<Failure> = self.steps().err().into_iter().collect();
+        if self.touched {
+            failures.extend(self.raise());
+            failures.extend(self.rest());
         }
-        let phase = match &outcome {
-            Ok(()) => Phase::Done,
-            Err(failure) => {
+        let error = joined(failures);
+        let phase = match &error {
+            None => Phase::Done,
+            Some(failure) => {
                 self.log.say(&failure.detail);
                 Phase::Failed
             }
         };
-        self.state.end(phase, now(), outcome.err());
+        self.state.services = Some(match (phase, self.touched) {
+            (Phase::Done, _) => Services::default(),
+            (_, true) => self.services.clone(),
+            (_, false) => self.inherited.clone(),
+        });
+        self.state.end(phase, now(), error);
         report(&self.job, &self.state);
         if let Err(failure) = self.save() {
             tracing::error!(
@@ -145,6 +166,10 @@ impl<'p> Run<'p> {
             },
         )?;
         self.remember_services(&order, &before)?;
+        self.refuse_a_broken_configuration(&order, &before)?;
+        self.state.services = Some(self.services.clone());
+        self.save()?;
+        self.touched = true;
         self.finish_interrupted()?;
         let found = inventory(self.policy)?;
         let packages = asked(self.job.action, &order, &found);
@@ -208,8 +233,13 @@ impl<'p> Run<'p> {
 
     fn update(&mut self) -> Result<(), Failure> {
         let apt_get = &self.policy.tools().apt_get;
-        let output = self.patiently(|run| run.attempt(apt_get, &apt::UPDATE, UPDATE_LIMIT))?;
-        if !output.status.success() {
+        let refreshed = match self.patiently(|run| run.attempt(apt_get, &apt::UPDATE, UPDATE_LIMIT))
+        {
+            Ok(output) => output.status.success(),
+            Err(failure) if failure.key == ERROR_TIMEOUT => false,
+            Err(failure) => return Err(failure),
+        };
+        if !refreshed {
             self.log
                 .say("the package lists could not be refreshed; the lists on the disk are used");
         }
@@ -257,39 +287,98 @@ impl<'p> Run<'p> {
             run.plan(order, packages)?;
             run.attempt(apt_get, &argv, apt_limit(run.policy))
         })?;
-        let Err(mut failure) = succeeded(&output) else {
-            return Ok(());
-        };
-        if let Err(check) = self.configure(order, &inventory(self.policy)?) {
-            failure.detail = format!("{}\n{}", failure.detail, check.detail);
-        }
-        Err(failure)
+        succeeded(&output)
     }
 
     fn configure(&mut self, order: &Order, after: &Inventory) -> Result<(), Failure> {
         match order.program.kind {
             Kind::Packages | Kind::Cluster => Ok(()),
             Kind::Php => {
+                let watched = self.watched(order, after);
+                let mut failures = Vec::new();
                 for version in after.php_versions() {
-                    self.check_php(&version)?;
+                    let (Checked::Refused(detail) | Checked::NotRun(detail)) =
+                        self.check_php(&version)
+                    else {
+                        continue;
+                    };
+                    let text = format!(
+                        "the configuration of {} does not pass its check: {detail}",
+                        fpm(&version)
+                    );
+                    if watched.contains(&version) {
+                        failures.push(Failure::new(ERROR_VALIDATE_FAILED, text));
+                    } else {
+                        self.log.say(&text);
+                    }
                 }
-                Ok(())
+                joined(failures).map_or(Ok(()), Err)
             }
         }
     }
 
-    fn check_php(&mut self, version: &str) -> Result<(), Failure> {
+    fn refuse_a_broken_configuration(
+        &mut self,
+        order: &Order,
+        before: &Inventory,
+    ) -> Result<(), Failure> {
+        if order.program.kind != Kind::Php {
+            return Ok(());
+        }
+        let unfinished = !before.broken(order.program).is_empty();
+        for version in self.watched(order, before) {
+            let service = fpm(&version);
+            let (detail, repairable) = match self.check_php(&version) {
+                Checked::Passed => continue,
+                Checked::Refused(detail) => (detail, !self.services.running.contains(&service)),
+                Checked::NotRun(detail) => (detail, true),
+            };
+            if !(unfinished && repairable) {
+                return Err(Failure::new(
+                    ERROR_VALIDATE_FAILED,
+                    format!(
+                        "the configuration of {service} does not pass its check, so the packages are not touched: {detail}"
+                    ),
+                ));
+            }
+            self.log.say(&format!(
+                "the packages of {service} are not finished, so its check waits for them: {detail}"
+            ));
+        }
+        Ok(())
+    }
+
+    fn watched(&self, order: &Order, inventory: &Inventory) -> Vec<String> {
+        inventory
+            .php_versions()
+            .into_iter()
+            .filter(|version| {
+                *version == order.version || self.services.running.contains(&fpm(version))
+            })
+            .collect()
+    }
+
+    fn check_php(&mut self, version: &str) -> Checked {
         let name = format!("{}.test", fpm(version));
         let argv = match self.policy.check(&name) {
             Some(argv) => argv.to_vec(),
             None => vec![format!("php-fpm{version}"), "-t".to_owned()],
         };
-        let (program, args) = argv
-            .split_first()
-            .ok_or_else(|| Failure::policy(format!("the check {name} names no program")))?;
+        let Some((program, args)) = argv.split_first() else {
+            return Checked::NotRun(format!("the check {name} names no program"));
+        };
         let program = Path::new(program);
-        let output = self.attempt(program, args, self.policy.timeout(&name))?;
-        process::checked(program, output).map(drop)
+        match self.attempt(program, args, self.policy.timeout(&name)) {
+            Ok(output) if output.status.success() => Checked::Passed,
+            Ok(output) => {
+                let detail = process::detail(program, &output);
+                match output.status.code() {
+                    None | Some(NOT_EXECUTABLE | NOT_LOADED) => Checked::NotRun(detail),
+                    Some(_) => Checked::Refused(detail),
+                }
+            }
+            Err(failure) => Checked::NotRun(failure.detail),
+        }
     }
 
     fn remember_services(&mut self, order: &Order, before: &Inventory) -> Result<(), Failure> {
@@ -297,11 +386,21 @@ impl<'p> Run<'p> {
             return Ok(());
         }
         for service in order.program.services(before) {
-            if unit_state(self.policy, &unit_file(&service))? != INACTIVE {
+            let state = unit_state(self.policy, &unit_file(&service))?;
+            if state == INACTIVE {
+                self.idle.push(service.clone());
+            }
+            if state == ACTIVE && self.policy.allows_service(&service) {
                 self.forget_starts(&service)?;
-                self.running.push(service);
+            }
+            if self.services.running.contains(&service) || self.services.resting.contains(&service)
+            {
+                continue;
+            }
+            if state != INACTIVE {
+                self.services.running.push(service);
             } else if before.state(&service) == Some(Held::Whole) {
-                self.resting.push(service);
+                self.services.resting.push(service);
             }
         }
         Ok(())
@@ -311,27 +410,96 @@ impl<'p> Run<'p> {
         if order.program.kind != Kind::Php {
             return Ok(());
         }
+        let mut failures = Vec::new();
         for service in order.program.services(after) {
-            let runs = self.running.contains(&service)
-                || (!self.resting.contains(&service)
-                    && unit_state(self.policy, &unit_file(&service))? != INACTIVE);
-            if runs {
-                self.forget_starts(&service)?;
-                self.control("restart", &service)?;
+            if !self.services.resting.contains(&service)
+                && let Err(failure) = self.restart(&service)
+            {
+                failures.push(failure);
             }
         }
+        joined(failures).map_or(Ok(()), Err)
+    }
+
+    fn restart(&mut self, service: &str) -> Result<(), Failure> {
+        let state = unit_state(self.policy, &unit_file(service))?;
+        if self.stays_stopped(service, &state) {
+            if self.wanted(service) {
+                self.log.say(&format!(
+                    "{service} was stopped while the job ran and stays stopped"
+                ));
+            }
+        } else if self.policy.allows_service(service) {
+            self.forget_starts(service)?;
+            self.control("restart", service)?;
+        } else {
+            let text = format!(
+                "{service} is {state} and is not restarted, the policy does not allow the service"
+            );
+            if state != ACTIVE {
+                return Err(Failure::policy(text));
+            }
+            self.log.say(&text);
+        }
+        self.services.running.retain(|name| name != service);
         Ok(())
     }
 
-    fn rest(&mut self) -> Result<(), Failure> {
-        for service in std::mem::take(&mut self.resting) {
-            if unit_state(self.policy, &unit_file(&service))? != INACTIVE {
-                self.log.say(&format!(
-                    "{service} was stopped before the packages changed and is stopped again"
-                ));
-                self.control("stop", &service)?;
-            }
+    fn stays_stopped(&self, service: &str, state: &str) -> bool {
+        let idle = self.idle.iter().any(|name| name == service);
+        stopped(state) && !(idle && self.wanted(service))
+    }
+
+    fn wanted(&self, service: &str) -> bool {
+        self.services.running.iter().any(|name| name == service)
+    }
+
+    fn raise(&mut self) -> Vec<Failure> {
+        self.services
+            .running
+            .clone()
+            .into_iter()
+            .filter_map(|service| self.raise_one(&service).err())
+            .collect()
+    }
+
+    fn raise_one(&mut self, service: &str) -> Result<(), Failure> {
+        let state = unit_state(self.policy, &unit_file(service))?;
+        if state == ACTIVE {
+            self.services.running.retain(|name| name != service);
+            return Ok(());
         }
+        if !self.stays_stopped(service, &state)
+            && let Some(version) = fpm_version(service)
+            && let Checked::Refused(detail) | Checked::NotRun(detail) = self.check_php(version)
+        {
+            return Err(Failure::new(
+                ERROR_VALIDATE_FAILED,
+                format!(
+                    "{service} is {state} and is not started, its configuration does not pass its check: {detail}"
+                ),
+            ));
+        }
+        self.restart(service)
+    }
+
+    fn rest(&mut self) -> Vec<Failure> {
+        self.services
+            .resting
+            .clone()
+            .into_iter()
+            .filter_map(|service| self.rest_one(&service).err())
+            .collect()
+    }
+
+    fn rest_one(&mut self, service: &str) -> Result<(), Failure> {
+        if !stopped(&unit_state(self.policy, &unit_file(service))?) {
+            self.log.say(&format!(
+                "{service} was stopped before the packages changed and is stopped again"
+            ));
+            self.control("stop", service)?;
+        }
+        self.services.resting.retain(|name| name != service);
         Ok(())
     }
 
@@ -410,6 +578,34 @@ impl<'p> Run<'p> {
             self.patience -= pause;
         }
     }
+}
+
+fn left_over(store: &Store, job: &Job) -> Result<Services, Failure> {
+    for id in store.ids()?.into_iter().rev().filter(|id| *id < job.id) {
+        let same = heard(&id, store.job(&id)).is_some_and(|past| past.program == job.program);
+        if same
+            && let Some(services) =
+                heard(&id, store.state(&id)).and_then(|state: State| state.services)
+        {
+            return Ok(services);
+        }
+    }
+    Ok(Services::default())
+}
+
+fn joined(failures: Vec<Failure>) -> Option<Failure> {
+    let mut failures = failures.into_iter();
+    let mut first = failures.next()?;
+    for failure in failures {
+        if !first.detail.contains(&failure.detail) {
+            first.detail = format!("{}\n{}", first.detail, failure.detail);
+        }
+    }
+    Some(first)
+}
+
+fn stopped(state: &str) -> bool {
+    [INACTIVE, DEACTIVATING].contains(&state)
 }
 
 fn unit_file(service: &str) -> String {
@@ -690,6 +886,61 @@ mod tests {
 
     fn held(lines: &str) -> Inventory {
         Inventory::parse(&format!("{PHP}{lines}"))
+    }
+
+    fn job(number: u64, program: &str) -> Job {
+        Job {
+            id: format!("{number:016x}"),
+            action: Action::Install,
+            program: program.to_owned(),
+            modules: vec!["gd".to_owned()],
+            created: number,
+            actor: "alice".to_owned(),
+            level: "admin".to_owned(),
+            request_id: "req-1".to_owned(),
+            product: "panel".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_job_starts_once_and_inherits_the_services_the_last_unfinished_one_did_not_put_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = dir.path().join("jobs");
+        let policy = Policy::parse(&format!(
+            "policy:\n  tools: {{ software_dir: {} }}\n",
+            jobs.display()
+        ))
+        .unwrap();
+        let store = Store::create(&jobs).unwrap();
+        let running = |name: &str| Services {
+            running: vec![name.to_owned()],
+            resting: Vec::new(),
+        };
+        let past = |number: u64, program: &str, services: Option<Services>| {
+            let job = job(number, program);
+            store.save_job(&job).unwrap();
+            let mut state = State::begun(number);
+            state.services = services;
+            state.end(Phase::Interrupted, number, None);
+            store.save_state(&job.id, &state).unwrap();
+        };
+        let begin = |id: &str| Run::begin(&policy, id, Duration::ZERO, Duration::ZERO);
+        let inherited = |number: u64| {
+            let job = job(number, "php");
+            store.save_job(&job).unwrap();
+            begin(&job.id).ok().unwrap().services
+        };
+        past(1, "php", Some(running("php8.3-fpm")));
+        past(2, "php", Some(running("php8.4-fpm")));
+        past(3, "php", None);
+        past(4, "nginx", Some(running("nginx")));
+        assert_eq!(inherited(5), running("php8.4-fpm"));
+        assert_eq!(
+            begin(&job(5, "php").id).err().unwrap().key,
+            "host.error.conflict"
+        );
+        past(6, "php", Some(Services::default()));
+        assert_eq!(inherited(7), Services::default());
     }
 
     #[test]

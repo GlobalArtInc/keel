@@ -25,11 +25,7 @@ impl Server {
         let software = SoftwareHost::new(dir.path()).unwrap();
         let harness = Harness::new()
             .module(&keel_host::MODULE)
-            .agent(&format!(
-                "policy:\n  checks: {{ {} }}\n  products: {{ {PRODUCT}: {{ user_prefix: pr_ }} }}\n  {allowed}\n  tools: {{ {} }}\n",
-                software.checks(),
-                software.tools()
-            ))
+            .agent(&policy(&software, allowed))
             .boot()
             .await;
         Self {
@@ -70,6 +66,14 @@ impl Server {
             })
             .count()
     }
+}
+
+fn policy(software: &SoftwareHost, allowed: &str) -> String {
+    format!(
+        "policy:\n  services: [php*-fpm]\n  checks: {{ {} }}\n  products: {{ {PRODUCT}: {{ user_prefix: pr_ }} }}\n  {allowed}\n  tools: {{ {} }}\n",
+        software.checks(),
+        software.tools()
+    )
 }
 
 fn origin() -> Origin {
@@ -180,6 +184,100 @@ async fn a_job_whose_unit_is_gone_reads_as_interrupted_and_does_not_block_the_ne
     assert_eq!(software.list().await.unwrap().job, None);
     software.install("php", &["gd"]).await.unwrap();
     assert_eq!(server.software.run_job().unwrap(), DONE);
+    server.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_record_that_cannot_be_read_does_not_lock_the_host_once_its_unit_is_gone() {
+    let server = Server::php().await;
+    let executor = server.executor();
+    let host = executor.on(origin());
+    let software = host.software();
+    for record in ["state", "job"] {
+        let job = software.install("php", &["gd"]).await.unwrap();
+        server.software.spoil_record(&job, record).unwrap();
+        assert_eq!(software.list().await.unwrap().job, Some(job.clone()));
+        server.software.lose_job().unwrap();
+        assert_eq!(software.list().await.unwrap().job, None, "{record}");
+    }
+    software.install("php", &["gd"]).await.unwrap();
+    assert_eq!(server.software.run_job().unwrap(), DONE);
+    server.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_configuration_that_is_wrong_before_the_job_keeps_it_from_the_packages() {
+    let server = Server::php().await;
+    server
+        .software
+        .package("php8.4-zip", "ii ", "8.4.29-1~deb13u1")
+        .unwrap();
+    server
+        .software
+        .finds_the_configuration_wrong("ERROR: unknown entry 'pmm'\n")
+        .unwrap();
+    let executor = server.executor();
+    let host = executor.on(origin());
+    let software = host.software();
+    for action in ["install", "remove"] {
+        let job = if action == "install" {
+            software.install("php", &["gd"]).await.unwrap()
+        } else {
+            software.remove("php", &["zip"]).await.unwrap()
+        };
+        assert_eq!(server.software.run_job().unwrap(), FAILED);
+        let progress = software.progress(&job, 0).await.unwrap();
+        assert_eq!(failure(&progress).key, "host.error.validate_failed");
+        assert!(failure(&progress).detail.contains("unknown entry 'pmm'"));
+    }
+    assert!(server.calls_of("dpkg ").is_empty());
+    assert!(server.calls_of("apt-get ").is_empty());
+    assert_eq!(server.software.unit_state(FPM).unwrap(), "active");
+    server.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_failed_job_leaves_fpm_running_or_stopped_as_it_was_meant_to_be() {
+    let server = Server::php().await;
+    server.software.refuses("E: Broken packages\n").unwrap();
+    let executor = server.executor();
+    let host = executor.on(origin());
+    let software = host.software();
+    for (before, left, after, restarts) in [
+        ("inactive", "active", "inactive", 0),
+        ("active", "failed", "active", 1),
+        ("failed", "failed", "active", 1),
+        ("active", "inactive", "inactive", 0),
+    ] {
+        server.software.unit(FPM, before).unwrap();
+        server.software.leaves_fpm(left).unwrap();
+        let restarted = server.calls_of("systemctl restart").len();
+        software.install("php", &["gd"]).await.unwrap();
+        assert_eq!(server.software.run_job().unwrap(), FAILED);
+        assert_eq!(
+            (
+                server.software.unit_state(FPM).unwrap().as_str(),
+                server.calls_of("systemctl restart").len() - restarted
+            ),
+            (after, restarts),
+            "{before}, {left}"
+        );
+    }
+    server.harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_worker_asks_the_policy_again_before_it_does_anything() {
+    let server = Server::php().await;
+    let executor = server.executor();
+    let host = executor.on(origin());
+    let job = host.software().install("php", &["gd"]).await.unwrap();
+    let narrowed = policy(&server.software, "software: { allow: [nginx] }");
+    assert_eq!(server.software.run_job_under(&narrowed).unwrap(), FAILED);
+    let progress = host.software().progress(&job, 0).await.unwrap();
+    assert_eq!(failure(&progress).key, "host.error.policy");
+    assert!(server.calls_of("dpkg ").is_empty());
+    assert!(server.calls_of("apt-get ").is_empty());
     server.harness.finish().await;
 }
 

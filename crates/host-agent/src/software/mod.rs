@@ -36,7 +36,9 @@ pub(crate) const SUBCOMMAND: &str = "agent-software";
 const UNIT: &str = "keel-software";
 const UNIT_FILE: &str = "keel-software.service";
 const ACTIVE_STATE: &str = "ActiveState=";
+const ACTIVE: &str = "active";
 const INACTIVE: &str = "inactive";
+const DEACTIVATING: &str = "deactivating";
 const FAILED: &str = "failed";
 const LOCK_PATIENCE: Duration = Duration::from_secs(5 * 60);
 const UPDATE_LIMIT: Duration = Duration::from_secs(5 * 60);
@@ -92,7 +94,7 @@ pub(crate) fn execute(
 
 pub(crate) fn idle(policy: &Policy, desk: &Desk) -> Result<(), Failure> {
     match running(policy, desk)? {
-        Some(job) => Err(busy(&job)),
+        Some(running) => Err(busy(&running)),
         None => Ok(()),
     }
 }
@@ -123,7 +125,7 @@ fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
         .iter()
         .map(|program| described(program, &inventory, &grant))
         .collect();
-    let job = running(policy, desk)?.map(|job| job.id);
+    let job = running(policy, desk)?.map(|running| running.id);
     Ok(json!({ "job": job, "programs": programs }))
 }
 
@@ -302,8 +304,8 @@ fn change(
     let keel = keel(policy)?;
     let _turn = desk.turn();
     let store = Store::create(&policy.tools().software_dir)?;
-    if let Some(job) = settled(policy, &store)? {
-        return Err(busy(&job));
+    if let Some(running) = settled(policy, &store)? {
+        return Err(busy(&running));
     }
     left(policy)?;
     store.prune()?;
@@ -339,7 +341,22 @@ fn progress(policy: &Policy, desk: &Desk, args: Progress) -> Result<Value, Failu
         )
     };
     let store = Store::open(&policy.tools().software_dir)?.ok_or_else(unknown)?;
-    let job = store.job(&args.job)?.ok_or_else(unknown)?;
+    let job = match store.job(&args.job) {
+        Ok(job) => job.ok_or_else(unknown)?,
+        Err(failure) => {
+            return Err(if unit_active(policy)? {
+                failure
+            } else {
+                Failure::new(
+                    ERROR_INTERRUPTED,
+                    format!(
+                        "the record of the job {} cannot be read: {}",
+                        args.job, failure.detail
+                    ),
+                )
+            });
+        }
+    };
     let state = {
         let _turn = desk.turn();
         current(policy, &store, &job)?
@@ -365,7 +382,12 @@ fn progress(policy: &Policy, desk: &Desk, args: Progress) -> Result<Value, Failu
     }))
 }
 
-fn running(policy: &Policy, desk: &Desk) -> Result<Option<Job>, Failure> {
+struct Running {
+    id: String,
+    job: Option<Job>,
+}
+
+fn running(policy: &Policy, desk: &Desk) -> Result<Option<Running>, Failure> {
     let Some(store) = Store::open(&policy.tools().software_dir)? else {
         return Ok(None);
     };
@@ -373,27 +395,37 @@ fn running(policy: &Policy, desk: &Desk) -> Result<Option<Job>, Failure> {
     settled(policy, &store)
 }
 
-fn settled(policy: &Policy, store: &Store) -> Result<Option<Job>, Failure> {
+fn settled(policy: &Policy, store: &Store) -> Result<Option<Running>, Failure> {
     let Some(id) = store.ids()?.pop() else {
         return Ok(None);
     };
-    let Some(job) = store.job(&id)? else {
-        return Ok(None);
+    let Some(job) = heard(&id, store.job(&id)) else {
+        return Ok(unit_active(policy)?.then_some(Running { id, job: None }));
     };
     let state = current(policy, store, &job)?;
-    Ok((state.state == Phase::Running).then_some(job))
+    Ok((state.state == Phase::Running).then_some(Running { id, job: Some(job) }))
+}
+
+fn heard<T>(id: &str, record: Result<Option<T>, Failure>) -> Option<T> {
+    record.unwrap_or_else(|failure| {
+        tracing::warn!(
+            job = %id,
+            key = %failure.key,
+            detail = ?failure.detail,
+            "a record of a software job cannot be read and is taken as missing"
+        );
+        None
+    })
 }
 
 fn current(policy: &Policy, store: &Store, job: &Job) -> Result<State, Failure> {
     let ended = |state: &State| state.state != Phase::Running;
-    let known = store.state(&job.id)?;
-    if let Some(state) = known.filter(ended) {
+    if let Some(state) = heard(&job.id, store.state(&job.id)).filter(ended) {
         return Ok(state);
     }
     let active = unit_active(policy)?;
-    let mut state = store
-        .state(&job.id)?
-        .unwrap_or_else(|| State::begun(job.created));
+    let mut state =
+        heard(&job.id, store.state(&job.id)).unwrap_or_else(|| State::begun(job.created));
     if active || ended(&state) {
         return Ok(state);
     }
@@ -403,14 +435,20 @@ fn current(policy: &Policy, store: &Store, job: &Job) -> Result<State, Failure> 
             "the unit {UNIT_FILE} ended without a result: the server restarted, or the unit was stopped or ran out of time"
         ),
     );
-    let finished = store.last_sign(&job.id)?.unwrap_or(state.started);
+    let finished = heard(&job.id, store.last_sign(&job.id)).unwrap_or(state.started);
     state.end(
         Phase::Interrupted,
         finished.max(state.started),
         Some(failure),
     );
-    store.save_state(&job.id, &state)?;
-    report(job, &state);
+    match store.save_state(&job.id, &state) {
+        Ok(()) => report(job, &state),
+        Err(failure) => tracing::error!(
+            job = %job.id,
+            detail = ?failure.detail,
+            "the end of an interrupted software job could not be written"
+        ),
+    }
     Ok(state)
 }
 
@@ -559,18 +597,20 @@ fn inventory(policy: &Policy) -> Result<Inventory, Failure> {
     Ok(Inventory::parse(&process::stdout(&output)))
 }
 
-fn busy(job: &Job) -> Failure {
-    Failure::new(
-        ERROR_BUSY,
+fn busy(running: &Running) -> Failure {
+    let about = running.job.as_ref().map_or_else(String::new, |job| {
         format!(
-            "the job {} is not finished: {} {} {}",
-            job.id,
+            ": {} {} {}",
             job.action.as_str(),
             job.program,
             job.modules.join(",")
         )
-        .trim_end()
-        .to_owned(),
+    });
+    Failure::new(
+        ERROR_BUSY,
+        format!("the job {} is not finished{about}", running.id)
+            .trim_end()
+            .to_owned(),
     )
 }
 
