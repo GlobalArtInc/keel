@@ -41745,6 +41745,33 @@
           "state": {
             "type": "string"
           },
+          "component": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "componentOff": {
+            "type": "boolean"
+          },
+          "stoppedByComponent": {
+            "type": "boolean"
+          },
+          "componentIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "turnsOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "installed": {
             "type": "boolean"
           },
@@ -41767,6 +41794,8 @@
         "required": [
           "name",
           "state",
+          "componentOff",
+          "stoppedByComponent",
           "installed"
         ]
       },

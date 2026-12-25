@@ -1,7 +1,9 @@
 use std::cmp::Ordering;
 
 use keel::prelude::*;
+use keel::sdk::ServiceOwner;
 use keel::sdk::chrono::{DateTime, SecondsFormat, Utc};
+use keel::sdk::system::Texts;
 use keel::types::{Filter, FilterOp, FilterValue};
 use keel_host::api::{HostExecutor, Origin, ServiceStatus};
 
@@ -14,12 +16,17 @@ const START: &str = "hosting.service.start";
 const STOP: &str = "hosting.service.stop";
 const RESTART: &str = "hosting.service.restart";
 const RELOAD: &str = "hosting.service.reload";
+const COMPONENTS: &str = "keel.component.list";
+const TURN_ON: &str = "keel.component.on";
 const NAME: &str = "name";
 const STATE: &str = "state";
 const INSTALLED: &str = "installed";
 const MEMORY: &str = "memoryMib";
 const SINCE: &str = "since";
+const COMPONENT: &str = "component";
+const TURNS_ON: &str = "turnsOn";
 const MIB: u64 = 1024 * 1024;
+const OFF: &str = "componentOff == true";
 const ACTIVATING: &str = "activating";
 const DEACTIVATING: &str = "deactivating";
 const RELOADING: &str = "reloading";
@@ -53,6 +60,13 @@ struct Done {
 struct ServiceRow {
     name: String,
     state: String,
+    component: Option<String>,
+    component_off: bool,
+    stopped_by_component: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    component_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turns_on: Option<String>,
     installed: bool,
     memory_mib: Option<u64>,
     since: Option<DateTime<Utc>>,
@@ -68,7 +82,34 @@ impl ServiceRow {
             name: status.name,
             state: status.state,
             installed: status.installed,
+            component: None,
+            component_off: false,
+            stopped_by_component: false,
+            component_ids: None,
+            turns_on: None,
         }
+    }
+
+    fn owned(mut self, owner: ServiceOwner, words: &Words<'_>) -> Self {
+        let name = words.name(&owner);
+        self.component_off = owner.stopped;
+        self.stopped_by_component =
+            owner.stopped && matches!(self.state.as_str(), INACTIVE | FAILED);
+        self.component = Some(if self.stopped_by_component {
+            words.say("hosting.service.component.off", json!({ "name": name }))
+        } else {
+            name
+        });
+        if owner.stopped {
+            let names: Vec<String> = owner
+                .turn_on_titles
+                .iter()
+                .map(|key| words.say(key, Value::Null))
+                .collect();
+            self.turns_on = Some(names.join(", "));
+            self.component_ids = Some(owner.turn_on);
+        }
+        self
     }
 
     fn cell(&self, key: &str) -> Option<String> {
@@ -127,6 +168,23 @@ impl ServiceRow {
     }
 }
 
+struct Words<'a> {
+    texts: &'a dyn Texts,
+    lang: &'a str,
+}
+
+impl Words<'_> {
+    fn say(&self, key: &str, params: Value) -> String {
+        self.texts
+            .text(self.lang, key, &params)
+            .unwrap_or_else(|| key.to_owned())
+    }
+
+    fn name(&self, owner: &ServiceOwner) -> String {
+        self.say(&owner.title_key, Value::Null)
+    }
+}
+
 struct ServiceSource;
 
 #[async_trait]
@@ -136,6 +194,11 @@ impl ListSource for ServiceSource {
     async fn fetch(&self, call: &Call<ListQuery>, _: &ListSpec) -> Result<Page<ServiceRow>> {
         let host = call.require::<dyn HostExecutor>()?;
         let parts = call.require::<dyn Components>()?;
+        let texts = call.require::<dyn Texts>()?;
+        let words = Words {
+            texts: texts.as_ref(),
+            lang: &call.principal().lang,
+        };
         let statuses = host
             .on(Origin::new(PRODUCT, call.principal(), call.request_id()))
             .services()
@@ -149,6 +212,10 @@ impl ListSource for ServiceSource {
                 status.installed || component_of(&status.name).is_none_or(|part| parts.shown(part))
             })
             .map(ServiceRow::of)
+            .map(|row| match parts.owner_of(&row.name) {
+                Some(owner) => row.owned(owner, &words),
+                None => row,
+            })
             .filter(|row| search.is_empty() || row.name.to_lowercase().contains(&search))
             .filter(|row| query.filters.iter().all(|filter| row.matches(filter)))
             .collect();
@@ -209,22 +276,45 @@ pub(crate) fn list() -> FunctionDef {
                     ])
                     .filter_options([ACTIVE, INACTIVE, FAILED]),
             )
+            .column(Column::new(COMPONENT, ColumnType::Text).to_if(
+                "stoppedByComponent == true",
+                COMPONENTS,
+                [],
+            ))
             .column(Column::new(INSTALLED, ColumnType::Boolean))
             .column(Column::new(MEMORY, ColumnType::Number).sortable())
             .column(Column::new(SINCE, ColumnType::Datetime).sortable())
-            .action(on_row("start", START, "play"))
-            .action(on_row("stop", STOP, "square").confirm_with(ConfirmDetails {
-                destructive: true,
-                items: Some(NAME.to_owned()),
-                input: None,
-                ..ConfirmDetails::default()
-            }))
-            .action(on_row("restart", RESTART, "rotate-cw").confirm())
-            .action(on_row("reload", RELOAD, "refresh-cw"))
+            .action(on_row("start", START, "play").hidden_if(OFF))
+            .action(
+                on_row("stop", STOP, "square")
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        items: Some(NAME.to_owned()),
+                        input: None,
+                        ..ConfirmDetails::default()
+                    })
+                    .hidden_if(OFF),
+            )
+            .action(
+                on_row("restart", RESTART, "rotate-cw")
+                    .confirm()
+                    .hidden_if(OFF),
+            )
+            .action(on_row("reload", RELOAD, "refresh-cw").hidden_if(OFF))
+            .action(
+                Action::new("turnOn", ActionRole::Button)
+                    .function(TURN_ON)
+                    .params([("ids", "$componentIds")])
+                    .confirm_with(ConfirmDetails {
+                        items: Some(TURNS_ON.to_owned()),
+                        ..ConfirmDetails::default()
+                    })
+                    .hidden_if("componentOff == false"),
+            )
             .action(Action::new("refresh", ActionRole::Refresh))
-            .row_actions(["start", "stop", "restart", "reload"])
+            .row_actions(["start", "stop", "restart", "reload", "turnOn"])
             .empty("hosting.service.empty", None)
-            .invalidate_on(["hosting.service.*"]))
+            .invalidate_on(["hosting.service.*", "keel.component.*"]))
         .default_sort(NAME, SortDir::Asc)
         .source(ServiceSource)
 }
@@ -252,6 +342,9 @@ fn act(name: &str, verb: Verb) -> FunctionDef {
         .unowned()
         .key(NAME)
         .handler(move |call: Call<Pick>| async move {
+            if !matches!(verb, Verb::Stop) {
+                refuse_off(&call)?;
+            }
             let host = call.require::<dyn HostExecutor>()?;
             let host = host.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
             let services = host.services();
@@ -266,6 +359,24 @@ fn act(name: &str, verb: Verb) -> FunctionDef {
                 name: unit.to_owned(),
             })
         })
+}
+
+fn refuse_off(call: &Call<Pick>) -> Result<()> {
+    let parts = call.require::<dyn Components>()?;
+    let Some(owner) = parts
+        .owner_of(&call.params().name)
+        .filter(|owner| owner.stopped)
+    else {
+        return Ok(());
+    };
+    let texts = call.require::<dyn Texts>()?;
+    let words = Words {
+        texts: texts.as_ref(),
+        lang: &call.principal().lang,
+    };
+    Err(KeelError::conflict("hosting.service.error.component_off")
+        .param("name", words.name(&owner))
+        .param("component", owner.component))
 }
 
 #[cfg(test)]
@@ -308,6 +419,54 @@ mod tests {
         let not_failed = filter(json!({ "key": STATE, "op": "ne", "value": [FAILED] }));
         assert!(nginx.matches(&not_failed));
         assert!(!postfix.matches(&not_failed));
+    }
+
+    #[test]
+    fn a_row_says_its_part_is_off_only_while_the_service_rests() {
+        struct Echo;
+        impl Texts for Echo {
+            fn text(&self, _: &str, key: &str, params: &Value) -> Option<String> {
+                Some(match params.get("name").and_then(Value::as_str) {
+                    Some(name) => format!("{key} {name}"),
+                    None => key.to_owned(),
+                })
+            }
+        }
+        let words = Words {
+            texts: &Echo,
+            lang: "en",
+        };
+        let owned = |state, stopped| {
+            let owner = ServiceOwner {
+                component: "hosting.ftp".to_owned(),
+                title_key: "ftp".to_owned(),
+                stopped,
+                turn_on: vec!["hosting.site".to_owned(), "hosting.ftp".to_owned()],
+                turn_on_titles: vec!["site".to_owned(), "ftp".to_owned()],
+            };
+            let row = row("vsftpd", state, None).owned(owner, &words);
+            (
+                row.component.unwrap(),
+                row.component_off,
+                row.stopped_by_component,
+                row.turns_on,
+            )
+        };
+        let said = "hosting.service.component.off ftp";
+        for resting in [INACTIVE, FAILED] {
+            assert_eq!(
+                owned(resting, true),
+                (said.to_owned(), true, true, Some("site, ftp".to_owned()))
+            );
+        }
+        assert_eq!(
+            owned(ACTIVE, true),
+            ("ftp".to_owned(), true, false, Some("site, ftp".to_owned()))
+        );
+        assert_eq!(
+            owned(INACTIVE, false),
+            ("ftp".to_owned(), false, false, None)
+        );
     }
 
     #[test]
