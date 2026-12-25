@@ -113,6 +113,8 @@ fn journal() -> Vec<AuditEvent> {
 async fn boot() -> Harness {
     Harness::new()
         .product(&MANIFEST)
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::tasks::MODULE)
         .module(&WATCHER)
         .boot()
         .await
@@ -332,7 +334,12 @@ async fn a_silent_registry_is_kept_and_a_refused_one_is_not() {
 
 #[tokio::test]
 async fn addresses_of_the_server_itself_are_refused_by_the_real_probe() {
-    let harness = Harness::new().product(&MANIFEST).boot().await;
+    let harness = Harness::new()
+        .product(&MANIFEST)
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::tasks::MODULE)
+        .boot()
+        .await;
     for host in ["127.0.0.1:5000", "169.254.169.254", "localhost:5000"] {
         assert_eq!(
             refused(&harness, CREATE, given(host)).await,

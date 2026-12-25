@@ -109,6 +109,8 @@ async fn apply(harness: &Harness, file: &str, extra: &[Value]) {
 async fn boot() -> (Harness, String) {
     let harness = Harness::new()
         .product(&MANIFEST)
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::tasks::MODULE)
         .module(&JOURNALIST)
         .boot()
         .await;
